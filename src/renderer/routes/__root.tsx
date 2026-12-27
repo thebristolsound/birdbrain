@@ -11,8 +11,6 @@ import { TopBar } from '@renderer/components/layout/TopBar'
 import { Sidebar } from '@renderer/components/layout/Sidebar'
 import { MotionProvider } from '@renderer/lib/motion'
 import { Dashboard } from '@renderer/components/dashboard/Dashboard'
-import { useQuery } from '@tanstack/react-query'
-import { casesQueryOptions } from '@renderer/lib/api/cases'
 import {
   NewCaseWizard,
   validateNewCaseSearch
@@ -198,16 +196,8 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: function IndexPage() {
-    const { isLoading: casesLoading } = useQuery(casesQueryOptions)
-
-    if (casesLoading) {
-      return (
-        <div className="flex h-full items-center justify-center">
-          <span className="text-sm text-text-muted">Loading...</span>
-        </div>
-      )
-    }
-
+    // No loading screen on the Cases read: the Dashboard reads a failed list again as it mounts,
+    // so unmounting it for that read would mount it, and read, without end (#683).
     return (
       <div className="h-full overflow-y-auto">
         <Dashboard />

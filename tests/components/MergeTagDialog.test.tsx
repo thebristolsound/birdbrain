@@ -140,3 +140,19 @@ describe('MergeTagDialog commit', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })
+
+describe('MergeTagDialog when the tags read fails (#683)', () => {
+  it('shows the failure and a Retry, not the no-other-tag copy', async () => {
+    list.mockRejectedValueOnce(new Error('database is locked'))
+    renderDialog()
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load tags: database is locked'
+    )
+    expect(screen.queryByTestId('merge-tag-empty')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByTestId('merge-target-t-dst')).toBeTruthy()
+  })
+})

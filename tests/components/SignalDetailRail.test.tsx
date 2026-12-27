@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import type { Capture, SelectorOrigin } from '@shared/types'
 import type { SelectorRematchedEvent } from '@shared/ipc'
 import { SignalDetailRail } from '@renderer/components/signals/SignalDetailRail'
@@ -660,5 +660,69 @@ describe('SignalDetailRail merge (#828)', () => {
 
     expect(onMerge).toHaveBeenCalledWith(tagSignal)
     expect(screen.queryByTestId('merge-tag-dialog')).toBeNull()
+  })
+})
+
+describe('SignalDetailRail when a read failed (#683)', () => {
+  const failure = (what: string) => ({
+    what,
+    error: new Error('database is locked'),
+    onRetry: vi.fn()
+  })
+
+  function renderWith(props: Partial<ComponentProps<typeof SignalDetailRail>>) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <SignalDetailRail
+          caseId="case-1"
+          signal={selectorSignal}
+          captures={captures}
+          totalCaptures={4}
+          onToggleEnabled={vi.fn()}
+          onMerge={vi.fn()}
+          {...props}
+        />
+      </QueryClientProvider>
+    )
+  }
+
+  it('shows the failure, not the no-signals copy', () => {
+    const selectorsFailure = failure('selectors')
+    renderWith({ signal: null, failure: selectorsFailure })
+
+    expect(screen.queryByText('No signals in this case')).toBeNull()
+    expect(screen.getByTestId('read-failed').textContent).toContain(
+      'Failed to load selectors: database is locked'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(selectorsFailure.onRetry).toHaveBeenCalledOnce()
+  })
+
+  it('says nothing about the Case before its signals are read', () => {
+    renderWith({ signal: null, signalsRead: false })
+    expect(screen.queryByText('No signals in this case')).toBeNull()
+  })
+
+  it.each([
+    ['the match count', { signal: { ...selectorSignal, count: undefined, captureIds: [] } }],
+    ['the recent matches', { signal: { ...selectorSignal, captureIds: undefined } }],
+    ['the captures', { captures: undefined, totalCaptures: undefined }]
+  ])('does not say there are no matches when %s failed', (_read, props) => {
+    renderWith({ ...props, matchFailure: failure('matches') })
+
+    expect(screen.queryByTestId('signal-appears-empty')).toBeNull()
+    expect(screen.getByTestId('read-failed').textContent).toContain('Failed to load matches')
+    expect(screen.getByTestId('signal-export-csv')).toHaveProperty('disabled', false)
+  })
+
+  it('lists the captures that were read when only the count failed', () => {
+    renderWith({
+      signal: { ...selectorSignal, count: undefined },
+      matchFailure: failure('selector match counts')
+    })
+
+    expect(screen.getByText('Page A')).toBeTruthy()
+    expect(screen.getByText('Matches an unknown number of captures')).toBeTruthy()
   })
 })

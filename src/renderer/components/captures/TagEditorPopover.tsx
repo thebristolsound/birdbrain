@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { ReadFailed } from '@renderer/components/ui'
 import { TagBadge } from '@renderer/components/tags/TagBadge'
 import { useCaptureTagEditor } from '@renderer/components/captures/useCaptureTagEditor'
 import { TAG_COLOR_PRESETS, DEFAULT_TAG_COLOR } from '@renderer/components/tags/tagColors'
@@ -11,7 +12,7 @@ interface Props {
 }
 
 export function TagEditorPopover({ captureId, open, onClose, anchorRef }: Props) {
-  const { tags, allTags, toggleTag, createTag } = useCaptureTagEditor(captureId)
+  const { tags, allTags, isRead, failure, toggleTag, createTag } = useCaptureTagEditor(captureId)
   const [name, setName] = useState('')
   const [color, setColor] = useState(DEFAULT_TAG_COLOR)
   const [showColors, setShowColors] = useState(false)
@@ -37,7 +38,8 @@ export function TagEditorPopover({ captureId, open, onClose, anchorRef }: Props)
 
   if (!open) return null
 
-  const available = allTags.filter((t) => !tags.some((ct) => ct.id === t.id))
+  // Which tags are left to add takes both lists, so none is offered until both are read.
+  const available = isRead ? allTags.filter((t) => !tags.some((ct) => ct.id === t.id)) : []
 
   async function handleCreate() {
     const trimmed = name.trim()
@@ -71,7 +73,8 @@ export function TagEditorPopover({ captureId, open, onClose, anchorRef }: Props)
       )}
 
       <div className="max-h-40 overflow-y-auto py-1">
-        {available.length === 0 && (
+        {failure && <ReadFailed {...failure} compact className="px-3 py-2" />}
+        {isRead && available.length === 0 && (
           <div className="px-3 py-2 text-[11px] text-text-faint">No more tags to add.</div>
         )}
         {available.map((tag) => (

@@ -26,8 +26,16 @@ vi.mock('@renderer/lib/notify', () => ({
 // The rail has its own test file and drags in the Foreground Match Preview's
 // data graph; the shell's job is composing the two cards and the selection.
 vi.mock('@renderer/components/signals/SignalDetailRail', () => ({
-  SignalDetailRail: ({ signal }: { signal: { id: string; name: string } | null }) => (
-    <div data-testid="rail">{signal ? signal.name : 'empty'}</div>
+  SignalDetailRail: ({
+    signal,
+    failure
+  }: {
+    signal: { id: string; name: string } | null
+    failure?: { what: string } | null
+  }) => (
+    <div data-testid="rail" data-failure={failure?.what}>
+      {signal ? signal.name : 'empty'}
+    </div>
   )
 }))
 vi.mock('@renderer/components/signals/AutoCaptureCard', () => ({
@@ -211,11 +219,12 @@ describe('SignalsOverview', () => {
     install({ selectors: { list: vi.fn(async () => []) }, tags: { list: vi.fn(async () => []) } })
     renderScreen()
 
-    await waitFor(() => expect(screen.getByTestId('rail').textContent).toBe('empty'))
+    // Waited for: before the reads answer the cards make no claim (#683).
     expect(
-      screen.getByText('No selectors yet — type a pattern above to add the first.')
+      await screen.findByText('No selectors yet — type a pattern above to add the first.')
     ).toBeTruthy()
-    expect(screen.getByText('No tags yet — name one above to add the first.')).toBeTruthy()
+    expect(screen.getByTestId('rail').textContent).toBe('empty')
+    expect(await screen.findByText('No tags yet — name one above to add the first.')).toBeTruthy()
   })
 
   it('adds a selector from the inline row, stamped as added by hand', async () => {
@@ -941,5 +950,105 @@ describe('tag menu additions', () => {
     await openTagMenu()
     fireEvent.click(screen.getByTestId('context-menu-item-tag-duplicate'))
     await waitFor(() => expect(notifyError).toHaveBeenCalled())
+  })
+})
+
+describe('SignalsOverview when a read fails (#683)', () => {
+  const locked = () =>
+    vi.fn(async () => {
+      throw new Error('database is locked')
+    })
+
+  async function failed(what: string) {
+    const found = await screen.findAllByText(`Failed to load ${what}: database is locked`)
+    return found[0].closest('[data-testid="read-failed"]') as HTMLElement
+  }
+
+  it('shows the failure and a Retry in the Selectors card, and keeps the Tags', async () => {
+    const list = locked()
+    install({ selectors: { list } })
+    renderScreen()
+
+    const notice = await failed('selectors')
+    expect(screen.queryByText(/No selectors yet/)).toBeNull()
+    expect(await screen.findByTestId('signal-row-t1')).toBeTruthy()
+
+    list.mockImplementation((async () => selectors) as never)
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('signal-row-s1')).toBeTruthy()
+  })
+
+  it('shows the failure and a Retry in the Tags card, and keeps the Selectors', async () => {
+    const list = locked()
+    install({ tags: { list } })
+    renderScreen()
+
+    const notice = await failed('tags')
+    expect(screen.queryByText(/No tags yet/)).toBeNull()
+    expect(await screen.findByTestId('signal-row-s1')).toBeTruthy()
+
+    list.mockImplementation((async () => tags) as never)
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('signal-row-t1')).toBeTruthy()
+  })
+
+  it('tells the detail rail about the failure when no signal was read', async () => {
+    install({ selectors: { list: locked() }, tags: { list: vi.fn(async () => []) } })
+    renderScreen()
+
+    await failed('selectors')
+    expect(screen.getByTestId('rail').dataset.failure).toBe('selectors')
+  })
+
+  it('keeps the Selectors with an unknown count when the match counts fail', async () => {
+    install({ selectors: { matchCounts: locked() } })
+    renderScreen()
+
+    await failed('selector match counts')
+    const row = await screen.findByTestId('signal-row-s1')
+    expect(within(row).getByTestId('signal-count').textContent).toBe('—')
+    expect(screen.queryByTitle('No selector matches to export')).toBeNull()
+    expect(screen.getByTestId('export-matches-btn')).toHaveProperty('disabled', false)
+
+    // The delete dialog names no count either.
+    fireEvent.click(within(row).getByLabelText('Delete Acme mentions'))
+    const dialog = await screen.findByTestId('delete-selector-dialog')
+    expect(dialog.textContent).not.toContain('It has not matched any captures yet.')
+    expect(dialog.textContent).toContain('How many captures it has matched is not known.')
+  })
+
+  it.each([
+    ['selectors', 'captureMatrix', 'recent selector matches', 's1', 'Acme mentions'],
+    ['tags', 'captureMatrix', 'recently tagged captures', 't1', 'evidence']
+  ])('draws no empty coverage when %s.%s fails', async (namespace, method, what, id, name) => {
+    install({ [namespace]: { [method]: locked() } })
+    renderScreen()
+
+    await failed(what)
+    const row = await screen.findByTestId(`signal-row-${id}`)
+    const strip = within(row).getByTestId('coverage-strip')
+    expect(strip.getAttribute('aria-label')).toBe(`${name}: recent captures not read`)
+    expect(strip.querySelectorAll('[data-covered]')).toHaveLength(0)
+  })
+
+  it('keeps the Tags with an unknown count when the tag counts fail', async () => {
+    install({ tags: { usageCountsForCase: locked() } })
+    renderScreen()
+
+    await failed('tag counts')
+    const row = await screen.findByTestId('signal-row-t1')
+    expect(within(row).getByTestId('signal-count').textContent).toBe('—')
+  })
+
+  it('draws no empty coverage on any row when the captures read fails', async () => {
+    install({ captures: { list: locked() } })
+    renderScreen()
+
+    await failed('captures')
+    await screen.findByTestId('signal-row-s1')
+    await screen.findByTestId('signal-row-t1')
+    for (const strip of screen.getAllByTestId('coverage-strip')) {
+      expect(strip.getAttribute('aria-label')).toContain('recent captures not read')
+    }
   })
 })

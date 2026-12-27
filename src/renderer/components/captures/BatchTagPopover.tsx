@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Minus, Plus } from 'lucide-react'
+import { ReadFailed } from '@renderer/components/ui'
 import { DEFAULT_TAG_COLOR, TAG_COLOR_PRESETS } from '@renderer/components/tags/tagColors'
 import { notify } from '@renderer/lib/notify'
 import {
@@ -50,7 +51,7 @@ function ariaChecked(state: BatchTagState): boolean | 'mixed' {
  * either way, through the mutation cache.
  */
 export function BatchTagPopover({ caseId, selectedIds, onClose, anchorRef }: BatchTagPopoverProps) {
-  const { rows, total, isLoading, toggleTag, applyTag, createAndApply, isWriting } =
+  const { rows, total, isLoading, failure, toggleTag, applyTag, createAndApply, isWriting } =
     useBatchTagEditor(caseId, selectedIds)
   const [query, setQuery] = useState('')
   const [color, setColor] = useState(DEFAULT_TAG_COLOR)
@@ -181,6 +182,7 @@ export function BatchTagPopover({ caseId, selectedIds, onClose, anchorRef }: Bat
         />
       </div>
 
+      {failure && <ReadFailed {...failure} compact className="px-3 py-2" />}
       <div
         role="menu"
         aria-label="Tags"
@@ -194,12 +196,13 @@ export function BatchTagPopover({ caseId, selectedIds, onClose, anchorRef }: Bat
           window applies what the operator meant to remove.
         */}
         {isLoading && <div className="px-3 py-2 text-[11px] text-text-faint">Loading tags…</div>}
-        {!isLoading && visible.length === 0 && (
+        {!isLoading && !failure && visible.length === 0 && (
           <div className="px-3 py-2 text-[11px] text-text-faint">
             {rows.length === 0 ? 'No tags yet — type a name to create one.' : 'No tag matches.'}
           </div>
         )}
         {!isLoading &&
+          !failure &&
           visible.map(({ tag, count, state }) => (
             <button
               key={tag.id}

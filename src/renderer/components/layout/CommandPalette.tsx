@@ -10,13 +10,15 @@ import { sharingAvailableQueryOptions } from '@renderer/lib/api/sharing'
 import { formatRelativeTimeShort } from '@renderer/lib/formatRelativeTime'
 import { shareActionLabel } from '@renderer/components/sharing/memberModel'
 import { presets } from '@renderer/lib/motion'
-import { trapTab, useModalFocus } from '@renderer/components/ui'
+import {
+  ReadFailed,
+  UnreadValue,
+  failedRead,
+  trapTab,
+  useModalFocus
+} from '@renderer/components/ui'
 import { startTour } from '@renderer/components/onboarding/startTour'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
-
-function pluralCaptures(n: number): string {
-  return `${n} capture${n === 1 ? '' : 's'}`
-}
 
 export function CommandPalette() {
   const open = useAppStore((s) => s.commandPaletteOpen)
@@ -30,6 +32,7 @@ export function CommandPalette() {
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const panelRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   // Set when an arrow key moves the highlight and read once by the effect that scrolls the list.
   // The pointer also moves the highlight, but the row under it is already on screen.
@@ -39,8 +42,10 @@ export function CommandPalette() {
   // pointer, and that row must not take the highlight from the key.
   const keyHoldsHighlight = useRef(false)
 
-  const { data: cases = [] } = useQuery(casesQueryOptions)
-  const { data: captureCounts = {} } = useQuery(captureCountsQueryOptions)
+  const casesRead = useQuery(casesQueryOptions)
+  const cases = casesRead.data ?? []
+  const casesFailure = failedRead(['cases', casesRead])
+  const { data: captureCounts } = useQuery(captureCountsQueryOptions)
   const { data: sharingAvailable } = useQuery(sharingAvailableQueryOptions)
 
   // The open Case's sharing row (docs/design-handoff/2026-10-28-share-a-case/,
@@ -235,6 +240,7 @@ export function CommandPalette() {
             <div className="flex items-center gap-3 border-b border-border px-4 py-3">
               <Search className="h-4 w-4 shrink-0 text-text-faint" />
               <input
+                ref={inputRef}
                 type="text"
                 value={query}
                 onChange={(e) => {
@@ -261,7 +267,16 @@ export function CommandPalette() {
               // pointer takes the highlight again, as before the arrow keys scrolled.
               onWheel={() => (keyHoldsHighlight.current = false)}
             >
-              {filtered.length === 0 ? (
+              {casesFailure ? (
+                <ReadFailed
+                  {...casesFailure}
+                  onRetry={() => {
+                    // The button unmounts with the failure; focus stays in the palette.
+                    inputRef.current?.focus()
+                    casesFailure.onRetry()
+                  }}
+                />
+              ) : !casesRead.data ? null : filtered.length === 0 ? (
                 <div className="px-4 py-8 text-center text-sm text-text-faint">
                   No cases match &ldquo;{query}&rdquo;
                 </div>
@@ -269,7 +284,7 @@ export function CommandPalette() {
                 filtered.map((c, i) => {
                   const isActive = c.id === activeCaseId
                   const isSelected = i === selectedIndex
-                  const count = (captureCounts as Record<string, number>)[c.id] ?? 0
+                  const count = captureCounts && (captureCounts[c.id] ?? 0)
                   return (
                     <button
                       key={c.id}
@@ -295,7 +310,9 @@ export function CommandPalette() {
                       </div>
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">{c.name}</span>
                       <div className="flex shrink-0 items-center gap-2 text-xs text-text-faint">
-                        <span>{pluralCaptures(count)}</span>
+                        <span>
+                          {count ?? <UnreadValue />} {count === 1 ? 'capture' : 'captures'}
+                        </span>
                         <span className="flex items-center gap-1">
                           <Clock className="h-3 w-3" />
                           {formatRelativeTimeShort(c.createdAt, now)}

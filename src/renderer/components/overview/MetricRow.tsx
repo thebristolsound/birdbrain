@@ -1,15 +1,17 @@
 import { Camera, Globe, Target, Tags, FileText } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { UnreadValue } from '@renderer/components/ui'
 import { useCountUpProgress, useScreenEntrance } from '@renderer/lib/motion/entrance'
 
 type MetricKey = 'captures' | 'sources' | 'selectors' | 'tags' | 'notes'
 
+// Undefined is a value that was not read. It shows as unknown, never as 0.
 interface MetricRowProps {
-  captures: number
-  sources: number
-  selectors: number
-  tags: number
-  notes: number
+  captures: number | undefined
+  sources: number | undefined
+  selectors: number | undefined
+  tags: number | undefined
+  notes: number | undefined
   deltas?: Partial<Record<MetricKey, number>>
 }
 
@@ -31,11 +33,18 @@ export function MetricRow({
 }: MetricRowProps) {
   const entering = useScreenEntrance('overview')
   const progress = useCountUpProgress(entering)
-  const values: Record<MetricKey, number> = { captures, sources, selectors, tags, notes }
+  const values: Record<MetricKey, number | undefined> = {
+    captures,
+    sources,
+    selectors,
+    tags,
+    notes
+  }
   return (
     <div className={`flex gap-[var(--d-gap)] ${entering ? 'screen-stagger' : ''}`}>
       {DEFS.map(({ key, label, icon: Icon }) => {
         const delta = deltas[key]
+        const value = values[key]
         return (
           <div
             key={key}
@@ -50,12 +59,12 @@ export function MetricRow({
             <div className="flex items-baseline gap-2">
               <span
                 data-testid={`overview-metric-${key}`}
-                aria-hidden="true"
+                aria-hidden={value !== undefined}
                 className="font-display text-[length:var(--d-metric)] font-extrabold leading-none tracking-tight text-text-primary"
               >
-                {Math.round(values[key] * progress)}
+                {value === undefined ? <UnreadValue /> : Math.round(value * progress)}
               </span>
-              <span className="sr-only">{values[key]}</span>
+              {value !== undefined && <span className="sr-only">{value}</span>}
               {delta ? (
                 <span className="font-mono text-[11px] text-success-fg">+{delta}</span>
               ) : null}

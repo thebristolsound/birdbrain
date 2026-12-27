@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { X } from 'lucide-react'
 import type { Capture } from '@shared/types'
+import { UnreadValue } from '@renderer/components/ui'
 import { CoverageStrip } from '@renderer/components/signals/CoverageStrip'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import type { EntityMenuTarget } from '@renderer/components/contextmenu/entityMenu'
@@ -8,7 +9,8 @@ import { TAG_PALETTE_LABELS, type Signal } from '@renderer/components/signals/si
 
 interface SignalRowProps {
   signal: Signal
-  captures: Capture[]
+  /** Undefined while the captures are unread. */
+  captures: Capture[] | undefined
   selected: boolean
   onSelect: () => void
   onToggleEnabled: () => void
@@ -368,7 +370,7 @@ export function SignalRow({
               isSelector ? 'text-accent' : 'text-text-muted'
             }`}
           >
-            {signal.count}
+            {signal.count ?? <UnreadValue />}
           </span>
         </span>
 

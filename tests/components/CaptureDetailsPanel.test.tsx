@@ -24,7 +24,7 @@ vi.mock('@renderer/components/captures/TagEditorPopover', () => ({
   TagEditorPopover: () => null
 }))
 vi.mock('@renderer/components/notes/NoteEditor', () => ({
-  NoteEditor: () => null
+  NoteEditor: () => <div data-testid="note-editor-stub" />
 }))
 const editorArgs = vi.hoisted(() => vi.fn<(args: { noteId?: string }) => void>())
 vi.mock('@renderer/components/notes/useNoteEditor', () => ({
@@ -1118,5 +1118,60 @@ describe('CaptureDetailsPanel Layers tab', () => {
         .getAllByRole('tab')
         .map((t) => t.textContent)
     ).toEqual(['Pins0'])
+  })
+})
+
+describe('CaptureDetailsPanel when a read fails (#683)', () => {
+  it('puts the failure in place of the note editor, and the editor back after a Retry', async () => {
+    const list = vi.fn(async () => []).mockRejectedValueOnce(new Error('database is locked'))
+    fakeBridge({
+      notes: { list },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: { listFavorites: vi.fn(async () => []) },
+      settings: { get: settingsGet, update: settingsUpdate }
+    })
+    renderPanel()
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load notes: database is locked'
+    )
+    expect(screen.queryByTestId('note-editor-stub')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('note-editor-stub')).toBeTruthy()
+  })
+
+  it('keeps the note editor when a refetch fails with the notes cached', async () => {
+    renderPanel()
+    await screen.findByTestId('note-editor-stub')
+    const notesRead = window.birdbrain.notes as unknown as { list: Mock }
+    notesRead.list.mockRejectedValue(new Error('database is locked'))
+
+    await act(() => client.refetchQueries({ queryKey: queryKeys.notes('case1') }))
+
+    expect(client.getQueryState(queryKeys.notes('case1'))?.status).toBe('error')
+    expect(screen.getByTestId('note-editor-stub')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('does not say there are no tags when the tags read fails', async () => {
+    const getForCapture = vi
+      .fn(async () => [{ id: 't1', name: 'evidence', color: '#22c55e' }])
+      .mockRejectedValueOnce(new Error('database is locked'))
+    fakeBridge({
+      notes: { list: vi.fn(async () => []) },
+      tags: { list: vi.fn(async () => []), getForCapture },
+      captures: { listFavorites: vi.fn(async () => []) },
+      settings: { get: settingsGet, update: settingsUpdate }
+    })
+    renderPanel()
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      "Failed to load this capture's tags: database is locked"
+    )
+    expect(screen.queryByText('No tags yet.')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('evidence')).toBeTruthy()
   })
 })

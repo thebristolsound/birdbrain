@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type { Tag } from '@shared/types'
+import { failedRead } from '@renderer/components/ui'
 import {
   tagSelectionCountsQueryOptions,
   tagsQueryOptions,
@@ -89,6 +90,8 @@ export function useBatchTagEditor(caseId: string, captureIds: string[]) {
     rows,
     total,
     isLoading: tagsQuery.isLoading || countsQuery.isLoading,
+    // Set, the rows are not the selection's membership: an unread count reads as `none` (#683).
+    failure: failedRead(['tags', tagsQuery], ["the selection's tags", countsQuery]),
     toggleTag,
     applyTag,
     createAndApply,

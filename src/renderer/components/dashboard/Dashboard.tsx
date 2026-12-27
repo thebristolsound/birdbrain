@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useAppStore } from '@renderer/stores/appStore'
 import { casesQueryOptions, useCasesMutations } from '@renderer/lib/api/cases'
 import { captureCountsQueryOptions } from '@renderer/lib/api/captures'
+import { failedRead } from '@renderer/components/ui'
 import { useCaseArchiveImport } from '@renderer/components/dashboard/cases/useCaseArchiveImport'
 import { ImportCaseDialog } from '@renderer/components/dashboard/cases/ImportCaseDialog'
 import { HeroSection } from '@renderer/components/dashboard/HeroSection'
@@ -14,8 +15,9 @@ import { DashboardFooter } from '@renderer/components/dashboard/DashboardFooter'
 
 export function Dashboard() {
   const navigate = useNavigate()
-  const { data: cases = [] } = useQuery(casesQueryOptions)
-  const { data: captureCounts = {} } = useQuery(captureCountsQueryOptions)
+  const casesRead = useQuery(casesQueryOptions)
+  const countsRead = useQuery(captureCountsQueryOptions)
+  const cases = casesRead.data
   const { update, remove } = useCasesMutations()
   const connectedToExtension = useAppStore((s) => s.connectedToExtension)
   const extensionVersions = useAppStore((s) => s.extensionVersions)
@@ -79,7 +81,9 @@ export function Dashboard() {
       <div ref={recentCasesRef}>
         <RecentCases
           cases={cases}
-          captureCounts={captureCounts}
+          captureCounts={countsRead.data}
+          casesFailure={failedRead(['cases', casesRead])}
+          countsFailure={failedRead(['capture counts', countsRead])}
           onSelectCase={handleSelectCase}
           onNewCase={handleNewCase}
           onRenameCase={handleRenameCase}
@@ -87,7 +91,7 @@ export function Dashboard() {
         />
       </div>
 
-      {cases.length > 0 && <RecentActivityFeed />}
+      {cases && cases.length > 0 && <RecentActivityFeed />}
 
       <div className="px-8 pb-16">
         <div className="max-w-5xl mx-auto">

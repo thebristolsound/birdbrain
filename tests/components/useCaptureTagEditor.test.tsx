@@ -41,6 +41,24 @@ describe('useCaptureTagEditor', () => {
     expect(result.current.tags.map((t) => t.id)).toEqual(['t1'])
   })
 
+  it('reports a failed read, and refetches it on retry (#683)', async () => {
+    tags.getForCapture.mockRejectedValueOnce(new Error('database is locked'))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result } = renderHook(() => useCaptureTagEditor(captureId), {
+      wrapper: withClient(client)
+    })
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+
+    expect(result.current.captureTagsFailure?.what).toBe("this capture's tags")
+    expect(result.current.captureTagsRead).toBe(false)
+    expect(result.current.failure).not.toBeNull()
+
+    act(() => result.current.captureTagsFailure?.onRetry())
+    await waitFor(() => expect(result.current.captureTagsRead).toBe(true))
+    expect(result.current.captureTagsFailure).toBeNull()
+    expect(result.current.tags.map((t) => t.id)).toEqual(['t1'])
+  })
+
   it('toggleTag adds when missing, removes when present', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const { result } = renderHook(() => useCaptureTagEditor(captureId), {

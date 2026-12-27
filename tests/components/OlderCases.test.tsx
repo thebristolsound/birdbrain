@@ -76,6 +76,25 @@ describe('the Older Cases list', () => {
     expect(sharedLine.textContent).toBe('ARYou own · 4 members')
   })
 
+  // #683
+  it('prints no count for a row whose capture counts were not read', () => {
+    fakeBridge({ sharing: { getMembers: vi.fn(async () => members()) } })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <OlderCases cases={CASES} captureCounts={undefined} {...handlers} />
+      </QueryClientProvider>
+    )
+    for (const row of screen.getAllByTestId('older-case-row')) {
+      expect(within(row).queryByText('0')).toBeNull()
+      expect(within(row).getByLabelText('Not read')).toBeTruthy()
+    }
+  })
+
+  it('prints 0 for a Case the counts were read without', () => {
+    renderList(CASES)
+    expect(within(screen.getAllByTestId('older-case-row')[1]).getByText('0')).toBeTruthy()
+  })
+
   it('opens the Case from the row and the card’s menu from an always-visible kebab', () => {
     renderList(CASES)
     const [row] = screen.getAllByTestId('older-case-row')

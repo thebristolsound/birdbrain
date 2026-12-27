@@ -7,7 +7,9 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  ReadFailed,
+  failedRead
 } from '@renderer/components/ui'
 import { tagsQueryOptions, useTagsMutations } from '@renderer/lib/api/tags'
 import { TAG_PALETTE } from '@renderer/components/signals/signalsModel'
@@ -33,12 +35,13 @@ interface MergeTagDialogProps {
 // action registry lands (ruling R13): the registry's 'Merge into…' entry opens
 // it the same way the rail button below does.
 export function MergeTagDialog({ open, onOpenChange, source, onMerged }: MergeTagDialogProps) {
-  const { data: tags = [] } = useQuery(tagsQueryOptions)
+  const tagsRead = useQuery(tagsQueryOptions)
+  const tagsFailure = failedRead(['tags', tagsRead])
   const { merge } = useTagsMutations()
   const [targetId, setTargetId] = useState<string | null>(null)
 
-  const targets = tags.filter((tag) => tag.id !== source.id)
-  const target = targets.find((tag) => tag.id === targetId)
+  const targets = tagsRead.data?.filter((tag) => tag.id !== source.id)
+  const target = targets?.find((tag) => tag.id === targetId)
 
   function close() {
     setTargetId(null)
@@ -70,7 +73,9 @@ export function MergeTagDialog({ open, onOpenChange, source, onMerged }: MergeTa
           </DialogDescription>
         </DialogHeader>
 
-        {targets.length === 0 ? (
+        {tagsFailure ? (
+          <ReadFailed {...tagsFailure} />
+        ) : !targets ? null : targets.length === 0 ? (
           <p data-testid="merge-tag-empty" className="text-sm text-text-muted">
             There is no other tag to merge into. Create the surviving tag first.
           </p>

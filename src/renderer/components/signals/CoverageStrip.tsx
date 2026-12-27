@@ -1,10 +1,11 @@
 import type { Capture } from '@shared/types'
+import { UnreadValue } from '@renderer/components/ui'
 
 interface CoverageStripProps {
-  /** The recent captures, newest first — one cell each. */
-  captures: Capture[]
-  /** Which of those this signal covers. */
-  captureIds: string[]
+  /** The recent captures, newest first — one cell each. Undefined while unread. */
+  captures: Capture[] | undefined
+  /** Which of those this signal covers. Undefined while unread. */
+  captureIds: string[] | undefined
   /** Fill for a covered cell: the tag's own colour, or the accent. */
   fill: string
   label: string
@@ -14,6 +15,19 @@ interface CoverageStripProps {
 // shape, not as data: the point is whether a selector fires across the case or
 // only at one end of it.
 export function CoverageStrip({ captures, captureIds, fill, label }: CoverageStripProps) {
+  // An empty cell says the signal missed that capture, so an unread strip draws none.
+  if (!captures || !captureIds) {
+    return (
+      <div
+        className="shrink-0 text-xs text-text-faint"
+        role="img"
+        aria-label={`${label}: recent captures not read`}
+        data-testid="coverage-strip"
+      >
+        <UnreadValue />
+      </div>
+    )
+  }
   const covered = new Set(captureIds)
 
   return (

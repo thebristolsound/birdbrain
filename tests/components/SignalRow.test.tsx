@@ -469,3 +469,23 @@ describe('SignalRow rendering', () => {
     expect(onCopyPattern).toHaveBeenCalledOnce()
   })
 })
+
+describe('SignalRow with matches that were not read (#683)', () => {
+  it('prints no 0 and draws no empty coverage', () => {
+    renderRow({ ...selectorSignal, count: undefined, captureIds: undefined })
+
+    expect(screen.getByTestId('signal-count').textContent).toBe('—')
+    const strip = screen.getByTestId('coverage-strip')
+    expect(strip.getAttribute('aria-label')).toBe('acme: recent captures not read')
+    expect(strip.querySelectorAll('[data-covered]')).toHaveLength(0)
+  })
+
+  it('leaves the match export enabled in the row menu', async () => {
+    const { onExportMatches } = renderRow({ ...selectorSignal, count: undefined })
+    fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
+
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Export matches/ }))
+
+    await waitFor(() => expect(onExportMatches).toHaveBeenCalledOnce())
+  })
+})

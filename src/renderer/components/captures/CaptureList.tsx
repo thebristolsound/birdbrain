@@ -7,7 +7,7 @@ import {
   captureMatchingSelectorsQueryOptions
 } from '@renderer/lib/api/captures'
 import { tagsQueryOptions, tagUsageCountsForCaseQueryOptions } from '@renderer/lib/api/tags'
-import { Button, Skeleton } from '@renderer/components/ui'
+import { Button, ReadFailed, Skeleton, failedRead } from '@renderer/components/ui'
 import { presets, STAGGER_INTERVAL, STAGGER_VISIBLE_CAP } from '@renderer/lib/motion'
 import { useAppStore } from '@renderer/stores/appStore'
 import { useFavorites } from '@renderer/hooks/useFavorites'
@@ -144,10 +144,14 @@ export function CaptureList({
   // uses, not every tag in the app — a tag no capture here carries would filter
   // the list to nothing — plus any already-picked tag, so a filter can never
   // become unreachable to untick after its last capture loses it.
-  const { data: allTags = [] } = useQuery(tagsQueryOptions)
-  const { data: tagUsage = {} } = useQuery(tagUsageCountsForCaseQueryOptions(caseId))
+  const tagsRead = useQuery(tagsQueryOptions)
+  const tagUsageRead = useQuery(tagUsageCountsForCaseQueryOptions(caseId))
+  const allTags = tagsRead.data
+  const tagUsage = tagUsageRead.data
+  const tagsFailure = failedRead(['tags', tagsRead], ['tag counts', tagUsageRead])
   const filterableTags = useMemo(
-    () => allTags.filter((t) => (tagUsage[t.id] ?? 0) > 0 || activeTagFilters.includes(t.id)),
+    () =>
+      (allTags ?? []).filter((t) => (tagUsage?.[t.id] ?? 0) > 0 || activeTagFilters.includes(t.id)),
     [allTags, tagUsage, activeTagFilters]
   )
 
@@ -359,13 +363,17 @@ export function CaptureList({
                     <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-text-faint">
                       Tags
                     </div>
+                    {tagsFailure && <ReadFailed {...tagsFailure} compact className="px-3 py-1.5" />}
                     {filterableTags.length === 0 ? (
-                      <div
-                        data-testid="capture-list-filter-no-tags"
-                        className="px-3 py-1.5 text-[11px] text-text-faint"
-                      >
-                        No tags in this case
-                      </div>
+                      allTags &&
+                      tagUsage && (
+                        <div
+                          data-testid="capture-list-filter-no-tags"
+                          className="px-3 py-1.5 text-[11px] text-text-faint"
+                        >
+                          No tags in this case
+                        </div>
+                      )
                     ) : (
                       <div className="max-h-36 overflow-y-auto">
                         {filterableTags.map((tag) => {

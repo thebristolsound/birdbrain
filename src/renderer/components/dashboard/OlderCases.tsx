@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { Case } from '@shared/types'
 import { cn } from '@renderer/lib/utils'
+import { UnreadValue } from '@renderer/components/ui'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { membersQueryOptions } from '@renderer/lib/api/sharing'
 import { getCaseTypeStyle } from '@renderer/components/dashboard/caseTypeStyle'
@@ -20,7 +21,8 @@ export const RECENT_CASE_COUNT = 3
 // fewer.
 interface OlderCasesProps {
   cases: Case[]
-  captureCounts: Record<string, number>
+  /** Undefined while the counts are unread. */
+  captureCounts: Record<string, number> | undefined
   onSelectCase: (id: string) => void
   onRenameCase: (id: string, name: string) => void
   onDeleteCase: (id: string) => void
@@ -55,7 +57,7 @@ export function OlderCases({
         <OlderCaseRow
           key={c.id}
           caseData={c}
-          captureCount={captureCounts[c.id] || 0}
+          captureCount={captureCounts && (captureCounts[c.id] ?? 0)}
           nowMs={nowMs}
           onSelect={() => onSelectCase(c.id)}
           onRename={onRenameCase}
@@ -68,7 +70,7 @@ export function OlderCases({
 
 interface OlderCaseRowProps {
   caseData: Case
-  captureCount: number
+  captureCount: number | undefined
   nowMs: number
   onSelect: () => void
   onRename: (id: string, name: string) => void
@@ -136,7 +138,7 @@ function OlderCaseRow({
           </>
         )}
       </div>
-      <span className="tabular-nums text-text-muted">{captureCount}</span>
+      <span className="tabular-nums text-text-muted">{captureCount ?? <UnreadValue />}</span>
       {shared ? (
         <CaseRoleLine shared members={members} nowMs={nowMs} />
       ) : (

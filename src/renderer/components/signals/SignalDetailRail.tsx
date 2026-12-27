@@ -7,6 +7,7 @@ import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { exportSelectorMatches } from '@renderer/lib/api/selectors'
 import { notify } from '@renderer/lib/notify'
 import { ExportIcon } from '@renderer/components/export/exportIcon'
+import { ReadFailed, type ReadFailure } from '@renderer/components/ui'
 import { useForegroundMatchPreview } from '@renderer/components/selectors/useForegroundMatchPreview'
 import { ORIGIN_ICON, ORIGIN_LABEL } from '@renderer/components/selectors/selectorOrigin'
 import { useTagsMutations } from '@renderer/lib/api/tags'
@@ -23,9 +24,15 @@ import {
 interface SignalDetailRailProps {
   caseId: string
   signal: Signal | null
-  /** The recent captures the coverage window is drawn from, newest first. */
-  captures: Capture[]
-  totalCaptures: number
+  /** The selectors or tags read that failed, shown when there is no signal to describe. */
+  failure?: ReadFailure | null
+  /** Whether the selectors and tags were both read, so that no signal means there are none. */
+  signalsRead?: boolean
+  /** The recent captures the coverage window is drawn from, newest first. Undefined while unread. */
+  captures: Capture[] | undefined
+  totalCaptures: number | undefined
+  /** The read behind this signal's matches that failed, if one did. */
+  matchFailure?: ReadFailure | null
   onToggleEnabled: (signal: Signal) => void
   /**
    * Start a tag merge with this tag as the source. The dialog lives on the
@@ -57,8 +64,11 @@ function hostOf(url: string): string {
 export function SignalDetailRail({
   caseId,
   signal,
+  failure,
+  signalsRead = true,
   captures,
   totalCaptures,
+  matchFailure,
   onToggleEnabled,
   onMerge
 }: SignalDetailRailProps) {
@@ -93,6 +103,14 @@ export function SignalDetailRail({
     if (selectorId) void run(pattern, patternIsRegex, selectorId)
   }, [selectorId, pattern, patternIsRegex])
 
+  if (!signal && (failure || !signalsRead)) {
+    return (
+      <aside className="w-[360px] shrink-0 overflow-y-auto border-l border-border bg-surface">
+        {failure && <ReadFailed {...failure} />}
+      </aside>
+    )
+  }
+
   if (!signal) {
     return (
       <aside className="w-[360px] shrink-0 overflow-y-auto border-l border-border bg-surface">
@@ -112,8 +130,11 @@ export function SignalDetailRail({
   }
 
   const OriginIcon = signal.origin ? ORIGIN_ICON[signal.origin] : null
-  const appearsIn = captures.filter((capture) => signal.captureIds.includes(capture.id))
-  const hiddenCount = Math.max(0, signal.count - appearsIn.length)
+  const { captureIds } = signal
+  const appearsIn = captureIds && captures?.filter((capture) => captureIds.includes(capture.id))
+  // No capture in the recent window is "No matches yet" only when the case-wide count was read.
+  const matchesRead = appearsIn && (appearsIn.length > 0 || signal.count !== undefined)
+  const hiddenCount = Math.max(0, (signal.count ?? 0) - (appearsIn?.length ?? 0))
   const examples = [
     ...new Set((previews ?? []).flatMap((p) => p.matches.map((m) => m.matchText)))
   ].slice(0, 6)
@@ -250,7 +271,9 @@ export function SignalDetailRail({
 
         <div>
           <div className={BLOCK_LABEL}>Appears in</div>
-          {appearsIn.length === 0 ? (
+          {!matchesRead ? (
+            matchFailure && <ReadFailed {...matchFailure} compact />
+          ) : appearsIn.length === 0 ? (
             <div
               data-testid="signal-appears-empty"
               className="rounded border border-dashed border-border p-3.5 text-center text-[11px] text-text-faint"

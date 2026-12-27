@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Note, Selector, Tag } from '@shared/types'
@@ -8,7 +8,9 @@ import { QuickNotesBlock } from '@renderer/components/overview/QuickNotesBlock'
 import { OverviewTagsBlock } from '@renderer/components/overview/OverviewTagsBlock'
 import { OverviewSelectorsBlock } from '@renderer/components/overview/OverviewSelectorsBlock'
 import { SinceLastVisitBanner } from '@renderer/components/overview/SinceLastVisitBanner'
+import { MetricRow } from '@renderer/components/overview/MetricRow'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
 
 const note = (over: Partial<Note>): Note => ({
   id: 'n1',
@@ -267,5 +269,34 @@ describe('SinceLastVisitBanner', () => {
 
     fireEvent.click(screen.getByText(/Review 10/))
     expect(onReview).toHaveBeenCalled()
+  })
+})
+
+describe('MetricRow with a value that was not read (#683)', () => {
+  it('shows a placeholder and does not count it up', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame', 'performance'] })
+    stubMatchMedia()
+    render(<MetricRow captures={undefined} sources={undefined} selectors={8} tags={0} notes={2} />)
+    const text = (key: string) => screen.getByTestId(`overview-metric-${key}`).textContent
+
+    expect(text('captures')).toBe('—')
+    act(() => vi.advanceTimersByTime(300))
+    expect(text('captures')).toBe('—')
+    act(() => vi.advanceTimersByTime(900))
+    expect(text('captures')).toBe('—')
+    expect(text('sources')).toBe('—')
+    expect(text('selectors')).toBe('8')
+    // A read that found none still says so.
+    expect(text('tags')).toBe('0')
+    vi.useRealTimers()
+  })
+})
+
+describe('OverviewSelectorsBlock with counts that were not read (#683)', () => {
+  it('keeps the rows and claims no 0', () => {
+    render(<OverviewSelectorsBlock selectors={[selector({})]} matchCounts={undefined} />)
+    const row = screen.getByTestId('overview-selector-row')
+
+    expect(row.textContent).toBe('acme— Captures')
   })
 })

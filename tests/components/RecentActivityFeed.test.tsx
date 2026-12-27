@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { RecentActivityEvent } from '@shared/types'
@@ -149,5 +149,50 @@ describe('RecentActivityFeed', () => {
     const rows = await screen.findAllByTestId('recent-activity-row')
     expect(rows[0].innerHTML).toContain('text-hue-pink-fg')
     expect(rows[1].innerHTML).toContain('text-accent')
+  })
+})
+
+describe('RecentActivityFeed when the read fails (#683)', () => {
+  it('shows the failure and a Retry, not the empty copy, when the read fails', async () => {
+    const { recentActivity } = renderFeed([captureEvent])
+    cleanup()
+    recentActivity.mockClear()
+    recentActivity.mockRejectedValueOnce(new Error('database is locked'))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <RecentActivityFeed />
+      </QueryClientProvider>
+    )
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+
+    expect(screen.queryByTestId('recent-activity-empty')).toBeNull()
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load recent activity: database is locked'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findAllByTestId('recent-activity-row')).toHaveLength(1)
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('keeps the rows on screen when a refetch fails', async () => {
+    const recentActivity = vi.fn(async () => [captureEvent])
+    fakeBridge({ cases: { recentActivity } })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <RecentActivityFeed />
+      </QueryClientProvider>
+    )
+    await screen.findByTestId('recent-activity-row')
+
+    recentActivity.mockRejectedValueOnce(new Error('database is locked'))
+    await act(() => client.refetchQueries())
+
+    expect(client.getQueryCache().getAll()[0].state.status).toBe('error')
+    expect(screen.getAllByTestId('recent-activity-row')).toHaveLength(1)
+    expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 })

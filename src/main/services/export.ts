@@ -31,6 +31,7 @@ import {
 import {
   annotateScreenshot,
   covers,
+  mayHoldRedaction,
   planAnnotations,
   summarizeAnnotations
 } from '@main/services/reportAnnotations'
@@ -469,14 +470,19 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   const index = buildTrustedTimeIndex(caseDir, listExhibits(caseId))
   const annotated = annotatedAmong(caseId, captures)
   const hasArrived = annotated.length > 0 ? arrivedCaptures(caseId) : () => false
+  const layers = annotated.map(({ id }) => ({
+    id,
+    authors: getAnnotationsByAuthor(id, hasArrived(id))
+  }))
   return {
     ...resolveExportTrustedTime(captures, index).preflight,
     // Never scoped to the selection: every export that carries the Manifest
     // carries all of it (ADR-0009), deleted Captures' entries included.
     deletedCaptures: readDeletedCaptures(caseDir),
-    annotations: summarizeAnnotations(
-      annotated.map(({ id }) => getAnnotationsByAuthor(id, hasArrived(id)))
-    )
+    annotations: {
+      ...summarizeAnnotations(layers.map(({ authors }) => authors)),
+      pagesLeftOutCount: pagesLeftOut(captures, partlyHidden(layers, new Set())).size
+    }
   }
 }
 
@@ -631,24 +637,38 @@ function arrivedCaptures(caseId: string): (captureId: string) => boolean {
 }
 
 /**
- * The Captures whose small preview image a Working Copy leaves out: it is made from the screenshot
- * as captured, and would show what a Redaction hides. That is each Capture with a Redaction to
- * print, and each whose image this export leaves out.
+ * The Captures a Redaction hides part of, by row id. A Working Copy leaves out the thumbnail and
+ * the saved page of each (#2615): both are as captured, and would show what the Redaction hides.
+ * That is each Capture with a Redaction to print or an annotation that could be one, and each whose
+ * image this export leaves out.
+ *
+ * `stored` holds the stored annotations, since an export without screenshots draws none. `drawn`
+ * is what this export drew, which the dialog's count has not got.
  */
-function withoutThumbnails(
-  captures: Capture[],
+function partlyHidden(
+  stored: ReadonlyArray<{ id: string; authors: readonly AuthorAnnotations[] }>,
   without: ReadonlySet<AnnotationGroup>,
-  data: ExportData
+  drawn?: ExportData
 ): Set<string> {
-  const hidden = captures.filter(({ id }) => {
-    const printed = data.annotations.get(id)
-    if (printed && !data.screenshots.has(id)) return true
+  const hidden = stored.filter(({ id, authors }) => {
+    const printed = drawn?.annotations.get(id)
+    if (printed && !drawn?.screenshots.has(id)) return true
     if (printed?.drawn.some(({ counts }) => counts.redact)) return true
-    // Asked of the stored annotations as well, since an export without screenshots draws none.
-    const { drawn, undrawn } = planAnnotations(getAnnotationsByAuthor(id), '', without)
-    return undrawn?.redaction || drawn.some(({ counts }) => counts.redact)
+    return mayHoldRedaction(authors, without)
   })
   return new Set(hidden.map(({ id }) => id))
+}
+
+/**
+ * Those of the Captures in `hidden` that have a saved page to leave out. The dialog counts them and
+ * the Working Copy names them. The file is looked for and not read.
+ */
+function pagesLeftOut(captures: Capture[], hidden: ReadonlySet<string>): Set<string> {
+  const { artifactPaths, existsRelative } = defaultCaptureStore
+  const held = captures.filter(
+    ({ id, caseId }) => hidden.has(id) && existsRelative(artifactPaths(caseId, id, 'mhtml').rel)
+  )
+  return new Set(held.map(({ id }) => id))
 }
 
 // Creating a Case writes no Case directory, and pooling a file writes only the
@@ -1100,9 +1120,16 @@ export async function generateReport(
   data.entriesUnderCarriedKeys = signingKeyRanges(manifest.entries, getPublicKeyPem()).some(
     ({ carriedByImportAt }) => carriedByImportAt !== null
   )
-  const thumbless = workingCopy
-    ? withoutThumbnails(annotatedCaptures, withoutGroups, data)
-    : new Set<string>()
+  // Asked of every Capture and not of `annotatedCaptures`: one first annotated since that list was
+  // read is drawn above all the same.
+  const hidden =
+    workingCopy && options.include.annotations === 'burned'
+      ? partlyHidden(
+          captures.map(({ id }) => ({ id, authors: getAnnotationsByAuthor(id) })),
+          withoutGroups,
+          data
+        )
+      : new Set<string>()
   // The one decision of what this export encloses, read by the report,
   // evidence.json, the Certification and the zip builders. An Evidence Package
   // encloses every screenshot a signed capture entry anchors, whatever
@@ -1117,6 +1144,7 @@ export async function generateReport(
           ? {
               kind: 'working-copy',
               pageArchives: options.include.captures,
+              pagesHeldBack: hidden,
               // The copy the report would reproduce: annotation-burned when
               // the option says so.
               operatorScreenshots: new Map(
@@ -1131,7 +1159,7 @@ export async function generateReport(
     derivedFiles: new Map(
       [...derivedByExhibitId].map(([id, files]) => [
         id,
-        thumbless.has(id)
+        hidden.has(id)
           ? files.filter(({ derivation }) => derivation !== THUMBNAIL_DERIVATION)
           : files
       ])
@@ -1194,6 +1222,7 @@ export async function generateReport(
       purposeOrAuthority: options.purposeOrAuthority,
       notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
       pinNotesLeftOut,
+      pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
       deletedCaptureIds: new Set(
         (notes ?? []).flatMap(({ captureId }) =>
           captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
@@ -1296,6 +1325,8 @@ interface PackageMeta {
   notes: Note[] | null
   // Pin notes left out of notes.md because this export does not include pins (#2540).
   pinNotesLeftOut: number
+  // The Captures whose saved page a Working Copy leaves out, by row id (#2615).
+  pagesLeftOut: ReadonlySet<string>
   deletedCaptureIds: ReadonlySet<string>
 }
 
@@ -2086,11 +2117,16 @@ const WORKING_COPY_STATEMENT =
   'evidence package: it contains no certification, no signed manifest, no signing key and ' +
   'no verification materials, and it cannot be verified.'
 
+const PAGE_LEFT_OUT =
+  'The saved page is left out, because this Capture has a Redaction and the page would show ' +
+  'what it hides.'
+
 /**
  * The Working Copy zip (#399, ADR-0010): page archives, the operator-facing
  * screenshots, operator notes, and the WORKING-COPY.json marker that names the
  * class — nothing else. Unlike the Evidence Package's, its page archives ship
- * only when include.captures is set (#844). No manifest.jsonl, no report, no
+ * only when include.captures is set (#844), and the page of a Capture that a
+ * Redaction hides part of does not (#2615). No manifest.jsonl, no report, no
  * certification, no signing key, no evidence.json, no VERIFY.md and no TSA
  * material: every one of those is evidentiary-shaped, and shipping any of them
  * would blur the two classes back together.
@@ -2124,6 +2160,7 @@ function buildWorkingCopyZip(
       url: capture.url,
       capturedAt: capture.timestamp,
       pagePath: pageArchive?.path ?? null,
+      ...(meta.pagesLeftOut.has(capture.id) && { pageLeftOut: PAGE_LEFT_OUT }),
       screenshotPath: screenshot?.path ?? null,
       // The only place a Working Copy can say it, having no report. Absent when nothing is missing.
       ...(leftOut.length > 0 && { annotationsLeftOut: leftOut }),

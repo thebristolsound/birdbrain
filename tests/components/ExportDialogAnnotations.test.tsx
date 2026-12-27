@@ -35,6 +35,7 @@ const SUMMARY: AnnotationSummary = {
   captureCount: 3,
   groups: { boxes: 4, highlights: 1, labels: 2, strokes: 0, pins: 5, redactions: 4 },
   redactedCaptureCount: 2,
+  pagesLeftOutCount: 3,
   unverifiedAuthors: []
 }
 const PREFLIGHT: ExportDialogPreflight = {
@@ -194,8 +195,9 @@ describe('annotations in the report', () => {
     )
     fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
     expect(section().textContent).toContain(
-      'Solid black in the report and in the copied screenshots. The Case keeps every original.'
+      'Solid black in the copied screenshots. The Case keeps every original.'
     )
+    expect(section().textContent).not.toContain('Solid black in the report')
     expect(section().textContent).not.toContain('The Evidence Package keeps every original.')
   })
 
@@ -265,6 +267,101 @@ describe('annotations in the report', () => {
   })
 })
 
+// #2615: the saved page would show what a Redaction hides in the copied screenshot.
+describe('the saved pages a Working Copy leaves out', () => {
+  const line = () => screen.queryByTestId('export-pages-left-out')?.textContent ?? null
+  const choose = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }))
+  const customise = () =>
+    fireEvent.click(screen.getByRole('button', { name: /^(Customise contents|Custom selection)$/ }))
+  const untick = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name }))
+  const read = () => screen.findByText('Whole Case · 12 Captures')
+  const holding = (pagesLeftOutCount: number): ExportDialogPreflight => ({
+    ...PREFLIGHT,
+    annotations: { ...SUMMARY, pagesLeftOutCount }
+  })
+  const SOME =
+    'The saved pages of 3 Captures are left out, because the pages would show what a Redaction ' +
+    'hides.'
+  const UNCOUNTED =
+    'The saved page of each Capture with a Redaction is left out, because the page would show ' +
+    'what the Redaction hides.'
+
+  it.each([
+    [0, null],
+    [
+      1,
+      'The saved page of 1 Capture is left out, because the page would show what a Redaction hides.'
+    ],
+    [3, SOME]
+  ])('says how many before the export: %i', async (count, expected) => {
+    preflight.mockResolvedValue(holding(count))
+    renderDialog()
+    await read()
+    choose(/^Working Copy/)
+
+    expect(line()).toBe(expected)
+  })
+
+  it('says it with Screenshots off as well', async () => {
+    renderDialog()
+    await read()
+    choose(/^Working Copy/)
+    customise()
+    untick('Screenshots')
+
+    expect(screen.queryByTestId('export-annotations')).toBeNull()
+    expect(line()).toBe(SOME)
+  })
+
+  it('says it without a number when the count could not be read', async () => {
+    preflight.mockRejectedValue(new Error('manifest unreadable'))
+    renderDialog()
+    choose(/^Working Copy/)
+
+    await waitFor(() => expect(line()).toBe(UNCOUNTED))
+  })
+
+  it('says nothing while the count is still being read', () => {
+    preflight.mockReturnValue(new Promise(() => {}))
+    renderDialog()
+    choose(/^Working Copy/)
+
+    expect(line()).toBeNull()
+  })
+
+  it('says nothing for an Evidence Package or a Case Archive', async () => {
+    renderDialog()
+    await read()
+    expect(line()).toBeNull()
+
+    choose(/^Working Copy/)
+    expect(line()).toBe(SOME)
+    choose(/^Case Archive/)
+    expect(line()).toBeNull()
+  })
+
+  it('says nothing with page archives off', async () => {
+    renderDialog()
+    await read()
+    choose(/^Working Copy/)
+    customise()
+    untick('Captures (page archives)')
+
+    expect(line()).toBeNull()
+  })
+
+  it('says nothing with Redactions off, with or without Screenshots', async () => {
+    renderDialog()
+    await read()
+    choose(/^Working Copy/)
+    fireEvent.click(toggle('Redactions'))
+    expect(line()).toBeNull()
+    customise()
+    untick('Screenshots')
+    expect(line()).toBeNull()
+  })
+})
+
 describe('annotations that cannot be drawn', () => {
   const prompt = () => screen.findByTestId('export-undrawn')
 
@@ -310,6 +407,41 @@ describe('annotations that cannot be drawn', () => {
       '1 Capture has a Redaction that cannot be drawn. Its image would show what the Redaction ' +
         'hides, so it is left out of the report.'
     )
+  })
+
+  describe('in a Working Copy', () => {
+    const askedOf = async (undrawn: UndrawnCapture[], pageArchives = true) => {
+      generateReport.mockResolvedValue({ canceled: false, undrawn })
+      renderDialog()
+      fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
+      if (!pageArchives) {
+        fireEvent.click(screen.getByRole('button', { name: 'Customise contents' }))
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Captures (page archives)' }))
+      }
+      exportNow()
+      return (await screen.findByTestId('export-undrawn-redactions')).textContent
+    }
+
+    it('says that the saved page is left out as well as the image', async () => {
+      expect(await askedOf([BOX, REDACTED])).toBe(
+        '1 Capture has a Redaction that cannot be drawn. Its image and its saved page would ' +
+          'show what the Redaction hides, so both are left out of the Working Copy.'
+      )
+    })
+
+    it('says so of more than one', async () => {
+      expect(await askedOf([REDACTED, { ...REDACTED, captureId: 'cap-c' }])).toBe(
+        '2 Captures have a Redaction that cannot be drawn. Their images and their saved pages ' +
+          'would show what the Redactions hide, so they are left out of the Working Copy.'
+      )
+    })
+
+    it('names only the image with page archives off', async () => {
+      expect(await askedOf([REDACTED], false)).toBe(
+        '1 Capture has a Redaction that cannot be drawn. Its image would show what the ' +
+          'Redaction hides, so it is left out of the Working Copy.'
+      )
+    })
   })
 
   it('returns to the form on Cancel, with the switches kept and nothing more sent', async () => {

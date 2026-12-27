@@ -11,6 +11,7 @@ import { listExhibits } from '@main/services/db/exhibitRepo'
 import { insertDerivedFile } from '@main/services/db/derivedFileRepo'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { createNote } from '@main/services/db/noteRepo'
+import { saveAnnotations } from '@main/services/annotations'
 import { ensureCaseDir, getStorageRoot, initStorage } from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { appendManifestEntry, initManifest, readEntries } from '@main/services/manifest'
@@ -39,7 +40,7 @@ import { seedUnanchoredDerivedFile } from '../../helpers/mixedKindCase'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 
 // The known answers of `generateReport` (ADR-0004, ADR-0014): two fixed Cases, exported as
-// eleven packages and one standalone HTML report, with every byte of every output pinned in
+// thirteen packages and one standalone HTML report, with every byte of every output pinned in
 // tests/fixtures/export-known-answer/answers.json. A change that alters any member of any
 // package, the order of the members, or the Package Hash fails here and names the member.
 // The standalone report is pinned once, with Captures, screenshots, the audit trail and notes
@@ -52,9 +53,9 @@ import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 // zip, the Package Hash the `export` Manifest Entry signs, and what Package Verification
 // says of the unpacked zip: its outcome, and every check it ran with the status it ended in.
 //
-// One Case is written through the app's own writers and three shared test helpers. Ten
-// answers export it, and an eleventh exports the copy an archive import makes of it, whose rows
-// the import renamed. The other is a Shared Case whose two chains this file writes by hand,
+// One Case is written through the app's own writers and three shared test helpers. Eleven
+// answers export it, one of them with a Redaction on one Capture, and two more export the copy an
+// archive import makes of it, whose rows the import renamed. The other is a Shared Case whose two chains this file writes by hand,
 // and one answer exports that. What the helpers write is part of each answer that encloses
 // or reports it: `seedEngineCapture` with the `ENGINE_FILES` and `ENGINE_CAPTURE_ID` of
 // tests/helpers/captureEnginePackage.ts, `seedUnanchoredDerivedFile` and
@@ -84,9 +85,10 @@ import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 //
 // Not covered: burned annotations and thumbnails made at export or ingest, because sharp's
 // encoded bytes differ between the system build some machines test with and the prebuilt
-// one CI uses (docs/agents/testing.md, "sharp under Electron on Linux"). The three answers for
-// the Export dialog's selections pass `annotations: 'burned'` over a Case that holds no
-// annotation, so nothing is burned in them.
+// one CI uses (docs/agents/testing.md, "sharp under Electron on Linux"). Four answers pass
+// `annotations: 'burned'`, and nothing is burned in them. The three for the Export dialog's
+// selections export a Case that holds no annotation, and the one that holds a Redaction is exported
+// without screenshots.
 
 const ids = vi.hoisted(() => {
   let scope = 0
@@ -902,6 +904,28 @@ describe.skipIf(sep !== '/')('export known answers', () => {
     expect(zip.has(PACKAGE_ROOT_FILES.notes)).toBe(true)
     expect(answer.verification.outcome).toBe('not-verifiable')
     expectKnownAnswer('dialog-working-copy', answer)
+  })
+
+  // The page, the thumbnail and the reason in the marker (#2615). Screenshots are off, so
+  // nothing is drawn and no encoder's bytes are in the answer.
+  it('pins a Working Copy that leaves out the page of a redacted Capture', async () => {
+    const { caseId, page, plain, engine } = await seedLocalCase()
+    saveAnnotations({
+      captureId: page.id,
+      shapes: [{ kind: 'redact', id: 'r', x: 10, y: 10, w: 20, h: 20, mode: 'solid' }],
+      imageWidth: 100,
+      imageHeight: 100
+    })
+    const { answer, zip } = await exportZip(caseId, {
+      exportClass: 'working-copy',
+      include: dialogInclude({ screenshots: false, auditTrail: false })
+    })
+
+    expect(names(zip, 'pages').sort()).toEqual(
+      [plain.id, engine.id].map((id) => `pages/${id}.mhtml`).sort()
+    )
+    expect(answer.verification.outcome).toBe('not-verifiable')
+    expectKnownAnswer('working-copy-redacted-page', answer)
   })
 
   // Last on purpose: it reads what the tests above produced. A test that was removed or

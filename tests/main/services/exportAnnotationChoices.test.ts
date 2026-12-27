@@ -9,6 +9,8 @@ import {
   UndrawnAnnotations
 } from '@main/services/export'
 import { getDb } from '@main/services/db/core'
+import { listCaptures } from '@main/services/db/captureRepo'
+import { getStorageRoot } from '@main/services/storage'
 import {
   annotatedCase,
   BLACK,
@@ -22,12 +24,19 @@ import {
 
 // #2550: which groups of annotations an export draws, and what it does when some cannot be.
 
-const burn = vi.hoisted(() => ({ fail: [] as string[] }))
+const burn = vi.hoisted(() => ({
+  fail: [] as string[],
+  // Runs once, while the next picture is drawn.
+  during: undefined as (() => void) | undefined
+}))
 vi.mock('@main/services/burnAnnotations', async (original) => {
   const real = await original<typeof import('@main/services/burnAnnotations')>()
   return {
     ...real,
     burnAnnotations: (...args: Parameters<typeof real.burnAnnotations>) => {
+      const { during } = burn
+      burn.during = undefined
+      during?.()
       const [, ...layers] = args
       const drawn = layers.flatMap(({ shapes }) => shapes.map(({ kind }) => kind as string))
       if (burn.fail.some((kind) => drawn.includes(kind))) throw new Error('The picture failed.')
@@ -81,6 +90,7 @@ describe('the annotations an export draws', () => {
 
   beforeEach(async () => {
     burn.fail = []
+    burn.during = undefined
     held = await annotatedCase()
     captureId = await held.addCapture('First page')
   })
@@ -394,6 +404,196 @@ describe('the annotations an export draws', () => {
     })
   })
 
+  // It shows what the thumbnail shows, and the text of the page as well (#2615).
+  describe('the saved page in a Working Copy', () => {
+    const PAGE_LEFT_OUT =
+      'The saved page is left out, because this Capture has a Redaction and the page would show ' +
+      'what it hides.'
+    interface MarkerCapture {
+      id: string
+      pagePath: string | null
+      pageLeftOut?: string
+    }
+    const pageOf = (id: string) => `pages/${id}.mhtml`
+    const include = {
+      captures: true,
+      screenshots: true,
+      auditTrail: false,
+      notes: false,
+      annotations: 'burned'
+    } as const
+    const workingCopy = async (options: Partial<ExportOptions> = {}) => {
+      const { zip } = await held.exportZip({ exportClass: 'working-copy', include, ...options })
+      const marker = JSON.parse(zip.get('WORKING-COPY.json')!.toString('utf-8')) as {
+        captures: MarkerCapture[]
+        artifacts: Array<{ path: string }>
+      }
+      const names = [...zip.keys()]
+      return {
+        zip,
+        pages: names.filter((name) => name.endsWith('.mhtml')).sort(),
+        indexed: marker.artifacts
+          .map(({ path }) => path)
+          .filter((path) => path.endsWith('.mhtml'))
+          .sort(),
+        thumbnails: names.filter((name) => name.endsWith('_thumb.jpg')).sort(),
+        captures: new Map(marker.captures.map((entry) => [entry.id, entry])),
+        reasons: marker.captures.flatMap(({ id, pageLeftOut }) =>
+          pageLeftOut === undefined ? [] : [[id, pageLeftOut]]
+        )
+      }
+    }
+    const unreadable = (id = captureId) => {
+      store([RECT], id)
+      getDb().prepare("UPDATE annotations SET shapes_json = '{}' WHERE capture_id = ?").run(id)
+    }
+    const strangersRedaction = () => {
+      held.share({ id: MEMBER, name: 'J. Lind' })
+      held.receive(captureId, 'Z-stranger', [REDACTION])
+    }
+    const undrawable = () => {
+      held.save(captureId, [REDACTION])
+      burn.fail = ['redact']
+    }
+
+    let clean: string
+    beforeEach(async () => {
+      clean = await held.addCapture('Clean page')
+      await held.addThumbnails()
+    })
+
+    const expectOnlyCleanKept = (copy: Awaited<ReturnType<typeof workingCopy>>) => {
+      expect(copy.pages).toEqual([pageOf(clean)])
+      expect(copy.indexed).toEqual([pageOf(clean)])
+      expect(copy.thumbnails).toEqual([`pages/${clean}_thumb.jpg`])
+      expect(copy.reasons).toEqual([[captureId, PAGE_LEFT_OUT]])
+      expect(copy.captures.get(captureId)?.pagePath).toBeNull()
+      expect(copy.captures.get(clean)?.pagePath).toBe(pageOf(clean))
+      expect(copy.captures.get(clean)).not.toHaveProperty('pageLeftOut')
+    }
+
+    it('is left out of a Capture with a Redaction and named, and stays in any other', async () => {
+      held.save(captureId, [RECT, REDACTION])
+      held.save(clean, [RECT])
+      expectOnlyCleanKept(await workingCopy())
+      expect(getExportPreflight(held.caseId).annotations.pagesLeftOutCount).toBe(1)
+    })
+
+    it.each([
+      ['a Redaction it cannot draw', () => store([BAD_REDACTION])],
+      ['an annotation of a kind it does not know', () => store([UNKNOWN])],
+      ['a layer it cannot read', () => unreadable()],
+      ['a Redaction whose signature does not verify', strangersRedaction],
+      ['a Redaction the drawing fails on', undrawable]
+    ])('is left out with the image for %s, once agreed', async (_, arrange) => {
+      arrange()
+      const copy = await workingCopy({ undrawnAccepted: agreed(true) })
+      expectOnlyCleanKept(copy)
+      expect(copy.captures.get(captureId)).toMatchObject({ screenshotPath: null })
+      expect(getExportPreflight(held.caseId).annotations.pagesLeftOutCount).toBe(1)
+    })
+
+    it.each([
+      ['a Redaction', () => held.save(captureId, [REDACTION])],
+      ['a Redaction it cannot draw', () => store([BAD_REDACTION])],
+      ['an annotation of a kind it does not know', () => store([UNKNOWN])],
+      ['a layer it cannot read', () => unreadable()],
+      ['a Redaction whose signature does not verify', strangersRedaction]
+    ])('is left out without the screenshots too, for %s', async (_, arrange) => {
+      arrange()
+      expectOnlyCleanKept(await workingCopy({ include: { ...include, screenshots: false } }))
+    })
+
+    // The Case can change while an export draws, by a sync or by the Operator.
+    it('is left out for a Redaction saved after the export began, which it draws', async () => {
+      const [first, second] = listCaptures(held.caseId).map(({ id }) => id)
+      held.save(first, [RECT])
+      burn.during = () => held.save(second, [REDACTION])
+      const copy = await workingCopy()
+      expect(await shownIn(copy.zip.get(`screenshots/${second}.png`)!)).toEqual(['redactions'])
+      expect(copy.pages).toEqual([pageOf(first)])
+      expect(copy.thumbnails).toEqual([`pages/${first}_thumb.jpg`])
+      expect(copy.reasons).toEqual([[second, PAGE_LEFT_OUT]])
+    })
+
+    it('is left out for a Redaction the export drew, though it was deleted since', async () => {
+      const [first, second] = listCaptures(held.caseId).map(({ id }) => id)
+      held.save(first, [REDACTION])
+      held.save(second, [RECT])
+      burn.during = () => {
+        burn.during = () => held.save(first, [])
+      }
+      const copy = await workingCopy()
+      expect(await shownIn(copy.zip.get(`screenshots/${first}.png`)!)).toEqual(['redactions'])
+      expect(copy.pages).toEqual([pageOf(second)])
+      expect(copy.thumbnails).toEqual([`pages/${second}_thumb.jpg`])
+      expect(copy.reasons).toEqual([[first, PAGE_LEFT_OUT]])
+    })
+
+    it('is named by the chain id of a Capture an import renamed', async () => {
+      await held.arrive({ elsewhere: false })
+      const row = listCaptures(held.caseId).find(({ title }) => title === 'First page')!
+      expect(row.id).not.toBe(captureId)
+      held.save(row.id, [REDACTION])
+      const copy = await workingCopy()
+      expect(copy.pages).toEqual([pageOf(clean)])
+      expect(copy.reasons).toEqual([[captureId, PAGE_LEFT_OUT]])
+    })
+
+    it('is counted for the dialog as the marker names it, Captures with no page left out', async () => {
+      const unknown = await held.addCapture('Unknown kind')
+      const unread = await held.addCapture('Unread layer')
+      const gone = await held.addCapture('Page gone')
+      const boxed = await held.addCapture('Boxed page')
+      held.save(captureId, [REDACTION])
+      store([UNKNOWN], unknown)
+      unreadable(unread)
+      held.save(gone, [REDACTION])
+      held.save(boxed, [RECT])
+      rmSync(join(getStorageRoot(), held.caseId, `${gone}.mhtml`))
+      const undrawnAccepted = [unknown, unread].map((id) => ({ captureId: id, redaction: true }))
+
+      const whole = await workingCopy({ undrawnAccepted })
+      expect(whole.pages).toEqual([pageOf(clean), pageOf(boxed)].sort())
+      expect(whole.reasons.map(([id]) => id).sort()).toEqual([captureId, unknown, unread].sort())
+      expect(whole.captures.get(gone)).toMatchObject({ pagePath: null })
+      expect(getExportPreflight(held.caseId).annotations.pagesLeftOutCount).toBe(
+        whole.reasons.length
+      )
+
+      const captureIds = [unknown, gone, clean]
+      const selected = await workingCopy({ undrawnAccepted, captureIds })
+      expect(selected.reasons.map(([id]) => id)).toEqual([unknown])
+      expect(getExportPreflight(held.caseId, captureIds).annotations.pagesLeftOutCount).toBe(1)
+    })
+
+    it('stays in, and nothing names it, when Redactions are switched off', async () => {
+      held.save(captureId, [REDACTION])
+      const copy = await workingCopy({ withoutAnnotations: ['redactions'] })
+      expect(copy.pages).toEqual([pageOf(captureId), pageOf(clean)].sort())
+      expect(copy.reasons).toEqual([])
+    })
+
+    it('is not named when page archives are off', async () => {
+      held.save(captureId, [REDACTION])
+      const copy = await workingCopy({ include: { ...include, captures: false } })
+      expect(copy.pages).toEqual([])
+      expect(copy.reasons).toEqual([])
+    })
+
+    it('stays in an Evidence Package with every other original, which verifies', async () => {
+      held.save(captureId, [REDACTION])
+      const { zip, verified } = await held.exportZip()
+      const names = [...zip.keys()]
+      expect(names.filter((name) => name.endsWith('.mhtml')).sort()).toEqual(
+        [pageOf(captureId), pageOf(clean)].sort()
+      )
+      expect(names.filter((name) => name.endsWith('_thumb.jpg'))).toHaveLength(2)
+      expect(zip.get(`screenshots/${held.screenshotHash}.png`)).toEqual(held.screenshot)
+      expect(verified.pass).toBe(true)
+    })
+  })
+
   describe('as the dialog counts them', () => {
     it('counts each group over the Captures asked for, every member’s included', async () => {
       const second = await held.addCapture('Second page')
@@ -407,12 +607,14 @@ describe('the annotations an export draws', () => {
         captureCount: 2,
         groups: { boxes: 3, highlights: 1, labels: 1, strokes: 1, pins: 2, redactions: 3 },
         redactedCaptureCount: 2,
+        pagesLeftOutCount: 2,
         unverifiedAuthors: []
       })
       expect(getExportPreflight(held.caseId, [second]).annotations).toEqual({
         captureCount: 1,
         groups: { boxes: 1, highlights: 0, labels: 0, strokes: 0, pins: 1, redactions: 2 },
         redactedCaptureCount: 1,
+        pagesLeftOutCount: 1,
         unverifiedAuthors: []
       })
     })

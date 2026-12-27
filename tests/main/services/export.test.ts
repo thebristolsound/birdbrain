@@ -25,6 +25,7 @@ import {
 } from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
+import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import { defaultCaptureStore } from '@main/services/captureStore'
@@ -208,6 +209,39 @@ async function ingest(
     toolVersion: '0.1.0'
   })
 }
+
+const pooledFile = async (caseId: string, dir: string): Promise<string[]> => {
+  const source = join(dir, 'pooled.txt')
+  writeFileSync(source, 'pooled bytes')
+  return (await uploadToStaging(caseId, [source])).map(({ id }) => id)
+}
+
+// What puts a Case directory on disk, each in a Case holding nothing else.
+const STORED_IN_A_CASE: Array<[string, (caseId: string, dir: string) => Promise<unknown>]> = [
+  ['a Capture', (caseId) => ingest(caseId, 'page')],
+  ['a pooled file', pooledFile],
+  [
+    'an attachment',
+    async (caseId, dir) => commitStagedFiles(caseId, await pooledFile(caseId, dir))
+  ],
+  [
+    'a roster',
+    async (caseId) => {
+      ensureCaseDir(caseId)
+      upsertCaseMember({
+        caseId,
+        installationId: 'owner',
+        publicKeyPem: 'key',
+        memberCode: 'NK',
+        operatorName: 'Owner',
+        nodeId: 'node',
+        role: 'owner',
+        addedAtIndex: 0,
+        revokedAtIndex: null
+      })
+    }
+  ]
+]
 
 describe('export', () => {
   let tempDir: string
@@ -968,6 +1002,82 @@ describe('export', () => {
     expect(perCapture).not.toHaveBeenCalled()
     perCapture.mockRestore()
     perCase.mockRestore()
+  })
+
+  // #2475. createCase writes no Case directory, and neither does a Note.
+  describe('a Case with nothing on disk', () => {
+    const zipOptions = (
+      exportClass: ExportOptions['exportClass'],
+      outputPath: string
+    ): ExportOptions => ({
+      format: 'zip',
+      include: {
+        captures: true,
+        screenshots: true,
+        auditTrail: true,
+        notes: true,
+        annotations: 'burned'
+      },
+      exportClass,
+      outputPath
+    })
+    const noDeletions = { status: 'read', count: 0, sites: [] }
+
+    it.each([
+      ['a new Case', 'evidence', []],
+      ['a new Case', 'working-copy', []],
+      ['a Case holding only Notes', 'evidence', ['Only a note']],
+      ['a Case holding only Notes', 'working-copy', ['Only a note']]
+    ] as const)('exports %s as %s, with one signed entry', async (_, exportClass, titles) => {
+      const { id } = createCase({ name: 'Nothing on disk' })
+      for (const title of titles) createNote({ caseId: id, title, body: 'Body' })
+      const caseDir = join(tempDir, 'captures', id)
+      expect(getExportPreflight(id).deletedCaptures).toEqual(noDeletions)
+      expect(existsSync(caseDir)).toBe(false)
+
+      const outputPath = join(tempDir, 'nothing-on-disk.zip')
+      await generateReport(id, zipOptions(exportClass, outputPath), captureLifecycle)
+
+      const entries = readStoredZipEntries(outputPath)
+      const dir = join(tempDir, 'nothing-on-disk')
+      for (const [name, bytes] of entries) {
+        mkdirSync(dirname(join(dir, name)), { recursive: true })
+        writeFileSync(join(dir, name), bytes)
+      }
+      const result = verifyEvidencePackage(dir)
+      if (exportClass === 'evidence') {
+        expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+        expect(result.noSignedEntry).toBeUndefined()
+        expect(entries.get('manifest.jsonl')!.toString('utf-8')).toBe('')
+      } else {
+        expect(result.notVerifiable).toBeDefined()
+      }
+      for (const title of titles) {
+        expect(entries.get('notes.md')!.toString('utf-8')).toContain(title)
+      }
+
+      const live = manifest.readManifestSnapshot(caseDir).entries
+      expect(live).toHaveLength(1)
+      expect(live[0]).toMatchObject({ type: 'export', index: 0, prevHash: '', caseId: id })
+      expect(live[0].signature).toEqual(expect.any(String))
+      expect(verifyManifestChain(caseDir).valid).toBe(true)
+      expect(getExportPreflight(id).deletedCaptures).toEqual(noDeletions)
+    })
+
+    it.each(STORED_IN_A_CASE)('signs no new chain for a Case that lost %s', async (_, store) => {
+      const { id } = createCase({ name: 'Lost' })
+      await store(id, tempDir)
+      const caseDir = join(tempDir, 'captures', id)
+      expect(existsSync(caseDir)).toBe(true)
+      rmSync(caseDir, { recursive: true })
+
+      const outputPath = join(tempDir, 'lost.zip')
+      await expect(
+        generateReport(id, zipOptions('evidence', outputPath), captureLifecycle)
+      ).rejects.toThrow('ENOENT')
+      expect(existsSync(caseDir)).toBe(false)
+      expect(existsSync(outputPath)).toBe(false)
+    })
   })
 
   it('states the selection scope in a standalone HTML export without package-only copy', async () => {

@@ -44,7 +44,7 @@ import {
   importExhibitAnnotationRows,
   importExhibitAnnotationPinRows
 } from '@main/services/annotations'
-import { getStorageRoot } from '@main/services/storage'
+import { ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import {
   CAPTURE_ARTIFACT_TYPES,
   defaultCaptureStore,
@@ -494,6 +494,11 @@ export async function exportCaseArchive(
   // the write itself, initManifest, or the signed append. Clean up on all of them.
   try {
     writeFileSync(outputPath, createStoredZip(entries))
+    // Creating a Case writes no Case directory, so one that nothing was ever stored for gets it
+    // here (#2475). Any other Case without its directory has lost it: the export still fails,
+    // rather than sign a new chain in place of the lost one.
+    const stored = [data.captures, data.exhibits, data.stagingFiles, data.caseMembers]
+    if (stored.every((rows) => !rows?.length)) ensureCaseDir(caseId)
     initManifest(caseDir)
     appendManifestEntry(caseDir, {
       type: 'archive-export',

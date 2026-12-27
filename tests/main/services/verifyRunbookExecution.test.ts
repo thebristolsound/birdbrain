@@ -3113,7 +3113,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // The shell's message is on stderr and need not change the status, so the
     // same package with a call to a tool nobody declares has to show it.
     const path = join(dir, PACKAGE_ROOT_FILES.verifyScript)
-    writeFileSync(path, readFileSync(path, 'utf-8').replace('\n', '\nundeclared-tool || :\n'))
+    const text = readFileSync(path, 'utf-8')
+    writeFileSync(path, text.replace(/^(#!.*\n)/, '$1undeclared-tool || :\n'))
     reindexFile(dir, PACKAGE_ROOT_FILES.verifyScript)
     const undeclared = runWithTools(dir, DECLARED)
     expect(undeclared.status, undeclared.output).toBe(0)

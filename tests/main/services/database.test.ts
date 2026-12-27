@@ -17,6 +17,7 @@ import {
   createCase,
   updateCase,
   deleteCase,
+  hasStoredRecord,
   getAutoCapturePolicy,
   setAutoCapturePolicy
 } from '@main/services/db/caseRepo'
@@ -158,6 +159,27 @@ describe('database', () => {
 
       const retrieved = getCase(c.id)
       expect(retrieved).toEqual(c)
+    })
+
+    // Each source of the condition on its own is covered with the exports that read it, in
+    // export.test.ts and caseArchive.test.ts.
+    it('tells a Case that held a Capture, now deleted, from one that held only a Note', () => {
+      const held = createCase({ name: 'Held' })
+      const empty = createCase({ name: 'Empty' })
+      createNote({ caseId: empty.id, title: 'Note', body: 'Body' })
+      const capture = insertCapture({
+        caseId: held.id,
+        url: 'https://example.com',
+        title: 'Page',
+        hash: 'a'.repeat(64),
+        timestamp: '2026-04-05T12:00:00.000Z'
+      })
+      expect(hasStoredRecord(held.id)).toBe(true)
+      deleteCapture(capture.id)
+
+      expect(listCaptures(held.id)).toEqual([])
+      expect(hasStoredRecord(held.id)).toBe(true)
+      expect(hasStoredRecord(empty.id)).toBe(false)
     })
 
     it('lists cases ordered by most recent first', () => {

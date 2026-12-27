@@ -26,6 +26,7 @@ import {
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { recordDeletedCapture } from '@main/services/db/workingRowRepo'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import { defaultCaptureStore } from '@main/services/captureStore'
@@ -216,13 +217,49 @@ const pooledFile = async (caseId: string, dir: string): Promise<string[]> => {
   return (await uploadToStaging(caseId, [source])).map(({ id }) => id)
 }
 
-// What puts a Case directory on disk, each in a Case holding nothing else.
+// Takes the Case's rows out of the change log, as for one stored before migration 40 added it, so
+// that only the row a case below names can show the Case stored something.
+const withoutChangeLog = (caseId: string): void => {
+  getDb().prepare('DELETE FROM case_change_log WHERE case_id = ?').run(caseId)
+}
+
+const withoutExhibits = (caseId: string): void => {
+  getDb().prepare('DELETE FROM exhibits WHERE case_id = ?').run(caseId)
+  withoutChangeLog(caseId)
+}
+
+// What a Case that had a directory leaves in the database, each in a Case holding nothing else.
 const STORED_IN_A_CASE: Array<[string, (caseId: string, dir: string) => Promise<unknown>]> = [
-  ['a Capture', (caseId) => ingest(caseId, 'page')],
+  [
+    'a Capture with no Exhibit row',
+    async (caseId) => {
+      await ingest(caseId, 'page')
+      withoutExhibits(caseId)
+    }
+  ],
+  [
+    'its only Capture to a deletion',
+    async (caseId) => {
+      const { capture } = await ingest(caseId, 'page')
+      deleteCapture(capture.id)
+      expect(listCaptures(caseId)).toEqual([])
+      expect(listExhibits(caseId)).toEqual([])
+    }
+  ],
+  [
+    'a Capture only the deletion record names',
+    async (caseId) => {
+      ensureCaseDir(caseId)
+      recordDeletedCapture('deleted-capture', caseId)
+    }
+  ],
   ['a pooled file', pooledFile],
   [
-    'an attachment',
-    async (caseId, dir) => commitStagedFiles(caseId, await pooledFile(caseId, dir))
+    'an Exhibit with no Capture row',
+    async (caseId, dir) => {
+      await commitStagedFiles(caseId, await pooledFile(caseId, dir))
+      withoutChangeLog(caseId)
+    }
   ],
   [
     'a roster',

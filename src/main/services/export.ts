@@ -6,11 +6,9 @@ import * as captureRepo from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import {
   exhibitCitationResolver,
-  listCaseMembers,
   type ExhibitCitationResolver
 } from '@main/services/db/caseMemberRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
-import { listStagingFiles } from '@main/services/db/stagingRepo'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import * as noteRepo from '@main/services/db/noteRepo'
 import { casePins } from '@main/services/db/pinNoteRepo'
@@ -1272,13 +1270,10 @@ export async function generateReport(
     // synchronous, so the entry's prevHash is the bundled chain head — the link
     // the verifier checks before trusting the entry's scope.
     const caseDir = join(getStorageRoot(), caseId)
-    // Creating a Case writes no Case directory, so one that nothing was ever stored for gets it
-    // here (#2475). Any other Case without its directory has lost it: the export still fails,
-    // rather than sign a new chain in place of the lost one.
-    const storedNothing =
-      allCaptures.length + allExhibits.length === 0 &&
-      listStagingFiles(caseId).length + listCaseMembers(caseId).length === 0
-    if (storedNothing) ensureCaseDir(caseId)
+    // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
+    // One that has a record and no directory has lost it: the export fails, rather than sign a new
+    // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
+    if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
     initManifest(caseDir)
     const appended = appendManifestEntry(caseDir, {
       type: 'export',

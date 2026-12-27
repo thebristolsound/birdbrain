@@ -48,6 +48,7 @@ import { createNote, getNote, listNotes } from '@main/services/db/noteRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import { getDb } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { recordDeletedCapture } from '@main/services/db/workingRowRepo'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import {
@@ -169,25 +170,59 @@ const pooledFile = async (caseId: string, dir: string): Promise<string[]> => {
   return (await uploadToStaging(caseId, [source])).map(({ id }) => id)
 }
 
-// What puts a Case directory on disk, each in a Case holding nothing else.
+const storeCapture = (caseId: string): string => {
+  ensureCaseDir(caseId)
+  return insertCapture({
+    caseId,
+    url: 'https://example.com',
+    title: 'Page',
+    hash: 'a'.repeat(64),
+    timestamp: '2026-04-05T12:00:00.000Z'
+  }).id
+}
+
+// Takes the Case's rows out of the change log, as for one stored before migration 40 added it, so
+// that only the row a case below names can show the Case stored something.
+const withoutChangeLog = (caseId: string): void => {
+  getDb().prepare('DELETE FROM case_change_log WHERE case_id = ?').run(caseId)
+}
+
+const withoutExhibits = (caseId: string): void => {
+  getDb().prepare('DELETE FROM exhibits WHERE case_id = ?').run(caseId)
+  withoutChangeLog(caseId)
+}
+
+// What a Case that had a directory leaves in the database, each in a Case holding nothing else.
 const STORED_IN_A_CASE: Array<[string, (caseId: string, dir: string) => Promise<unknown>]> = [
   [
-    'a Capture',
+    'a Capture with no Exhibit row',
+    async (caseId) => {
+      storeCapture(caseId)
+      withoutExhibits(caseId)
+    }
+  ],
+  [
+    'its only Capture to a deletion',
+    async (caseId) => {
+      deleteCapture(storeCapture(caseId))
+      expect(listCaptures(caseId)).toEqual([])
+      expect(listExhibits(caseId)).toEqual([])
+    }
+  ],
+  [
+    'a Capture only the deletion record names',
     async (caseId) => {
       ensureCaseDir(caseId)
-      insertCapture({
-        caseId,
-        url: 'https://example.com',
-        title: 'Page',
-        hash: 'a'.repeat(64),
-        timestamp: '2026-04-05T12:00:00.000Z'
-      })
+      recordDeletedCapture('deleted-capture', caseId)
     }
   ],
   ['a pooled file', pooledFile],
   [
-    'an attachment',
-    async (caseId, dir) => commitStagedFiles(caseId, await pooledFile(caseId, dir))
+    'an Exhibit with no Capture row',
+    async (caseId, dir) => {
+      await commitStagedFiles(caseId, await pooledFile(caseId, dir))
+      withoutChangeLog(caseId)
+    }
   ],
   [
     'a roster',

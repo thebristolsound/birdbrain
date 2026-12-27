@@ -245,6 +245,7 @@ list=$(mktemp)
 token=$(mktemp)
 parsed=$(mktemp)
 failed=0
+named=0
 attested=0
 jq -en 'any(inputs; type == "object")' manifest.jsonl >/dev/null ||
   { echo "CHAIN MISSING, EMPTY OR UNREADABLE: manifest.jsonl"; failed=1; }
@@ -255,6 +256,7 @@ for chain in manifest.jsonl manifest.*.jsonl lineage/*/manifest.*.jsonl; do
     | "\(.index) \([.tsaToken | explode[] | select(. > 32)] | implode)"' "$chain" >"$list" ||
     { echo "CHAIN UNREADABLE: $chain"; failed=1; }
   while read -r index encoded; do
+    named=$((named + 1))
     printf '%s' "$encoded" | openssl base64 -d -A >"$token"
     imprint=$(token_imprint "$token" "$parsed") || imprint=unreadable
     [ "$imprint" != "$hash" ] || attested=1
@@ -262,7 +264,11 @@ for chain in manifest.jsonl manifest.*.jsonl lineage/*/manifest.*.jsonl; do
   done <"$list"
 done
 rm -f "$list" "$token" "$parsed"
-[ "$attested" = 1 ] || { echo "NO TOKEN ATTESTS $hash"; failed=1; }
+if [ "$failed" = 0 ] && [ "$named" = 0 ]; then
+  echo "no signed token names $hash"; failed=1
+elif [ "$attested" = 0 ]; then
+  echo "NO TOKEN ATTESTS $hash"; failed=1
+fi
 [ "$failed" = 0 ]
 ```
 
@@ -280,12 +286,13 @@ openssl ts -verify -digest <contentHash> -in timestamps/<token>.tst -token_in \
 ```
 
 The block exits non-zero, with a message, when no token attests the content hash
-or a chain cannot be read. Correct the hash or the directory if one of them was
-wrong, and run it again.
+or a chain cannot be read. If it prints `no signed token names` and the hash is
+the right one, the package makes no trusted-time claim for that page or file,
+which is not a failure of the package.
 
-If no line has the content hash as its imprint, no enclosed file has the token
-SHA-256 of any line you took, or OpenSSL does not print `Verification: OK`, the
-failure stands.
+If the block lists tokens and no line has the content hash as its imprint, the
+failure stands. It also stands if no enclosed file has the token SHA-256 of any
+line you took, or if OpenSSL does not print `Verification: OK`.
 These commands check the timestamp only. `VERIFY.md` gives the other steps, which
 did not change.
 

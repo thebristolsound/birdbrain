@@ -2079,8 +2079,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
   ): { status: number; stdout: string } =>
     runPlain([{ ...block, code: block.code.split('<contentHash>').join(hash) }], target, shell)
 
-  /** Copies of `dir` whose manifest is missing, is empty, and holds a line that is not JSON. */
-  const brokenChains = (dir: string): Record<'missing' | 'empty' | 'unreadable', string> => {
+  /**
+   * Copies of `dir` whose manifest is missing, is empty, holds a line that is
+   * not JSON, and is missing beside a member chain with the same entries.
+   */
+  const brokenChains = (
+    dir: string
+  ): Record<'missing' | 'empty' | 'unreadable' | 'memberOnly', string> => {
     const copyOf = (name: string): string => {
       const copy = `${dir}-${name}`
       cpSync(dir, copy, { recursive: true })
@@ -2092,7 +2097,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(join(empty, 'manifest.jsonl'), '')
     const unreadable = copyOf('unreadable')
     appendFileSync(join(unreadable, 'manifest.jsonl'), 'not json\n')
-    return { missing, empty, unreadable }
+    const memberOnly = copyOf('member-only')
+    cpSync(join(memberOnly, 'manifest.jsonl'), join(memberOnly, memberChainPath('other')))
+    rmSync(join(memberOnly, 'manifest.jsonl'))
+    return { missing, empty, unreadable, memberOnly }
   }
 
   /** Exports the case again with two tokens naming the committed exhibit, neither binding it. */
@@ -2107,7 +2115,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     async () => {
       const { dir, id, hash, index } = await refusedThenBinding('imprint-block')
       const enclosed = sha256(readFileSync(join(dir, 'timestamps', `${id}.tst`)))
-      const { missing, empty, unreadable } = brokenChains(dir)
+      const { missing, empty, unreadable, memberOnly } = brokenChains(dir)
       const refusedHash = committedHash()
       const unattested = await unattestedPackage('imprint-block-unattested')
       const block = imprintBlock(readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8'))
@@ -2122,7 +2130,14 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           [dir, refusedHash, `no signed token names ${refusedHash}\n`],
           [missing, hash, 'CHAIN MISSING OR EMPTY: manifest.jsonl\n'],
           [empty, hash, 'CHAIN MISSING OR EMPTY: manifest.jsonl\n'],
-          [unreadable, hash, 'CHAIN UNREADABLE: manifest.jsonl\n']
+          [unreadable, hash, 'CHAIN UNREADABLE: manifest.jsonl\n'],
+          [
+            memberOnly,
+            hash,
+            'CHAIN MISSING OR EMPTY: manifest.jsonl\n' +
+              `${memberChainPath('other')} entry ${index} attests ${hash}; ` +
+              `its token has SHA-256 ${enclosed}\n`
+          ]
         ]
         for (const [target, forHash, stdout] of FAILING) {
           expect(runOver(block, target, forHash, shell)).toEqual({ status: 1, stdout })
@@ -2163,7 +2178,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         `manifest.jsonl entry ${index - 1}: imprint ${'f'.repeat(64)}, ` +
         `token SHA-256 ${sha256(refused)}\n` +
         `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${enclosed}\n`
-      const { missing, empty, unreadable } = brokenChains(dir)
+      const { missing, empty, unreadable, memberOnly } = brokenChains(dir)
 
       const wrapped = await ingestUnstamped('<html><body>wrapped token</body></html>')
       const wrappedIndex = appendStamp(
@@ -2201,6 +2216,15 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         expect(runOver(block, unreadable, hash, shell)).toEqual({
           status: 1,
           stdout: `CHAIN UNREADABLE: manifest.jsonl\n${listed}`
+        })
+        expect(runOver(block, memberOnly, hash, shell)).toEqual({
+          status: 1,
+          stdout: NO_CHAIN + listed.replaceAll('manifest.jsonl', memberChainPath('other'))
+        })
+        // An exhibit nobody stamped makes no claim, which is not a failure of the package.
+        expect(runOver(block, dir, refusedHash, shell)).toEqual({
+          status: 1,
+          stdout: `no signed token names ${refusedHash}\n`
         })
       }
     }

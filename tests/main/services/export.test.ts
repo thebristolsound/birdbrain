@@ -1029,12 +1029,17 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const lists = [...readFileSync(outputPath, 'utf-8').matchAll(/<ul>(.*?)<\/ul>/gs)]
-      .map(([, list]) => [...list.matchAll(/web\.archive\.org\/web\/([\w-]+)/g)].map(([, n]) => n))
-      .filter((names) => names.length > 0)
-    expect(lists).toHaveLength(2)
-    expect(lists).toContainEqual(['first-early', 'first-tied-z', 'first-tied-a', 'first-late'])
-    expect(lists).toContainEqual(['second-tied-z', 'second-tied-a', 'second-late'])
+    const exhibits = readFileSync(outputPath, 'utf-8')
+      .split('<section class="sheet exhibit">')
+      .slice(1)
+    expect(exhibits).toHaveLength(2)
+    const pinsOn = (url: string): string[] => {
+      const own = exhibits.filter((html) => html.includes(`<p class="exhibit-url mono">${url}</p>`))
+      expect(own).toHaveLength(1)
+      return [...own[0].matchAll(/web\.archive\.org\/web\/([\w-]+)/g)].map(([, name]) => name)
+    }
+    expect(pinsOn(first.url)).toEqual(['first-early', 'first-tied-z', 'first-tied-a', 'first-late'])
+    expect(pinsOn(second.url)).toEqual(['second-tied-z', 'second-tied-a', 'second-late'])
     expect(perCase.mock.calls).toEqual([[caseId]])
     expect(perCapture).not.toHaveBeenCalled()
     perCapture.mockRestore()
@@ -1101,7 +1106,11 @@ describe('export', () => {
       expect(getExportPreflight(id).deletedCaptures).toEqual(noDeletions)
     })
 
-    it.each(STORED_IN_A_CASE)('signs no new chain for a Case that lost %s', async (_, store) => {
+    it.each(
+      STORED_IN_A_CASE.flatMap(([lost, store]) =>
+        (['evidence', 'working-copy'] as const).map((as) => [lost, as, store] as const)
+      )
+    )('signs no new chain for a Case that lost %s, exported as %s', async (_, as, store) => {
       const { id } = createCase({ name: 'Lost' })
       await store(id, tempDir)
       const caseDir = join(tempDir, 'captures', id)
@@ -1110,7 +1119,7 @@ describe('export', () => {
 
       const outputPath = join(tempDir, 'lost.zip')
       await expect(
-        generateReport(id, zipOptions('evidence', outputPath), captureLifecycle)
+        generateReport(id, zipOptions(as, outputPath), captureLifecycle)
       ).rejects.toThrow('ENOENT')
       expect(existsSync(caseDir)).toBe(false)
       expect(existsSync(outputPath)).toBe(false)

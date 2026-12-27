@@ -45,7 +45,8 @@ export function getCase(id: string): Case | undefined {
 // Exhibit row, and the log keeps its rows when that one is deleted, so the log is what shows a
 // deleted Capture in a Case nobody shared. The log starts at migration 40: a Capture deleted from
 // such a Case before that leaves nothing to find. Neither does an export or an import of a Case
-// that held nothing.
+// that held nothing, nor an import of a Case whose Captures were all deleted before it was
+// archived: the import writes the source chain into the new directory and none of these rows.
 export function hasStoredRecord(caseId: string): boolean {
   return (
     getDb()

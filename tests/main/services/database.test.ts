@@ -85,6 +85,9 @@ import { classifySelection } from '@shared/selectionKind'
 import { saveAnnotations, upsertPin } from '@main/services/annotations'
 import { initStorage } from '@main/services/storage'
 import { deleteRow, purgeArchived } from '@main/services/db/dbAdmin'
+import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { insertStagingFile } from '@main/services/db/stagingRepo'
+import { recordDeletedCapture } from '@main/services/db/workingRowRepo'
 import { windBackToV40 } from '../../helpers/windBackToV40'
 
 const REMOTE = 'installation-remote-0001'
@@ -179,6 +182,31 @@ describe('database', () => {
 
       expect(listCaptures(held.id)).toEqual([])
       expect(hasStoredRecord(held.id)).toBe(true)
+      expect(hasStoredRecord(empty.id)).toBe(false)
+
+      // Added after the assertion on the deleted Capture, which these rows would satisfy alone.
+      insertStagingFile({
+        caseId: held.id,
+        kind: 'file',
+        origin: 'upload',
+        name: 'pooled.txt',
+        contentHash: 'b'.repeat(64),
+        path: `${held.id}/staging/pooled.txt`,
+        sizeBytes: 1,
+        arrivedAt: '2026-04-05T12:00:00.000Z'
+      })
+      upsertCaseMember({
+        caseId: held.id,
+        installationId: 'owner',
+        publicKeyPem: 'key',
+        memberCode: 'NK',
+        operatorName: 'Owner',
+        nodeId: 'node',
+        role: 'owner',
+        addedAtIndex: 0,
+        revokedAtIndex: null
+      })
+      recordDeletedCapture('deleted-capture', held.id)
       expect(hasStoredRecord(empty.id)).toBe(false)
     })
 

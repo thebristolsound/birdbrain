@@ -322,6 +322,41 @@ describe('IndicatorsView when a read fails (#683)', () => {
     expect(await screen.findByText('found@example.com')).toBeTruthy()
   })
 
+  it('keeps the results of an earlier search when a repeat of it fails', async () => {
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce([
+      {
+        category: 'emails',
+        subcategory: 'personal',
+        value: 'found@example.com',
+        pageCount: 1,
+        sourceUrls: []
+      }
+    ])
+    const { client } = renderExplorer()
+    const input = await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.change(input, { target: { value: 'found' } })
+    await screen.findByText('found@example.com')
+    fireEvent.change(input, { target: { value: '' } })
+    await waitFor(() => expect(screen.queryByText('found@example.com')).toBeNull())
+
+    failOnce('search')
+    fireEvent.change(input, { target: { value: 'found' } })
+
+    await waitFor(() =>
+      expect(client.getQueryState(queryKeys.extractedDataSearch('case1', 'found'))?.status).toBe(
+        'error'
+      )
+    )
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(window.birdbrain.extractedData.search).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('found@example.com')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+    expectNoEmptyCopy()
+  })
+
   it('does not say nothing was extracted while the count is still being read', async () => {
     vi.mocked(window.birdbrain.extractedData.count).mockReturnValue(new Promise(() => {}))
     renderExplorer()

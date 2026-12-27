@@ -242,6 +242,20 @@ describe('buildDataTree', () => {
     expect(nodes.find((n) => n.key === 'keyword:s1')?.count).toBeNull()
   })
 
+  it('marks a category whose subcategories failed to load only while it is open (#683)', () => {
+    const emails = indicatorCategoryKey('emails')
+    const failure = { what: 'subcategories', error: new Error('locked'), onRetry: () => {} }
+    const failureWith = (expanded: string[]) =>
+      buildDataTree({
+        rows: INVENTORY,
+        expanded: new Set(expanded),
+        results: RESULTS,
+        indicators: [{ category: 'emails', count: 1, failure }]
+      }).find((n) => n.key === emails)?.failure
+    expect(failureWith(['indicators', emails])).toBe(failure)
+    expect(failureWith(['indicators'])).toBeUndefined()
+  })
+
   it('hides a collapsed subtree', () => {
     const nodes = buildDataTree({ rows: INVENTORY, expanded: new Set(), results: RESULTS })
     expect(nodes.map((n) => n.key)).toEqual([

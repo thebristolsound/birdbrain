@@ -758,6 +758,74 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     expect(await rail.findByTestId('data-tree-node-indicator-category:emails')).toBeTruthy()
   })
 
+  it('shows a failed subcategories read under the opened category, and its rows after a Retry', async () => {
+    vi.mocked(window.birdbrain.extractedData.categories).mockResolvedValue([
+      { category: 'emails', count: 1 },
+      { category: 'phones', count: 1 }
+    ])
+    vi.mocked(window.birdbrain.extractedData.subcategories).mockImplementation(
+      async (_caseId, category) => [{ subcategory: `${category}-sub`, count: 1 }]
+    )
+    vi.mocked(window.birdbrain.extractedData.subcategories).mockRejectedValueOnce(locked())
+    renderExplorer()
+    const rail = await tree()
+    fireEvent.click(await rail.findByLabelText('Expand emails'))
+
+    await expectFailure('subcategories')
+    const order = Array.from(
+      document.querySelectorAll('[data-testid^="data-tree-node-"], [data-testid="read-failed"]')
+    ).map((element) => element.getAttribute('data-testid'))
+    const at = order.indexOf('read-failed')
+    expect(order.slice(at - 1, at + 2)).toEqual([
+      'data-tree-node-indicator-category:emails',
+      'read-failed',
+      'data-tree-node-indicator-category:phones'
+    ])
+
+    // Another category's read worked, so only the one that failed says so.
+    fireEvent.click(rail.getByLabelText('Expand phones'))
+    expect(
+      await rail.findByTestId('data-tree-node-indicator-subcategory:phones/phones-sub')
+    ).toBeTruthy()
+    expect(screen.getAllByTestId('read-failed')).toHaveLength(1)
+
+    await retry()
+    expect(
+      await rail.findByTestId('data-tree-node-indicator-subcategory:emails/emails-sub')
+    ).toBeTruthy()
+  })
+
+  it('shows no failure under an opened category while its subcategories are being read', async () => {
+    vi.mocked(window.birdbrain.extractedData.subcategories).mockReturnValue(new Promise(() => {}))
+    renderExplorer()
+    const rail = await tree()
+    fireEvent.click(await rail.findByLabelText('Expand emails'))
+
+    await waitFor(() => expect(window.birdbrain.extractedData.subcategories).toHaveBeenCalledOnce())
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('keeps the subcategories of an opened category when their refetch fails', async () => {
+    vi.mocked(window.birdbrain.extractedData.subcategories).mockResolvedValue([
+      { subcategory: 'personal', count: 1 }
+    ])
+    const client = renderExplorer()
+    const rail = await tree()
+    fireEvent.click(await rail.findByLabelText('Expand emails'))
+    await rail.findByTestId('data-tree-node-indicator-subcategory:emails/personal')
+
+    vi.mocked(window.birdbrain.extractedData.subcategories).mockRejectedValueOnce(locked())
+    const queryKey = queryKeys.extractedDataSubcategories('case1', 'emails')
+    await act(async () => {
+      await client.refetchQueries({ queryKey, exact: true })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    expect(client.getQueryState(queryKey)?.status).toBe('error')
+    expect(rail.getByTestId('data-tree-node-indicator-subcategory:emails/personal')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
   it('shows a failed keyword match read in place of the table, and its files after a Retry', async () => {
     vi.mocked(window.birdbrain.selectors.matchingCaptures).mockRejectedValueOnce(locked())
     renderExplorer()

@@ -1,3 +1,4 @@
+import type { ReadFailure } from '@renderer/components/ui'
 import type { InventoryRow } from '@shared/types'
 
 // The Data screen's left rail as a pure function of the inventory (X33, R21).
@@ -46,6 +47,9 @@ export interface DataTreeNode {
   count: number | null
   // Integrity Exceptions carries the alert treatment when it is non-empty.
   alert: boolean
+  // The failed read behind an open node that has no children to show, under which
+  // the tree says so (#683).
+  failure?: ReadFailure
 }
 
 // Counts the tree cannot derive from the inventory alone. Each is owned by
@@ -73,6 +77,8 @@ export interface IndicatorCategoryNode {
   category: string
   count: number
   subcategories?: { subcategory: string; count: number }[]
+  // Set when that read failed with no rows from an earlier one (#683).
+  failure?: ReadFailure | null
 }
 
 // Category and subcategory names are free text, so each part is encoded to
@@ -300,7 +306,7 @@ export function buildDataTree({
     count: null
   })
   if (isOpen('indicators')) {
-    for (const { category, count, subcategories = [] } of indicators) {
+    for (const { category, count, subcategories = [], failure } of indicators) {
       const categoryKey = indicatorCategoryKey(category)
       push({
         key: categoryKey,
@@ -308,7 +314,8 @@ export function buildDataTree({
         depth: 1,
         group: false,
         hasChildren: count > 0,
-        count
+        count,
+        ...(failure && isOpen(categoryKey) ? { failure } : {})
       })
       if (!isOpen(categoryKey)) continue
       for (const { subcategory, count: subCount } of subcategories) {

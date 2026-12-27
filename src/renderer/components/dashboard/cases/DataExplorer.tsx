@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Search, ShieldCheck, Upload, X } from 'lucide-react'
 import type { ExhibitVerification, InventoryRow, Selector } from '@shared/types'
 import { Button, ReadFailed, failedRead } from '@renderer/components/ui'
@@ -120,8 +120,13 @@ function nodeTitle(key: DataNodeKey, rows: InventoryRow[]): { title: string; sub
 
 // Module-level so `useQueries` sees one `combine` and keeps its result stable
 // while no read changes.
-function dataOf<T>(results: { data?: T }[]): (T | undefined)[] {
-  return results.map((result) => result.data)
+function subcategoryReads(
+  results: UseQueryResult<NonNullable<IndicatorCategoryNode['subcategories']>>[]
+): Pick<IndicatorCategoryNode, 'subcategories' | 'failure'>[] {
+  return results.map((read) => ({
+    subcategories: read.data,
+    failure: failedRead(['subcategories', read])
+  }))
 }
 
 // One array for each read without rows, so the memos below keep their result.
@@ -231,19 +236,19 @@ export function DataExplorer() {
         .filter((category) => expanded.has(indicatorCategoryKey(category))),
     [indicatorCategories, expanded]
   )
-  const subcategoryData = useQueries({
+  const openReads = useQueries({
     queries: openCategories.map((category) =>
       extractedDataSubcategoriesQueryOptions(caseId, category)
     ),
-    combine: dataOf
+    combine: subcategoryReads
   })
   const indicatorNodes = useMemo<IndicatorCategoryNode[]>(
     () =>
       indicatorCategories.map(({ category, count }) => {
         const at = openCategories.indexOf(category)
-        return { category, count, subcategories: at === -1 ? undefined : subcategoryData[at] }
+        return { category, count, ...(at === -1 ? undefined : openReads[at]) }
       }),
-    [indicatorCategories, openCategories, subcategoryData]
+    [indicatorCategories, openCategories, openReads]
   )
   const {
     data: lastSnapshot,

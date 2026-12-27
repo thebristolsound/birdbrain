@@ -1678,6 +1678,57 @@ describe('Shared Case export, import and fork (#1511)', () => {
       ])
     })
 
+    /** A package over bytes both members stamped, and the path of the one token it encloses. */
+    async function bothStamped() {
+      let own = { index: 0, tokenSha: '' }
+      let theirs = { index: 0, tokenSha: '', token: Buffer.alloc(0) }
+      ownerReplica(
+        (owner) => (own = stamped(owner, LOCAL(), null, 7, SHARED)),
+        (peer) => {
+          const author = { installationId: PEER_ID, memberCode: 'RP' }
+          theirs = stamped(peer, PEER, author, 7, SHARED)
+        }
+      )
+      const exported = await exportPackage()
+      const tokens = [...exported.zip.keys()].filter((name) => name.startsWith('timestamps/'))
+      expect(tokens).toHaveLength(1)
+      return { exported, own, theirs, tokenPath: tokens[0] }
+    }
+
+    /** Puts `bytes` at `path`, or removes the file, and makes the unsigned index agree. */
+    function replaceFile(dir: string, path: string, bytes: Buffer | null): void {
+      const indexPath = join(dir, 'evidence.json')
+      const index = JSON.parse(readFileSync(indexPath, 'utf-8')) as {
+        artifacts: Array<{ path: string; sha256: string; sizeBytes: number }>
+      }
+      index.artifacts = index.artifacts.filter((artifact) => artifact.path !== path)
+      if (bytes === null) rmSync(join(dir, path))
+      else {
+        writeFileSync(join(dir, path), bytes)
+        const sha256 = createHash('sha256').update(bytes).digest('hex')
+        index.artifacts.push({ path, sha256, sizeBytes: bytes.length })
+      }
+      writeFileSync(indexPath, JSON.stringify(index, null, 2))
+    }
+
+    // The one place where the by-hand step is looser than both programs. A
+    // change that closes it should change this test and what the documents say.
+    it("fails both verifiers on another member's token in place of the enclosed one, and passes by hand", async () => {
+      const { exported, theirs, tokenPath } = await bothStamped()
+      replaceFile(exported.dir, tokenPath, theirs.token)
+      const { binary, binaryFailures, script, scriptSteps, scriptOutput } = checkConformance(
+        exported.dir
+      )
+      expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+        binary: 'fail',
+        script: 'fail',
+        scriptSteps: [6]
+      })
+      expect(binaryFailures.map(({ reason }) => reason).join('\n')).toContain('swapped token')
+      expect(scriptOutput).toContain('no enclosed file holds those bytes')
+      expect(handReadings(exported).map(({ verdict }) => verdict)).toEqual(['pass', 'pass'])
+    })
+
     it("finds a member's tokens in the lineage chain of a forked Case", async () => {
       let owners = { index: 0, tokenSha: '' }
       let members = { index: 0, tokenSha: '' }

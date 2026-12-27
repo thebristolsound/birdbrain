@@ -85,7 +85,9 @@ export function listMatchingCaptureIds(caseId: string, selectorIds: string[]): P
   return birdbrain.selectors.matchingCaptures(caseId, selectorIds)
 }
 
-export function useSelectorsMutations(caseId: string) {
+// `toast: false` is for a caller that reports these failures itself (#868). It is
+// per hook instance, so the other callers keep the global notice.
+export function useSelectorsMutations(caseId: string, { toast }: { toast?: false } = {}) {
   const queryClient = useQueryClient()
 
   const invalidateSelectorQueries = () => {
@@ -99,25 +101,25 @@ export function useSelectorsMutations(caseId: string) {
   const create = useMutation({
     mutationFn: (params: CreateSelectorParams) => birdbrain.selectors.create(params),
     onSuccess: invalidateSelectorQueries,
-    meta: { action: 'create selector' }
+    meta: { action: 'create selector', toast }
   })
 
   const update = useMutation({
     mutationFn: (params: UpdateSelectorParams) => birdbrain.selectors.update(params),
     onSuccess: invalidateSelectorQueries,
-    meta: { action: 'update selector' }
+    meta: { action: 'update selector', toast }
   })
 
   const remove = useMutation({
     mutationFn: (id: string) => birdbrain.selectors.delete(id),
     onSuccess: invalidateSelectorQueries,
-    meta: { action: 'delete selector' }
+    meta: { action: 'delete selector', toast }
   })
 
   const bulkCreate = useMutation({
     mutationFn: (params: BulkCreateSelectorsParams) => birdbrain.selectors.bulkCreate(params),
     onSuccess: invalidateSelectorQueries,
-    meta: { action: 'create selectors' }
+    meta: { action: 'create selectors', toast }
   })
 
   // Operator-invoked backfill (#829). No invalidation here, deliberately: the
@@ -126,7 +128,7 @@ export function useSelectorsMutations(caseId: string) {
   // rows are actually written, the same shape useRecaptureMutations.enqueue uses.
   const rescan = useMutation({
     mutationFn: (id: string) => birdbrain.selectors.rescan(id),
-    meta: { action: 'rescan selector' }
+    meta: { action: 'rescan selector', toast }
   })
 
   return { create, update, remove, bulkCreate, rescan }

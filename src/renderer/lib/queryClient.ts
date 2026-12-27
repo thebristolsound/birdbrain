@@ -2,6 +2,15 @@ import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import { notify } from '@renderer/lib/notify'
 import { ContactStoppedError } from '@renderer/lib/vpnWarning'
 
+// `action` completes "Couldn't ..." in the global notice. `toast: false` turns that
+// notice off, for a caller that reports the failure itself. A type literal, because
+// TanStack ignores a registered interface: it has no index signature.
+declare module '@tanstack/react-query' {
+  interface Register {
+    mutationMeta: { action?: string; toast?: boolean }
+  }
+}
+
 // Mutations toast; queries only log. With retry:false and services that are
 // not ready at launch, toasting query errors would greet every tester with a
 // wall of toasts on startup. A mutation is user-initiated, so a silent failure

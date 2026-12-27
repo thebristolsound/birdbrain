@@ -40,7 +40,10 @@ interface Props extends NoteSelectionContext, OverlayState {}
 
 /** How one surface writes the tag its selection bar names. */
 export interface SelectionTagWrite {
-  /** Applies the tag by name and returns the success message. */
+  /**
+   * Applies the tag by name and returns the success message. The overlay reports
+   * a rejection, so a mutation used here opts out of the global notice.
+   */
   apply: (name: string) => Promise<string>
   /** The confirm popover's statement of where the tag lands. */
   hint: string
@@ -76,8 +79,9 @@ export function SelectionActionsOverlay({
   // The mutation hook rather than the bare wrapper: its call sites elsewhere
   // refresh their own lists, but nothing here owns the Signals screen, and a
   // selector created from a selection has to be visible there without waiting
-  // out the 30s staleTime.
-  const { create: createSelector } = useSelectorsMutations(caseId)
+  // out the 30s staleTime. `handleConfirm` reports the failure, so the global
+  // notice is off here, and in each surface's own `tag` writes.
+  const { create: createSelector } = useSelectorsMutations(caseId, { toast: false })
   const [watch, setWatch] = useState(true)
   const [pending, setPending] = useState(false)
 
@@ -106,7 +110,7 @@ export function SelectionActionsOverlay({
     } catch (err) {
       notify.error(
         selection.mode === 'selector' ? "Couldn't create the selector" : "Couldn't apply the tag",
-        { cause: err }
+        { code: 'mutation.failed', cause: err }
       )
     } finally {
       setPending(false)
@@ -149,7 +153,7 @@ export function SelectionActionsOverlay({
  * capture too, when it has one.
  */
 export function NoteSelectionOverlay({ caseId, resolveNoteId, onApplied, ...overlay }: Props) {
-  const { applyToNote } = useTagsMutations(caseId)
+  const { applyToNote } = useTagsMutations(caseId, { toast: false })
 
   const tag: SelectionTagWrite = {
     hint: NOTE_TAG_HINT,

@@ -87,7 +87,9 @@ export function invalidateAfterTagApply(client: QueryClient, captureId: string):
   invalidateTagCounts(client)
 }
 
-export function useTagsMutations(caseId?: string) {
+// `toast: false` is for a caller that reports these failures itself (#868). It is
+// per hook instance, so the other callers keep the global notice.
+export function useTagsMutations(caseId?: string, { toast }: { toast?: false } = {}) {
   const queryClient = useQueryClient()
 
   const invalidateCounts = () => invalidateTagCounts(queryClient)
@@ -95,13 +97,13 @@ export function useTagsMutations(caseId?: string) {
   const create = useMutation({
     mutationFn: (params: CreateTagParams) => birdbrain.tags.create(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'create tag' }
+    meta: { action: 'create tag', toast }
   })
 
   const update = useMutation({
     mutationFn: (params: UpdateTagParams) => birdbrain.tags.update(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'update tag' }
+    meta: { action: 'update tag', toast }
   })
 
   const remove = useMutation({
@@ -110,7 +112,7 @@ export function useTagsMutations(caseId?: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.tags })
       invalidateCounts()
     },
-    meta: { action: 'delete tag' }
+    meta: { action: 'delete tag', toast }
   })
 
   const addToCapture = useMutation({
@@ -120,7 +122,7 @@ export function useTagsMutations(caseId?: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsForCapture(vars.captureId) })
       invalidateCounts()
     },
-    meta: { action: 'add tag to capture' }
+    meta: { action: 'add tag to capture', toast }
   })
 
   const removeFromCapture = useMutation({
@@ -130,7 +132,7 @@ export function useTagsMutations(caseId?: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsForCapture(vars.captureId) })
       invalidateCounts()
     },
-    meta: { action: 'remove tag from capture' }
+    meta: { action: 'remove tag from capture', toast }
   })
 
   // Batch tag-apply (#394). Needs the hook's caseId for the same-case guard;
@@ -150,7 +152,7 @@ export function useTagsMutations(caseId?: string) {
       }
       invalidateCounts()
     },
-    meta: { action: 'add tag to captures' }
+    meta: { action: 'add tag to captures', toast }
   })
 
   // Batch untag (#665), the counterpart of addToCaptures above and with the
@@ -170,7 +172,7 @@ export function useTagsMutations(caseId?: string) {
       }
       invalidateCounts()
     },
-    meta: { action: 'remove tag from captures' }
+    meta: { action: 'remove tag from captures', toast }
   })
 
   // Create-or-reuse by name (#665). Separate from `create` rather than
@@ -180,7 +182,7 @@ export function useTagsMutations(caseId?: string) {
   const findOrCreate = useMutation({
     mutationFn: (params: CreateTagParams) => birdbrain.tags.findOrCreate(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'create tag' }
+    meta: { action: 'create tag', toast }
   })
 
   // Note-level tag apply (#391). Named by string, not by id: main resolves
@@ -199,7 +201,7 @@ export function useTagsMutations(caseId?: string) {
         invalidateCounts()
       }
     },
-    meta: { action: 'apply tag to note' }
+    meta: { action: 'apply tag to note', toast }
   })
 
   // Merge source into target (#828). One prefix invalidation: every tag query
@@ -209,7 +211,7 @@ export function useTagsMutations(caseId?: string) {
   const merge = useMutation({
     mutationFn: (params: MergeTagsParams) => birdbrain.tags.merge(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'merge tags' }
+    meta: { action: 'merge tags', toast }
   })
 
   return {

@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  MutationObserver,
+  QueryClient,
+  QueryClientProvider,
+  type MutationMeta
+} from '@tanstack/react-query'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { casesQueryOptions, caseQueryOptions, useCasesMutations } from '@renderer/lib/api/cases'
 import {
@@ -666,6 +671,70 @@ describe('useSelectorsMutations', () => {
       // Not a prefix of ['selectors', 'c1'], so it needs its own line (#1203).
       expect(keys).toContainEqual(['selectors', 'matchingCaptures', 'c1'])
     }
+  })
+})
+
+// #868: a caller that reports its own failures opts out for its hook instance
+// only, so the other callers of the same mutation still get the global notice.
+describe('the global failure notice on the shared tag and selector writes', () => {
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children)
+
+  beforeEach(() => {
+    vi.mocked(notify.error).mockClear()
+    api.selectors.create.mockRejectedValue(new Error('disk full'))
+    api.tags.findOrCreate.mockRejectedValue(new Error('disk full'))
+    api.tags.addToCapture.mockRejectedValue(new Error('disk full'))
+  })
+  afterEach(() => queryClient.clear())
+
+  const failEach = async (options?: { toast: false }) => {
+    const { result } = renderHook(
+      () => ({
+        selectors: useSelectorsMutations('c1', options),
+        tags: useTagsMutations('c1', options)
+      }),
+      { wrapper }
+    )
+    const { selectors, tags } = result.current
+    await act(async () => {
+      const failed = await Promise.allSettled([
+        selectors.create.mutateAsync({ caseId: 'c1', pattern: 'p', isRegex: false }),
+        tags.findOrCreate.mutateAsync({ name: 't' }),
+        tags.addToCapture.mutateAsync({ captureId: 'cap1', tagId: 't1' })
+      ])
+      expect(failed.map(({ status }) => status)).toEqual(['rejected', 'rejected', 'rejected'])
+    })
+    return vi.mocked(notify.error).mock.calls.map(([message]) => message)
+  }
+
+  it('is raised once per failure by default, and not for a caller that opted out', async () => {
+    expect(await failEach({ toast: false })).toEqual([])
+    expect((await failEach()).sort()).toEqual([
+      "Couldn't add tag to capture.",
+      "Couldn't create selector.",
+      "Couldn't create tag."
+    ])
+  })
+
+  // At run time a wrong value or a misspelled field still raises the notice, so
+  // the type is what catches it: pnpm typecheck fails if either line compiles.
+  it('is silenced only by the exact opt-out, which the meta type enforces', async () => {
+    const optOut: MutationMeta = { toast: false }
+    // @ts-expect-error toast is a boolean
+    const wrongValue: MutationMeta = { toast: 'false' }
+    // @ts-expect-error no such field
+    const misspelled: MutationMeta = { toats: false }
+
+    const notices = async (meta: MutationMeta) => {
+      vi.mocked(notify.error).mockClear()
+      const mutationFn = () => Promise.reject(new Error('disk full'))
+      await new MutationObserver(queryClient, { mutationFn, meta }).mutate().catch(() => undefined)
+      return vi.mocked(notify.error).mock.calls.length
+    }
+    expect(await notices(optOut)).toBe(0)
+    expect(await notices(wrongValue)).toBe(1)
+    expect(await notices(misspelled)).toBe(1)
   })
 })
 

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { BirdbrainSettings, CaseAutoCapturePolicy } from '@shared/types'
+import type { SetAutoCapturePolicyParams } from '@shared/ipc'
 import { AutoCaptureCard } from '@renderer/components/signals/AutoCaptureCard'
 import { fakeBridge } from '../renderer/fakeBridge'
 
@@ -20,7 +21,9 @@ function renderCard(
   settings: BirdbrainSettings = SETTINGS
 ) {
   const getAutoCapturePolicy = vi.fn(async () => policy)
-  const setAutoCapturePolicy = vi.fn(async () => policy)
+  const setAutoCapturePolicy = vi.fn<
+    (params: SetAutoCapturePolicyParams) => Promise<CaseAutoCapturePolicy>
+  >(async () => policy)
   const update = vi.fn(async () => settings)
   fakeBridge({
     cases: { getAutoCapturePolicy, setAutoCapturePolicy },
@@ -30,9 +33,32 @@ function renderCard(
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  render(<AutoCaptureCard caseId="case-1" />, { wrapper: Wrapper })
-  return { setAutoCapturePolicy, update }
+  const view = render(<AutoCaptureCard caseId="case-1" />, { wrapper: Wrapper })
+  return {
+    getAutoCapturePolicy,
+    setAutoCapturePolicy,
+    update,
+    showCase: (caseId: string) => view.rerender(<AutoCaptureCard caseId={caseId} />)
+  }
 }
+
+// A bridge whose saves change what the next read returns, as the main process does.
+// `hold` keeps every save open until `release` is called.
+function renderStoredCard(stored: CaseAutoCapturePolicy, { hold = false } = {}) {
+  const held: Array<() => void> = []
+  const view = renderCard(stored)
+  view.getAutoCapturePolicy.mockImplementation(async () => stored)
+  view.setAutoCapturePolicy.mockImplementation(async ({ exclusions, mode }) => {
+    if (hold) await new Promise<void>((resolve) => held.push(resolve))
+    stored = { exclusions, mode }
+    return stored
+  })
+  return { ...view, release: () => act(async () => held.shift()?.()) }
+}
+
+const modeOption = (name: string) => screen.getByRole('radio', { name })
+const waitUntilChecked = (name: string) =>
+  waitFor(() => expect(modeOption(name).getAttribute('aria-checked')).toBe('true'))
 
 async function openDisclosure() {
   const summary = await screen.findByTestId('exclusions-summary')
@@ -152,6 +178,161 @@ describe('AutoCaptureCard exclusion editing', () => {
         mode: 'override'
       })
     )
+  })
+
+  it('changes the mode with the arrow keys as one tab stop', async () => {
+    const { setAutoCapturePolicy } = renderStoredCard({ exclusions: ['a.com'], mode: 'stack' })
+    await openDisclosure()
+    await screen.findByTestId('exclusion-chip')
+
+    act(() => modeOption('Stack on global').focus())
+    fireEvent.keyDown(modeOption('Stack on global'), { key: 'ArrowRight' })
+    await waitUntilChecked('Override global')
+    fireEvent.keyUp(modeOption('Override global'), { key: 'ArrowRight' })
+    // The summary reads the stored policy, so this waits for the save itself.
+    await waitFor(() =>
+      expect(screen.getByTestId('exclusions-summary').textContent).toContain('overrides global')
+    )
+
+    expect(setAutoCapturePolicy).toHaveBeenCalledTimes(1)
+    expect(setAutoCapturePolicy).toHaveBeenCalledWith({
+      caseId: 'case-1',
+      exclusions: ['a.com'],
+      mode: 'override'
+    })
+    expect(screen.getByRole('radiogroup', { name: 'Exclusion mode' })).toBeTruthy()
+    expect(modeOption('Override global').getAttribute('aria-checked')).toBe('true')
+    expect(modeOption('Override global').className).toContain('bg-accent-subtle')
+    expect(modeOption('Stack on global').className).not.toContain('bg-accent-subtle')
+    expect(document.activeElement).toBe(modeOption('Override global'))
+    expect(screen.getAllByRole('radio').filter((radio) => radio.tabIndex === 0)).toEqual([
+      modeOption('Override global')
+    ])
+  })
+
+  it('saves nothing for a click on the chosen mode or for Enter on the other', async () => {
+    const { setAutoCapturePolicy } = renderStoredCard({ exclusions: ['a.com'], mode: 'stack' })
+    await openDisclosure()
+    await screen.findByTestId('exclusion-chip')
+
+    fireEvent.click(modeOption('Stack on global'))
+    // fireEvent returns false when the default was prevented; a browser turns an
+    // Enter that was not into a click.
+    expect(fireEvent.keyDown(modeOption('Override global'), { key: 'Enter' })).toBe(false)
+    // The save after them shows that a call from either would have arrived by now.
+    fireEvent.click(modeOption('Override global'))
+
+    await waitFor(() => expect(setAutoCapturePolicy).toHaveBeenCalled())
+    expect(setAutoCapturePolicy.mock.calls.map(([params]) => params.mode)).toEqual(['override'])
+  })
+
+  it('saves the last of two quick mode choices', async () => {
+    const { setAutoCapturePolicy, release } = renderStoredCard(
+      { exclusions: ['a.com'], mode: 'stack' },
+      { hold: true }
+    )
+    await openDisclosure()
+    await screen.findByTestId('exclusion-chip')
+
+    fireEvent.click(modeOption('Override global'))
+    await waitUntilChecked('Override global')
+    // Not saved yet, so the summary does not claim it.
+    expect(screen.getByTestId('exclusions-summary').textContent).not.toContain('overrides global')
+    fireEvent.click(modeOption('Stack on global'))
+    await waitUntilChecked('Stack on global')
+
+    await release()
+    await waitFor(() => expect(setAutoCapturePolicy).toHaveBeenCalledTimes(2))
+    await release()
+    expect(setAutoCapturePolicy.mock.calls.map(([params]) => params.mode)).toEqual([
+      'override',
+      'stack'
+    ])
+    expect(modeOption('Stack on global').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('keeps a mode being saved when an exclusion is added meanwhile', async () => {
+    const { setAutoCapturePolicy } = renderStoredCard(
+      { exclusions: ['a.com'], mode: 'stack' },
+      { hold: true }
+    )
+    await openDisclosure()
+    await screen.findByTestId('exclusion-chip')
+
+    fireEvent.click(modeOption('Override global'))
+    await waitUntilChecked('Override global')
+    const input = screen.getByTestId('exclusion-input')
+    fireEvent.change(input, { target: { value: 'b.com' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() =>
+      expect(setAutoCapturePolicy).toHaveBeenLastCalledWith({
+        caseId: 'case-1',
+        exclusions: ['a.com', 'b.com'],
+        mode: 'override'
+      })
+    )
+  })
+
+  it('keeps an exclusion being saved when the mode is changed meanwhile', async () => {
+    const { setAutoCapturePolicy } = renderStoredCard(
+      { exclusions: ['a.com'], mode: 'stack' },
+      { hold: true }
+    )
+    await openDisclosure()
+    await screen.findByTestId('exclusion-chip')
+
+    const input = screen.getByTestId('exclusion-input')
+    fireEvent.change(input, { target: { value: 'b.com' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(setAutoCapturePolicy).toHaveBeenCalledTimes(1))
+    fireEvent.click(modeOption('Override global'))
+
+    await waitFor(() =>
+      expect(setAutoCapturePolicy).toHaveBeenLastCalledWith({
+        caseId: 'case-1',
+        exclusions: ['a.com', 'b.com'],
+        mode: 'override'
+      })
+    )
+  })
+
+  it('does not carry a mode being saved for one Case over to the next', async () => {
+    const { setAutoCapturePolicy, showCase } = renderStoredCard(
+      { exclusions: ['a.com'], mode: 'stack' },
+      { hold: true }
+    )
+    await openDisclosure()
+    await screen.findByTestId('exclusion-chip')
+    fireEvent.click(modeOption('Override global'))
+    await waitUntilChecked('Override global')
+
+    showCase('case-2')
+    await waitUntilChecked('Stack on global')
+    fireEvent.click(await screen.findByLabelText('Remove exclusion a.com'))
+
+    await waitFor(() =>
+      expect(setAutoCapturePolicy).toHaveBeenLastCalledWith({
+        caseId: 'case-2',
+        exclusions: [],
+        mode: 'stack'
+      })
+    )
+  })
+
+  it('shows the stored mode again when the save fails', async () => {
+    const { setAutoCapturePolicy } = renderStoredCard({ exclusions: [], mode: 'stack' })
+    let fail = () => {}
+    setAutoCapturePolicy.mockImplementation(
+      () => new Promise((_, reject) => (fail = () => reject(new Error('disk full'))))
+    )
+    await openDisclosure()
+
+    fireEvent.click(modeOption('Override global'))
+    await waitUntilChecked('Override global')
+    await act(async () => fail())
+
+    await waitUntilChecked('Stack on global')
   })
 })
 

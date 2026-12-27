@@ -9,6 +9,7 @@ import {
   caseAutoCapturePolicyQueryOptions,
   useCaseAutoCapturePolicyMutation
 } from '@renderer/lib/api/cases'
+import { RadioGroup, RadioGroupItem } from '@renderer/components/ui'
 import { exclusionFooter, exclusionSummary } from '@renderer/components/signals/signalsModel'
 
 interface AutoCaptureCardProps {
@@ -34,6 +35,14 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
 
   const exclusions = policy?.exclusions ?? []
   const mode = policy?.mode ?? 'stack'
+  // The policy this Case is saving, so a second change made before the save
+  // returns builds on the first and not on the stored policy. The card can stay
+  // mounted when the Case changes, and a save for another Case is not this one's.
+  // The summary and the footer keep the stored mode, so they claim no mode that
+  // is not saved yet.
+  const pending =
+    savePolicy.isPending && savePolicy.variables.caseId === caseId ? savePolicy.variables : null
+  const chosenMode = pending?.mode ?? mode
 
   useEffect(() => {
     setError(null)
@@ -42,8 +51,8 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
   function writePolicy(next: { exclusions?: string[]; mode?: AutoCaptureExclusionMode }) {
     savePolicy.mutate({
       caseId,
-      exclusions: next.exclusions ?? exclusions,
-      mode: next.mode ?? mode
+      exclusions: next.exclusions ?? pending?.exclusions ?? exclusions,
+      mode: next.mode ?? chosenMode
     })
   }
 
@@ -103,30 +112,30 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
               Never capture in this case
             </span>
             <span className="flex-1" />
-            <div
-              role="radiogroup"
+            <RadioGroup
               aria-label="Exclusion mode"
+              value={chosenMode}
+              onValueChange={(value) => writePolicy({ mode: value as AutoCaptureExclusionMode })}
               className="inline-flex overflow-hidden rounded border border-border-strong"
             >
               {MODES.map((entry, index) => (
-                <button
+                <RadioGroupItem
                   key={entry.mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === entry.mode}
-                  onClick={() => writePolicy({ mode: entry.mode })}
+                  value={entry.mode}
+                  // Inset, because the group clips whatever is drawn outside an option.
                   className={[
                     'h-[22px] px-[9px] text-[11px] font-medium transition-colors',
+                    'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
                     index > 0 ? 'border-l border-border-strong' : '',
-                    mode === entry.mode
+                    chosenMode === entry.mode
                       ? 'bg-accent-subtle text-accent'
                       : 'bg-transparent text-text-muted'
                   ].join(' ')}
                 >
                   {entry.label}
-                </button>
+                </RadioGroupItem>
               ))}
-            </div>
+            </RadioGroup>
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-[5px]">

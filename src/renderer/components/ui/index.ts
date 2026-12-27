@@ -53,6 +53,7 @@ export {
   PopoverAnchor,
   PopoverContent
 } from '@renderer/components/ui/popover'
+export { RadioGroup, RadioGroupItem } from '@renderer/components/ui/radio-group'
 export { Switch } from '@renderer/components/ui/switch'
 export { Skeleton } from '@renderer/components/ui/skeleton'
 export { AppToaster } from '@renderer/components/ui/toaster'

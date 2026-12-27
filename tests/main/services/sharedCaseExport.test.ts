@@ -1729,6 +1729,29 @@ describe('Shared Case export, import and fork (#1511)', () => {
       expect(handReadings(exported).map(({ verdict }) => verdict)).toEqual(['pass', 'pass'])
     })
 
+    // The blocks print the tokens, and the rule that reads them is prose, so the
+    // sentence of each document is held beside what following it gives.
+    it('fails by hand only when no enclosed file is any of the tokens two chains print', async () => {
+      const { exported, own, theirs, tokenPath } = await bothStamped()
+      const flat = (text: string): string => text.replace(/\s+/g, ' ')
+      expect(flat(exported.zip.get('VERIFY.md')!.toString('utf-8'))).toContain(
+        'it is a failure only when no enclosed file has any of the printed SHA-256 values.'
+      )
+      expect(
+        flat(readFileSync(join(process.cwd(), 'website/content/docs/threat-model.mdx'), 'utf-8'))
+      ).toContain('if no enclosed file has the token SHA-256 of any line you took')
+
+      const taken = [own.tokenSha, theirs.tokenSha]
+      const inBoth = (verdict: HandReading['verdict']) => [
+        { verdict, taken },
+        { verdict, taken }
+      ]
+      replaceFile(exported.dir, tokenPath, theirs.token)
+      expect(handReadings(exported)).toMatchObject(inBoth('pass'))
+      replaceFile(exported.dir, tokenPath, null)
+      expect(handReadings(exported)).toMatchObject(inBoth('fail'))
+    })
+
     it("finds a member's tokens in the lineage chain of a forked Case", async () => {
       let owners = { index: 0, tokenSha: '' }
       let members = { index: 0, tokenSha: '' }

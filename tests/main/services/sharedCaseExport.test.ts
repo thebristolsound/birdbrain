@@ -64,6 +64,7 @@ import {
 import type { ExportOptions } from '@shared/types'
 import { legendRows } from '../../helpers/annotatedCase'
 import { rewriteArchive as rewriteRepairedArchive } from '../../helpers/archiveDerivedFiles'
+import { followByHand, type HandReading } from '../../helpers/imprintByHand'
 import { HAS_JQ } from '../../helpers/jq'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
@@ -1561,10 +1562,11 @@ describe('Shared Case export, import and fork (#1511)', () => {
       by: ReturnType<typeof operator>,
       author: { installationId: string; memberCode: string } | null,
       exhibitNumber: number,
-      content: string
-    ): { index: number; tokenSha: string } {
+      content: string,
+      imprint = digest(content)
+    ): { index: number; tokenSha: string; token: Buffer } {
       document(chain, by, author, exhibitNumber, content)
-      const token = tsa.issueToken(digest(content))
+      const token = tsa.issueToken(imprint)
       chain.append({
         type: 'timestamp',
         caseId,
@@ -1577,7 +1579,8 @@ describe('Shared Case export, import and fork (#1511)', () => {
       })
       return {
         index: chain.lines.length - 1,
-        tokenSha: createHash('sha256').update(token).digest('hex')
+        tokenSha: createHash('sha256').update(token).digest('hex'),
+        token
       }
     }
 
@@ -1623,6 +1626,17 @@ describe('Shared Case export, import and fork (#1511)', () => {
       expect(stamps.filter(({ tokenSha }) => enclosed.includes(tokenSha))).toEqual([stamps[0]])
     }
 
+    /** What following the timestamp step of each document gives over the shared bytes. */
+    function handReadings({ dir, zip }: { dir: string; zip: Map<string, Buffer> }): HandReading[] {
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      return [zip.get('VERIFY.md')!.toString('utf-8'), page].map((text) =>
+        followByHand(text, dir, digest(SHARED))
+      )
+    }
+
     function expectBothPass(dir: string): void {
       const { binary, script, scriptOutput } = checkConformance(dir)
       expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
@@ -1644,6 +1658,23 @@ describe('Shared Case export, import and fork (#1511)', () => {
       expectByHand(exported, digest(SHARED), [
         { path: 'manifest.jsonl', ...own },
         { path: memberChainPath(PEER_ID), ...theirs }
+      ])
+    })
+
+    it("passes by a refused token in the exporter's chain for a member's binding one", async () => {
+      let theirs = { index: 0, tokenSha: '' }
+      ownerReplica(
+        (owner) => stamped(owner, LOCAL(), null, 7, SHARED, 'f'.repeat(64)),
+        (peer) => {
+          const author = { installationId: PEER_ID, memberCode: 'RP' }
+          theirs = stamped(peer, PEER, author, 7, SHARED)
+        }
+      )
+      const exported = await exportPackage()
+      expectBothPass(exported.dir)
+      expect(handReadings(exported)).toMatchObject([
+        { verdict: 'pass', taken: [theirs.tokenSha] },
+        { verdict: 'pass', taken: [theirs.tokenSha] }
       ])
     })
 

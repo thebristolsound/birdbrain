@@ -41,6 +41,7 @@ import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { canonicalStringify } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_OPENSSL } from '../../helpers/openssl'
+import { followByHand } from '../../helpers/imprintByHand'
 import { HAS_JQ, jqIsRequired } from '../../helpers/jq'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
 import {
@@ -2224,6 +2225,106 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       }
     }
   )
+
+  // Shapes an export can produce, or that differ from one only in their token, each
+  // through both programs and the timestamp step of both documents.
+  describe('a token that does not attest the hash ahead of the one that does', () => {
+    interface Shape {
+      name: string
+      ahead: () => string
+      binding?: (hash: string) => string
+      /** Exports as a Case with a non-default authority does, which encloses no root. */
+      withoutRoot?: true
+      damage?: (dir: string, id: string) => void
+      binary: BinaryVerdict
+      script: ScriptVerdict
+      says: string
+      byHand: 'pass' | 'fail' | 'incomplete'
+    }
+    let otherTsa: LocalTsa | null = null
+
+    beforeAll(() => {
+      if (RUNS) otherTsa = createLocalTsa()
+    })
+
+    afterAll(() => otherTsa?.dispose())
+
+    const refused = (): string => refusedToken().toString('base64')
+    const NO_ROOT = {
+      withoutRoot: true,
+      binary: 'pass',
+      script: 'incomplete',
+      says: 'INCOMPLETE [step 6]',
+      byHand: 'incomplete'
+    } as const
+    const SHAPES: Shape[] = [
+      { name: 'a refused token, from a non-default authority', ahead: refused, ...NO_ROOT },
+      { name: 'an empty token, from a non-default authority', ahead: () => '', ...NO_ROOT },
+      {
+        name: 'an empty token, with the file of the binding one missing',
+        ahead: () => '',
+        damage: (dir, id) => {
+          rmSync(join(dir, 'timestamps', `${id}.tst`))
+          reindexFile(dir, `timestamps/${id}.tst`)
+        },
+        binary: 'fail',
+        script: 'fail',
+        says: 'no enclosed file holds those bytes',
+        byHand: 'fail'
+      },
+      {
+        // Package Verification checks no TSA signature, so it passes this one by design.
+        name: 'an empty token, with the binding one signed by another authority',
+        ahead: () => '',
+        binding: (hash) => otherTsa!.issueToken(hash).toString('base64'),
+        binary: 'pass',
+        script: 'fail',
+        says: 'TSA signature does not verify to tsa-root.pem',
+        byHand: 'fail'
+      }
+    ]
+
+    for (const { name, ahead, binding = bindingToken, withoutRoot, damage, ...row } of SHAPES) {
+      it.skipIf(!RUNS)(`gives each checker's verdict on ${name}`, async () => {
+        const { id, hash } = await ingestUnstamped()
+        appendStamp(ahead(), hash)
+        const token = binding(hash)
+        appendStamp(token, hash)
+        const bundled = localRoot.pem
+        let dir: string
+        try {
+          if (withoutRoot) {
+            localRoot.pem = ''
+            updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
+          }
+          dir = await exportPackage(name.replace(/\W+/g, '-'))
+        } finally {
+          localRoot.pem = bundled
+        }
+        expect(existsSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))).toBe(!withoutRoot)
+        expect(readFileSync(join(dir, 'timestamps', `${id}.tst`)).toString('base64')).toBe(token)
+        damage?.(dir, id)
+
+        const { binary, script, scriptSteps, scriptOutput } = checkConformance(dir)
+        expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+          binary: row.binary,
+          script: row.script,
+          scriptSteps: [6]
+        })
+        expect(scriptOutput).toContain(row.says)
+        for (const document of [
+          join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
+          join(process.cwd(), 'website/content/docs/threat-model.mdx')
+        ]) {
+          const { verdict, taken } = followByHand(readFileSync(document, 'utf-8'), dir, hash)
+          expect({ verdict, taken }, document).toEqual({
+            verdict: row.byHand,
+            taken: [sha256(Buffer.from(token, 'base64'))]
+          })
+        }
+      })
+    }
+  })
 
   // The schema lets a tsaToken hold any string. verify.sh and the page drop every
   // character up to code 32 from it, so the by-hand block has to as well.

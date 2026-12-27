@@ -107,13 +107,14 @@ describe('the dashboard extension banner', () => {
 
   // Replaces the deleted /extension-setup route: the same button now replays
   // the tour's extension chapter, install steps expanded.
-  it('replays the extension chapter from Setup Guide', () => {
+  it('replays the extension chapter from Install walkthrough', () => {
     render(<ExtensionBanner connected={false} />, { wrapper: Wrapper })
     const chapters = chapterFrom(() =>
-      fireEvent.click(screen.getByTestId('extension-banner-setup-guide'))
+      fireEvent.click(screen.getByRole('button', { name: 'Install walkthrough' }))
     )
     expect(chapters).toEqual(['ext'])
     expect(navigate).not.toHaveBeenCalled()
+    expect(screen.queryByText(/setup guide/i)).toBeNull()
   })
 
   it('opens the extension folder from the labelled folder action', () => {

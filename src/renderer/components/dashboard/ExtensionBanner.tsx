@@ -118,7 +118,7 @@ export function ExtensionBanner({ connected, versions = null }: ExtensionBannerP
               </h4>
               <p className="text-[11px] text-text-muted leading-relaxed">
                 Open extension folder reveals the bundled files in your file manager. Follow the
-                Setup Guide to load them in your browser.
+                install walkthrough to load them in your browser.
               </p>
               {folderError && (
                 <p role="alert" className="mt-2 text-xs text-danger-fg">
@@ -129,12 +129,12 @@ export function ExtensionBanner({ connected, versions = null }: ExtensionBannerP
           </div>
           <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
             <button
-              data-testid="extension-banner-setup-guide"
+              data-testid="extension-banner-install-walkthrough"
               onClick={() => startTour('ext')}
               className="flex h-7 items-center gap-2 px-[11px] font-display font-medium text-xs rounded-md border border-border-strong text-text-muted hover:bg-elevated hover:text-text-primary transition-colors"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Setup Guide
+              Install walkthrough
             </button>
             <Button
               onClick={handleOpenFolder}

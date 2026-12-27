@@ -292,8 +292,8 @@ describe('one chapter displacing another', () => {
     fireEvent.click(await screen.findByTestId('tour-next'))
     fireEvent.click(await screen.findByTestId('tour-next'))
     // Now on the step that rings the whole extension banner. The ring is
-    // pointer-events-none, so the Setup Guide button inside it is live and
-    // dispatches exactly this.
+    // pointer-events-none, so the Install walkthrough button inside it is live
+    // and dispatches exactly this.
     expect(screen.getByTestId('tour-count').textContent).toContain('2 of 2')
     act(() => startTour('ext'))
 
@@ -828,7 +828,7 @@ describe('the seeded demo case', () => {
 describe('keyboard', () => {
   function opener() {
     const button = document.createElement('button')
-    button.textContent = 'Setup Guide'
+    button.textContent = 'Install walkthrough'
     document.body.appendChild(button)
     button.focus()
     return button

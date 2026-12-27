@@ -1,4 +1,4 @@
-import { readdirSync, rmSync } from 'fs'
+import { readdirSync } from 'fs'
 import { join, resolve } from 'path'
 import { app, session, safeStorage } from 'electron'
 import type { FromPartitionOptions, Session } from 'electron'
@@ -20,7 +20,10 @@ import { logger } from '@main/services/logger'
 // user-data folder, because Electron's `EnableCookieEncryption` fuse is off
 // in the build Birdbrain ships (turning it on is #88), and nothing here
 // copies the file's bytes under the install. A background render under the
-// Persona loads its page on the partition (`openRenderSession`).
+// Persona loads its page on the partition (`openRenderSession`). Chromium keeps
+// the partition's folder at `<sessionData>/Partitions/persona-<id>`. No sweep
+// removes one whose Persona has no row, because a later restore can bring the
+// row back (#1628).
 export function partitionForPersona(personaId: string): string {
   return `persist:persona-${personaId}`
 }
@@ -56,8 +59,8 @@ function resolveSession(personaId: string, deps: PersonaSessionDeps): Session {
 
 // The session a background render under the Persona loads its page on. The
 // queue has read the Persona as live, runs one render on the session at a time,
-// and holds a delete, or the clear after a restore, until that render has ended
-// (`withPersonaStopped`).
+// and holds a delete, or the end of a restore that dropped the Persona's row,
+// until that render has ended (`withPersonaStopped`).
 export function openRenderSession(personaId: string, deps: PersonaSessionDeps = {}): Session {
   return resolveSession(personaId, deps)
 }
@@ -187,16 +190,16 @@ export function clearPersona(personaId: string, deps: ClearPersonaDeps = {}): Pr
 // lowercased; persona ids are lowercase UUIDs, so the folder name maps back.
 const PARTITION_FOLDER_PREFIX = 'persona-'
 
-export interface OrphanSweepDeps extends PersonaSessionDeps {
+export interface OrphanSweepDeps {
   sessionDataPath?: string
 }
 
-// A persona folder with no row at all, live or deleted, is an orphan:
-// restoring a database snapshot that predates the persona drops the row but
-// not the folder, and nothing in the app can reach its cookies after that.
-// When the database is not beside the session folders (BIRDBRAIN_USER_DATA
-// without a matching --user-data-dir) absence from this database proves
-// nothing, so nothing is swept.
+// The Personas that have a partition folder and no row at all, live or deleted:
+// restoring a database that predates a Persona drops its row but not its
+// folder. The folder and the sign-in in it stay, for a later restore to bring
+// the row back. When the database is not beside the session folders
+// (BIRDBRAIN_USER_DATA without a matching --user-data-dir) absence from this
+// database proves nothing, so none is named.
 function findOrphans(userDataPath: string, deps: OrphanSweepDeps): string[] | null {
   const sessionDataPath = deps.sessionDataPath ?? app.getPath('sessionData')
   if (resolve(sessionDataPath) !== resolve(userDataPath)) {
@@ -217,50 +220,27 @@ function findOrphans(userDataPath: string, deps: OrphanSweepDeps): string[] | nu
     .filter((id) => personaRepo.getPersonaLabel(id) === undefined)
 }
 
-// At startup, before any session has opened an orphan's partition, so the
-// folder can go outright.
-export function removeOrphanedPartitions(userDataPath: string, deps: OrphanSweepDeps = {}): void {
-  const orphans = findOrphans(userDataPath, deps)
-  if (!orphans) return
-  const root = join(deps.sessionDataPath ?? app.getPath('sessionData'), 'Partitions')
-  let removed = 0
-  for (const id of orphans) {
-    try {
-      rmSync(join(root, `${PARTITION_FOLDER_PREFIX}${id}`), { recursive: true, force: true })
-      removed += 1
-    } catch (err) {
-      logger.warn('persona', 'persona.orphan_partition_clear_failed', undefined, err)
-    }
-  }
-  if (removed > 0) logger.info('persona', 'persona.orphan_partitions_cleared')
-}
-
-// After a restore the orphan's session may already be open, so its storage is
-// cleared through the session; the empty folder goes at the next startup. A
-// render may still be running on it, so each clear is handed to `whileStopped`,
-// the queue's `withPersonaStopped`. Every orphan is handed over in the turn of
-// the call: one waiting behind another's clear would leave its render going.
-export async function clearOrphanedPartitions(
+// After a restore, stops each background job under a Persona the restored
+// database lacks and waits for its render to end. `whileStopped` is the queue's
+// `withPersonaStopped`; the action it is given does nothing, because the
+// Persona's sign-in stays. Every such Persona is handed over in the turn of the
+// call: one waiting behind another's stop would leave its render going.
+export async function stopJobsOfMissingPersonas(
   userDataPath: string,
-  whileStopped: (personaId: string, clear: () => Promise<void>) => Promise<void>,
+  whileStopped: (personaId: string, action: () => Promise<void>) => Promise<void>,
   deps: OrphanSweepDeps = {}
 ): Promise<void> {
   const orphans = findOrphans(userDataPath, deps)
   if (!orphans) return
-  let cleared = 0
   await Promise.all(
     orphans.map(async (id) => {
       try {
-        await whileStopped(id, () =>
-          serialised(id, () => resolveSession(id, deps).clearStorageData())
-        )
-        cleared += 1
+        await whileStopped(id, async () => {})
       } catch (err) {
         logger.warn('persona', 'persona.orphan_partition_clear_failed', undefined, err)
       }
     })
   )
-  if (cleared > 0) logger.info('persona', 'persona.orphan_partitions_cleared')
 }
 
 // Same answer `signingKey.ts` gives for the key: Electron documents this as a

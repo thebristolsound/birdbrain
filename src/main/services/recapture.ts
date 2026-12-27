@@ -247,8 +247,8 @@ export interface RecaptureService {
   // Queues the target's failed and cancelled jobs again, behind the jobs already queued. Refused,
   // with the reason enqueue gives, while no operator name is set; the rows stay as they ended.
   retry: (target: RecaptureJobTarget) => { retried: number; reason?: string }
-  // Runs `clear`, which deletes the Persona or, after a restore that dropped its row, clears its
-  // session, once nothing of the queue uses that session: no job under it starts from the call
+  // Runs `clear`, which deletes the Persona or, after a restore that dropped its row, does
+  // nothing, once nothing of the queue uses its session: no job under it starts from the call
   // until `clear` settles, each of its running jobs is stopped as cancel stops one, and every one
   // of its renders has ended. A job past cancel's cut-off ends as its ingest decides first.
   withPersonaStopped: <T>(personaId: string, clear: () => Promise<T>) => Promise<T>
@@ -428,7 +428,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   // its render winding down for up to 2 s, on a session the next job under that Persona would
   // open.
   const openRenders = new Map<string, Set<Promise<void>>>()
-  // The Personas a delete or a restore is clearing, whose queued jobs wait for it.
+  // The Personas a delete is clearing or a restore is stopping, whose queued jobs wait for it.
   const stopping = new Map<string, number>()
   // The Personas whose session a render could not reset. Kept until the app closes.
   const unusableSessions = new Set<string>()

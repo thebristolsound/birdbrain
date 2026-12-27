@@ -14,7 +14,6 @@ import { closeDatabase, getDb, initDatabase, LATEST_SCHEMA_VERSION } from '@main
 import { createPreMigrationSnapshot } from '@main/services/db/dbSnapshots'
 import { createPersona } from '@main/services/db/personaRepo'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
-import { partitionForPersona } from '@main/services/persona/personaSessions'
 import {
   createRecaptureService,
   RecaptureCancelled,
@@ -281,16 +280,19 @@ describe('a restore that drops the Persona of a running job', () => {
   type RestoreAnswer = DbRestoreResult | { restored: false }
 
   // Runs `restore` until its restored copy is open and the queue has been told, then a little
-  // longer, so a clear that waits for nothing has run.
+  // longer, so a restore that waits for nothing has settled.
   async function untilRestored(
     service: RecaptureService,
     restore: (service: RecaptureService) => Promise<RestoreAnswer>
-  ): Promise<{ restoring: Promise<RestoreAnswer> }> {
+  ): Promise<{ restoring: Promise<RestoreAnswer>; settled: () => boolean }> {
     const finishRestore = vi.spyOn(service, 'finishRestore')
-    const restoring = restore(service)
+    let settled = false
+    const restoring = restore(service).finally(() => {
+      settled = true
+    })
     await vi.waitFor(() => expect(finishRestore).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => setTimeout(resolve, 20))
-    return { restoring }
+    return { restoring, settled: () => settled }
   }
 
   function handlersFor(recaptureService: RecaptureService, chosen = '') {
@@ -325,7 +327,7 @@ describe('a restore that drops the Persona of a running job', () => {
   }
 
   describe.each(Object.entries(copies))('%s', (_channel, saveCopy) => {
-    it('stops the render and waits for it before the clear, and leaves the other jobs alone', async () => {
+    it('stops the render and waits for it to end, and leaves the other jobs alone', async () => {
       const kept = usedPersona('Night Shift')
       const queued = randomUUID()
       backgroundJobRepo.insertQueuedJobs([
@@ -358,13 +360,13 @@ describe('a restore that drops the Persona of a running job', () => {
       ]
       expect([...finish.keys()]).toEqual([A, B, C])
 
-      const { restoring } = await untilRestored(svc, restore)
-      expect(electron.cleared).toEqual([])
+      const { restoring, settled } = await untilRestored(svc, restore)
+      expect(settled()).toBe(false)
       expect(jobOf(stopped).state).toBe('running')
 
       finish.get(A)!()
       await expect(restoring).resolves.toMatchObject({ restored: true })
-      expect(electron.cleared).toEqual([partitionForPersona(orphan)])
+      expect(electron.cleared).toEqual([])
       expect(jobOf(stopped)).toMatchObject({ state: 'cancelled', error: STOPPED })
       expect(events.filter(({ jobId }) => jobId === stopped).at(-1)).toMatchObject({
         type: 'skipped',
@@ -412,8 +414,8 @@ describe('a restore that drops the Persona of a running job', () => {
       const [id] = svc.enqueue([{ url: B, caseId }], { personaId: orphan }).jobIds
       await reachedIngest
 
-      const { restoring } = await untilRestored(svc, restore)
-      expect(electron.cleared).toEqual([])
+      const { restoring, settled } = await untilRestored(svc, restore)
+      expect(settled()).toBe(false)
       releaseStream()
       await expect(restoring).resolves.toMatchObject({ restored: true })
 
@@ -426,7 +428,7 @@ describe('a restore that drops the Persona of a running job', () => {
       expect(listCaptures(caseId).map((capture) => capture.id)).toEqual([stored[0].id])
       expect(readFileSync(join(caseDir, MANIFEST_FILENAME)).equals(manifest)).toBe(true)
       expect(readdirSync(caseDir).sort()).toEqual(files)
-      expect(electron.cleared).toEqual([partitionForPersona(orphan)])
+      expect(electron.cleared).toEqual([])
     })
   })
 })

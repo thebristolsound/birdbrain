@@ -266,11 +266,10 @@ const CODE_LABELS: Record<LogCode, string> = {
   'staging.upload_failed': "Couldn't add a file to the Staging Pool",
   'staging.commit_failed': "Couldn't commit a pooled file to the case",
   'staging.discard_failed': "Couldn't delete a pooled file; it stays in the pool",
-  'persona.orphan_partitions_cleared': 'Cleared browser data left by a persona no longer on file',
   'persona.orphan_partition_clear_failed':
-    "Couldn't clear browser data left by a persona no longer on file",
+    "Couldn't check for or stop background captures under a persona no longer on file",
   'persona.orphan_sweep_skipped':
-    'Skipped the persona browser data check because the data folders differ',
+    'Skipped the check for captures under a missing persona because the data folders differ',
   'searchFields.build_failed': "Couldn't index a capture's links and headers for search",
   'searchFields.check_failed': "Couldn't check a search hit against the stored capture",
   'searchFields.ensure_failed': "Couldn't index this case's links and headers for search",

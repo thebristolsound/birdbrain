@@ -124,8 +124,9 @@ the Operator's machine and network.
   directory or a `Cookies` database (:13-15). `ImportedCookie` keeps `hostOnly` because Electron
   turns any `domain` it is handed into a subdomain cookie (`cookieFiles/types.ts:5-13`).
   `clearPersona` clears the partition, then soft-deletes the row (`personaSessions.ts:113-119`).
-  `removeOrphanedPartitions` (:157) removes partition folders whose Persona row is gone, and the
-  sweep skips when the database is not beside the session folders (:135-139).
+  A partition folder whose Persona row is gone stays in place, and no sweep removes it, because a
+  later restore can bring the row back (#1628). A control to clear one by hand is a later change
+  (#2637).
 - **The Capture Session** (`createSessionService`, `src/main/services/session.ts:56`; state at
   :22-27) holds one Active Case, a running flag, a capture count, and the extension's heartbeat.
   The app creates one at startup (`src/main/index.ts:571`).
@@ -761,8 +762,8 @@ Serves E5, S2, S3.
 - **Deleting a Persona deletes its browser profiles** after clearing the partition, in the same
   serialized step as `clearPersona` (`personaSessions.ts:113-119`), before the soft delete
   (ADR-0030:43-45). While the Persona's browser runs, Birdbrain asks the Operator to end the
-  Capture Session first. The startup orphan sweep extends to `launched-browsers/persona-*`, with
-  the same guard it uses for partitions (:135-139).
+  Capture Session first. A `launched-browsers/persona-*` folder whose Persona row is gone stays in
+  place, and no sweep removes it (#1628). A control to clear one by hand is a later change (#2637).
 - **Browser profiles stay out of exports.** No browser profile is part of an Evidence Package, a
   Case Archive, or a database snapshot.
 - **What is not isolated.** Two Personas share the machine (screen, fonts, hardware, time zone),
@@ -1392,8 +1393,9 @@ commands named below.
    to 6 add their items to it. Done when a Capture Session launches and closes the browser; the
    connection, Egress, and command-log validation items pass in that suite; the engine denies
    geolocation, and warns of an extension target while the Egress is not Direct, per decisions D16
-   and D14; ending a Capture Session deletes a throwaway browser profile; and the orphan sweep
-   removes a browser profile whose Persona row is gone.
+   and D14; ending a Capture Session deletes a throwaway browser profile; and a browser profile
+   whose Persona row is gone stays in place, because no sweep removes it (#1628). A control to
+   clear one by hand is a later change (#2637).
 4. **Clicked `launched` Captures.** After CE-7, CE-8, CE-10, step 2's release, the ADR that the
    ruling on decision D3 needs, the feasibility pass on the Capture Session panel mock (decisions
    D19 and D22), and the pipe measured on Windows and macOS (P7, decision D1). Carries out the

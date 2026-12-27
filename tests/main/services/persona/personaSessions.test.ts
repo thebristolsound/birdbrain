@@ -64,7 +64,6 @@ vi.mock('electron', () => ({
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createPersona, getPersona, listPersonas } from '@main/services/db/personaRepo'
 import {
-  clearOrphanedPartitions,
   clearPersona,
   cookieUrl,
   describePersona,
@@ -73,13 +72,14 @@ import {
   importCookies,
   partitionForPersona,
   PersonaNotFoundError,
-  removeOrphanedPartitions,
+  stopJobsOfMissingPersonas,
   type ClearPersonaDeps,
   type ImportCookiesDeps
 } from '@main/services/persona/personaSessions'
 import type { PersonaProfilesResult } from '@shared/types'
 import { openPersonaProfile, personaProfileDir } from '@main/services/launchedBrowser/profiles'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
+import { logger } from '@main/services/logger'
 
 const FIXTURES = join(process.cwd(), 'tests/fixtures/cookies')
 const NOW = 1767225600
@@ -112,7 +112,7 @@ function underUserData(): ClearPersonaDeps {
 }
 
 // The hold of a queue with nothing running under any Persona.
-const unheld = (_personaId: string, clear: () => Promise<void>): Promise<void> => clear()
+const unheld = (_personaId: string, action: () => Promise<void>): Promise<void> => action()
 
 async function cookiesOn(personaId: string) {
   const store = ctl.stores.get(partitionForPersona(personaId))
@@ -574,7 +574,6 @@ describe('describePersona', () => {
 // run, so each opener is run alone here: whichever comes first in the app
 // must be one that turns the HTTP cache off.
 describe('opening a persona partition', () => {
-  const orphan = '0f8e2c1a-1b2c-4d5e-9f00-aabbccddeeff'
   const openers: Array<[string, () => Promise<string>]> = [
     [
       'the import',
@@ -590,14 +589,6 @@ describe('opening a persona partition', () => {
         const p = createPersona({ label: 'delete' })
         await clearPersona(p.id, underUserData())
         return p.id
-      }
-    ],
-    [
-      'the orphan clear',
-      async () => {
-        mkdirSync(join(userData, 'Partitions', `persona-${orphan}`), { recursive: true })
-        await clearOrphanedPartitions(userData, unheld, { sessionDataPath: userData })
-        return orphan
       }
     ],
     [
@@ -639,88 +630,97 @@ function seedPartitionFolders() {
   return { live: live.id, deleted: deleted.id, orphan, root }
 }
 
-describe('removeOrphanedPartitions', () => {
-  it('removes only the folder of a persona with no row, live or deleted', async () => {
-    const { live, deleted, orphan, root } = seedPartitionFolders()
+describe('stopJobsOfMissingPersonas', () => {
+  it('stops the jobs of a persona with no row, live or deleted, and keeps its sign-in', async () => {
+    const { deleted, orphan, root } = seedPartitionFolders()
     await clearPersona(deleted, underUserData())
-    removeOrphanedPartitions(userData, { sessionDataPath: userData })
-    expect(readdirSync(root).sort()).toEqual(
-      ['other-partition', `persona-${deleted}`, `persona-${live}`].sort()
-    )
-    expect(existsSync(join(root, `persona-${orphan}`))).toBe(false)
-  })
-
-  it('touches nothing when the database is not beside the session folders', () => {
-    const { root } = seedPartitionFolders()
+    ctl.cleared.length = 0
+    ctl.opened.length = 0
     const before = readdirSync(root).sort()
-    removeOrphanedPartitions(userData, { sessionDataPath: join(userData, 'elsewhere') })
-    removeOrphanedPartitions(join(userData, 'elsewhere'), { sessionDataPath: userData })
+    const stop = vi.fn(unheld)
+    await stopJobsOfMissingPersonas(userData, stop, { sessionDataPath: userData })
+    expect(stop.mock.calls.map(([personaId]) => personaId)).toEqual([orphan])
+    expect(ctl.opened).toEqual([])
+    expect(ctl.cleared).toEqual([])
     expect(readdirSync(root).sort()).toEqual(before)
+    expect(existsSync(join(root, `persona-${orphan}`, 'Cookies'))).toBe(true)
   })
 
-  it('does nothing when there are no partition folders, or they cannot be listed', () => {
-    expect(() => removeOrphanedPartitions(userData, { sessionDataPath: userData })).not.toThrow()
-    writeFileSync(join(userData, 'Partitions'), 'not a folder')
-    expect(() => removeOrphanedPartitions(userData, { sessionDataPath: userData })).not.toThrow()
-  })
-})
-
-describe('clearOrphanedPartitions', () => {
-  it("clears an orphan's storage through its session and leaves live personas alone", async () => {
-    const { live, orphan, root } = seedPartitionFolders()
-    await clearOrphanedPartitions(userData, unheld, { sessionDataPath: userData })
-    expect(ctl.cleared).toEqual([partitionForPersona(orphan)])
-    expect(ctl.cleared).not.toContain(partitionForPersona(live))
-    expect(existsSync(join(root, `persona-${orphan}`))).toBe(true)
-  })
-
-  it('holds every orphan before it clears any, and no live persona', async () => {
+  it('stops every missing persona in the turn of the call, and waits for each', async () => {
     const { orphan, root } = seedPartitionFolders()
     const second = '1f8e2c1a-1b2c-4d5e-9f00-aabbccddeeff'
     mkdirSync(join(root, `persona-${second}`))
     const held: string[] = []
-    let release: () => void = () => {}
-    const stopped = new Promise<void>((resolve) => (release = resolve))
-    const clearing = clearOrphanedPartitions(
+    const releases: Array<() => void> = []
+    let settled = false
+    const stopping = stopJobsOfMissingPersonas(
       userData,
-      async (personaId, clear) => {
+      async (personaId, action) => {
         held.push(personaId)
-        await stopped
-        await clear()
+        await new Promise<void>((resolve) => releases.push(resolve))
+        await action()
       },
       { sessionDataPath: userData }
-    )
+    ).then(() => {
+      settled = true
+    })
     // In the same turn, with nothing awaited.
     expect(held.sort()).toEqual([orphan, second])
+    releases[0]()
     await new Promise((r) => setTimeout(r, 0))
-    expect(ctl.cleared).toEqual([])
+    expect(settled).toBe(false)
 
-    release()
-    await clearing
-    expect(ctl.cleared.sort()).toEqual([orphan, second].map(partitionForPersona))
+    releases[1]()
+    await stopping
+    expect(ctl.cleared).toEqual([])
   })
 
-  it('keeps going past a session that fails to clear', async () => {
+  it('keeps going past a persona whose jobs fail to stop', async () => {
     const { root } = seedPartitionFolders()
     mkdirSync(join(root, 'persona-1f8e2c1a-1b2c-4d5e-9f00-aabbccddeeff'))
-    const clearStorageData = vi.fn(async () => {})
-    clearStorageData.mockRejectedValueOnce(new Error('locked'))
-    const fromPartition = vi.fn(() => ({ clearStorageData }))
+    const warned = vi.spyOn(logger, 'warn')
+    warned.mockClear()
+    const stop = vi.fn(unheld)
+    const failure = new Error('locked')
+    stop.mockRejectedValueOnce(failure)
     await expect(
-      clearOrphanedPartitions(userData, unheld, {
-        sessionDataPath: userData,
-        fromPartition: fromPartition as unknown as (partition: string) => Electron.Session
-      })
+      stopJobsOfMissingPersonas(userData, stop, { sessionDataPath: userData })
     ).resolves.toBeUndefined()
-    expect(clearStorageData).toHaveBeenCalledTimes(2)
+    expect(stop).toHaveBeenCalledTimes(2)
+    expect(warned.mock.calls).toEqual([
+      ['persona', 'persona.orphan_partition_clear_failed', undefined, failure]
+    ])
   })
 
-  it('touches nothing when the database is not beside the session folders', async () => {
+  it('stops nothing when there are no partition folders, or they cannot be listed', async () => {
+    const warned = vi.spyOn(logger, 'warn')
+    warned.mockClear()
+    const stop = vi.fn(unheld)
+    await stopJobsOfMissingPersonas(userData, stop, { sessionDataPath: userData })
+    expect(warned).not.toHaveBeenCalled()
+    writeFileSync(join(userData, 'Partitions'), 'not a folder')
+    await stopJobsOfMissingPersonas(userData, stop, { sessionDataPath: userData })
+    expect(stop).not.toHaveBeenCalled()
+    expect(warned.mock.calls).toEqual([
+      [
+        'persona',
+        'persona.orphan_partition_clear_failed',
+        undefined,
+        expect.objectContaining({ code: 'ENOTDIR' })
+      ]
+    ])
+  })
+
+  it('stops nothing when the database is not beside the session folders', async () => {
     seedPartitionFolders()
-    const hold = vi.fn(unheld)
-    await clearOrphanedPartitions(userData, hold, { sessionDataPath: join(userData, 'elsewhere') })
-    expect(hold).not.toHaveBeenCalled()
-    expect(ctl.cleared).toEqual([])
+    const informed = vi.spyOn(logger, 'info')
+    informed.mockClear()
+    const stop = vi.fn(unheld)
+    await stopJobsOfMissingPersonas(userData, stop, {
+      sessionDataPath: join(userData, 'elsewhere')
+    })
+    expect(stop).not.toHaveBeenCalled()
+    expect(informed.mock.calls).toEqual([['persona', 'persona.orphan_sweep_skipped']])
   })
 })
 

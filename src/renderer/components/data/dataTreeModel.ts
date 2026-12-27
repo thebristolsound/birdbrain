@@ -59,11 +59,12 @@ export interface ResultCounts {
 }
 
 // One child per Selector under Keyword Hits (X39): the label the Signals
-// screen shows and how many Captures it matched.
+// screen shows and how many Captures it matched, or null when the match counts
+// have not been read (#683).
 export interface KeywordHitNode {
   selectorId: string
   label: string
-  count: number
+  count: number | null
 }
 
 // One child per extracted-data category under Indicators. Subcategories are

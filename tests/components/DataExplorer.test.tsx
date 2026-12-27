@@ -688,6 +688,125 @@ describe('DataExplorer failed reads (#1656)', () => {
   })
 })
 
+describe('DataExplorer when a rail or keyword read fails (#683)', () => {
+  const locked = () => new Error('database is locked')
+
+  beforeEach(() => {
+    vi.mocked(window.birdbrain.selectors.matchCounts).mockResolvedValue({ s1: 3 })
+    vi.mocked(window.birdbrain.selectors.matchingCaptures).mockResolvedValue(['cap-a'])
+  })
+
+  async function selectNode(key: string) {
+    fireEvent.click(
+      (await (await tree()).findByTestId(`data-tree-node-${key}`)).querySelector(
+        'button:last-of-type'
+      )!
+    )
+  }
+
+  async function expectFailure(what: string) {
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      `Failed to load ${what}: database is locked`
+    )
+  }
+
+  async function retry() {
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByTestId('read-failed')).toBeNull())
+  }
+
+  it('gives Keyword Hits no count, not 0, until the selectors are read', async () => {
+    vi.mocked(window.birdbrain.selectors.list).mockRejectedValueOnce(locked())
+    renderExplorer()
+    const rail = await tree()
+
+    await expectFailure('selectors')
+    expect(rail.getByTestId('data-tree-node-keyword-hits')).toBeTruthy()
+    expect(rail.queryByTestId('data-tree-count-keyword-hits')).toBeNull()
+
+    await retry()
+    expect(text(await rail.findByTestId('data-tree-count-keyword-hits'))).toBe('2')
+  })
+
+  it('gives each keyword no count, not 0, until the match counts are read', async () => {
+    vi.mocked(window.birdbrain.selectors.matchCounts).mockRejectedValueOnce(locked())
+    renderExplorer()
+    const rail = await tree()
+    await rail.findByTestId('data-tree-count-keyword-hits')
+    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+
+    await expectFailure('selector match counts')
+    expect(rail.getByTestId('data-tree-node-keyword:s1')).toBeTruthy()
+    expect(rail.queryByTestId('data-tree-count-keyword:s1')).toBeNull()
+    expect(rail.queryByTestId('data-tree-count-keyword:s2')).toBeNull()
+
+    await retry()
+    expect(text(await rail.findByTestId('data-tree-count-keyword:s1'))).toBe('3')
+    // Read, and absent from the counts: this one did match nothing.
+    expect(text(rail.getByTestId('data-tree-count-keyword:s2'))).toBe('0')
+  })
+
+  it('shows a failed indicator categories read in the rail, and the rows after a Retry', async () => {
+    vi.mocked(window.birdbrain.extractedData.categories).mockRejectedValueOnce(locked())
+    renderExplorer()
+    const rail = await tree()
+
+    await expectFailure('indicator categories')
+    expect(rail.queryByTestId('data-tree-node-indicator-category:emails')).toBeNull()
+
+    await retry()
+    expect(await rail.findByTestId('data-tree-node-indicator-category:emails')).toBeTruthy()
+  })
+
+  it('shows a failed keyword match read in place of the table, and its files after a Retry', async () => {
+    vi.mocked(window.birdbrain.selectors.matchingCaptures).mockRejectedValueOnce(locked())
+    renderExplorer()
+    const rail = await tree()
+    await rail.findByTestId('data-tree-count-keyword-hits')
+    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    await selectNode('keyword:s1')
+
+    await expectFailure('the matching captures')
+    expect(screen.queryByText('No files under this node.')).toBeNull()
+
+    await retry()
+    expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+  })
+
+  it('keeps the counts, the categories and the matched files when every refetch fails', async () => {
+    const client = renderExplorer()
+    const rail = await tree()
+    await rail.findByTestId('data-tree-node-indicator-category:emails')
+    await rail.findByTestId('data-tree-count-keyword-hits')
+    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    await selectNode('keyword:s1')
+    await screen.findByTestId('artifact-row-cap-a')
+
+    vi.mocked(window.birdbrain.selectors.list).mockRejectedValueOnce(locked())
+    vi.mocked(window.birdbrain.selectors.matchCounts).mockRejectedValueOnce(locked())
+    vi.mocked(window.birdbrain.selectors.matchingCaptures).mockRejectedValueOnce(locked())
+    vi.mocked(window.birdbrain.extractedData.categories).mockRejectedValueOnce(locked())
+    const keys = [
+      queryKeys.selectors('case1'),
+      queryKeys.selectorMatchCounts('case1'),
+      queryKeys.selectorMatchingCaptures('case1', ['s1']),
+      queryKeys.extractedDataCategories('case1')
+    ]
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await Promise.all(keys.map((queryKey) => client.refetchQueries({ queryKey, exact: true })))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    for (const key of keys) expect(client.getQueryState(key)?.status).toBe('error')
+    expect(text(rail.getByTestId('data-tree-count-keyword-hits'))).toBe('2')
+    expect(text(rail.getByTestId('data-tree-count-keyword:s1'))).toBe('3')
+    expect(rail.getByTestId('data-tree-node-indicator-category:emails')).toBeTruthy()
+    expect(screen.getByTestId('artifact-row-cap-a')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+})
+
 // The MHTML Parts tab (#991): present for a Capture with a stored MHTML, read only while it
 // shows, and only once the text read has settled, so a tab that would lead for a moment never
 // starts a read the strip then drops.

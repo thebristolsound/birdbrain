@@ -231,6 +231,17 @@ describe('buildDataTree', () => {
     expect(closed.map((n) => n.key)).not.toContain('keyword:s1')
   })
 
+  it('reports a keyword whose matches were not read as null rather than 0 (#683)', () => {
+    const nodes = buildDataTree({
+      rows: INVENTORY,
+      expanded: new Set(['results', 'keyword-hits']),
+      results: { ...RESULTS, keywordHits: null },
+      keywordHits: [{ selectorId: 's1', label: 'proton.me', count: null }]
+    })
+    expect(nodes.find((n) => n.key === 'keyword-hits')?.count).toBeNull()
+    expect(nodes.find((n) => n.key === 'keyword:s1')?.count).toBeNull()
+  })
+
   it('hides a collapsed subtree', () => {
     const nodes = buildDataTree({ rows: INVENTORY, expanded: new Set(), results: RESULTS })
     expect(nodes.map((n) => n.key)).toEqual([

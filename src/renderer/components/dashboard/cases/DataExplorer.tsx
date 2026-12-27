@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Search, ShieldCheck, Upload, X } from 'lucide-react'
-import type { ExhibitVerification, InventoryRow } from '@shared/types'
-import { Button } from '@renderer/components/ui'
+import type { ExhibitVerification, InventoryRow, Selector } from '@shared/types'
+import { Button, ReadFailed, failedRead } from '@renderer/components/ui'
 import {
   captureContentQueryOptions,
   captureMhtmlPartsQueryOptions,
@@ -124,28 +124,9 @@ function dataOf<T>(results: { data?: T }[]): (T | undefined)[] {
   return results.map((result) => result.data)
 }
 
-// The failed-read state CaptureList and NotesOverview use: the reason and a
-// Retry.
-function ReadFailed({
-  what,
-  error,
-  onRetry
-}: {
-  what: string
-  error: unknown
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-2 p-9 text-center">
-      <div className="text-xs text-danger-fg">
-        Failed to load {what}: {error instanceof Error ? error.message : 'Unknown error'}
-      </div>
-      <Button variant="outline" size="sm" onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  )
-}
+// One array for each read without rows, so the memos below keep their result.
+const NO_SELECTORS: Selector[] = []
+const NO_CATEGORIES: { category: string; count: number }[] = []
 
 // Mounted only while its tab shows, so the archive is read every time the tab is shown,
 // including when it leads the strip as soon as a row is selected (#991).
@@ -228,9 +209,20 @@ export function DataExplorer() {
     error: capturesError,
     refetch: refetchCaptures
   } = useQuery(capturesQueryOptions(caseId))
-  const { data: selectors = [] } = useQuery(selectorsQueryOptions(caseId))
-  const { data: matchCounts = {} } = useQuery(selectorMatchCountsQueryOptions(caseId))
-  const { data: indicatorCategories = [] } = useQuery(extractedDataCategoriesQueryOptions(caseId))
+  const selectorsRead = useQuery(selectorsQueryOptions(caseId))
+  const matchCountsRead = useQuery(selectorMatchCountsQueryOptions(caseId))
+  const categoriesRead = useQuery(extractedDataCategoriesQueryOptions(caseId))
+  const selectors = selectorsRead.data ?? NO_SELECTORS
+  // Left undefined when unread: a node then shows no count, not 0 (#683).
+  const selectorCount = selectorsRead.data?.length
+  const matchCounts = matchCountsRead.data
+  const indicatorCategories = categoriesRead.data ?? NO_CATEGORIES
+  // These cost the rail its rows or counts and not the screen, so they show above the tree.
+  const railFailure = failedRead(
+    ['indicator categories', categoriesRead],
+    ['selectors', selectorsRead],
+    ['selector match counts', matchCountsRead]
+  )
   // Subcategories are read only for the categories open in the rail.
   const openCategories = useMemo(
     () =>
@@ -266,9 +258,11 @@ export function DataExplorer() {
   const { upload, commit } = useStagingMutations(caseId)
 
   const keywordSelectorId = node.startsWith('keyword:') ? node.slice('keyword:'.length) : null
-  const { data: keywordCaptureIds, isFetching: keywordFetching } = useQuery(
+  const keywordRead = useQuery(
     selectorMatchingCapturesQueryOptions(caseId, keywordSelectorId ? [keywordSelectorId] : [])
   )
+  const keywordCaptureIds = keywordRead.data
+  const keywordFailure = failedRead(['the matching captures', keywordRead])
 
   const rows = useMemo(() => inventory?.rows ?? [], [inventory])
   const captureFacts = useMemo(() => {
@@ -302,7 +296,7 @@ export function DataExplorer() {
         rows,
         expanded,
         results: {
-          keywordHits: selectors.length,
+          keywordHits: selectorCount ?? null,
           // The same bucket rule the node's table uses, so the count and the
           // rows cannot disagree.
           integrityExceptions: buckets.exception,
@@ -312,7 +306,8 @@ export function DataExplorer() {
         keywordHits: selectors.map((selector) => ({
           selectorId: selector.id,
           label: selector.label || selector.pattern,
-          count: matchCounts[selector.id] ?? 0
+          // A Selector absent from counts that were read matched nothing.
+          count: matchCounts ? (matchCounts[selector.id] ?? 0) : null
         })),
         indicators: indicatorNodes
       }),
@@ -320,6 +315,7 @@ export function DataExplorer() {
       rows,
       expanded,
       selectors,
+      selectorCount,
       buckets.exception,
       snapshot,
       matchCounts,
@@ -787,6 +783,9 @@ export function DataExplorer() {
             )}
           </div>
         </div>
+        {railFailure && (
+          <ReadFailed {...railFailure} compact className="border-b border-border p-2.5" />
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <DataTree
             nodes={tree}
@@ -884,6 +883,8 @@ export function DataExplorer() {
                 ) : (
                   <div className="p-9 text-center text-xs text-text-faint">Loading the ledger…</div>
                 )
+              ) : keywordFailure ? (
+                <ReadFailed {...keywordFailure} />
               ) : (
                 <>
                   {node === 'integrity-exceptions' && (
@@ -914,7 +915,7 @@ export function DataExplorer() {
                         ? 'Nothing in the pool.'
                         : node === 'integrity-exceptions'
                           ? 'No exceptions among the verified rows.'
-                          : keywordSelectorId && keywordFetching
+                          : keywordSelectorId && keywordRead.isFetching
                             ? 'Loading matches…'
                             : query
                               ? 'No files match this search.'

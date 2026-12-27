@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 
@@ -13,6 +13,7 @@ vi.mock('@renderer/lib/notify', () => ({
 }))
 
 import { IndicatorsView } from '@renderer/components/data/IndicatorsView'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const SOURCE_URL = 'https://example.com/dump/1'
@@ -27,7 +28,7 @@ function renderExplorer() {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return render(<Harness />, { wrapper: Wrapper })
+  return { ...render(<Harness />, { wrapper: Wrapper }), client }
 }
 
 // The rail owns the selection on the Data screen; this stands in for it.
@@ -232,5 +233,131 @@ describe('IndicatorsView', () => {
     renderExplorer()
     expect(await screen.findByText('No data extracted yet')).toBeTruthy()
     expect(screen.getByText('No extracted data yet')).toBeTruthy()
+  })
+})
+
+describe('IndicatorsView when a read fails (#683)', () => {
+  const EMPTY_COPY = [
+    'No extracted data yet',
+    'No data extracted yet',
+    'No subcategories',
+    'No items found.',
+    /No indicators match/
+  ]
+
+  function expectNoEmptyCopy() {
+    for (const copy of EMPTY_COPY) expect(screen.queryByText(copy)).toBeNull()
+  }
+
+  /** Fails one read of the seeded bridge once; the next call works. */
+  function failOnce(method: 'categories' | 'subcategories' | 'items' | 'count' | 'search') {
+    vi.mocked(window.birdbrain.extractedData[method]).mockRejectedValueOnce(
+      new Error('database is locked')
+    )
+  }
+
+  async function failureThenRetry(what: string) {
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      `Failed to load ${what}: database is locked`
+    )
+    expectNoEmptyCopy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByTestId('read-failed')).toBeNull())
+  }
+
+  it('shows a failed categories read, and the view after a Retry', async () => {
+    failOnce('categories')
+    renderExplorer()
+
+    await failureThenRetry('indicator categories')
+    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+  })
+
+  it('shows a failed count read in the header, and the count after a Retry', async () => {
+    failOnce('count')
+    renderExplorer()
+
+    await failureThenRetry('the indicator count')
+    expect(await screen.findByText('1 indicator extracted')).toBeTruthy()
+  })
+
+  it('shows a failed subcategories read, and its rows after a Retry', async () => {
+    failOnce('subcategories')
+    renderExplorer()
+    await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
+
+    await failureThenRetry('subcategories')
+    expect(await screen.findByText('personal')).toBeTruthy()
+  })
+
+  it('shows a failed items read, and its rows after a Retry', async () => {
+    failOnce('items')
+    renderExplorer()
+    await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
+    fireEvent.click(await screen.findByText('personal'))
+
+    await failureThenRetry('items')
+    expect(await screen.findByText('someone@example.com')).toBeTruthy()
+  })
+
+  it('shows a failed search read, and its results after a Retry', async () => {
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue([
+      {
+        category: 'emails',
+        subcategory: 'personal',
+        value: 'found@example.com',
+        pageCount: 1,
+        sourceUrls: []
+      }
+    ])
+    failOnce('search')
+    renderExplorer()
+    fireEvent.change(await screen.findByPlaceholderText('Search indicators...'), {
+      target: { value: 'found' }
+    })
+
+    await failureThenRetry('the search results')
+    expect(await screen.findByText('found@example.com')).toBeTruthy()
+  })
+
+  it('does not say nothing was extracted while the count is still being read', async () => {
+    vi.mocked(window.birdbrain.extractedData.count).mockReturnValue(new Promise(() => {}))
+    renderExplorer()
+
+    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    expectNoEmptyCopy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('keeps the count and the rows when every refetch fails', async () => {
+    const { client } = renderExplorer()
+    await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
+    fireEvent.click(await screen.findByText('personal'))
+    await screen.findByText('someone@example.com')
+
+    for (const method of ['categories', 'subcategories', 'items', 'count'] as const) {
+      failOnce(method)
+    }
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['extractedData'], type: 'active' })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    for (const key of [
+      queryKeys.extractedDataCategories('case1'),
+      queryKeys.extractedDataSubcategories('case1', 'emails'),
+      queryKeys.extractedDataItems('case1', 'emails', 'personal'),
+      queryKeys.extractedDataCount('case1')
+    ]) {
+      expect(client.getQueryState(key)?.status).toBe('error')
+    }
+    expect(screen.getByText('someone@example.com')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /personal/ })).toBeTruthy()
+    expect(screen.getByText('1 indicator extracted')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 })

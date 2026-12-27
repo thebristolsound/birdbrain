@@ -599,3 +599,56 @@ describe('DbUtilities — ages of database copies', () => {
     expect(within(row).getByText(/ · 2 hours ago · /)).toBeDefined()
   })
 })
+
+describe('DbUtilities when the copies read fails (#683)', () => {
+  it('shows the failure and a Retry, not the empty text, and keeps Restore from File', async () => {
+    const snapshots = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('database is locked'))
+      .mockResolvedValue([snapshot])
+    fakeBridge({ db: { snapshots } })
+    renderUtilities()
+
+    expect((await within(copiesCard()).findByTestId('read-failed')).textContent).toContain(
+      'Failed to load database copies: database is locked'
+    )
+    expect(screen.queryByText(/No copies yet/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    expect(within(confirmDialog()).getByRole('button', { name: 'Choose file...' })).toBeDefined()
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    fireEvent.click(within(copiesCard()).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Before an update')).toBeDefined()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('does not say there are no copies while they are still being read', () => {
+    fakeBridge({ db: { snapshots: vi.fn(() => new Promise(() => {})) } })
+    renderUtilities()
+
+    expect(copiesCard()).toBeDefined()
+    expect(screen.queryByText(/No copies yet/)).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('keeps the listed copies when a refetch fails', async () => {
+    const snapshots = vi
+      .fn()
+      .mockResolvedValueOnce([snapshot])
+      .mockRejectedValue(new Error('database is locked'))
+    fakeBridge({ db: { snapshots } })
+    const { client } = renderUtilities()
+    await screen.findByText('Before an update')
+
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: dbSnapshotsQueryOptions.queryKey })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    expect(client.getQueryState(dbSnapshotsQueryOptions.queryKey)?.status).toBe('error')
+    expect(rowFor(snapshot.fileName)).toBeDefined()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+})

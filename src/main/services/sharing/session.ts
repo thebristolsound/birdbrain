@@ -895,8 +895,10 @@ export async function pullFromPeer(
     await sayBye(stream, BYE_REASONS.done)
   } catch (err) {
     if (caseDeleted(caseId)) {
-      // Whatever ended the session, there is no Case left to fail, so this ends as the
-      // older-member return above does: nothing recorded, and nothing thrown to the caller.
+      // Whatever ended the session, there is no Case left to fail, so the result is returned and
+      // nothing is thrown, as at the older-member return above. That return sends no `bye`, since
+      // the peer sent one, and its session is recorded as a success; this one says `bye`, and the
+      // `finally` below records nothing.
       await sayBye(stream, BYE_REASONS.done)
     } else if (err instanceof PeerByeError) {
       fail('peer', `peer ended the session: ${err.reason}`)

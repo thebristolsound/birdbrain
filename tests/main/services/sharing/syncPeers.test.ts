@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash, createSign } from 'crypto'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
 import { basename, join } from 'path'
 import { tmpdir } from 'os'
 import { closeDatabase, getDb } from '@main/services/db/core'
@@ -14,7 +22,8 @@ import {
   createTag,
   getTagsForCapture,
   getTagsForNote,
-  listTags
+  listTags,
+  updateTag
 } from '@main/services/db/tagRepo'
 import { getAnnotations, saveAnnotations, upsertPin } from '@main/services/annotations'
 import { maxAuthorVersionInCase, readRow } from '@main/services/db/workingRowRepo'
@@ -50,7 +59,8 @@ import {
   type SyncSessionResult,
   type SyncSource
 } from '@main/services/sharing/session'
-import type { WireRow } from '@main/services/sharing/messages'
+import { MessageReader, type SyncMessage, type WireRow } from '@main/services/sharing/messages'
+import type { ByteStream } from '@main/services/sharing/transport'
 import type { ManifestEntry } from '@shared/schemas'
 import {
   MEMBERS_FILENAME,
@@ -1690,14 +1700,15 @@ describe('sync session between peers (#1512)', () => {
     }
 
     // The session ended without a failure or a log entry a toast is raised from, reads as over,
-    // and left no Case row, no folder and no roster row.
+    // and left no Case row, no folder and no roster row. The count of reached peers proves
+    // nothing here, since it covers only peers on the roster; syncState.test.ts pins it.
     function expectQuietEnd(result: SyncSessionResult, logged: ReturnType<typeof vi.spyOn>[]) {
       expect(result.errors).toEqual([])
       for (const spy of logged) expect(spy).not.toHaveBeenCalled()
       expect(getCase(CASE_ID)).toBeUndefined()
       expect(listCaseMembers(CASE_ID)).toEqual([])
       expect(existsSync(caseDirOf(CASE_ID))).toBe(false)
-      expect(getSyncState(CASE_ID)).toMatchObject({ phase: 'idle', peersReachable: 0 })
+      expect(getSyncState(CASE_ID).phase).toBe('idle')
     }
 
     const spies = () => [vi.spyOn(logger, 'warn'), vi.spyOn(logger, 'error')]
@@ -1721,6 +1732,40 @@ describe('sync session between peers (#1512)', () => {
       // The first file landed before the delete; the third was never asked for.
       expect(result.blobsReceived).toBe(1)
       expect(served).toHaveLength(2)
+    })
+
+    it('says bye to the peer when it ends because the Case is gone', async () => {
+      const source = await ownerWithDocuments(1)
+      const logged = spies()
+      const serve = source.blob
+      let deleted: Promise<boolean> | undefined
+      source.blob = (path) => {
+        deleted ??= deleteCase()
+        return serve(path)
+      }
+      const heard: Uint8Array[] = []
+      const listening = (stream: ByteStream): ByteStream => ({
+        write: (chunk) => stream.write(chunk),
+        close: () => stream.close(),
+        read: async () => {
+          const chunk = await stream.read()
+          if (chunk !== null) heard.push(chunk)
+          return chunk
+        }
+      })
+      const result = await pull(CASE_ID, source, {}, {}, undefined, listening)
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      const reader = new MessageReader({
+        write: vi.fn(),
+        close: vi.fn(),
+        read: async () => heard.shift() ?? null
+      })
+      const messages: SyncMessage[] = []
+      for (let next = await reader.next(); next !== null; next = await reader.next()) {
+        messages.push(next)
+      }
+      expect(messages.at(-1)).toEqual({ t: 'bye', reason: BYE_REASONS.done })
     })
 
     it('keeps no ticket after a delete that lands while the peer answers hello', async () => {
@@ -1761,6 +1806,34 @@ describe('sync session between peers (#1512)', () => {
       expect(enqueueReceiptStamp).not.toHaveBeenCalled()
     })
 
+    // `cases:delete` can remove the row and then fail with CASE_FILES_LEFT. Where the folder is
+    // gone, an append fails for want of it; where it is left, only the session's check stops one.
+    it('writes nothing in a folder the delete left behind during the entries step', async () => {
+      const source = await ownerWithDocuments(1)
+      const serve = source.chainLines
+      let left: Promise<void> | undefined
+      source.chainLines = (...args) => {
+        left ??= deleteCase().then(() => {
+          mkdirSync(caseDirOf(CASE_ID))
+        })
+        return serve(...args)
+      }
+      // The answer leaves the listener only once the folder is back.
+      const afterDelete = (stream: ByteStream): ByteStream => ({
+        read: () => stream.read(),
+        close: () => stream.close(),
+        write: async (chunk) => {
+          await left
+          await stream.write(chunk)
+        }
+      })
+      const result = await pull(CASE_ID, source, {}, {}, undefined, afterDelete)
+      expect(getCase(CASE_ID)).toBeUndefined()
+      expect(readdirSync(caseDirOf(CASE_ID))).toEqual([])
+      expect(result.entriesReceived).toBe(0)
+      expect(result.mergeIndex).toBeNull()
+    })
+
     it('applies no row after a delete during the rows step', async () => {
       await activate(A)
       const tag = createTag({ name: 'left behind' })
@@ -1771,20 +1844,57 @@ describe('sync session between peers (#1512)', () => {
       const logged = spies()
       const serve = source.rowsSince
       let deleted: Promise<boolean> | undefined
-      source.rowsSince = (...args) => {
+      const rowsSince = vi.fn((...args: Parameters<typeof serve>) => {
         deleted ??= deleteCase()
         return serve(...args)
-      }
+      })
+      source.rowsSince = rowsSince
       const result = await pull(CASE_ID, source)
       expect(await deleted).toBe(true)
       expectQuietEnd(result, logged)
       expect(result.rowsApplied).toBe(0)
       expect(listTags().map((t) => t.name)).not.toContain('left behind')
+      // Carol's rows were never asked for.
+      expect(rowsSince).toHaveBeenCalledTimes(1)
+    })
+
+    // A tag names no Case, so no foreign key refuses a page of tags alone after the delete.
+    it('keeps the name of a synced tag when its rename arrives after the delete', async () => {
+      await activate(A)
+      const tag = createTag({ name: 'first name' })
+      const note = createNote({ caseId: CASE_ID, title: 'Note', body: 'text' })
+      addTagToNote({ noteId: note.id, tagId: tag.id })
+      const before = recordSource(CASE_ID, A)
+      await activate(B)
+      expect((await pull(CASE_ID, before)).errors).toEqual([])
+      const nameOnB = () => listTags().find((t) => t.id === tag.id)?.name
+      expect(nameOnB()).toBe('first name')
+
+      await activate(A)
+      updateTag({ id: tag.id, name: 'second name' })
+      const source = recordSource(CASE_ID, A)
+      await activate(B)
+      const logged = spies()
+      const serve = source.rowsSince
+      const offered: WireRow[] = []
+      let deleted: Promise<boolean> | undefined
+      source.rowsSince = (...args) => {
+        deleted ??= deleteCase()
+        const page = serve(...args)
+        offered.push(...page.rows)
+        return page
+      }
+      const result = await pull(CASE_ID, source)
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      expect(offered.map((row) => row.table)).toEqual(['tags'])
+      expect(nameOnB()).toBe('first name')
     })
 
     it('ends quietly when the delete lands while received evidence is applied', async () => {
       const source = await ownerWithDocuments(2)
       const logged = spies()
+      const rowsSince = vi.spyOn(source, 'rowsSince')
       let deleted: Promise<boolean> | undefined
       const result = await pull(CASE_ID, source, {
         onPhase: (phase) => {
@@ -1794,6 +1904,35 @@ describe('sync session between peers (#1512)', () => {
       expect(await deleted).toBe(true)
       expectQuietEnd(result, logged)
       expect(result.exhibitsApplied).toBe(0)
+      expect(rowsSince).not.toHaveBeenCalled()
+    })
+
+    // With no file to read, the step plans no row and returns, where the case above throws.
+    it('asks for no rows when the delete lands in an apply step that finds no file', async () => {
+      const source = await ownerWithDocuments(4)
+      source.files.clear()
+      const logged = spies()
+      const rowsSince = vi.spyOn(source, 'rowsSince')
+      let deleted: Promise<boolean> | undefined
+      const result = await pull(CASE_ID, source, {
+        onPhase: (phase) => {
+          if (phase === 'apply') deleted = deleteCase()
+        }
+      })
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      expect(rowsSince).not.toHaveBeenCalled()
+    })
+
+    it('still refuses a live Case with an empty roster as one that is not shared', async () => {
+      await activate(B)
+      getDb().prepare('DELETE FROM case_members WHERE case_id = ?').run(CASE_ID)
+      const stream = { write: vi.fn(), read: vi.fn(async () => null), close: vi.fn() }
+      await expect(
+        pullFromPeer(CASE_ID, stream, {
+          receivedCaptures: { processReceived: vi.fn(), removeReceived: vi.fn() }
+        })
+      ).rejects.toThrow(`Case ${CASE_ID} is not a Shared Case`)
     })
 
     it('ends quietly when the Case was deleted before the session began', async () => {

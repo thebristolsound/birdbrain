@@ -597,6 +597,8 @@ describe('useTagsMutations', () => {
     function setupSeeded() {
       const client = new QueryClient()
       for (const key of Object.values(TAG_READS)) client.setQueryData<unknown>(key, 'seeded')
+      // The tag main reports applying, so the list vouches for it.
+      client.setQueryData(TAG_READS.list, [{ id: 't1', name: 't', color: '#336699' }])
       const wrapper = ({ children }: { children: ReactNode }) =>
         createElement(QueryClientProvider, { client }, children)
       const { result } = renderHook(() => useTagsMutations('c1'), { wrapper })
@@ -604,7 +606,7 @@ describe('useTagsMutations', () => {
         Object.entries(TAG_READS)
           .filter(([, key]) => client.getQueryState(key)?.isInvalidated)
           .map(([name]) => name)
-      return { result, stale }
+      return { client, result, stale }
     }
 
     it('stales only the list and the note when the tagged note has no capture', async () => {
@@ -627,6 +629,43 @@ describe('useTagsMutations', () => {
       })
 
       expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'note2' && name !== 'cap2'))
+    })
+
+    // Applying a name can restore a deleted tag, which then shows again on every
+    // capture and note that kept it. The list leaves deleted tags out, so a tag
+    // it does not hold may be a restored one.
+    it('stales every tag read when the applied tag is not in the cached list', async () => {
+      api.tags.applyToNote.mockResolvedValue({ tag: { id: 't-restored', name: 'old' } })
+      const { result, stale } = setupSeeded()
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 'old' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ)
+    })
+
+    it('stales every tag read when the tag list was never read', async () => {
+      const { client, result, stale } = setupSeeded()
+      client.removeQueries({ queryKey: TAG_READS.list })
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'list'))
+    })
+
+    it('stales every tag read when the cached list holds the tag but is invalidated', async () => {
+      const { client, result, stale } = setupSeeded()
+      await client.invalidateQueries({ queryKey: TAG_READS.list })
+      expect(stale()).toEqual(['list'])
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ)
     })
 
     // Per-capture and per-note lists hold tag names and colors, so a write to the

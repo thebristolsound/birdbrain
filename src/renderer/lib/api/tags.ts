@@ -68,8 +68,7 @@ export const tagSelectionCountsQueryOptions = (caseId: string, captureIds: strin
 
 // Every read derived from tag membership: the Signals coverage strip, both
 // count badges, the capture list's tag filter and the batch picker's
-// indicator. Module-level so the extension-attach listener invalidates the
-// same list the mutations do rather than a copy of it (#852).
+// indicator.
 export function invalidateTagCounts(client: QueryClient): void {
   client.invalidateQueries({ queryKey: ['tags', 'usageCounts'] })
   client.invalidateQueries({ queryKey: ['tags', 'caseCount'] })
@@ -78,13 +77,24 @@ export function invalidateTagCounts(client: QueryClient): void {
   client.invalidateQueries({ queryKey: queryKeys.tagSelectionCountsAll })
 }
 
-// What an extension `POST /api/tags/apply` stales in an open case (#852). The
-// route is find-or-create then attach, so the list may hold a new tag, and the
-// capture's own tags and the membership reads moved. No other capture or note did.
-export function invalidateAfterTagApply(client: QueryClient, captureId: string): void {
-  client.invalidateQueries({ queryKey: queryKeys.tagsList })
-  client.invalidateQueries({ queryKey: queryKeys.tagsForCapture(captureId) })
-  invalidateTagCounts(client)
+// What an extension `POST /api/tags/apply` stales in an open case (#852): every
+// tag read. The route is find-or-create then attach, and creating a name can
+// restore a deleted tag, which then shows again on every capture and note that
+// kept it. The event names the capture and carries no tag id, so the renderer
+// cannot tell a restored tag from an existing one, and the capture goes unread.
+export const invalidateAfterTagApply: (client: QueryClient, captureId: string) => void = (
+  client
+) => {
+  client.invalidateQueries({ queryKey: queryKeys.tags })
+}
+
+// Whether the cached tag list shows this tag already existed. The list leaves
+// deleted tags out, so a tag that was just created or restored is not in it. A
+// list that was never read, or that is waiting for a refetch, proves nothing.
+function listVouchesForTag(client: QueryClient, tagId: string): boolean {
+  const list = client.getQueryState(tagsQueryOptions.queryKey)
+  if (!list || list.isInvalidated) return false
+  return list.data?.some((tag) => tag.id === tagId) ?? false
 }
 
 // `toast: false` is for a caller that reports these failures itself (#868). It is
@@ -190,10 +200,16 @@ export function useTagsMutations(caseId?: string, { toast }: { toast?: false } =
   // about to name already exists. The capture and membership invalidations are
   // conditional on what main reports it actually did: an unanchored note touches
   // no capture, and the counts and the matrix read capture tags only.
+  // That scope holds only for a tag that already existed: a created or restored
+  // one is a write to the tag itself, so it stales every tag read.
   const applyToNote = useMutation({
     mutationFn: ({ noteId, name }: { noteId: string; name: string }) =>
       birdbrain.tags.applyToNote({ noteId, name }),
     onSuccess: (data, vars) => {
+      if (!listVouchesForTag(queryClient, data.tag.id)) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.tags })
+        return
+      }
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsForNote(vars.noteId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsList })
       if (data.captureId) {

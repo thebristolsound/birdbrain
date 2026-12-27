@@ -24,9 +24,7 @@ let createSelector: ReturnType<typeof vi.fn>
 let findOrCreate: ReturnType<typeof vi.fn>
 let addToCapture: ReturnType<typeof vi.fn>
 
-function renderPanel(
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-) {
+function renderPanel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <CaptureTextPanel caseId="case1" captureId="cap1" heading="Evidence page" content={TEXT} />

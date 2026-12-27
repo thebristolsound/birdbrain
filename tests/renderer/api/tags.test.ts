@@ -9,9 +9,8 @@ import {
 import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../fakeBridge'
 
-// The invalidation lists the tag mutations and the extension-attach listener
-// share (#852). Asserted here, beside the mutations, so the two callers cannot
-// drift apart without a failing test.
+// What a membership write by the tag mutations stales, and what the
+// extension-attach listener stales (#852).
 describe('tag cache invalidation', () => {
   const spyOnClient = () => {
     const client = new QueryClient()
@@ -37,27 +36,20 @@ describe('tag cache invalidation', () => {
     ])
   })
 
-  // An extension apply is find-or-create plus attach, so it stales the tag list
-  // (a new tag may exist), that capture's tags, and every count.
-  it('covers the tag list, the capture the tag landed on, and the counts', () => {
+  // An extension apply is find-or-create plus attach, and the event carries no
+  // tag id. The tag may be a deleted one the apply restored, which shows again on
+  // every capture and note that kept it, so one prefix covers them all.
+  it('invalidates the whole tag prefix after an extension apply', () => {
     const { client, keys } = spyOnClient()
 
     invalidateAfterTagApply(client, 'cap-1')
 
-    expect(keys()).toEqual([
-      queryKeys.tagsList,
-      queryKeys.tagsForCapture('cap-1'),
-      ['tags', 'usageCounts'],
-      ['tags', 'caseCount'],
-      ['tags', 'captureMatrix'],
-      ['tags', 'capturesWithAnyTag'],
-      ['tags', 'selectionCounts']
-    ])
+    expect(keys()).toEqual([queryKeys.tags])
   })
 
-  // Read off the cache rather than the call list: a prefix key names no capture
-  // and still stales every one of them (#876).
-  it('leaves an unrelated capture and every note valid', () => {
+  // Read off the cache rather than the call list, so this holds whichever keys
+  // the function names (#876).
+  it('stales an unrelated capture and every note after an extension apply', () => {
     const client = new QueryClient()
     const isStale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
     const keys = [
@@ -70,7 +62,7 @@ describe('tag cache invalidation', () => {
 
     invalidateAfterTagApply(client, 'cap-1')
 
-    expect(keys.map(isStale)).toEqual([true, true, false, false])
+    expect(keys.map(isStale)).toEqual([true, true, true, true])
   })
 })
 

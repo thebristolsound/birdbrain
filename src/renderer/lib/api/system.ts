@@ -43,3 +43,11 @@ export function chooseStoragePath(): Promise<string | null> {
 export function takeDeepLink(): Promise<DeepLinkTarget | null> {
   return birdbrain.app.takeDeepLink()
 }
+
+export function reportUnsavedNote(unsaved: boolean): Promise<void> {
+  return birdbrain.app.noteUnsaved(unsaved)
+}
+
+export function answerNoteSave(requestId: number, saved: boolean): Promise<void> {
+  return birdbrain.app.notesSaved(requestId, saved)
+}

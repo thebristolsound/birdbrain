@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Note } from '@shared/types'
 import { noteDocString } from '@shared/noteDoc'
+import { useNoteSave } from '@renderer/lib/noteSaves'
 
 export interface NoteDraft {
   title: string
@@ -92,6 +93,10 @@ export function useNoteAutosave(
     }, DEBOUNCE_MS)
   }, [cancelTimer, flush])
   useEffect(() => cancelTimer, [cancelTimer])
+
+  // A quit saves the note through this, and does not wait for the debounce (#650).
+  const setUnsaved = useNoteSave(flush)
+  useEffect(() => setUnsaved(state !== 'saved'), [setUnsaved, state])
 
   const changeTitle = useCallback(
     (next: string) => {

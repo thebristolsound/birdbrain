@@ -361,6 +361,8 @@ export const IPC_CHANNELS = {
   // App
   APP_GET_VERSION: 'app:getVersion',
   APP_TAKE_DEEP_LINK: 'app:takeDeepLink',
+  APP_NOTE_UNSAVED: 'app:noteUnsaved',
+  APP_NOTES_SAVED: 'app:notesSaved',
 
   // Diagnostics
   DIAGNOSTICS_GET: 'diagnostics:get',
@@ -400,6 +402,7 @@ export const IPC_CHANNELS = {
   EXTENSION_ATTACH: 'event:extensionAttach',
   SELECTOR_REMATCHED: 'event:selector:rematched',
   DEEP_LINK_NAVIGATE: 'event:deepLinkNavigate',
+  SAVE_NOTES: 'event:saveNotes',
   ARCHIVE_PROGRESS: 'event:archiveProgress',
   UPDATE_STATUS: 'event:updateStatus',
   GUEST_FRAME_REPLACED: 'event:guestFrameReplaced',
@@ -1670,6 +1673,10 @@ export interface IpcInvokeContract {
   // The deep link that came in before the main window could follow one, given once. From this call
   // on, main sends that window each new one as event:deepLinkNavigate.
   'app:takeDeepLink': { args: []; result: DeepLinkTarget | null }
+  // Whether a note on the main window's page has text that is not stored yet (#650).
+  'app:noteUnsaved': { args: [unsaved: boolean]; result: void }
+  // The answer to event:saveNotes: whether every note is stored now.
+  'app:notesSaved': { args: [requestId: number, saved: boolean]; result: void }
   'diagnostics:get': { args: []; result: DiagnosticsSnapshot }
   'diagnostics:log': { args: [payload: RendererLogPayload]; result: string }
   'diagnostics:recent': { args: [limit: number]; result: LogEntry[] }
@@ -1769,6 +1776,8 @@ export type ContractIsDeclared = AssertNever<ChannelWithNoConstant>
 export interface IpcEventContract {
   'event:exportProgress': ExportProgressEvent
   'event:archiveProgress': ArchiveProgressEvent
+  // A quit or a close of the window waits for the answer, app:notesSaved.
+  'event:saveNotes': { requestId: number }
   'event:newCapture': Capture
   'event:sessionStateChanged': SessionStateEvent
   'event:extensionConnection': ExtensionConnectionEvent

@@ -31,7 +31,7 @@ import { createRevealFiles } from '@main/ipc/revealFiles'
 import { selectorHandlers } from '@main/ipc/selectorHandlers'
 import { sessionHandlers } from '@main/ipc/sessionHandlers'
 import { sharingHandlers } from '@main/ipc/sharingHandlers'
-import { systemHandlers } from '@main/ipc/systemHandlers'
+import { systemHandlers, type SystemPorts } from '@main/ipc/systemHandlers'
 import { tagHandlers } from '@main/ipc/tagHandlers'
 import { waybackHandlers } from '@main/ipc/waybackHandlers'
 
@@ -64,6 +64,8 @@ export function registerIpcHandlers(deps: {
   // The deep link the main window opens on (#650). Optional so tests can register the handlers
   // without one.
   takeDeepLink?: () => DeepLinkTarget | null
+  // What the main window's page says about its unsaved notes (#650). Optional for the same reason.
+  noteSaves?: SystemPorts['noteSaves']
 }): void {
   const {
     selectorLifecycle,
@@ -117,6 +119,7 @@ export function registerIpcHandlers(deps: {
       shell,
       getVersion: () => app.getVersion(),
       takeDeepLink: deps.takeDeepLink ?? (() => null),
+      noteSaves: deps.noteSaves ?? { reportUnsaved: () => {}, answerSave: () => {} },
       updaterService,
       vpnWarning,
       onOperatorNameSet: deps.onOperatorNameSet

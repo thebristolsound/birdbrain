@@ -357,6 +357,79 @@ describe('IndicatorsView when a read fails (#683)', () => {
     expectNoEmptyCopy()
   })
 
+  it('keeps the results of an earlier search on screen while a repeat of it is in flight', async () => {
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce([
+      {
+        category: 'emails',
+        subcategory: 'personal',
+        value: 'found@example.com',
+        pageCount: 1,
+        sourceUrls: []
+      }
+    ])
+    const { client } = renderExplorer()
+    const input = await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.change(input, { target: { value: 'found' } })
+    await screen.findByText('found@example.com')
+    fireEvent.change(input, { target: { value: '' } })
+    await waitFor(() => expect(screen.queryByText('found@example.com')).toBeNull())
+
+    vi.mocked(window.birdbrain.extractedData.search).mockReturnValue(new Promise(() => {}))
+    fireEvent.change(input, { target: { value: 'found' } })
+
+    await waitFor(() => expect(window.birdbrain.extractedData.search).toHaveBeenCalledTimes(2))
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(client.getQueryState(queryKeys.extractedDataSearch('case1', 'found'))?.fetchStatus).toBe(
+      'fetching'
+    )
+    expect(screen.getByText('found@example.com')).toBeTruthy()
+    expect(screen.queryByText('Searching…')).toBeNull()
+  })
+
+  it('says a category has no subcategories only once they are read as none', async () => {
+    let answer!: (rows: { subcategory: string; count: number }[]) => void
+    vi.mocked(window.birdbrain.extractedData.subcategories).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    renderExplorer()
+    fireEvent.click(await screen.findByText('Rail pick'))
+
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(screen.queryByText('No subcategories')).toBeNull()
+
+    await act(async () => answer([]))
+    expect(await screen.findByText('No subcategories')).toBeTruthy()
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('says a subcategory has no items, and counts none as unique, only once they are read as none', async () => {
+    let answer!: (rows: { value: string; pageCount: number; sourceUrls: string[] }[]) => void
+    vi.mocked(window.birdbrain.extractedData.items).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    renderExplorer()
+    fireEvent.click(await screen.findByText('Rail pick'))
+    fireEvent.click(await screen.findByText('personal'))
+
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(screen.queryByText('No items found.')).toBeNull()
+    expect(screen.queryByText(/unique/)).toBeNull()
+
+    await act(async () => answer([]))
+    expect(await screen.findByText('No items found.')).toBeTruthy()
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByText(/unique/)).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
   it('does not say nothing was extracted while the count is still being read', async () => {
     vi.mocked(window.birdbrain.extractedData.count).mockReturnValue(new Promise(() => {}))
     renderExplorer()

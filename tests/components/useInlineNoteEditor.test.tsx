@@ -606,4 +606,63 @@ describe("a quit with text in a Capture's note", () => {
     await act(async () => ask({ requestId: 8 }))
     expect(notesSaved.mock.calls).toEqual([[8, true]])
   })
+
+  it('sends text once when the stored copy reads differently from it', async () => {
+    const notes = [note('a', 'old', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi.fn(async () => {
+      // Sent without end otherwise, which no timeout of a test could stop.
+      if (onUpdate.mock.calls.length > 3) throw new Error('Sent again')
+      return { ...notes[0], bodyDoc: doc('as stored') }
+    })
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('as typed')))
+    await act(async () => ask({ requestId: 9 }))
+    expect(onUpdate).toHaveBeenCalledTimes(1)
+    expect(notesSaved.mock.calls).toEqual([[9, true]])
+  })
+
+  it('reports text typed while an update is written as unsaved', async () => {
+    const notes = [note('a', 'old', '2026-01-01T00:00:00Z')]
+    let finish!: () => void
+    const onUpdate = vi.fn(
+      ({ bodyDoc }: { bodyDoc: string }) =>
+        new Promise<Note>((resolve) => {
+          finish = () => resolve({ ...notes[0], bodyDoc })
+        })
+    )
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('one')))
+    act(() => void result.current.flush())
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => finish())
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+  })
+
+  it('reports text typed while its note is created as unsaved', async () => {
+    let finish!: () => void
+    const onCreate = vi.fn(
+      ({ bodyDoc }: { bodyDoc: string }) =>
+        new Promise<Note>((resolve) => {
+          finish = () => resolve({ ...note('made', '', '2026-01-02T00:00:00Z'), bodyDoc })
+        })
+    )
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({
+        notes: [],
+        captureId: 'cap-1',
+        captureTitle,
+        onCreate,
+        onUpdate: vi.fn()
+      })
+    )
+    act(() => result.current.change(() => doc('one')))
+    act(() => void result.current.flush())
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => finish())
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+  })
 })

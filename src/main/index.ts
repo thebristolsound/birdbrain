@@ -44,6 +44,7 @@ import { getCapture } from '@main/services/db/captureRepo'
 import { resolveWindowSize, MIN_WINDOW_SIZE } from '@main/windowSize'
 import { CAPTURE_SERVER_PORT_OVERRIDE, resolveCaptureServerPort } from '@main/captureServerPort'
 import { revealWhenReady } from '@main/windowReveal'
+import { createMainWindowFocus } from '@main/focusOrCreateWindow'
 import {
   allowWebviewPermission,
   decideWebviewAttach,
@@ -146,9 +147,11 @@ const appWindows = new Set<BrowserWindow>()
 
 // One listener per live window; the previous window's is dropped on recreate (macOS).
 let windowThemeWatcher: (() => void) | null = null
-// Deep link received before the renderer was ready (cold start); flushed once
-// the window finishes loading.
-let pendingNavigate: DeepLinkTarget | null = null
+// The window recoverUnreadableDatabase opens, while it is open.
+let databaseRecoveryWindow: BrowserWindow | null = null
+// Between these two a relaunch, a deep link or the macOS dock click may open a main window.
+let startupFinished = false
+let quitBegun = false
 // Update-delivery service; disposed on quit.
 let updaterService: UpdaterService | null = null
 // Data extraction's utility process (#598). Forked on the first extraction,
@@ -387,12 +390,9 @@ function createWindow(): BrowserWindow {
     if (overlay) win.setTitleBarOverlay(overlay)
   })
 
-  // Flush a deep link that arrived before the renderer was listening (cold start).
+  // Flush a deep link that arrived before the renderer was listening.
   win.webContents.on('did-finish-load', () => {
-    if (pendingNavigate) {
-      sendEvent(win.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, pendingNavigate)
-      pendingNavigate = null
-    }
+    mainWindowFocus.rendererLoaded(win)
   })
 
   // Nothing attaches as a guest without a partition this app recognises and a `src`
@@ -544,6 +544,7 @@ function recoverUnreadableDatabase(
         webviewTag: false
       }
     })
+    databaseRecoveryWindow = win
     revealWhenReady(win)
 
     let restored = false
@@ -593,6 +594,7 @@ function recoverUnreadableDatabase(
       if (restored && !quitting) event.preventDefault()
     })
     win.on('closed', () => {
+      databaseRecoveryWindow = null
       app.off('before-quit', noteQuit)
       nativeTheme.off('updated', followOsTheme)
       if (!restored) app.quit()
@@ -609,26 +611,29 @@ function recoverUnreadableDatabase(
   })
 }
 
-// Bring the existing window to the foreground (used when a deep link arrives).
-function focusMainWindow(): void {
-  const win = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null
-  if (!win) return
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
+// Opens the main window and gives it to the capture server and the logger, which send it events.
+function openMainWindow(): BrowserWindow {
+  const win = createWindow()
+  setMainWindow(win)
+  setLoggerWindow(win)
+  return win
 }
+
+const mainWindowFocus = createMainWindowFocus<BrowserWindow, DeepLinkTarget>({
+  mainWindow: () => mainWindow,
+  recoveryWindow: () => databaseRecoveryWindow,
+  startupFinished: () => startupFinished,
+  quitBegun: () => quitBegun,
+  create: openMainWindow,
+  navigate: (win, target) => sendEvent(win.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, target)
+})
 
 // Focus the app and route the renderer in response to a birdbrain:// URL.
 function dispatchDeepLink(url: string | null): void {
   if (!url) return
   const target = parseDeepLink(url)
-  focusMainWindow()
-  if (!target) return
-  if (mainWindow && !mainWindow.webContents.isLoading()) {
-    sendEvent(mainWindow.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, target)
-  } else {
-    pendingNavigate = target
-  }
+  mainWindowFocus.focusOrCreate()
+  if (target) mainWindowFocus.navigateWhenLoaded(target)
 }
 
 function registerProtocolClient(): void {
@@ -748,7 +753,7 @@ if (!gotSingleInstanceLock) {
     // Unconditionally, before the dispatch: an ordinary relaunch carries no deep link,
     // and dispatchDeepLink() returns early on one — so routing focus through it alone
     // meant a relaunch raised nothing and the second process exited 0 in silence (#642).
-    focusMainWindow()
+    mainWindowFocus.focusOrCreate()
     dispatchDeepLink(findDeepLinkInArgv(argv))
   })
 
@@ -1121,9 +1126,8 @@ if (!gotSingleInstanceLock) {
       })
 
       // Create window and connect to capture server
-      const win = createWindow()
-      setMainWindow(win)
-      setLoggerWindow(win)
+      openMainWindow()
+      startupFinished = true
       // destroy, not close: the recovery window refuses a close once it has restored.
       recoveryWindow?.destroy()
 
@@ -1136,12 +1140,10 @@ if (!gotSingleInstanceLock) {
       // the network.
       syncService.start()
 
-      app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
-          const next = createWindow()
-          setMainWindow(next)
-          setLoggerWindow(next)
-        }
+      // With a window on screen macOS brings the app forward itself, and focusing the main window
+      // here would put it over a popped-out panel.
+      app.on('activate', (_event, hasVisibleWindows) => {
+        if (!hasVisibleWindows) mainWindowFocus.focusOrCreate()
       })
 
       // Windows/Linux cold start: the deep link is in this process's argv.
@@ -1223,6 +1225,8 @@ if (!gotSingleInstanceLock) {
     // stopCaptureServer()` may never run — which would leave session.lock in
     // place and record every ordinary quit as unclean on next launch.
     markCleanExit(sessionLogDir())
+    // Before the first await too: a relaunch during the quit must open no window.
+    quitBegun = true
     // Also before the first await, for the same reason: the launched browser is killed outright
     // rather than asked to close.
     launchedBrowserService?.killForQuit()

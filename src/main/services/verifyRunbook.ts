@@ -548,9 +548,9 @@ openssl x509 -in ${ROOT.tsaRoot} -noout -subject -issuer -fingerprint -sha256
 # subject and issuer must be identical (self-signed); fingerprint must match above
 \`\`\`
 
-If \`${ROOT.tsaRoot}\` is absent, the case was configured with a non-default
-authority and no anchor is bundled: obtain that authority's root yourself and use
-it as \`-CAfile\` below. Never use \`${ROOT.tsaIntermediates}\` as
+If \`${ROOT.tsaRoot}\` is absent, Birdbrain was set to a non-default authority at
+export and no anchor is bundled: obtain the root of the authority that signed the
+token yourself and use it as \`-CAfile\` below. Never use \`${ROOT.tsaIntermediates}\` as
 \`-CAfile\` — those certificates came out of the tokens being checked, so
 trusting them proves nothing.
 

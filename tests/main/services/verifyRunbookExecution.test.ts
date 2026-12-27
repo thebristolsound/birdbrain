@@ -2233,7 +2233,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       name: string
       ahead: () => string
       binding?: (hash: string) => string
-      /** Exports as a Case with a non-default authority does, which encloses no root. */
+      /** Exports under a non-default authority, which encloses no root. */
       withoutRoot?: true
       damage?: (dir: string, id: string) => void
       binary: BinaryVerdict
@@ -2330,6 +2330,43 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       })
     }
   })
+
+  // The export encloses the root by the setting it runs under, whatever authority signed.
+  it.skipIf(!RUNS)(
+    'both documents send a reader with no root to the authority that signed the token',
+    async () => {
+      const { id, hash } = await ingestUnstamped()
+      appendStamp(bindingToken(hash), hash)
+      const bundled = localRoot.pem
+      let dir: string
+      try {
+        localRoot.pem = ''
+        updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
+        dir = await exportPackage('setting-changed', { captureIds: [id] })
+      } finally {
+        localRoot.pem = bundled
+      }
+      const root = join(dir, PACKAGE_ROOT_FILES.tsaRoot)
+      expect(existsSync(root)).toBe(false)
+      const documents = [
+        join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
+        join(process.cwd(), 'website/content/docs/threat-model.mdx')
+      ].map((path) => readFileSync(path, 'utf-8'))
+      for (const text of documents) {
+        const flat = text.replace(/\s+/g, ' ')
+        expect(flat).toContain(
+          'If `tsa-root.pem` is absent, Birdbrain was set to a non-default authority at export'
+        )
+        expect(flat).toMatch(
+          /(Get|obtain) the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
+        )
+        expect(flat).toContain('Never use `tsa-intermediates.pem` as `-CAfile`')
+      }
+      // The signing authority's root, supplied by the reader, is the one that settles it.
+      writeFileSync(root, bundled)
+      for (const text of documents) expect(followByHand(text, dir, hash).verdict).toBe('pass')
+    }
+  )
 
   // The schema lets a tsaToken hold any string. verify.sh and the page drop every
   // character up to code 32 from it, so the by-hand block has to as well.

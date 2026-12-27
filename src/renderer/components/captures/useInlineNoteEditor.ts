@@ -58,6 +58,9 @@ export function useInlineNoteEditor({
   const lastServerUpdatedRef = useRef<string>(effectiveLatest?.updatedAt ?? '')
   const lastBoundIdRef = useRef<string | null>(boundNoteId)
   const createInFlightRef = useRef<Promise<Note> | null>(null)
+  // The text of the last update that stored nothing: the note is another member's, or is gone. The
+  // refs above take that text as the server's, so only this tells it from stored text.
+  const refusedDocRef = useRef<string | null>(null)
 
   // `revision` lets an Esc revert reload the editor even when the document it
   // reverts to is the one already loaded.
@@ -98,7 +101,7 @@ export function useInlineNoteEditor({
         written = currentDoc()
         await flushRef.current()
       }
-      return true
+      return currentDoc() !== refusedDocRef.current
     }, [currentDoc, hasUnsavedText])
   )
 
@@ -112,7 +115,7 @@ export function useInlineNoteEditor({
   const load = useCallback(
     (doc: string) => {
       cancelDebounce()
-      setUnsaved(false)
+      setUnsaved(doc === refusedDocRef.current)
       readEditedRef.current = null
       loadedDocRef.current = doc
       setLoaded((prev) => ({ doc, revision: prev.revision + 1 }))
@@ -131,6 +134,7 @@ export function useInlineNoteEditor({
   useEffect(() => {
     if (lastBoundIdRef.current !== boundNoteId) {
       lastBoundIdRef.current = boundNoteId
+      refusedDocRef.current = null
       lastServerBodyRef.current = noteDocString(effectiveLatest)
       lastServerUpdatedRef.current = effectiveLatest?.updatedAt ?? ''
       load(noteDocString(effectiveLatest))
@@ -170,15 +174,16 @@ export function useInlineNoteEditor({
     const noteId = boundNoteId ?? lastBoundIdRef.current
     if (noteId) {
       if (current === lastServerBodyRef.current) {
-        setUnsaved(false)
+        setUnsaved(current === refusedDocRef.current)
         return noteId
       }
       const updated = await onUpdate({ id: noteId, bodyDoc: current })
+      refusedDocRef.current = updated ? null : current
       lastServerBodyRef.current = updated ? noteDocString(updated) : current
       if (updated?.updatedAt) {
         lastServerUpdatedRef.current = updated.updatedAt
       }
-      setUnsaved(editsRef.current !== edits)
+      setUnsaved(!updated || editsRef.current !== edits)
       return noteId
     }
     // No note: blank blur is a no-op.

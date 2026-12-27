@@ -526,4 +526,84 @@ describe("a quit with text in a Capture's note", () => {
     expect(notesSaved.mock.calls).toEqual([[3, false]])
     expect(noteUnsaved).toHaveBeenLastCalledWith(true)
   })
+
+  // updateNote answers with nothing for another member's note and for one that is gone.
+  it('says the text is not stored when the update stored nothing', async () => {
+    const notes = [note('a', 'theirs', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi.fn(async () => undefined)
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('mine')))
+    await act(async () => ask({ requestId: 5 }))
+    expect(onUpdate).toHaveBeenCalledWith({ id: 'a', bodyDoc: doc('mine') })
+    expect(notesSaved.mock.calls).toEqual([[5, false]])
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+  })
+
+  it('still says so when the refused update came before the quit, and after Esc', async () => {
+    const notes = [note('a', 'theirs', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi.fn(async () => undefined)
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('mine')))
+    await act(async () => void (await result.current.flush()))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+    // A second blur finds nothing new to write.
+    await act(async () => void (await result.current.flush()))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+    // Esc brings back the refused text, not the stored one.
+    act(() => result.current.revert())
+    expect(result.current.currentDoc()).toBe(doc('mine'))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+
+    await act(async () => ask({ requestId: 6 }))
+    expect(notesSaved.mock.calls).toEqual([[6, false]])
+  })
+
+  it('says the text is stored once a later update stored it', async () => {
+    const notes = [note('a', 'old', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi
+      .fn(async ({ bodyDoc }: { bodyDoc: string }): Promise<Note | undefined> => {
+        return { ...notes[0], bodyDoc }
+      })
+      .mockResolvedValueOnce(undefined)
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('one')))
+    await act(async () => void (await result.current.flush()))
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => void (await result.current.flush()))
+    act(() => result.current.change(() => doc('one')))
+    await act(async () => ask({ requestId: 7 }))
+    expect(onUpdate).toHaveBeenCalledTimes(3)
+    expect(notesSaved.mock.calls).toEqual([[7, true]])
+  })
+
+  it('does not hold the refusal against the note of the next Capture', async () => {
+    const notes = [
+      note('a', 'theirs', '2026-01-01T00:00:00Z'),
+      { ...note('b', 'mine', '2026-01-01T00:00:00Z'), captureId: 'cap-2' }
+    ]
+    const { result, rerender } = renderHook(
+      ({ captureId }: { captureId: string }) =>
+        useInlineNoteEditor({
+          notes,
+          captureId,
+          captureTitle,
+          onCreate: vi.fn(),
+          onUpdate: vi.fn(async () => undefined)
+        }),
+      { initialProps: { captureId: 'cap-1' } }
+    )
+    // The same text as the other note's, so that only a cleared refusal tells them apart.
+    act(() => result.current.change(() => doc('mine')))
+    await act(async () => void (await result.current.flush()))
+    rerender({ captureId: 'cap-2' })
+    expect(noteUnsaved).toHaveBeenLastCalledWith(false)
+    await act(async () => ask({ requestId: 8 }))
+    expect(notesSaved.mock.calls).toEqual([[8, true]])
+  })
 })

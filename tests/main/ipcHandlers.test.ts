@@ -2454,6 +2454,27 @@ describe('ipcHandlers — settings', () => {
   })
 })
 
+describe('ipcHandlers — deep links', () => {
+  it('answers the renderer from the source it was registered with, and null without one', async () => {
+    expect(expectOk(await invoke(IPC_CHANNELS.APP_TAKE_DEEP_LINK))).toBeNull()
+
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService,
+      updaterService,
+      sessionService,
+      sharingService,
+      takeDeepLink: () => ({ caseId: 'case-4', captureId: 'cap-9' })
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.APP_TAKE_DEEP_LINK))).toEqual({
+      caseId: 'case-4',
+      captureId: 'cap-9'
+    })
+  })
+})
+
 describe('ipcHandlers — updates', () => {
   it('reports status and runs a check via the updater service', async () => {
     const status = expectOk(await invoke(IPC_CHANNELS.UPDATES_GET_STATUS))

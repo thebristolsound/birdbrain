@@ -435,8 +435,13 @@ describe('the main window wiring in index.ts', () => {
     expect(restart).toContain('const args = restartArguments(process.argv, deepLink)')
     expect(restart).toContain('const appImage = runningAppImage(process.env, process.execPath)')
     expect(restart).toContain("spawn('/bin/sh', ['-c', START_AFTER_EXIT, appImage, ...args]")
+    // The pipe is what START_AFTER_EXIT waits on: with 'ignore' its read ends at once, and the
+    // fresh copy starts while this one still holds the lock.
+    expect(restart).toContain("stdio: ['pipe', 'ignore', 'ignore']")
     expect(restart).toContain('else app.relaunch({ args })')
     // Deferred, so that the launching process has its answer and does not take the lock itself.
+    // How long that takes is a matter between two Electron processes, so only the value is pinned.
+    expect(boot).toContain('const LAUNCHER_ANSWER_MS = 200\n')
     const exit = 'setTimeout(() => app.exit(0), LAUNCHER_ANSWER_MS)'
     expect(restart.indexOf(exit)).toBeGreaterThan(restart.indexOf('app.relaunch('))
     expect(restart).not.toContain('app.quit(')

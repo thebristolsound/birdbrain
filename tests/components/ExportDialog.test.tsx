@@ -269,7 +269,9 @@ describe('ExportDialog', () => {
     renderDialog(onClose)
     const rows = await screen.findAllByTestId('export-pinned-wayback-row')
     fireEvent.contextMenu(rows[1])
-    const menu = await screen.findByRole('menu')
+    const menu = await screen.findByRole('menu', {
+      name: 'Snapshot actions: 2026-06-01T09:30:00.000Z'
+    })
     expect(
       within(menu)
         .getAllByRole('menuitem')
@@ -327,7 +329,8 @@ describe('ExportDialog', () => {
 
   it.each([
     ['not-a-date', 'Invalid timestamp: not-a-date'],
-    ['', 'Invalid timestamp']
+    ['', 'Invalid timestamp'],
+    ['   ', 'Invalid timestamp']
   ])('names the menu of a pin stored as "%s" and unpins it', async (stored, name) => {
     const unpin = vi.fn(async () => true)
     listCasePins.mockResolvedValue([{ ...PINS[0], snapshotTimestamp: stored }, PINS[1]])

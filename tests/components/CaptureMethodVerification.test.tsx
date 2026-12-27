@@ -91,8 +91,12 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
         captures: {
           list: vi.fn(async () => [{ ...CAPTURE, lastVerifiedStatus: status }]),
           getMethodFacts,
+          trustedTime: vi.fn(async () => ({
+            trustedTime: status === 'verified' ? 'pending' : 'rfc3161'
+          })),
           verify
         },
+        settings: { get: vi.fn(async () => ({ tsaEnabled: true })) },
         exhibits: {
           verify: vi.fn(async () => ({
             exhibitId: 'ex-1',
@@ -125,6 +129,7 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
         'TLS 1.3'
       )
       expect(getMethodFacts).toHaveBeenCalledTimes(2)
+      await screen.findByText('Timestamp pending')
 
       fireEvent.click(screen.getByRole('button', { name: 'Re-verify' }))
       await waitFor(() =>
@@ -138,6 +143,11 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
       expect(within(boundTls).queryByTestId('bound-tls-details')).toBeNull()
       expect(within(other).queryByTestId('capture-method-body')).toBeNull()
       expect(getMethodFacts).toHaveBeenCalledTimes(4)
+      // The Capture's own Re-verify also reads its trusted time again (#457).
+      if (from === 'capture') {
+        await screen.findByText('Timestamped')
+        expect(screen.queryByText('Timestamp pending')).toBeNull()
+      }
 
       if (outcome === 'withheld') resolveRead({ status: 'withheld' })
       else rejectRead(new Error('signed record unavailable'))

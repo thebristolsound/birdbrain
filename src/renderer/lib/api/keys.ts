@@ -18,6 +18,7 @@ export const queryKeys = {
   captureMhtmlParts: (captureId: string) => ['captures', 'mhtmlParts', captureId] as const,
   captureMethodFactsAll: ['captures', 'methodFacts'] as const,
   captureMethodFacts: (captureId: string) => ['captures', 'methodFacts', captureId] as const,
+  captureTrustedTime: (captureId: string) => ['captures', 'trustedTime', captureId] as const,
   captureHeld: (captureId: string) => ['captures', 'held', captureId] as const,
   captureMatchingSelectors: (captureId: string) =>
     ['captures', 'matchingSelectors', captureId] as const,

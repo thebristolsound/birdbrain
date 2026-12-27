@@ -36,7 +36,16 @@ exception is a Duplicate: the Certification lists it by title, URL, and source,
 and does not state its trusted time. For a capture, the verifier shows the state
 and, when the token names one, the TSA, but not the capture's stamped time.
 
-Of the two axes, the app's capture view shows only integrity.
+The app's capture view shows both axes. The Chain of custody section of a
+capture reports its trusted time beside the chain status: Timestamped for a
+capture with a token, Timestamp pending for one that awaits its token, and No
+trusted timestamp for one with no token when timestamping is off for the
+installation. Resting the pointer on Timestamped shows the TSA identity when the
+token names one, and the stamped time. The section shows nothing for a capture in
+the `none` state, or for another member's capture in a Shared Case that has no
+token yet. It says that the trusted time could not be read when the manifest is
+missing, is empty, or does not list the capture. A capture whose timestamp entry
+alone is damaged reads as pending.
 
 ## What the manifest signature defends against, and what it does not
 

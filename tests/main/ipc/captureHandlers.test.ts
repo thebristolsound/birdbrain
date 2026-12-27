@@ -204,6 +204,35 @@ describe('captureHandlers', () => {
     expect(readFileSync(saved!, 'utf-8')).toBe('%PDF-1.7')
   })
 
+  it('resolves trusted time from the manifest with the recorded author on captures:trustedTime', () => {
+    const { handlers } = setup()
+    const stamped = {
+      trustedTime: 'rfc3161',
+      tsaName: 'tsa.example.net',
+      stampedAt: '2026-04-05T12:00:04.000Z'
+    }
+    captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+    exhibitRepo.getExhibit.mockReturnValue({ authorInstallationId: 'inst-alice' })
+    resolveTrustedTime.mockReturnValue(stamped)
+
+    expect(handlers['captures:trustedTime'](caller, 'cap-1')).toEqual(stamped)
+    expect(exhibitRepo.getExhibit).toHaveBeenCalledWith('cap-1')
+    expect(resolveTrustedTime).toHaveBeenCalledExactlyOnceWith(
+      '/storage/case-1',
+      'abc123',
+      'inst-alice'
+    )
+  })
+
+  it('answers null for an unknown id on captures:trustedTime without reading a manifest', () => {
+    const { handlers } = setup()
+    captureRepo.getCapture.mockReturnValue(undefined)
+
+    expect(handlers['captures:trustedTime'](caller, 'missing')).toBeNull()
+    expect(getStorageRoot).not.toHaveBeenCalled()
+    expect(resolveTrustedTime).not.toHaveBeenCalled()
+  })
+
   it('allows only http and https URLs on captures:openExternal', async () => {
     const { openExternal, handlers } = setup()
 

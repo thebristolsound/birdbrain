@@ -2,6 +2,7 @@ import { existsSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import type { CaptureDeleteResult, SelfTestResult } from '@shared/ipc'
+import type { Capture } from '@shared/types'
 import { safeFilename } from '@shared/safeFilename'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as exhibitRepo from '@main/services/db/exhibitRepo'
@@ -17,6 +18,7 @@ import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
 import { getCaptureServerPort } from '@main/services/captureServer'
 import { getServerToken } from '@main/services/serverToken'
+import { readManifestSnapshot, readSharedCaseSnapshot } from '@main/services/manifest'
 import { getStorageRoot } from '@main/services/storage'
 import { resolveTrustedTime } from '@main/services/trustedTime'
 import {
@@ -82,6 +84,7 @@ type CaptureChannel =
   | 'captures:getLinks'
   | 'captures:listMhtmlParts'
   | 'captures:getMethodFacts'
+  | 'captures:trustedTime'
   | 'captures:verify'
   | 'annotations:get'
   | 'annotations:save'
@@ -89,6 +92,26 @@ type CaptureChannel =
   | 'annotations:upsertPin'
   | 'annotations:deletePin'
   | 'annotations:restorePin'
+
+// Called when `resolveTrustedTime` answers 'none', and fails when that is for want of evidence
+// (#457): a Case manifest that is absent or holds no entry, or one where no `capture` entry records
+// the Capture's bytes, which Verify reports as not anchored. An `exhibit` entry over the same bytes
+// records an imported file, not the Capture. Another member's Capture is recorded in their chain,
+// so the chains the Shared Case walk accepted count too. As in Verify, a row with no manifest index
+// is from before the chain and needs no entry.
+function assertManifestNamesCapture(caseDir: string, capture: Capture): void {
+  const manifest = readManifestSnapshot(caseDir)
+  if (manifest.entries.length === 0) {
+    throw new IpcFailure('The Case manifest is missing or holds no entry', 'MANIFEST_EMPTY')
+  }
+  if (capture.manifestIndex === undefined) return
+  const names = ({ type, contentHash }: Record<string, unknown>): boolean =>
+    type === 'capture' && contentHash === capture.hash
+  if (manifest.entries.some(names)) return
+  const accepted = readSharedCaseSnapshot(caseDir, manifest).verification?.entries.values() ?? []
+  for (const entries of accepted) if (entries.some(names)) return
+  throw new IpcFailure('No Manifest Entry names this Capture', 'CAPTURE_NOT_IN_MANIFEST')
+}
 
 export function captureHandlers({
   dialog,
@@ -321,6 +344,22 @@ export function captureHandlers({
     'captures:listMhtmlParts': (_, captureId) => readMhtmlParts(captureRepo.getCapture(captureId)),
 
     'captures:getMethodFacts': (_, captureId) => readCaptureMethodFacts(captureId),
+
+    // The trusted-time axis for the Chain of custody section (#457): from the manifest and
+    // never written to the mirror, as on the PDF cover above. A token the manifest still holds is
+    // the answer even when the Capture's own entry is damaged; 'none' for want of evidence fails.
+    'captures:trustedTime': (_, captureId) => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture) return null
+      const caseDir = join(getStorageRoot(), capture.caseId)
+      const result = resolveTrustedTime(
+        caseDir,
+        capture.hash,
+        exhibitRepo.getExhibit(capture.id)?.authorInstallationId
+      )
+      if (result.trustedTime === 'none') assertManifestNamesCapture(caseDir, capture)
+      return result
+    },
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 

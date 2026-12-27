@@ -59,6 +59,17 @@ export const captureMethodFactsQueryOptions = (captureId: string) =>
     gcTime: 0
   })
 
+// The trusted-time axis (#457), resolved from the manifest at each read and never kept: a token
+// can arrive, or the manifest change, while no screen shows it.
+export const captureTrustedTimeQueryOptions = (captureId: string) =>
+  queryOptions({
+    queryKey: queryKeys.captureTrustedTime(captureId),
+    queryFn: () => birdbrain.captures.trustedTime(captureId),
+    enabled: !!captureId,
+    staleTime: 0,
+    gcTime: 0
+  })
+
 // The parts of a stored MHTML (#991), for the Data screen's MHTML Parts tab. Not cached, for
 // the Links tab's reason, which also keeps each part's hash computed at the read it labels.
 export const captureMhtmlPartsQueryOptions = (captureId: string) =>
@@ -214,10 +225,9 @@ export function useCapturesMutations(caseId: string) {
   return { remove, toggleFavorite, removeMany, duplicate, setFavoriteMany }
 }
 
-// Shared by ProvenanceBadge, ForensicsTab and CaptureDetailsPanel, all three
-// mounted for the same capture at once. `data` on the return is exposed
-// alongside the isPending/verify pair so ProvenanceBadge can render the fresh
-// HashVerification result immediately, ahead of the captures list refetch.
+// Shared by ForensicsTab and CaptureDetailsPanel, both mounted for the same
+// capture at once. The panel's button runs the verify, so the result reaches the
+// section through the queries refreshed below, not through the mutation's data.
 export function useVerifyCapture(captureId: string, caseId: string) {
   const queryClient = useQueryClient()
   const mutationKey = ['verify-capture', captureId] as const
@@ -228,19 +238,20 @@ export function useVerifyCapture(captureId: string, caseId: string) {
     onSuccess: () => {
       // A chain verdict can affect other Captures too. Drop the old facts while re-reading.
       queryClient.resetQueries({ queryKey: queryKeys.captureMethodFactsAll })
+      // A reset also cancels a read still running, whose answer would predate this verify.
+      queryClient.resetQueries({ queryKey: queryKeys.captureTrustedTime(captureId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
     }
   })
 
   // useIsMutating (not mutation.isPending): pending state is keyed by
-  // captureId so every observer of the same capture — the badge and both
-  // detail tabs — agrees on it, not just the instance that triggered it.
+  // captureId so every observer of the same capture agrees on it, not just the
+  // instance that triggered it.
   const isPending = useIsMutating({ mutationKey }) > 0
 
   return {
     verify: () => mutation.mutate(),
     isPending,
-    error: mutation.error,
-    data: mutation.data
+    error: mutation.error
   }
 }

@@ -482,8 +482,11 @@ describe('replayTimestamp', () => {
     expect(replayTimestamp(PREFIX + rest)).toBeNull()
   })
 
+  // The host is as long as archive.org's, so only the prefix check can refuse the address.
   it('reads no time in an address outside the replay path', () => {
-    expect(replayTimestamp('https://example.com/web/20260610000000/')).toBeNull()
+    const outside = 'https://web.archive.com/web/'
+    expect(outside).toHaveLength(PREFIX.length)
+    expect(replayTimestamp(`${outside}20260610000000/https://example.com/`)).toBeNull()
   })
 })
 

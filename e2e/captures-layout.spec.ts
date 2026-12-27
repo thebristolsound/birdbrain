@@ -19,16 +19,21 @@ async function widthOf(page: Page, testId: string): Promise<number> {
   return box!.width
 }
 
-// Expects the whole of `inner` within `outer` from side to side, to within half a pixel.
+// Expects the whole of `inner` within `outer` on all four sides, to within half a pixel.
 async function expectInside(inner: Locator, outer: Locator, name: string): Promise<void> {
   const box = await inner.boundingBox()
   const bounds = await outer.boundingBox()
   expect(box, name).not.toBeNull()
   expect(bounds, name).not.toBeNull()
   expect(box!.width, name).toBeGreaterThan(0)
+  expect(box!.height, name).toBeGreaterThan(0)
   expect(box!.x, `${name}, left edge`).toBeGreaterThanOrEqual(bounds!.x - 0.5)
   expect(box!.x + box!.width, `${name}, right edge`).toBeLessThanOrEqual(
     bounds!.x + bounds!.width + 0.5
+  )
+  expect(box!.y, `${name}, top edge`).toBeGreaterThanOrEqual(bounds!.y - 0.5)
+  expect(box!.y + box!.height, `${name}, bottom edge`).toBeLessThanOrEqual(
+    bounds!.y + bounds!.height + 0.5
   )
 }
 
@@ -266,22 +271,31 @@ test.describe('Captures three-column layout', () => {
     const panelWidth = await widthOf(page, 'wayback-panel')
     expect(panelWidth).toBeGreaterThanOrEqual(WAYBACK_PANEL_MIN_WIDTH_PX)
     expect(panelWidth).toBeLessThan(WAYBACK_PANEL_WIDTH_PX)
-    for (const id of [
-      'wayback-lookup-btn',
-      'wayback-panel-close',
-      'wayback-calendar-toggle',
-      'wayback-jump-closest',
-      'wayback-prev-page',
-      'wayback-next-page'
-    ]) {
-      await expectInside(panel.getByTestId(id), panel, id)
-    }
-    for (const label of ['Filter snapshots', 'Unpin snapshot', 'Open snapshot']) {
-      await expectInside(panel.getByLabel(label), panel, label)
-    }
-    await expectInside(panel.getByTestId('wayback-snapshot-row'), panel, 'row')
-    for (const preset of await panel.locator('button[aria-pressed]').all()) {
-      await expectInside(preset, panel, 'preset')
+    const panelControls: [string, Locator][] = [
+      ...[
+        'wayback-lookup-btn',
+        'wayback-panel-close',
+        'wayback-calendar-toggle',
+        'wayback-jump-closest',
+        'wayback-prev-page',
+        'wayback-next-page',
+        'wayback-snapshot-row'
+      ].map((id): [string, Locator] => [id, panel.getByTestId(id)]),
+      ...['Filter snapshots', 'Unpin snapshot', 'Open snapshot'].map((label): [string, Locator] => [
+        label,
+        panel.getByLabel(label)
+      ]),
+      // The last preset is named for the year the Capture was taken. The calendar button also reads
+      // "All time", but it has no pressed state.
+      ...['All time', '±30 days of capture', /^\d{4}$/].map((name): [string, Locator] => [
+        `preset ${name}`,
+        panel.getByRole('button', { name, exact: true, pressed: name === 'All time' })
+      ])
+    ]
+    for (const [name, control] of panelControls) {
+      await expect(control, name).toHaveCount(1)
+      await expectInside(control, panel, name)
+      if (await control.isEnabled()) await control.click({ trial: true })
     }
 
     // 3. Neither the screen nor the toolbar scrolls sideways, and the compare's own scroll still
@@ -292,6 +306,9 @@ test.describe('Captures three-column layout', () => {
     expect(await overflow(panel)).toBe(0)
     await expectInside(viewer.getByText('Your capture'), viewer, 'stored pane')
     const lookup = page.getByTestId('wayback-compare-lookup')
+    // A scripted scroll also moves a box whose overflow is hidden; the operator cannot.
+    const compareScroll = page.getByTestId('wayback-compare').locator('> div')
+    await expect(compareScroll).toHaveCSS('overflow-x', 'auto')
     await lookup.scrollIntoViewIfNeeded()
     await expectInside(lookup, viewer, 'compare lookup')
 

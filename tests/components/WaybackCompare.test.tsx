@@ -445,7 +445,7 @@ describe('WaybackCompare', () => {
       await waitFor(() => expect(openExternal).toHaveBeenCalledExactlyOnceWith(SNAPSHOT_URL))
     })
 
-    it('labels another chosen snapshot as itself', () => {
+    it('labels another chosen snapshot as itself, then follows its guest', async () => {
       select()
       renderCompare()
       navigate(SERVED)
@@ -460,6 +460,14 @@ describe('WaybackCompare', () => {
 
       expect(screen.getByText(/^Jun 11, 2026 00:00:00 UTC/)).toBeDefined()
       expect(screen.queryByTestId('wayback-moved')).toBeNull()
+
+      // The second snapshot has a guest of its own, which can move in its turn.
+      navigate('https://web.archive.org/web/20260611010203/https://example.com/')
+      expect(screen.queryByTestId('wayback-moved')).toBeNull()
+      navigate(OTHER)
+      expect(within(screen.getByTestId('wayback-moved')).getByText(OTHER)).toBeDefined()
+      fireEvent.click(screen.getByTestId('wayback-open-external'))
+      await waitFor(() => expect(openExternal).toHaveBeenCalledExactlyOnceWith(OTHER))
     })
 
     it('shows the address and no date when the address states no full time', () => {

@@ -184,6 +184,12 @@ describe('WaybackReplayView', () => {
 
     const at = (url: string | null) => ({ snapshotUrl: REPLAY_URL, url })
 
+    // Going back to an earlier snapshot must not bring its old notice back before it commits.
+    it('reports the guest on the selected page at mount, before any page commits', () => {
+      const { onMoved } = mount()
+      expect(onMoved.mock.calls).toEqual([[at(null)]])
+    })
+
     it('takes the first committed page, a redirect to the nearest snapshot included, as the selected one', () => {
       const { last, navigate, onMoved } = mount()
       navigate('did-navigate', { url: FIRST })
@@ -211,6 +217,12 @@ describe('WaybackReplayView', () => {
       const { last, navigate } = mount()
       navigate('did-navigate', { url: FIRST })
       navigate(type, detail)
+      expect(last()).toEqual(at(null))
+    })
+
+    it('takes a first page whose address has a fragment as the selected one', () => {
+      const { last, navigate } = mount()
+      navigate('did-navigate', { url: `${FIRST}#part` })
       expect(last()).toEqual(at(null))
     })
 

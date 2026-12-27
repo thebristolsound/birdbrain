@@ -75,8 +75,9 @@ export function useSessionRestore() {
     if (isLoading) return
     if (cases === undefined && !isError) return
 
+    // Once only, and with no cleanup: the cases can change while the restore waits, which runs this
+    // effect again, and a restore given up then would leave the loading screen up for good.
     hasRestoredRef.current = true
-    let cancelled = false
 
     async function startRoute(): Promise<RouteResult | null> {
       if (isError) return null
@@ -96,17 +97,13 @@ export function useSessionRestore() {
         // each link until this call and sends it at once afterwards.
         const target = await takeDeepLink()
         if (target) await followDeepLink(target, navigate)
-        else if (route && !cancelled) await navigate(route as Parameters<typeof navigate>[0])
+        else if (route) await navigate(route as Parameters<typeof navigate>[0])
       } finally {
-        if (!cancelled) setRestoring(false)
+        setRestoring(false)
       }
     }
 
     void restore()
-
-    return () => {
-      cancelled = true
-    }
   }, [isLoading, isError, cases, navigate, queryClient])
 
   return { restoring }

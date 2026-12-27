@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { createElement, type ReactNode } from 'react'
+import { createElement, useEffect, type ReactNode } from 'react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import type { DeepLinkTarget } from '@shared/ipc'
+import { casesQueryOptions } from '@renderer/lib/api/cases'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../fakeBridge'
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn(async () => {}) }))
@@ -132,12 +134,27 @@ describe('useSessionRestore and a waiting deep link', () => {
   }))
   const takeDeepLink = vi.fn<() => Promise<DeepLinkTarget | null>>()
 
-  async function restore(): Promise<void> {
+  function start() {
     fakeBridge({ cases: { list }, settings: { get: getSettings }, app: { takeDeepLink } })
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client }, children)
-    const { result } = renderHook(() => useSessionRestore(), { wrapper })
+    const rendered: { cases?: unknown[] } = {}
+    const { result } = renderHook(
+      () => {
+        const { data } = useQuery(casesQueryOptions)
+        useEffect(() => {
+          rendered.cases = data
+        })
+        return useSessionRestore()
+      },
+      { wrapper }
+    )
+    return { client, result, rendered }
+  }
+
+  async function restore(): Promise<void> {
+    const { result } = start()
     await waitFor(() => expect(result.current.restoring).toBe(false))
   }
 
@@ -194,5 +211,36 @@ describe('useSessionRestore and a waiting deep link', () => {
     takeDeepLink.mockResolvedValue('settings')
     await restore()
     expect(navigate.mock.calls).toEqual([[{ to: '/settings' }]])
+  })
+
+  // A capture or an import refreshes the cases. That used to leave "Loading workspace..." on screen.
+  describe('when the cases change during the restore', () => {
+    const notes = [{ to: '/cases/$caseId/notes', params: { caseId: 'case-1' } }]
+
+    it.each([
+      ['the settings', getSettings, false, [notes]],
+      ['the deep link', takeDeepLink, false, [notes]],
+      ['the deep link, after a failed read of the cases', takeDeepLink, true, []]
+    ])('ends the loading screen after waiting for %s', async (_name, read, failed, routes) => {
+      if (failed) list.mockRejectedValueOnce(new Error('unreadable'))
+      const answer = await (read as () => Promise<unknown>)()
+      read.mockClear()
+      let release = () => {}
+      const held = new Promise<void>((resolve) => (release = resolve))
+      read.mockImplementationOnce((() => held.then(() => answer)) as never)
+
+      const { client, result, rendered } = start()
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+      await act(async () => {
+        client.setQueryData(queryKeys.cases, [{ id: 'case-1' }, { id: 'case-2' }] as never)
+      })
+      // Only once React has rendered the new list has the effect been cleaned up.
+      await waitFor(() => expect(rendered.cases).toHaveLength(2))
+      expect(result.current.restoring).toBe(true)
+
+      await act(async () => release())
+      await waitFor(() => expect(result.current.restoring).toBe(false))
+      expect(navigate.mock.calls).toEqual(routes)
+    })
   })
 })

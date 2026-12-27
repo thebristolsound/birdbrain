@@ -213,14 +213,17 @@ before you decide. The second check decides. Do it in one of two ways:
 - Follow the corrected rule by hand, as described below. The `VERIFY.md` inside
   the package has the old step.
 
-To follow the rule by hand, run this block in the package directory, with the
-content hash of the page or file in place of `<contentHash>`. The content hash
-is the `contentHash` of its signed entry in `manifest.jsonl`. In a Shared Case
-package, an exhibit that another member recorded has its entry in that member's
-chain, `manifest.<installationId>.jsonl`, or, when the Case was forked, in
-`lineage/<sourceCaseId>/manifest.<installationId>.jsonl`. The block reads every
-chain in the package and prints what each token that names the hash attests, in
-the order of each chain. On macOS, use `shasum -a 256` in place of `sha256sum`.
+To follow the rule by hand, save this block to a file outside the package, with
+the content hash of the page or file in place of `<contentHash>`. Then run `sh
+<file>` in the package directory. Do not paste the block at a prompt: zsh
+rewrites part of it there, and can then report a sound token as unreadable. The
+content hash is the `contentHash` of its signed entry in `manifest.jsonl`. In a
+Shared Case package, an exhibit that another member recorded has its entry in
+that member's chain, `manifest.<installationId>.jsonl`, or, when the Case was
+forked, in `lineage/<sourceCaseId>/manifest.<installationId>.jsonl`. The block
+reads every chain in the package and prints what each token that names the hash
+attests, in the order of each chain. On macOS, use `shasum -a 256` in place of
+`sha256sum`.
 
 ```sh
 parse_der() { # output file, asn1parse arguments
@@ -243,6 +246,7 @@ token_imprint() { # token file, scratch file
   printf "%s\n" "${octets#*:}" | tr A-F a-f
 }
 hash=<contentHash>
+chains=$(mktemp)
 list=$(mktemp)
 token=$(mktemp)
 parsed=$(mktemp)
@@ -251,7 +255,11 @@ named=0
 attested=0
 jq -en 'any(inputs; type == "object")' manifest.jsonl >/dev/null ||
   { echo "CHAIN MISSING, EMPTY OR UNREADABLE: manifest.jsonl"; failed=1; }
-for chain in manifest.jsonl manifest.*.jsonl lineage/*/manifest.*.jsonl; do
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo manifest.jsonl
+  find . -path './manifest.*.jsonl' -o -path './lineage/*/manifest.*.jsonl'; } >"$chains"
+while IFS= read -r chain; do
+  chain=${chain#./}
   [ -e "$chain" ] || continue
   jq -r --arg h "$hash" 'select(.type == "timestamp" and (.subject // "content") == "content" and (.tsaToken | type) == "string")
     | select(.captureContentHash == $h)
@@ -264,8 +272,8 @@ for chain in manifest.jsonl manifest.*.jsonl lineage/*/manifest.*.jsonl; do
     [ "$imprint" != "$hash" ] || attested=1
     echo "$chain entry $index: imprint $imprint, token SHA-256 $(sha256sum "$token" | cut -d' ' -f1)"
   done <"$list"
-done
-rm -f "$list" "$token" "$parsed"
+done <"$chains"
+rm -f "$chains" "$list" "$token" "$parsed"
 if [ "$failed" = 0 ] && [ "$attested" = 0 ]; then
   failed=1
   if [ "$named" = 0 ]; then

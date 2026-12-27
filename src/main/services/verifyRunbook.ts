@@ -566,11 +566,15 @@ read each token's own message imprint, in manifest order, and use the first
 token whose imprint is that hash. This block does that for one \`contentHash\`,
 in each chain the package holds. Another member's exhibit has its tokens in that
 member's chain, \`${memberChainPath('{installationId}')}\`, or, when the Case was
-forked, in \`${lineageChainPath('{sourceCaseId}', '{installationId}')}\`:
+forked, in \`${lineageChainPath('{sourceCaseId}', '{installationId}')}\`. Save the
+block to a file outside the package and run \`sh <file>\` in the package
+directory. Do not paste it at a prompt: zsh rewrites part of it there, and can
+then report a sound token as unreadable:
 
 \`\`\`sh
 ${VERIFY_RECIPES.tokenImprint}
 hash=<contentHash>
+chains=$(mktemp)
 list=$(mktemp)
 token=$(mktemp)
 parsed=$(mktemp)
@@ -578,7 +582,11 @@ failed=0
 named=0
 attested=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
-for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*')}; do
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest}
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains"
+while IFS= read -r chain; do
+  chain=\${chain#./}
   [ -e "$chain" ] || continue
   if ! jq -c --arg h "$hash" '${VERIFY_RECIPES.signedTokenFilter}
     | select(.captureContentHash == $h)' "$chain" >"$list"; then
@@ -600,7 +608,7 @@ for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*
       echo "$chain entry $found attests $hash; its token has SHA-256 $(sha256sum "$token" | cut -d' ' -f1)"
     fi
   done <"$list"
-done
+done <"$chains"
 if [ "$failed" = 0 ] && [ "$attested" = 0 ]; then
   failed=1
   if [ "$named" = 0 ]; then
@@ -609,7 +617,7 @@ if [ "$failed" = 0 ] && [ "$attested" = 0 ]; then
     echo "NO TOKEN ATTESTS $hash: $named signed token(s) name it"
   fi
 fi
-rm -f "$list" "$token" "$parsed"
+rm -f "$chains" "$list" "$token" "$parsed"
 [ "$failed" = 0 ]
 \`\`\`
 

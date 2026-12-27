@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -233,11 +234,12 @@ const pickCapture = (id: string): RunbookBlock => ({
 function runPlain(
   blocks: RunbookBlock[],
   cwd: string,
-  shell: 'sh' | 'bash' = 'sh'
+  shell: 'sh' | 'bash' = 'sh',
+  options: string[] = []
 ): { status: number; stdout: string } {
   const code = blocks.map((block) => block.code).join('\n')
   try {
-    const stdout = execFileSync(shell, ['-c', code], {
+    const stdout = execFileSync(shell, [...options, '-c', code], {
       cwd,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe']
@@ -2097,9 +2099,15 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     block: RunbookBlock,
     target: string,
     hash: string,
-    shell: 'sh' | 'bash' = 'sh'
+    shell: 'sh' | 'bash' = 'sh',
+    options: string[] = []
   ): { status: number; stdout: string } =>
-    runPlain([{ ...block, code: block.code.split('<contentHash>').join(hash) }], target, shell)
+    runPlain(
+      [{ ...block, code: block.code.split('<contentHash>').join(hash) }],
+      target,
+      shell,
+      options
+    )
 
   /**
    * Copies of `dir` whose manifest is missing, is empty, holds a line that is
@@ -2178,6 +2186,41 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           status: 0,
           stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
         })
+      }
+    }
+  )
+
+  // zsh stops at a file pattern that matches nothing, as bash does under failglob. Most
+  // packages hold no member chain, so a pattern there hid the token of a stamped exhibit.
+  // At a zsh prompt, history expansion rewrites the `[!0-9+]` of the recipe as well, so
+  // both documents have to send the reader to a file.
+  it.skipIf(!RUNS)(
+    'both imprint blocks find the token where an unmatched file pattern is an error',
+    async () => {
+      const { dir, hash, index, refused } = await refusedThenBinding('failglob')
+      expect(
+        readdirSync(dir).filter((name) => /^(manifest\..+\.jsonl|lineage)$/.test(name))
+      ).toEqual([])
+      const tokenSha = sha256(Buffer.from(manifestLines(dir)[index].tsaToken!, 'base64'))
+      const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      const failglob = ['-O', 'failglob']
+      expect(runOver(imprintBlock(runbook), dir, hash, 'bash', failglob)).toEqual({
+        status: 0,
+        stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+      })
+      expect(runOver(imprintBlock(page), dir, hash, 'bash', failglob)).toEqual({
+        status: 0,
+        stdout:
+          `manifest.jsonl entry ${index - 1}: imprint ${'f'.repeat(64)}, ` +
+          `token SHA-256 ${sha256(refused)}\n` +
+          `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}\n`
+      })
+      for (const text of [runbook, page]) {
+        expect(text.replace(/\s+/g, ' ')).toContain('run `sh <file>` in the package directory')
       }
     }
   )

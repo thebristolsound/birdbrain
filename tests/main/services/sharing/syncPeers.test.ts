@@ -5,6 +5,7 @@ import { basename, join } from 'path'
 import { tmpdir } from 'os'
 import { closeDatabase, getDb } from '@main/services/db/core'
 import { listCaseMembers, upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { getCase } from '@main/services/db/caseRepo'
 import { insertCapture, listCaptures } from '@main/services/db/captureRepo'
 import { createNote, deleteNote, getNote, listNotes, updateNote } from '@main/services/db/noteRepo'
 import {
@@ -32,6 +33,9 @@ import {
   readSharedCaseSnapshot
 } from '@main/services/manifest'
 import { getStorageRoot } from '@main/services/storage'
+import { logger } from '@main/services/logger'
+import { caseHandlers } from '@main/ipc/caseHandlers'
+import type { SessionService } from '@main/services/session'
 import { updateSettings } from '@main/services/settings'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { createTimestampWorker } from '@main/services/timestampWorker'
@@ -42,6 +46,8 @@ import {
   MAX_ROW_PAGES,
   PAGE_BYTES,
   liveSyncSource,
+  pullFromPeer,
+  type SyncSessionResult,
   type SyncSource
 } from '@main/services/sharing/session'
 import type { WireRow } from '@main/services/sharing/messages'
@@ -71,7 +77,8 @@ import {
   recordSource,
   seedSharedCase,
   TIME,
-  type Peer
+  type Peer,
+  type RecordedSource
 } from '../../../helpers/syncPeers'
 
 // Sync between real replicas (#1512): three installations, each with its own
@@ -1657,6 +1664,165 @@ describe('sync session between peers (#1512)', () => {
       expect(await worker.processPending()).toEqual({ stamped: 0, failed: 0 })
       expect(requestToken).toHaveBeenCalledTimes(2)
       walkPasses()
+    })
+  })
+
+  // #2653: a session kept fetching after its Case was deleted, and each write made the Case
+  // folder again. The delete is the app's own `cases:delete`, started as the listener answers.
+  describe('when the Case is deleted while a session runs', () => {
+    const deleteCase = async (): Promise<boolean> => {
+      const handlers = caseHandlers({
+        dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
+        sessionService: {
+          snapshot: () => ({ activeCaseId: null })
+        } as unknown as SessionService,
+        remember: vi.fn()
+      })
+      return handlers['cases:delete']({ send: vi.fn() }, CASE_ID)
+    }
+
+    async function ownerWithDocuments(count: number): Promise<RecordedSource> {
+      await activate(A)
+      for (let n = 1; n <= count; n++) addDocument(CASE_ID, A, n)
+      const source = recordSource(CASE_ID, A)
+      await activate(B)
+      return source
+    }
+
+    // The session ended without a failure or a log entry a toast is raised from, reads as over,
+    // and left no Case row, no folder and no roster row.
+    function expectQuietEnd(result: SyncSessionResult, logged: ReturnType<typeof vi.spyOn>[]) {
+      expect(result.errors).toEqual([])
+      for (const spy of logged) expect(spy).not.toHaveBeenCalled()
+      expect(getCase(CASE_ID)).toBeUndefined()
+      expect(listCaseMembers(CASE_ID)).toEqual([])
+      expect(existsSync(caseDirOf(CASE_ID))).toBe(false)
+      expect(getSyncState(CASE_ID)).toMatchObject({ phase: 'idle', peersReachable: 0 })
+    }
+
+    const spies = () => [vi.spyOn(logger, 'warn'), vi.spyOn(logger, 'error')]
+
+    afterEach(() => vi.restoreAllMocks())
+
+    it('writes no file after a delete that lands while the second file is served', async () => {
+      const source = await ownerWithDocuments(4)
+      const logged = spies()
+      const serve = source.blob
+      const served: string[] = []
+      let deleted: Promise<boolean> | undefined
+      source.blob = (path) => {
+        served.push(path)
+        if (served.length === 2) deleted = deleteCase()
+        return serve(path)
+      }
+      const result = await pull(CASE_ID, source)
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      // The first file landed before the delete; the third was never asked for.
+      expect(result.blobsReceived).toBe(1)
+      expect(served).toHaveLength(2)
+    })
+
+    it('keeps no ticket after a delete that lands while the peer answers hello', async () => {
+      const source = await ownerWithDocuments(1)
+      const logged = spies()
+      const sign = source.sign
+      let deleted: Promise<boolean> | undefined
+      source.sign = (hex) => {
+        deleted ??= deleteCase()
+        return sign(hex)
+      }
+      const result = await pull(
+        CASE_ID,
+        source,
+        { ticketNodeId: () => `node-${A.name}` },
+        { ticket: 'mem:alice' }
+      )
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      expect(result.peerInstallationId).toBeNull()
+    })
+
+    it('stores no entry and writes no merge after a delete during the entries step', async () => {
+      const source = await ownerWithDocuments(1)
+      const logged = spies()
+      const serve = source.chainLines
+      let deleted: Promise<boolean> | undefined
+      source.chainLines = (...args) => {
+        deleted ??= deleteCase()
+        return serve(...args)
+      }
+      const enqueueReceiptStamp = vi.fn()
+      const result = await pull(CASE_ID, source, { enqueueReceiptStamp })
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      expect(result.entriesReceived).toBe(0)
+      expect(result.mergeIndex).toBeNull()
+      expect(enqueueReceiptStamp).not.toHaveBeenCalled()
+    })
+
+    it('applies no row after a delete during the rows step', async () => {
+      await activate(A)
+      const tag = createTag({ name: 'left behind' })
+      const note = createNote({ caseId: CASE_ID, title: 'Note', body: 'text' })
+      addTagToNote({ noteId: note.id, tagId: tag.id })
+      const source = recordSource(CASE_ID, A)
+      await activate(B)
+      const logged = spies()
+      const serve = source.rowsSince
+      let deleted: Promise<boolean> | undefined
+      source.rowsSince = (...args) => {
+        deleted ??= deleteCase()
+        return serve(...args)
+      }
+      const result = await pull(CASE_ID, source)
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      expect(result.rowsApplied).toBe(0)
+      expect(listTags().map((t) => t.name)).not.toContain('left behind')
+    })
+
+    it('ends quietly when the delete lands while received evidence is applied', async () => {
+      const source = await ownerWithDocuments(2)
+      const logged = spies()
+      let deleted: Promise<boolean> | undefined
+      const result = await pull(CASE_ID, source, {
+        onPhase: (phase) => {
+          if (phase === 'apply') deleted = deleteCase()
+        }
+      })
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
+      expect(result.exhibitsApplied).toBe(0)
+    })
+
+    it('ends quietly when the Case was deleted before the session began', async () => {
+      await activate(B)
+      const logged = spies()
+      expect(await deleteCase()).toBe(true)
+      const close = vi.fn()
+      const stream = { write: vi.fn(), read: vi.fn(async () => null), close }
+      const result = await pullFromPeer(CASE_ID, stream, {
+        receivedCaptures: { processReceived: vi.fn(), removeReceived: vi.fn() }
+      })
+      expectQuietEnd(result, logged)
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(stream.write).not.toHaveBeenCalled()
+    })
+
+    it('drops the failures it met before the delete, which name a Case that is gone', async () => {
+      const source = await ownerWithDocuments(2)
+      const logged = spies()
+      const served: string[] = []
+      let deleted: Promise<boolean> | undefined
+      source.blob = (path) => {
+        served.push(path)
+        if (served.length === 2) deleted = deleteCase()
+        return Uint8Array.from(Buffer.from('tampered'))
+      }
+      const result = await pull(CASE_ID, source)
+      expect(await deleted).toBe(true)
+      expectQuietEnd(result, logged)
     })
   })
 })

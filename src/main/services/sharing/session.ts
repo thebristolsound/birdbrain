@@ -5,6 +5,7 @@ import type { ManifestEntry } from '@shared/schemas'
 import type { CaseMember, SyncErrorKind } from '@shared/types'
 import { acceptedHeadBefore, canonicalStringify, verifyEntrySignature } from '@shared/verify'
 import { listCaseMembers } from '@main/services/db/caseMemberRepo'
+import { getCase } from '@main/services/db/caseRepo'
 import { getInstallationId } from '@main/services/installationId'
 import { signEntryHash } from '@main/services/signingKey'
 import {
@@ -53,6 +54,7 @@ import {
   type RowPage
 } from '@main/services/sharing/workingRows'
 import {
+  abandonSession,
   beginSession,
   finishSession,
   memberTickets,
@@ -472,6 +474,18 @@ export async function serveSyncSession(
   }
 }
 
+// Ends a session whose Case was deleted while it waited. `cases:delete` removes the row and the
+// folder in one synchronous step, so the session asks after every await, with nothing awaited
+// between the answer and the write it covers. A write made without asking brings the folder back
+// with files no Case lists (#2653).
+class CaseDeletedError extends Error {}
+
+const caseDeleted = (caseId: string): boolean => getCase(caseId) === undefined
+
+function stopIfCaseDeleted(caseId: string): void {
+  if (caseDeleted(caseId)) throw new CaseDeletedError(`Case ${caseId} was deleted`)
+}
+
 // The dialing side: pulls everything the peer holds that this replica lacks.
 export async function pullFromPeer(
   caseId: string,
@@ -479,7 +493,6 @@ export async function pullFromPeer(
   options: SyncSessionOptions
 ): Promise<SyncSessionResult> {
   let roster = listCaseMembers(caseId)
-  if (roster.length === 0) throw new Error(`Case ${caseId} is not a Shared Case`)
   const self = getInstallationId()
   const caseDir = join(getStorageRoot(), caseId)
   const reader = new MessageReader(stream)
@@ -494,6 +507,12 @@ export async function pullFromPeer(
     removed: 0,
     mergeIndex: null,
     errors: []
+  }
+  if (roster.length === 0) {
+    if (!caseDeleted(caseId)) throw new Error(`Case ${caseId} is not a Shared Case`)
+    // Deleted while the caller was dialing.
+    stream.close()
+    return result
   }
   const fail = (kind: SyncErrorKind, detail: string): void => {
     result.errors.push({ kind, detail })
@@ -547,6 +566,7 @@ export async function pullFromPeer(
       ...(options.ticket === undefined ? {} : { ticket: options.ticket })
     })
     const hello = await expectMessage(reader, 'hello')
+    stopIfCaseDeleted(caseId)
     const peer = roster.find((m) => m.installationId === hello.installationId)
     const refusal = hello.caseId === caseId ? membershipRefusal(roster, hello.installationId) : null
     if (hello.caseId !== caseId) {
@@ -577,6 +597,7 @@ export async function pullFromPeer(
     options.onPhase?.('heads')
     await writeMessage(stream, { t: 'heads', heads: caseChainHeads(caseDir, self) })
     const { heads } = await expectMessage(reader, 'heads')
+    stopIfCaseDeleted(caseId)
 
     // 3. Entries: every chain the peer holds past what this replica stores,
     // one request per member, accepted segment by segment. A chain of an
@@ -638,6 +659,7 @@ export async function pullFromPeer(
             fromIndex: storedCount
           })
           const entries = await expectMessage(reader, 'entries')
+          stopIfCaseDeleted(caseId)
           if (entries.installationId !== installationId || entries.fromIndex !== storedCount) {
             throw new ProtocolError(
               `entries answered for ${entries.installationId}@${entries.fromIndex}`
@@ -692,8 +714,9 @@ export async function pullFromPeer(
         // never counted as advanced, so neither the file step nor the apply
         // step reads it. When what was stored before already holds one (an
         // older build, or a session killed between a page and this check),
-        // the chain is removed whole.
-        if (received > 0) {
+        // the chain is removed whole. A deleted Case has no chain to judge.
+        const deleted = caseDeleted(caseId)
+        if (received > 0 && !deleted) {
           const stored = (): ManifestEntry[] =>
             storedEntries(Buffer.from(readMemberChainText(caseDir, installationId)))
           const refused = unstorableEntry(stored(), caseId)
@@ -714,7 +737,7 @@ export async function pullFromPeer(
         }
         // The roster follows the Owner's chain as stored once it is judged,
         // on every way out: a chain cut back changes no membership.
-        if (installationId === ownerId) rebuildRoster()
+        if (installationId === ownerId && !deleted) rebuildRoster()
       }
       if (received === 0 || head === null) continue
       result.entriesReceived += received
@@ -752,6 +775,7 @@ export async function pullFromPeer(
     for (const { path, hash } of wanted) {
       await writeMessage(stream, { t: 'blobs-request', paths: [path] })
       const blob = await expectMessage(reader, 'blobs')
+      stopIfCaseDeleted(caseId)
       if (blob.path !== path) throw new ProtocolError(`blob answered for ${blob.path}`)
       if (blob.bytes === null) continue
       const acceptance = acceptBlob({
@@ -788,12 +812,15 @@ export async function pullFromPeer(
         store: defaultCaptureStore,
         receivedCaptures: options.receivedCaptures
       })
+      stopIfCaseDeleted(caseId)
       result.capturesApplied = applied.capturesInserted.length
       result.exhibitsApplied = applied.exhibitsInserted.length
       result.removed = applied.removed.length
       result.errors.push(...applied.errors)
       inserted = applied.capturesInserted.length + applied.exhibitsInserted.length
     } catch (err) {
+      // Its rows name the Case, so a delete while it read the files fails its transaction.
+      stopIfCaseDeleted(caseId)
       fail('local', `received evidence could not be applied: ${(err as Error).message}`)
     }
     // A stamp can arrive in a later session than the Capture it stamps, and only with new entries.
@@ -820,6 +847,7 @@ export async function pullFromPeer(
       for (let pages = 0; pages < MAX_ROW_PAGES; pages++) {
         await writeMessage(stream, { t: 'rows-request', installationId, sinceVersion: since })
         const page = await expectMessage(reader, 'rows')
+        stopIfCaseDeleted(caseId)
         if (page.installationId !== installationId || page.sinceVersion !== since) {
           throw new ProtocolError(`rows answered for ${page.installationId}@${page.sinceVersion}`)
         }
@@ -866,7 +894,11 @@ export async function pullFromPeer(
 
     await sayBye(stream, BYE_REASONS.done)
   } catch (err) {
-    if (err instanceof PeerByeError) {
+    if (caseDeleted(caseId)) {
+      // Whatever ended the session, there is no Case left to fail, so this ends as the
+      // older-member return above does: nothing recorded, and nothing thrown to the caller.
+      await sayBye(stream, BYE_REASONS.done)
+    } else if (err instanceof PeerByeError) {
       fail('peer', `peer ended the session: ${err.reason}`)
     } else if (err instanceof ProtocolError) {
       fail('peer', err.message)
@@ -879,28 +911,34 @@ export async function pullFromPeer(
     }
   } finally {
     stream.close()
-    // What the session leaves in sync-state.json: its transfer, its error
-    // (a failure on this replica when there is one, since the session ended
-    // on it, otherwise the first), the heads now held, and the peer's last
-    // session. members.json follows the roster, which the entries step may
-    // have changed.
-    const first = result.errors.find((e) => e.kind === 'local') ?? result.errors[0]
-    const heads: Record<string, { index: number; entryHash: string }> = {}
-    for (const { installationId, index, entryHash } of caseChainHeads(caseDir, self)) {
-      heads[installationId] = { index, entryHash }
+    if (caseDeleted(caseId)) {
+      // A failure met before the delete would raise a notice about a Case that is gone.
+      result.errors = []
+      abandonSession(caseId)
+    } else {
+      // What the session leaves in sync-state.json: its transfer, its error
+      // (a failure on this replica when there is one, since the session ended
+      // on it, otherwise the first), the heads now held, and the peer's last
+      // session. members.json follows the roster, which the entries step may
+      // have changed.
+      const first = result.errors.find((e) => e.kind === 'local') ?? result.errors[0]
+      const heads: Record<string, { index: number; entryHash: string }> = {}
+      for (const { installationId, index, entryHash } of caseChainHeads(caseDir, self)) {
+        heads[installationId] = { index, entryHash }
+      }
+      finishSession(caseId, {
+        peerInstallationId: result.peerInstallationId,
+        transfer: {
+          entries: result.entriesReceived,
+          blobs: result.blobsReceived,
+          bytes: result.bytesReceived
+        },
+        error: first ?? null,
+        errors: result.errors,
+        heads
+      })
+      writeMembersFile(caseId)
     }
-    finishSession(caseId, {
-      peerInstallationId: result.peerInstallationId,
-      transfer: {
-        entries: result.entriesReceived,
-        blobs: result.blobsReceived,
-        bytes: result.bytesReceived
-      },
-      error: first ?? null,
-      errors: result.errors,
-      heads
-    })
-    writeMembersFile(caseId)
   }
   return result
 }
@@ -944,6 +982,7 @@ async function pullTableRows(
           }
           throw err
         }
+        stopIfCaseDeleted(caseId)
         first = false
         if (
           page.table !== table ||

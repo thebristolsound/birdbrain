@@ -682,19 +682,23 @@ const mainWindowFocus = createMainWindowFocus<BrowserWindow, DeepLinkTarget>({
 // to close.
 async function askAboutUnsavedNote(
   win: BrowserWindow,
-  { quits, signal }: { quits: boolean; signal: AbortSignal }
+  { quits, pageGone, signal }: { quits: boolean; pageGone: boolean; signal: AbortSignal }
 ): Promise<UnsavedChoice> {
+  const lost = quits
+    ? 'If you quit now, the last change to the note is lost.'
+    : 'If you close the window now, the last change to the note is lost.'
+  // Untrue once the page that held the text is gone.
+  const stay = quits
+    ? 'If you stay, Birdbrain keeps running and the note keeps your text, so you can try again or ' +
+      'copy it.'
+    : 'If you stay, the note keeps your text, so you can try again or copy it.'
   if (win.isMinimized()) win.restore()
   win.show()
   const { response } = await dialog.showMessageBox(win, {
     type: 'warning',
     title: 'Birdbrain',
     message: 'This note has changes that could not be saved',
-    detail: quits
-      ? 'If you quit now, the last change to the note is lost. If you stay, Birdbrain keeps ' +
-        'running and the note keeps your text, so you can try again or copy it.'
-      : 'If you close the window now, the last change to the note is lost. If you stay, the note ' +
-        'keeps your text, so you can try again or copy it.',
+    detail: pageGone ? lost : `${lost} ${stay}`,
     buttons: [quits ? 'Quit and lose the change' : 'Close and lose the change', 'Stay'],
     defaultId: 1,
     cancelId: 1,

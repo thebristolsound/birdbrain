@@ -21,9 +21,13 @@ export interface SaveBeforeQuitDeps<W extends ClosingWindow> {
   mainWindow: () => W | null
   // Asks the window's page to save its notes and to answer with the same id.
   requestSave: (win: W, requestId: number) => void
-  // The dialog over a save that failed. `quits` is false when only the window would close. An
-  // abort takes the dialog away, and its answer is then not read.
-  ask: (win: W, options: { quits: boolean; signal: AbortSignal }) => Promise<UnsavedChoice>
+  // The dialog over a save that failed. `quits` is false when only the window would close.
+  // `pageGone` is true when the page that held the text has crashed or been replaced. An abort takes
+  // the dialog away, and its answer is then not read.
+  ask: (
+    win: W,
+    options: { quits: boolean; pageGone: boolean; signal: AbortSignal }
+  ) => Promise<UnsavedChoice>
   // Whether the app quits once its last window has closed.
   closingQuits: boolean
   quit: () => void
@@ -59,10 +63,12 @@ interface Request<W> {
   dialog: AbortController
 }
 
-// `lost`: a change is not known to be saved. `answered`: the page still responds.
+// `lost`: a change is not known to be saved. `answered`: the page still responds. `pageGone`: the
+// page that held the change no longer exists.
 interface SaveResult {
   lost: boolean
   answered: boolean
+  pageGone: boolean
 }
 
 export function createSaveBeforeQuit<W extends ClosingWindow>(
@@ -86,7 +92,11 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
   }
 
   // A page that does not answer has lost something only if it last said so.
-  const silent = (): SaveResult => ({ lost: page?.unsaved ?? false, answered: false })
+  const silent = (pageGone: boolean): SaveResult => ({
+    lost: page?.unsaved ?? false,
+    answered: false,
+    pageGone
+  })
 
   function save(win: W): Promise<SaveResult> {
     const requestId = ++lastRequestId
@@ -102,7 +112,7 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
       let ticks = SAVE_ANSWER_MS / SAVE_ANSWER_TICK_MS
       const timer = setInterval(() => {
         ticks -= 1
-        if (ticks === 0) finish(silent())
+        if (ticks === 0) finish(silent(false))
       }, SAVE_ANSWER_TICK_MS)
       waiting.set(requestId, finish)
       deps.requestSave(win, requestId)
@@ -123,7 +133,7 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
     if (result.lost && !unattended && !win.isDestroyed()) {
       const quits = request.kind !== 'close' || deps.closingQuits
       const choice = await deps
-        .ask(win, { quits, signal: request.dialog.signal })
+        .ask(win, { quits, pageGone: result.pageGone, signal: request.dialog.signal })
         .catch((): UnsavedChoice => 'stay')
       if (choice === 'stay' && !unattended) {
         current = null
@@ -208,12 +218,12 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
     },
 
     answerSave(requestId, saved) {
-      waiting.get(requestId)?.({ lost: !saved, answered: true })
+      waiting.get(requestId)?.({ lost: !saved, answered: true, pageGone: false })
     },
 
     rendererReplaced(win) {
       if (page?.win !== win) return
-      const result = silent()
+      const result = silent(true)
       page = null
       for (const finish of [...waiting.values()]) finish(result)
     }

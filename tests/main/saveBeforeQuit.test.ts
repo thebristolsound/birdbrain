@@ -24,6 +24,7 @@ function fakeApp({ platform = 'linux' as 'linux' | 'darwin' } = {}) {
   const requests: number[] = []
   const dialogs: Array<{
     quits: boolean
+    pageGone: boolean
     signal: AbortSignal
     answer: (choice: UnsavedChoice) => void
   }> = []
@@ -69,9 +70,9 @@ function fakeApp({ platform = 'linux' as 'linux' | 'darwin' } = {}) {
   const gate = createSaveBeforeQuit<ClosingWindow>({
     mainWindow: () => (state.destroyed ? null : win),
     requestSave: (_win, requestId) => void requests.push(requestId),
-    ask: (_win, { quits, signal }) =>
+    ask: (_win, { quits, pageGone, signal }) =>
       new Promise((resolve) => {
-        dialogs.push({ quits, signal, answer: resolve })
+        dialogs.push({ quits, pageGone, signal, answer: resolve })
         signal.addEventListener('abort', () => resolve('stay'))
       }),
     closingQuits: platform !== 'darwin',
@@ -219,6 +220,8 @@ describe('a quit with an unsaved note', () => {
     expect(dialogs).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
     expect(dialogs).toHaveLength(1)
+    // A page that hangs may come back, and still holds the text.
+    expect(dialogs[0].pageGone).toBe(false)
     // Too late to count: the dialog is up.
     gate.answerSave(requests[0], true)
     await settle()
@@ -254,12 +257,13 @@ describe('a quit with an unsaved note', () => {
     expect(dialogs).toHaveLength(1)
   })
 
-  it('stops waiting for a page that has crashed', async () => {
+  it('stops waiting for a page that has crashed, and says that the page is gone', async () => {
     const { app, dialogs, gate, settle, win } = withNote()
     app.quit()
     gate.rendererReplaced(win)
     await settle()
     expect(dialogs).toHaveLength(1)
+    expect(dialogs[0].pageGone).toBe(true)
   })
 
   it('does not wait for the page of a reloaded window until it reports', () => {
@@ -485,6 +489,14 @@ describe('src/main/index.ts', () => {
     expect(ask).toContain('defaultId: 1')
     expect(ask).toContain('cancelId: 1')
     expect(ask).toContain("return response === 0 ? 'lose' : 'stay'")
+  })
+
+  it('says that the note keeps the text only while its page is there', () => {
+    const ask = block('async function askAboutUnsavedNote(', '\n}')
+    expect(ask).toContain('detail: pageGone ? lost : `${lost} ${stay}`,')
+    const [lost, stay] = ask.slice(ask.indexOf('const lost =')).split('const stay =')
+    expect(lost).not.toContain('keeps your text')
+    expect(stay.match(/keeps your text/g)).toHaveLength(2)
   })
 
   it('takes a signal and the end of the session as quits nobody can answer', () => {

@@ -28,14 +28,26 @@ vi.mock('@renderer/lib/notify', () => ({
 vi.mock('@renderer/components/signals/SignalDetailRail', () => ({
   SignalDetailRail: ({
     signal,
-    failure
+    failure,
+    signalsRead,
+    matchFailure
   }: {
     signal: { id: string; name: string } | null
-    failure?: { what: string } | null
+    failure?: { what: string; onRetry: () => void } | null
+    signalsRead?: boolean
+    matchFailure?: { what: string } | null
   }) => (
-    <div data-testid="rail" data-failure={failure?.what}>
-      {signal ? signal.name : 'empty'}
-    </div>
+    <>
+      <div
+        data-testid="rail"
+        data-failure={failure?.what}
+        data-signals-read={signalsRead}
+        data-match-failure={matchFailure?.what}
+      >
+        {signal ? signal.name : 'empty'}
+      </div>
+      <button onClick={failure?.onRetry}>Retry in the rail</button>
+    </>
   )
 }))
 vi.mock('@renderer/components/signals/AutoCaptureCard', () => ({
@@ -990,6 +1002,65 @@ describe('SignalsOverview when a read fails (#683)', () => {
     list.mockImplementation((async () => tags) as never)
     fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('signal-row-t1')).toBeTruthy()
+  })
+
+  it('reads the selectors and the tags again from the one Retry in the rail', async () => {
+    const list = locked()
+    const listTags = locked()
+    install({ selectors: { list }, tags: { list: listTags } })
+    renderScreen()
+    await failed('selectors')
+    await failed('tags')
+
+    list.mockImplementation((async () => selectors) as never)
+    listTags.mockImplementation((async () => tags) as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry in the rail' }))
+    expect(await screen.findByTestId('signal-row-s1')).toBeTruthy()
+    expect(await screen.findByTestId('signal-row-t1')).toBeTruthy()
+  })
+
+  it('says there are no selectors only once the read answers', async () => {
+    let answer = () => {}
+    const list = () => new Promise<Selector[]>((resolve) => (answer = () => resolve([])))
+    install({ selectors: { list: vi.fn(list) } })
+    renderScreen()
+    // The tags are on screen, so the screen has settled with only the selectors held.
+    await screen.findByTestId('signal-row-t1')
+    expect(screen.queryByText(/No selectors yet/)).toBeNull()
+
+    await act(async () => answer())
+    expect(await screen.findByText(/No selectors yet/)).toBeTruthy()
+  })
+
+  it.each(['selectors', 'tags'])(
+    'tells the detail rail the signals are read only once the %s are',
+    async (held) => {
+      let answer = () => {}
+      const list = () => new Promise<never[]>((resolve) => (answer = () => resolve([])))
+      install({
+        selectors: { list: vi.fn(async () => []) },
+        tags: { list: vi.fn(async () => []) },
+        [held]: { list: vi.fn(list) }
+      })
+      renderScreen()
+      await screen.findByText(held === 'tags' ? /No selectors yet/ : /No tags yet/)
+      expect(screen.getByTestId('rail').dataset.signalsRead).toBe('false')
+
+      await act(async () => answer())
+      await waitFor(() => expect(screen.getByTestId('rail').dataset.signalsRead).toBe('true'))
+    }
+  )
+
+  it('hands the detail rail the failure behind the selected signal’s matches', async () => {
+    install({ selectors: { matchCounts: locked() }, tags: { usageCountsForCase: locked() } })
+    renderScreen()
+    await failed('selector match counts')
+    await failed('tag counts')
+    await screen.findByTestId('signal-row-s1')
+    expect(screen.getByTestId('rail').dataset.matchFailure).toBe('selector match counts')
+
+    fireEvent.click(await screen.findByTestId('signal-row-t1'))
+    expect(screen.getByTestId('rail').dataset.matchFailure).toBe('tag counts')
   })
 
   it('tells the detail rail about the failure when no signal was read', async () => {

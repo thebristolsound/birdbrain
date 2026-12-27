@@ -543,7 +543,7 @@ export function SignalsOverview() {
         <SignalDetailRail
           caseId={caseId}
           signal={selected}
-          failure={selectorsFailure ?? tagsFailure}
+          failure={failedRead(['selectors', selectorsRead], ['tags', tagsRead])}
           signalsRead={!!selectorsRead.data && !!tagsRead.data}
           captures={recentCaptures}
           totalCaptures={captures?.length}

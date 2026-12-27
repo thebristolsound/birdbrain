@@ -433,9 +433,9 @@ describe('CaseOverview when a read fails (#683)', () => {
       expectNoEmptyCopy()
       const tiles = ['captures', 'sources', 'selectors', 'tags', 'notes'] as const
       for (const tile of tiles) {
-        const text = screen.getByTestId(`overview-metric-${tile}`).textContent
-        if ((unreadTiles as readonly string[]).includes(tile)) expect(text).toBe('—')
-        else await waitFor(() => expect(text).toMatch(/^[1-9]/))
+        const text = () => screen.getByTestId(`overview-metric-${tile}`).textContent
+        if ((unreadTiles as readonly string[]).includes(tile)) expect(text()).toBe('—')
+        else await waitFor(() => expect(text()).toMatch(/^[1-9]/))
       }
 
       repair()

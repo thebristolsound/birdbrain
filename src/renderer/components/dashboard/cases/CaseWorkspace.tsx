@@ -8,14 +8,15 @@ import { useSelectorFilters } from '@renderer/hooks/useSelectorFilters'
 import { useTagFilters } from '@renderer/hooks/useTagFilters'
 import { useAppStore } from '@renderer/stores/appStore'
 import type { BirdbrainSettings } from '@shared/types'
-import { Skeleton } from '@renderer/components/ui'
+import { ReadFailed, Skeleton, failedRead } from '@renderer/components/ui'
 import { CaptureSessionDock } from '@renderer/components/launchedBrowser/CaptureSessionDock'
 
 export function CaseWorkspace() {
   const { caseId } = useParams({ from: '/cases/$caseId' })
   const matchRoute = useMatchRoute()
   const { captureId } = useSearch({ strict: false })
-  const { data: cases = [], isLoading } = useQuery(casesQueryOptions)
+  const casesRead = useQuery(casesQueryOptions)
+  const casesFailure = failedRead(['the case', casesRead])
   const { activateCase } = useSessionMutations()
   const ensureSearchFields = useEnsureCaseSearchFieldsMutation()
   const { update } = useSettingsMutations()
@@ -50,7 +51,7 @@ export function CaseWorkspace() {
     }
   }, [caseId])
 
-  const activeCase = cases.find((c) => c.id === caseId)
+  const activeCase = casesRead.data?.find((c) => c.id === caseId)
 
   const isOverview = matchRoute({ to: '/cases/$caseId/overview', fuzzy: true }) !== false
   const isCaptures = matchRoute({ to: '/cases/$caseId/captures', fuzzy: true }) !== false
@@ -76,7 +77,7 @@ export function CaseWorkspace() {
     update.mutate({ lastActiveSection: section })
   }, [isOverview, isCaptures, isNotes, isSignals, isData])
 
-  if (isLoading) {
+  if (casesRead.isLoading) {
     return (
       <div className="flex h-full flex-col gap-[var(--d-gap)] p-[var(--d-pad)]">
         <Skeleton className="h-10 w-64" />
@@ -86,6 +87,7 @@ export function CaseWorkspace() {
     )
   }
 
+  if (casesFailure) return <ReadFailed {...casesFailure} className="h-full" />
   if (!activeCase) return null
 
   return (

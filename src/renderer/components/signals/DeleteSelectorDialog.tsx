@@ -13,11 +13,14 @@ interface DeleteSelectorDialogProps {
   caseId: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The selector being deleted, with how many captures it has matched. */
-  selector: { id: string; name: string; matchCount: number }
+  /** The selector being deleted, with how many captures it has matched, when that was read. */
+  selector: { id: string; name: string; matchCount: number | undefined }
 }
 
-function matchConsequence(count: number): string {
+function matchConsequence(count: number | undefined): string {
+  if (count === undefined) {
+    return 'How many captures it has matched is not known. Any matches in this case are deleted with it.'
+  }
   if (count === 0) return 'It has not matched any captures yet.'
   const captures = count === 1 ? '1 capture' : `${count} captures`
   return `Its matches on ${captures} in this case are deleted with it.`

@@ -373,3 +373,118 @@ describe('CaseOverview', () => {
     }
   })
 })
+
+describe('CaseOverview when a read fails (#683)', () => {
+  const locked = () =>
+    vi.fn(async () => {
+      throw new Error('database is locked')
+    })
+
+  // Each empty text the screen can show, all false for a Case whose read failed.
+  const EMPTY_COPY = [
+    'No captures yet.',
+    'No captures to verify yet.',
+    'No sources captured yet.',
+    'No selectors defined yet.',
+    'No Tags applied in this Case yet.',
+    'No notes yet.',
+    'No notes in this case yet.',
+    'No Mentions to map yet.'
+  ]
+
+  /** Fails one read of the seeded bridge and leaves the others working. */
+  function failRead(namespace: 'captures' | 'selectors' | 'tags' | 'notes', method: string) {
+    const target = window.birdbrain[namespace] as unknown as Record<string, unknown>
+    const working = target[method]
+    target[method] = locked()
+    return () => {
+      target[method] = working
+    }
+  }
+
+  function expectNoEmptyCopy() {
+    for (const copy of EMPTY_COPY) expect(screen.queryByText(copy)).toBeNull()
+  }
+
+  async function failures(count: number, what: string) {
+    await waitFor(() => expect(screen.queryAllByTestId('read-failed')).toHaveLength(count))
+    for (const failed of screen.getAllByTestId('read-failed')) {
+      expect(failed.textContent).toContain(`Failed to load ${what}: database is locked`)
+    }
+  }
+
+  it.each([
+    // The map cannot name a mentioned Capture without the list, so it fails with the four cards.
+    ['captures', 'list', 'captures', 5, ['captures', 'sources']],
+    ['selectors', 'list', 'selectors', 1, ['selectors']],
+    ['selectors', 'matchCounts', 'selector match counts', 1, []],
+    ['tags', 'list', 'tags', 1, []],
+    ['tags', 'usageCountsForCase', 'tag counts', 1, []],
+    ['tags', 'countForCase', 'the tag count', 1, ['tags']],
+    ['notes', 'list', 'notes', 2, ['notes']],
+    ['notes', 'referenceEdges', 'note mentions', 1, []]
+  ] as const)(
+    'shows a failed %s.%s read in the cards that need it, with no empty text and no 0',
+    async (namespace, method, what, cards, unreadTiles) => {
+      const repair = failRead(namespace, method)
+      renderOverview()
+
+      await failures(cards, what)
+      expectNoEmptyCopy()
+      const tiles = ['captures', 'sources', 'selectors', 'tags', 'notes'] as const
+      for (const tile of tiles) {
+        const text = screen.getByTestId(`overview-metric-${tile}`).textContent
+        if ((unreadTiles as readonly string[]).includes(tile)) expect(text).toBe('—')
+        else await waitFor(() => expect(text).toMatch(/^[1-9]/))
+      }
+
+      repair()
+      fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0])
+      await waitFor(() => expect(screen.queryByTestId('read-failed')).toBeNull())
+      expectNoEmptyCopy()
+    }
+  )
+
+  it('puts the failure in place of the verify bar when the captures read fails', async () => {
+    failRead('captures', 'list')
+    renderOverview()
+    await failures(5, 'captures')
+
+    const card = screen.getByText('Evidence integrity').parentElement?.parentElement as HTMLElement
+    expect(within(card).getByTestId('read-failed')).toBeTruthy()
+    expect(within(card).queryByTestId('verify-legend-verified')).toBeNull()
+  })
+
+  it('keeps each Selector and claims no 0 Captures when only the match counts fail', async () => {
+    failRead('selectors', 'matchCounts')
+    renderOverview()
+    await failures(1, 'selector match counts')
+
+    const row = screen.getByTestId('overview-selector-row')
+    expect(row.textContent).toContain('acme')
+    expect(row.textContent).not.toContain('0 Captures')
+  })
+
+  it('claims nothing new since the last visit from a read that failed', async () => {
+    localStorage.setItem('birdbrain:lastVisit:case1', '2026-08-01T12:00:00.000Z')
+    failRead('notes', 'list')
+    renderOverview()
+    await failures(2, 'notes')
+
+    // The card would say +0 notes added. The tiles that were read keep their own change.
+    expect(screen.queryByTestId('overview-since-last-visit')).toBeNull()
+    expect(screen.getByTestId('overview-metric-captures').parentElement?.textContent).toContain(
+      '+2'
+    )
+  })
+
+  it('shows the failure, not an endless skeleton, when the Case read fails', async () => {
+    const get = vi.fn(async () => CASE).mockRejectedValueOnce(new Error('database is locked'))
+    ;(window.birdbrain.cases as unknown as Record<string, unknown>).get = get
+    renderOverview()
+
+    await failures(1, 'the case')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('case-overview')).toBeTruthy()
+  })
+})

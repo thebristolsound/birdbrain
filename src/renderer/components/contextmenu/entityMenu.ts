@@ -157,7 +157,8 @@ export interface SelectorMenuTarget {
   selectorId: string
   label: string
   enabled: boolean
-  matchCount: number
+  /** Undefined when the match counts were not read, which leaves the export enabled. */
+  matchCount: number | undefined
   actions: {
     editPattern: () => void
     toggleEnabled: () => void

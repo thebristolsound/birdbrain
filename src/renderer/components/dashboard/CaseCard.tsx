@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, memo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Case } from '@shared/types'
 import { Camera, ArrowUpRight, Users } from 'lucide-react'
-import { Card } from '@renderer/components/ui'
+import { Card, UnreadValue } from '@renderer/components/ui'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { membersQueryOptions } from '@renderer/lib/api/sharing'
 import { getCaseTypeStyle } from '@renderer/components/dashboard/caseTypeStyle'
@@ -19,7 +19,8 @@ interface CaseCardProps {
   caseData: Case
   isRecording: boolean
   isActive: boolean
-  captureCount: number
+  /** Undefined while the counts are unread. */
+  captureCount: number | undefined
   onClick: () => void
   onRename: (id: string, name: string) => void
   onDelete: (id: string) => void
@@ -127,7 +128,9 @@ export const CaseCard = memo(function CaseCard({
       <div className="flex items-center gap-4 mb-3">
         <div className="flex items-center gap-1.5">
           <Camera className="h-3 w-3 text-text-faint" />
-          <span className="text-[11px] font-bold text-text-secondary">{captureCount}</span>
+          <span className="text-[11px] font-bold text-text-secondary">
+            {captureCount ?? <UnreadValue />}
+          </span>
         </div>
       </div>
 

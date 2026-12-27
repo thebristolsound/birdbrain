@@ -6,6 +6,7 @@ import { ExportDialog } from '@renderer/components/export/ExportDialog'
 import { ExportIcon } from '@renderer/components/export/exportIcon'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { duplicateTagName, tagCapturesMarkdown } from '@renderer/components/signals/tagMenuActions'
+import type { Selector, Tag } from '@shared/types'
 import { SIGNAL_COVERAGE_CAPTURES } from '@shared/constants'
 import { capturesQueryOptions } from '@renderer/lib/api/captures'
 import {
@@ -26,6 +27,7 @@ import {
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { regexPatternError } from '@shared/selectorPattern'
+import { ReadFailed, failedRead, type ReadFailure } from '@renderer/components/ui'
 import { useAppStore } from '@renderer/stores/appStore'
 import { AutoCaptureCard } from '@renderer/components/signals/AutoCaptureCard'
 import { copyValue } from '@renderer/components/data/copy'
@@ -45,6 +47,10 @@ import {
   nextTagColor,
   type Signal
 } from '@renderer/components/signals/signalsModel'
+
+// One array for each read without rows, so the memos below keep their result.
+const NO_SELECTORS: Selector[] = []
+const NO_TAGS: Tag[] = []
 
 const SECTION_HEADING =
   'font-display text-[10px] font-semibold uppercase tracking-[.06em] text-text-faint'
@@ -80,13 +86,35 @@ export function SignalsOverview() {
     exportCaseRef.current = caseId
     setExportCaptureIds(null)
   }, [caseId])
-  const { data: selectors = [] } = useQuery(selectorsQueryOptions(caseId))
-  const { data: matchCounts = {} } = useQuery(selectorMatchCountsQueryOptions(caseId))
-  const { data: selectorMatrix = {} } = useQuery(selectorCaptureMatrixQueryOptions(caseId))
-  const { data: tags = [] } = useQuery(tagsQueryOptions)
-  const { data: tagCounts = {} } = useQuery(tagUsageCountsForCaseQueryOptions(caseId))
-  const { data: tagMatrix = {} } = useQuery(tagCaptureMatrixQueryOptions(caseId))
-  const { data: captures = [] } = useQuery(capturesQueryOptions(caseId))
+  const selectorsRead = useQuery(selectorsQueryOptions(caseId))
+  const matchCountsRead = useQuery(selectorMatchCountsQueryOptions(caseId))
+  const selectorMatrixRead = useQuery(selectorCaptureMatrixQueryOptions(caseId))
+  const tagsRead = useQuery(tagsQueryOptions)
+  const tagCountsRead = useQuery(tagUsageCountsForCaseQueryOptions(caseId))
+  const tagMatrixRead = useQuery(tagCaptureMatrixQueryOptions(caseId))
+  const capturesRead = useQuery(capturesQueryOptions(caseId))
+  const selectors = selectorsRead.data ?? NO_SELECTORS
+  const tags = tagsRead.data ?? NO_TAGS
+  // Left undefined when unread: a row then shows an unknown count, not 0 (#683).
+  const matchCounts = matchCountsRead.data
+  const selectorMatrix = selectorMatrixRead.data
+  const tagCounts = tagCountsRead.data
+  const tagMatrix = tagMatrixRead.data
+  const captures = capturesRead.data
+
+  const selectorsFailure = failedRead(['selectors', selectorsRead])
+  const tagsFailure = failedRead(['tags', tagsRead])
+  // These cost a row its numbers and not the row, so each card shows them above its list.
+  const selectorMatchFailure = failedRead(
+    ['selector match counts', matchCountsRead],
+    ['recent selector matches', selectorMatrixRead],
+    ['captures', capturesRead]
+  )
+  const tagMatchFailure = failedRead(
+    ['tag counts', tagCountsRead],
+    ['recently tagged captures', tagMatrixRead],
+    ['captures', capturesRead]
+  )
 
   const { create: createTag, update: updateTag } = useTagsMutations(caseId)
   const { create: createSelectorMutation } = useSelectorsMutations(caseId)
@@ -110,7 +138,7 @@ export function SignalsOverview() {
   const [pendingSelectorDelete, setPendingSelectorDelete] = useState<{
     id: string
     name: string
-    matchCount: number
+    matchCount: number | undefined
   } | null>(null)
   const [selectorPrefill, setSelectorPrefill] = useState<SelectorPrefill | null>(null)
   // The tag a merge was started from, by the detail rail's button or by a row's
@@ -134,7 +162,7 @@ export function SignalsOverview() {
   const recentCaptures = useMemo(
     // listCaptures is newest-first, and the matrices are bounded by the same
     // number on the same ordering, so these are the cells the strip draws.
-    () => captures.slice(0, SIGNAL_COVERAGE_CAPTURES),
+    () => captures?.slice(0, SIGNAL_COVERAGE_CAPTURES),
     [captures]
   )
 
@@ -156,7 +184,7 @@ export function SignalsOverview() {
   )
   const selected = allSignals.find((signal) => signal.id === selectedId) ?? allSignals[0] ?? null
 
-  const totalMatches = Object.values(matchCounts).reduce((a, b) => a + b, 0)
+  const noMatches = matchCounts && Object.values(matchCounts).every((count) => count === 0)
 
   function refreshSelectors() {
     queryClient.invalidateQueries({ queryKey: queryKeys.selectors(caseId) })
@@ -326,8 +354,13 @@ export function SignalsOverview() {
     }
   }
 
-  function renderRows(list: Signal[], emptyCopy: string) {
+  function renderRows(
+    list: Signal[],
+    { failure, read, emptyCopy }: { failure: ReadFailure | null; read: boolean; emptyCopy: string }
+  ) {
+    if (failure) return <ReadFailed {...failure} />
     if (list.length === 0) {
+      if (!read) return null
       return <div className="px-0.5 py-2.5 text-[11px] text-text-faint">{emptyCopy}</div>
     }
     return list.map((signal) => (
@@ -404,9 +437,9 @@ export function SignalsOverview() {
                   type="button"
                   data-testid="export-matches-btn"
                   onClick={handleExportAll}
-                  disabled={totalMatches === 0 || exporting}
+                  disabled={noMatches || exporting}
                   title={
-                    totalMatches === 0
+                    noMatches
                       ? 'No selector matches to export'
                       : 'Export every selector match in this case to CSV'
                   }
@@ -435,15 +468,20 @@ export function SignalsOverview() {
                 }
               />
 
+              {selectorMatchFailure && !selectorsFailure && (
+                <ReadFailed {...selectorMatchFailure} compact className="px-0.5 py-2" />
+              )}
+
               <div
                 role={selectorSignals.length ? 'grid' : undefined}
                 aria-label={selectorSignals.length ? 'Selectors' : undefined}
                 className="flex max-h-80 flex-col gap-0.5 overflow-y-auto"
               >
-                {renderRows(
-                  selectorSignals,
-                  'No selectors yet — type a pattern above to add the first.'
-                )}
+                {renderRows(selectorSignals, {
+                  failure: selectorsFailure,
+                  read: !!selectorsRead.data,
+                  emptyCopy: 'No selectors yet — type a pattern above to add the first.'
+                })}
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 px-0.5 pt-2.5 text-[10px] text-text-faint">
@@ -474,13 +512,21 @@ export function SignalsOverview() {
                 onFocusList={() => tagSignals[0] && rowRefs.current.get(tagSignals[0].id)?.focus()}
               />
 
+              {tagMatchFailure && !tagsFailure && (
+                <ReadFailed {...tagMatchFailure} compact className="px-0.5 py-2" />
+              )}
+
               <div
                 data-testid="signals-tag-list"
                 role={tagSignals.length ? 'grid' : undefined}
                 aria-label={tagSignals.length ? 'Tags' : undefined}
                 className="flex max-h-[260px] flex-col gap-0.5 overflow-y-auto"
               >
-                {renderRows(tagSignals, 'No tags yet — name one above to add the first.')}
+                {renderRows(tagSignals, {
+                  failure: tagsFailure,
+                  read: !!tagsRead.data,
+                  emptyCopy: 'No tags yet — name one above to add the first.'
+                })}
               </div>
             </section>
           </div>
@@ -489,8 +535,11 @@ export function SignalsOverview() {
         <SignalDetailRail
           caseId={caseId}
           signal={selected}
+          failure={selectorsFailure ?? tagsFailure}
+          signalsRead={!!selectorsRead.data && !!tagsRead.data}
           captures={recentCaptures}
-          totalCaptures={captures.length}
+          totalCaptures={captures?.length}
+          matchFailure={selected?.kind === 'tag' ? tagMatchFailure : selectorMatchFailure}
           onToggleEnabled={(signal) => {
             void updateSelector({ id: signal.id, enabled: !signal.enabled }).then(refreshSelectors)
           }}

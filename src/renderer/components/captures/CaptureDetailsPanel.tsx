@@ -28,7 +28,9 @@ import {
   MenuItem,
   MenuSeparator,
   MenuShortcut,
-  MenuTrigger
+  MenuTrigger,
+  ReadFailed,
+  failedRead
 } from '@renderer/components/ui'
 import { MemberCodeChip } from '@renderer/components/sharing/MemberCodeChip'
 import {
@@ -112,10 +114,11 @@ export function CaptureDetailsPanel({
   const sharing = useCaptureSharing(caseId, !!capture.exhibitCitation?.includes('-'))
   const author = captureAttribution(capture, sharing.members)
   const now = useTimeTick(60_000)
-  const { data: notes = [] } = useQuery(notesQueryOptions(caseId))
+  const notesRead = useQuery(notesQueryOptions(caseId))
+  const notesFailure = failedRead(['notes', notesRead])
   const { create: createNote, update: updateNote } = useNotesMutations(caseId)
   const { favorites, toggleFavorite } = useFavorites(caseId)
-  const { tags } = useCaptureTagEditor(capture.id)
+  const { tags, captureTagsRead, captureTagsFailure } = useCaptureTagEditor(capture.id)
   const verify = useVerifyCapture(capture.id, caseId)
   const { enqueue } = useRecaptureMutations(caseId)
   const { data: settings } = useQuery(settingsQueryOptions)
@@ -208,7 +211,7 @@ export function CaptureDetailsPanel({
 
   // Without the Notes of its pins (#2540): the field edits the latest note here, and typing in it
   // would otherwise write over a pin's note.
-  const captureNotes = notes.filter((n) => n.captureId === capture.id && !n.pin)
+  const captureNotes = (notesRead.data ?? []).filter((n) => n.captureId === capture.id && !n.pin)
   const noteCount = captureNotes.length
 
   const inline = useInlineNoteEditor({
@@ -612,7 +615,9 @@ export function CaptureDetailsPanel({
             />
           </div>
         </div>
-        {tags.length === 0 ? (
+        {captureTagsFailure ? (
+          <ReadFailed {...captureTagsFailure} compact />
+        ) : !captureTagsRead ? null : tags.length === 0 ? (
           <p className="text-[11px] text-text-faint">No tags yet.</p>
         ) : (
           <div className="flex flex-wrap gap-1">
@@ -644,37 +649,41 @@ export function CaptureDetailsPanel({
             <Plus className="h-3.5 w-3.5" />
           </button>
         </div>
-        <NoteEditor
-          editor={noteEditor}
-          placeholder="Add a quick note…"
-          minHeightClass="min-h-20"
-          selectionActions={{
-            caseId,
-            // The inline editor autosaves, so the note may not exist yet when
-            // the Tag action fires; flushing first is what gives it one (#391).
-            resolveNoteId: async () => {
-              const id = await inline.flush()
-              if (!id) throw new Error('Write the note before tagging it')
-              return id
-            }
-          }}
-          onBlur={() => void inline.flush()}
-          onKeyDown={(e) => {
-            // An Escape the editor already handled — dismissing the Mention
-            // autocomplete — must not also throw the draft away.
-            if (e.defaultPrevented) return
-            if (e.key === 'Escape') {
-              e.preventDefault()
-              inline.revert()
-              noteEditor?.commands.blur()
-            }
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault()
-              void inline.flush()
-              noteEditor?.commands.blur()
-            }
-          }}
-        />
+        {/* The editor writes a second note when it knows of none, so it waits for the read (#683). */}
+        {notesFailure && <ReadFailed {...notesFailure} compact />}
+        {notesRead.data && (
+          <NoteEditor
+            editor={noteEditor}
+            placeholder="Add a quick note…"
+            minHeightClass="min-h-20"
+            selectionActions={{
+              caseId,
+              // The inline editor autosaves, so the note may not exist yet when
+              // the Tag action fires; flushing first is what gives it one (#391).
+              resolveNoteId: async () => {
+                const id = await inline.flush()
+                if (!id) throw new Error('Write the note before tagging it')
+                return id
+              }
+            }}
+            onBlur={() => void inline.flush()}
+            onKeyDown={(e) => {
+              // An Escape the editor already handled — dismissing the Mention
+              // autocomplete — must not also throw the draft away.
+              if (e.defaultPrevented) return
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                inline.revert()
+                noteEditor?.commands.blur()
+              }
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                void inline.flush()
+                noteEditor?.commands.blur()
+              }
+            }}
+          />
+        )}
         {inline.savedAt && (
           <p className="mt-1.5 flex items-center gap-1 text-[10px] text-text-faint">
             <StickyNote className="h-3 w-3" />

@@ -154,3 +154,31 @@ describe('TagEditorPopover taken names', () => {
     }
   })
 })
+
+describe('TagEditorPopover when a read fails (#683)', () => {
+  it.each([
+    ['list', 'tags'],
+    ['getForCapture', "this capture's tags"]
+  ])(
+    'shows the failure and a Retry, not the no-more-tags copy, when %s fails',
+    async (method, what) => {
+      const target = window.birdbrain.tags as unknown as Record<string, unknown>
+      const working = target[method]
+      target[method] = vi.fn(async () => {
+        throw new Error('database is locked')
+      })
+      renderPopover()
+
+      expect((await screen.findByTestId('read-failed')).textContent).toContain(
+        `Failed to load ${what}: database is locked`
+      )
+      expect(screen.queryByText('No more tags to add.')).toBeNull()
+      // An unread list cannot say which tags are applied, so none is offered to add.
+      expect(screen.queryByText('malware')).toBeNull()
+
+      target[method] = working
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(await screen.findByText('malware')).toBeDefined()
+    }
+  )
+})

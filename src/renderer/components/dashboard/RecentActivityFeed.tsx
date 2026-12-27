@@ -6,6 +6,7 @@ import type { RecentActivityEvent } from '@shared/types'
 import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 import { recentActivityQueryOptions } from '@renderer/lib/api/cases'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
+import { ReadFailed, failedRead } from '@renderer/components/ui'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
 import { getCaseTypeStyle } from '@renderer/components/dashboard/caseTypeStyle'
@@ -73,7 +74,9 @@ export function RecentActivityFeed({ limit = RECENT_ACTIVITY_LIMIT }: RecentActi
   const navigate = useNavigate()
   const setSelectedCaptureId = useAppStore((s) => s.setSelectedCaptureId)
   const setSelectedNoteId = useAppStore((s) => s.setSelectedNoteId)
-  const { data: events = [], isPending } = useQuery(recentActivityQueryOptions(limit))
+  const activity = useQuery(recentActivityQueryOptions(limit))
+  const events = activity.data
+  const failure = failedRead(['recent activity', activity])
   const now = useTimeTick(60_000)
 
   const handleOpen = useCallback(
@@ -100,7 +103,11 @@ export function RecentActivityFeed({ limit = RECENT_ACTIVITY_LIMIT }: RecentActi
           <span className="text-[10px] text-text-faint">last {limit} events · all cases</span>
         </div>
 
-        {isPending ? null : events.length === 0 ? (
+        {failure ? (
+          <div className="rounded-lg border border-border bg-card">
+            <ReadFailed {...failure} />
+          </div>
+        ) : !events ? null : events.length === 0 ? (
           <div
             data-testid="recent-activity-empty"
             className="flex items-center gap-2.5 rounded-lg border border-dashed border-border-strong bg-canvas px-3.5 py-3 text-xs text-text-muted"

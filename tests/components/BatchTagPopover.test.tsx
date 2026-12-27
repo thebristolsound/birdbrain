@@ -311,3 +311,28 @@ describe('BatchTagPopover (#665)', () => {
     expect((input as HTMLInputElement).value).toBe('doomed')
   })
 })
+
+describe('BatchTagPopover when a read fails (#683)', () => {
+  it('shows the failure and a Retry, not the no-tags copy, when the tags read fails', async () => {
+    list.mockRejectedValueOnce(new Error('database is locked'))
+    renderPopover()
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load tags: database is locked'
+    )
+    expect(screen.queryByText(/No tags yet/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('phishing')).toBeDefined()
+  })
+
+  it('draws no unticked row for a membership that was not read', async () => {
+    countsForCaptures.mockRejectedValueOnce(new Error('database is locked'))
+    renderPopover()
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      "Failed to load the selection's tags: database is locked"
+    )
+    expect(screen.queryAllByRole('menuitemcheckbox')).toHaveLength(0)
+  })
+})

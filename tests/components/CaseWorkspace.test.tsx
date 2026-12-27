@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, act, waitFor } from '@testing-library/react'
+import { render, cleanup, act, waitFor, screen, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CaseWorkspace } from '@renderer/components/dashboard/cases/CaseWorkspace'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -13,6 +14,11 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => ({}),
   useMatchRoute: () => () => false,
   Outlet: () => null
+}))
+
+// The dock measures its width with ResizeObserver, which jsdom lacks, and has its own tests.
+vi.mock('@renderer/components/launchedBrowser/CaptureSessionDock', () => ({
+  CaptureSessionDock: ({ children }: { children: ReactNode }) => <>{children}</>
 }))
 
 const store = () => useAppStore.getState()
@@ -100,5 +106,32 @@ describe('CaseWorkspace field records', () => {
 
     await waitFor(() => expect(ensureSearchFields).toHaveBeenCalledWith('case-2'))
     expect(ensureSearchFields).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('CaseWorkspace when the cases read fails (#683)', () => {
+  const CASE = {
+    id: 'case-1',
+    name: 'Nightjar',
+    isDemo: false,
+    archived: false,
+    createdAt: '2026-08-01T00:00:00.000Z',
+    updatedAt: '2026-08-01T00:00:00.000Z'
+  }
+
+  it('shows the failure and a Retry instead of a blank screen', async () => {
+    vi.mocked(window.birdbrain.cases.list)
+      .mockResolvedValue([CASE])
+      .mockRejectedValueOnce(new Error('database is locked'))
+    renderWorkspace()
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load the case: database is locked'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByTestId('case-workspace')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 })

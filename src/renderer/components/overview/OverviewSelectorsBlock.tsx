@@ -1,9 +1,10 @@
 import type { Selector } from '@shared/types'
+import { UnreadValue } from '@renderer/components/ui'
 
 interface OverviewSelectorsBlockProps {
   selectors: Selector[]
-  /** Captures matched, keyed by selector id. */
-  matchCounts: Record<string, number>
+  /** Captures matched, keyed by selector id. Undefined while the counts are unread. */
+  matchCounts: Record<string, number> | undefined
 }
 
 /**
@@ -19,7 +20,7 @@ export function OverviewSelectorsBlock({ selectors, matchCounts }: OverviewSelec
       ) : (
         <div className="flex flex-col">
           {selectors.map((selector) => {
-            const count = matchCounts[selector.id] ?? 0
+            const count = matchCounts && (matchCounts[selector.id] ?? 0)
             return (
               <div
                 key={selector.id}
@@ -36,7 +37,7 @@ export function OverviewSelectorsBlock({ selectors, matchCounts }: OverviewSelec
                 {/* The dimmed name is the only sign for the eye; this says it to a screen reader. */}
                 {!selector.enabled && <span className="sr-only">Switched off</span>}
                 <span className="shrink-0 font-body text-[11px] text-text-muted">
-                  {count} {count === 1 ? 'Capture' : 'Captures'}
+                  {count ?? <UnreadValue />} {count === 1 ? 'Capture' : 'Captures'}
                 </span>
               </div>
             )

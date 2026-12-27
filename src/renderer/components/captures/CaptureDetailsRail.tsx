@@ -13,13 +13,20 @@ interface Props {
   onOpenExternal: () => void
 }
 
+// The rail has no room for the reason and a Retry. Both buttons open the details, which show them.
+function countTitle(count: number | undefined, noun: string, failed: boolean): string {
+  if (count !== undefined) return `${count} ${noun}`
+  return failed ? `Failed to load ${noun}` : `Loading ${noun}`
+}
+
 export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenExternal }: Props) {
-  const { data: tags = [] } = useQuery(tagsForCaptureQueryOptions(capture.id))
-  const { data: notes = [] } = useQuery(notesQueryOptions(caseId))
+  const tagsRead = useQuery(tagsForCaptureQueryOptions(capture.id))
+  const notesRead = useQuery(notesQueryOptions(caseId))
   const { favorites, toggleFavorite } = useFavorites(caseId)
   const isFavorite = favorites.has(capture.id)
   // A pin's Note shows on its pin, in the Annotations section, not here (#2540).
-  const noteCount = notes.filter((n) => n.captureId === capture.id && !n.pin).length
+  const noteCount = notesRead.data?.filter((n) => n.captureId === capture.id && !n.pin).length
+  const tagCount = tagsRead.data?.length
 
   // When the viewport forces the collapse there's no room for a docked panel,
   // but custody/tags/notes must stay reachable — onExpand then opens the
@@ -57,23 +64,23 @@ export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenEx
       </button>
       <button
         onClick={onExpand}
-        title={`${tags.length} tags`}
+        title={countTitle(tagCount, 'tags', tagsRead.isError)}
         className="relative flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-elevated hover:text-text-secondary"
       >
         <TagIcon className="h-3.5 w-3.5" />
-        {tags.length > 0 && (
+        {!!tagCount && (
           <span className="absolute -right-0.5 -top-0.5 rounded-full bg-accent-subtle px-1 text-[9px] font-semibold leading-none text-accent">
-            {tags.length}
+            {tagCount}
           </span>
         )}
       </button>
       <button
         onClick={onExpand}
-        title={`${noteCount} notes`}
+        title={countTitle(noteCount, 'notes', notesRead.isError)}
         className="relative flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-elevated hover:text-text-secondary"
       >
         <StickyNote className="h-3.5 w-3.5" />
-        {noteCount > 0 && (
+        {!!noteCount && (
           <span className="absolute -right-0.5 -top-0.5 rounded-full bg-accent-subtle px-1 text-[9px] font-semibold leading-none text-accent">
             {noteCount}
           </span>

@@ -1,12 +1,17 @@
 import { Plus } from 'lucide-react'
 import type { Case } from '@shared/types'
+import { ReadFailed, type ReadFailure } from '@renderer/components/ui'
 import { useScreenEntrance } from '@renderer/lib/motion/entrance'
 import { CaseCard } from '@renderer/components/dashboard/CaseCard'
 import { OlderCases, RECENT_CASE_COUNT } from '@renderer/components/dashboard/OlderCases'
 
 interface RecentCasesProps {
-  cases: Case[]
-  captureCounts: Record<string, number>
+  /** Undefined until the read succeeds, so the count badge never claims 0 Cases. */
+  cases: Case[] | undefined
+  /** Undefined until the read succeeds: each Case then shows its count as unknown. */
+  captureCounts: Record<string, number> | undefined
+  casesFailure?: ReadFailure | null
+  countsFailure?: ReadFailure | null
   onSelectCase: (id: string) => void
   onNewCase: () => void
   onRenameCase: (id: string, name: string) => void
@@ -16,6 +21,8 @@ interface RecentCasesProps {
 export function RecentCases({
   cases,
   captureCounts,
+  casesFailure,
+  countsFailure,
   onSelectCase,
   onNewCase,
   onRenameCase,
@@ -29,21 +36,33 @@ export function RecentCases({
           <h2 className="font-display font-bold text-lg tracking-tight text-text-primary">
             Recent Cases
           </h2>
-          <span className="rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-medium tabular-nums text-text-muted">
-            {cases.length} {cases.length === 1 ? 'case' : 'cases'}
-          </span>
+          {cases && (
+            <span className="rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-medium tabular-nums text-text-muted">
+              {cases.length} {cases.length === 1 ? 'case' : 'cases'}
+            </span>
+          )}
         </div>
+
+        {/* One failure at a time: with no Cases on screen, their counts are not missed. */}
+        {countsFailure && !casesFailure && (
+          <ReadFailed {...countsFailure} compact className="mb-4" />
+        )}
 
         <div
           className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 ${entering ? 'screen-stagger' : ''}`}
         >
-          {cases.slice(0, RECENT_CASE_COUNT).map((c) => (
+          {casesFailure && (
+            <div className="flex items-center justify-center rounded-2xl border border-border bg-card lg:col-span-3">
+              <ReadFailed {...casesFailure} />
+            </div>
+          )}
+          {cases?.slice(0, RECENT_CASE_COUNT).map((c) => (
             <div key={c.id}>
               <CaseCard
                 caseData={c}
                 isRecording={false}
                 isActive={false}
-                captureCount={captureCounts[c.id] || 0}
+                captureCount={captureCounts && (captureCounts[c.id] ?? 0)}
                 onClick={() => onSelectCase(c.id)}
                 onRename={onRenameCase}
                 onDelete={onDeleteCase}
@@ -67,13 +86,15 @@ export function RecentCases({
           </div>
         </div>
 
-        <OlderCases
-          cases={cases}
-          captureCounts={captureCounts}
-          onSelectCase={onSelectCase}
-          onRenameCase={onRenameCase}
-          onDeleteCase={onDeleteCase}
-        />
+        {cases && (
+          <OlderCases
+            cases={cases}
+            captureCounts={captureCounts}
+            onSelectCase={onSelectCase}
+            onRenameCase={onRenameCase}
+            onDeleteCase={onDeleteCase}
+          />
+        )}
       </div>
     </section>
   )

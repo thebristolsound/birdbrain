@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Capture, Tag } from '@shared/types'
@@ -199,5 +199,44 @@ describe('CaptureList Filter menu — Tags (#918)', () => {
     expect(useAppStore.getState().activeTagFilters).toEqual([])
     expect(useAppStore.getState().tagFilteredCaptureIds).toBeNull()
     await waitFor(() => expect(screen.queryByTestId('capture-list-narrowing')).toBeNull())
+  })
+})
+
+describe('CaptureList Filter menu when a tag read fails (#683)', () => {
+  it.each([
+    ['list', 'tags'],
+    ['usageCountsForCase', 'tag counts']
+  ])('shows the failure and a Retry, not the no-tags copy, when %s fails', async (method, what) => {
+    const target = window.birdbrain.tags as unknown as Record<string, unknown>
+    const working = target[method]
+    target[method] = vi.fn(async () => {
+      throw new Error('database is locked')
+    })
+    renderList()
+    const menu = await openFilterMenu()
+
+    expect((await within(menu).findByTestId('read-failed')).textContent).toContain(
+      `Failed to load ${what}: database is locked`
+    )
+    expect(screen.queryByTestId('capture-list-filter-no-tags')).toBeNull()
+
+    target[method] = working
+    fireEvent.click(within(menu).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('capture-list-filter-tag-tag-evidence')).toBeDefined()
+  })
+
+  it('still unticks a picked tag when the tag counts fail', async () => {
+    ;(window.birdbrain.tags as unknown as Record<string, unknown>).usageCountsForCase = vi.fn(
+      async () => {
+        throw new Error('database is locked')
+      }
+    )
+    useAppStore.getState().addTagFilter('tag-evidence')
+    renderList()
+    const menu = await openFilterMenu()
+    await within(menu).findByTestId('read-failed')
+
+    fireEvent.click(await screen.findByTestId('capture-list-filter-tag-tag-evidence'))
+    expect(useAppStore.getState().activeTagFilters).toEqual([])
   })
 })

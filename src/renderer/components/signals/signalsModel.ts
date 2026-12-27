@@ -15,15 +15,21 @@ export interface Signal {
   name: string
   /** The selector's pattern, shown under the name. Empty for a tag. */
   sub: string
-  /** How many captures this signal matched or was applied to, case-wide. */
-  count: number
+  /**
+   * How many captures this signal matched or was applied to, case-wide.
+   * Undefined when the counts were not read, which is not a count of 0 (#683).
+   */
+  count: number | undefined
   /** Selectors can be switched off; a tag is always in force. */
   enabled: boolean
   isRegex: boolean
   color?: string
   origin?: SelectorOrigin
-  /** Which of the recent captures it covers. See SIGNAL_COVERAGE_CAPTURES. */
-  captureIds: string[]
+  /**
+   * Which of the recent captures it covers. See SIGNAL_COVERAGE_CAPTURES.
+   * Undefined when the coverage was not read.
+   */
+  captureIds: string[] | undefined
 }
 
 /** Tag colours, in the order the design assigns them to new tags. */
@@ -65,40 +71,40 @@ export function nextTagColor(existingCount: number): string {
 
 export function buildSelectorSignals(
   selectors: Selector[],
-  matchCounts: Record<string, number>,
-  matrix: Record<string, string[]>
+  matchCounts: Record<string, number> | undefined,
+  matrix: Record<string, string[]> | undefined
 ): Signal[] {
   return selectors.map((selector) => ({
     id: selector.id,
     kind: 'selector' as const,
     name: selector.label || selector.pattern,
     sub: selector.pattern,
-    count: matchCounts[selector.id] ?? 0,
+    count: matchCounts && (matchCounts[selector.id] ?? 0),
     enabled: selector.enabled,
     isRegex: selector.isRegex,
     origin: selector.origin,
-    captureIds: matrix[selector.id] ?? []
+    captureIds: matrix && (matrix[selector.id] ?? [])
   }))
 }
 
 export function buildTagSignals(
   tags: Tag[],
-  usageCounts: Record<string, number>,
-  matrix: Record<string, string[]>
+  usageCounts: Record<string, number> | undefined,
+  matrix: Record<string, string[]> | undefined
 ): Signal[] {
   return tags.map((tag) => ({
     id: tag.id,
     kind: 'tag' as const,
     name: tag.name,
     sub: '',
-    count: usageCounts[tag.id] ?? 0,
+    count: usageCounts && (usageCounts[tag.id] ?? 0),
     // A tag has no enabled flag: it is applied by hand, so it is either on a
     // capture or it is not. Reporting it as switchable would invite an operator
     // to look for a control that does not exist.
     enabled: true,
     isRegex: false,
     color: tag.color || TAG_PALETTE[0],
-    captureIds: matrix[tag.id] ?? []
+    captureIds: matrix && (matrix[tag.id] ?? [])
   }))
 }
 
@@ -160,10 +166,12 @@ export function exclusionFooter(mode: AutoCaptureExclusionMode, globalCount: num
  * capture rather than per occurrence, so N and M would always be the same
  * number printed twice. Recorded as a constraint on #400.
  */
-export function signalCountLabel(signal: Signal, totalCaptures: number): string {
-  const captures = `${totalCaptures} ${totalCaptures === 1 ? 'capture' : 'captures'}`
+export function signalCountLabel(signal: Signal, totalCaptures: number | undefined): string {
   const verb = signal.kind === 'tag' ? 'Applied to' : 'Matches'
-  return `${verb} ${signal.count} of ${captures}`
+  if (signal.count === undefined) return `${verb} an unknown number of captures`
+  const of = totalCaptures === undefined ? '' : ` of ${totalCaptures}`
+  const captures = (totalCaptures ?? signal.count) === 1 ? 'capture' : 'captures'
+  return `${verb} ${signal.count}${of} ${captures}`
 }
 
 /**

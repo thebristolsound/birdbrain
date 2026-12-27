@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Case } from '@shared/types'
@@ -495,5 +495,53 @@ describe('the case result row', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('the command palette when a read fails (#683)', () => {
+  const locked = async () => {
+    throw new Error('database is locked')
+  }
+
+  it('shows the failure and a Retry, not the no-match copy, when the cases read fails', async () => {
+    const list = vi.fn(async () => [makeCase('case-1', 'Nightjar')])
+    list.mockImplementationOnce(locked)
+    fakeBridge({ cases: { list }, captures: { countsByCase: vi.fn(async () => ({})) } })
+    useAppStore.setState({ commandPaletteOpen: true })
+    render(<CommandPalette />, { wrapper: Wrapper })
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load cases: database is locked'
+    )
+    expect(screen.queryByText(/No cases match/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByText('Nightjar')).toBeTruthy()
+    // Retry unmounts with the failure, so focus goes back to the input.
+    expect(document.activeElement).toBe(screen.getByPlaceholderText('Switch case...'))
+  })
+
+  it('claims no capture count when only the counts read fails', async () => {
+    fakeBridge({
+      cases: { list: vi.fn(async () => [makeCase('case-1', 'Nightjar')]) },
+      captures: { countsByCase: vi.fn(locked) }
+    })
+    useAppStore.setState({ commandPaletteOpen: true })
+    render(<CommandPalette />, { wrapper: Wrapper })
+
+    const row = (await screen.findByText('Nightjar')).closest('button') as HTMLElement
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(row.textContent).not.toContain('0 captures')
+    expect(within(row).getByLabelText('Not read')).toBeTruthy()
+  })
+
+  it('still says nothing matches after a read that returned no such Case', async () => {
+    useAppStore.setState({ commandPaletteOpen: true })
+    render(<CommandPalette />, { wrapper: Wrapper })
+
+    expect(await screen.findByText(/No cases match/)).toBeTruthy()
   })
 })

@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+// #683: the collapsed rail counts only what was read.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { Capture } from '@shared/types'
+import { CaptureDetailsRail } from '@renderer/components/captures/CaptureDetailsRail'
+import { fakeBridge } from '../renderer/fakeBridge'
+
+const capture: Capture = {
+  id: 'cap1',
+  caseId: 'case1',
+  url: 'https://example.com/',
+  title: 'Example',
+  hash: 'h',
+  timestamp: '2026-08-01T12:00:00.000Z',
+  createdAt: '2026-08-01T12:00:01.000Z',
+  format: 'mhtml',
+  method: 'extension'
+}
+
+function renderRail(getForCapture: () => Promise<unknown>, list: () => Promise<unknown>) {
+  fakeBridge({
+    tags: { getForCapture: vi.fn(getForCapture) },
+    notes: { list: vi.fn(list) },
+    captures: { listFavorites: vi.fn(async () => []) }
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <CaptureDetailsRail
+        capture={capture}
+        caseId="case1"
+        forced={false}
+        onExpand={vi.fn()}
+        onOpenExternal={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  return client
+}
+
+const locked = async () => {
+  throw new Error('database is locked')
+}
+
+afterEach(cleanup)
+
+describe('CaptureDetailsRail', () => {
+  it('titles its buttons with the failure, not a count of 0, when the reads fail', async () => {
+    const client = renderRail(locked, locked)
+
+    // Neither before the reads answer nor after they fail.
+    expect(screen.queryByTitle('0 tags')).toBeNull()
+    expect(screen.queryByTitle('0 notes')).toBeNull()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(await screen.findByTitle('Failed to load tags')).toBeTruthy()
+    expect(screen.getByTitle('Failed to load notes')).toBeTruthy()
+    expect(screen.queryByTitle('0 tags')).toBeNull()
+    expect(screen.queryByTitle('0 notes')).toBeNull()
+  })
+
+  it('counts 0 after a read that returned none', async () => {
+    renderRail(
+      async () => [],
+      async () => []
+    )
+
+    expect(await screen.findByTitle('0 tags')).toBeTruthy()
+    expect(await screen.findByTitle('0 notes')).toBeTruthy()
+  })
+})

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { failedRead } from '@renderer/components/ui'
 import {
   tagsQueryOptions,
   tagsForCaptureQueryOptions,
@@ -12,6 +13,11 @@ export function useCaptureTagEditor(captureId: string) {
 
   const allTags = tagsQuery.data ?? []
   const tags = captureTagsQuery.data ?? []
+  // Both lists default to empty, so a caller checks these before it says there are none (#683).
+  const captureTagsRead = captureTagsQuery.data !== undefined
+  const captureTagsFailure = failedRead(["this capture's tags", captureTagsQuery])
+  const failure = failedRead(['tags', tagsQuery], ["this capture's tags", captureTagsQuery])
+  const isRead = tagsQuery.data !== undefined && captureTagsRead
   const isLoading = tagsQuery.isLoading || captureTagsQuery.isLoading
 
   async function toggleTag(tagId: string) {
@@ -41,6 +47,10 @@ export function useCaptureTagEditor(captureId: string) {
     tags,
     allTags,
     isLoading,
+    captureTagsRead,
+    captureTagsFailure,
+    isRead,
+    failure,
     toggleTag,
     removeTag,
     createTag,

@@ -7,11 +7,13 @@ import {
   ChevronRight,
   Crosshair,
   Globe,
+  Link as LinkIcon,
   ShieldCheck,
   StickyNote,
   Tags
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import type { MentionTargetType } from '@shared/noteDoc'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { capturesQueryOptions } from '@renderer/lib/api/captures'
 import { selectorMatchCountsQueryOptions, selectorsQueryOptions } from '@renderer/lib/api/selectors'
@@ -23,7 +25,7 @@ import {
 import { noteReferenceEdgesQueryOptions, notesQueryOptions } from '@renderer/lib/api/notes'
 import { useLastVisit } from '@renderer/hooks/useLastVisit'
 import { useAppStore } from '@renderer/stores/appStore'
-import { Skeleton } from '@renderer/components/ui'
+import { ReadFailed, Skeleton, failedRead, type ReadFailure } from '@renderer/components/ui'
 import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 import { ACTIVITY_DAYS, computeOverview } from '@renderer/components/overview/overviewModel'
 import { CaseSubhead } from '@renderer/components/overview/CaseSubhead'
@@ -38,6 +40,9 @@ import { QuickNotesBlock } from '@renderer/components/overview/QuickNotesBlock'
 import { OverviewTagsBlock } from '@renderer/components/overview/OverviewTagsBlock'
 import { OverviewSelectorsBlock } from '@renderer/components/overview/OverviewSelectorsBlock'
 import type { BacklinkMapLabels } from '@renderer/components/overview/backlinkMapModel'
+
+// One array for every read without rows, so the memos below keep their result.
+const NONE: never[] = []
 
 interface SectionCardProps {
   icon: LucideIcon
@@ -79,23 +84,58 @@ function SectionCard({
   )
 }
 
+// A card's body: the failed read, or the block once every read it needs has succeeded. Before
+// that it is blank, because each block states its empty text when it is given no rows.
+function CardBody({
+  failure,
+  ready,
+  children
+}: {
+  failure: ReadFailure | null
+  ready: boolean
+  children: ReactNode
+}) {
+  if (failure) return <ReadFailed {...failure} />
+  return ready ? <>{children}</> : null
+}
+
 export function CaseOverview() {
   const { caseId } = useParams({ strict: false }) as { caseId?: string }
   const navigate = useNavigate()
   const lastVisitAt = useLastVisit(caseId ?? '')
 
-  const { data: caseData, isLoading: caseLoading } = useQuery({
-    ...caseQueryOptions(caseId ?? ''),
-    enabled: !!caseId
-  })
-  const { data: captures = [] } = useQuery(capturesQueryOptions(caseId ?? ''))
-  const { data: selectors = [] } = useQuery(selectorsQueryOptions(caseId ?? ''))
-  const { data: matchCounts = {} } = useQuery(selectorMatchCountsQueryOptions(caseId ?? ''))
-  const { data: tagCount = 0 } = useQuery(tagCountForCaseQueryOptions(caseId ?? ''))
-  const { data: tags = [] } = useQuery(tagsQueryOptions)
-  const { data: tagUsage = {} } = useQuery(tagUsageCountsForCaseQueryOptions(caseId ?? ''))
-  const { data: notes = [] } = useQuery(notesQueryOptions(caseId ?? ''))
-  const { data: referenceEdges = [] } = useQuery(noteReferenceEdgesQueryOptions(caseId ?? ''))
+  const caseRead = useQuery({ ...caseQueryOptions(caseId ?? ''), enabled: !!caseId })
+  const capturesRead = useQuery(capturesQueryOptions(caseId ?? ''))
+  const selectorsRead = useQuery(selectorsQueryOptions(caseId ?? ''))
+  const matchCountsRead = useQuery(selectorMatchCountsQueryOptions(caseId ?? ''))
+  const tagCountRead = useQuery(tagCountForCaseQueryOptions(caseId ?? ''))
+  const tagsRead = useQuery(tagsQueryOptions)
+  const tagUsageRead = useQuery(tagUsageCountsForCaseQueryOptions(caseId ?? ''))
+  const notesRead = useQuery(notesQueryOptions(caseId ?? ''))
+  const edgesRead = useQuery(noteReferenceEdgesQueryOptions(caseId ?? ''))
+
+  const caseData = caseRead.data
+  const captures = capturesRead.data ?? NONE
+  const selectors = selectorsRead.data ?? NONE
+  const tags = tagsRead.data ?? NONE
+  const notes = notesRead.data ?? NONE
+  const referenceEdges = edgesRead.data ?? NONE
+
+  const caseFailure = failedRead(['the case', caseRead])
+  const capturesFailure = failedRead(['captures', capturesRead])
+  const matchCountsFailure = failedRead(['selector match counts', matchCountsRead])
+  const tagCountFailure = failedRead(['the tag count', tagCountRead])
+  // The map names a mentioned entity from its own list, and calls one it does not find missing,
+  // so a list that failed matters once a note mentions something in it.
+  const mentions = (type: MentionTargetType) =>
+    referenceEdges.some((edge) => edge.targetType === type)
+  const mapFailure = failedRead(
+    ['notes', notesRead],
+    ['note mentions', edgesRead],
+    ...(mentions('capture') ? [['captures', capturesRead] as const] : []),
+    ...(mentions('selector') ? [['selectors', selectorsRead] as const] : []),
+    ...(mentions('tag') ? [['tags', tagsRead] as const] : [])
+  )
 
   const derived = useMemo(
     () => computeOverview({ captures, selectors, notes, lastVisitAt }),
@@ -129,7 +169,9 @@ export function CaseOverview() {
 
   if (!caseId) return null
 
-  if (caseLoading || !caseData) {
+  if (caseFailure) return <ReadFailed {...caseFailure} />
+
+  if (!caseData) {
     return (
       <div className="flex flex-col gap-[var(--d-gap)]">
         <Skeleton className="h-10 w-72" />
@@ -148,30 +190,46 @@ export function CaseOverview() {
     navigate({ to: '/cases/$caseId/captures', params: { caseId } })
   }
 
-  const showBanner = lastVisitAt != null && derived.newCount > 0
+  const showDeltas = lastVisitAt != null && derived.newCount > 0
+  // The banner states all four numbers, so it waits for the three reads they come from.
+  const showBanner = showDeltas && !!capturesRead.data && !!selectorsRead.data && !!notesRead.data
 
   return (
     <div className="flex flex-col gap-[var(--d-gap)]" data-testid="case-overview">
       <CaseSubhead caseData={caseData} glow={false} />
 
       <MetricRow
-        captures={captures.length}
-        sources={derived.sourceCount}
-        selectors={selectors.length}
-        tags={tagCount}
-        notes={notes.length}
-        deltas={showBanner ? derived.deltas : undefined}
+        captures={capturesRead.data?.length}
+        sources={capturesRead.data && derived.sourceCount}
+        selectors={selectorsRead.data?.length}
+        tags={tagCountRead.data}
+        notes={notesRead.data?.length}
+        deltas={showDeltas ? derived.deltas : undefined}
       />
+      {/* No card below reads the tag count, so its failure shows under the tiles. */}
+      {tagCountFailure && <ReadFailed {...tagCountFailure} compact />}
 
       <div className="flex items-stretch gap-[var(--d-gap)]">
         <div className="flex min-w-0 flex-[1.55] flex-col gap-[var(--d-gap)]">
-          <BacklinkMap
-            notes={mapNotes}
-            edges={referenceEdges}
-            labels={mapLabels}
-            onOpenNote={openNote}
-            onAllNotes={goToNotes}
-          />
+          {mapFailure ? (
+            <SectionCard
+              icon={LinkIcon}
+              title="Link map"
+              action="All notes"
+              onAction={goToNotes}
+              className="flex-1"
+            >
+              <ReadFailed {...mapFailure} />
+            </SectionCard>
+          ) : notesRead.data && edgesRead.data ? (
+            <BacklinkMap
+              notes={mapNotes}
+              edges={referenceEdges}
+              labels={mapLabels}
+              onOpenNote={openNote}
+              onAllNotes={goToNotes}
+            />
+          ) : null}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-[var(--d-gap)]">
           <SectionCard
@@ -180,9 +238,11 @@ export function CaseOverview() {
             action="All notes"
             onAction={goToNotes}
           >
-            <QuickNotesBlock caseId={caseId} notes={notes} />
+            <CardBody failure={failedRead(['notes', notesRead])} ready={!!notesRead.data}>
+              <QuickNotesBlock caseId={caseId} notes={notes} />
+            </CardBody>
           </SectionCard>
-          {showBanner ? (
+          {showBanner && lastVisitAt != null ? (
             <SinceLastVisitBanner
               deltas={derived.deltas}
               lastVisitAt={lastVisitAt}
@@ -196,10 +256,23 @@ export function CaseOverview() {
             action="Edit in Signals"
             onAction={goToSignals}
           >
-            <OverviewSelectorsBlock selectors={selectors} matchCounts={matchCounts} />
+            <CardBody
+              failure={failedRead(['selectors', selectorsRead])}
+              ready={!!selectorsRead.data}
+            >
+              {matchCountsFailure && (
+                <ReadFailed {...matchCountsFailure} compact className="mb-2.5" />
+              )}
+              <OverviewSelectorsBlock selectors={selectors} matchCounts={matchCountsRead.data} />
+            </CardBody>
           </SectionCard>
           <SectionCard icon={Tags} title="Tags" action="Edit in Signals" onAction={goToSignals}>
-            <OverviewTagsBlock tags={tags} usageCounts={tagUsage} />
+            <CardBody
+              failure={failedRead(['tags', tagsRead], ['tag counts', tagUsageRead])}
+              ready={!!tagsRead.data && !!tagUsageRead.data}
+            >
+              <OverviewTagsBlock tags={tags} usageCounts={tagUsageRead.data ?? {}} />
+            </CardBody>
           </SectionCard>
         </div>
       </div>
@@ -212,11 +285,13 @@ export function CaseOverview() {
             action="All captures"
             onAction={goToCaptures}
           >
-            <RecentCapturesStrip
-              captures={derived.recent}
-              lastVisitAt={lastVisitAt}
-              onOpen={openCapture}
-            />
+            <CardBody failure={capturesFailure} ready={!!capturesRead.data}>
+              <RecentCapturesStrip
+                captures={derived.recent}
+                lastVisitAt={lastVisitAt}
+                onOpen={openCapture}
+              />
+            </CardBody>
           </SectionCard>
           <SectionCard
             icon={Activity}
@@ -225,20 +300,24 @@ export function CaseOverview() {
             onAction={goToCaptures}
             className="flex-1"
           >
-            <ActivityTimeline days={derived.dayBuckets} rangeDays={ACTIVITY_DAYS} />
+            <CardBody failure={capturesFailure} ready={!!capturesRead.data}>
+              <ActivityTimeline days={derived.dayBuckets} rangeDays={ACTIVITY_DAYS} />
+            </CardBody>
           </SectionCard>
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-[var(--d-gap)]">
           {/* Kept against the mock's consolidated branch, which drops it: this
               is the app's only case-level verified/tampered display. */}
           <SectionCard icon={ShieldCheck} title="Evidence integrity">
-            <VerifyBar
-              verified={derived.verified}
-              unverified={derived.unverified}
-              tampered={derived.tampered}
-              chainBroken={derived.chainBroken}
-              missing={derived.missing}
-            />
+            <CardBody failure={capturesFailure} ready={!!capturesRead.data}>
+              <VerifyBar
+                verified={derived.verified}
+                unverified={derived.unverified}
+                tampered={derived.tampered}
+                chainBroken={derived.chainBroken}
+                missing={derived.missing}
+              />
+            </CardBody>
           </SectionCard>
           <SectionCard
             icon={Globe}
@@ -247,7 +326,9 @@ export function CaseOverview() {
             onAction={goToCaptures}
             className="flex-1"
           >
-            <SourcesBlock sources={derived.sources} />
+            <CardBody failure={capturesFailure} ready={!!capturesRead.data}>
+              <SourcesBlock sources={derived.sources} />
+            </CardBody>
           </SectionCard>
         </div>
       </div>

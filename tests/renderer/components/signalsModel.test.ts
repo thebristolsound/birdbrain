@@ -310,3 +310,25 @@ describe('findTagByName', () => {
     expect(findTagByName(tags, 'evidence', 't2')?.id).toBe('t1')
   })
 })
+
+describe('signals whose matches were not read (#683)', () => {
+  it('leaves the count and the coverage unknown rather than zero', () => {
+    const signals = [
+      ...buildSelectorSignals([selector()], undefined, undefined),
+      ...buildTagSignals([tag()], undefined, undefined)
+    ]
+    for (const signal of signals) {
+      expect(signal.count).toBeUndefined()
+      expect(signal.captureIds).toBeUndefined()
+    }
+  })
+
+  it('says which number is unknown', () => {
+    const [read] = buildSelectorSignals([selector()], { s1: 2 }, {})
+    const [unread] = buildSelectorSignals([selector()], undefined, {})
+    const [unreadTag] = buildTagSignals([tag()], undefined, {})
+    expect(signalCountLabel(unread, 9)).toBe('Matches an unknown number of captures')
+    expect(signalCountLabel(unreadTag, 9)).toBe('Applied to an unknown number of captures')
+    expect(signalCountLabel(read, undefined)).toBe('Matches 2 captures')
+  })
+})

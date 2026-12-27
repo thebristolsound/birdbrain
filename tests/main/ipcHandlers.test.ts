@@ -2475,6 +2475,29 @@ describe('ipcHandlers — deep links', () => {
   })
 })
 
+describe('ipcHandlers — unsaved notes', () => {
+  it('passes on what the page says to the source it was registered with, and drops it without one', async () => {
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTE_UNSAVED, true))
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTES_SAVED, 1, true))
+
+    const noteSaves = { reportUnsaved: vi.fn(), answerSave: vi.fn() }
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService,
+      updaterService,
+      sessionService,
+      sharingService,
+      noteSaves
+    })
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTE_UNSAVED, true))
+    expect(noteSaves.reportUnsaved.mock.calls).toEqual([[true]])
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTES_SAVED, 7, false))
+    expect(noteSaves.answerSave.mock.calls).toEqual([[7, false]])
+  })
+})
+
 describe('ipcHandlers — updates', () => {
   it('reports status and runs a check via the updater service', async () => {
     const status = expectOk(await invoke(IPC_CHANNELS.UPDATES_GET_STATUS))

@@ -79,6 +79,7 @@ import {
 import type { PersonaProfilesResult } from '@shared/types'
 import { openPersonaProfile, personaProfileDir } from '@main/services/launchedBrowser/profiles'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
+import { logger } from '@main/services/logger'
 
 const FIXTURES = join(process.cwd(), 'tests/fixtures/cookies')
 const NOW = 1767225600
@@ -677,29 +678,49 @@ describe('stopJobsOfMissingPersonas', () => {
   it('keeps going past a persona whose jobs fail to stop', async () => {
     const { root } = seedPartitionFolders()
     mkdirSync(join(root, 'persona-1f8e2c1a-1b2c-4d5e-9f00-aabbccddeeff'))
+    const warned = vi.spyOn(logger, 'warn')
+    warned.mockClear()
     const stop = vi.fn(unheld)
-    stop.mockRejectedValueOnce(new Error('locked'))
+    const failure = new Error('locked')
+    stop.mockRejectedValueOnce(failure)
     await expect(
       stopJobsOfMissingPersonas(userData, stop, { sessionDataPath: userData })
     ).resolves.toBeUndefined()
     expect(stop).toHaveBeenCalledTimes(2)
+    expect(warned.mock.calls).toEqual([
+      ['persona', 'persona.orphan_partition_clear_failed', undefined, failure]
+    ])
   })
 
   it('stops nothing when there are no partition folders, or they cannot be listed', async () => {
+    const warned = vi.spyOn(logger, 'warn')
+    warned.mockClear()
     const stop = vi.fn(unheld)
     await stopJobsOfMissingPersonas(userData, stop, { sessionDataPath: userData })
+    expect(warned).not.toHaveBeenCalled()
     writeFileSync(join(userData, 'Partitions'), 'not a folder')
     await stopJobsOfMissingPersonas(userData, stop, { sessionDataPath: userData })
     expect(stop).not.toHaveBeenCalled()
+    expect(warned.mock.calls).toEqual([
+      [
+        'persona',
+        'persona.orphan_partition_clear_failed',
+        undefined,
+        expect.objectContaining({ code: 'ENOTDIR' })
+      ]
+    ])
   })
 
   it('stops nothing when the database is not beside the session folders', async () => {
     seedPartitionFolders()
+    const informed = vi.spyOn(logger, 'info')
+    informed.mockClear()
     const stop = vi.fn(unheld)
     await stopJobsOfMissingPersonas(userData, stop, {
       sessionDataPath: join(userData, 'elsewhere')
     })
     expect(stop).not.toHaveBeenCalled()
+    expect(informed.mock.calls).toEqual([['persona', 'persona.orphan_sweep_skipped']])
   })
 })
 

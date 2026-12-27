@@ -267,7 +267,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   'staging.commit_failed': "Couldn't commit a pooled file to the case",
   'staging.discard_failed': "Couldn't delete a pooled file; it stays in the pool",
   'persona.orphan_partition_clear_failed':
-    "Couldn't stop background captures under a persona no longer on file",
+    "Couldn't check for or stop background captures under a persona no longer on file",
   'persona.orphan_sweep_skipped':
     'Skipped the check for captures under a missing persona because the data folders differ',
   'searchFields.build_failed': "Couldn't index a capture's links and headers for search",

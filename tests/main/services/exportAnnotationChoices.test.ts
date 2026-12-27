@@ -24,12 +24,19 @@ import {
 
 // #2550: which groups of annotations an export draws, and what it does when some cannot be.
 
-const burn = vi.hoisted(() => ({ fail: [] as string[] }))
+const burn = vi.hoisted(() => ({
+  fail: [] as string[],
+  // Runs once, while the next picture is drawn.
+  during: undefined as (() => void) | undefined
+}))
 vi.mock('@main/services/burnAnnotations', async (original) => {
   const real = await original<typeof import('@main/services/burnAnnotations')>()
   return {
     ...real,
     burnAnnotations: (...args: Parameters<typeof real.burnAnnotations>) => {
+      const { during } = burn
+      burn.during = undefined
+      during?.()
       const [, ...layers] = args
       const drawn = layers.flatMap(({ shapes }) => shapes.map(({ kind }) => kind as string))
       if (burn.fail.some((kind) => drawn.includes(kind))) throw new Error('The picture failed.')
@@ -83,6 +90,7 @@ describe('the annotations an export draws', () => {
 
   beforeEach(async () => {
     burn.fail = []
+    burn.during = undefined
     held = await annotatedCase()
     captureId = await held.addCapture('First page')
   })
@@ -422,6 +430,7 @@ describe('the annotations an export draws', () => {
       }
       const names = [...zip.keys()]
       return {
+        zip,
         pages: names.filter((name) => name.endsWith('.mhtml')).sort(),
         indexed: marker.artifacts
           .map(({ path }) => path)
@@ -493,6 +502,32 @@ describe('the annotations an export draws', () => {
     ])('is left out without the screenshots too, for %s', async (_, arrange) => {
       arrange()
       expectOnlyCleanKept(await workingCopy({ include: { ...include, screenshots: false } }))
+    })
+
+    // The Case can change while an export draws, by a sync or by the Operator.
+    it('is left out for a Redaction saved after the export began, which it draws', async () => {
+      const [first, second] = listCaptures(held.caseId).map(({ id }) => id)
+      held.save(first, [RECT])
+      burn.during = () => held.save(second, [REDACTION])
+      const copy = await workingCopy()
+      expect(await shownIn(copy.zip.get(`screenshots/${second}.png`)!)).toEqual(['redactions'])
+      expect(copy.pages).toEqual([pageOf(first)])
+      expect(copy.thumbnails).toEqual([`pages/${first}_thumb.jpg`])
+      expect(copy.reasons).toEqual([[second, PAGE_LEFT_OUT]])
+    })
+
+    it('is left out for a Redaction the export drew, though it was deleted since', async () => {
+      const [first, second] = listCaptures(held.caseId).map(({ id }) => id)
+      held.save(first, [REDACTION])
+      held.save(second, [RECT])
+      burn.during = () => {
+        burn.during = () => held.save(first, [])
+      }
+      const copy = await workingCopy()
+      expect(await shownIn(copy.zip.get(`screenshots/${first}.png`)!)).toEqual(['redactions'])
+      expect(copy.pages).toEqual([pageOf(second)])
+      expect(copy.thumbnails).toEqual([`pages/${second}_thumb.jpg`])
+      expect(copy.reasons).toEqual([[first, PAGE_LEFT_OUT]])
     })
 
     it('is named by the chain id of a Capture an import renamed', async () => {

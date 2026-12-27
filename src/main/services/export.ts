@@ -642,15 +642,15 @@ function arrivedCaptures(caseId: string): (captureId: string) => boolean {
  * That is each Capture with a Redaction to print or an annotation that could be one, and each whose
  * image this export leaves out.
  *
- * `annotated` holds the stored annotations, since an export without screenshots draws none. `drawn`
+ * `stored` holds the stored annotations, since an export without screenshots draws none. `drawn`
  * is what this export drew, which the dialog's count has not got.
  */
 function partlyHidden(
-  annotated: ReadonlyArray<{ id: string; authors: readonly AuthorAnnotations[] }>,
+  stored: ReadonlyArray<{ id: string; authors: readonly AuthorAnnotations[] }>,
   without: ReadonlySet<AnnotationGroup>,
   drawn?: ExportData
 ): Set<string> {
-  const hidden = annotated.filter(({ id, authors }) => {
+  const hidden = stored.filter(({ id, authors }) => {
     const printed = drawn?.annotations.get(id)
     if (printed && !drawn?.screenshots.has(id)) return true
     if (printed?.drawn.some(({ counts }) => counts.redact)) return true
@@ -1120,13 +1120,16 @@ export async function generateReport(
   data.entriesUnderCarriedKeys = signingKeyRanges(manifest.entries, getPublicKeyPem()).some(
     ({ carriedByImportAt }) => carriedByImportAt !== null
   )
-  const hidden = workingCopy
-    ? partlyHidden(
-        annotatedCaptures.map(({ id }) => ({ id, authors: getAnnotationsByAuthor(id) })),
-        withoutGroups,
-        data
-      )
-    : new Set<string>()
+  // Asked of every Capture and not of `annotatedCaptures`: one first annotated since that list was
+  // read is drawn above all the same.
+  const hidden =
+    workingCopy && options.include.annotations === 'burned'
+      ? partlyHidden(
+          captures.map(({ id }) => ({ id, authors: getAnnotationsByAuthor(id) })),
+          withoutGroups,
+          data
+        )
+      : new Set<string>()
   // The one decision of what this export encloses, read by the report,
   // evidence.json, the Certification and the zip builders. An Evidence Package
   // encloses every screenshot a signed capture entry anchors, whatever

@@ -1,9 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
-import { forwardGuestCopyUrl, type CopyUrlGuest } from '@main/guestCopyUrl'
+// @ts-expect-error jsdom ships no types, and this project has no DOM lib to type a document with.
+import { JSDOM } from 'jsdom'
+import { forwardGuestCopyUrl, NOTHING_SELECTED, type CopyUrlGuest } from '@main/guestCopyUrl'
 import { IPC_CHANNELS } from '@shared/ipc'
 
 // What the guest's debugger answers when asked whether nothing is selected. The expression itself
-// runs in a real guest in e2e/mhtml-link-interactivity.spec.ts.
+// runs in a jsdom document below, and in a real guest in e2e/mhtml-link-interactivity.spec.ts.
 const EMPTY = async () => ({ result: { type: 'boolean', value: true } })
 const SELECTED = async () => ({ result: { type: 'boolean', value: false } })
 
@@ -152,5 +154,83 @@ describe('forwardGuestCopyUrl', () => {
     const { dbg, press } = fakeGuest({ hosted: false })
     await expect(press()).resolves.toBe(0)
     expect(dbg.detach).toHaveBeenCalledOnce()
+  })
+})
+
+// What the cases below use of a jsdom document.
+interface PageElement {
+  focus(): void
+  attachShadow(init: { mode: string }): {
+    innerHTML: string
+    firstElementChild: PageElement
+    activeElement: PageElement | null
+  }
+}
+interface PageDocument {
+  activeElement: PageElement | null
+  getSelection(): { selectAllChildren(element: PageElement): void }
+}
+type Arrange = (document: PageDocument, element: PageElement) => void
+
+describe('NOTHING_SELECTED', () => {
+  // Evaluates the expression in a document that `arrange` has put in one state.
+  function evaluate(body: string, arrange: Arrange = () => {}) {
+    const { window } = new JSDOM(`<body>${body}</body>`, { runScripts: 'outside-only' })
+    arrange(window.document, window.document.body.firstElementChild)
+    return window.eval(NOTHING_SELECTED)
+  }
+  const focus: Arrange = (document, element) => {
+    element.focus()
+    // An element that never took the focus would leave the case testing the body again.
+    expect(document.activeElement).toBe(element)
+  }
+  const select: Arrange = (document, element) => document.getSelection().selectAllChildren(element)
+
+  it('is true with nothing selected and the focus on the body', () => {
+    expect(evaluate('<p>text</p>')).toBe(true)
+  })
+
+  it('is true with the focus on a link', () => {
+    expect(evaluate('<a href="https://example.com/">link</a>', focus)).toBe(true)
+  })
+
+  it.each(['<input>', '<textarea></textarea>', '<iframe tabindex="0"></iframe>'])(
+    'is false with the focus on %s',
+    (element) => {
+      expect(evaluate(element, focus)).toBe(false)
+    }
+  )
+
+  it('is false with the focus on an editable element', () => {
+    const value = evaluate('<div contenteditable tabindex="0"></div>', (document, element) => {
+      // jsdom has no isContentEditable.
+      Object.defineProperty(element, 'isContentEditable', { value: true })
+      focus(document, element)
+    })
+    expect(value).toBe(false)
+  })
+
+  // The open root's host can take focus itself, so only the walk into the tree finds the field.
+  // A closed root hides the field, and its host cannot take focus, which is what gives it away.
+  it.each(['open', 'closed'])(
+    'is false with a field focused in a shadow root that is %s',
+    (mode) => {
+      const host = mode === 'open' ? '<div tabindex="0"></div>' : '<div></div>'
+      const value = evaluate(host, (document, element) => {
+        const root = element.attachShadow({ mode })
+        root.innerHTML = '<input>'
+        root.firstElementChild.focus()
+        expect(root.activeElement).toBe(root.firstElementChild)
+        expect(document.activeElement).toBe(element)
+      })
+      expect(value).toBe(false)
+    }
+  )
+
+  it.each([
+    ['text', '<p>text</p>'],
+    ['an image alone', '<p><img alt=""></p>']
+  ])('is false with %s selected', (_, body) => {
+    expect(evaluate(body, select)).toBe(false)
   })
 })

@@ -27,6 +27,10 @@ export function openPath(path: string): Promise<void> {
   return birdbrain.shell.openPath(path)
 }
 
+export function writeClipboardText(text: string): Promise<void> {
+  return birdbrain.clipboard.writeText(text)
+}
+
 export function openExtensionFolder(): Promise<void> {
   return birdbrain.extension.openFolder()
 }

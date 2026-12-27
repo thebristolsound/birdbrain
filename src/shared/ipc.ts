@@ -293,6 +293,10 @@ export const IPC_CHANNELS = {
   SHELL_SHOW_ITEM_IN_FOLDER: 'shell:showItemInFolder',
   SHELL_OPEN_PATH: 'shell:openPath',
 
+  // Clipboard. Only for a copy made while a page viewer holds the focus (#915); the renderer's
+  // own `navigator.clipboard` serves every other one.
+  CLIPBOARD_WRITE_TEXT: 'clipboard:writeText',
+
   // Exhibits (ADR-0023). Read paths only in this cut: Captures are the sole
   // populated kind, and commit/discard arrive with the Staging Pool.
   EXHIBITS_INVENTORY: 'exhibits:inventory',
@@ -1582,6 +1586,8 @@ export interface IpcInvokeContract {
 
   'shell:showItemInFolder': { args: [path: string]; result: void }
   'shell:openPath': { args: [path: string]; result: void }
+
+  'clipboard:writeText': { args: [text: string]; result: void }
 
   'extension:path': { args: []; result: string }
   'extension:openFolder': { args: []; result: void }

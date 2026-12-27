@@ -913,6 +913,13 @@ test.describe('stored-page viewer links', () => {
     const copied = () => electronApp.evaluate(({ clipboard }) => clipboard.readText())
     const notice = page.getByText('Copied URL', { exact: true })
 
+    // Playwright's focus emulation lets the window write the clipboard while the guest has the
+    // focus. Without the driver the browser refuses that write, so it is refused here.
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () =>
+        Promise.reject(new DOMException('Document is not focused.', 'NotAllowedError'))
+    })
+
     // Selected text first, so the notice has not been shown yet.
     await click('main')
     await pressKey('A')

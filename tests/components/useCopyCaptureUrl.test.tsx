@@ -27,6 +27,8 @@ const capture: Capture = {
 }
 
 let writeText: ReturnType<typeof vi.fn>
+// The main process's write, for a copy made inside a guest.
+let writeFromMain: ReturnType<typeof vi.fn>
 // The live subscriptions to the main process's report of a copy key pressed inside a guest.
 let guestCopyUrl: Set<() => void>
 
@@ -50,7 +52,9 @@ function stubSelection(isCollapsed: boolean) {
 beforeEach(() => {
   stubClipboard(async () => undefined)
   guestCopyUrl = new Set()
+  writeFromMain = vi.fn(async () => undefined)
   fakeBridge({
+    clipboard: { writeText: writeFromMain },
     onGuestCopyUrl: (callback: () => void) => {
       guestCopyUrl.add(callback)
       return () => guestCopyUrl.delete(callback)
@@ -112,6 +116,7 @@ describe('useCopyCaptureUrl', () => {
 
     expect(event.defaultPrevented).toBe(true)
     expect(writeText).toHaveBeenCalledWith(capture.url)
+    expect(writeFromMain).not.toHaveBeenCalled()
   })
 
   it('accepts the cmd modifier as well, for macOS', async () => {
@@ -270,8 +275,31 @@ describe('useCopyCaptureUrl', () => {
 
       await pressInGuest()
 
-      expect(writeText).toHaveBeenCalledExactlyOnceWith(capture.url)
+      expect(writeFromMain).toHaveBeenCalledExactlyOnceWith(capture.url)
       expect(notifySuccess).toHaveBeenCalledExactlyOnceWith('Copied URL')
+    })
+
+    // The guest has the focus, so the browser refuses this document's own write.
+    it('never asks the browser to write', async () => {
+      renderHook(() => useCopyCaptureUrl(capture))
+
+      await pressInGuest()
+
+      expect(writeText).not.toHaveBeenCalled()
+      expect(notifyError).not.toHaveBeenCalled()
+    })
+
+    it('says so when the main process refuses the write', async () => {
+      writeFromMain.mockRejectedValueOnce({ message: 'refused', code: 'INVALID_TEXT' })
+      renderHook(() => useCopyCaptureUrl(capture))
+
+      await pressInGuest()
+
+      expect(notifySuccess).not.toHaveBeenCalled()
+      expect(notifyError).toHaveBeenCalledExactlyOnceWith(
+        "Couldn't copy the URL to your clipboard",
+        { cause: expect.objectContaining({ message: 'refused' }) }
+      )
     })
 
     it('says so for a capture carrying no URL', async () => {
@@ -279,7 +307,7 @@ describe('useCopyCaptureUrl', () => {
 
       await pressInGuest()
 
-      expect(writeText).not.toHaveBeenCalled()
+      expect(writeFromMain).not.toHaveBeenCalled()
       expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(
         'Nothing was copied: the stored URL is empty'
       )
@@ -290,7 +318,7 @@ describe('useCopyCaptureUrl', () => {
 
       await pressInGuest()
 
-      expect(writeText).not.toHaveBeenCalled()
+      expect(writeFromMain).not.toHaveBeenCalled()
       expect(notifyWarn).not.toHaveBeenCalled()
     })
 
@@ -302,7 +330,7 @@ describe('useCopyCaptureUrl', () => {
       rerender({ c: { ...capture, id: 'cap2', url: 'https://example.com/second' } })
       await pressInGuest()
 
-      expect(writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/second')
+      expect(writeFromMain).toHaveBeenCalledExactlyOnceWith('https://example.com/second')
     })
 
     it('stops listening once the surface unmounts', async () => {
@@ -313,7 +341,7 @@ describe('useCopyCaptureUrl', () => {
       await pressInGuest()
 
       expect(guestCopyUrl.size).toBe(0)
-      expect(writeText).not.toHaveBeenCalled()
+      expect(writeFromMain).not.toHaveBeenCalled()
     })
   })
 })

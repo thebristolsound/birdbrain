@@ -39,7 +39,7 @@ export interface CopyUrlGuest {
 // its own selection from this document, so it counts as one. `isCollapsed` is true for a
 // selection inside a shadow tree, which is why the text is read as well. A focused element that
 // cannot itself take focus holds a closed shadow tree, where the field with the focus is unknown.
-const NOTHING_SELECTED = `(() => {
+export const NOTHING_SELECTED = `(() => {
   const selection = getSelection()
   if (selection && (!selection.isCollapsed || String(selection) !== '')) return false
   let focused = document.activeElement

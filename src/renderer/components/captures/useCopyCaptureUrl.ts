@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react'
 import type { Capture } from '@shared/types'
+import { writeClipboardText } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
 
 /**
@@ -8,8 +9,13 @@ import { notify } from '@renderer/lib/notify'
  * A plain function rather than a hook so the per-kind context-menu registry
  * (#701) can invoke it for whichever row was right-clicked, without mounting
  * anything per capture.
+ *
+ * `write` is the browser's clipboard unless the caller names another.
  */
-export async function copyCaptureUrl(url: string): Promise<void> {
+export async function copyCaptureUrl(
+  url: string,
+  write = (text: string) => navigator.clipboard.writeText(text)
+): Promise<void> {
   // Silence here would let the operator paste the previous clipboard as this
   // capture's URL (#945).
   if (url === '') {
@@ -17,7 +23,7 @@ export async function copyCaptureUrl(url: string): Promise<void> {
     return
   }
   try {
-    await navigator.clipboard.writeText(url)
+    await write(url)
     notify.success('Copied URL')
   } catch (cause) {
     // A denied clipboard permission rejects, and saying nothing reads as
@@ -60,13 +66,16 @@ export function useCopyCaptureUrl(capture: Capture | null): () => void {
     }
     window.addEventListener('keydown', onKeyDown)
     // A key pressed inside a page viewer's guest never reaches this window. The main process
-    // sees it there, and sends this event when nothing is selected in the guest (#915).
-    const stopGuest = window.birdbrain.onGuestCopyUrl(copyUrl)
+    // sees it there, and sends this event when nothing is selected in the guest (#915). It also
+    // does the write: the guest has the focus, and the browser refuses a document without it.
+    const stopGuest = window.birdbrain.onGuestCopyUrl(() => {
+      if (url !== undefined) void copyCaptureUrl(url, writeClipboardText)
+    })
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       stopGuest()
     }
-  }, [url, copyUrl])
+  }, [url])
 
   return copyUrl
 }

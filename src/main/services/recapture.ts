@@ -15,6 +15,7 @@ import { getExhibit } from '@main/services/db/exhibitRepo'
 import {
   backgroundRefusalReason,
   entryDescribesRow,
+  PersonaRowGoneError,
   verifyCapture,
   type AdmissionRefusal,
   type BackgroundJobIdentity,
@@ -228,7 +229,7 @@ export interface RecaptureService {
   // None when no database is open, as after a restore that left the file unreadable.
   beginRestore: () => BackgroundJobView[]
   // After a restore re-opens the database: the startup pass, which first writes back the rows of
-  // the jobs this process is still running, so each ends as it would have, and a `failed` event
+  // the jobs this process is still running, so each one's end is recorded, and a `failed` event
   // for each job read by `beginRestore` that the restored copy does not hold.
   finishRestore: (before: BackgroundJobView[]) => void
   // Starts the queue loop again. The restore handlers call it after a restore that failed and
@@ -246,10 +247,10 @@ export interface RecaptureService {
   // Queues the target's failed and cancelled jobs again, behind the jobs already queued. Refused,
   // with the reason enqueue gives, while no operator name is set; the rows stay as they ended.
   retry: (target: RecaptureJobTarget) => { retried: number; reason?: string }
-  // Runs `clear`, which deletes the Persona, once nothing of the queue uses the Persona's
-  // session: no job under it starts from the call until `clear` settles, each of its running
-  // jobs is stopped as cancel stops one, and every one of its renders has ended. A job past
-  // cancel's cut-off ends as its ingest decides first.
+  // Runs `clear`, which deletes the Persona or, after a restore that dropped its row, clears its
+  // session, once nothing of the queue uses that session: no job under it starts from the call
+  // until `clear` settles, each of its running jobs is stopped as cancel stops one, and every one
+  // of its renders has ended. A job past cancel's cut-off ends as its ingest decides first.
   withPersonaStopped: <T>(personaId: string, clear: () => Promise<T>) => Promise<T>
   // resolves when the queue drains — used by tests only
   idle: () => Promise<void>
@@ -281,7 +282,7 @@ interface ActiveJob {
   captureId: string
   // The Persona as the job read it when it started, which its Capture is stamped with.
   persona?: { id: string; label: string }
-  // Set when a delete of the job's Persona aborted its render.
+  // Set when a delete of the job's Persona, or a restore that dropped its row, stopped the job.
   personaDeleted: boolean
   // Settles when the job has ended and its row is written.
   worker?: Promise<void>
@@ -427,7 +428,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   // its render winding down for up to 2 s, on a session the next job under that Persona would
   // open.
   const openRenders = new Map<string, Set<Promise<void>>>()
-  // The Personas a delete is clearing, whose queued jobs wait for it.
+  // The Personas a delete or a restore is clearing, whose queued jobs wait for it.
   const stopping = new Map<string, number>()
   // The Personas whose session a render could not reset. Kept until the app closes.
   const unusableSessions = new Set<string>()
@@ -848,6 +849,11 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       // aborts only before the ingest, so nothing was stored. Once the deadline or a refused hop
       // has ended the render, `cancel` refuses the job and the render keeps that error.
       if (err instanceof RecaptureCancelled || signal.aborted) return endCancelled()
+      // Past the cut-off when a restore dropped the Persona's row, so its ingest refused instead.
+      if (err instanceof PersonaRowGoneError) {
+        run.personaDeleted = true
+        return endCancelled()
+      }
       // The session may still hold consent filters, so a later Capture on it could record a
       // Consent Suppression state the session did not have. This job fails as its render did.
       if (err instanceof PersonaSessionUnusable && run.persona) {
@@ -918,7 +924,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   // claims only a job whose site has none running, read from this process's runs rather than the
   // rows, which a restore can replace while a render goes on. Nor does it claim a job whose Persona
   // has a job running or a render not yet settled, because the two would share one session's
-  // consent blocking and request listeners, or one a delete is clearing. A job does not start beside another
+  // consent blocking and request listeners, or one being cleared. A job does not start beside another
   // while free memory is under the floor; the slot looks again after `MEMORY_GATE_RETRY_MS`, and
   // when a running job ends. Any throw between a claim and the write of the job's end stops that
   // slot, as does one while a slot settles and reports rows before it looks for work: a database

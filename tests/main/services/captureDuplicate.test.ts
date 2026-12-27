@@ -405,6 +405,12 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
       connection: 'port' as const
     }
 
+    beforeEach(() => {
+      getDb()
+        .prepare("INSERT INTO personas (id, label, notes, created_at) VALUES (?, ?, '', ?)")
+        .run(PERSONA.id, PERSONA.label, '2026-11-01T00:00:00.000Z')
+    })
+
     async function ingestSource(extra: Partial<IngestParams>): Promise<Capture> {
       const { capture } = await lifecycle.ingest({
         caseId,

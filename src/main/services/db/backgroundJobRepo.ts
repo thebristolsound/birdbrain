@@ -391,9 +391,9 @@ export function settleRunningJobs(params: SettleParams): SettledJobs {
 // goes, because its Capture is the lasting record.
 // After a restore, `running` are the jobs this process is still running. The restored copy can
 // hold each one's row in any state or not at all, so each is written back first as the process
-// knows it, `running` under its attempt's Capture id, and `finishJob` then records its end as it
-// would have without the restore. A job whose Case the restored copy lacks gets no row; its ingest
-// fails as it does when the Case is deleted.
+// knows it, `running` under its attempt's Capture id, and `finishJob` then records its end. The
+// restore stops a job whose Persona the restored copy lacks, as a Persona delete does. A job whose
+// Case the restored copy lacks gets no row; its ingest fails as it does when the Case is deleted.
 export function recoverJobsAtStartup(params: {
   now: string
   storedBefore: string

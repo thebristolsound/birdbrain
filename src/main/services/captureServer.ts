@@ -116,6 +116,10 @@ function emitExtensionAttach(event: ExtensionAttachEvent): void {
 // The single source of truth for the pipeline self-test route.
 const CAPTURE_TEST_ROUTE = '/api/captures/test'
 
+// The methods the token guard lets through without a token: the reads SECURITY.md discloses, and
+// the CORS preflight. Any other method needs the token, whether or not a route uses it yet (#817).
+const TOKEN_EXEMPT_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+
 // The one place an admission refusal becomes a status code. The messages are
 // the wire contract the extension shows the operator, unchanged from when each
 // check lived in the route; the policy itself is the Capture Lifecycle's.
@@ -148,7 +152,8 @@ function screenshotFileOf(field: unknown): Blob | undefined {
   return field instanceof File || field instanceof Blob ? field : undefined
 }
 
-function createApp(deps: CaptureServerDeps): Hono {
+// Exported so a test can read the route table from the app itself (#817).
+export function createApp(deps: CaptureServerDeps): Hono {
   const { selectorLifecycle, captureLifecycle, token } = deps
   const vpnWarning = deps.vpnWarning ?? createVpnWarningService()
   const app = new Hono()
@@ -195,9 +200,10 @@ function createApp(deps: CaptureServerDeps): Hono {
     })
   )
 
-  // Require auth token on all state-changing endpoints.
+  // Require auth token on every request that is not a read. Hono runs this only for routes
+  // registered below it, so register every route after this block (#817).
   app.use('*', async (c, next) => {
-    if (c.req.method === 'POST') {
+    if (!TOKEN_EXEMPT_METHODS.has(c.req.method)) {
       const token = c.req.header('X-Birdbrain-Token')
       if (token !== requiredToken) {
         return c.json({ error: 'Unauthorized' }, 401)
@@ -550,7 +556,7 @@ function createApp(deps: CaptureServerDeps): Hono {
   }
 
   // Whether a case already holds a Capture of a URL (#392). A read carried as
-  // a POST on purpose: the token guard above fires on POST only, so a GET
+  // a POST on purpose: the token guard above lets a GET through, so a GET
   // here would answer any local process without a token and leak whether a
   // case holds a URL (R23, #817).
   app.post(

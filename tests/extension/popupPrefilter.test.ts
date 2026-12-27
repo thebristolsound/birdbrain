@@ -4,7 +4,7 @@
 // server's 403 (#387). These cases pin the closed gap from the background side
 // — the popup itself never matches a pattern, it asks — plus the page-status
 // answer the rebuilt popup renders from.
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import type {
   ActiveSelectorsResult,
   CaptureServerStatus,
@@ -563,6 +563,61 @@ describe('per-case exclusion mirror (#400)', () => {
     expect(status?.blocked).toEqual({ reason: 'user', pattern: IGNORE_PATTERN })
     expect(status?.rulesLoaded).toBe(true)
     await restore()
+  })
+})
+
+// #681. Chrome calls back with no tab and sets lastError, for the length of the callback only.
+// A callback that never reads it leaves an unchecked-error warning in the worker console.
+describe('a tab that closed before the worker read it (#681)', () => {
+  const readLastError = vi.fn(() => ({ message: 'No tab with id: 50.' }))
+
+  beforeEach(() => {
+    readLastError.mockClear()
+    vi.spyOn(chrome.tabs, 'get').mockImplementation(((
+      _tabId: number,
+      callback: (tab?: chrome.tabs.Tab) => void
+    ) => {
+      Object.defineProperty(chrome.runtime, 'lastError', { configurable: true, get: readLastError })
+      try {
+        callback(undefined)
+      } finally {
+        Object.defineProperty(chrome.runtime, 'lastError', { configurable: true, value: undefined })
+      }
+    }) as typeof chrome.tabs.get)
+  })
+
+  afterEach(() => {
+    vi.mocked(chrome.tabs.get).mockRestore()
+  })
+
+  it('reads lastError and answers GET_PAGE_STATUS with a null URL', async () => {
+    const status = await ask<PopupPageStatus>({ type: 'GET_PAGE_STATUS', tabId: 50 })
+
+    expect(status).toEqual({
+      url: null,
+      blocked: null,
+      capturing: false,
+      lastCapture: null,
+      selectorSummary: null,
+      activeSelectorCount: 2,
+      rulesLoaded: true
+    })
+    expect(readLastError).toHaveBeenCalled()
+  })
+
+  it('reads lastError and answers MANUAL_CAPTURE with nothing started', async () => {
+    const pageSaves = mhtmlCallbacks.length
+
+    const response = await ask<ManualCaptureResponse>({
+      type: 'MANUAL_CAPTURE',
+      tabId: 50,
+      caseId: 'case-a'
+    })
+
+    expect(response).toEqual({ started: false, blocked: null, notReady: false })
+    expect(mhtmlCallbacks).toHaveLength(pageSaves)
+    expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
+    expect(readLastError).toHaveBeenCalled()
   })
 })
 

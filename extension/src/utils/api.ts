@@ -346,7 +346,7 @@ export async function createSelector(params: {
 
 /**
  * Whether the case already holds a Capture of `url` (#392). Carried as a POST
- * on purpose — the server's token guard fires on POST only (R23, #817).
+ * on purpose — the server's token guard lets a GET through (R23, #817).
  */
 export async function lookupCaptureByUrl(params: UrlLookup): Promise<UrlLookupResult> {
   return request('/api/captures/lookup', {

@@ -33,8 +33,8 @@ import {
 // it, not because anything below reads it, and `tags`/`capture_tags` plus the
 // four later `captures` columns are here because v34 rebuilds and reads them,
 // and `annotation_pins` because v39 alters it, and `selector_matches` because
-// v46 alters it. Every one of those exists in a real v24 database (v5, v11,
-// v17, v23).
+// v46 alters it, and `capture_archive_refs` because v50 adds an index to it.
+// Every one of those exists in a real v24 database (v5, v11, v17, v21, v23).
 function seedLegacyDb(dbPath: string): void {
   const raw = new Database(dbPath)
   raw.exec(`
@@ -63,6 +63,10 @@ function seedLegacyDb(dbPath: string): void {
       value TEXT NOT NULL, source_url TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE selector_matches (selector_id TEXT NOT NULL, capture_id TEXT NOT NULL,
       PRIMARY KEY (selector_id, capture_id));
+    CREATE TABLE capture_archive_refs (id TEXT PRIMARY KEY,
+      capture_id TEXT NOT NULL REFERENCES captures(id) ON DELETE CASCADE, snapshot_timestamp TEXT NOT NULL,
+      snapshot_url TEXT NOT NULL, original_url TEXT NOT NULL, digest TEXT, status_code INTEGER,
+      mime_type TEXT, checked_at TEXT NOT NULL, pinned_at TEXT NOT NULL);
     CREATE VIRTUAL TABLE captures_fts USING fts5(title, url, content);
   `)
   raw

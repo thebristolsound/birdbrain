@@ -89,9 +89,9 @@ const LOCALHOST_FILE_URLS: readonly string[] = [
 // but no fetch at all — so the frame denied nothing. What denied them was
 // src/renderer/index.html's CSP, under which a srcdoc document's opaque origin
 // matches no source expression; measured 0 in both the dev `http://` and packaged
-// `file://` shapes, and 9 for the same document with that CSP removed. That is one
-// unreferenced line of HTML, maintained for the app's own assets, with no test and
-// no comment recording that an evidence pane depended on it. These cases are the
+// `file://` shapes, and 9 for the same document with that CSP removed. That policy
+// is maintained for the app's own pages, and tests/rendererCsp.test.ts pins it for
+// them; it states nothing about an evidence pane. These cases are the
 // dependency replaced by something owned: the answers below are decided in
 // webviewPolicy.ts and fail here if it is loosened.
 const LIVE_SUBRESOURCES: readonly (readonly [string, string])[] = [

@@ -290,7 +290,7 @@ export const ExtensionNoteCreateSchema = ExtensionAttachBaseSchema.extend({
 export type ExtensionNoteCreate = z.infer<typeof ExtensionNoteCreateSchema>
 
 // POST /api/captures/lookup — a read carried as a POST on purpose: the token
-// guard fires on POST only, so a GET here would answer any local process
+// guard lets a GET through, so a GET here would answer any local process
 // without a token and leak whether a case holds a URL (R23, #817).
 export const UrlLookupSchema = z.object({
   caseId: z.string().min(1),

@@ -33,12 +33,14 @@ const SEEN_LIMIT = 200
 // back at every launch while no signed record confirms the Exhibit's id. A
 // failed Background Job already shows in the capture activity feed through its
 // `failed` event when a window is open, and a job whose progress could not be
-// recorded or shown goes on and ends as it would have.
+// recorded or shown goes on and ends as it would have. A failed Staging Pool
+// upload already shows through its mutation, which names the file and the reason.
 const LOG_ONLY: ReadonlySet<LogCode> = new Set<LogCode>([
   'ipc.request_refused',
   'ipc.request_threw',
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',
+  'staging.upload_failed',
   'exhibits.renumber_unconfirmed_id',
   'exhibits.thumbnail_unconfirmed_id',
   'backgroundRenderer.job_failed',

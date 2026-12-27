@@ -1401,6 +1401,10 @@ export const LOG_CODES = [
   // The row keeps the bare Case id as its path and is retried next launch.
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',
+  // An upload to the Staging Pool that stopped at a file (#2609). The refusal the
+  // renderer shows has one general code, so this line keeps the cause's own. A copy
+  // that could not be removed afterwards is a second line with the same stagingId.
+  'staging.upload_failed',
   // A Staging Pool commit (#1148) whose manifest append or row insert threw:
   // the entry was rolled back and the file returned to the pool, so this line
   // is the only record that the operator's commit did not land.

@@ -1513,6 +1513,37 @@ describe('caseArchive import', () => {
         expect(listWaybackRefs(mhtmlCaptureId)).toEqual([ref])
       }
     })
+
+    // #913: an earlier release stored a snapshot once per pin, and its archive carries each row.
+    it('verifies an archive that repeats a reference, and restores the earliest', async () => {
+      const row = { ...rowOf.captureArchiveRefs({}), capture_id: mhtmlCaptureId }
+      const path = join(tempDir, 'repeated-reference.birdbrain')
+      copyFileSync(archivePath, path)
+      rewriteDataJson(path, (data) => ({
+        ...data,
+        captureArchiveRefs: [
+          { ...row, id: 'late', checked_at: '2026-02-02T00:00:00.000Z', pinned_at: '2026-02-03' },
+          { ...row, id: 'early', checked_at: '2026-01-02T00:00:00.000Z', pinned_at: '2026-01-03' }
+        ]
+      }))
+      expect(inspectCaseArchive(path).verification.overallValid).toBe(true)
+
+      const { newCaseId, report } = await importCaseArchive(path)
+
+      expect(report.verification.overallValid).toBe(true)
+      const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!.id
+      expect(
+        getDb().prepare('SELECT * FROM capture_archive_refs WHERE capture_id = ?').all(restored)
+      ).toEqual([
+        {
+          ...row,
+          id: 'early',
+          capture_id: restored,
+          checked_at: '2026-01-02T00:00:00.000Z',
+          pinned_at: '2026-01-03'
+        }
+      ])
+    })
   })
 
   // A Capture whose id another Case holds in `exhibits` gets no row there of its own, which a

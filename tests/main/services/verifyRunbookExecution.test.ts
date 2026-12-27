@@ -3003,9 +3003,19 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     const { hash } = await ingestUnstamped()
     const tailed = Buffer.concat([tsa!.issueToken(hash), Buffer.from('\n')])
     appendStamp(tailed.toString('base64'), hash)
-    const run = runWithTools(await exportPackage('declared-tools'), DECLARED)
+    const dir = await exportPackage('declared-tools')
+    const run = runWithTools(dir, DECLARED)
     expect(run.status, run.output).toBe(0)
-    expect(run.output).not.toContain('not found')
+    expect(run.stderr).not.toContain('not found')
+
+    // The shell's message is on stderr and need not change the status, so the
+    // same package with a call to a tool nobody declares has to show it.
+    const path = join(dir, PACKAGE_ROOT_FILES.verifyScript)
+    writeFileSync(path, readFileSync(path, 'utf-8').replace('\n', '\nundeclared-tool || :\n'))
+    reindexFile(dir, PACKAGE_ROOT_FILES.verifyScript)
+    const undeclared = runWithTools(dir, DECLARED)
+    expect(undeclared.status, undeclared.output).toBe(0)
+    expect(undeclared.stderr).toMatch(/undeclared-tool.*not found/)
   })
 
   it.skipIf(!RUNS)('exits 2 rather than passing when any required tool is missing', () => {

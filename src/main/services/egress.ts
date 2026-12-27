@@ -1,4 +1,4 @@
-import { session as electronSession, type ProxyConfig, type Session } from 'electron'
+import { session as electronSession, type App, type ProxyConfig, type Session } from 'electron'
 import { getSettings } from '@main/services/settings'
 import type { EgressKind, EgressSetting, KnownEgress } from '@shared/types'
 
@@ -7,7 +7,8 @@ import type { EgressKind, EgressSetting, KnownEgress } from '@shared/types'
 // and the main-process requests (TSA, Wayback lookup, consent filter lists) go
 // through `egressFetch`. Each fails closed: with the proxy down, or the setting
 // unreadable, nothing goes out. Shared Case sync is the one exception (rule 1) and
-// does not read it.
+// does not read it. Spelling dictionary downloads, which Chromium would make on its
+// own, are off whatever the Egress is (`clearSpellingLanguages`).
 
 export function currentEgress(): EgressSetting {
   return getSettings().egress
@@ -62,6 +63,18 @@ export function proxyConfigFor(egress: KnownEgress): ProxyConfig {
  */
 export function webRtcPolicyFor(egress: EgressSetting): 'default' | 'disable_non_proxied_udp' {
   return egress.kind === 'direct' ? 'default' : 'disable_non_proxied_udp'
+}
+
+/**
+ * Clears the spelling languages of every session as it is created. On Linux a new session
+ * downloads a dictionary for its languages when the profile holds none, and the main window's
+ * session has no proxy, so that download left directly whatever the Egress was (#2592). Call
+ * this before the app is ready, at every launch: Electron fills an empty list again at the
+ * next one. Electron documents the call as doing nothing on macOS.
+ */
+export function clearSpellingLanguages(app: Pick<App, 'on'>): void {
+  // In the listener itself, with no await, so the list is empty before a download can start.
+  app.on('session-created', (ses) => ses.setSpellCheckerLanguages([]))
 }
 
 export async function applyEgressToSession(ses: Session, egress: KnownEgress): Promise<void> {

@@ -65,6 +65,7 @@ import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
 import { initSettings, getSettings, onEgressChange, onThemeChange } from '@main/services/settings'
 import {
+  clearSpellingLanguages,
   createRoutedSession,
   currentEgress,
   webRtcPolicyFor,
@@ -725,6 +726,9 @@ function guardEveryFrame(contents: Electron.WebContents, partition: string | nul
   contents.on('will-frame-navigate', guard)
   contents.on('will-redirect', guard)
 }
+
+// Before the app is ready, so that the first session is covered too.
+clearSpellingLanguages(app)
 
 // A single-instance lock is required so a deep link launched while the app is
 // already running routes into this process (via second-instance) instead of

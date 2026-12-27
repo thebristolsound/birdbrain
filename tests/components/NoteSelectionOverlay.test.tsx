@@ -19,6 +19,7 @@ import { NoteSelectionOverlay } from '@renderer/components/notes/selection/NoteS
 import type { NoteSelectionState } from '@renderer/components/notes/selection/useNoteSelection'
 import { RETRO_MAX_CAPTURES } from '@shared/constants'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { queryClient } from '@renderer/lib/queryClient'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 function wrap(children: ReactNode) {
@@ -319,7 +320,10 @@ describe('NoteSelectionOverlay', () => {
     fireEvent.click(screen.getByTestId('note-selection-confirm-submit'))
 
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("Couldn't create the selector", { cause: failure })
+      expect(notifyError).toHaveBeenCalledWith("Couldn't create the selector", {
+        code: 'mutation.failed',
+        cause: failure
+      })
     )
     expect(onDismiss).not.toHaveBeenCalled()
   })
@@ -342,8 +346,51 @@ describe('NoteSelectionOverlay', () => {
     fireEvent.click(screen.getByTestId('note-selection-confirm-submit'))
 
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("Couldn't apply the tag", { cause: failure })
+      expect(notifyError).toHaveBeenCalledWith("Couldn't apply the tag", {
+        code: 'mutation.failed',
+        cause: failure
+      })
     )
+  })
+
+  // #868: the app's own client, whose mutation cache reports every failed
+  // mutation that does not opt out. The bare client above cannot show a second
+  // notice.
+  describe('on the app query client', () => {
+    afterEach(() => queryClient.clear())
+
+    it.each([
+      { mode: 'selector', message: "Couldn't create the selector" },
+      { mode: 'tag', message: "Couldn't apply the tag" }
+    ] as const)('raises one notice when the $mode write fails', async ({ mode, message }) => {
+      const failure = new Error('nope')
+      const reject = vi.fn(async () => {
+        throw failure
+      })
+      fakeBridge({ selectors: { create: reject }, tags: { applyToNote: reject } })
+      const onDismiss = vi.fn()
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <NoteSelectionOverlay
+            caseId="case1"
+            resolveNoteId={async () => 'note1'}
+            selection={confirmState({ mode })}
+            onChoose={vi.fn()}
+            onDismiss={onDismiss}
+          />
+        </QueryClientProvider>
+      )
+      const submit = screen.getByTestId('note-selection-confirm-submit') as HTMLButtonElement
+      fireEvent.click(submit)
+
+      await waitFor(() => expect(notifyError).toHaveBeenCalledWith(message, expect.anything()))
+      await waitFor(() => expect(submit.disabled).toBe(false))
+      expect(notifyError.mock.calls).toEqual([
+        [message, { code: 'mutation.failed', cause: failure }]
+      ])
+      expect(onDismiss).not.toHaveBeenCalled()
+    })
   })
 
   it('shows the bar first and hands the chosen action back', () => {

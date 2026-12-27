@@ -308,17 +308,27 @@ describe('useServerStatus', () => {
 
   // #852: the extension attach routes bypass the mutation hooks, so this
   // listener is the only thing that refetches the case an operator is looking
-  // at. Both assertions name the keys the corresponding mutations invalidate.
-  it('invalidates tag caches when the extension applies a tag', () => {
+  // at. The tag case checks which cached reads go stale; the note case checks
+  // the keys the listener names.
+  it('stales every tag read when the extension applies a tag', () => {
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const tagReads = [
+      queryKeys.tagsList,
+      queryKeys.tagsForCapture('cap-4'),
+      queryKeys.tagsForCapture('cap-other'),
+      queryKeys.tagsForNote('note-other'),
+      queryKeys.tagUsageCounts('case-4'),
+      queryKeys.tagCountForCase('case-4'),
+      queryKeys.tagCaptureMatrix('case-4')
+    ]
+    for (const key of tagReads) queryClient.setQueryData<unknown>(key, [])
     renderHook(() => useServerStatus())
     act(() => handlers.extensionAttach?.({ kind: 'tag', caseId: 'case-4', captureId: 'cap-4' }))
 
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.tags })
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.tagsForCapture('cap-4') })
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tags', 'usageCounts'] })
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tags', 'caseCount'] })
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tags', 'captureMatrix'] })
+    // The event carries no tag id, so the listener cannot tell an existing tag
+    // from a deleted one the apply restored on other captures and notes.
+    const fresh = tagReads.filter((key) => !queryClient.getQueryState(key)?.isInvalidated)
+    expect(fresh).toEqual([])
     // A tag apply changes no note, and refetching the notes views on it would
     // hide a real drift behind a refetch that happens to succeed.
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.notes('case-4') })

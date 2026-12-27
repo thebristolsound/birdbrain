@@ -15,6 +15,7 @@ import {
   CaptureTextPanel,
   type TextHighlight
 } from '@renderer/components/captures/CaptureTextPanel'
+import { queryClient } from '@renderer/lib/queryClient'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const TEXT = 'the funds moved to meridian-trust.com overnight'
@@ -23,8 +24,7 @@ let createSelector: ReturnType<typeof vi.fn>
 let findOrCreate: ReturnType<typeof vi.fn>
 let addToCapture: ReturnType<typeof vi.fn>
 
-function renderPanel() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderPanel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <CaptureTextPanel caseId="case1" captureId="cap1" heading="Evidence page" content={TEXT} />
@@ -161,6 +161,32 @@ describe('CaptureTextPanel', () => {
       expect(notifyError).toHaveBeenCalledWith("Couldn't apply the tag", expect.anything())
     )
     expect(screen.getByTestId('note-selection-confirm')).toBeTruthy()
+  })
+
+  // #868: through the app's own client, whose mutation cache also reports.
+  describe('on the app query client', () => {
+    afterEach(() => queryClient.clear())
+
+    it.each([
+      { step: 'findOrCreate', write: () => findOrCreate },
+      { step: 'addToCapture', write: () => addToCapture }
+    ])('raises one notice when $step fails', async ({ write }) => {
+      const failure = new Error('gone')
+      write().mockRejectedValueOnce(failure)
+      renderPanel(queryClient)
+      selectInPanel('meridian-trust.com')
+      fireEvent.click(screen.getByTestId('note-selection-tag'))
+      const submit = screen.getByTestId('note-selection-confirm-submit') as HTMLButtonElement
+      fireEvent.click(submit)
+
+      await waitFor(() => expect(notifyError).toHaveBeenCalled())
+      await waitFor(() => expect(submit.disabled).toBe(false))
+      expect(write()).toHaveBeenCalledOnce()
+      expect(notifyError.mock.calls).toEqual([
+        ["Couldn't apply the tag", { code: 'mutation.failed', cause: failure }]
+      ])
+      expect(screen.getByTestId('note-selection-confirm')).toBeTruthy()
+    })
   })
 })
 

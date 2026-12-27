@@ -3,14 +3,14 @@ import { QueryClient } from '@tanstack/react-query'
 import {
   invalidateAfterTagApply,
   invalidateTagCounts,
-  tagCapturesWithAnyQueryOptions
+  tagCapturesWithAnyQueryOptions,
+  tagsQueryOptions
 } from '@renderer/lib/api/tags'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../fakeBridge'
 
-// The invalidation lists the tag mutations and the extension-attach listener
-// share (#852). Asserted here, beside the mutations, so the two callers cannot
-// drift apart without a failing test.
+// What a membership write by the tag mutations stales, and what the
+// extension-attach listener stales (#852).
 describe('tag cache invalidation', () => {
   const spyOnClient = () => {
     const client = new QueryClient()
@@ -36,30 +36,33 @@ describe('tag cache invalidation', () => {
     ])
   })
 
-  // An extension apply is find-or-create plus attach, so it stales the tag list
-  // (a new tag may exist), that capture's tags, and every count.
-  it('covers the tag list, the capture the tag landed on, and the counts', () => {
+  // An extension apply is find-or-create plus attach, and the event carries no
+  // tag id. The tag may be a deleted one the apply restored, which shows again on
+  // every capture and note that kept it, so one prefix covers them all.
+  it('invalidates the whole tag prefix after an extension apply', () => {
     const { client, keys } = spyOnClient()
 
     invalidateAfterTagApply(client, 'cap-1')
 
-    expect(keys()).toEqual([
-      queryKeys.tags,
-      queryKeys.tagsForCapture('cap-1'),
-      ['tags', 'usageCounts'],
-      ['tags', 'caseCount'],
-      ['tags', 'captureMatrix'],
-      ['tags', 'capturesWithAnyTag'],
-      ['tags', 'selectionCounts']
-    ])
+    expect(keys()).toEqual([queryKeys.tags])
   })
 
-  it('scopes the per-capture invalidation to the capture it was given', () => {
-    const { client, keys } = spyOnClient()
+  // Read off the cache rather than the call list, so this holds whichever keys
+  // the function names (#876).
+  it('stales an unrelated capture and every note after an extension apply', () => {
+    const client = new QueryClient()
+    const isStale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
+    const keys = [
+      tagsQueryOptions.queryKey,
+      queryKeys.tagsForCapture('cap-1'),
+      queryKeys.tagsForCapture('cap-2'),
+      queryKeys.tagsForNote('note-1')
+    ]
+    for (const key of keys) client.setQueryData<unknown>(key, [])
 
     invalidateAfterTagApply(client, 'cap-1')
 
-    expect(keys()).not.toContainEqual(queryKeys.tagsForCapture('cap-2'))
+    expect(keys.map(isStale)).toEqual([true, true, true, true])
   })
 })
 

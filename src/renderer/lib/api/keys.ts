@@ -26,7 +26,11 @@ export const queryKeys = {
   captureFavorites: (caseId: string) => ['captures', 'favorites', caseId] as const,
   search: (caseId: string, query: string) => ['search', caseId, query] as const,
   fieldSearch: (caseId: string, query: string) => ['search', 'fields', caseId, query] as const,
+  // Prefix over every tag read. A write to a tag itself (create, update, delete,
+  // merge) invalidates it; no query registers under it, so a write to one note's
+  // or one capture's tags can name `tagsList` without staling the rest (#876).
   tags: ['tags'] as const,
+  tagsList: ['tags', 'list'] as const,
   tagsForCapture: (captureId: string) => ['tags', 'capture', captureId] as const,
   tagCountForCase: (caseId: string) => ['tags', 'caseCount', caseId] as const,
   tagUsageCounts: (caseId: string) => ['tags', 'usageCounts', caseId] as const,

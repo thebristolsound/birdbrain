@@ -72,7 +72,7 @@ export function CaptureTextPanel({
   const hostRef = useRef<HTMLDivElement | null>(null)
   const markRef = useRef<HTMLElement | null>(null)
   const { selection, onSelectionEnd, openConfirm, dismiss } = useNoteSelection(hostRef)
-  const { findOrCreate, addToCapture } = useTagsMutations(caseId)
+  const { findOrCreate, addToCapture } = useTagsMutations(caseId, { toast: false })
 
   const tag: SelectionTagWrite = {
     hint: CAPTURE_TAG_HINT,

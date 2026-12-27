@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  MutationObserver,
+  QueryClient,
+  QueryClientProvider,
+  type MutationMeta
+} from '@tanstack/react-query'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { casesQueryOptions, caseQueryOptions, useCasesMutations } from '@renderer/lib/api/cases'
 import {
@@ -21,6 +26,9 @@ import {
   tagsForCaptureQueryOptions,
   tagCountForCaseQueryOptions,
   tagUsageCountsForCaseQueryOptions,
+  tagCaptureMatrixQueryOptions,
+  tagCapturesWithAnyQueryOptions,
+  tagSelectionCountsQueryOptions,
   useTagsMutations
 } from '@renderer/lib/api/tags'
 import {
@@ -104,7 +112,10 @@ function installBirdbrainMock() {
       delete: fn(),
       addToCapture: fn(),
       removeFromCapture: fn(),
-      addToCaptures: vi.fn().mockResolvedValue({ affected: 2 })
+      addToCaptures: vi.fn().mockResolvedValue({ affected: 2 }),
+      findOrCreate: fn(),
+      applyToNote: vi.fn().mockResolvedValue({ tag: { id: 't1', name: 't' } }),
+      merge: fn()
     },
     selectors: {
       list: fn(),
@@ -565,6 +576,116 @@ describe('useTagsMutations', () => {
     })
     expect(invalidatedKeys(invalidate)).toContainEqual(['tags'])
   })
+
+  // #876: an unspied client, because what matters is which cached reads go stale
+  // under prefix matching, not which keys the hook names.
+  describe('against a cache holding every tag read', () => {
+    const TAG_READS = {
+      list: tagsQueryOptions.queryKey,
+      note1: queryKeys.tagsForNote('note1'),
+      note2: queryKeys.tagsForNote('note2'),
+      cap1: tagsForCaptureQueryOptions('cap1').queryKey,
+      cap2: tagsForCaptureQueryOptions('cap2').queryKey,
+      caseCount: tagCountForCaseQueryOptions('c1').queryKey,
+      usageCounts: tagUsageCountsForCaseQueryOptions('c1').queryKey,
+      captureMatrix: tagCaptureMatrixQueryOptions('c1').queryKey,
+      capturesWithAnyTag: tagCapturesWithAnyQueryOptions('c1', ['t1']).queryKey,
+      selectionCounts: tagSelectionCountsQueryOptions('c1', ['cap1', 'cap2']).queryKey
+    }
+    const EVERY_READ = Object.keys(TAG_READS)
+
+    function setupSeeded() {
+      const client = new QueryClient()
+      for (const key of Object.values(TAG_READS)) client.setQueryData<unknown>(key, 'seeded')
+      // The tag main reports applying, so the list vouches for it.
+      client.setQueryData(TAG_READS.list, [{ id: 't1', name: 't', color: '#336699' }])
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children)
+      const { result } = renderHook(() => useTagsMutations('c1'), { wrapper })
+      const stale = () =>
+        Object.entries(TAG_READS)
+          .filter(([, key]) => client.getQueryState(key)?.isInvalidated)
+          .map(([name]) => name)
+      return { client, result, stale }
+    }
+
+    it('stales only the list and the note when the tagged note has no capture', async () => {
+      const { result, stale } = setupSeeded()
+      expect(stale()).toEqual([])
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(['list', 'note1'])
+    })
+
+    it('also stales the capture and the membership reads when main tagged a capture', async () => {
+      api.tags.applyToNote.mockResolvedValue({ tag: { id: 't1', name: 't' }, captureId: 'cap1' })
+      const { result, stale } = setupSeeded()
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'note2' && name !== 'cap2'))
+    })
+
+    // Applying a name can restore a deleted tag, which then shows again on every
+    // capture and note that kept it. The list leaves deleted tags out, so a tag
+    // it does not hold may be a restored one.
+    it('stales every tag read when the applied tag is not in the cached list', async () => {
+      api.tags.applyToNote.mockResolvedValue({ tag: { id: 't-restored', name: 'old' } })
+      const { result, stale } = setupSeeded()
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 'old' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ)
+    })
+
+    it('stales every tag read when the tag list was never read', async () => {
+      const { client, result, stale } = setupSeeded()
+      client.removeQueries({ queryKey: TAG_READS.list })
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'list'))
+    })
+
+    it('stales every tag read when the cached list holds the tag but is invalidated', async () => {
+      const { client, result, stale } = setupSeeded()
+      await client.invalidateQueries({ queryKey: TAG_READS.list })
+      expect(stale()).toEqual(['list'])
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ)
+    })
+
+    // Per-capture and per-note lists hold tag names and colors, so a write to the
+    // tag itself can stale any of them.
+    it.each<[string, (tags: ReturnType<typeof useTagsMutations>) => Promise<unknown>]>([
+      ['create', (tags) => tags.create.mutateAsync({ name: 't' })],
+      ['findOrCreate', (tags) => tags.findOrCreate.mutateAsync({ name: 't' })],
+      ['update', (tags) => tags.update.mutateAsync({ id: 't1', name: 'n' })],
+      ['remove', (tags) => tags.remove.mutateAsync('t1')],
+      ['merge', (tags) => tags.merge.mutateAsync({ sourceId: 't1', targetId: 't2' })]
+    ])('stales every tag read on %s', async (_name, run) => {
+      const { result, stale } = setupSeeded()
+
+      await act(async () => {
+        await run(result.current)
+      })
+
+      expect(stale()).toEqual(EVERY_READ)
+    })
+  })
 })
 
 describe('useSelectorsMutations', () => {
@@ -589,6 +710,70 @@ describe('useSelectorsMutations', () => {
       // Not a prefix of ['selectors', 'c1'], so it needs its own line (#1203).
       expect(keys).toContainEqual(['selectors', 'matchingCaptures', 'c1'])
     }
+  })
+})
+
+// #868: a caller that reports its own failures opts out for its hook instance
+// only, so the other callers of the same mutation still get the global notice.
+describe('the global failure notice on the shared tag and selector writes', () => {
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children)
+
+  beforeEach(() => {
+    vi.mocked(notify.error).mockClear()
+    api.selectors.create.mockRejectedValue(new Error('disk full'))
+    api.tags.findOrCreate.mockRejectedValue(new Error('disk full'))
+    api.tags.addToCapture.mockRejectedValue(new Error('disk full'))
+  })
+  afterEach(() => queryClient.clear())
+
+  const failEach = async (options?: { toast: false }) => {
+    const { result } = renderHook(
+      () => ({
+        selectors: useSelectorsMutations('c1', options),
+        tags: useTagsMutations('c1', options)
+      }),
+      { wrapper }
+    )
+    const { selectors, tags } = result.current
+    await act(async () => {
+      const failed = await Promise.allSettled([
+        selectors.create.mutateAsync({ caseId: 'c1', pattern: 'p', isRegex: false }),
+        tags.findOrCreate.mutateAsync({ name: 't' }),
+        tags.addToCapture.mutateAsync({ captureId: 'cap1', tagId: 't1' })
+      ])
+      expect(failed.map(({ status }) => status)).toEqual(['rejected', 'rejected', 'rejected'])
+    })
+    return vi.mocked(notify.error).mock.calls.map(([message]) => message)
+  }
+
+  it('is raised once per failure by default, and not for a caller that opted out', async () => {
+    expect(await failEach({ toast: false })).toEqual([])
+    expect((await failEach()).sort()).toEqual([
+      "Couldn't add tag to capture.",
+      "Couldn't create selector.",
+      "Couldn't create tag."
+    ])
+  })
+
+  // At run time a wrong value or a misspelled field still raises the notice, so
+  // the type is what catches it: pnpm typecheck fails if either line compiles.
+  it('is silenced only by the exact opt-out, which the meta type enforces', async () => {
+    const optOut: MutationMeta = { toast: false }
+    // @ts-expect-error toast is a boolean
+    const wrongValue: MutationMeta = { toast: 'false' }
+    // @ts-expect-error no such field
+    const misspelled: MutationMeta = { toats: false }
+
+    const notices = async (meta: MutationMeta) => {
+      vi.mocked(notify.error).mockClear()
+      const mutationFn = () => Promise.reject(new Error('disk full'))
+      await new MutationObserver(queryClient, { mutationFn, meta }).mutate().catch(() => undefined)
+      return vi.mocked(notify.error).mock.calls.length
+    }
+    expect(await notices(optOut)).toBe(0)
+    expect(await notices(wrongValue)).toBe(1)
+    expect(await notices(misspelled)).toBe(1)
   })
 })
 

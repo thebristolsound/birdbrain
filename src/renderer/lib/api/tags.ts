@@ -11,7 +11,7 @@ import { SIGNAL_COVERAGE_CAPTURES } from '@shared/constants'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 export const tagsQueryOptions = queryOptions({
-  queryKey: queryKeys.tags,
+  queryKey: queryKeys.tagsList,
   queryFn: () => birdbrain.tags.list()
 })
 
@@ -68,8 +68,7 @@ export const tagSelectionCountsQueryOptions = (caseId: string, captureIds: strin
 
 // Every read derived from tag membership: the Signals coverage strip, both
 // count badges, the capture list's tag filter and the batch picker's
-// indicator. Module-level so the extension-attach listener invalidates the
-// same list the mutations do rather than a copy of it (#852).
+// indicator.
 export function invalidateTagCounts(client: QueryClient): void {
   client.invalidateQueries({ queryKey: ['tags', 'usageCounts'] })
   client.invalidateQueries({ queryKey: ['tags', 'caseCount'] })
@@ -78,20 +77,29 @@ export function invalidateTagCounts(client: QueryClient): void {
   client.invalidateQueries({ queryKey: queryKeys.tagSelectionCountsAll })
 }
 
-// What an extension `POST /api/tags/apply` stales in an open case (#852). The
-// route is find-or-create then attach, so it is the `create` and `addToCapture`
-// mutations' key sets together — those are the writes it performs, and this
-// mirrors them deliberately. Note that under React Query's prefix matching the
-// `queryKeys.tags` line already subsumes the other two; that is #876's finding
-// about the tag key shape, open and repo-wide, so this states the intent the
-// mutations state and changes with them when #876 restructures the keys.
-export function invalidateAfterTagApply(client: QueryClient, captureId: string): void {
+// What an extension `POST /api/tags/apply` stales in an open case (#852): every
+// tag read. The route is find-or-create then attach, and creating a name can
+// restore a deleted tag, which then shows again on every capture and note that
+// kept it. The event names the capture and carries no tag id, so the renderer
+// cannot tell a restored tag from an existing one, and the capture goes unread.
+export const invalidateAfterTagApply: (client: QueryClient, captureId: string) => void = (
+  client
+) => {
   client.invalidateQueries({ queryKey: queryKeys.tags })
-  client.invalidateQueries({ queryKey: queryKeys.tagsForCapture(captureId) })
-  invalidateTagCounts(client)
 }
 
-export function useTagsMutations(caseId?: string) {
+// Whether the cached tag list shows this tag already existed. The list leaves
+// deleted tags out, so a tag that was just created or restored is not in it. A
+// list that was never read, or that is waiting for a refetch, proves nothing.
+function listVouchesForTag(client: QueryClient, tagId: string): boolean {
+  const list = client.getQueryState(tagsQueryOptions.queryKey)
+  if (!list || list.isInvalidated) return false
+  return list.data?.some((tag) => tag.id === tagId) ?? false
+}
+
+// `toast: false` is for a caller that reports these failures itself (#868). It is
+// per hook instance, so the other callers keep the global notice.
+export function useTagsMutations(caseId?: string, { toast }: { toast?: false } = {}) {
   const queryClient = useQueryClient()
 
   const invalidateCounts = () => invalidateTagCounts(queryClient)
@@ -99,13 +107,13 @@ export function useTagsMutations(caseId?: string) {
   const create = useMutation({
     mutationFn: (params: CreateTagParams) => birdbrain.tags.create(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'create tag' }
+    meta: { action: 'create tag', toast }
   })
 
   const update = useMutation({
     mutationFn: (params: UpdateTagParams) => birdbrain.tags.update(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'update tag' }
+    meta: { action: 'update tag', toast }
   })
 
   const remove = useMutation({
@@ -114,7 +122,7 @@ export function useTagsMutations(caseId?: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.tags })
       invalidateCounts()
     },
-    meta: { action: 'delete tag' }
+    meta: { action: 'delete tag', toast }
   })
 
   const addToCapture = useMutation({
@@ -124,7 +132,7 @@ export function useTagsMutations(caseId?: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsForCapture(vars.captureId) })
       invalidateCounts()
     },
-    meta: { action: 'add tag to capture' }
+    meta: { action: 'add tag to capture', toast }
   })
 
   const removeFromCapture = useMutation({
@@ -134,7 +142,7 @@ export function useTagsMutations(caseId?: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsForCapture(vars.captureId) })
       invalidateCounts()
     },
-    meta: { action: 'remove tag from capture' }
+    meta: { action: 'remove tag from capture', toast }
   })
 
   // Batch tag-apply (#394). Needs the hook's caseId for the same-case guard;
@@ -154,7 +162,7 @@ export function useTagsMutations(caseId?: string) {
       }
       invalidateCounts()
     },
-    meta: { action: 'add tag to captures' }
+    meta: { action: 'add tag to captures', toast }
   })
 
   // Batch untag (#665), the counterpart of addToCaptures above and with the
@@ -174,7 +182,7 @@ export function useTagsMutations(caseId?: string) {
       }
       invalidateCounts()
     },
-    meta: { action: 'remove tag from captures' }
+    meta: { action: 'remove tag from captures', toast }
   })
 
   // Create-or-reuse by name (#665). Separate from `create` rather than
@@ -184,25 +192,32 @@ export function useTagsMutations(caseId?: string) {
   const findOrCreate = useMutation({
     mutationFn: (params: CreateTagParams) => birdbrain.tags.findOrCreate(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'create tag' }
+    meta: { action: 'create tag', toast }
   })
 
   // Note-level tag apply (#391). Named by string, not by id: main resolves
   // create-or-reuse, so the renderer never has to decide whether the tag it is
-  // about to name already exists. The capture invalidation is conditional on
-  // what main reports it actually did — an unanchored note touches no capture.
+  // about to name already exists. The capture and membership invalidations are
+  // conditional on what main reports it actually did: an unanchored note touches
+  // no capture, and the counts and the matrix read capture tags only.
+  // That scope holds only for a tag that already existed: a created or restored
+  // one is a write to the tag itself, so it stales every tag read.
   const applyToNote = useMutation({
     mutationFn: ({ noteId, name }: { noteId: string; name: string }) =>
       birdbrain.tags.applyToNote({ noteId, name }),
     onSuccess: (data, vars) => {
+      if (!listVouchesForTag(queryClient, data.tag.id)) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.tags })
+        return
+      }
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsForNote(vars.noteId) })
-      queryClient.invalidateQueries({ queryKey: queryKeys.tags })
+      queryClient.invalidateQueries({ queryKey: queryKeys.tagsList })
       if (data.captureId) {
         queryClient.invalidateQueries({ queryKey: queryKeys.tagsForCapture(data.captureId) })
+        invalidateCounts()
       }
-      invalidateCounts()
     },
-    meta: { action: 'apply tag to note' }
+    meta: { action: 'apply tag to note', toast }
   })
 
   // Merge source into target (#828). One prefix invalidation: every tag query
@@ -212,7 +227,7 @@ export function useTagsMutations(caseId?: string) {
   const merge = useMutation({
     mutationFn: (params: MergeTagsParams) => birdbrain.tags.merge(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
-    meta: { action: 'merge tags' }
+    meta: { action: 'merge tags', toast }
   })
 
   return {

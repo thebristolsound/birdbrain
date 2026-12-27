@@ -56,6 +56,7 @@ import { createStoredZip } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import { IMPORT_ID_MAP_FILENAME, MANIFEST_FILENAME } from '@shared/constants'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
+import type { StagingFile } from '@shared/types'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 
 // Known-answer tests for the Staging Pool (#1148, ADR-0024). Frozen here:
@@ -296,21 +297,23 @@ describe('staging pool', () => {
       }
 
       // Saves the first file's row and runs `fail` in place of the second insert.
-      function failSecondInsert(fail: (row: stagingRepo.InsertStagingFileParams) => never): void {
+      function failSecondInsert(
+        fail: (row: stagingRepo.InsertStagingFileParams) => StagingFile
+      ): void {
         const { insertStagingFile } = stagingRepo
         vi.spyOn(stagingRepo, 'insertStagingFile')
           .mockImplementationOnce(insertStagingFile)
           .mockImplementationOnce(fail)
       }
 
-      // Runs `act` once the second file's upload has started and before its bytes are copied.
-      function duringSecondFile(act: () => void): CaptureStore {
+      // Runs `act` once the nth file's upload has started and before its bytes are copied.
+      function duringFile(nth: number, act: () => void): CaptureStore {
         let files = 0
         return {
           ...defaultCaptureStore,
           stagingPaths: (id, fileName) => {
             files += 1
-            if (files === 2) act()
+            if (files === nth) act()
             return defaultCaptureStore.stagingPaths(id, fileName)
           }
         }
@@ -355,7 +358,9 @@ describe('staging pool', () => {
       it('logs a copy it could not remove and keeps the first failure in the notice', async () => {
         const cause = diskFull()
         const logged = vi.spyOn(logger, 'error')
+        let failedId = ''
         failSecondInsert((row) => {
+          failedId = row.id!
           // A folder at the path refuses the unlink for every user, root included.
           const copy = join(storageRoot, row.path)
           unlinkSync(copy)
@@ -369,17 +374,41 @@ describe('staging pool', () => {
             'b.pdf was not added: database or disk is full. 1 file before it is in the Staging Pool.'
         })
 
+        const context = { stagingId: ident(failedId) }
+        expect(logged.mock.calls).toEqual([
+          ['staging', 'staging.upload_failed', context, cause],
+          [
+            'staging',
+            'staging.upload_failed',
+            context,
+            expect.objectContaining({ syscall: 'unlink' })
+          ]
+        ])
+      })
+
+      it('does not log a failed removal when the copy is already gone', async () => {
+        const cause = diskFull()
+        const logged = vi.spyOn(logger, 'error')
+        failSecondInsert((row) => {
+          unlinkSync(join(storageRoot, row.path))
+          throw cause
+        })
+
+        await expect(uploadToStaging(caseId, twoFiles())).rejects.toThrow('disk is full')
+
         expect(logged.mock.calls.map(([, code, , err]) => [code, err])).toEqual([
-          ['staging.upload_failed', cause],
-          ['staging.upload_failed', expect.objectContaining({ syscall: 'unlink' })]
+          ['staging.upload_failed', cause]
         ])
       })
 
       it("writes the cause's own code to the log, and no file name, path or message", async () => {
         initLogger(tempDir, 's1')
-        failStatements((sql) => sql.includes('INSERT INTO staging_files'), diskFull())
+        const source = sourceFile('b.pdf', PDF)
+        const cause = diskFull()
+        cause.message += `, copyfile '${source}' -> '${storageRoot}'`
+        failStatements((sql) => sql.includes('INSERT INTO staging_files'), cause)
 
-        await expect(uploadToStaging(caseId, [sourceFile('b.pdf', PDF)])).rejects.toThrow()
+        await expect(uploadToStaging(caseId, [source])).rejects.toThrow(source)
 
         const entries = readRecentEntries(10)
         expect(entries).toHaveLength(1)
@@ -408,7 +437,7 @@ describe('staging pool', () => {
       })
 
       it('does not count files whose Case was deleted during the upload', async () => {
-        const store = duringSecondFile(() => deleteCase(caseId))
+        const store = duringFile(2, () => deleteCase(caseId))
 
         const err = await uploadToStaging(caseId, twoFiles(), { store }).catch((e: unknown) => e)
 
@@ -416,12 +445,45 @@ describe('staging pool', () => {
           code: 'STAGING_UPLOAD_FAILED',
           message: 'b.pdf was not added: the Case was deleted.'
         })
-        // The first file's copy stays, as every file of a deleted Case does.
+        // Only the row is deleted here, so the first file's copy is still on disk; the second's
+        // is not.
         expect(poolFiles()).toHaveLength(1)
       })
 
+      it('reports a deleted Case once when its folder was removed during the upload', async () => {
+        const logged = vi.spyOn(logger, 'error')
+        const { insertStagingFile } = stagingRepo
+        failSecondInsert((row) => {
+          deleteCase(caseId)
+          rmSync(caseDir, { recursive: true })
+          return insertStagingFile(row)
+        })
+
+        await expect(uploadToStaging(caseId, twoFiles())).rejects.toMatchObject({
+          code: 'STAGING_UPLOAD_FAILED',
+          message: 'b.pdf was not added: the Case was deleted.'
+        })
+
+        expect(logged.mock.calls.map(([, code]) => code)).toEqual(['staging.upload_failed'])
+        expect(existsSync(caseDir)).toBe(false)
+      })
+
+      it('says the Case was deleted when the Case cannot be looked up', async () => {
+        const store = duringFile(2, () => {
+          deleteCase(caseId)
+          failStatements(
+            (sql) => sql.startsWith('SELECT * FROM cases'),
+            new Error('disk I/O error')
+          )
+        })
+
+        await expect(uploadToStaging(caseId, twoFiles(), { store })).rejects.toMatchObject({
+          message: 'b.pdf was not added: the Case was deleted.'
+        })
+      })
+
       it('says the Case was deleted when the file also fails for another reason', async () => {
-        const store = duringSecondFile(() => deleteCase(caseId))
+        const store = duringFile(2, () => deleteCase(caseId))
 
         await expect(
           uploadToStaging(caseId, [sourceFile('a.pdf', PDF), sourceFile('big.bin', OVER_1_MB)], {
@@ -432,7 +494,7 @@ describe('staging pool', () => {
       })
 
       it('makes no claim about an earlier file that left the pool during the upload', async () => {
-        const store = duringSecondFile(() => {
+        const store = duringFile(2, () => {
           stagingRepo.deleteStagingFile(listStagingFiles(caseId)[0].id)
         })
 
@@ -443,6 +505,22 @@ describe('staging pool', () => {
           })
         ).rejects.toMatchObject({
           message: 'big.bin was not added: it is over the 1 MB limit.'
+        })
+      })
+
+      it('counts only the earlier files that are still in the pool', async () => {
+        const store = duringFile(3, () => {
+          stagingRepo.deleteStagingFile(listStagingFiles(caseId)[0].id)
+        })
+
+        await expect(
+          uploadToStaging(caseId, [...twoFiles(), sourceFile('big.bin', OVER_1_MB)], {
+            store,
+            maxSizeBytes: ONE_MB
+          })
+        ).rejects.toMatchObject({
+          message:
+            'big.bin was not added: it is over the 1 MB limit. 1 file before it is in the Staging Pool.'
         })
       })
 

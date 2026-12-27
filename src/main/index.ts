@@ -128,7 +128,12 @@ import {
 } from '@main/services/logger'
 import { code, ident, tag } from '@main/services/logSafe'
 import { detectInstallFormat } from '@main/services/diagnostics'
-import { markCleanExit, markCrashed, startSession } from '@main/services/sessionLog'
+import {
+  markCleanExit,
+  markCrashed,
+  recordRefusedLaunch,
+  startSession
+} from '@main/services/sessionLog'
 import {
   IPC_CHANNELS,
   type DeepLinkTarget,
@@ -744,6 +749,13 @@ disableDnsPrefetch(app.commandLine)
 // spawning a second window.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
+  // Otherwise nothing says that a second installed copy, perhaps of another version, was opened
+  // and handed over to the running one (#654).
+  recordRefusedLaunch(sessionLogDir(), {
+    version: app.getVersion(),
+    platform: process.platform,
+    installFormat: detectInstallFormat(app.isPackaged)
+  })
   app.quit()
 } else {
   registerProtocolClient()

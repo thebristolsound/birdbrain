@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   takeUncleanSession,
   markCleanExit,
   markCrashed,
+  readRefusedLaunches,
   readSessions,
+  recordRefusedLaunch,
   startSession,
   currentSession
 } from '@main/services/sessionLog'
@@ -145,5 +147,102 @@ describe('sessionLog', () => {
       JSON.stringify([{ sessionId: 'truncated-abc', crashed: true }])
     )
     expect(takeUncleanSession(dir)?.sessionId).toBe('truncated-abc')
+  })
+})
+
+// A launch that found the app already running and closed (#654).
+describe('refused launches', () => {
+  const REFUSED = { version: '1.0.1', platform: 'linux', installFormat: 'appimage' }
+  const refusedFile = (): string => join(dir, 'refused-launches.json')
+
+  it('records a refused launch without touching the running session', () => {
+    const running = startSession(dir, INFO)
+    const sessions = readFileSync(join(dir, 'sessions.json'), 'utf8')
+    const lock = readFileSync(join(dir, 'session.lock'), 'utf8')
+
+    for (let i = 0; i < 25; i++) recordRefusedLaunch(dir, { ...REFUSED, version: `1.0.${i}` })
+
+    // The newest 20, oldest first.
+    expect(readRefusedLaunches(dir).map((r) => r.version)).toEqual(
+      Array.from({ length: 20 }, (_, i) => `1.0.${i + 5}`)
+    )
+    expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessions)
+    expect(readFileSync(join(dir, 'session.lock'), 'utf8')).toBe(lock)
+    expect(currentSession()).toBe(running.sessionId)
+    expect(takeUncleanSession(dir)).toBeNull()
+
+    markCleanExit(dir)
+    expect(readSessions(dir)).toMatchObject([{ sessionId: running.sessionId, cleanExit: true }])
+    expect(existsSync(join(dir, 'session.lock'))).toBe(false)
+  })
+
+  it('leaves an earlier crash to be offered by the next real launch', () => {
+    const crashed = startSession(dir, INFO)
+    markCrashed(dir)
+    recordRefusedLaunch(dir, REFUSED)
+    startSession(dir, INFO)
+    expect(takeUncleanSession(dir)?.sessionId).toBe(crashed.sessionId)
+  })
+
+  it('holds the time, version, platform and install format, and nothing else', () => {
+    const before = Date.now()
+    recordRefusedLaunch(dir, REFUSED)
+
+    const written = JSON.parse(readFileSync(refusedFile(), 'utf8'))
+    expect(written).toEqual([{ at: expect.any(String), ...REFUSED }])
+    expect(Date.parse(written[0].at)).toBeGreaterThanOrEqual(before)
+    expect(Date.parse(written[0].at)).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('creates a missing logs folder', () => {
+    const logs = join(dir, 'not-yet', 'logs')
+    recordRefusedLaunch(logs, REFUSED)
+    expect(readRefusedLaunches(logs)).toMatchObject([REFUSED])
+  })
+
+  it('does not throw when the logs folder cannot be written', () => {
+    writeFileSync(join(dir, 'unwritable'), '')
+    const logs = join(dir, 'unwritable', 'logs')
+    expect(() => recordRefusedLaunch(logs, REFUSED)).not.toThrow()
+    expect(readRefusedLaunches(logs)).toEqual([])
+  })
+
+  it.each(['{ not json', '{}', 'null', ''])('starts again from a corrupt file: %j', (content) => {
+    writeFileSync(refusedFile(), content)
+    expect(readRefusedLaunches(dir)).toEqual([])
+    expect(() => recordRefusedLaunch(dir, REFUSED)).not.toThrow()
+    expect(readRefusedLaunches(dir)).toMatchObject([REFUSED])
+  })
+
+  // The snapshot carries these into a bug report, so a field this module never writes stays out.
+  it('reads back only its own fields and drops an entry with no time', () => {
+    writeFileSync(
+      refusedFile(),
+      JSON.stringify([null, 7, {}, { at: 't1', argv: ['birdbrain://case/x'], version: 3 }])
+    )
+    expect(readRefusedLaunches(dir)).toEqual([
+      { at: 't1', version: 'unknown', platform: 'unknown', installFormat: 'unknown' }
+    ])
+  })
+})
+
+// `src/main/index.ts` is outside the unit runner, so its wiring is read from source, as
+// tests/main/webviewBlockedRequests.test.ts does for the request filter.
+describe('the refused launch in index.ts', () => {
+  const boot = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf-8')
+
+  it('is recorded before the refused process quits', () => {
+    const opening = 'if (!gotSingleInstanceLock) {'
+    expect(boot.split(opening)).toHaveLength(2)
+    const start = boot.indexOf(opening)
+    const refused = boot.slice(start, boot.indexOf('\n} else {', start))
+
+    expect(refused).toContain('recordRefusedLaunch(sessionLogDir(), ')
+    expect(refused).toContain('version: app.getVersion()')
+    expect(refused).toContain('platform: process.platform')
+    expect(refused).toContain('installFormat: detectInstallFormat(app.isPackaged)')
+    expect(refused).not.toMatch(/argv|await/)
+    expect(refused.indexOf('recordRefusedLaunch(')).toBeLessThan(refused.indexOf('app.quit()'))
+    expect(boot.match(/recordRefusedLaunch\(/g)).toHaveLength(1)
   })
 })

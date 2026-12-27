@@ -94,7 +94,8 @@ const snapshot: DiagnosticsSnapshot = {
   },
   slowOps: [],
   keyProtection: { signingKey: 'protected' },
-  trustedTimestamping: { enabled: true }
+  trustedTimestamping: { enabled: true },
+  refusedLaunches: []
 }
 
 const cleanReport: UnreconciledDeletionReport = {
@@ -191,6 +192,43 @@ describe('DiagnosticsPanel storage folder action', () => {
     expect(
       (screen.getByRole('button', { name: 'Export logs' }) as HTMLButtonElement).disabled
     ).toBe(false)
+  })
+
+  // #654. On the same tab as the running copy's Version and Install values.
+  it('lists each launch that found Birdbrain already open', async () => {
+    const at = ['2026-08-04T09:30:00.000Z', '2026-08-03T18:00:00.000Z']
+    fakeBridge({
+      diagnostics: {
+        get: vi.fn().mockResolvedValue({
+          ...snapshot,
+          refusedLaunches: [
+            { at: at[0], version: '1.2.4', platform: 'linux', installFormat: 'appimage' },
+            { at: at[1], version: '1.2.2', platform: 'linux', installFormat: 'deb' }
+          ]
+        }),
+        unreconciledDeletions
+      }
+    })
+    renderPanel()
+
+    const heading = await screen.findByRole('heading', { name: 'Launches while already open' })
+    const section = within(heading.parentElement!)
+    expect(section.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+      `${new Date(at[0]).toLocaleString()}Version 1.2.4 · appimage`,
+      `${new Date(at[1]).toLocaleString()}Version 1.2.2 · deb`
+    ])
+    expect(
+      section.getByText(
+        'Birdbrain was already open, so each of these launches handed over to it and closed.'
+      )
+    ).toBeDefined()
+    expect(screen.getByText('1.2.3')).toBeDefined()
+  })
+
+  it('leaves the section out when no launch found Birdbrain already open', async () => {
+    renderPanel()
+    await screen.findByText('Protected')
+    expect(screen.queryByText('Launches while already open')).toBeNull()
   })
 
   it('shows the signing key as protected from the snapshot', async () => {

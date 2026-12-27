@@ -980,6 +980,15 @@ export interface DiagnosticsSlowOp {
 // starting, so there is no unset state. See #414.
 export type KeyProtectionState = 'protected' | 'plaintext'
 
+// A launch that found Birdbrain already running, handed over to it and quit (#654). It holds no
+// arguments, links or paths: the snapshot goes into bug reports.
+export interface RefusedLaunch {
+  at: string
+  version: string
+  platform: string
+  installFormat: string
+}
+
 export interface DiagnosticsSnapshot {
   generatedAt: string
   app: {
@@ -1027,6 +1036,8 @@ export interface DiagnosticsSnapshot {
   trustedTimestamping: {
     enabled: boolean
   }
+  // The newest 20 launches the single-instance lock refused, newest first.
+  refusedLaunches: RefusedLaunch[]
 }
 
 // Whether the storage folder takes a write (#1184). Kept out of DiagnosticsSnapshot:

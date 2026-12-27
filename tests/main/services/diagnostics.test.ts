@@ -1,13 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { DiagnosticsEnv } from '@main/services/diagnostics'
 
-// The default env collector touches electron/db/storage; tests always inject a
-// fake collector, so mock electron to keep the module import inert.
-vi.mock('electron', () => ({ app: {} }))
-vi.mock('@main/services/db/diagnosticsRepo', () => ({ getDbDiagnostics: vi.fn() }))
+let logDir = ''
+
+// The default env collector touches electron/db/storage. Every test but the last
+// describe's injects a fake collector; that one runs the default over these mocks.
+vi.mock('electron', () => ({
+  app: { getAppMetrics: () => [], getVersion: () => '1.2.3', isPackaged: false }
+}))
+vi.mock('@main/services/db/diagnosticsRepo', () => ({
+  getDbDiagnostics: vi.fn(() => ({ dbPath: '' }))
+}))
+vi.mock('@main/services/logger', async (importActual) => ({
+  ...(await importActual<typeof import('@main/services/logger')>()),
+  getLogDir: () => logDir
+}))
 vi.mock('@main/services/storage', () => ({ getStorageRoot: vi.fn(() => '/storage') }))
 
 import { createDiagnosticsService } from '@main/services/diagnostics'
+import { recordRefusedLaunch } from '@main/services/sessionLog'
 
 const FAKE_ENV: DiagnosticsEnv = {
   app: {
@@ -33,7 +47,22 @@ const FAKE_ENV: DiagnosticsEnv = {
     extractedData: 50
   },
   keyProtection: { signingKey: 'protected' },
-  trustedTimestamping: { enabled: true }
+  trustedTimestamping: { enabled: true },
+  // Oldest first, as the file holds them.
+  refusedLaunches: [
+    {
+      at: '2026-07-25T08:00:00.000Z',
+      version: '1.0.0',
+      platform: 'linux',
+      installFormat: 'deb'
+    },
+    {
+      at: '2026-07-25T09:00:00.000Z',
+      version: '1.0.2',
+      platform: 'linux',
+      installFormat: 'appimage'
+    }
+  ]
 }
 
 function makeService() {
@@ -71,6 +100,33 @@ describe('diagnostics service — snapshot shape', () => {
       collectEnv: () => ({ ...FAKE_ENV, trustedTimestamping: { enabled: false } })
     })
     expect(svc.snapshot().trustedTimestamping.enabled).toBe(false)
+  })
+})
+
+// #654. A launch that found the app already running and closed.
+describe('diagnostics service — refused launches', () => {
+  beforeEach(() => {
+    logDir = mkdtempSync(join(tmpdir(), 'bb-diagnostics-'))
+  })
+
+  afterEach(() => {
+    rmSync(logDir, { recursive: true, force: true })
+  })
+
+  it('returns the refused launches, newest first', () => {
+    const snap = makeService().snapshot()
+    expect(snap.refusedLaunches.map((r) => r.version)).toEqual(['1.0.2', '1.0.0'])
+    expect(snap.refusedLaunches[0]).toEqual(FAKE_ENV.refusedLaunches[1])
+  })
+
+  it('reads them from the logs folder by default', () => {
+    const svc = createDiagnosticsService()
+    expect(svc.snapshot().refusedLaunches).toEqual([])
+
+    const refused = { version: '1.0.1', platform: 'linux', installFormat: 'deb' }
+    recordRefusedLaunch(logDir, refused)
+
+    expect(svc.snapshot().refusedLaunches).toEqual([{ at: expect.any(String), ...refused }])
   })
 })
 

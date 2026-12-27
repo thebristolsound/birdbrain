@@ -74,7 +74,15 @@ const SNAPSHOT = {
     }
   ],
   keyProtection: { signingKey: 'protected' },
-  trustedTimestamping: { enabled: true }
+  trustedTimestamping: { enabled: true },
+  refusedLaunches: [
+    {
+      at: '2026-07-25T09:45:00.000Z',
+      version: '1.0.2',
+      platform: 'win32',
+      installFormat: 'nsis'
+    }
+  ]
 } satisfies DiagnosticsSnapshot
 
 const SESSIONS: SessionRecord[] = [
@@ -126,6 +134,18 @@ describe('buildBugReport', () => {
     const zip = buildBugReport(INPUT, deps).toString('utf8')
     expect(zip).toContain('Captured a page')
     expect(zip).toContain('install-abc')
+  })
+
+  // #654. Beside the running copy's own version and install format, in one entry.
+  it('carries the refused launches in diagnostics.json', () => {
+    // The entries are stored uncompressed, so diagnostics.json is its own JSON text in the zip.
+    const text = buildBugReport(INPUT, deps).toString('utf8')
+    const json = JSON.stringify(redactSnapshot(SNAPSHOT), null, 2)
+    expect(text).toContain(json)
+    expect(JSON.parse(json)).toMatchObject({
+      app: { version: '1.0.1', installFormat: 'nsis' },
+      refusedLaunches: SNAPSHOT.refusedLaunches
+    })
   })
 
   it('never includes a database, a capture, or a settings file', () => {

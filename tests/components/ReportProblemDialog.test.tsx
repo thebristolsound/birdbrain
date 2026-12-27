@@ -45,6 +45,15 @@ describe('ReportProblemDialog', () => {
     ).toBeTruthy()
   })
 
+  // #654. The snapshot in diagnostics.json carries them.
+  it('names the launches that found Birdbrain already open', () => {
+    render(<ReportProblemDialog open onOpenChange={() => {}} />)
+    const entry = screen.getByText('diagnostics.json').closest('li')
+    expect(entry?.textContent).toContain(
+      'the last 20 launches that found Birdbrain already open (when, and their version, platform and install format)'
+    )
+  })
+
   // The log keeps stack frames, relative to the app's own folder (logSafe.ts).
   it('says what the log holds and what it leaves out', () => {
     render(<ReportProblemDialog open onOpenChange={() => {}} />)

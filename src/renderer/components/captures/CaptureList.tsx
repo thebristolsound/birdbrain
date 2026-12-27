@@ -106,9 +106,10 @@ export function CaptureList({
     return map
   }, [captures, matchingSelectorsResults])
 
-  // These cost a row its star or its Selector badge and not the row, so they show above the rows.
-  const rowsFailure = failedRead(
-    ['favorites', favoritesRead],
+  // These cost a row its star or its Selector badge and not the row, so they show above the rows,
+  // one notice for each kind: a single one would name only the first that failed.
+  const favoritesFailure = failedRead(['favorites', favoritesRead])
+  const matchesFailure = failedRead(
     ...matchingSelectorsResults.map((read) => ['matching selectors', read] as const)
   )
 
@@ -469,7 +470,8 @@ export function CaptureList({
         />
       )}
 
-      {rowsFailure && <ReadFailed {...rowsFailure} compact className="px-3 py-1.5" />}
+      {favoritesFailure && <ReadFailed {...favoritesFailure} compact className="px-3 py-1.5" />}
+      {matchesFailure && <ReadFailed {...matchesFailure} compact className="px-3 py-1.5" />}
 
       {/* Scrollable capture list */}
       <div className="flex flex-1 flex-col gap-[var(--d-listgap)] overflow-y-auto px-2 pb-[18px] pt-[var(--d-listgap)]">

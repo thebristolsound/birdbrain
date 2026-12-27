@@ -210,6 +210,28 @@ describe('CaptureList when a selector-match read fails', () => {
   })
 })
 
+describe('CaptureList when the favorites and the selector matches both fail', () => {
+  it('names each failure, and each Retry reads only its own', async () => {
+    listFavorites.mockImplementationOnce(locked)
+    getMatchingSelectors.mockImplementationOnce(locked)
+    renderList()
+
+    await waitFor(() => expect(screen.getAllByTestId('read-failed')).toHaveLength(2))
+    const [favorites, matches] = screen.getAllByTestId('read-failed')
+    expect(favorites.textContent).toContain('Failed to load favorites: database is locked')
+    expect(matches.textContent).toContain('Failed to load matching selectors: database is locked')
+
+    fireEvent.click(within(matches).getByRole('button', { name: 'Retry' }))
+    expect((await screen.findByTestId('capture-item-selector-name')).textContent).toBe('acme')
+    expect(screen.getByTestId('read-failed').textContent).toContain('Failed to load favorites')
+    expect(listFavorites).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'Unfavorite capture' })).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+})
+
 describe('CaptureList while the selector matches are being read', () => {
   it('holds a blank chip in each row until its read answers', async () => {
     let answer = () => {}

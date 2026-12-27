@@ -878,6 +878,70 @@ test.describe('stored-page viewer links', () => {
     expect(sentinel.requests).toEqual([])
   })
 
+  // #915. The guest's keys never reach the document around it, so the main process reports a copy
+  // key pressed there with nothing selected, and leaves the key to Chromium in every case.
+  test('Ctrl+C in the guest copies the Capture URL, or the text selected there', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(120000)
+    await recordGuestEvents(electronApp)
+    await openLinksCapture(page, sentinel, fileTarget)
+    await waitForGuestLoad(electronApp)
+    const viewer = (await page.getByTestId('mhtml-viewer').boundingBox())!
+    // Longer than a click takes to reach the guest, or the read of its selection to answer.
+    const settle = () => page.waitForTimeout(700)
+    // The window's own clicks, so focus moves as an Operator's does, right of every link.
+    const click = async (frame: 'main' | 'sub') => {
+      await page.mouse.click(viewer.x + 330, viewer.y + rowY('absolute', frame))
+      await settle()
+    }
+    const pressKey = (keyCode: string, modifiers: Modifier[] = ['control']) =>
+      electronApp.evaluate(
+        ({ webContents }, { keyCode, modifiers }) => {
+          const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+          if (!guest) throw new Error('no guest webContents')
+          guest.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+          guest.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+        },
+        { keyCode, modifiers }
+      )
+    const pressCopy = async (modifiers?: Modifier[]) => {
+      await electronApp.evaluate(({ clipboard }) => clipboard.writeText('from before'))
+      await pressKey('C', modifiers)
+    }
+    const copied = () => electronApp.evaluate(({ clipboard }) => clipboard.readText())
+    const notice = page.getByText('Copied URL', { exact: true })
+
+    // Selected text first, so the notice has not been shown yet.
+    await click('main')
+    await pressKey('A')
+    await pressCopy()
+    await expect.poll(copied).toContain('main absolute')
+    await settle()
+    expect(await copied()).toContain('main absolute')
+    await expect(notice).toHaveCount(0)
+
+    // Focus in the embedded frame: what is selected there is unknown to the main document. The
+    // first click clears the main document's own selection.
+    await click('main')
+    await click('sub')
+    await pressCopy()
+    await settle()
+    expect(await copied()).toBe('from before')
+    await expect(notice).toHaveCount(0)
+
+    await click('main')
+    await pressCopy(['control', 'shift'])
+    await settle()
+    expect(await copied()).toBe('from before')
+
+    await pressCopy()
+    await expect.poll(copied).toBe(`${sentinel.origin}/page.html`)
+    await expect(notice).toHaveCount(1)
+    expect(sentinel.requests).toEqual([])
+  })
+
   test('the Links tab lists both frames’ links from the stored archive', async ({ page }) => {
     test.setTimeout(120000)
     await openLinksCapture(page, sentinel, fileTarget)

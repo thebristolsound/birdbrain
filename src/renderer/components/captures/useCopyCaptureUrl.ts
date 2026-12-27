@@ -59,8 +59,14 @@ export function useCopyCaptureUrl(capture: Capture | null): () => void {
       void copyCaptureUrl(url)
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [url])
+    // A key pressed inside a page viewer's guest never reaches this window. The main process
+    // sees it there, and sends this event when nothing is selected in the guest (#915).
+    const stopGuest = window.birdbrain.onGuestCopyUrl(copyUrl)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      stopGuest()
+    }
+  }, [url, copyUrl])
 
   return copyUrl
 }

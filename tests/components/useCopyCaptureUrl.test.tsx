@@ -12,6 +12,7 @@ vi.mock('@renderer/lib/notify', () => ({
 }))
 
 import { copyCaptureUrl, useCopyCaptureUrl } from '@renderer/components/captures/useCopyCaptureUrl'
+import { fakeBridge } from '../renderer/fakeBridge'
 
 const capture: Capture = {
   id: 'cap1',
@@ -26,6 +27,8 @@ const capture: Capture = {
 }
 
 let writeText: ReturnType<typeof vi.fn>
+// The live subscriptions to the main process's report of a copy key pressed inside a guest.
+let guestCopyUrl: Set<() => void>
 
 function stubClipboard(impl: () => Promise<void>) {
   writeText = vi.fn(impl)
@@ -46,6 +49,13 @@ function stubSelection(isCollapsed: boolean) {
 
 beforeEach(() => {
   stubClipboard(async () => undefined)
+  guestCopyUrl = new Set()
+  fakeBridge({
+    onGuestCopyUrl: (callback: () => void) => {
+      guestCopyUrl.add(callback)
+      return () => guestCopyUrl.delete(callback)
+    }
+  })
 })
 
 afterEach(() => {
@@ -249,5 +259,61 @@ describe('useCopyCaptureUrl', () => {
     press('c', { ctrlKey: true })
 
     expect(writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/second')
+  })
+
+  // #915: a key pressed inside a page viewer's guest arrives from the main process.
+  describe('a copy key pressed inside a guest', () => {
+    const pressInGuest = () => act(async () => guestCopyUrl.forEach((callback) => callback()))
+
+    it('copies the capture URL and says so once', async () => {
+      renderHook(() => useCopyCaptureUrl(capture))
+
+      await pressInGuest()
+
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(capture.url)
+      expect(notifySuccess).toHaveBeenCalledExactlyOnceWith('Copied URL')
+    })
+
+    it('says so for a capture carrying no URL', async () => {
+      renderHook(() => useCopyCaptureUrl({ ...capture, url: '' }))
+
+      await pressInGuest()
+
+      expect(writeText).not.toHaveBeenCalled()
+      expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(
+        'Nothing was copied: the stored URL is empty'
+      )
+    })
+
+    it('copies nothing with no capture selected', async () => {
+      renderHook(() => useCopyCaptureUrl(null))
+
+      await pressInGuest()
+
+      expect(writeText).not.toHaveBeenCalled()
+      expect(notifyWarn).not.toHaveBeenCalled()
+    })
+
+    it('follows the selection to another capture', async () => {
+      const { rerender } = renderHook(({ c }: { c: Capture }) => useCopyCaptureUrl(c), {
+        initialProps: { c: capture }
+      })
+
+      rerender({ c: { ...capture, id: 'cap2', url: 'https://example.com/second' } })
+      await pressInGuest()
+
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/second')
+    })
+
+    it('stops listening once the surface unmounts', async () => {
+      const { unmount } = renderHook(() => useCopyCaptureUrl(capture))
+      expect(guestCopyUrl.size).toBe(1)
+
+      unmount()
+      await pressInGuest()
+
+      expect(guestCopyUrl.size).toBe(0)
+      expect(writeText).not.toHaveBeenCalled()
+    })
   })
 })

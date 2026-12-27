@@ -181,6 +181,19 @@ export function beginSession(caseId: string): void {
   running.set(caseId, (running.get(caseId) ?? 0) + 1)
 }
 
+function endSession(caseId: string): void {
+  const count = (running.get(caseId) ?? 1) - 1
+  if (count > 0) running.set(caseId, count)
+  else running.delete(caseId)
+}
+
+// Ends a session whose Case was deleted while it ran (#2653). It writes nothing: the status files
+// live in the Case directory, and writing one would create that directory again.
+export function abandonSession(caseId: string): void {
+  endSession(caseId)
+  reached.delete(caseId)
+}
+
 export interface SessionOutcome {
   peerInstallationId: string | null
   transfer: { entries: number; blobs: number; bytes: number }
@@ -202,9 +215,7 @@ export interface SessionOutcome {
 // Records a finished session in the Case's file: the transfer, the error if
 // any, and the peer's last session.
 export function finishSession(caseId: string, outcome: SessionOutcome): void {
-  const count = (running.get(caseId) ?? 1) - 1
-  if (count > 0) running.set(caseId, count)
-  else running.delete(caseId)
+  endSession(caseId)
   const now = new Date().toISOString()
   const { peerInstallationId, transfer, error, heads } = outcome
   if (peerInstallationId !== null) {

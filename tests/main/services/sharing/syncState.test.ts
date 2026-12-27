@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { restoreDatabase } from '@main/services/db/dbRestore'
-import { createCase } from '@main/services/db/caseRepo'
+import { createCase, deleteCase } from '@main/services/db/caseRepo'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { createNote } from '@main/services/db/noteRepo'
 import { createTag } from '@main/services/db/tagRepo'
@@ -21,6 +21,7 @@ import { allocateLocalVersion } from '@main/services/sharing/workingRows'
 import {
   MEMBERS_FILENAME,
   SYNC_STATE_FILENAME,
+  abandonSession,
   beginSession,
   finishSession,
   forgetReached,
@@ -430,6 +431,27 @@ describe('sync state (#1512)', () => {
     expect(file.members[2]).toMatchObject({ memberCode: 'RV', role: 'member', revokedAtIndex: 3 })
     expect(file.members[0]).toMatchObject({ publicKeyPem: getPublicKeyPem(), role: 'owner' })
     expect(existsSync(join(caseDir(), `${MEMBERS_FILENAME}.partial`))).toBe(false)
+  })
+
+  it('abandonSession ends the session of a deleted Case and creates no folder (#2653)', () => {
+    share()
+    finishSession(caseId, {
+      peerInstallationId: PEER_ID,
+      transfer: { entries: 0, blobs: 0, bytes: 0 },
+      error: null,
+      heads: {}
+    })
+    beginSession(caseId)
+    expect(getSyncState(caseId)).toMatchObject({ phase: 'syncing', peersReachable: 1 })
+    abandonSession(caseId)
+    // Read while the roster is still there, so the count is the forgotten peer's.
+    expect(getSyncState(caseId)).toMatchObject({ phase: 'idle', peersReachable: 0 })
+
+    beginSession(caseId)
+    deleteCase(caseId)
+    rmSync(caseDir(), { recursive: true })
+    abandonSession(caseId)
+    expect(existsSync(caseDir())).toBe(false)
   })
 
   it('writes no file for a Case nobody shared', () => {

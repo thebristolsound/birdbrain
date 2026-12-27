@@ -24,6 +24,7 @@ import {
   captureEgressOf,
   createRoutedSession,
   clearSpellingLanguages,
+  disableDnsPrefetch,
   egressFetch,
   EgressUnavailableError,
   knownEgress,
@@ -88,6 +89,16 @@ describe('clearSpellingLanguages', () => {
     app.emit('session-created', second)
     expect(second.setSpellCheckerLanguages.mock.calls).toEqual([[[]]])
     expect(first.setSpellCheckerLanguages).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('disableDnsPrefetch', () => {
+  it('sets one Blink switch for the whole app', () => {
+    const commandLine = { appendSwitch: vi.fn() }
+    disableDnsPrefetch(commandLine)
+    expect(commandLine.appendSwitch.mock.calls).toEqual([
+      ['blink-settings', 'dnsPrefetchingEnabled=false']
+    ])
   })
 })
 

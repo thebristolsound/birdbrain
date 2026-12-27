@@ -68,6 +68,7 @@ import {
   clearSpellingLanguages,
   createRoutedSession,
   currentEgress,
+  disableDnsPrefetch,
   webRtcPolicyFor,
   type RoutedSession
 } from '@main/services/egress'
@@ -727,8 +728,9 @@ function guardEveryFrame(contents: Electron.WebContents, partition: string | nul
   contents.on('will-redirect', guard)
 }
 
-// Before the app is ready, so that the first session is covered too.
+// Before the app is ready, so that the first session and the first renderer are covered too.
 clearSpellingLanguages(app)
+disableDnsPrefetch(app.commandLine)
 
 // A single-instance lock is required so a deep link launched while the app is
 // already running routes into this process (via second-instance) instead of

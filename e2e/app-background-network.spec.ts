@@ -1,13 +1,15 @@
 import { test, expect, launchBirdbrain, readyPage } from './fixtures/electronApp'
-import { createCase } from './fixtures/seed'
+import { createCase, mhtmlPage, seedCapture, serverToken } from './fixtures/seed'
 import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'fs/promises'
 import { createServer } from 'http'
-import type { AddressInfo } from 'net'
+import { createServer as createTcpServer, type AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 import { prepareProfile } from '../scripts/dev-seed/profile.mjs'
+import { createStoredZip } from '@main/services/zip'
+import { readStoredZip } from '@main/services/zipRead'
 import { LEGACY_HTML_PARTITION, MHTML_PARTITION, WAYBACK_PARTITION } from '@shared/constants'
 
 // What Chromium sends on its own, outside every request filter and session proxy (#2592, #935).
@@ -201,6 +203,314 @@ test.describe('spelling dictionary', () => {
     expect(await dictionaryFiles(profile)).toEqual([])
     const run = await dictionaryRequests(profile, join(dir, 'proxy.json'), 'proxy')
     expect(run).toEqual(NOTHING)
+  })
+})
+
+type HintedWindow = 'viewer' | 'render' | 'archive' | 'control'
+
+const HINTED_DOMAIN = 'background-network.invalid'
+
+// One host for each window, hint and frame, so a lookup names what caused it.
+function hint(rel: string, frame: string, where: HintedWindow): string {
+  return `<link rel="${rel}" href="http://${frame}.${rel}.${where}.${HINTED_DOMAIN}/">`
+}
+
+/** A page with both hints in the document and in each kind of frame that needs no request. */
+function hintedPage(where: HintedWindow, loopback: string): string {
+  const hints = (frame: string) =>
+    hint('dns-prefetch', frame, where) +
+    hint('preconnect', frame, where) +
+    `<link rel="preconnect" href="${loopback}">`
+  const data = (frame: string) => `data:text/html,${encodeURIComponent(hints(frame))}`
+  return `<!doctype html><html><head><title>${where} page</title>
+<meta http-equiv="x-dns-prefetch-control" content="on">
+${hints('page')}</head><body><p>STORED TEXT</p>
+<iframe src="${data('data')}"></iframe>
+<iframe srcdoc='${hints('srcdoc')}'></iframe>
+<iframe sandbox srcdoc='${hints('sandbox')}'></iframe>
+<iframe sandbox="allow-scripts" src="${data('sandboxed-data')}"></iframe>
+</body></html>`
+}
+
+/** A loopback server that counts connections, whether or not they ask for anything. */
+async function startConnectionCounter() {
+  let connections = 0
+  const server = createTcpServer((socket) => {
+    connections += 1
+    socket.on('error', () => {})
+    socket.destroy()
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    connections: () => connections,
+    stop: () => new Promise((resolve) => server.close(resolve))
+  }
+}
+
+/** The title of the page in the viewer's guest and the kinds of its frames, once there is one. */
+async function guestPage(app: ElectronApplication) {
+  return app.evaluate(({ webContents }) => {
+    const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+    if (!guest || guest.isLoading()) return null
+    const frames = guest.mainFrame.framesInSubtree.map(({ url }) => url.split(/[:,]/)[0])
+    return { title: guest.getTitle(), frames }
+  })
+}
+
+/**
+ * Loads `file` in a window with the web preferences of a background render
+ * (backgroundRenderer.ts) on a fresh partition, and returns the kinds of its frames.
+ */
+async function loadInRenderWindow(
+  app: ElectronApplication,
+  file: string,
+  additionalArguments?: string[]
+) {
+  return app.evaluate(
+    async ({ BrowserWindow }, { file, additionalArguments }) => {
+      const win = new BrowserWindow({
+        show: false,
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          partition: `hinted-${Date.now()}`,
+          backgroundThrottling: false,
+          offscreen: true,
+          ...(additionalArguments ? { additionalArguments } : {})
+        }
+      })
+      await win.loadFile(file)
+      const frames = win.webContents.mainFrame.framesInSubtree
+      return {
+        title: win.webContents.getTitle(),
+        frames: frames.map(({ url }) => url.split(/[:,]/)[0])
+      }
+    },
+    { file, additionalArguments }
+  )
+}
+
+const LOADED_FRAMES = ['file', 'data', 'about', 'about', 'data']
+
+// Exports the Case, turns its one MHTML Capture into a pre-v11 HTML Capture that holds `html`,
+// and imports the result: the way a legacy Capture still arrives (#1708).
+async function importAsLegacy(
+  app: ElectronApplication,
+  page: Page,
+  caseId: string,
+  archivePath: string,
+  html: string
+): Promise<string> {
+  type Bridge = {
+    birdbrain: {
+      cases: {
+        exportArchive: (caseId: string) => Promise<unknown>
+        importArchive: (path: string, overrideTamper: boolean) => Promise<{ newCaseId: string }>
+      }
+    }
+  }
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath: path })
+  }, archivePath)
+  await page.evaluate(
+    (id) => (window as unknown as Bridge).birdbrain.cases.exportArchive(id),
+    caseId
+  )
+  const entries = readStoredZip(await readFile(archivePath))
+  const data = JSON.parse(entries.get('data.json')!.toString('utf-8'))
+  const [capture] = data.captures as Record<string, unknown>[]
+  Object.assign(capture, { format: 'html', mhtml_path: null, html_path: null })
+  const out: { name: string; data: string | Buffer }[] = [...entries]
+    .filter(([name]) => name !== `files/${capture.id}.mhtml`)
+    .map(([name, bytes]) => ({
+      name,
+      data: name === 'data.json' ? JSON.stringify(data, null, 2) : bytes
+    }))
+  out.push({ name: `files/${capture.id}.html`, data: html })
+  await writeFile(archivePath, createStoredZip(out))
+  return page.evaluate(
+    async (path) =>
+      (await (window as unknown as Bridge).birdbrain.cases.importArchive(path, true)).newCaseId,
+    archivePath
+  )
+}
+
+async function openOnlyCapture(page: Page, caseId: string): Promise<void> {
+  // The seed and the import went round the renderer, so a reload reads the Case fresh.
+  await page.reload()
+  await page.waitForSelector('[data-testid="app-ready"]', { timeout: 15000 })
+  await page.evaluate((id) => {
+    window.location.hash = `/cases/${id}/captures`
+  }, caseId)
+  const rows = page.getByTestId('capture-item')
+  await expect(rows).toHaveCount(1, { timeout: 15000 })
+  await rows.first().click()
+  await page.getByRole('tab', { name: 'Page', exact: true }).click()
+}
+
+test.describe('network hints in a stored page', () => {
+  let dir: string
+  let counter: Awaited<ReturnType<typeof startConnectionCounter>>
+
+  test.beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'birdbrain-hints-'))
+    counter = await startConnectionCounter()
+  })
+
+  test.afterEach(async () => {
+    await counter.stop()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  async function writePage(where: HintedWindow): Promise<string> {
+    const file = join(dir, `${where}.html`)
+    await writeFile(file, hintedPage(where, counter.origin))
+    return file
+  }
+
+  // The last window of a launch, with prefetching on. A window's own arguments do not reach the
+  // process its sandboxed frames run in, so the app's switch goes too.
+  async function openControl(app: ElectronApplication, page: Page): Promise<void> {
+    await app.evaluate(({ app }) => app.commandLine.removeSwitch('blink-settings'))
+    const loaded = await loadInRenderWindow(app, await writePage('control'), [
+      '--blink-settings=dnsPrefetchingEnabled=true'
+    ])
+    expect(loaded, 'the page with the hints loads in the control window').toEqual({
+      title: 'control page',
+      frames: LOADED_FRAMES
+    })
+    await page.waitForTimeout(2000)
+  }
+
+  /** The hinted hosts Chromium looked up, by window, each cut to its frame and hint. */
+  async function hintedLookups(logPath: string): Promise<Record<HintedWindow, string[]>> {
+    // The log names a host with its scheme.
+    const urls = await logged(logPath, 'HOST_RESOLVER_MANAGER_JOB', 'host', (url) =>
+      url.endsWith(`.dns-prefetch.control.${HINTED_DOMAIN}`)
+    )
+    const from = (where: HintedWindow) => {
+      const suffix = `.${where}.${HINTED_DOMAIN}`
+      const own = urls.filter((url) => url.endsWith(suffix))
+      return [
+        ...new Set(own.map((url) => url.replace(/^\w+:\/\//, '').slice(0, -suffix.length)))
+      ].sort()
+    }
+    return {
+      viewer: from('viewer'),
+      render: from('render'),
+      archive: from('archive'),
+      control: from('control')
+    }
+  }
+
+  test('cause no lookup and no connection from the viewer or a background render', async () => {
+    test.setTimeout(120000)
+    const logPath = join(dir, 'net-log.json')
+    const app = await launchLogged(await quietProfile(dir), logPath)
+    let preconnects: string[]
+    let connectionsFromHints: number
+    try {
+      const page = await readyPage(app)
+      const sourceId = await createCase(page, 'Hinted source')
+      const url = 'https://legacy.invalid/page'
+      await seedCapture(page, sourceId, await serverToken(page), {
+        slug: 'hinted',
+        url,
+        mhtml: mhtmlPage(url, '<html><body>placeholder</body></html>')
+      })
+      const caseId = await importAsLegacy(
+        app,
+        page,
+        sourceId,
+        join(dir, 'legacy.birdbrain'),
+        hintedPage('viewer', counter.origin)
+      )
+      await app.evaluate(({ session }, partition) => {
+        const urls: string[] = []
+        Object.assign(globalThis, { preconnects: urls })
+        session.fromPartition(partition).on('preconnect', (_event, url) => urls.push(url))
+      }, LEGACY_HTML_PARTITION)
+      await openOnlyCapture(page, caseId)
+      await expect(page.getByTestId('legacy-html-viewer')).toBeVisible({ timeout: 15000 })
+      await expect
+        .poll(() => guestPage(app), {
+          message: 'the page with the hints loads in the viewer',
+          timeout: 15000
+        })
+        .toEqual({ title: 'viewer page', frames: LOADED_FRAMES })
+
+      const rendered = await loadInRenderWindow(app, await writePage('render'))
+      expect(rendered, 'the page with the hints loads in the render window').toEqual({
+        title: 'render page',
+        frames: LOADED_FRAMES
+      })
+      await page.waitForTimeout(2000)
+      await openControl(app, page)
+
+      preconnects = await app.evaluate(
+        () => (globalThis as unknown as { preconnects: string[] }).preconnects
+      )
+      connectionsFromHints = counter.connections()
+      // The counter does count a preconnect that the app itself makes.
+      await app.evaluate(({ session }, url) => {
+        session.fromPartition('preconnect-control').preconnect({ url, numSockets: 1 })
+      }, counter.origin)
+      await expect
+        .poll(() => counter.connections(), {
+          message: 'session.preconnect() reaches the loopback server',
+          timeout: 15000
+        })
+        .toBeGreaterThan(connectionsFromHints)
+    } finally {
+      await app.close()
+    }
+
+    const { control, viewer, render } = await hintedLookups(logPath)
+    expect(preconnects).toContain(counter.origin)
+    expect({ viewer, render, connectionsFromHints }).toEqual({
+      viewer: [],
+      render: [],
+      connectionsFromHints: 0
+    })
+    // Every kind of frame looks its host up with prefetching on, and `preconnect` never does.
+    expect(control).toEqual([
+      'data.dns-prefetch',
+      'page.dns-prefetch',
+      'sandbox.dns-prefetch',
+      'sandboxed-data.dns-prefetch',
+      'srcdoc.dns-prefetch'
+    ])
+  })
+
+  // A guard, not a proof of the switch: Chromium ignores both hints in an archive document.
+  test('cause no lookup from an MHTML Capture', async () => {
+    test.setTimeout(120000)
+    const logPath = join(dir, 'net-log.json')
+    const app = await launchLogged(await quietProfile(dir), logPath)
+    try {
+      const page = await readyPage(app)
+      const caseId = await createCase(page, 'Hinted archive')
+      const url = 'https://archive.invalid/page'
+      await seedCapture(page, caseId, await serverToken(page), {
+        slug: 'hinted-archive',
+        url,
+        mhtml: mhtmlPage(url, hintedPage('archive', counter.origin))
+      })
+      await openOnlyCapture(page, caseId)
+      await expect
+        .poll(async () => (await guestPage(app))?.title, {
+          message: 'the archive with the hints loads in the viewer',
+          timeout: 15000
+        })
+        .toBe('archive page')
+      await openControl(app, page)
+    } finally {
+      await app.close()
+    }
+    expect((await hintedLookups(logPath)).archive).toEqual([])
+    expect(counter.connections()).toBe(0)
   })
 })
 

@@ -39,10 +39,12 @@ type ElectronOptions = {
  * the same code path electron-builder uses in production (asar / asarUnpack / preload).
  * profileLaunch also gives each launch a fresh Chromium profile (localStorage, IndexedDB).
  * The two-instance spec (shared-case-sync.spec.ts) launches twice through this.
+ * `chromiumArgs` follow the launch's own arguments, such as `--log-net-log=<path>`.
  */
 export async function launchBirdbrain(
   userData: string,
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  chromiumArgs: string[] = []
 ): Promise<ElectronApplication> {
   const mainPath = join(__dirname, '../../out/main/index.js')
 
@@ -57,7 +59,7 @@ export async function launchBirdbrain(
 
   const launch = profileLaunch(userData)
   return _electron.launch({
-    args: ['.', ...launch.args],
+    args: ['.', ...launch.args, ...chromiumArgs],
     cwd: join(__dirname, '../..'),
     // The VPN check reads 'seen' unless a spec sets the switch itself, so a runner's own
     // network never raises the VPN warning in a spec that is not about it.

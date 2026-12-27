@@ -59,8 +59,15 @@ export interface WebviewPartitionPolicy {
    * `<img>`, a stylesheet, a font, a beacon, a `fetch` from script. Matched as an
    * exact hostname on an `https` URL: never a suffix, so `web.archive.org.evil.test`
    * is a different host, and never a licence for the scheme, so plaintext `http`
-   * and WebSocket requests are outside it whatever the name. Empty means the guest
-   * reaches no network at all.
+   * and WebSocket requests are outside it whatever the name.
+   *
+   * Empty means that no request of the guest leaves the machine. It does not cover a hint,
+   * which is not a request (#935). `<link rel="dns-prefetch">` is controlled by the Blink
+   * switch that `disableDnsPrefetch` (egress.ts) sets for the whole app. For
+   * `<link rel="preconnect">` Electron emits a `preconnect` event on the guest's session and
+   * opens no connection by itself, measured on Electron 45.8.2 on Linux by
+   * e2e/app-background-network.spec.ts. A listener that calls `session.preconnect()` would
+   * open that gap, and an Electron upgrade must measure it again.
    */
   allowedRequestHosts: readonly string[]
 }

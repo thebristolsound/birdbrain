@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { EgressSetting } from '@shared/types'
 
@@ -22,6 +23,8 @@ import {
   applyEgressToSession,
   captureEgressOf,
   createRoutedSession,
+  clearSpellingLanguages,
+  disableDnsPrefetch,
   egressFetch,
   EgressUnavailableError,
   knownEgress,
@@ -68,6 +71,34 @@ describe('applyEgressToSession', () => {
     const setProxy = vi.fn(async () => {})
     await applyEgressToSession({ setProxy } as unknown as Electron.Session, tor)
     expect(setProxy).toHaveBeenCalledWith(proxyConfigFor(tor))
+  })
+})
+
+describe('clearSpellingLanguages', () => {
+  it('clears the spelling languages of every session as it is created', () => {
+    const app = new EventEmitter()
+    const first = { setSpellCheckerLanguages: vi.fn() }
+    const second = { setSpellCheckerLanguages: vi.fn() }
+    clearSpellingLanguages(app as unknown as Electron.App)
+
+    app.emit('session-created', first)
+    // Read with no await: the download starts as soon as a check for the file answers.
+    expect(first.setSpellCheckerLanguages.mock.calls).toEqual([[[]]])
+    expect(second.setSpellCheckerLanguages).not.toHaveBeenCalled()
+
+    app.emit('session-created', second)
+    expect(second.setSpellCheckerLanguages.mock.calls).toEqual([[[]]])
+    expect(first.setSpellCheckerLanguages).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('disableDnsPrefetch', () => {
+  it('sets one Blink switch for the whole app', () => {
+    const commandLine = { appendSwitch: vi.fn() }
+    disableDnsPrefetch(commandLine)
+    expect(commandLine.appendSwitch.mock.calls).toEqual([
+      ['blink-settings', 'dnsPrefetchingEnabled=false']
+    ])
   })
 })
 

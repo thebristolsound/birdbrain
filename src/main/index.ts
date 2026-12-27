@@ -1130,7 +1130,7 @@ if (!gotSingleInstanceLock) {
 
       // Update-delivery service (notify/check-only). Broadcasts status transitions
       // to the renderer; reads the release channel + auto-check policy from settings.
-      updaterService = createUpdaterService({
+      const updater = createUpdaterService({
         emit: (updateStatus) => {
           if (mainWindow && !mainWindow.isDestroyed()) {
             sendEvent(mainWindow.webContents, IPC_CHANNELS.UPDATE_STATUS, updateStatus)
@@ -1140,6 +1140,7 @@ if (!gotSingleInstanceLock) {
         isAutoCheckEnabled: () => getSettings().autoCheckForUpdates,
         getEgress: () => getSettings().egress
       })
+      updaterService = updater
 
       // Shared Cases (#1810, #1809, #1881). The sync service opens the Iroh
       // transport at launch when a Shared Case exists, otherwise on the first
@@ -1197,7 +1198,11 @@ if (!gotSingleInstanceLock) {
         selectorLifecycle,
         captureLifecycle,
         recaptureService,
-        updaterService,
+        // The installer starts before the quit it asks for, so the notes are saved before both.
+        updaterService: {
+          ...updater,
+          install: () => saveBeforeQuit.beforeInstall(updater.install)
+        },
         sessionService,
         launchedBrowser: launchedBrowserService,
         checkLeftoverBrowsers,

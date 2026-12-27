@@ -499,4 +499,10 @@ describe('src/main/index.ts', () => {
     expect(shutdown).toContain('event.preventDefault()')
     expect(shutdown).toContain('saveBeforeQuit.quitUnattended()')
   })
+
+  it('saves before an update installs', () => {
+    expect(block('      registerIpcHandlers({', '\n      })')).toContain(
+      'install: () => saveBeforeQuit.beforeInstall(updater.install)'
+    )
+  })
 })

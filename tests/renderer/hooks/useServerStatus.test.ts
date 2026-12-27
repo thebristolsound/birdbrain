@@ -311,10 +311,16 @@ describe('useServerStatus', () => {
   // at. Both assertions name the keys the corresponding mutations invalidate.
   it('invalidates tag caches when the extension applies a tag', () => {
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    queryClient.setQueryData(queryKeys.tagsForCapture('cap-4'), [])
+    queryClient.setQueryData(queryKeys.tagsForCapture('cap-other'), [])
     renderHook(() => useServerStatus())
     act(() => handlers.extensionAttach?.({ kind: 'tag', caseId: 'case-4', captureId: 'cap-4' }))
 
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.tags })
+    const isStale = (captureId: string) =>
+      queryClient.getQueryState(queryKeys.tagsForCapture(captureId))?.isInvalidated
+    expect(isStale('cap-4')).toBe(true)
+    expect(isStale('cap-other')).toBe(false)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.tagsList })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.tagsForCapture('cap-4') })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tags', 'usageCounts'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tags', 'caseCount'] })

@@ -21,6 +21,9 @@ import {
   tagsForCaptureQueryOptions,
   tagCountForCaseQueryOptions,
   tagUsageCountsForCaseQueryOptions,
+  tagCaptureMatrixQueryOptions,
+  tagCapturesWithAnyQueryOptions,
+  tagSelectionCountsQueryOptions,
   useTagsMutations
 } from '@renderer/lib/api/tags'
 import {
@@ -104,7 +107,10 @@ function installBirdbrainMock() {
       delete: fn(),
       addToCapture: fn(),
       removeFromCapture: fn(),
-      addToCaptures: vi.fn().mockResolvedValue({ affected: 2 })
+      addToCaptures: vi.fn().mockResolvedValue({ affected: 2 }),
+      findOrCreate: fn(),
+      applyToNote: vi.fn().mockResolvedValue({ tag: { id: 't1', name: 't' } }),
+      merge: fn()
     },
     selectors: {
       list: fn(),
@@ -564,6 +570,77 @@ describe('useTagsMutations', () => {
       await result.current.update.mutateAsync({ id: 't1', name: 'n', color: '#000' })
     })
     expect(invalidatedKeys(invalidate)).toContainEqual(['tags'])
+  })
+
+  // #876: an unspied client, because what matters is which cached reads go stale
+  // under prefix matching, not which keys the hook names.
+  describe('against a cache holding every tag read', () => {
+    const TAG_READS = {
+      list: tagsQueryOptions.queryKey,
+      note1: queryKeys.tagsForNote('note1'),
+      note2: queryKeys.tagsForNote('note2'),
+      cap1: tagsForCaptureQueryOptions('cap1').queryKey,
+      cap2: tagsForCaptureQueryOptions('cap2').queryKey,
+      caseCount: tagCountForCaseQueryOptions('c1').queryKey,
+      usageCounts: tagUsageCountsForCaseQueryOptions('c1').queryKey,
+      captureMatrix: tagCaptureMatrixQueryOptions('c1').queryKey,
+      capturesWithAnyTag: tagCapturesWithAnyQueryOptions('c1', ['t1']).queryKey,
+      selectionCounts: tagSelectionCountsQueryOptions('c1', ['cap1', 'cap2']).queryKey
+    }
+    const EVERY_READ = Object.keys(TAG_READS)
+
+    function setupSeeded() {
+      const client = new QueryClient()
+      for (const key of Object.values(TAG_READS)) client.setQueryData<unknown>(key, 'seeded')
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children)
+      const { result } = renderHook(() => useTagsMutations('c1'), { wrapper })
+      const stale = () =>
+        Object.entries(TAG_READS)
+          .filter(([, key]) => client.getQueryState(key)?.isInvalidated)
+          .map(([name]) => name)
+      return { result, stale }
+    }
+
+    it('stales only the list and the note when the tagged note has no capture', async () => {
+      const { result, stale } = setupSeeded()
+      expect(stale()).toEqual([])
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(['list', 'note1'])
+    })
+
+    it('also stales the capture and the membership reads when main tagged a capture', async () => {
+      api.tags.applyToNote.mockResolvedValue({ tag: { id: 't1', name: 't' }, captureId: 'cap1' })
+      const { result, stale } = setupSeeded()
+
+      await act(async () => {
+        await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
+      })
+
+      expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'note2' && name !== 'cap2'))
+    })
+
+    // Per-capture and per-note lists hold tag names and colors, so a write to the
+    // tag itself can stale any of them.
+    it.each<[string, (tags: ReturnType<typeof useTagsMutations>) => Promise<unknown>]>([
+      ['create', (tags) => tags.create.mutateAsync({ name: 't' })],
+      ['findOrCreate', (tags) => tags.findOrCreate.mutateAsync({ name: 't' })],
+      ['update', (tags) => tags.update.mutateAsync({ id: 't1', name: 'n' })],
+      ['remove', (tags) => tags.remove.mutateAsync('t1')],
+      ['merge', (tags) => tags.merge.mutateAsync({ sourceId: 't1', targetId: 't2' })]
+    ])('stales every tag read on %s', async (_name, run) => {
+      const { result, stale } = setupSeeded()
+
+      await act(async () => {
+        await run(result.current)
+      })
+
+      expect(stale()).toEqual(EVERY_READ)
+    })
   })
 })
 

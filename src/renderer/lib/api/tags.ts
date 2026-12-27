@@ -11,7 +11,7 @@ import { SIGNAL_COVERAGE_CAPTURES } from '@shared/constants'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 export const tagsQueryOptions = queryOptions({
-  queryKey: queryKeys.tags,
+  queryKey: queryKeys.tagsList,
   queryFn: () => birdbrain.tags.list()
 })
 
@@ -79,14 +79,10 @@ export function invalidateTagCounts(client: QueryClient): void {
 }
 
 // What an extension `POST /api/tags/apply` stales in an open case (#852). The
-// route is find-or-create then attach, so it is the `create` and `addToCapture`
-// mutations' key sets together — those are the writes it performs, and this
-// mirrors them deliberately. Note that under React Query's prefix matching the
-// `queryKeys.tags` line already subsumes the other two; that is #876's finding
-// about the tag key shape, open and repo-wide, so this states the intent the
-// mutations state and changes with them when #876 restructures the keys.
+// route is find-or-create then attach, so the list may hold a new tag, and the
+// capture's own tags and the membership reads moved. No other capture or note did.
 export function invalidateAfterTagApply(client: QueryClient, captureId: string): void {
-  client.invalidateQueries({ queryKey: queryKeys.tags })
+  client.invalidateQueries({ queryKey: queryKeys.tagsList })
   client.invalidateQueries({ queryKey: queryKeys.tagsForCapture(captureId) })
   invalidateTagCounts(client)
 }
@@ -189,18 +185,19 @@ export function useTagsMutations(caseId?: string) {
 
   // Note-level tag apply (#391). Named by string, not by id: main resolves
   // create-or-reuse, so the renderer never has to decide whether the tag it is
-  // about to name already exists. The capture invalidation is conditional on
-  // what main reports it actually did — an unanchored note touches no capture.
+  // about to name already exists. The capture and membership invalidations are
+  // conditional on what main reports it actually did: an unanchored note touches
+  // no capture, and the counts and the matrix read capture tags only.
   const applyToNote = useMutation({
     mutationFn: ({ noteId, name }: { noteId: string; name: string }) =>
       birdbrain.tags.applyToNote({ noteId, name }),
     onSuccess: (data, vars) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsForNote(vars.noteId) })
-      queryClient.invalidateQueries({ queryKey: queryKeys.tags })
+      queryClient.invalidateQueries({ queryKey: queryKeys.tagsList })
       if (data.captureId) {
         queryClient.invalidateQueries({ queryKey: queryKeys.tagsForCapture(data.captureId) })
+        invalidateCounts()
       }
-      invalidateCounts()
     },
     meta: { action: 'apply tag to note' }
   })

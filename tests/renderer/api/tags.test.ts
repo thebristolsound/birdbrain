@@ -3,7 +3,8 @@ import { QueryClient } from '@tanstack/react-query'
 import {
   invalidateAfterTagApply,
   invalidateTagCounts,
-  tagCapturesWithAnyQueryOptions
+  tagCapturesWithAnyQueryOptions,
+  tagsQueryOptions
 } from '@renderer/lib/api/tags'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../fakeBridge'
@@ -44,7 +45,7 @@ describe('tag cache invalidation', () => {
     invalidateAfterTagApply(client, 'cap-1')
 
     expect(keys()).toEqual([
-      queryKeys.tags,
+      queryKeys.tagsList,
       queryKeys.tagsForCapture('cap-1'),
       ['tags', 'usageCounts'],
       ['tags', 'caseCount'],
@@ -54,12 +55,22 @@ describe('tag cache invalidation', () => {
     ])
   })
 
-  it('scopes the per-capture invalidation to the capture it was given', () => {
-    const { client, keys } = spyOnClient()
+  // Read off the cache rather than the call list: a prefix key names no capture
+  // and still stales every one of them (#876).
+  it('leaves an unrelated capture and every note valid', () => {
+    const client = new QueryClient()
+    const isStale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
+    const keys = [
+      tagsQueryOptions.queryKey,
+      queryKeys.tagsForCapture('cap-1'),
+      queryKeys.tagsForCapture('cap-2'),
+      queryKeys.tagsForNote('note-1')
+    ]
+    for (const key of keys) client.setQueryData<unknown>(key, [])
 
     invalidateAfterTagApply(client, 'cap-1')
 
-    expect(keys()).not.toContainEqual(queryKeys.tagsForCapture('cap-2'))
+    expect(keys.map(isStale)).toEqual([true, true, false, false])
   })
 })
 

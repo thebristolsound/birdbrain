@@ -1,6 +1,7 @@
 import { spawnSync } from 'child_process'
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, readdirSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   PACKAGE_ROOT_FILES,
@@ -33,9 +34,18 @@ function blockWith(text: string, marker: string): string {
 
 /** Follows the timestamp step of the document `text` for `hash` in the package at `dir`. */
 export function followByHand(text: string, dir: string, hash: string): HandReading {
-  const sh = (code: string): { status: number | null; output: string } => {
-    const run = spawnSync('sh', ['-c', code], { cwd: dir, encoding: 'utf-8' })
-    return { status: run.status, output: run.stdout }
+  // Runs `code` as both documents say to: from a file outside the package. `args` are its "$1"
+  // onward, so a file name out of the package never becomes part of the command.
+  const sh = (code: string, ...args: string[]): { status: number | null; output: string } => {
+    const outside = mkdtempSync(join(tmpdir(), 'bb-by-hand-'))
+    try {
+      const script = join(outside, 'block.sh')
+      writeFileSync(script, code)
+      const run = spawnSync('sh', [script, ...args], { cwd: dir, encoding: 'utf-8' })
+      return { status: run.status, output: run.stdout }
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
   }
   const imprints = sh(blockWith(text, 'asn1parse').replaceAll('<contentHash>', hash))
   const lines = imprints.output.trim().split('\n')
@@ -66,7 +76,8 @@ export function followByHand(text: string, dir: string, hash: string): HandReadi
   const signature = sh(
     `{ ${blockWith(text, 'openssl ts -verify -digest <contentHash>')}} 2>&1`
       .replaceAll('<contentHash>', hash)
-      .replaceAll('<token>', enclosed.replace(/\.tst$/, ''))
+      .replaceAll('<token>', '"$1"'),
+    enclosed.replace(/\.tst$/, '')
   )
   const verified = signature.status === 0 && signature.output.includes('Verification: OK')
   return { verdict: verified ? 'pass' : 'fail', lines, taken }

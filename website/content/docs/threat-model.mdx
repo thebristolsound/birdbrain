@@ -290,6 +290,12 @@ openssl ts -verify -digest <contentHash> -in timestamps/<token>.tst -token_in \
   -CAfile tsa-root.pem -untrusted tsa-intermediates.pem
 ```
 
+If `tsa-root.pem` is absent, the case was configured with a non-default
+authority, and the package holds no root. Get that authority's root yourself and
+pass it as `-CAfile`. Until you do, this check is incomplete, not failed. Never
+use `tsa-intermediates.pem` as `-CAfile`: those certificates came out of the
+tokens you are checking, so they prove nothing.
+
 The block exits non-zero, with a message, when no token attests the content hash
 or a chain cannot be read. If it prints `no signed token names` and the hash is
 the right one, the package makes no trusted-time claim for that page or file,
@@ -297,7 +303,8 @@ which is not a failure of the package.
 
 If the block lists tokens and no line has the content hash as its imprint, the
 failure stands. It also stands if no enclosed file has the token SHA-256 of any
-line you took, or if OpenSSL does not print `Verification: OK`.
+line you took, or if OpenSSL, run with the authority's root as `-CAfile`, does
+not print `Verification: OK`.
 These commands check the timestamp only. `VERIFY.md` gives the other steps, which
 did not change.
 

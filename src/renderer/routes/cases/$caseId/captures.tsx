@@ -552,8 +552,9 @@ export function CapturesRoute() {
         )}
       </Group>
       {/* The archive.org slide-out sits outside the Group beside the viewer, as
-          the rails do: it is fixed 436px chrome with no separator, and it is
-          bound to the Wayback tab rather than toggled on its own. */}
+          the rails do: it is chrome with no separator, 436px wide except near
+          the minimum window width (#920), and it is bound to the Wayback tab
+          rather than toggled on its own. */}
       {columns.waybackPanel && selectedCapture && (
         <WaybackPanel
           key={selectedCapture.id}

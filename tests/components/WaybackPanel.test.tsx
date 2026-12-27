@@ -3,8 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Mock } from 'vitest'
 import { act, render, screen, waitFor, fireEvent, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { WaybackPanel } from '@renderer/components/captures/WaybackPanel'
+import { WaybackCompare } from '@renderer/components/captures/WaybackCompare'
 import { useAppStore } from '@renderer/stores/appStore'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import type { Capture, WaybackRef, WaybackSnapshot } from '@shared/types'
@@ -17,6 +18,9 @@ const notifyError = vi.hoisted(() => vi.fn())
 vi.mock('@renderer/lib/notify', () => ({
   notify: { error: notifyError, warn: vi.fn(), success: vi.fn(), info: vi.fn() }
 }))
+
+// The stored page's own <webview> is not this file's subject.
+vi.mock('@renderer/components/captures/MhtmlViewer', () => ({ MhtmlViewer: () => null }))
 
 const CAPTURE_AT = '2026-06-15T12:00:00.000Z'
 
@@ -952,5 +956,122 @@ describe('one request per activation until the pins list is current (#913)', () 
     } finally {
       process.off('unhandledRejection', unhandled)
     }
+  })
+})
+
+describe('closing the panel ends its lookup and its replay (#888)', () => {
+  const other: Capture = { ...capture, id: 'cap2' }
+
+  // The two halves of the Wayback tab, keyed as the captures route keys the panel.
+  function tab(shown: Capture) {
+    return (
+      <>
+        <WaybackCompare capture={shown} />
+        <WaybackPanel key={shown.id} capture={shown} onClose={onClose} />
+      </>
+    )
+  }
+
+  function openTab(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+    return { ...render(tab(capture), { wrapper: withClient(client) }), client }
+  }
+
+  function expectNotLookedUp() {
+    expect(screen.getByTestId('wayback-idle')).toBeDefined()
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Not looked up yet')
+    expect(screen.getByTestId('wayback-compare-empty')).toBeDefined()
+    expect(screen.queryByTestId('wayback-replay-webview')).toBeNull()
+  }
+
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+  it('reopens at the not-looked-up state, with no replay and no second lookup', async () => {
+    const { client, unmount } = openTab()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-replay-webview')
+
+    unmount()
+    useAppStore.getState().setWaybackSelection(null)
+    openTab(client)
+    await settle()
+
+    expectNotLookedUp()
+    expect(wayback.lookup).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears the selection itself, as leaving the captures route does', async () => {
+    const { unmount } = openTab()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-replay-webview')
+
+    unmount()
+
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+  })
+
+  it('starts over after a move to another Capture and back', async () => {
+    const { rerender } = openTab()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-replay-webview')
+
+    rerender(tab(other))
+    await settle()
+    expectNotLookedUp()
+    rerender(tab(capture))
+    await settle()
+
+    expectNotLookedUp()
+    expect(wayback.lookup).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a reopened panel alone when a lookup from before it closed answers', async () => {
+    let answer: (value: unknown) => void = () => {}
+    wayback.lookup.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const { client, unmount } = openTab()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await waitFor(() => expect(wayback.lookup).toHaveBeenCalledOnce())
+
+    unmount()
+    openTab(client)
+    await settle()
+    expectNotLookedUp()
+    await act(async () => answer(LOOKUP_RESULT))
+    await settle()
+
+    expectNotLookedUp()
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+  })
+
+  it('pins with the checkedAt of the lookup on screen after a reopen', async () => {
+    const { client, unmount } = openTab()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByText(/snapshots? total/)
+    unmount()
+
+    const checkedAt = '2026-06-20T08:00:00.000Z'
+    wayback.lookup.mockResolvedValue({ ...LOOKUP_RESULT, checkedAt })
+    openTab(client)
+    fireEvent.click(await screen.findByTestId('wayback-compare-lookup'))
+    await screen.findByText(/snapshots? total/)
+    fireEvent.click(screen.getAllByLabelText('Pin snapshot')[0])
+
+    await waitFor(() =>
+      expect(wayback.pin).toHaveBeenCalledExactlyOnceWith({
+        captureId: 'cap1',
+        snapshot: SNAPSHOTS[0],
+        checkedAt
+      })
+    )
+  })
+
+  // StrictMode runs an effect's cleanup once on mount, so the two halves must still share a query.
+  it('still fills the panel from the compare pane under StrictMode', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<StrictMode>{tab(capture)}</StrictMode>, { wrapper: withClient(client) })
+
+    fireEvent.click(screen.getByTestId('wayback-compare-lookup'))
+
+    expect(await screen.findByTestId('wayback-replay-webview')).toBeDefined()
+    expect(screen.getAllByTestId('wayback-snapshot-row')).toHaveLength(6)
   })
 })

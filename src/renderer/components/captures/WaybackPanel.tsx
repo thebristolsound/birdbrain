@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Calendar,
   ChevronDown,
@@ -18,6 +18,7 @@ import {
   waybackPinsQueryOptions,
   useWaybackMutations
 } from '@renderer/lib/api/wayback'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
 import { confirmContact } from '@renderer/lib/vpnWarning'
@@ -42,7 +43,7 @@ import {
   rangeFromDays,
   summaryLine,
   WAYBACK_DISCLOSURE_HINT,
-  WAYBACK_PANEL_WIDTH_PX,
+  WAYBACK_PANEL_WIDTH,
   WAYBACK_PRESET_IDS,
   type StatusBand,
   type WaybackPresetId,
@@ -143,7 +144,21 @@ export function WaybackPanel({ capture, onClose }: Props) {
     })
   }, [snapshots, result?.closestIndex, capture.id, selection, setSelection])
 
-  // The selection outlives a change of Capture, and two Captures can pin one snapshot.
+  // Closing the panel or changing the Capture ends the lookup and the replay, so the panel opens
+  // again at "Not looked up yet" and archive.org hears nothing until the operator asks (#888). With
+  // the result still cached, the effect above would select its closest snapshot unasked. Reset
+  // rather than removed: the compare pane can be reading the same query.
+  const queryClient = useQueryClient()
+  useEffect(
+    () => () => {
+      void queryClient.resetQueries({ queryKey: queryKeys.waybackLookup(capture.id), exact: true })
+      const { waybackSelection, setWaybackSelection } = useAppStore.getState()
+      if (waybackSelection?.captureId === capture.id) setWaybackSelection(null)
+    },
+    [capture.id, queryClient]
+  )
+
+  // Two Captures can pin one snapshot, so the URL alone does not say whose selection it is.
   const isSelected = (url: string): boolean =>
     selection?.captureId === capture.id && selection.snapshotUrl === url
 
@@ -268,7 +283,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
   return (
     <aside
       data-testid="wayback-panel"
-      style={{ width: WAYBACK_PANEL_WIDTH_PX, minWidth: WAYBACK_PANEL_WIDTH_PX }}
+      style={{ width: WAYBACK_PANEL_WIDTH }}
       className="flex shrink-0 flex-col overflow-hidden border-l border-border bg-surface"
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3.5 py-3">

@@ -166,4 +166,81 @@ describe('WaybackReplayView', () => {
 
     expect(subscribe).not.toHaveBeenCalled()
   })
+
+  // #912. The event order and fields are those Electron's <webview> sent in the running app:
+  // did-navigate comes for the main frame only and carries no isMainFrame.
+  describe('the page the guest has moved to', () => {
+    const FIRST = `${WAYBACK_REPLAY_PREFIX}20260610010203/https://example.com/`
+    const OTHER = `${WAYBACK_REPLAY_PREFIX}20250101000000/https://example.com/other`
+
+    function mount() {
+      const onMoved = vi.fn()
+      const view = render(<WaybackReplayView snapshotUrl={REPLAY_URL} onMoved={onMoved} />)
+      const guest = screen.getByTestId('wayback-replay-webview')
+      const navigate = (type: string, detail: { url: string; isMainFrame?: boolean }) =>
+        fireEvent(guest, Object.assign(new Event(type), detail))
+      return { ...view, guest, onMoved, navigate, last: () => onMoved.mock.lastCall?.[0] }
+    }
+
+    const at = (url: string | null) => ({ snapshotUrl: REPLAY_URL, url })
+
+    // Going back to an earlier snapshot must not bring its old notice back before it commits.
+    it('reports the guest on the selected page at mount, before any page commits', () => {
+      const { onMoved } = mount()
+      expect(onMoved.mock.calls).toEqual([[at(null)]])
+    })
+
+    it('takes the first committed page, a redirect to the nearest snapshot included, as the selected one', () => {
+      const { last, navigate, onMoved } = mount()
+      navigate('did-navigate', { url: FIRST })
+      expect(last()).toEqual(at(null))
+      expect(onMoved.mock.calls.every(([moved]) => moved.url === null)).toBe(true)
+    })
+
+    it.each([
+      ['did-navigate', { url: OTHER }],
+      ['did-navigate-in-page', { url: OTHER, isMainFrame: true }]
+    ])('reports another archived page committed by %s, and the return', (type, detail) => {
+      const { last, navigate } = mount()
+      navigate('did-navigate', { url: FIRST })
+      navigate(type, detail)
+      expect(last()).toEqual(at(OTHER))
+      navigate(type, { ...detail, url: FIRST })
+      expect(last()).toEqual(at(null))
+    })
+
+    it.each([
+      ['a fragment', 'did-navigate-in-page', { url: `${FIRST}#part`, isMainFrame: true }],
+      ['a subframe', 'did-navigate-in-page', { url: OTHER, isMainFrame: false }],
+      ['an address outside the replay path', 'did-navigate', { url: 'https://example.com/' }]
+    ])('does not report %s', (_, type, detail) => {
+      const { last, navigate } = mount()
+      navigate('did-navigate', { url: FIRST })
+      navigate(type, detail)
+      expect(last()).toEqual(at(null))
+    })
+
+    it('takes a first page whose address has a fragment as the selected one', () => {
+      const { last, navigate } = mount()
+      navigate('did-navigate', { url: `${FIRST}#part` })
+      expect(last()).toEqual(at(null))
+    })
+
+    it('does not take an address outside the replay path for the first page', () => {
+      const { last, navigate } = mount()
+      navigate('did-navigate', { url: 'about:blank' })
+      navigate('did-navigate', { url: FIRST })
+      expect(last()).toEqual(at(null))
+    })
+
+    it('stops listening when it goes', () => {
+      const { navigate, onMoved, unmount } = mount()
+      navigate('did-navigate', { url: FIRST })
+      unmount()
+      onMoved.mockClear()
+      navigate('did-navigate', { url: OTHER })
+      navigate('did-navigate-in-page', { url: OTHER, isMainFrame: true })
+      expect(onMoved).not.toHaveBeenCalled()
+    })
+  })
 })

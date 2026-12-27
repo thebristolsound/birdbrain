@@ -114,7 +114,9 @@ interface AppState {
   // It lives here because the panel that picks it is an aside of the captures
   // route while the pane that replays it is inside the viewer, and neither is
   // an ancestor of the other. Never a Capture: it is a replay URL and the time
-  // archive.org states for it, held only for as long as the panel is open.
+  // archive.org states for it, held only for as long as the panel is open:
+  // leaving the Wayback tab or changing the selected Capture drops it here, and
+  // the panel drops it when it unmounts (#888).
   waybackSelection: WaybackSelection | null
   // The search hit the viewer shows (docs/plans/2026-10-09-case-retrieval-first-slice.md,
   // D7): the Text tab marks a header hit's span, and the Links tab a link hit's rows.
@@ -191,11 +193,12 @@ function selectedCaptureState(
   captureTrail: string[] = [],
   unviewedTab: CaptureViewerTab = 'screenshot'
 ) {
-  return ({ viewerHit, viewerTabs, annotating }: AppState) => {
+  return ({ selectedCaptureId, waybackSelection, viewerHit, viewerTabs, annotating }: AppState) => {
     const activeViewerTab = (id && viewerTabs[id]) || unviewedTab
     return {
       selectedCaptureId: id,
       annotating: annotating && id !== null && activeViewerTab === 'screenshot',
+      waybackSelection: id === selectedCaptureId ? waybackSelection : null,
       viewerHit: viewerHit?.exhibitId === id ? viewerHit : null,
       activeViewerTab,
       // Recorded on open, not only on a tab click, so Back and a reselect return a
@@ -304,8 +307,9 @@ export const useAppStore = create<AppState>((set) => ({
   unregisterOpenDialog: () => set((s) => ({ openDialogCount: Math.max(0, s.openDialogCount - 1) })),
   setPanelCollapsedForced: (forced) => set({ panelCollapsedForced: forced }),
   setActiveViewerTab: (tab) =>
-    set(({ selectedCaptureId, viewerTabs, annotating }) => ({
+    set(({ selectedCaptureId, viewerTabs, annotating, waybackSelection }) => ({
       activeViewerTab: tab,
+      waybackSelection: tab === 'wayback' ? waybackSelection : null,
       viewerTabs: selectedCaptureId ? { ...viewerTabs, [selectedCaptureId]: tab } : viewerTabs,
       annotating: annotating && tab === 'screenshot'
     })),

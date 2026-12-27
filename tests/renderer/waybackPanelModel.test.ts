@@ -20,6 +20,7 @@ import {
   presetRange,
   previousMonth,
   rangeFromDays,
+  replayTimestamp,
   SNAPSHOTS_PER_PAGE,
   statusBand,
   summaryLine
@@ -455,6 +456,37 @@ describe('monthGrid', () => {
     expect(bare.some((cell) => cell.inRange)).toBe(false)
     expect(bare.some((cell) => cell.isCaptureDay)).toBe(false)
     expect(bare.some((cell) => cell.isEndpoint)).toBe(false)
+  })
+})
+
+// #912. The compare pane states this time for a page the operator did not choose.
+describe('replayTimestamp', () => {
+  const PREFIX = 'https://web.archive.org/web/'
+
+  it.each([
+    ['20260610010203/https://example.com/', '2026-06-10T01:02:03.000Z'],
+    ['20260610000000if_/https://example.com/', '2026-06-10T00:00:00.000Z'],
+    ['20260610000000id_/http://example.com/a#b', '2026-06-10T00:00:00.000Z']
+  ])('reads the time in %s', (rest, expected) => {
+    expect(replayTimestamp(PREFIX + rest)).toBe(expected)
+  })
+
+  it.each([
+    ['2026/https://example.com/', 'a partial timestamp'],
+    ['2026061000000012/https://example.com/', 'too many digits'],
+    ['20261340000000/https://example.com/', 'a month that does not exist'],
+    ['20260230000000/https://example.com/', 'a day that does not exist'],
+    ['*/https://example.com/', 'the calendar page'],
+    ['https://example.com/20260610000000/', 'digits in the archived address only']
+  ])('reads no time in %s (%s)', (rest) => {
+    expect(replayTimestamp(PREFIX + rest)).toBeNull()
+  })
+
+  // The host is as long as archive.org's, so only the prefix check can refuse the address.
+  it('reads no time in an address outside the replay path', () => {
+    const outside = 'https://web.archive.com/web/'
+    expect(outside).toHaveLength(PREFIX.length)
+    expect(replayTimestamp(`${outside}20260610000000/https://example.com/`)).toBeNull()
   })
 })
 

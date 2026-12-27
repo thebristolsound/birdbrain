@@ -8,10 +8,24 @@
 // narrowing a list the operator already has must not make a second one.
 
 import type { WaybackRef, WaybackSnapshot } from '@shared/types'
+import { WAYBACK_REPLAY_PREFIX } from '@shared/constants'
 import { formatSnapshotDelta } from '@shared/wayback'
+import { RAIL_WIDTH_PX } from '@renderer/components/captures/captureColumns'
 
-/** Fixed width of the panel aside. The design gives it no resize handle. */
+/** The panel aside's width wherever the window has room. The design gives it no resize handle. */
 export const WAYBACK_PANEL_WIDTH_PX = 436
+
+/** The narrowest the panel gets, which is its width in the 900px minimum window (#920). */
+export const WAYBACK_PANEL_MIN_WIDTH_PX = 340
+
+// What the viewer keeps while the panel is under its full width. Its toolbar measured 381px at
+// "1 / 2" with the tabs down to their icons, so this leaves room for a longer count.
+const VIEWER_BESIDE_PANEL_PX = 448
+
+/** The panel's CSS width, a share of the Captures screen beside the viewer and the 40px strip. */
+export const WAYBACK_PANEL_WIDTH = `clamp(${WAYBACK_PANEL_MIN_WIDTH_PX}px, calc(100% - ${
+  VIEWER_BESIDE_PANEL_PX + RAIL_WIDTH_PX
+}px), ${WAYBACK_PANEL_WIDTH_PX}px)`
 
 export const SNAPSHOTS_PER_PAGE = 6
 
@@ -37,6 +51,23 @@ export function blockedRequestsLabel(count: number, loading: boolean): string {
   return loading
     ? `Birdbrain has blocked ${count} ${requests} so far`
     : `Birdbrain blocked ${count} ${requests}`
+}
+
+/** The compare pane's words for a guest that has left the selected snapshot (#912). */
+export const WAYBACK_MOVED_TEXT = 'Viewing a different archived page than the selected snapshot'
+
+/**
+ * The time a replay URL states for its page, with or without a modifier such as `if_`. Null when
+ * the URL states no full, real time: the caller then shows no date, since any would be a guess.
+ */
+export function replayTimestamp(url: string): string | null {
+  if (!url.startsWith(WAYBACK_REPLAY_PREFIX)) return null
+  const digits = /^(\d{14})(?:[a-z]{2}_)?\//.exec(url.slice(WAYBACK_REPLAY_PREFIX.length))?.[1]
+  if (!digits) return null
+  const iso = digits.replace(/^(....)(..)(..)(..)(..)(..)$/, '$1-$2-$3T$4:$5:$6.000Z')
+  const ms = Date.parse(iso)
+  // `Date` can roll a day the month does not have over into the next month.
+  return !Number.isNaN(ms) && new Date(ms).toISOString() === iso ? iso : null
 }
 
 const DAY_MS = 86_400_000

@@ -94,8 +94,9 @@ export interface CaptureColumns {
   viewer: 'panel'
   details: CaptureColumnState
   /**
-   * The 436px archive.org slide-out (#401). Like the rails it is fixed chrome
-   * outside the resizable Group, so it is a fourth output rather than a column
+   * The archive.org slide-out (#401), 436px wide and narrower only near the
+   * minimum window width (#920). Like the rails it is chrome outside the
+   * resizable Group with no handle, so it is a fourth output rather than a column
    * state, and it is bound 1:1 to the Wayback tab rather than toggled on its own.
    */
   waybackPanel: boolean

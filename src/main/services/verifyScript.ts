@@ -870,8 +870,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 #
 # REQUIRED TOOLS. Every tool this script uses is named here and checked for
 # before any check runs; a missing one exits 2 naming it:
-#   jq, openssl, sha256sum (or shasum, on macOS), cut, dirname, grep, rm, tr,
-#   mktemp.
+#   jq, openssl, sha256sum (or shasum, on macOS), cat, cut, dirname, grep, rm,
+#   tr, mktemp.
 #
 # This is the executable form of ${ROOT.verifyRunbook}. It runs the same six steps against
 # the package it sits in, and ${stepRef(MEMBER_CHAINS_STEP.id)} as well for a Shared Case package, prints a
@@ -949,12 +949,13 @@ ${renderShellPathHelpers()}
 need() {
   command -v "$1" >/dev/null 2>&1 && return 0
   printf '${ROOT.verifyScript}: required tool "%s" was not found on PATH.\\n' "$1" >&2
-  printf '${ROOT.verifyScript}: needs jq, openssl, sha256sum (or shasum), cut, dirname, grep, rm, tr, mktemp.\\n' >&2
+  printf '${ROOT.verifyScript}: needs jq, openssl, sha256sum (or shasum), cat, cut, dirname, grep, rm, tr, mktemp.\\n' >&2
   exit 2
 }
 
 need jq
 need openssl
+need cat
 need cut
 need dirname
 need grep

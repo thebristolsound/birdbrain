@@ -116,13 +116,15 @@ export const VERIFY_RECIPES = {
   // parse_der reads one DER value. asn1parse fails on bytes after its end, which
   // the package verifier and `openssl ts -verify` ignore, so a failed read is
   // tried once more over the length the value's own header states. A value cut
-  // short has no such header line, and fails both times.
+  // short has no such header line, or one that states no length, and fails.
   tokenImprint: [
     'parse_der() { # output file, asn1parse arguments',
     '  parsed_to=$1; shift',
     '  openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return',
-    '  extent=$(sed -n "1s/.*hl= *\\([0-9]*\\) *l= *\\([0-9]*\\) .*/\\1+\\2/p" "$parsed_to")',
-    '  [ -n "$extent" ] || return 1',
+    '  read -r extent <"$parsed_to" || return 1',
+    '  extent=${extent#*hl=}; extent=${extent%% cons:*}',
+    '  extent="${extent%% *}+${extent##*[ =]}"',
+    '  case "$extent" in *[!0-9+]* | +* | *+) return 1 ;; esac',
     '  openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null',
     '}',
     'token_imprint() { # token file, scratch file',

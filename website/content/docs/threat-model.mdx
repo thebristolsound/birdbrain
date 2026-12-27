@@ -226,8 +226,10 @@ the order of each chain. On macOS, use `shasum -a 256` in place of `sha256sum`.
 parse_der() { # output file, asn1parse arguments
   parsed_to=$1; shift
   openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return
-  extent=$(sed -n "1s/.*hl= *\([0-9]*\) *l= *\([0-9]*\) .*/\1+\2/p" "$parsed_to")
-  [ -n "$extent" ] || return 1
+  read -r extent <"$parsed_to" || return 1
+  extent=${extent#*hl=}; extent=${extent%% cons:*}
+  extent="${extent%% *}+${extent##*[ =]}"
+  case "$extent" in *[!0-9+]* | +* | *+) return 1 ;; esac
   openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null
 }
 token_imprint() { # token file, scratch file

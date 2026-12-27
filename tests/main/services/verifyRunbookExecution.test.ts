@@ -9,9 +9,10 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'fs'
-import { dirname, join } from 'path'
+import { delimiter, dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
 import sharp from 'sharp'
@@ -2878,16 +2879,56 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     })
   })
 
-  it.skipIf(!RUNS)('exits 2 rather than passing when a required tool is missing', () => {
-    const empty = mkdtempSync(join(tmpdir(), 'bb-no-tools-'))
+  /** Runs verify.sh in `dir` with `tools` and nothing else on its PATH. */
+  const runWithTools = (dir: string, tools: string[]): ReturnType<typeof runVerifyScript> => {
+    const bin = mkdtempSync(join(tmpdir(), 'bb-tools-'))
     try {
-      const run = runVerifyScript(packageDir, { env: { PATH: empty } })
-      expect(run.status).toBe(2)
-      expect(run.output).toContain('was not found on PATH')
-      expect(run.output).not.toContain('PASS')
+      for (const tool of tools) {
+        const found = (process.env.PATH ?? '')
+          .split(delimiter)
+          .map((entry) => join(entry, tool))
+          .find((path) => existsSync(path))
+        if (found) symlinkSync(found, join(bin, tool))
+      }
+      return runVerifyScript(dir, { env: { PATH: bin } })
     } finally {
-      rmSync(empty, { recursive: true, force: true })
+      rmSync(bin, { recursive: true, force: true })
     }
+  }
+
+  // The tools the script says it needs, which verifyScriptTools.test.ts holds
+  // equal to the tools its text runs.
+  const DECLARED = VERIFY_SCRIPT.match(/: needs (.*)\.\\n' >&2/)![1]
+    .replace(' (or shasum)', '')
+    .split(', ')
+
+  // #1517: a token with bytes after its end takes the longest way through the
+  // reading of an imprint. An undeclared tool there turned a pass into a FAIL.
+  it.skipIf(!RUNS)('needs no tool it does not name to pass a package', async () => {
+    const { hash } = await ingestUnstamped()
+    const tailed = Buffer.concat([tsa!.issueToken(hash), Buffer.from('\n')])
+    appendStamp(tailed.toString('base64'), hash)
+    const run = runWithTools(await exportPackage('declared-tools'), DECLARED)
+    expect(run.status, run.output).toBe(0)
+    expect(run.output).not.toContain('not found')
+  })
+
+  it.skipIf(!RUNS)('exits 2 rather than passing when any required tool is missing', () => {
+    for (const missing of DECLARED.filter((tool) => !tool.startsWith('sha'))) {
+      const run = runWithTools(
+        packageDir,
+        DECLARED.filter((tool) => tool !== missing)
+      )
+      expect(run.status, missing).toBe(2)
+      expect(run.output).toContain(`required tool "${missing}" was not found on PATH`)
+      expect(run.output).not.toContain('PASS')
+    }
+    const noDigest = runWithTools(
+      packageDir,
+      DECLARED.filter((tool) => !tool.startsWith('sha'))
+    )
+    expect(noDigest.status).toBe(2)
+    expect(noDigest.output).toContain('required tool "sha256sum" was not found on PATH')
   })
 
   it.skipIf(!RUNS)('exits 2 when what surrounds it is not an evidence package', () => {

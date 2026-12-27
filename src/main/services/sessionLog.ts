@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { RefusedLaunch, SessionRecord } from '@shared/types'
@@ -230,7 +230,8 @@ export function readRefusedLaunches(logDir: string): RefusedLaunch[] {
 }
 
 // Synchronous, because the caller quits straight after. Best-effort: a refused process that could
-// not write its record must still quit.
+// not write its record must still quit. Written under a temporary name and renamed, so that the
+// running copy never reads a torn file; the pid keeps two refused launches off each other's.
 export function recordRefusedLaunch(logDir: string, info: SessionInfo): void {
   const record: RefusedLaunch = {
     at: new Date().toISOString(),
@@ -238,13 +239,21 @@ export function recordRefusedLaunch(logDir: string, info: SessionInfo): void {
     platform: info.platform,
     installFormat: info.installFormat
   }
+  const path = join(logDir, REFUSED_LAUNCHES_FILE)
+  const partial = `${path}.${process.pid}.partial`
   try {
     mkdirSync(logDir, { recursive: true })
     writeFileSync(
-      join(logDir, REFUSED_LAUNCHES_FILE),
+      partial,
       JSON.stringify([...readRefusedLaunches(logDir), record].slice(-MAX_REFUSED_LAUNCHES), null, 2)
     )
+    renameSync(partial, path)
   } catch {
     // The launch goes unrecorded.
+    try {
+      rmSync(partial, { force: true })
+    } catch {
+      // Nor can the temporary file go; the next launch does not read it.
+    }
   }
 }

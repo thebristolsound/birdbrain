@@ -20,6 +20,9 @@ export interface FocusableWindow {
 // How long a quit may take before a launch treats the copy as stuck in it.
 export const STUCK_QUIT_MS = 10_000
 
+// How long a window opened here may stay unshown before a launch shows it anyway.
+const REVEAL_WAIT_MS = 5000
+
 export interface MainWindowFocusDeps<W extends FocusableWindow, T> {
   mainWindow: () => W | null
   // The database recovery window, which startup opens in place of the main window.
@@ -68,7 +71,8 @@ export function createMainWindowFocus<W extends FocusableWindow, T>(
   deps: MainWindowFocusDeps<W, T>
 ): MainWindowFocus<W, T> {
   // A window opened here that has not been shown yet. show() on it would show an unpainted window.
-  let unrevealed: W | null = null
+  // A renderer that never paints never shows it, so this holds only for REVEAL_WAIT_MS.
+  let unrevealed: { win: W; since: number } | null = null
   // Windows whose renderer has asked for its target, and so follows one that is sent.
   const ready = new WeakSet<W>()
   let pendingNavigate: T | null = null
@@ -99,13 +103,13 @@ export function createMainWindowFocus<W extends FocusableWindow, T>(
       if (!open) {
         if (!deps.startupFinished()) return
         const created = deps.create()
-        unrevealed = created
+        unrevealed = { win: created, since: deps.now() }
         created.once('show', () => {
-          if (unrevealed === created) unrevealed = null
+          if (unrevealed?.win === created) unrevealed = null
         })
         return
       }
-      if (open === unrevealed) return
+      if (open === unrevealed?.win && deps.now() - unrevealed.since <= REVEAL_WAIT_MS) return
       if (open.isMinimized()) open.restore()
       open.show()
       open.focus()

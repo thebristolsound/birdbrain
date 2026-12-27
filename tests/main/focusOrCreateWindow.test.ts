@@ -146,6 +146,21 @@ describe('focusOrCreate', () => {
     expect(created[0].calls).toEqual([])
   })
 
+  // A renderer that never paints never raises 'show', and would leave every relaunch without effect.
+  it('shows a window it created that is still unrevealed after five seconds', () => {
+    const { app, focus, created } = fakeApp()
+
+    focus.focusOrCreate()
+    app.now += 5000
+    focus.focusOrCreate()
+    expect(created[0].calls).toEqual([])
+
+    app.now += 1
+    focus.focusOrCreate()
+    expect(created[0].calls).toEqual(['show', 'focus'])
+    expect(created).toHaveLength(1)
+  })
+
   it('focuses a window it created once that window has been revealed', () => {
     const { focus, created } = fakeApp()
 
@@ -314,6 +329,14 @@ describe('the main window wiring in index.ts', () => {
     expect(deepLink).toContain('mainWindowFocus.focusOrCreate(url)')
     expect(deepLink).toContain('mainWindowFocus.navigateWhenReady(target)')
     expect(block("app.on('activate'", '\n      })')).toContain('mainWindowFocus.focusOrCreate()')
+  })
+
+  // Focusing the main window with others on screen would put it over a popped-out panel.
+  it('leaves a dock click with a window on screen to macOS', () => {
+    expect(block("app.on('activate'", '\n      })')).toBe(
+      "app.on('activate', (_event, hasVisibleWindows) => {\n" +
+        '        if (!hasVisibleWindows) mainWindowFocus.focusOrCreate()'
+    )
   })
 
   // A hidden background-render or PDF-export window is in getAllWindows(). The one call left

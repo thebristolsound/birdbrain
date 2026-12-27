@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -212,6 +221,24 @@ describe('refused launches', () => {
     expect(readRefusedLaunches(dir)).toEqual([])
     expect(() => recordRefusedLaunch(dir, REFUSED)).not.toThrow()
     expect(readRefusedLaunches(dir)).toMatchObject([REFUSED])
+  })
+
+  // The running copy reads this file for its diagnostics while a refused one writes it. Writing in
+  // place would show it an empty or torn file; a rename puts a new one under the name.
+  it('replaces the file whole and leaves no temporary one', () => {
+    recordRefusedLaunch(dir, REFUSED)
+    const before = statSync(refusedFile()).ino
+    recordRefusedLaunch(dir, { ...REFUSED, version: '1.0.2' })
+    expect(statSync(refusedFile()).ino).not.toBe(before)
+    expect(readRefusedLaunches(dir).map((r) => r.version)).toEqual(['1.0.1', '1.0.2'])
+    expect(readdirSync(dir)).toEqual(['refused-launches.json'])
+  })
+
+  it('does not throw, and leaves no temporary file, when the file cannot be replaced', () => {
+    mkdirSync(refusedFile())
+    writeFileSync(join(refusedFile(), 'in-the-way'), '')
+    expect(() => recordRefusedLaunch(dir, REFUSED)).not.toThrow()
+    expect(readdirSync(dir)).toEqual(['refused-launches.json'])
   })
 
   // The snapshot carries these into a bug report, so a field this module never writes stays out.

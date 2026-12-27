@@ -50,6 +50,7 @@ import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { presets } from '@renderer/lib/motion/presets'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
+import { lastVerificationLine } from '@renderer/components/captures/lastVerification'
 import { accelerator } from '@renderer/lib/accelerator'
 import { TagBadge } from '@renderer/components/tags/TagBadge'
 import { TagEditorPopover } from '@renderer/components/captures/TagEditorPopover'
@@ -255,6 +256,7 @@ export function CaptureDetailsPanel({
 
   const isFavorite = favorites.has(capture.id)
   const provenance = getProvenanceColor(capture.lastVerifiedStatus)
+  const lastVerification = lastVerificationLine(capture)
   const personaWording = PERSONA_WORDING.get(capture.method)
 
   let hostname = capture.url
@@ -439,6 +441,14 @@ export function CaptureDetailsPanel({
             </button>
           </div>
         </div>
+        {lastVerification && (
+          <p
+            data-testid="capture-details-last-verification"
+            className="mt-1.5 text-[11px] text-text-muted"
+          >
+            {lastVerification}
+          </p>
+        )}
         {recaptureError && recaptureError.captureId === capture.id && !isRecapturing && (
           <p
             data-testid="capture-details-recapture-error"

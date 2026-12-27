@@ -9,6 +9,7 @@ import {
 import type { Capture, Selector } from '@shared/types'
 import { useCaptureThumbnail } from '@renderer/hooks/useCaptureThumbnail'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
+import { withLastVerification } from '@renderer/components/captures/lastVerification'
 import { LAUNCHED_PASSIVE_LABEL } from '@renderer/components/captures/captureMethodLabel'
 import type { CaptureView } from '@renderer/components/captures/useCaptureView'
 import {
@@ -78,6 +79,7 @@ export function CaptureItem({
   }
 
   const provenance = getProvenanceColor(capture.lastVerifiedStatus)
+  const provenanceTitle = withLastVerification(provenance.label, capture)
   const now = nowMs ?? Date.now()
   const fullTimestamp = `Captured ${formatCaptureTimestampFull(capture.timestamp)}`
   // Main hands the matches newest first, so with no filter the newest shows.
@@ -195,7 +197,7 @@ export function CaptureItem({
         <span
           aria-hidden="true"
           className={`h-1.5 w-1.5 shrink-0 rounded-full ${provenance.dot}`}
-          title={provenance.label}
+          title={provenanceTitle}
         />
         {citation}
         {exclusion}
@@ -270,7 +272,7 @@ export function CaptureItem({
         <span
           aria-hidden="true"
           data-testid="capture-provenance-dot"
-          title={provenance.label}
+          title={provenanceTitle}
           className={`absolute bottom-[3px] right-[3px] h-1.5 w-1.5 rounded-full border border-black/35 ${provenance.dot}`}
         />
       </div>

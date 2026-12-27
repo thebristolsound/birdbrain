@@ -738,6 +738,89 @@ describe('CaptureDetailsPanel capture time', () => {
   })
 })
 
+// #491: a stored result says when its check ran, so an old one does not read as current.
+describe('CaptureDetailsPanel last verification (#491)', () => {
+  pinNonUtcTimeZone()
+
+  const lastVerifiedAt = '2026-08-01T21:04:05.000Z'
+
+  it.each([
+    ['verified', 'Verified'],
+    ['tampered', 'Changed since capture'],
+    ['chain-broken', 'Chain broken'],
+    ['missing', 'Missing'],
+    ['legacy', 'Legacy HTML'],
+    ['verifier-too-old', 'Verifier too old']
+  ] as const)(
+    'shows when the stored check ran, in UTC, while Chain of custody is closed (%s)',
+    async (lastVerifiedStatus, label) => {
+      renderPanel({ capture: { ...capture, lastVerifiedStatus, lastVerifiedAt } })
+      await settingsSettled()
+
+      expect(screen.queryByTestId('forensics-tab-stub')).toBeNull()
+      const line = screen.getByTestId('capture-details-last-verification')
+      expect(line.textContent).toBe('Last verification: Aug 1, 2026 21:04:05 UTC')
+      const chip = screen.getByTestId('capture-details-provenance-chip')
+      expect(line.closest('section')).toBe(chip.closest('section'))
+      expect(chip.contains(line)).toBe(false)
+      expect(screen.getByTestId('capture-details-provenance-label').textContent).toBe(label)
+    }
+  )
+
+  it('shows the time of the new run when the Capture is refetched', async () => {
+    const stale: Capture = { ...capture, lastVerifiedStatus: 'verified', lastVerifiedAt }
+    const { rerender } = renderPanel({ capture: stale })
+    expect((await screen.findByTestId('capture-details-last-verification')).textContent).toBe(
+      'Last verification: Aug 1, 2026 21:04:05 UTC'
+    )
+
+    rerender(panel({ capture: { ...stale, lastVerifiedAt: '2026-08-02T03:04:05.000Z' } }))
+
+    expect(screen.getByTestId('capture-details-last-verification').textContent).toBe(
+      'Last verification: Aug 2, 2026 03:04:05 UTC'
+    )
+  })
+
+  it('shows no time without a stored status, and the status alone without a time', async () => {
+    renderPanel({ capture: { ...capture, lastVerifiedAt } })
+    expect((await screen.findByTestId('capture-details-provenance-label')).textContent).toBe(
+      'Not verified'
+    )
+    expect(screen.queryByTestId('capture-details-last-verification')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/last verification|21:04:05/i)
+    cleanup()
+
+    renderPanel({ capture: { ...capture, lastVerifiedStatus: 'verified' } })
+    expect((await screen.findByTestId('capture-details-provenance-label')).textContent).toBe(
+      'Verified'
+    )
+    expect(screen.queryByTestId('capture-details-last-verification')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/last verification|invalid date/i)
+  })
+
+  it('does not verify a Capture when it is opened or switched to', async () => {
+    const verifyCapture = vi.fn()
+    const verifyExhibits = vi.fn()
+    window.birdbrain.captures.verify = verifyCapture
+    window.birdbrain.exhibits.verify = verifyExhibits
+    const { rerender } = renderPanel({
+      capture: { ...capture, lastVerifiedStatus: 'verified', lastVerifiedAt }
+    })
+    await settingsSettled()
+
+    rerender(
+      panel({ capture: { ...capture, id: 'cap2', lastVerifiedStatus: 'tampered', lastVerifiedAt } })
+    )
+    await nextTurn()
+
+    expect(screen.getByTestId('capture-details-provenance-label').textContent).toBe(
+      'Changed since capture'
+    )
+    expect(verifyCapture).not.toHaveBeenCalled()
+    expect(verifyExhibits).not.toHaveBeenCalled()
+  })
+})
+
 describe('CaptureDetailsPanel How it was taken (#1816)', () => {
   it('sits above Chain of custody', async () => {
     renderPanel()

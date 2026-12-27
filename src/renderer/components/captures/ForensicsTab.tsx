@@ -6,6 +6,7 @@ import { captureTrustedTimeQueryOptions, useVerifyCapture } from '@renderer/lib/
 import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
+import { lastVerificationLine } from '@renderer/components/captures/lastVerification'
 
 interface Props {
   capture: Capture
@@ -15,6 +16,7 @@ interface Props {
 export function ForensicsTab({ capture, caseId }: Props) {
   const verify = useVerifyCapture(capture.id, caseId)
   const provenance = getProvenanceColor(capture.lastVerifiedStatus)
+  const lastVerification = lastVerificationLine(capture)
   const [headersOpen, setHeadersOpen] = useState(false)
   const headersRegionId = useId()
   const isMhtml = capture.format === 'mhtml'
@@ -53,6 +55,11 @@ export function ForensicsTab({ capture, caseId }: Props) {
               />
               <span data-testid="forensics-chain-status-label">{provenance.label}</span>
             </div>
+            {lastVerification && (
+              <div data-testid="forensics-last-verification" className="text-text-muted">
+                {lastVerification}
+              </div>
+            )}
           </div>
           <TrustedTime captureId={capture.id} />
         </Section>

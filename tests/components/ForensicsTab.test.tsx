@@ -102,6 +102,44 @@ describe('ForensicsTab capture times', () => {
     expect(chip.className).toContain('text-success-fg')
     expect(read).toHaveBeenCalledWith('cap1')
   })
+
+  // #491: a stored result says when its check ran, so an old one does not read as current.
+  it.each([
+    ['verified', 'Verified'],
+    ['chain-broken', 'Chain broken']
+  ] as const)(
+    'shows when the stored check ran in the Chain status row, in UTC (%s)',
+    (lastVerifiedStatus, label) => {
+      mount(
+        { ...mhtmlCapture, lastVerifiedStatus, lastVerifiedAt: '2026-08-01T21:04:05.000Z' },
+        async () => PENDING
+      )
+
+      const line = screen.getByTestId('forensics-last-verification')
+      expect(line.textContent).toBe('Last verification: Aug 1, 2026 21:04:05 UTC')
+      expect(screen.getByText('Chain status').parentElement?.contains(line)).toBe(true)
+      expect(screen.getByTestId('forensics-chain-status-label').textContent).toBe(label)
+    }
+  )
+
+  it.each<[string, Partial<Capture>]>([
+    ['a time but no stored status', { lastVerifiedAt: '2026-08-01T21:04:05.000Z' }],
+    ['a stored status but no time', { lastVerifiedStatus: 'verified' }],
+    [
+      'both, on a legacy HTML Capture',
+      {
+        format: 'html',
+        lastVerifiedStatus: 'legacy',
+        lastVerifiedAt: '2026-08-01T21:04:05.000Z'
+      }
+    ]
+  ])('shows no last verification for a Capture with %s', (_title, fields) => {
+    mount({ ...mhtmlCapture, ...fields }, async () => PENDING)
+
+    expect(screen.getByText('Identity')).toBeDefined()
+    expect(screen.queryByTestId('forensics-last-verification')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/last verification|invalid date/i)
+  })
 })
 
 describe('ForensicsTab trusted time (#457)', () => {

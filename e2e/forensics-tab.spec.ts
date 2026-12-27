@@ -119,6 +119,9 @@ test.describe('Forensics tab', () => {
     await expect(custodyBody).toHaveCount(0)
     await expect(page.getByTestId('forensics-reverify-btn')).toBeVisible()
     await expect(page.getByTestId('capture-details-provenance-label')).toHaveText('Not verified')
+    const headerTime = page.getByTestId('capture-details-last-verification')
+    const custodyTime = page.getByTestId('forensics-last-verification')
+    await expect(headerTime).toHaveCount(0)
 
     await custody.click()
     await expect(custodyBody).toBeVisible()
@@ -128,6 +131,7 @@ test.describe('Forensics tab', () => {
     await expect(page.getByText(/^Headers$/i)).toHaveCount(0)
     await expect(page.getByTestId('forensics-legacy-banner')).toHaveCount(0)
     await expect(page.getByTestId('forensics-chain-status-label')).toHaveText('Not verified')
+    await expect(custodyTime).toHaveCount(0)
 
     // Re-verify needs no open section: the chip takes the new status while it is closed.
     await custody.click()
@@ -135,10 +139,12 @@ test.describe('Forensics tab', () => {
     await page.getByTestId('forensics-reverify-btn').click()
     await expect(page.getByTestId('forensics-reverify-btn')).toBeEnabled({ timeout: 5000 })
     await expect(page.getByTestId('capture-details-provenance-label')).toHaveText('Verified')
+    await expect(headerTime).toHaveText(/^Last verification: .+ UTC$/)
     await expect(custodyBody).toHaveCount(0)
 
     await custody.click()
     await expect(page.getByTestId('forensics-chain-status-label')).toHaveText('Verified')
+    await expect(custodyTime).toHaveText((await headerTime.textContent())!)
 
     // Legacy path. The section stays as it was left, open, for the next Capture.
     const legacyItem = page.getByTestId('capture-item').filter({ hasText: 'Legacy HTML' })
@@ -148,6 +154,8 @@ test.describe('Forensics tab', () => {
     await expect(page.getByTestId('forensics-legacy-banner')).toBeVisible()
     await expect(page.getByText(/^Hash chain$/i)).toHaveCount(0)
     await expect(page.getByText(/^Identity$/i)).toBeVisible()
+    await expect(headerTime).toHaveCount(0)
+    await expect(custodyTime).toHaveCount(0)
   })
 })
 

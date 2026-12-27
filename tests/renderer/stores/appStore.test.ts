@@ -193,6 +193,60 @@ describe('appStore', () => {
     })
   })
 
+  // #888: the selection lasts only as long as the Wayback panel is open.
+  describe('Wayback selection', () => {
+    const selection = {
+      captureId: 'cap-1',
+      snapshotUrl: 'https://web.archive.org/web/20260610000000/https://example.com/',
+      timestamp: '2026-06-10T00:00:00.000Z'
+    }
+    const held = () => useAppStore.getState().waybackSelection
+
+    beforeEach(() => {
+      useAppStore.setState({ activeViewerTab: 'screenshot', viewerTabs: {}, captureTrail: [] })
+      useAppStore.getState().selectCapture('cap-1')
+      useAppStore.getState().setActiveViewerTab('wayback')
+      useAppStore.getState().setWaybackSelection(selection)
+    })
+
+    it.each(['screenshot', 'page', 'text', 'links'] as const)(
+      'is cleared when the viewer moves to the %s tab',
+      (tab) => {
+        useAppStore.getState().setActiveViewerTab(tab)
+        expect(held()).toBeNull()
+      }
+    )
+
+    it('is kept when the Wayback tab is chosen again', () => {
+      useAppStore.getState().setActiveViewerTab('wayback')
+      expect(held()).toBe(selection)
+    })
+
+    it.each([
+      ['selectCapture', () => useAppStore.getState().selectCapture('cap-2')],
+      ['setSelectedCaptureId', () => useAppStore.getState().setSelectedCaptureId('cap-2')],
+      ['deselecting', () => useAppStore.getState().setSelectedCaptureId(null)],
+      ['followCaptureLink', () => useAppStore.getState().followCaptureLink('cap-2')],
+      [
+        'goBackInTrail',
+        () => {
+          useAppStore.setState({ captureTrail: ['cap-2'] })
+          useAppStore.getState().goBackInTrail(new Set(['cap-2']))
+        }
+      ]
+    ])('is cleared when the selected Capture changes through %s', (_, change) => {
+      change()
+      expect(useAppStore.getState().selectedCaptureId).not.toBe('cap-1')
+      expect(held()).toBeNull()
+    })
+
+    it('is kept when the same Capture is selected again', () => {
+      useAppStore.getState().selectCapture('cap-1')
+      useAppStore.getState().setSelectedCaptureId('cap-1')
+      expect(held()).toBe(selection)
+    })
+  })
+
   // #1735, plan A3.
   describe('link trail', () => {
     const state = () => useAppStore.getState()

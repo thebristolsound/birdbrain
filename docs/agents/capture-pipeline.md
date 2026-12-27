@@ -108,8 +108,10 @@ which knows both URLs.
    the body is read — the DNS-rebinding defense.
 2. **Body limit.** 250 MB across the request.
 3. **CORS.** Only `chrome-extension://` and localhost origins are granted.
-4. **Token auth.** Every POST requires `X-Birdbrain-Token`, the per-installation secret. GET
-   endpoints are unauthenticated by design and disclosed as such in SECURITY.md.
+4. **Token auth.** Every request whose method is not GET, HEAD or OPTIONS requires
+   `X-Birdbrain-Token`, the per-installation secret. Hono applies the guard only to routes
+   registered after it, so register every route below it. GET endpoints are unauthenticated by
+   design and disclosed as such in SECURITY.md.
 
 ### Validation order inside the handler
 

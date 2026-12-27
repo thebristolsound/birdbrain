@@ -397,6 +397,110 @@ describe('WaybackCompare', () => {
     })
   })
 
+  // #912. The guest can follow a link or the replay toolbar to another archived page.
+  describe('a guest that moves to another archived page', () => {
+    const SERVED = 'https://web.archive.org/web/20260610010203/https://example.com/'
+    const OTHER = 'https://web.archive.org/web/20250101040506if_/https://example.com/other'
+    const DIFFERENT = 'Viewing a different archived page than the selected snapshot'
+
+    function navigate(url: string) {
+      const guest = screen.getByTestId('wayback-replay-webview')
+      fireEvent(guest, Object.assign(new Event('did-navigate'), { url }))
+    }
+
+    function expectSelectedLabel() {
+      expect(screen.getByText('Jun 10, 2026 00:00:00 UTC · 5d 12h before capture')).toBeDefined()
+      expect(screen.queryByTestId('wayback-moved')).toBeNull()
+    }
+
+    it('keeps the label through the redirect, then names the page on screen', async () => {
+      select()
+      const selected = useAppStore.getState().waybackSelection
+      renderCompare()
+      navigate(SERVED)
+      expectSelectedLabel()
+
+      navigate(OTHER)
+      const moved = screen.getByTestId('wayback-moved')
+      expect(moved.textContent).toContain(DIFFERENT)
+      expect(within(moved).getByText(OTHER)).toBeDefined()
+      expect(screen.getByText('Jan 1, 2025 04:05:06 UTC')).toBeDefined()
+      expect(screen.queryByText(/Jun 10, 2026/)).toBeNull()
+      expect(screen.queryByText(/before capture/)).toBeNull()
+      expect(useAppStore.getState().waybackSelection).toBe(selected)
+
+      fireEvent.click(screen.getByTestId('wayback-open-external'))
+      await waitFor(() => expect(openExternal).toHaveBeenCalledExactlyOnceWith(OTHER))
+    })
+
+    it('goes back to the ordinary label and link on the first page', async () => {
+      select()
+      renderCompare()
+      navigate(SERVED)
+      navigate(OTHER)
+      navigate(SERVED)
+
+      expectSelectedLabel()
+      fireEvent.click(screen.getByTestId('wayback-open-external'))
+      await waitFor(() => expect(openExternal).toHaveBeenCalledExactlyOnceWith(SNAPSHOT_URL))
+    })
+
+    it('labels another chosen snapshot as itself', () => {
+      select()
+      renderCompare()
+      navigate(SERVED)
+      navigate(OTHER)
+      act(() =>
+        useAppStore.getState().setWaybackSelection({
+          captureId: 'cap1',
+          snapshotUrl: 'https://web.archive.org/web/20260611000000/https://example.com/',
+          timestamp: '2026-06-11T00:00:00.000Z'
+        })
+      )
+
+      expect(screen.getByText(/^Jun 11, 2026 00:00:00 UTC/)).toBeDefined()
+      expect(screen.queryByTestId('wayback-moved')).toBeNull()
+    })
+
+    it('shows the address and no date when the address states no full time', () => {
+      const partial = 'https://web.archive.org/web/2025/https://example.com/'
+      select()
+      renderCompare()
+      navigate(SERVED)
+      navigate(partial)
+
+      expect(within(screen.getByTestId('wayback-moved')).getByText(partial)).toBeDefined()
+      expect(screen.queryByText(/UTC/)?.textContent).toBe('Jun 15, 2026 12:00:00 UTC')
+    })
+
+    it('leaves the highlighted row and a pin with the snapshot the operator chose', async () => {
+      const pin = vi.fn().mockResolvedValue({ id: 'ref1' })
+      fakeBridge({ wayback: { ...wayback, pin }, egress: quietVpnWarning() })
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      render(
+        <QueryClientProvider client={client}>
+          <WaybackCompare capture={capture} />
+          <WaybackPanel capture={capture} onClose={() => {}} />
+        </QueryClientProvider>
+      )
+      fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+      await screen.findByTestId('wayback-replay-webview')
+      navigate(SERVED)
+      navigate(OTHER)
+
+      const row = screen.getByTestId('wayback-snapshot-row')
+      expect(row.getAttribute('aria-current')).toBe('true')
+      fireEvent.click(within(row).getByLabelText('Pin snapshot'))
+      await waitFor(() =>
+        expect(pin).toHaveBeenCalledExactlyOnceWith({
+          captureId: 'cap1',
+          snapshot: LOOKUP_RESULT.snapshots[0],
+          checkedAt: LOOKUP_RESULT.checkedAt
+        })
+      )
+    })
+  })
+
   // #1128. Both stored-page viewers word a missing archive the same way in this pane.
   it('gives the MHTML viewer the same missing-archive wording as the legacy one', () => {
     select()

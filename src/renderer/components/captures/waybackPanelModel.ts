@@ -8,6 +8,7 @@
 // narrowing a list the operator already has must not make a second one.
 
 import type { WaybackRef, WaybackSnapshot } from '@shared/types'
+import { WAYBACK_REPLAY_PREFIX } from '@shared/constants'
 import { formatSnapshotDelta } from '@shared/wayback'
 import { RAIL_WIDTH_PX } from '@renderer/components/captures/captureColumns'
 
@@ -50,6 +51,23 @@ export function blockedRequestsLabel(count: number, loading: boolean): string {
   return loading
     ? `Birdbrain has blocked ${count} ${requests} so far`
     : `Birdbrain blocked ${count} ${requests}`
+}
+
+/** The compare pane's words for a guest that has left the selected snapshot (#912). */
+export const WAYBACK_MOVED_TEXT = 'Viewing a different archived page than the selected snapshot'
+
+/**
+ * The time a replay URL states for its page, with or without a modifier such as `if_`. Null when
+ * the URL states no full, real time: the caller then shows no date, since any would be a guess.
+ */
+export function replayTimestamp(url: string): string | null {
+  if (!url.startsWith(WAYBACK_REPLAY_PREFIX)) return null
+  const digits = /^(\d{14})(?:[a-z]{2}_)?\//.exec(url.slice(WAYBACK_REPLAY_PREFIX.length))?.[1]
+  if (!digits) return null
+  const iso = digits.replace(/^(....)(..)(..)(..)(..)(..)$/, '$1-$2-$3T$4:$5:$6.000Z')
+  const ms = Date.parse(iso)
+  // `Date` can roll a day the month does not have over into the next month.
+  return !Number.isNaN(ms) && new Date(ms).toISOString() === iso ? iso : null
 }
 
 const DAY_MS = 86_400_000

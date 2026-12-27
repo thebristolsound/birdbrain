@@ -8,6 +8,14 @@ export interface BlockedRequests {
   loading: boolean
 }
 
+/** The archived page the guest has moved to, or null while it is on the selected snapshot's. */
+export interface MovedPage {
+  snapshotUrl: string
+  url: string | null
+}
+
+const withoutFragment = (url: string): string => url.split('#', 1)[0]
+
 // What Electron 45's <webview> throws from `getWebContentsId` before the element has its guest.
 const GUEST_NOT_ATTACHED =
   'The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.'
@@ -16,6 +24,8 @@ interface Props {
   snapshotUrl: string
   /** Told the count for this snapshot's guest whenever it or the loading state changes (#898). */
   onBlockedRequests?: (blocked: BlockedRequests) => void
+  /** Told where the guest is on mount and each time its main frame commits a page (#912). */
+  onMoved?: (moved: MovedPage) => void
 }
 
 /**
@@ -33,7 +43,7 @@ interface Props {
  * misrepresent the archived page rather than reproduce it. Nothing in this pane is
  * evidence — it is fetched now, from a third party, and never stored.
  */
-export function WaybackReplayView({ snapshotUrl, onBlockedRequests }: Props) {
+export function WaybackReplayView({ snapshotUrl, onBlockedRequests, onMoved }: Props) {
   const ref = useRef<HTMLElement | null>(null)
 
   // Renderer-side belt to the main process's braces: a guest that somehow reaches
@@ -99,6 +109,32 @@ export function WaybackReplayView({ snapshotUrl, onBlockedRequests }: Props) {
       stopCount()
     }
   }, [snapshotUrl, onBlockedRequests])
+
+  // A link, the replay toolbar or the page's own script can move the guest to another archived
+  // page. The first page it commits stands for the selected snapshot, because archive.org
+  // redirects a replay URL to the nearest snapshot it holds.
+  useEffect(() => {
+    const view = ref.current as Electron.WebviewTag | null
+    if (!view || !onMoved) return
+    let first: string | null = null
+    const onCommit = (url: string): void => {
+      if (!url.startsWith(WAYBACK_REPLAY_PREFIX)) return
+      if (first === null) first = withoutFragment(url)
+      onMoved({ snapshotUrl, url: withoutFragment(url) === first ? null : url })
+    }
+    // Electron sends `did-navigate` for the main frame only.
+    const onNavigate = (e: Electron.DidNavigateEvent): void => onCommit(e.url)
+    const onNavigateInPage = (e: Electron.DidNavigateInPageEvent): void => {
+      if (e.isMainFrame) onCommit(e.url)
+    }
+    onMoved({ snapshotUrl, url: null })
+    view.addEventListener('did-navigate', onNavigate)
+    view.addEventListener('did-navigate-in-page', onNavigateInPage)
+    return () => {
+      view.removeEventListener('did-navigate', onNavigate)
+      view.removeEventListener('did-navigate-in-page', onNavigateInPage)
+    }
+  }, [snapshotUrl, onMoved])
 
   if (!snapshotUrl.startsWith(WAYBACK_REPLAY_PREFIX)) {
     return (

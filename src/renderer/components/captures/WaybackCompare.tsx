@@ -11,14 +11,18 @@ import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import {
   WaybackReplayView,
-  type BlockedRequests
+  type BlockedRequests,
+  type MovedPage
 } from '@renderer/components/captures/WaybackReplayView'
 import {
   blockedRequestsLabel,
   formatUtcDate,
   formatUtcTime,
+  formatUtcTimestamp,
+  replayTimestamp,
   WAYBACK_BLOCKED_HINT,
   WAYBACK_DISCLOSURE_HINT,
+  WAYBACK_MOVED_TEXT,
   WAYBACK_NONEVIDENCE_HINT
 } from '@renderer/components/captures/waybackPanelModel'
 import { formatSnapshotDelta } from '@shared/wayback'
@@ -48,15 +52,29 @@ export function WaybackCompare({ capture }: Props) {
     active && blocked && blocked.snapshotUrl === active.snapshotUrl && blocked.count > 0
       ? blocked
       : null
+  // The guest can leave the selected snapshot for another archived page (#912). The header and
+  // Open then follow the guest. The selection does not, so the panel's row and a pin stay with the
+  // snapshot the operator chose.
+  const [moved, setMoved] = useState<MovedPage | null>(null)
+  const movedUrl = active && moved?.snapshotUrl === active.snapshotUrl ? moved.url : null
 
   const openSnapshot = (): void => {
     if (!active) return
-    openCaptureExternal(active.snapshotUrl).catch((cause) => {
+    openCaptureExternal(movedUrl ?? active.snapshotUrl).catch((cause) => {
       notify.error("Couldn't open the link in your browser", { cause })
     })
   }
 
-  const delta = active ? formatSnapshotDelta(active.timestamp, capture.timestamp) : null
+  const shownPageLine = (): string => {
+    if (!active) return 'No snapshot selected'
+    if (movedUrl) {
+      const timestamp = replayTimestamp(movedUrl)
+      return timestamp ? formatUtcTimestamp(timestamp) : ''
+    }
+    const delta = formatSnapshotDelta(active.timestamp, capture.timestamp)
+    const time = `${formatUtcDate(active.timestamp)} ${formatUtcTime(active.timestamp)} UTC`
+    return delta ? `${time} · ${delta}` : time
+  }
 
   return (
     <div data-testid="wayback-compare" className="flex h-full w-full flex-col overflow-hidden">
@@ -87,11 +105,7 @@ export function WaybackCompare({ capture }: Props) {
               <span className="hidden @min-[420px]/snapshot:inline">archive.org snapshot</span>
             </span>
             <span className="min-w-0 flex-1 truncate text-[11px] tabular-nums text-text-muted">
-              {active
-                ? `${formatUtcDate(active.timestamp)} ${formatUtcTime(active.timestamp)} UTC${
-                    delta ? ` · ${delta}` : ''
-                  }`
-                : 'No snapshot selected'}
+              {shownPageLine()}
             </span>
             {shownBlocked && (
               <span
@@ -116,9 +130,25 @@ export function WaybackCompare({ capture }: Props) {
               Open
             </button>
           </div>
+          {movedUrl && (
+            <div
+              role="status"
+              data-testid="wayback-moved"
+              className="shrink-0 border-b border-warning-line bg-warning-surface px-3 py-1.5 text-[11px]"
+            >
+              <p className="font-semibold text-warning-fg">{WAYBACK_MOVED_TEXT}</p>
+              <p title={movedUrl} className="line-clamp-2 break-all text-text-secondary">
+                {movedUrl}
+              </p>
+            </div>
+          )}
           <div className="min-h-0 flex-1 overflow-hidden">
             {active ? (
-              <WaybackReplayView snapshotUrl={active.snapshotUrl} onBlockedRequests={setBlocked} />
+              <WaybackReplayView
+                snapshotUrl={active.snapshotUrl}
+                onBlockedRequests={setBlocked}
+                onMoved={setMoved}
+              />
             ) : (
               <div
                 data-testid="wayback-compare-empty"

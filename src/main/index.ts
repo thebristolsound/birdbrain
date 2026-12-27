@@ -638,7 +638,10 @@ function openMainWindow(): BrowserWindow {
 // The exit waits a moment because Electron answers the launching process only after its
 // second-instance event returns: left without an answer, that process takes the lock itself and
 // the fresh copy is refused.
+// An exit with code 0 is also when electron-updater installs a downloaded update. That would remove
+// the file the fresh copy starts from, or run the installer against it, so the update waits.
 function restartStuckCopy(deepLink: string | null): void {
+  updaterService?.skipInstallOnQuit()
   const args = restartArguments(process.argv, deepLink)
   const appImage = runningAppImage(process.env, process.execPath)
   if (appImage) {

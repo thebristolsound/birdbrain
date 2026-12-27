@@ -425,6 +425,11 @@ describe('the main window wiring in index.ts', () => {
     const exit = 'setTimeout(() => app.exit(0), LAUNCHER_ANSWER_MS)'
     expect(restart.indexOf(exit)).toBeGreaterThan(restart.indexOf('app.relaunch('))
     expect(restart).not.toContain('app.quit(')
+    // electron-updater installs a downloaded update on an exit with code 0, which would replace the
+    // file the fresh copy starts from. tests/main/services/updater.test.ts has the service's side.
+    const skip = restart.indexOf('updaterService?.skipInstallOnQuit()')
+    expect(skip).toBeGreaterThan(-1)
+    expect(skip).toBeLessThan(restart.indexOf(exit))
     expect(block('const mainWindowFocus =', '\n})')).toContain('restart: restartStuckCopy')
   })
 })

@@ -403,6 +403,7 @@ beforeEach(async () => {
     })),
     download: vi.fn(async () => undefined),
     install: vi.fn(),
+    skipInstallOnQuit: vi.fn(),
     applySettingsChange: vi.fn(),
     dispose: vi.fn()
   }

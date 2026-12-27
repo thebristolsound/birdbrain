@@ -53,6 +53,9 @@ export interface UpdaterService {
   download(): Promise<void>
   // Quit and install a downloaded update. Only ever user-triggered.
   install(): void
+  // Installs nothing for the rest of this process, at quit or on request. The downloaded file stays
+  // in electron-updater's cache, where the next copy finds it. Works after dispose().
+  skipInstallOnQuit(): void
   // React to a settings change: reconfigure the channel and/or reschedule checks.
   applySettingsChange(partial: Partial<BirdbrainSettings>): void
   // Tear down timers and listeners (app quit / tests).
@@ -141,6 +144,8 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   // True from the start of a download until one finishes. electron-updater can empty its
   // cache at any point in between, so a failed download counts as having dropped the file.
   let fileDropped = false
+  // Set by skipInstallOnQuit, and never cleared: the process is about to exit.
+  let installSkipped = false
   // The version the Operator clicked Download for, until its download starts.
   let requestedVersion: string | null = null
   // Update traffic follows the Egress and fails closed. The proxy goes on the
@@ -181,7 +186,12 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   // deletes the running app before it moves the downloaded file into place (#2680).
   function syncInstallOnQuit(): void {
     autoUpdater.autoInstallOnAppQuit =
-      installOnQuit && !fileDropped && !isOffChannel(downloadedVersion)
+      installOnQuit && !installSkipped && !fileDropped && !isOffChannel(downloadedVersion)
+  }
+
+  function skipInstallOnQuit(): void {
+    installSkipped = true
+    syncInstallOnQuit()
   }
 
   function attachListeners(): void {
@@ -402,7 +412,7 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   function install(): void {
     // Forensic safety: installing restarts the app, so it must be impossible to
     // reach without a fully downloaded update and an explicit user click.
-    if (status.state !== 'downloaded') return
+    if (status.state !== 'downloaded' || installSkipped) return
     if (isDebInstall) {
       // isForceRunAfter relaunches the app once dpkg finishes — without it a
       // deb install would quit and leave the user to reopen Birdbrain manually.
@@ -452,6 +462,7 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
     check,
     download,
     install,
+    skipInstallOnQuit,
     applySettingsChange,
     dispose
   }

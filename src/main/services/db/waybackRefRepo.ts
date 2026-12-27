@@ -99,6 +99,12 @@ function toStatusCode(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
+/**
+ * `snapshot_timestamp` is unvalidated text too when it comes from a Case Archive import. (The
+ * table editor does not offer this table.) It is passed through as stored: the column is NOT NULL
+ * and the field is required, so there is no neutral value to put in its place, and another time
+ * would misstate the record. A consumer must handle a value that does not parse as a date.
+ */
 function rowToWaybackRef(row: Record<string, unknown>): WaybackRef {
   return {
     id: row.id as string,

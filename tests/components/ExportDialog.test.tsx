@@ -296,6 +296,56 @@ describe('ExportDialog', () => {
     )
   })
 
+  // An imported Case Archive can carry any text as the timestamp of a pin (#870).
+  it.each([
+    ['text that is not a date', 'not-a-date'],
+    ['an empty string', '']
+  ])('opens with a marked row for a pin whose stored timestamp is %s', async (_name, stored) => {
+    listCasePins.mockResolvedValue([{ ...PINS[0], snapshotTimestamp: stored }, PINS[1]])
+    renderDialog()
+
+    const [bad, good, ...rest] = await screen.findAllByTestId('export-pinned-wayback-row')
+    expect(rest).toEqual([])
+    // The whole text of the row, so neither a ' UTC' suffix nor an interval can be there.
+    expect(bad.textContent).toBe(`Invalid timestamp${stored}`)
+    expect(within(bad).getByText('Invalid timestamp')).toBeDefined()
+    expect(good.textContent).toBe('2026-06-01 09:30 UTC0m after capture')
+    expect(screen.getByTestId('export-submit')).toBeDefined()
+  })
+
+  // jsdom does no layout, so the classes that truncate stand in for the width of the row.
+  it('truncates a stored timestamp that is not a date, and keeps all of it in the title', async () => {
+    const stored = 'x'.repeat(5000)
+    listCasePins.mockResolvedValue([{ ...PINS[0], snapshotTimestamp: stored }])
+    renderDialog()
+
+    const value = await screen.findByTitle(stored)
+    expect(value.textContent).toBe(stored)
+    expect([...value.classList]).toEqual(expect.arrayContaining(['min-w-0', 'truncate']))
+    expect(value.classList.contains('shrink-0')).toBe(false)
+  })
+
+  it.each([
+    ['not-a-date', 'Invalid timestamp: not-a-date'],
+    ['', 'Invalid timestamp']
+  ])('names the menu of a pin stored as "%s" and unpins it', async (stored, name) => {
+    const unpin = vi.fn(async () => true)
+    listCasePins.mockResolvedValue([{ ...PINS[0], snapshotTimestamp: stored }, PINS[1]])
+    fakeBridge({
+      export: { preflight, generateReport },
+      cases: { get: getCase },
+      wayback: { listForCase: listCasePins, unpin },
+      onExportProgress
+    })
+    renderDialog()
+
+    const [bad] = await screen.findAllByTestId('export-pinned-wayback-row')
+    fireEvent.contextMenu(bad)
+    const menu = await screen.findByRole('menu', { name: `Snapshot actions: ${name}` })
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Unpin from case' }))
+    await waitFor(() => expect(unpin).toHaveBeenCalledWith('ref-1'))
+  })
+
   it('shows only the pins belonging to a scoped selection', async () => {
     listCasePins.mockResolvedValue(PINS)
     renderDialog(vi.fn(), ['cap-2'])

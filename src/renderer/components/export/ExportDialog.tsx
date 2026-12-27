@@ -14,6 +14,7 @@ import { safeFilename } from '@shared/safeFilename'
 import { presets } from '@renderer/lib/motion'
 import { cn } from '@renderer/lib/utils'
 import {
+  Badge,
   Button,
   Input,
   Label,
@@ -717,13 +718,20 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   )
 }
 
+const INVALID_TIMESTAMP = 'Invalid timestamp'
+
 function PinnedSnapshot({ snapshot }: { snapshot: CaseWaybackRef }) {
   const { unpin } = useWaybackMutations(snapshot.captureId)
+  const stored = snapshot.snapshotTimestamp
+  // Unvalidated text (see `rowToWaybackRef`), and `toISOString` throws on a date it cannot read.
+  const taken = new Date(stored)
+  const readable = !Number.isNaN(taken.getTime())
+  const invalidLabel = stored.trim() ? `${INVALID_TIMESTAMP}: ${stored}` : INVALID_TIMESTAMP
   return (
     <EntityContextMenu
       target={{
         kind: 'snapshot',
-        label: snapshot.snapshotTimestamp,
+        label: readable ? stored : invalidLabel,
         exportRow: true,
         actions: { unpin: () => unpin.mutate(snapshot.id) }
       }}
@@ -733,12 +741,23 @@ function PinnedSnapshot({ snapshot }: { snapshot: CaseWaybackRef }) {
         className="flex items-center gap-2 border-b border-border px-3 py-2"
       >
         <Archive className="h-3 w-3 shrink-0 text-text-muted" />
-        <span className="shrink-0 text-xs tabular-nums text-text-secondary">
-          {new Date(snapshot.snapshotTimestamp).toISOString().replace('T', ' ').slice(0, 16)} UTC
-        </span>
-        <span className="ml-auto min-w-0 truncate text-[11px] text-text-faint">
-          {formatSnapshotDelta(snapshot.snapshotTimestamp, snapshot.captureTimestamp) ?? ''}
-        </span>
+        {readable ? (
+          <>
+            <span className="shrink-0 text-xs tabular-nums text-text-secondary">
+              {taken.toISOString().replace('T', ' ').slice(0, 16)} UTC
+            </span>
+            <span className="ml-auto min-w-0 truncate text-[11px] text-text-faint">
+              {formatSnapshotDelta(stored, snapshot.captureTimestamp) ?? ''}
+            </span>
+          </>
+        ) : (
+          <>
+            <Badge variant="warning">{INVALID_TIMESTAMP}</Badge>
+            <span className="min-w-0 truncate text-xs text-text-secondary" title={stored}>
+              {stored}
+            </span>
+          </>
+        )}
       </div>
     </EntityContextMenu>
   )

@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
-import { createMainWindowFocus, type FocusableWindow } from '@main/focusOrCreateWindow'
+import {
+  createMainWindowFocus,
+  restartOptions,
+  STUCK_QUIT_MS,
+  type FocusableWindow
+} from '@main/focusOrCreateWindow'
 
 // Stands in for a BrowserWindow. `calls` records what the helper did to it, in order.
 function fakeWindow({ minimized = false, loading = false } = {}) {
@@ -44,31 +49,34 @@ function fakeApp(
     main?: FakeWindow
     recovery?: FakeWindow
     startupFinished?: boolean
-    quitBegun?: boolean
   } = {}
 ) {
   const app = {
     main: options.main ?? null,
     recovery: options.recovery ?? null,
     startupFinished: options.startupFinished ?? true,
-    quitBegun: options.quitBegun ?? false
+    quitBeganAt: null as number | null,
+    now: 50_000
   }
   const created: FakeWindow[] = []
   const navigate = vi.fn<(win: FocusableWindow, target: string) => void>()
+  const restart = vi.fn<(deepLink: string | null) => void>()
   const focus = createMainWindowFocus<FocusableWindow, string>({
     mainWindow: () => app.main?.win ?? null,
     recoveryWindow: () => app.recovery?.win ?? null,
     startupFinished: () => app.startupFinished,
-    quitBegun: () => app.quitBegun,
+    quitBeganAt: () => app.quitBeganAt,
+    now: () => app.now,
     create: () => {
       const next = fakeWindow({ loading: true })
       created.push(next)
       app.main = next
       return next.win
     },
-    navigate
+    navigate,
+    restart
   })
-  return { app, created, navigate, focus }
+  return { app, created, navigate, restart, focus }
 }
 
 describe('focusOrCreate', () => {
@@ -129,14 +137,6 @@ describe('focusOrCreate', () => {
     expect(created).toHaveLength(0)
   })
 
-  it('creates no window once a quit has begun', () => {
-    const { focus, created } = fakeApp({ quitBegun: true })
-
-    focus.focusOrCreate()
-
-    expect(created).toHaveLength(0)
-  })
-
   it('does not show a window it has just created on a second call', () => {
     const { focus, created } = fakeApp()
 
@@ -156,6 +156,80 @@ describe('focusOrCreate', () => {
 
     expect(created).toHaveLength(1)
     expect(created[0].calls).toEqual(['show', 'focus'])
+  })
+})
+
+describe('focusOrCreate once a quit has begun', () => {
+  it('does nothing in the first ten seconds, even with the window still open', () => {
+    const main = fakeWindow()
+    for (const options of [{}, { main }]) {
+      const { app, focus, created, restart } = fakeApp(options)
+      app.quitBeganAt = app.now
+
+      focus.focusOrCreate('birdbrain://settings')
+      app.now += STUCK_QUIT_MS
+      focus.focusOrCreate('birdbrain://settings')
+
+      expect(created).toHaveLength(0)
+      expect(restart).not.toHaveBeenCalled()
+    }
+    expect(STUCK_QUIT_MS).toBe(10_000)
+    expect(main.calls).toEqual([])
+  })
+
+  it('restarts a copy stuck for longer, once, with the deep link of that launch', () => {
+    const { app, focus, created, restart } = fakeApp()
+    app.quitBeganAt = app.now
+    app.now += STUCK_QUIT_MS + 1
+
+    focus.focusOrCreate('birdbrain://settings')
+    focus.focusOrCreate('birdbrain://open')
+    app.now += STUCK_QUIT_MS
+    focus.focusOrCreate()
+
+    expect(restart.mock.calls).toEqual([['birdbrain://settings']])
+    expect(created).toHaveLength(0)
+  })
+
+  it('restarts with no deep link when the launch carried none', () => {
+    const { app, focus, restart } = fakeApp()
+    app.quitBeganAt = app.now
+    app.now += STUCK_QUIT_MS + 1
+
+    focus.focusOrCreate()
+
+    expect(restart.mock.calls).toEqual([[null]])
+  })
+
+  // A quit that was refused leaves the window up over a closed database.
+  it('restarts a stuck copy whose window is still open', () => {
+    const main = fakeWindow()
+    const { app, focus, restart } = fakeApp({ main })
+    app.quitBeganAt = app.now
+    app.now += STUCK_QUIT_MS + 1
+
+    focus.focusOrCreate()
+
+    expect(restart).toHaveBeenCalledTimes(1)
+    expect(main.calls).toEqual([])
+  })
+})
+
+describe('restartOptions', () => {
+  const argv = ['/opt/Birdbrain/birdbrain', '--no-sandbox', 'birdbrain://open']
+
+  it('keeps the arguments of the stuck copy and hands on only the new deep link', () => {
+    expect(restartOptions(argv, undefined, 'birdbrain://settings')).toEqual({
+      args: ['--no-sandbox', 'birdbrain://settings']
+    })
+    expect(restartOptions(argv, undefined, null)).toEqual({ args: ['--no-sandbox'] })
+  })
+
+  it('starts the AppImage file, not the binary in its mount', () => {
+    expect(restartOptions(argv, '/home/op/Birdbrain.AppImage', null)).toEqual({
+      args: ['--no-sandbox'],
+      execPath: '/home/op/Birdbrain.AppImage'
+    })
   })
 })
 
@@ -240,13 +314,15 @@ describe('the main window wiring in index.ts', () => {
   }
 
   it('sends a second launch, a deep link and the dock click through the helper', () => {
-    const focusCall = 'mainWindowFocus.focusOrCreate()'
-    expect(block("app.on('second-instance'", '\n  })')).toContain(focusCall)
+    const secondLaunch = block("app.on('second-instance'", '\n  })')
+    expect(secondLaunch).toContain('const deepLink = findDeepLinkInArgv(argv)')
+    expect(secondLaunch).toContain('mainWindowFocus.focusOrCreate(deepLink)')
+    expect(secondLaunch).toContain('dispatchDeepLink(deepLink)')
     expect(block("app.on('open-url'", '\n  })')).toContain('dispatchDeepLink(url)')
     const deepLink = block('function dispatchDeepLink(', '\n}')
-    expect(deepLink).toContain(focusCall)
+    expect(deepLink).toContain('mainWindowFocus.focusOrCreate(url)')
     expect(deepLink).toContain('mainWindowFocus.navigateWhenLoaded(target)')
-    expect(block("app.on('activate'", '\n      })')).toContain(focusCall)
+    expect(block("app.on('activate'", '\n      })')).toContain('mainWindowFocus.focusOrCreate()')
   })
 
   // A hidden background-render or PDF-export window is in getAllWindows(). The one call left
@@ -283,7 +359,20 @@ describe('the main window wiring in index.ts', () => {
 
   it('notes the quit before anything before-quit waits for', () => {
     const quit = block("app.on('before-quit', async () => {", '\n  })')
-    expect(quit).toContain('quitBegun = true')
-    expect(quit.indexOf('quitBegun = true')).toBeLessThan(quit.search(/^\s+await /m))
+    const noted = quit.indexOf('quitBeganAt ??= performance.now()')
+    expect(noted).toBeGreaterThan(-1)
+    expect(noted).toBeLessThan(quit.search(/^\s+await /m))
+  })
+
+  // app.quit would run into whatever holds the quit up.
+  it('ends a stuck copy with app.exit once its replacement is asked for', () => {
+    const restart = block('function restartStuckCopy(', '\n}')
+    const relaunch = 'app.relaunch(restartOptions(process.argv, process.env.APPIMAGE, deepLink))'
+    expect(restart).toContain(relaunch)
+    // Deferred, so that the launching process has its answer and does not take the lock itself.
+    const exit = 'setTimeout(() => app.exit(0), LAUNCHER_ANSWER_MS)'
+    expect(restart.indexOf(exit)).toBeGreaterThan(restart.indexOf(relaunch))
+    expect(restart).not.toContain('app.quit(')
+    expect(block('const mainWindowFocus =', '\n})')).toContain('restart: restartStuckCopy')
   })
 })

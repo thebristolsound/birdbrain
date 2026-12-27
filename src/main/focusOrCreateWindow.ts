@@ -2,6 +2,10 @@
 // focus the one that is open, or open one when the app is running without it. A hidden
 // background-render or PDF-export window can keep the app alive with no main window, so the
 // helper asks only for the windows it is given and never searches BrowserWindow.getAllWindows().
+// A copy whose quit has begun opens nothing. Stuck in that quit, it still holds the single-instance
+// lock, so every launch would end in silence: a late one replaces it with a fresh copy instead.
+
+import { DEEP_LINK_SCHEME } from '@main/services/deepLink'
 
 // Structural, not `BrowserWindow`, for the reason src/main/windowReveal.ts gives.
 export interface FocusableWindow {
@@ -14,25 +18,48 @@ export interface FocusableWindow {
   webContents: { isLoading(): boolean }
 }
 
+// How long a quit may take before a launch treats the copy as stuck in it.
+export const STUCK_QUIT_MS = 10_000
+
 export interface MainWindowFocusDeps<W extends FocusableWindow, T> {
   mainWindow: () => W | null
   // The database recovery window, which startup opens in place of the main window.
   recoveryWindow: () => FocusableWindow | null
   // False until startup has opened the main window: before that the database may not be open.
   startupFinished: () => boolean
-  quitBegun: () => boolean
+  // When the quit began, on the clock of `now`, or null while none has.
+  quitBeganAt: () => number | null
+  now: () => number
   // Opens the main window and registers it. The window shows itself (revealWhenReady).
   create: () => W
   navigate: (win: W, target: T) => void
+  // Starts a fresh copy, which opens on the deep link, and ends this one.
+  restart: (deepLink: string | null) => void
 }
 
 export interface MainWindowFocus<W extends FocusableWindow, T> {
-  focusOrCreate(): void
+  // `deepLink` is the birdbrain:// URL the launch carried, if any.
+  focusOrCreate(deepLink?: string | null): void
   // Sends the target to the main window, or holds it until that window's renderer has loaded.
   // The last target wins.
   navigateWhenLoaded(target: T): void
   // Called on each did-finish-load of a main window.
   rendererLoaded(win: W): void
+}
+
+// What app.relaunch() needs to start this copy again on `deepLink`: every argument it was started
+// with but its own deep link, which it has already followed. An AppImage runs from a mount that
+// goes away with the process, so the file itself is started, not the binary inside the mount.
+export function restartOptions(
+  argv: string[],
+  appImage: string | undefined,
+  deepLink: string | null
+): { args: string[]; execPath?: string } {
+  const kept = argv.slice(1).filter((arg) => !arg.startsWith(`${DEEP_LINK_SCHEME}://`))
+  return {
+    args: deepLink === null ? kept : [...kept, deepLink],
+    ...(appImage ? { execPath: appImage } : {})
+  }
 }
 
 export function createMainWindowFocus<W extends FocusableWindow, T>(
@@ -42,6 +69,7 @@ export function createMainWindowFocus<W extends FocusableWindow, T>(
   let unrevealed: W | null = null
   const loaded = new WeakSet<W>()
   let pendingNavigate: T | null = null
+  let restarted = false
 
   function liveMainWindow(): W | null {
     const win = deps.mainWindow()
@@ -56,10 +84,17 @@ export function createMainWindowFocus<W extends FocusableWindow, T>(
   }
 
   return {
-    focusOrCreate() {
+    focusOrCreate(deepLink = null) {
+      const quitBeganAt = deps.quitBeganAt()
+      if (quitBeganAt !== null) {
+        if (restarted || deps.now() - quitBeganAt <= STUCK_QUIT_MS) return
+        restarted = true
+        deps.restart(deepLink)
+        return
+      }
       const open = openWindow()
       if (!open) {
-        if (!deps.startupFinished() || deps.quitBegun()) return
+        if (!deps.startupFinished()) return
         const created = deps.create()
         unrevealed = created
         created.once('show', () => {

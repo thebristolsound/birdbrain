@@ -44,7 +44,7 @@ import { getCapture } from '@main/services/db/captureRepo'
 import { resolveWindowSize, MIN_WINDOW_SIZE } from '@main/windowSize'
 import { CAPTURE_SERVER_PORT_OVERRIDE, resolveCaptureServerPort } from '@main/captureServerPort'
 import { revealWhenReady } from '@main/windowReveal'
-import { createMainWindowFocus } from '@main/focusOrCreateWindow'
+import { createMainWindowFocus, restartOptions } from '@main/focusOrCreateWindow'
 import {
   allowWebviewPermission,
   decideWebviewAttach,
@@ -154,9 +154,11 @@ const appWindows = new Set<BrowserWindow>()
 let windowThemeWatcher: (() => void) | null = null
 // The window recoverUnreadableDatabase opens, while it is open.
 let databaseRecoveryWindow: BrowserWindow | null = null
-// Between these two a relaunch, a deep link or the macOS dock click may open a main window.
+// From the first to the second, a relaunch, a deep link or the macOS dock click may open a main
+// window. The second is when the quit began, on performance.now()'s clock.
 let startupFinished = false
-let quitBegun = false
+let quitBeganAt: number | null = null
+const LAUNCHER_ANSWER_MS = 200
 // Update-delivery service; disposed on quit.
 let updaterService: UpdaterService | null = null
 // Data extraction's utility process (#598). Forked on the first extraction,
@@ -624,20 +626,33 @@ function openMainWindow(): BrowserWindow {
   return win
 }
 
+// Replaces a copy stuck in its quit with a fresh one (#650). app.exit, not app.quit: a quit is what
+// got stuck. before-quit has already run, so markCleanExit is done and the record stays a clean
+// exit. app.relaunch starts the fresh copy once this one is gone, so that it can get the lock.
+// The exit waits a moment because Electron answers the launching process only after its
+// second-instance event returns: left without an answer, that process takes the lock itself and
+// the fresh copy is refused.
+function restartStuckCopy(deepLink: string | null): void {
+  app.relaunch(restartOptions(process.argv, process.env.APPIMAGE, deepLink))
+  setTimeout(() => app.exit(0), LAUNCHER_ANSWER_MS)
+}
+
 const mainWindowFocus = createMainWindowFocus<BrowserWindow, DeepLinkTarget>({
   mainWindow: () => mainWindow,
   recoveryWindow: () => databaseRecoveryWindow,
   startupFinished: () => startupFinished,
-  quitBegun: () => quitBegun,
+  quitBeganAt: () => quitBeganAt,
+  now: () => performance.now(),
   create: openMainWindow,
-  navigate: (win, target) => sendEvent(win.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, target)
+  navigate: (win, target) => sendEvent(win.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, target),
+  restart: restartStuckCopy
 })
 
 // Focus the app and route the renderer in response to a birdbrain:// URL.
 function dispatchDeepLink(url: string | null): void {
   if (!url) return
   const target = parseDeepLink(url)
-  mainWindowFocus.focusOrCreate()
+  mainWindowFocus.focusOrCreate(url)
   if (target) mainWindowFocus.navigateWhenLoaded(target)
 }
 
@@ -765,8 +780,9 @@ if (!gotSingleInstanceLock) {
     // Unconditionally, before the dispatch: an ordinary relaunch carries no deep link,
     // and dispatchDeepLink() returns early on one — so routing focus through it alone
     // meant a relaunch raised nothing and the second process exited 0 in silence (#642).
-    mainWindowFocus.focusOrCreate()
-    dispatchDeepLink(findDeepLinkInArgv(argv))
+    const deepLink = findDeepLinkInArgv(argv)
+    mainWindowFocus.focusOrCreate(deepLink)
+    dispatchDeepLink(deepLink)
   })
 
   // macOS delivers deep links through open-url, whether or not the app is running.
@@ -1237,8 +1253,9 @@ if (!gotSingleInstanceLock) {
     // stopCaptureServer()` may never run — which would leave session.lock in
     // place and record every ordinary quit as unclean on next launch.
     markCleanExit(sessionLogDir())
-    // Before the first await too: a relaunch during the quit must open no window.
-    quitBegun = true
+    // Before the first await too: a relaunch during the quit must open no window. The first quit
+    // counts, so asking again does not put off the restart of a stuck copy.
+    quitBeganAt ??= performance.now()
     // Also before the first await, for the same reason: the launched browser is killed outright
     // rather than asked to close.
     launchedBrowserService?.killForQuit()

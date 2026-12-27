@@ -31,9 +31,9 @@ predates timestamping).
 The HTML report in an export, the Certification in an evidence package, the
 header of a capture's PDF report, and the standalone verifier each report a
 capture's trusted time. For a stamped capture, the three documents show that it
-is stamped, the TSA identity recorded in the token, and the stamped time. The
-exception is a Duplicate: the Certification lists it only with its source, and
-does not state its trusted time. For a capture, the verifier shows the state
+is stamped, the TSA identity when the token names one, and the stamped time. The
+exception is a Duplicate: the Certification lists it by title, URL, and source,
+and does not state its trusted time. For a capture, the verifier shows the state
 and, when the token names one, the TSA, but not the capture's stamped time.
 
 Of the two axes, the app's capture view shows only integrity.
@@ -175,5 +175,6 @@ reports the result. It confirms that the token's message imprint matches the
 capture's content hash, and reads from the token the TSA
 identity and stamped time. The **canonical**, court-facing verification is stock
 `openssl ts -verify` against the TSA chain (decision D5 / #113); Birdbrain never
-hand-rolls CMS signature cryptography. This keeps the authoritative check in a
+hand-rolls CMS signature cryptography. The `verify.sh` script in an evidence
+package runs that check. This keeps the authoritative check in a
 ubiquitous, independently-audited tool rather than in Birdbrain's own code.

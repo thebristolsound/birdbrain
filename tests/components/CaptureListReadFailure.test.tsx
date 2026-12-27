@@ -183,6 +183,38 @@ describe('CaptureList when the favorites read fails', () => {
     expect(toggleFavorite).not.toHaveBeenCalled()
   })
 
+  it('sets no favorite from the row menu over a selection of several', async () => {
+    useAppStore.setState({ selectedCaptureIds: new Set(['cap-a', 'cap-b']) })
+    listFavorites.mockImplementation(locked)
+    renderList()
+    await screen.findByTestId('read-failed')
+    fireEvent.contextMenu(screen.getAllByTestId('capture-item')[0])
+    await screen.findByRole('menu')
+    expect(screen.getByText('Delete 2 captures…')).toBeTruthy()
+
+    const item = screen.getByTestId('context-menu-item-capture-favorite')
+    expect(item.textContent).toBe('Favorites not read')
+    fireEvent.click(item)
+    await act(async () => {})
+    expect(setFavoriteMany).not.toHaveBeenCalled()
+    expect(toggleFavorite).not.toHaveBeenCalled()
+  })
+
+  it('draws no star in a row while the favorites are being read', async () => {
+    let answer = () => {}
+    listFavorites.mockImplementation(
+      () => new Promise((resolve) => (answer = () => resolve(['cap-a'])))
+    )
+    renderList()
+    await screen.findByText('Acme quarterly')
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.queryByRole('button', { name: /avorite capture$/ })).toBeNull()
+
+    await act(async () => answer())
+    expect(await screen.findByRole('button', { name: 'Unfavorite capture' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Favorite capture' })).toBeTruthy()
+  })
+
   // A read in progress is not a failure, and a loud label would flash on every open.
   it('names no state and no failure in the row menu while the favorites are being read', async () => {
     listFavorites.mockImplementation(() => new Promise(() => {}))

@@ -51,6 +51,7 @@ import {
   runningAppImage,
   START_AFTER_EXIT
 } from '@main/focusOrCreateWindow'
+import { createSaveBeforeQuit, type UnsavedChoice } from '@main/saveBeforeQuit'
 import {
   allowWebviewPermission,
   decideWebviewAttach,
@@ -165,6 +166,8 @@ let databaseRecoveryWindow: BrowserWindow | null = null
 let startupFinished = false
 let quitBeganAt: number | null = null
 const LAUNCHER_ANSWER_MS = 200
+// How long a window may take to close in a quit before it is destroyed.
+const QUIT_CLOSE_MS = 2000
 // Update-delivery service; disposed on quit.
 let updaterService: UpdaterService | null = null
 // Data extraction's utility process (#598). Forked on the first extraction,
@@ -384,6 +387,10 @@ function createWindow(): BrowserWindow {
   // Electron 38+, which strands the window hidden forever (#643).
   revealWhenReady(win)
 
+  win.on('close', (event) => {
+    if (!saveBeforeQuit.closeRequested(win)) event.preventDefault()
+  })
+
   win.on('closed', () => {
     appWindows.delete(win)
     if (mainWindow === win) {
@@ -406,7 +413,9 @@ function createWindow(): BrowserWindow {
   // A reload starts a renderer that has to ask for its deep link again.
   win.webContents.on('did-navigate', () => {
     mainWindowFocus.rendererReplaced(win)
+    saveBeforeQuit.rendererReplaced(win)
   })
+  win.webContents.on('render-process-gone', () => saveBeforeQuit.rendererReplaced(win))
 
   // Nothing attaches as a guest without a partition this app recognises and a `src`
   // inside that partition's allow-list (or, for an evidence viewer, inside the storage
@@ -664,6 +673,50 @@ const mainWindowFocus = createMainWindowFocus<BrowserWindow, DeepLinkTarget>({
   restart: restartStuckCopy
 })
 
+// Asks what to do about a note change that could not be saved, when the app or its window is about
+// to close.
+async function askAboutUnsavedNote(
+  win: BrowserWindow,
+  { quits, signal }: { quits: boolean; signal: AbortSignal }
+): Promise<UnsavedChoice> {
+  if (win.isMinimized()) win.restore()
+  win.show()
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    title: 'Birdbrain',
+    message: 'This note has changes that could not be saved',
+    detail: quits
+      ? 'If you quit now, the last change to the note is lost. If you stay, Birdbrain keeps ' +
+        'running and the note keeps your text, so you can try again or copy it.'
+      : 'If you close the window now, the last change to the note is lost. If you stay, the note ' +
+        'keeps your text, so you can try again or copy it.',
+    buttons: [quits ? 'Quit and lose the change' : 'Close and lose the change', 'Stay'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    signal
+  })
+  return response === 0 ? 'lose' : 'stay'
+}
+
+const saveBeforeQuit = createSaveBeforeQuit<BrowserWindow>({
+  mainWindow: () => mainWindow,
+  requestSave: (win, requestId) =>
+    sendEvent(win.webContents, IPC_CHANNELS.SAVE_NOTES, { requestId }),
+  ask: askAboutUnsavedNote,
+  closingQuits: process.platform !== 'darwin',
+  quit: () => app.quit(),
+  changeLost: () => logger.warn('app', 'app.quit_note_lost')
+})
+
+// Closes what a quit left open. The database closes during the quit, so no window may outlive it
+// for long: a page that hangs never answers its close.
+function destroyWindowsLeftOpen(): void {
+  for (const contents of electronWebContents.getAllWebContents()) {
+    BrowserWindow.fromWebContents(contents)?.destroy()
+  }
+}
+
 // Focus the app and route the renderer in response to a birdbrain:// URL.
 function dispatchDeepLink(url: string | null): void {
   if (!url) return
@@ -689,6 +742,10 @@ function registerProtocolClient(): void {
 // Wayback replay pane may follow archive.org's own redirects but never leaves the
 // replay prefix. A guest on any other partition navigates nowhere.
 app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-prevent-unload', (event) => {
+    // Unloads the page all the same.
+    if (saveBeforeQuit.mayUnload(BrowserWindow.fromWebContents(contents))) event.preventDefault()
+  })
   if (contents.getType() !== 'webview') return
   const partition = webviewPartitionOf(contents)
   attachedUrls.bind(contents)
@@ -1116,6 +1173,7 @@ if (!gotSingleInstanceLock) {
       registerIpcHandlers({
         vpnWarning,
         takeDeepLink: mainWindowFocus.takeTarget,
+        noteSaves: saveBeforeQuit,
         selectorLifecycle,
         captureLifecycle,
         recaptureService,
@@ -1264,7 +1322,13 @@ if (!gotSingleInstanceLock) {
     }
   })
 
-  app.on('before-quit', async () => {
+  app.on('before-quit', async (event) => {
+    // Nothing below runs until the notes are saved or given up. After "Stay" the app goes on as it
+    // was, and that quit never began.
+    if (!saveBeforeQuit.quitRequested()) {
+      event.preventDefault()
+      return
+    }
     // markCleanExit MUST run first and synchronously. Electron does not await
     // an async before-quit listener, so anything sequenced after `await
     // stopCaptureServer()` may never run — which would leave session.lock in
@@ -1273,6 +1337,7 @@ if (!gotSingleInstanceLock) {
     // Before the first await too: a relaunch during the quit must open no window. The first quit
     // counts, so asking again does not put off the restart of a stuck copy.
     quitBeganAt ??= performance.now()
+    setTimeout(destroyWindowsLeftOpen, QUIT_CLOSE_MS)
     // Also before the first await, for the same reason: the launched browser is killed outright
     // rather than asked to close.
     launchedBrowserService?.killForQuit()

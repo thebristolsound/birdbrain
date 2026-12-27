@@ -494,7 +494,7 @@ describe('the request filter in index.ts', () => {
 
   // The quit path, not the filter: the filter's own test above still finds only `record` in it.
   it('writes the pending lines at quit, after the clean-exit mark and before the logger closes', () => {
-    const quit = block("app.on('before-quit', async () => {", '\n  })')
+    const quit = block("app.on('before-quit', async (event) => {", '\n  })')
     const at = (call: string): number => {
       expect(quit.split(call)).toHaveLength(2)
       return quit.indexOf(call)

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMainWindowFocus, STUCK_QUIT_MS } from '@main/focusOrCreateWindow'
 import {
@@ -437,5 +439,52 @@ describe('an update install', () => {
     fake.app.quit()
     expect(fake.requests).toHaveLength(2)
     expect(fake.events).toEqual(['change lost', 'installer'])
+  })
+})
+
+// No unit test can run src/main/index.ts, so its use of the module is read.
+describe('src/main/index.ts', () => {
+  const boot = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf-8')
+
+  function block(opening: string, closing: string): string {
+    expect(boot.split(opening)).toHaveLength(2)
+    const start = boot.indexOf(opening)
+    return boot.slice(start, boot.indexOf(closing, start))
+  }
+
+  it('runs no quit step before the save step has decided', () => {
+    const quit = block("  app.on('before-quit', async (event) => {", '\n  })')
+    const code = quit
+      .split('\n')
+      .slice(1)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('//'))
+    expect(code.slice(0, 5)).toEqual([
+      'if (!saveBeforeQuit.quitRequested()) {',
+      'event.preventDefault()',
+      'return',
+      '}',
+      'markCleanExit(sessionLogDir())'
+    ])
+    expect(quit).toContain('setTimeout(destroyWindowsLeftOpen, QUIT_CLOSE_MS)')
+  })
+
+  it('asks before the main window closes, and unloads a page that the quit has released', () => {
+    expect(block("  win.on('close', (event) => {\n    if (!save", '\n  })')).toContain(
+      'if (!saveBeforeQuit.closeRequested(win)) event.preventDefault()'
+    )
+    expect(block("  contents.on('will-prevent-unload'", '\n  })')).toContain(
+      'if (saveBeforeQuit.mayUnload(BrowserWindow.fromWebContents(contents))) event.preventDefault()'
+    )
+  })
+
+  it('offers to lose the change or stay, with Stay as the default and for Escape', () => {
+    const ask = block('async function askAboutUnsavedNote(', '\n}')
+    expect(ask).toContain(
+      "buttons: [quits ? 'Quit and lose the change' : 'Close and lose the change', 'Stay']"
+    )
+    expect(ask).toContain('defaultId: 1')
+    expect(ask).toContain('cancelId: 1')
+    expect(ask).toContain("return response === 0 ? 'lose' : 'stay'")
   })
 })

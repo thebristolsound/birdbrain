@@ -423,7 +423,7 @@ describe('the main window wiring in index.ts', () => {
   })
 
   it('notes the quit before anything before-quit waits for', () => {
-    const quit = block("app.on('before-quit', async () => {", '\n  })')
+    const quit = block("app.on('before-quit', async (event) => {", '\n  })')
     const noted = quit.indexOf('quitBeganAt ??= performance.now()')
     expect(noted).toBeGreaterThan(-1)
     expect(noted).toBeLessThan(quit.search(/^\s+await /m))

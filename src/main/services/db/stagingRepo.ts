@@ -54,6 +54,8 @@ export interface InsertStagingFileParams {
   id?: string
 }
 
+// Returns the row from the values it inserted. A read-back could fail after the
+// insert went through, and the caller would then treat a saved file as unsaved.
 export function insertStagingFile(params: InsertStagingFileParams): StagingFile {
   const {
     caseId,
@@ -88,7 +90,19 @@ export function insertStagingFile(params: InsertStagingFileParams): StagingFile 
       sourceUrl,
       sourceClaims
     )
-  return getStagingFile(id)!
+  return {
+    id,
+    caseId,
+    kind,
+    origin,
+    name,
+    contentHash,
+    path,
+    sizeBytes,
+    arrivedAt,
+    sourceUrl,
+    sourceClaims
+  }
 }
 
 export function getStagingFile(id: string): StagingFile | undefined {

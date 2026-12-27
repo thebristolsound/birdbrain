@@ -16,6 +16,7 @@ import type {
 import { MAX_REPORT_BYTES, type ToolReportRefusal } from '../../packages/tool-report/index'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
 import { withTransaction } from '@main/services/db/core'
+import { getCase } from '@main/services/db/caseRepo'
 import { insertExhibit } from '@main/services/db/exhibitRepo'
 import { nextExhibitNumber } from '@main/services/exhibitNumbering'
 import {
@@ -116,7 +117,8 @@ async function readHead(path: string, bytes = 16): Promise<Buffer> {
 
 // Streams `source` to `destination` in one pass, hashing as it goes, and
 // aborts past the size ceiling. An MHTML-sized file is not a buffer worth
-// holding, and the hash must be of the bytes that landed.
+// holding, and the hash must be of the bytes that landed. The caller removes
+// what a failed copy left at `destination`.
 async function copyHashed(
   source: string,
   destination: string,
@@ -135,12 +137,7 @@ async function copyHashed(
       callback(null, chunk)
     }
   })
-  try {
-    await pipeline(createReadStream(source), counter, createWriteStream(destination))
-  } catch (err) {
-    await unlink(destination).catch(() => {})
-    throw err
-  }
+  await pipeline(createReadStream(source), counter, createWriteStream(destination))
   return { hash: hasher.digest('hex'), sizeBytes: size }
 }
 
@@ -190,21 +187,54 @@ async function readBoundedFile(
   }
 }
 
-// What the Operator reads when an upload stops. The files before the one that failed are pooled
-// and stay pooled, and the caller gets no list back from a rejected upload, so the text counts
-// them. Nothing after the failed file was tried.
-function uploadStopped(name: string, err: unknown, pooled: number, requested: number): IpcFailure {
-  const reason = err instanceof Error ? err.message : String(err)
+// Whether the Case went away while its files were being copied. The row's one foreign key is its
+// Case, so that refusal answers without a lookup. A lookup that fails says nothing.
+function caseWasDeleted(caseId: string, err: unknown): boolean {
+  if ((err as { code?: unknown } | null)?.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') return true
+  try {
+    return getCase(caseId) === undefined
+  } catch {
+    return false
+  }
+}
+
+// How many of this upload's saved files the pool still lists: one can be committed, discarded or
+// deleted with its Case while a later file is copied. Null when the pool cannot be read.
+function countStillPooled(caseId: string, staged: StagingFile[]): number | null {
+  try {
+    const pooled = new Set(listStagingFiles(caseId).map(({ id }) => id))
+    return staged.filter(({ id }) => pooled.has(id)).length
+  } catch {
+    return null
+  }
+}
+
+// What the Operator reads when an upload stops. The caller gets no list back from a rejected
+// upload, so the text counts the files before the failed one that are in the pool now, and
+// leaves them out when none is or the count is unknown. Nothing after the failed file was tried.
+function uploadStopped(
+  caseId: string,
+  name: string,
+  err: unknown,
+  staged: StagingFile[],
+  requested: number
+): IpcFailure {
+  let reason = err instanceof Error ? err.message : String(err)
+  if (caseWasDeleted(caseId, err)) reason = 'the Case was deleted'
   let others = ''
-  if (pooled === 1) others = ' 1 file before it is in the Staging Pool.'
-  else if (pooled > 1) others = ` ${pooled} files before it are in the Staging Pool.`
-  else if (requested > 1) others = ' No other file was added.'
+  if (staged.length > 0) {
+    const pooled = countStillPooled(caseId, staged)
+    if (pooled === 1) others = ' 1 file before it is in the Staging Pool.'
+    else if (pooled) others = ` ${pooled} files before it are in the Staging Pool.`
+  } else if (requested > 1) others = ' No other file was added.'
   return new IpcFailure(`${name} was not added: ${reason}.${others}`, 'STAGING_UPLOAD_FAILED')
 }
 
 // Copies each file into `{caseId}/staging/` under its own id (the original
 // name is recorded on the row, never derived from the path — X35), hashes it
-// on arrival, and inserts the row. Nothing touches the manifest.
+// on arrival, and inserts the row. Nothing touches the manifest. The insert is
+// the last step that can throw, so a failure means no row was saved, and the
+// copy is removed: bytes no row lists are the state the pool exists to rule out.
 export async function uploadToStaging(
   caseId: string,
   filePaths: string[],
@@ -216,8 +246,10 @@ export async function uploadToStaging(
   for (const source of filePaths) {
     const id = randomUUID()
     const name = basename(source)
+    let copy: string | undefined
     try {
       const { rel, abs } = store.stagingPaths(caseId, id + extname(name))
+      copy = abs
       mkdirSync(dirname(abs), { recursive: true })
       const { hash, sizeBytes } = await copyHashed(source, abs, maxSizeBytes)
       const kind = detectExhibitKind(await readHead(abs))
@@ -235,7 +267,15 @@ export async function uploadToStaging(
         })
       )
     } catch (err) {
-      throw uploadStopped(name, err, staged.length, filePaths.length)
+      // The notice carries one general code, so the cause's own code is kept here.
+      logger.error('staging', 'staging.upload_failed', { stagingId: ident(id) }, err)
+      if (copy) {
+        await unlink(copy).catch((unlinkErr: NodeJS.ErrnoException) => {
+          if (unlinkErr.code === 'ENOENT') return
+          logger.error('staging', 'staging.upload_failed', { stagingId: ident(id) }, unlinkErr)
+        })
+      }
+      throw uploadStopped(caseId, name, err, staged, filePaths.length)
     }
   }
   return staged

@@ -668,9 +668,34 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     return { dir: await exportPackage(name), id, hash, refused, index }
   }
 
-  /** A package holding one capture, whose only stamp carries `tsaToken`. */
-  const onlyToken = async (name: string, tsaToken: string) => {
-    const { id, hash } = await ingestUnstamped()
+  /**
+   * A package with a refused token and then two binding ones over one hash. The
+   * serial numbers differ, so the bytes do. The first binding one is enclosed.
+   */
+  const refusedThenTwoBinding = async (name: string, exhibit?: { id: string; hash: string }) => {
+    const { id, hash } = exhibit ?? (await ingestUnstamped())
+    appendStamp(refusedToken().toString('base64'), hash)
+    const first = tsa!.issueToken(hash)
+    const second = tsa!.issueToken(hash)
+    expect(first.equals(second)).toBe(false)
+    const index = appendStamp(first.toString('base64'), hash)
+    appendStamp(second.toString('base64'), hash)
+    const dir = await exportPackage(name)
+    expect(readFileSync(join(dir, 'timestamps', `${id}.tst`)).equals(first)).toBe(true)
+    return { dir, id, hash, index, tokenSha: sha256(first) }
+  }
+
+  // A SHA-256 digest whose bytes are all printable, which asn1parse prints as text.
+  const PRINTABLE_DIGEST = '41'.repeat(32)
+
+  /** A package holding one exhibit, whose only stamp carries `tsaToken`. */
+  const onlyToken = async (
+    name: string,
+    tsaToken: string,
+    kind: 'capture' | 'exhibit' = 'capture'
+  ) => {
+    const { id, hash } =
+      kind === 'capture' ? await ingestUnstamped() : { id: exhibitId, hash: committedHash() }
     appendStamp(tsaToken, hash)
     return { dir: await exportPackage(name, { captureIds: [id] }), id, hash }
   }
@@ -684,18 +709,22 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     name: string,
     token: (hash: string) => string,
     shape: (dir: string, id: string) => void,
-    binaryReason = 'timestamp token file missing'
+    binaryReason = 'timestamp token file missing',
+    kind: 'capture' | 'exhibit' = 'capture'
   ): ConformanceRow => {
     let expected = ''
     return {
       name,
       build: async () => {
-        const hash = sha256(Buffer.from('<html><body>unstamped capture</body></html>'))
-        const built = await onlyToken(name.replace(/\W+/g, '-'), token(hash))
+        const hash =
+          kind === 'capture'
+            ? sha256(Buffer.from('<html><body>unstamped capture</body></html>'))
+            : committedHash()
+        const built = await onlyToken(name.replace(/\W+/g, '-'), token(hash), kind)
         expect(built.hash).toBe(hash)
         shape(built.dir, built.id)
         expected =
-          `FAIL [step 6] capture ${built.id}: no signed token attests its content hash ${hash}: ` +
+          `FAIL [step 6] ${kind} ${built.id}: no signed token attests its content hash ${hash}: ` +
           'each one that names it attests something else or cannot be read'
         return built.dir
       },
@@ -708,7 +737,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         'not the token of any signed timestamp entry',
         'no enclosed file holds those bytes'
       ],
-      binaryFails: { name: 'capture', reason: binaryReason }
+      binaryFails: { name: kind, reason: binaryReason }
     }
   }
 
@@ -1781,6 +1810,75 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       steps: [],
       saysNot: ['FAIL']
     },
+    noBindingTokenRow(
+      'a committed exhibit whose only signed token attests another digest',
+      () => refusedToken().toString('base64'),
+      () => {},
+      'timestamp token file missing',
+      'exhibit'
+    ),
+    // asn1parse prints these 64 bytes as text, which spells the content hash.
+    // With no anchor, nothing after the reading of the imprint would object.
+    noBindingTokenRow(
+      'a token over a SHA-512 digest that spells the content hash in ASCII, with no anchor',
+      (hash) => tsa!.issueToken(Buffer.from(hash).toString('hex'), 'sha512').toString('base64'),
+      removeAnchor
+    ),
+    {
+      // The other side of that refusal: a SHA-256 digest of 32 printable bytes
+      // is printed as text too, so the script reads no imprint from a token that
+      // does attest it. No file with such a digest can be made for a test, so
+      // the entry names one that is absent and both verifiers fail in step 5.
+      // Step 6 is what the refusal adds.
+      name: 'a token over a digest of 32 printable bytes, which the script cannot read',
+      build: () => {
+        appendManifestEntry(join(tempDir, 'captures', caseId), {
+          type: 'exhibit',
+          exhibitId: 'printable-digest',
+          caseId,
+          kind: 'document',
+          origin: 'manual-upload',
+          name: 'printable.pdf',
+          exhibitNumber: 99,
+          path: `${caseId}/documents/printable-digest.pdf`,
+          contentHash: PRINTABLE_DIGEST,
+          sizeBytes: 1,
+          timestamp: '2026-04-05T12:03:00.000Z',
+          operatorId: 'op',
+          operatorName: 'Test Operator',
+          toolVersion: '0.1.0'
+        })
+        appendStamp(bindingToken(PRINTABLE_DIGEST), PRINTABLE_DIGEST)
+        return exportPackage('printable-digest')
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [5, 6],
+      says: [
+        `exhibit printable-digest: no signed token attests its content hash ${PRINTABLE_DIGEST}`
+      ],
+      binaryFails: { name: 'exhibit printable-digest', reason: 'documents/printable-digest.pdf' }
+    },
+    // The rule is the first token that attests the hash, not any of them.
+    ...(['capture', 'committed exhibit'] as const).map((kind): ConformanceRow => {
+      let verified = ''
+      return {
+        name: `a refused token and then two binding ones, on a ${kind}`,
+        build: async () => {
+          const { dir, id, hash } = await refusedThenTwoBinding(
+            `two-binding-${kind}`.replace(/\W+/g, '-'),
+            kind === 'capture' ? undefined : { id: exhibitId, hash: committedHash() }
+          )
+          verified = `timestamps/${id}.tst: TSA signature verifies to tsa-root.pem over imprint ${hash}`
+          return dir
+        },
+        binary: 'pass',
+        script: 'pass',
+        steps: [],
+        says: () => [verified],
+        saysNot: ['FAIL']
+      }
+    }),
     lastByteRow('00'),
     lastByteRow('20'),
     // #853 on the shell surface. The binary FAILs a v2 package whose export entry
@@ -2029,6 +2127,20 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         for (const [target, forHash, stdout] of FAILING) {
           expect(runOver(block, target, forHash, shell)).toEqual({ status: 1, stdout })
         }
+      }
+    }
+  )
+
+  it.skipIf(!RUNS)(
+    "the runbook's imprint block prints only the first of two tokens that attest the hash",
+    async () => {
+      const { dir, hash, index, tokenSha } = await refusedThenTwoBinding('imprint-block-two')
+      const block = imprintBlock(readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8'))
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runOver(block, dir, hash, shell)).toEqual({
+          status: 0,
+          stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+        })
       }
     }
   )

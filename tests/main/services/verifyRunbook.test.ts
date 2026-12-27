@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { fingerprintPem } from '@main/services/sharing/joinHandshake'
-import { KEY_COMPARISON } from '@main/services/verifyProcedure'
+import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
@@ -276,10 +276,16 @@ describe('what the verification documents say a check proves', () => {
     )
   })
 
-  it('fails a hash whose signed tokens all attest something else', () => {
+  it('says that a hash whose signed tokens all attest something else is a failure', () => {
     expect(runbook).toContain(
       'A content hash with signed tokens of which none has that hash as its imprint is a failure'
     )
+  })
+
+  // LibreSSL cuts trailing 00 and 20 bytes from the text dump of `ts -reply`.
+  it("reads a token's imprint without openssl ts -reply", () => {
+    expect(VERIFY_RECIPES.tokenImprint).toContain('asn1parse')
+    expect(VERIFY_RECIPES.tokenImprint).not.toContain('ts -reply')
   })
 
   // No package encloses a verifier binary (#847).

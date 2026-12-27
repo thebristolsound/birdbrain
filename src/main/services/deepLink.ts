@@ -34,7 +34,8 @@ export function parseDeepLink(url: string): DeepLinkTarget | null {
 
 // Pulls the first birdbrain:// URL out of a process argv list. Windows and Linux
 // deliver deep links as a command-line argument (cold start via process.argv,
-// while-running via the second-instance event); macOS uses the open-url event.
+// while-running via the second-instance event); macOS uses the open-url event, except
+// for a copy that replaces a stuck one, which gets the link in its arguments (#650).
 export function findDeepLinkInArgv(argv: string[]): string | null {
   return argv.find((arg) => arg.startsWith(`${DEEP_LINK_SCHEME}://`)) ?? null
 }

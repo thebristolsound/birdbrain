@@ -1278,10 +1278,9 @@ if (!gotSingleInstanceLock) {
         if (!hasVisibleWindows) mainWindowFocus.focusOrCreate()
       })
 
-      // Windows/Linux cold start: the deep link is in this process's argv.
-      if (process.platform !== 'darwin') {
-        dispatchDeepLink(findDeepLinkInArgv(process.argv))
-      }
+      // The deep link of a cold start is in this process's argv on Windows and Linux. On macOS only
+      // a copy that replaced a stuck one has it there (restartStuckCopy).
+      dispatchDeepLink(findDeepLinkInArgv(process.argv))
     })
     .catch((err) => {
       // Startup failures are fatal by definition — there is no window to recover

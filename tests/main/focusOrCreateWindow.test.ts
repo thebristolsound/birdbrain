@@ -10,6 +10,7 @@ import {
   STUCK_QUIT_MS,
   type FocusableWindow
 } from '@main/focusOrCreateWindow'
+import { findDeepLinkInArgv } from '@main/services/deepLink'
 
 // Stands in for a BrowserWindow. `calls` records what the helper did to it, in order.
 function fakeWindow({ minimized = false } = {}) {
@@ -241,6 +242,12 @@ describe('restartArguments', () => {
     ])
     expect(restartArguments(argv, null)).toEqual(['--no-sandbox'])
   })
+
+  it('leaves the new deep link where the fresh copy looks for it at startup', () => {
+    const argv = ['/opt/Birdbrain/birdbrain', 'birdbrain://open']
+    const fresh = [argv[0], ...restartArguments(argv, 'birdbrain://settings')]
+    expect(findDeepLinkInArgv(fresh)).toBe('birdbrain://settings')
+  })
 })
 
 describe('runningAppImage', () => {
@@ -413,6 +420,14 @@ describe('the main window wiring in index.ts', () => {
     expect(block('      registerIpcHandlers({', '\n      })')).toContain(
       'takeDeepLink: mainWindowFocus.takeTarget'
     )
+  })
+
+  // The six spaces are the level of the startup steps: inside a check of the platform the line would
+  // stand deeper, and a restarted copy on macOS would drop its link.
+  it('reads a deep link from its own arguments at startup on every platform', () => {
+    const line = '\n      dispatchDeepLink(findDeepLinkInArgv(process.argv))\n'
+    expect(boot.split('findDeepLinkInArgv(process.argv)')).toHaveLength(2)
+    expect(boot.indexOf(line)).toBeGreaterThan(boot.indexOf('startupFinished = true'))
   })
 
   it('counts startup as finished only after the main window is open', () => {

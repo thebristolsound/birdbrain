@@ -1965,44 +1965,57 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     })
   })
 
-  // #1517: runPlain fills no placeholder, so the hash goes into the block first.
+  /** The one block of `text` that reads a token's imprint. */
+  const imprintBlock = (text: string): RunbookBlock => {
+    const blocks = extractRunbookBlocks(text).filter(({ code }) => code.includes('asn1parse'))
+    expect(blocks).toHaveLength(1)
+    return blocks[0]
+  }
+
+  /** Runs `block` over `hash`. runPlain fills no placeholder, so the hash goes in first. */
+  const runOver = (
+    block: RunbookBlock,
+    target: string,
+    hash: string,
+    shell: 'sh' | 'bash' = 'sh'
+  ): { status: number; stdout: string } =>
+    runPlain([{ ...block, code: block.code.split('<contentHash>').join(hash) }], target, shell)
+
+  /** Copies of `dir` whose manifest is missing, is empty, and holds a line that is not JSON. */
+  const brokenChains = (dir: string): Record<'missing' | 'empty' | 'unreadable', string> => {
+    const copyOf = (name: string): string => {
+      const copy = `${dir}-${name}`
+      cpSync(dir, copy, { recursive: true })
+      return copy
+    }
+    const missing = copyOf('missing')
+    rmSync(join(missing, 'manifest.jsonl'))
+    const empty = copyOf('empty')
+    writeFileSync(join(empty, 'manifest.jsonl'), '')
+    const unreadable = copyOf('unreadable')
+    appendFileSync(join(unreadable, 'manifest.jsonl'), 'not json\n')
+    return { missing, empty, unreadable }
+  }
+
+  /** Exports the case again with two tokens naming the committed exhibit, neither binding it. */
+  const unattestedPackage = (name: string): Promise<string> => {
+    appendStamp(refusedToken().toString('base64'), committedHash())
+    appendStamp(Buffer.from('no token').toString('base64'), committedHash())
+    return exportPackage(name)
+  }
+
   it.skipIf(!RUNS)(
     "the runbook's imprint block prints the first token that attests the hash and fails when none does",
     async () => {
-      const { dir, id, hash, index, refused } = await refusedThenBinding('imprint-block')
-      const runBlock = (
-        target: string,
-        forHash: string,
-        shell: 'sh' | 'bash' = 'sh'
-      ): { status: number; stdout: string } => {
-        const runbook = readFileSync(join(target, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
-        const blocks = extractRunbookBlocks(runbook).filter(({ code }) =>
-          code.includes('asn1parse')
-        )
-        expect(blocks).toHaveLength(1)
-        const code = blocks[0].code.split('<contentHash>').join(forHash)
-        return runPlain([{ ...blocks[0], code }], target, shell)
-      }
-      const copyOf = (name: string): string => {
-        const copy = join(tempDir, name)
-        cpSync(dir, copy, { recursive: true })
-        return copy
-      }
-
+      const { dir, id, hash, index } = await refusedThenBinding('imprint-block')
       const enclosed = sha256(readFileSync(join(dir, 'timestamps', `${id}.tst`)))
-      const missing = copyOf('imprint-block-missing')
-      rmSync(join(missing, 'manifest.jsonl'))
-      const empty = copyOf('imprint-block-empty')
-      writeFileSync(join(empty, 'manifest.jsonl'), '')
-      const unreadable = copyOf('imprint-block-unreadable')
-      appendFileSync(join(unreadable, 'manifest.jsonl'), 'not json\n')
+      const { missing, empty, unreadable } = brokenChains(dir)
       const refusedHash = committedHash()
-      appendStamp(refusedToken().toString('base64'), refusedHash)
-      appendStamp(Buffer.from('no token').toString('base64'), refusedHash)
-      const unattested = await exportPackage('imprint-block-unattested')
+      const unattested = await unattestedPackage('imprint-block-unattested')
+      const block = imprintBlock(readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8'))
 
       for (const shell of ['sh', 'bash'] as const) {
-        expect(runBlock(dir, hash, shell)).toEqual({
+        expect(runOver(block, dir, hash, shell)).toEqual({
           status: 0,
           stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${enclosed}\n`
         })
@@ -2014,28 +2027,70 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           [unreadable, hash, 'CHAIN UNREADABLE: manifest.jsonl\n']
         ]
         for (const [target, forHash, stdout] of FAILING) {
-          expect(runBlock(target, forHash, shell)).toEqual({ status: 1, stdout })
+          expect(runOver(block, target, forHash, shell)).toEqual({ status: 1, stdout })
         }
       }
+    }
+  )
 
-      // The threat model page prints the same reading for a package whose own
-      // VERIFY.md has the old step.
+  // The threat model page prints the same reading for a package whose own
+  // VERIFY.md has the old step.
+  it.skipIf(!RUNS)(
+    "the threat model page's block lists each token's imprint and fails when none attests the hash",
+    async () => {
       const page = readFileSync(
         join(process.cwd(), 'website/content/docs/threat-model.mdx'),
         'utf-8'
       )
-      const [published] = extractRunbookBlocks(page).filter(({ code }) =>
-        code.includes('asn1parse')
+      const block = imprintBlock(page)
+      expect(block.code).toContain(VERIFY_RECIPES.tokenImprint)
+
+      const { dir, id, hash, index, refused } = await refusedThenBinding('page-block')
+      const enclosed = sha256(readFileSync(join(dir, 'timestamps', `${id}.tst`)))
+      const listed =
+        `manifest.jsonl entry ${index - 1}: imprint ${'f'.repeat(64)}, ` +
+        `token SHA-256 ${sha256(refused)}\n` +
+        `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${enclosed}\n`
+      const { missing, empty, unreadable } = brokenChains(dir)
+
+      const wrapped = await ingestUnstamped('<html><body>wrapped token</body></html>')
+      const wrappedIndex = appendStamp(
+        bindingToken(wrapped.hash).replace(/(.{64})/g, '$1\r\n'),
+        wrapped.hash
       )
-      expect(published.code).toContain(VERIFY_RECIPES.tokenImprint)
-      const code = published.code.split('<contentHash>').join(hash)
-      const listed = runPlain([{ ...published, code }], dir)
-        .stdout.trim()
-        .split('\n')
-      expect(listed).toEqual([
-        `manifest.jsonl entry ${index - 1}: imprint ${'f'.repeat(64)}, token SHA-256 ${sha256(refused)}`,
-        `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${enclosed}`
-      ])
+      const refusedHash = committedHash()
+      const later = await unattestedPackage('page-block-later')
+      const wrappedToken = sha256(readFileSync(join(later, 'timestamps', `${wrapped.id}.tst`)))
+
+      const NO_CHAIN = 'CHAIN MISSING, EMPTY OR UNREADABLE: manifest.jsonl\n'
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runOver(block, dir, hash, shell)).toEqual({ status: 0, stdout: listed })
+        expect(runOver(block, later, wrapped.hash, shell)).toEqual({
+          status: 0,
+          stdout:
+            `manifest.jsonl entry ${wrappedIndex}: imprint ${wrapped.hash}, ` +
+            `token SHA-256 ${wrappedToken}\n`
+        })
+        const unattested = runOver(block, later, refusedHash, shell)
+        expect(unattested.status).toBe(1)
+        expect(unattested.stdout).toMatch(
+          new RegExp(
+            `^manifest\\.jsonl entry \\d+: imprint f{64}, .*\n` +
+              `manifest\\.jsonl entry \\d+: imprint unreadable, .*\n` +
+              `NO TOKEN ATTESTS ${refusedHash}\n$`
+          )
+        )
+        for (const target of [missing, empty]) {
+          expect(runOver(block, target, hash, shell)).toEqual({
+            status: 1,
+            stdout: `${NO_CHAIN}NO TOKEN ATTESTS ${hash}\n`
+          })
+        }
+        expect(runOver(block, unreadable, hash, shell)).toEqual({
+          status: 1,
+          stdout: `CHAIN UNREADABLE: manifest.jsonl\n${listed}`
+        })
+      }
     }
   )
 

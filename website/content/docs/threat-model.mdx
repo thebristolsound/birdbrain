@@ -244,17 +244,26 @@ hash=<contentHash>
 list=$(mktemp)
 token=$(mktemp)
 parsed=$(mktemp)
+failed=0
+attested=0
+jq -en 'any(inputs; type == "object")' manifest.jsonl >/dev/null ||
+  { echo "CHAIN MISSING, EMPTY OR UNREADABLE: manifest.jsonl"; failed=1; }
 for chain in manifest.jsonl manifest.*.jsonl lineage/*/manifest.*.jsonl; do
   [ -e "$chain" ] || continue
   jq -r --arg h "$hash" 'select(.type == "timestamp" and (.subject // "content") == "content" and (.tsaToken | type) == "string")
-    | select(.captureContentHash == $h) | "\(.index) \(.tsaToken)"' "$chain" >"$list"
+    | select(.captureContentHash == $h)
+    | "\(.index) \([.tsaToken | explode[] | select(. > 32)] | implode)"' "$chain" >"$list" ||
+    { echo "CHAIN UNREADABLE: $chain"; failed=1; }
   while read -r index encoded; do
     printf '%s' "$encoded" | openssl base64 -d -A >"$token"
     imprint=$(token_imprint "$token" "$parsed") || imprint=unreadable
+    [ "$imprint" != "$hash" ] || attested=1
     echo "$chain entry $index: imprint $imprint, token SHA-256 $(sha256sum "$token" | cut -d' ' -f1)"
   done <"$list"
 done
 rm -f "$list" "$token" "$parsed"
+[ "$attested" = 1 ] || { echo "NO TOKEN ATTESTS $hash"; failed=1; }
+[ "$failed" = 0 ]
 ```
 
 For each chain, take the first line whose imprint is the content hash. One file
@@ -269,6 +278,10 @@ of `tsa-root.pem` with the value the TSA publishes:
 openssl ts -verify -digest <contentHash> -in timestamps/<token>.tst -token_in \
   -CAfile tsa-root.pem -untrusted tsa-intermediates.pem
 ```
+
+The block exits non-zero, with a message, when no token attests the content hash
+or a chain cannot be read. Correct the hash or the directory if one of them was
+wrong, and run it again.
 
 If no line has the content hash as its imprint, no enclosed file has the token
 SHA-256 of any line you took, or OpenSSL does not print `Verification: OK`, the

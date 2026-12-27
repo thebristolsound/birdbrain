@@ -421,15 +421,38 @@ describe('an update install', () => {
     expect(fake.events).toEqual([])
   })
 
-  it('asks once when the change is given up', async () => {
+  it('saves again at the quit of the installer once the change was given up', async () => {
     const fake = withNote()
     fake.gate.beforeInstall(installer(fake))
     await fake.answer(false)
     fake.dialogs[0].answer('lose')
     await fake.settle()
-    await fake.settle()
+    expect(fake.requests).toHaveLength(2)
+    expect(fake.events).toEqual(['change lost', 'installer'])
+    await fake.answer(true)
     expect(fake.dialogs).toHaveLength(1)
     expect(fake.events).toEqual(['change lost', 'installer', 'torn down', 'closed'])
+  })
+
+  it('opens no dialog when the save fails at the quit of the installer', async () => {
+    const fake = withNote()
+    fake.gate.beforeInstall(installer(fake))
+    await fake.answer(true)
+    fake.type()
+    await fake.answer(false)
+    expect(fake.dialogs).toEqual([])
+    expect(fake.events).toEqual(['installer', 'change lost', 'torn down', 'closed'])
+    expect(fake.state.exited).toBe(true)
+  })
+
+  it('closes the window of a page that hangs before anything is torn down', async () => {
+    const fake = withNote()
+    fake.gate.beforeInstall(installer(fake))
+    await vi.advanceTimersByTimeAsync(SAVE_ANSWER_MS)
+    fake.dialogs[0].answer('lose')
+    await fake.settle()
+    expect(fake.requests).toHaveLength(1)
+    expect(fake.events).toEqual(['change lost', 'installer', 'destroyed', 'torn down'])
   })
 
   it('asks again at the next quit when the installer did not start', async () => {
@@ -441,6 +464,8 @@ describe('an update install', () => {
     await fake.settle()
     fake.app.quit()
     expect(fake.requests).toHaveLength(2)
+    await fake.answer(false)
+    expect(fake.dialogs).toHaveLength(2)
     expect(fake.events).toEqual(['change lost', 'installer'])
   })
 })

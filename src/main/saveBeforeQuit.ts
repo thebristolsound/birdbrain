@@ -41,7 +41,8 @@ export interface SaveBeforeQuit<W extends ClosingWindow> {
   quitRequested(): boolean
   // The window's close event, with the same answer for that window.
   closeRequested(win: W): boolean
-  // Runs an update install, which starts the installer before it quits, after the save.
+  // Runs an update install, which starts the installer before it quits, after the save. The quit it
+  // asks for saves again but opens no dialog: "Stay" would come too late.
   beforeInstall(install: () => void): void
   // A quit nobody can answer a dialog for: a termination signal or the end of the session.
   quitUnattended(): void
@@ -60,6 +61,8 @@ interface Request<W> {
   kind: 'quit' | 'close' | 'install'
   win: W
   install?: () => void
+  // The installer has started, so there is nothing left to ask.
+  installing: boolean
   dialog: AbortController
 }
 
@@ -76,8 +79,8 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
 ): SaveBeforeQuit<W> {
   let quitting = false
   let unattended = false
-  // Set while an install the Operator chose to lose a change for starts its quit.
-  let lossAccepted = false
+  // Set while an install starts its quit.
+  let installing = false
   let current: Request<W> | null = null
   // The page that has reported, and what it said last. A window with no page yet has nothing to
   // save and would not answer.
@@ -122,7 +125,7 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
   // One request at a time. A later quit takes over a close that is still being decided, and an
   // unattended one takes over an install too.
   function begin(kind: Request<W>['kind'], win: W, install?: () => void): void {
-    const request: Request<W> = { kind, win, install, dialog: new AbortController() }
+    const request: Request<W> = { kind, win, install, installing, dialog: new AbortController() }
     current = request
     void decide(request)
   }
@@ -130,7 +133,7 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
   async function decide(request: Request<W>): Promise<void> {
     const { win } = request
     const result = await save(win)
-    if (result.lost && !unattended && !win.isDestroyed()) {
+    if (result.lost && !unattended && !request.installing && !win.isDestroyed()) {
       const quits = request.kind !== 'close' || deps.closingQuits
       const choice = await deps
         .ask(win, { quits, pageGone: result.pageGone, signal: request.dialog.signal })
@@ -147,13 +150,15 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
 
   function goOn({ kind, win, install }: Request<W>, { lost, answered }: SaveResult): void {
     if (kind === 'install') {
-      lossAccepted = lost
+      installing = true
       install?.()
       // electron-updater quits in a setImmediate of its own, which runs before this one. An
       // install that did not start leaves the next quit to ask again.
       setImmediate(() => {
-        lossAccepted = false
+        installing = false
       })
+      // After the installer has started, because closing the last window quits.
+      if (!answered) win.destroy()
       return
     }
     if (kind === 'quit' || (lost && deps.closingQuits)) quitting = true
@@ -172,7 +177,7 @@ export function createSaveBeforeQuit<W extends ClosingWindow>(
         return false
       }
       const win = livePage()
-      if (win && !lossAccepted) {
+      if (win) {
         begin('quit', win)
         return false
       }

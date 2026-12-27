@@ -12,6 +12,7 @@ vi.mock('@renderer/hooks/useCaptureThumbnail', () => ({
 
 import { CaptureItem } from '@renderer/components/captures/CaptureItem'
 import { members } from './sharingFixtures'
+import { pinNonUtcTimeZone } from './timeZoneStub'
 
 // Fixed clock so both time treatments are known-answer assertions rather than
 // "matches /ago/".
@@ -429,4 +430,32 @@ describe('CaptureItem — selection affordances survive both views', () => {
 
     expect(onClick).toHaveBeenCalledTimes(2)
   })
+})
+
+// #491: a stored result says when its check ran, so an old one does not read as current.
+describe('CaptureItem - last verification (#491)', () => {
+  pinNonUtcTimeZone()
+
+  const lastVerifiedAt = '2026-08-01T21:04:05.000Z'
+
+  it.each(['detailed', 'list'] as const)(
+    'names the last verification time on the integrity dot in the %s view',
+    (view) => {
+      renderItem({ view, capture: { ...capture, lastVerifiedStatus: 'verified', lastVerifiedAt } })
+
+      const dot = screen.getByTitle('Verified. Last verification: Aug 1, 2026 21:04:05 UTC')
+      expect(dot.className).toContain('bg-emerald-400')
+      expect(dot.getAttribute('aria-hidden')).toBe('true')
+    }
+  )
+
+  it.each(['detailed', 'list'] as const)(
+    'names no time on the integrity dot without a stored status in the %s view',
+    (view) => {
+      renderItem({ view, capture: { ...capture, lastVerifiedAt } })
+
+      expect(screen.getByTitle('Not verified').className).toContain('bg-text-faint')
+      expect(screen.queryByTitle(/last verification/i)).toBeNull()
+    }
+  )
 })

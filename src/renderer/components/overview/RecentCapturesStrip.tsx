@@ -1,6 +1,7 @@
 import { ShieldCheck, ShieldAlert } from 'lucide-react'
 import type { Capture } from '@shared/types'
 import { useCaptureThumbnail } from '@renderer/hooks/useCaptureThumbnail'
+import { withLastVerification } from '@renderer/components/captures/lastVerification'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 
@@ -65,7 +66,10 @@ function RecentCaptureCard({
         )}
         {/* A card chip over a screenshot: the mock's black/40 scrim
             over a white page left the red shield at 1.03:1. */}
-        <span className="absolute right-1.5 top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-border bg-card/95">
+        <span
+          title={withLastVerification(shieldLabel, capture)}
+          className="absolute right-1.5 top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-border bg-card/95"
+        >
           <ShieldIcon
             size={11}
             strokeWidth={2}

@@ -1728,6 +1728,35 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       steps: [],
       saysNot: ['FAIL']
     },
+    {
+      // asn1parse fails on the tail; the package verifier and openssl ts read past it.
+      name: 'a binding token with bytes after its end',
+      build: async () => {
+        const { hash } = await ingestUnstamped()
+        const tailed = Buffer.concat([tsa!.issueToken(hash), Buffer.from('\n')])
+        appendStamp(tailed.toString('base64'), hash)
+        return exportPackage('tailed-token')
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      saysNot: ['FAIL']
+    },
+    // What is read past is a tail and never a missing end, with or without
+    // bytes standing where the end was.
+    noBindingTokenRow(
+      'an exhibit whose only signed token is cut short',
+      (hash) => tsa!.issueToken(hash).subarray(0, 1000).toString('base64'),
+      () => {}
+    ),
+    noBindingTokenRow(
+      'an exhibit whose only signed token is cut short and filled with zeros',
+      (hash) => {
+        const token = tsa!.issueToken(hash)
+        return Buffer.from(token).fill(0, 1000).toString('base64')
+      },
+      () => {}
+    ),
     lastByteRow('00'),
     lastByteRow('20'),
     // #853 on the shell surface. The binary FAILs a v2 package whose export entry

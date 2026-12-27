@@ -222,11 +222,18 @@ each token that names the hash attests, in manifest order. On macOS, use
 `shasum -a 256` in place of `sha256sum`.
 
 ```sh
-token_imprint() {
-  openssl asn1parse -inform DER -in "$1" >"$2" 2>/dev/null || return 1
+parse_der() { # output file, asn1parse arguments
+  parsed_to=$1; shift
+  openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return
+  extent=$(sed -n "1s/.*hl= *\([0-9]*\) *l= *\([0-9]*\) .*/\1+\2/p" "$parsed_to")
+  [ -n "$extent" ] || return 1
+  openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null
+}
+token_imprint() { # token file, scratch file
+  parse_der "$2" -in "$1" || return 1
   octets=$(grep -m1 "OCTET STRING" "$2") || return 1
   offset=${octets%%:*}
-  openssl asn1parse -inform DER -in "$1" -strparse "${offset##* }" >"$2" 2>/dev/null || return 1
+  parse_der "$2" -in "$1" -strparse "${offset##* }" || return 1
   octets=$(grep -m1 "OCTET STRING" "$2") || return 1
   octets=${octets#*:*:}
   case "${octets%%:*}" in *"[HEX DUMP]") ;; *) return 1 ;; esac

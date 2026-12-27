@@ -381,3 +381,80 @@ describe('AutoCaptureCard and the app-wide setting', () => {
     expect(update).not.toHaveBeenCalled()
   })
 })
+
+// #683: the list a write replaces has to have been read first.
+describe('AutoCaptureCard before the exclusions are read (#683)', () => {
+  const STORED: CaseAutoCapturePolicy = { exclusions: ['a.com', 'b.com'], mode: 'override' }
+
+  /** Tries both writes with whatever controls the card offers. */
+  function attemptWrites() {
+    const input = screen.queryByTestId('exclusion-input')
+    if (input) {
+      fireEvent.change(input, { target: { value: 'c.com' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    for (const option of screen.queryAllByRole('radio')) fireEvent.click(option)
+  }
+
+  async function addExclusion(pattern: string) {
+    const input = await screen.findByTestId('exclusion-input')
+    fireEvent.change(input, { target: { value: pattern } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+
+  it('writes nothing and claims no count while the read is held, then keeps every exclusion', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy, showCase } = renderCard(STORED)
+    let answer = () => {}
+    getAutoCapturePolicy.mockImplementation(
+      () => new Promise((resolve) => (answer = () => resolve(STORED)))
+    )
+    // Another Case, whose read is the held one.
+    showCase('case-2')
+    fireEvent.click(screen.getByTestId('exclusions-summary'))
+    attemptWrites()
+    await act(async () => {})
+    expect(setAutoCapturePolicy).not.toHaveBeenCalled()
+    expect(screen.getByTestId('exclusions-summary').textContent).toBe('Reading exclusions…')
+
+    await act(async () => answer())
+    await addExclusion('c.com')
+    await waitFor(() =>
+      expect(setAutoCapturePolicy).toHaveBeenCalledWith({
+        caseId: 'case-2',
+        exclusions: ['a.com', 'b.com', 'c.com'],
+        mode: 'override'
+      })
+    )
+    expect(setAutoCapturePolicy).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a failed read with a Retry, writes nothing, and keeps every exclusion after it', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy, showCase } = renderCard(STORED)
+    await screen.findByText(/2 exclusions/)
+    fireEvent.click(screen.getByTestId('exclusions-summary'))
+    getAutoCapturePolicy.mockRejectedValueOnce(new Error('database is locked'))
+    showCase('case-2')
+    await act(async () => {})
+    attemptWrites()
+    await act(async () => {})
+
+    expect(setAutoCapturePolicy).not.toHaveBeenCalled()
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load exclusions: database is locked'
+    )
+    expect(screen.queryByText(/0 exclusions/)).toBeNull()
+    attemptWrites()
+    await act(async () => {})
+    expect(setAutoCapturePolicy).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await addExclusion('c.com')
+    await waitFor(() =>
+      expect(setAutoCapturePolicy).toHaveBeenCalledWith({
+        caseId: 'case-2',
+        exclusions: ['a.com', 'b.com', 'c.com'],
+        mode: 'override'
+      })
+    )
+  })
+})

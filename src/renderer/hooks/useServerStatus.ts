@@ -13,6 +13,22 @@ import {
 import { router } from '@renderer/router'
 import type { Capture } from '@shared/types'
 
+// Only a list that was read gains the row: one Capture cached alone would pass for the whole list
+// and clear a failed read (#683). An unread list is read again instead. That joins a first read
+// already under way, which may have run before this Capture was stored, so a second one follows.
+function addToCapturesRead(capture: Capture) {
+  const queryKey = queryKeys.captures(capture.caseId)
+  const state = queryClient.getQueryState<Capture[]>(queryKey)
+  if (state?.data) {
+    queryClient.setQueryData<Capture[]>(queryKey, [capture, ...state.data])
+    return
+  }
+  const joined = state?.fetchStatus === 'fetching'
+  void queryClient.invalidateQueries({ queryKey }).then(() => {
+    if (joined) void queryClient.invalidateQueries({ queryKey })
+  })
+}
+
 export function useServerStatus() {
   useEffect(() => {
     const unsubExtension = window.birdbrain.onExtensionConnection((event) => {
@@ -65,9 +81,7 @@ export function useServerStatus() {
     })
 
     const unsubNewCapture = window.birdbrain.onNewCapture((capture: Capture) => {
-      queryClient.setQueryData<Capture[]>(queryKeys.captures(capture.caseId), (old) =>
-        old ? [capture, ...old] : [capture]
-      )
+      addToCapturesRead(capture)
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
       // A capture arriving while the dashboard is open must land in its
       // cross-case feed (#403); nothing else remounts it.

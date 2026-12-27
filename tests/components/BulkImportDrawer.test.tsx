@@ -1,21 +1,27 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Selector } from '@shared/types'
 import { BulkImportDrawer } from '@renderer/components/signals/BulkImportDrawer'
 import { fakeBridge } from '../renderer/fakeBridge'
 
-function renderDrawer(existing: Selector[] = []) {
+function renderDrawer(existing: Selector[] = [], unreadReason: string | null = null) {
   const onClose = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  render(<BulkImportDrawer caseId="case-1" existingSelectors={existing} onClose={onClose} />, {
-    wrapper: Wrapper
-  })
+  render(
+    <BulkImportDrawer
+      caseId="case-1"
+      existingSelectors={existing}
+      unreadReason={unreadReason}
+      onClose={onClose}
+    />,
+    { wrapper: Wrapper }
+  )
   return { onClose }
 }
 
@@ -96,6 +102,22 @@ describe('BulkImportDrawer', () => {
     expect(screen.getByTestId('bulk-add-new-count').textContent).toBe('0')
     expect(screen.getByTestId('bulk-add-dup-count').textContent).toBe('1')
     expect(screen.getByTestId('bulk-add-submit')).toHaveProperty('disabled', true)
+  })
+
+  // #683: with the Case's selectors unread, a duplicate would count as new.
+  it('imports nothing and gives the reason in place of the counts while the list is unread', async () => {
+    const bulkCreate = vi.fn(async () => [])
+    fakeBridge({ selectors: { bulkCreate } })
+    renderDrawer([], 'Not read yet.')
+
+    paste('alpha')
+    fireEvent.click(screen.getByTestId('bulk-add-submit'))
+    await act(async () => {})
+
+    expect(bulkCreate).not.toHaveBeenCalled()
+    expect(screen.getByTestId('bulk-add-submit')).toHaveProperty('disabled', true)
+    expect(screen.getByText('Not read yet.')).toBeTruthy()
+    expect(screen.queryByTestId('bulk-add-new-count')).toBeNull()
   })
 
   it('does nothing on an empty paste', () => {

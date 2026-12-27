@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Capture, Selector, Tag } from '@shared/types'
@@ -998,6 +998,69 @@ describe('SignalsOverview when a read fails (#683)', () => {
 
     await failed('selectors')
     expect(screen.getByTestId('rail').dataset.failure).toBe('selectors')
+  })
+
+  function addSelector(pattern: string) {
+    const input = screen.getByTestId('add-selector-input')
+    fireEvent.change(input, { target: { value: pattern } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    return input as HTMLInputElement
+  }
+
+  function importSelectors(patterns: string) {
+    fireEvent.change(screen.getByTestId('bulk-add-textarea'), { target: { value: patterns } })
+    fireEvent.click(screen.getByTestId('bulk-add-submit'))
+  }
+
+  it('adds and imports no selector while the selectors are being read, then catches the duplicate', async () => {
+    let answer = () => {}
+    const create = vi.fn(async () => selectors[0])
+    const bulkCreate = vi.fn(async () => [])
+    const list = () => new Promise<Selector[]>((resolve) => (answer = () => resolve(selectors)))
+    install({ selectors: { create, bulkCreate, list: vi.fn(list) } })
+    renderScreen()
+    await screen.findByTestId('signal-row-t1')
+
+    const input = addSelector('ACME')
+    fireEvent.click(screen.getByTestId('bulk-add-btn'))
+    importSelectors('acme')
+    await act(async () => {})
+    expect(create).not.toHaveBeenCalled()
+    expect(bulkCreate).not.toHaveBeenCalled()
+    // The typed pattern stays, and both controls say why.
+    expect(input.value).toBe('ACME')
+    expect(screen.getAllByText(/The selectors are still being read/)).toHaveLength(2)
+
+    await act(async () => answer())
+    await screen.findByTestId('signal-row-s1')
+    expect(screen.queryByText(/The selectors are still being read/)).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(create).not.toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenCalledWith('‘ACME’ is already a selector in this case')
+    expect(screen.getByTestId('bulk-add-dup-count').textContent).toBe('1')
+    importSelectors('acme\nfresh')
+    await waitFor(() =>
+      expect(bulkCreate).toHaveBeenCalledWith({
+        caseId: 'case-1',
+        selectors: [{ pattern: 'fresh', isRegex: false, origin: 'manual' }]
+      })
+    )
+  })
+
+  it('adds and imports no selector after a failed selectors read, and says why', async () => {
+    const create = vi.fn(async () => selectors[0])
+    const bulkCreate = vi.fn(async () => [])
+    install({ selectors: { create, bulkCreate, list: locked() } })
+    renderScreen()
+    await failed('selectors')
+
+    addSelector('acme')
+    fireEvent.click(screen.getByTestId('bulk-add-btn'))
+    importSelectors('acme')
+    await act(async () => {})
+    expect(create).not.toHaveBeenCalled()
+    expect(bulkCreate).not.toHaveBeenCalled()
+    expect(screen.getAllByText(/The selectors could not be read/)).toHaveLength(2)
   })
 
   it('keeps the Selectors with an unknown count when the match counts fail', async () => {

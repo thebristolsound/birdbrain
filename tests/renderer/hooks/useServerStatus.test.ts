@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest'
+import { createElement } from 'react'
 import { renderHook, act, waitFor } from '@testing-library/react'
+import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 
 // Mock the router module so we don't pull in the full route tree, and so we can
 // assert navigation intent and control the current pathname. vi.hoisted keeps
@@ -299,11 +301,64 @@ describe('useServerStatus', () => {
     })
   })
 
-  it('seeds a fresh list when no captures were cached', () => {
-    renderHook(() => useServerStatus())
-    act(() => handlers.newCapture?.(makeCapture('case-2', 'first')))
-    const list = queryClient.getQueryData<Capture[]>(queryKeys.captures('case-2'))
-    expect(list?.map((c) => c.id)).toEqual(['first'])
+  // #683: one row is not the list. Cached as if it were, it cleared a failed read and showed a
+  // count of 1.
+  describe('a new capture for a Case whose captures were not read', () => {
+    const key = queryKeys.captures('case-2')
+    const stored = [makeCapture('case-2', 'first'), makeCapture('case-2', 'older')]
+    const newCapture = () => act(async () => handlers.newCapture?.(stored[0]))
+    const cachedIds = () => queryClient.getQueryData<Capture[]>(key)?.map((c) => c.id)
+
+    /** Mounts the hook beside a screen that reads the captures through `list`. */
+    function mountWith(list: () => Promise<Capture[]>) {
+      renderHook(
+        () => {
+          useServerStatus()
+          useQuery({ queryKey: key, queryFn: list })
+        },
+        {
+          wrapper: ({ children }) =>
+            createElement(QueryClientProvider, { client: queryClient }, children)
+        }
+      )
+    }
+
+    it('caches no partial list when nothing has read them', async () => {
+      renderHook(() => useServerStatus())
+      await newCapture()
+      expect(cachedIds()).toBeUndefined()
+    })
+
+    it('reads the list again after a failed read, and keeps the failure if that fails too', async () => {
+      const list = vi.fn<() => Promise<Capture[]>>().mockRejectedValue(new Error('locked'))
+      mountWith(list)
+      await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('error'))
+
+      await newCapture()
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('error'))
+      expect(cachedIds()).toBeUndefined()
+
+      list.mockResolvedValue(stored)
+      await newCapture()
+      await waitFor(() => expect(cachedIds()).toEqual(['first', 'older']))
+    })
+
+    // The held read may have run before the capture was stored, so its answer can lack it.
+    it('reads the list again when a first read was under way', async () => {
+      let answer: (rows: Capture[]) => void = () => {}
+      const list = vi
+        .fn<() => Promise<Capture[]>>()
+        .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+        .mockResolvedValue(stored)
+      mountWith(list)
+      await newCapture()
+      expect(cachedIds()).toBeUndefined()
+
+      await act(async () => answer([stored[1]]))
+      await waitFor(() => expect(cachedIds()).toEqual(['first', 'older']))
+      expect(list).toHaveBeenCalledTimes(2)
+    })
   })
 
   // #852: the extension attach routes bypass the mutation hooks, so this

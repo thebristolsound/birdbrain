@@ -26,6 +26,8 @@ interface AddSelectorRowProps {
   /** ArrowDown from the input moves into the list. */
   onFocusList: () => void
   prefill?: SelectorPrefill | null
+  /** Why nothing can be added yet: the selectors to check a duplicate against are unread (#683). */
+  unreadReason?: string | null
 }
 
 const MODE_CARDS = [
@@ -49,11 +51,18 @@ const modeValue = (regex: boolean) => (regex ? 'regex' : 'exact')
 // cards, because "is this exact text or a pattern?" is the only question a new
 // selector needs answered and it is easy to get wrong silently.
 export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
-  function AddSelectorRow({ onAdd, onFocusList, prefill }, ref) {
+  function AddSelectorRow({ onAdd, onFocusList, prefill, unreadReason }, ref) {
     const [value, setValue] = useState('')
     const [regexMode, setRegexMode] = useState(false)
     const [drawerOpen, setDrawerOpen] = useState(false)
     const [regexError, setRegexError] = useState<string | null>(null)
+    // An Enter was refused for `unreadReason`, which shows until the list is read.
+    const [refused, setRefused] = useState(false)
+    const error = regexError
+      ? `Not a valid regular expression: ${regexError}`
+      : refused
+        ? unreadReason
+        : null
     const inputRef = useRef<HTMLInputElement>(null)
     const pointerDownRef = useRef(false)
     useImperativeHandle(ref, () => inputRef.current as HTMLInputElement)
@@ -137,6 +146,8 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
         setRegexError(invalid)
         return
       }
+      setRefused(!!unreadReason)
+      if (unreadReason) return
       // Cleared but still focused: adding selectors is a typing run, and the
       // design's placeholder says so ("Enter to save and keep typing").
       if (onAdd(parsed.pattern, parsed.isRegex)) setValue('')
@@ -157,12 +168,13 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
             onChange={(event) => {
               setValue(event.target.value)
               setRegexError(null)
+              setRefused(false)
             }}
             onKeyDown={handleKey}
             onFocus={() => setDrawerOpen(true)}
             aria-label="Add selector"
             aria-invalid={regexError ? true : undefined}
-            aria-describedby={regexError ? 'add-selector-error' : undefined}
+            aria-describedby={error ? 'add-selector-error' : undefined}
             data-testid="add-selector-input"
             placeholder={regexMode ? 'Add regex selector' : 'Add selector'}
             className="min-w-0 flex-1 border-none bg-transparent font-mono text-xs text-text-primary outline-none"
@@ -189,14 +201,14 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
           </kbd>
         </div>
 
-        {regexError && (
+        {error && (
           <p
             id="add-selector-error"
             role="alert"
             data-testid="add-selector-error"
             className="mt-1.5 text-[11px] text-danger-fg"
           >
-            Not a valid regular expression: {regexError}
+            {error}
           </p>
         )}
 

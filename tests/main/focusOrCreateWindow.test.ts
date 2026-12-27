@@ -322,6 +322,21 @@ describe('navigateWhenReady', () => {
     expect(focus.takeTarget()).toBe('case-1')
   })
 
+  // The renderer of a window that is still open would follow it, over a database being closed.
+  it('drops a deep link that arrives once a quit has begun', () => {
+    const main = fakeWindow()
+    const { app, focus, navigate } = fakeApp({ main })
+    focus.takeTarget()
+    app.quitBeganAt = app.now
+
+    focus.navigateWhenReady('case-1')
+    app.now += STUCK_QUIT_MS + 1
+    focus.navigateWhenReady('case-2')
+
+    expect(navigate).not.toHaveBeenCalled()
+    expect(focus.takeTarget()).toBeNull()
+  })
+
   it('keeps a deep link that arrives during startup for the cold-start window', () => {
     const { app, focus, created } = fakeApp({ startupFinished: false })
 

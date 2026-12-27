@@ -43,7 +43,8 @@ export interface MainWindowFocus<W extends FocusableWindow, T> {
   // `deepLink` is the birdbrain:// URL the launch carried, if any.
   focusOrCreate(deepLink?: string | null): void
   // Sends the target to the main window, or holds it until that window's renderer asks for it.
-  // The last target wins.
+  // The last target wins. Once a quit has begun it does neither: a fresh copy gets the link through
+  // `restart`.
   navigateWhenReady(target: T): void
   // The main window's renderer asks for the held target, once it has restored its start route. A
   // target sent before that is lost: the renderer opens the start route over it.
@@ -122,6 +123,7 @@ export function createMainWindowFocus<W extends FocusableWindow, T>(
     },
 
     navigateWhenReady(target) {
+      if (deps.quitBeganAt() !== null) return
       const win = liveMainWindow()
       if (win && ready.has(win)) deps.navigate(win, target)
       else pendingNavigate = target

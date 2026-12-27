@@ -25,6 +25,8 @@ import {
 } from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
+import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { recordDeletedCapture } from '@main/services/db/workingRowRepo'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import { defaultCaptureStore } from '@main/services/captureStore'
@@ -208,6 +210,75 @@ async function ingest(
     toolVersion: '0.1.0'
   })
 }
+
+const pooledFile = async (caseId: string, dir: string): Promise<string[]> => {
+  const source = join(dir, 'pooled.txt')
+  writeFileSync(source, 'pooled bytes')
+  return (await uploadToStaging(caseId, [source])).map(({ id }) => id)
+}
+
+// Takes the Case's rows out of the change log, as for one stored before migration 40 added it, so
+// that only the row a case below names can show the Case stored something.
+const withoutChangeLog = (caseId: string): void => {
+  getDb().prepare('DELETE FROM case_change_log WHERE case_id = ?').run(caseId)
+}
+
+const withoutExhibits = (caseId: string): void => {
+  getDb().prepare('DELETE FROM exhibits WHERE case_id = ?').run(caseId)
+  withoutChangeLog(caseId)
+}
+
+// What a Case that had a directory leaves in the database, each in a Case holding nothing else.
+const STORED_IN_A_CASE: Array<[string, (caseId: string, dir: string) => Promise<unknown>]> = [
+  [
+    'a Capture with no Exhibit row',
+    async (caseId) => {
+      await ingest(caseId, 'page')
+      withoutExhibits(caseId)
+    }
+  ],
+  [
+    'its only Capture to a deletion',
+    async (caseId) => {
+      const { capture } = await ingest(caseId, 'page')
+      deleteCapture(capture.id)
+      expect(listCaptures(caseId)).toEqual([])
+      expect(listExhibits(caseId)).toEqual([])
+    }
+  ],
+  [
+    'a Capture only the deletion record names',
+    async (caseId) => {
+      ensureCaseDir(caseId)
+      recordDeletedCapture('deleted-capture', caseId)
+    }
+  ],
+  ['a pooled file', pooledFile],
+  [
+    'an Exhibit with no Capture row',
+    async (caseId, dir) => {
+      await commitStagedFiles(caseId, await pooledFile(caseId, dir))
+      withoutChangeLog(caseId)
+    }
+  ],
+  [
+    'a roster',
+    async (caseId) => {
+      ensureCaseDir(caseId)
+      upsertCaseMember({
+        caseId,
+        installationId: 'owner',
+        publicKeyPem: 'key',
+        memberCode: 'NK',
+        operatorName: 'Owner',
+        nodeId: 'node',
+        role: 'owner',
+        addedAtIndex: 0,
+        revokedAtIndex: null
+      })
+    }
+  ]
+]
 
 describe('export', () => {
   let tempDir: string
@@ -847,7 +918,7 @@ describe('export', () => {
     expect(report).toContain('1 of the')
   })
 
-  it('loads pinned Wayback references per exported capture, and only those in scope', async () => {
+  it('reads the pinned Wayback references of a Case once, and reports only those in scope', async () => {
     const { capture: selected } = await ingest(
       caseId,
       '<html><body>Selected</body></html>',
@@ -878,7 +949,8 @@ describe('export', () => {
       })
     }
 
-    const listSpy = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
+    const perCapture = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
+    const perCase = vi.spyOn(waybackRefRepo, 'listWaybackRefsForCase')
     const outputPath = join(tempDir, 'wayback-scope.zip')
     await generateReport(
       caseId,
@@ -898,14 +970,160 @@ describe('export', () => {
       captureLifecycle
     )
 
-    // Read per capture from the repo, not inferred from the lookup or the URL.
-    expect(listSpy.mock.calls).toEqual([[selected.id]])
-    listSpy.mockRestore()
+    expect(perCase.mock.calls).toEqual([[caseId]])
+    expect(perCapture).not.toHaveBeenCalled()
+    perCapture.mockRestore()
+    perCase.mockRestore()
 
     const report = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
     expect(report).toContain('https://web.archive.org/web/20250101000000/')
     // The unselected capture's pin has no exhibit to hang off in this package.
     expect(report).not.toContain('20240202000000')
+  })
+
+  it('lists on each exhibit its own pins, oldest first and ties as pinned, from one read (#872)', async () => {
+    const { capture: first } = await ingest(caseId, '<html>First</html>', 'https://a.example/')
+    const { capture: second } = await ingest(caseId, '<html>Second</html>', 'https://b.example/')
+    const early = '2024-01-01T00:00:00.000Z'
+    const tied = '2025-01-01T00:00:00.000Z'
+    const late = '2026-01-01T00:00:00.000Z'
+    // Pinned out of time order and alternating between the Captures. The tied pins are not in the
+    // order of their URLs, so an order taken from the URL index would show.
+    for (const [capture, timestamp, name] of [
+      [first, tied, 'first-tied-z'],
+      [second, late, 'second-late'],
+      [first, late, 'first-late'],
+      [second, tied, 'second-tied-z'],
+      [first, tied, 'first-tied-a'],
+      [second, tied, 'second-tied-a'],
+      [first, early, 'first-early']
+    ] as const) {
+      createWaybackRef({
+        captureId: capture.id,
+        snapshot: {
+          timestamp,
+          snapshotUrl: `https://web.archive.org/web/${name}`,
+          originalUrl: capture.url
+        },
+        checkedAt: '2026-04-06T09:00:00.000Z'
+      })
+    }
+
+    const perCapture = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
+    const perCase = vi.spyOn(waybackRefRepo, 'listWaybackRefsForCase')
+    const outputPath = join(tempDir, 'wayback-order.html')
+    await generateReport(
+      caseId,
+      {
+        format: 'html',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: false,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+
+    const exhibits = readFileSync(outputPath, 'utf-8')
+      .split('<section class="sheet exhibit">')
+      .slice(1)
+    expect(exhibits).toHaveLength(2)
+    const pinsOn = (url: string): string[] => {
+      const own = exhibits.filter((html) => html.includes(`<p class="exhibit-url mono">${url}</p>`))
+      expect(own).toHaveLength(1)
+      return [...own[0].matchAll(/web\.archive\.org\/web\/([\w-]+)/g)].map(([, name]) => name)
+    }
+    expect(pinsOn(first.url)).toEqual(['first-early', 'first-tied-z', 'first-tied-a', 'first-late'])
+    expect(pinsOn(second.url)).toEqual(['second-tied-z', 'second-tied-a', 'second-late'])
+    expect(perCase.mock.calls).toEqual([[caseId]])
+    expect(perCapture).not.toHaveBeenCalled()
+    perCapture.mockRestore()
+    perCase.mockRestore()
+  })
+
+  // #2475. createCase writes no Case directory, and neither does a Note.
+  describe('a Case with nothing on disk', () => {
+    const zipOptions = (
+      exportClass: ExportOptions['exportClass'],
+      outputPath: string
+    ): ExportOptions => ({
+      format: 'zip',
+      include: {
+        captures: true,
+        screenshots: true,
+        auditTrail: true,
+        notes: true,
+        annotations: 'burned'
+      },
+      exportClass,
+      outputPath
+    })
+    const noDeletions = { status: 'read', count: 0, sites: [] }
+
+    it.each([
+      ['a new Case', 'evidence', []],
+      ['a new Case', 'working-copy', []],
+      ['a Case holding only Notes', 'evidence', ['Only a note']],
+      ['a Case holding only Notes', 'working-copy', ['Only a note']]
+    ] as const)('exports %s as %s, with one signed entry', async (_, exportClass, titles) => {
+      const { id } = createCase({ name: 'Nothing on disk' })
+      for (const title of titles) createNote({ caseId: id, title, body: 'Body' })
+      const caseDir = join(tempDir, 'captures', id)
+      expect(getExportPreflight(id).deletedCaptures).toEqual(noDeletions)
+      expect(existsSync(caseDir)).toBe(false)
+
+      const outputPath = join(tempDir, 'nothing-on-disk.zip')
+      await generateReport(id, zipOptions(exportClass, outputPath), captureLifecycle)
+
+      const entries = readStoredZipEntries(outputPath)
+      const dir = join(tempDir, 'nothing-on-disk')
+      for (const [name, bytes] of entries) {
+        mkdirSync(dirname(join(dir, name)), { recursive: true })
+        writeFileSync(join(dir, name), bytes)
+      }
+      const result = verifyEvidencePackage(dir)
+      if (exportClass === 'evidence') {
+        expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+        expect(result.noSignedEntry).toBeUndefined()
+        expect(entries.get('manifest.jsonl')!.toString('utf-8')).toBe('')
+      } else {
+        expect(result.notVerifiable).toBeDefined()
+      }
+      for (const title of titles) {
+        expect(entries.get('notes.md')!.toString('utf-8')).toContain(title)
+      }
+
+      const live = manifest.readManifestSnapshot(caseDir).entries
+      expect(live).toHaveLength(1)
+      expect(live[0]).toMatchObject({ type: 'export', index: 0, prevHash: '', caseId: id })
+      expect(live[0].signature).toEqual(expect.any(String))
+      expect(verifyManifestChain(caseDir).valid).toBe(true)
+      expect(getExportPreflight(id).deletedCaptures).toEqual(noDeletions)
+    })
+
+    it.each(
+      STORED_IN_A_CASE.flatMap(([lost, store]) =>
+        (['evidence', 'working-copy'] as const).map((as) => [lost, as, store] as const)
+      )
+    )('signs no new chain for a Case that lost %s, exported as %s', async (_, as, store) => {
+      const { id } = createCase({ name: 'Lost' })
+      await store(id, tempDir)
+      const caseDir = join(tempDir, 'captures', id)
+      expect(existsSync(caseDir)).toBe(true)
+      rmSync(caseDir, { recursive: true })
+
+      const outputPath = join(tempDir, 'lost.zip')
+      await expect(
+        generateReport(id, zipOptions(as, outputPath), captureLifecycle)
+      ).rejects.toThrow('ENOENT')
+      expect(existsSync(caseDir)).toBe(false)
+      expect(existsSync(outputPath)).toBe(false)
+    })
   })
 
   it('states the selection scope in a standalone HTML export without package-only copy', async () => {

@@ -47,6 +47,8 @@ import {
 import { createNote, getNote, listNotes } from '@main/services/db/noteRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import { getDb } from '@main/services/db/core'
+import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { recordDeletedCapture } from '@main/services/db/workingRowRepo'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import {
@@ -161,6 +163,85 @@ function rewriteDataJson(
   const rebuilt = [...entries.entries()].map(([name, data]) => ({ name, data }))
   writeFileSync(archivePath, createStoredZip(rebuilt))
 }
+
+const pooledFile = async (caseId: string, dir: string): Promise<string[]> => {
+  const source = join(dir, 'pooled.txt')
+  writeFileSync(source, 'pooled bytes')
+  return (await uploadToStaging(caseId, [source])).map(({ id }) => id)
+}
+
+const storeCapture = (caseId: string): string => {
+  ensureCaseDir(caseId)
+  return insertCapture({
+    caseId,
+    url: 'https://example.com',
+    title: 'Page',
+    hash: 'a'.repeat(64),
+    timestamp: '2026-04-05T12:00:00.000Z'
+  }).id
+}
+
+// Takes the Case's rows out of the change log, as for one stored before migration 40 added it, so
+// that only the row a case below names can show the Case stored something.
+const withoutChangeLog = (caseId: string): void => {
+  getDb().prepare('DELETE FROM case_change_log WHERE case_id = ?').run(caseId)
+}
+
+const withoutExhibits = (caseId: string): void => {
+  getDb().prepare('DELETE FROM exhibits WHERE case_id = ?').run(caseId)
+  withoutChangeLog(caseId)
+}
+
+// What a Case that had a directory leaves in the database, each in a Case holding nothing else.
+const STORED_IN_A_CASE: Array<[string, (caseId: string, dir: string) => Promise<unknown>]> = [
+  [
+    'a Capture with no Exhibit row',
+    async (caseId) => {
+      storeCapture(caseId)
+      withoutExhibits(caseId)
+    }
+  ],
+  [
+    'its only Capture to a deletion',
+    async (caseId) => {
+      deleteCapture(storeCapture(caseId))
+      expect(listCaptures(caseId)).toEqual([])
+      expect(listExhibits(caseId)).toEqual([])
+    }
+  ],
+  [
+    'a Capture only the deletion record names',
+    async (caseId) => {
+      ensureCaseDir(caseId)
+      recordDeletedCapture('deleted-capture', caseId)
+    }
+  ],
+  ['a pooled file', pooledFile],
+  [
+    'an Exhibit with no Capture row',
+    async (caseId, dir) => {
+      await commitStagedFiles(caseId, await pooledFile(caseId, dir))
+      withoutChangeLog(caseId)
+    }
+  ],
+  [
+    'a roster',
+    async (caseId) => {
+      ensureCaseDir(caseId)
+      upsertCaseMember({
+        caseId,
+        installationId: 'owner',
+        publicKeyPem: 'key',
+        memberCode: 'NK',
+        operatorName: 'Owner',
+        nodeId: 'node',
+        role: 'owner',
+        addedAtIndex: 0,
+        revokedAtIndex: null
+      })
+    }
+  ]
+]
 
 describe('caseArchive export', () => {
   let tempDir: string
@@ -440,6 +521,45 @@ describe('caseArchive export', () => {
     writeFileSync(join(caseDir, 'manifest.jsonl'), 'not valid json\n')
 
     await expect(exportCaseArchive(caseId, out)).rejects.toThrow()
+    expect(existsSync(out)).toBe(false)
+  })
+
+  // #2475. createCase writes no Case directory, and neither does a Note.
+  it.each([
+    ['a new Case', []],
+    ['a Case holding only Notes', ['Only a note']]
+  ])('exports %s, with one signed entry, and the archive imports', async (_, titles) => {
+    const { id } = createCase({ name: 'Nothing on disk' })
+    for (const title of titles) createNote({ caseId: id, title, body: 'Body' })
+    const caseDir = join(getStorageRoot(), id)
+    expect(existsSync(caseDir)).toBe(false)
+
+    const out = join(tempDir, 'nothing-on-disk.birdbrain')
+    await exportCaseArchive(id, out)
+
+    const live = readEntries(readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8'))
+    expect(live).toHaveLength(1)
+    expect(live[0]).toMatchObject({ type: 'archive-export', index: 0, prevHash: '', caseId: id })
+    expect(live[0].signature).toEqual(expect.any(String))
+    expect(verifyManifestChain(caseDir).valid).toBe(true)
+
+    expect(inspectCaseArchive(out).verification.overallValid).toBe(true)
+    const { newCaseId } = await importCaseArchive(out)
+    expect(newCaseId).not.toBe(id)
+    expect(listNotes(newCaseId).map(({ title }) => title)).toEqual(titles)
+    expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
+  })
+
+  it.each(STORED_IN_A_CASE)('signs no new chain for a Case that lost %s', async (_, store) => {
+    const { id } = createCase({ name: 'Lost' })
+    await store(id, tempDir)
+    const caseDir = join(getStorageRoot(), id)
+    expect(existsSync(caseDir)).toBe(true)
+    rmSync(caseDir, { recursive: true })
+    const out = join(tempDir, 'lost.birdbrain')
+
+    await expect(exportCaseArchive(id, out)).rejects.toThrow('ENOENT')
+    expect(existsSync(caseDir)).toBe(false)
     expect(existsSync(out)).toBe(false)
   })
 })

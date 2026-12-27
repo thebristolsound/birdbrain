@@ -17,6 +17,7 @@ import {
   createCase,
   updateCase,
   deleteCase,
+  hasStoredRecord,
   getAutoCapturePolicy,
   setAutoCapturePolicy
 } from '@main/services/db/caseRepo'
@@ -84,6 +85,9 @@ import { classifySelection } from '@shared/selectionKind'
 import { saveAnnotations, upsertPin } from '@main/services/annotations'
 import { initStorage } from '@main/services/storage'
 import { deleteRow, purgeArchived } from '@main/services/db/dbAdmin'
+import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { insertStagingFile } from '@main/services/db/stagingRepo'
+import { recordDeletedCapture } from '@main/services/db/workingRowRepo'
 import { windBackToV40 } from '../../helpers/windBackToV40'
 
 const REMOTE = 'installation-remote-0001'
@@ -158,6 +162,52 @@ describe('database', () => {
 
       const retrieved = getCase(c.id)
       expect(retrieved).toEqual(c)
+    })
+
+    // Each source of the condition on its own is covered with the exports that read it, in
+    // export.test.ts and caseArchive.test.ts.
+    it('tells a Case that held a Capture, now deleted, from one that held only a Note', () => {
+      const held = createCase({ name: 'Held' })
+      const empty = createCase({ name: 'Empty' })
+      createNote({ caseId: empty.id, title: 'Note', body: 'Body' })
+      const capture = insertCapture({
+        caseId: held.id,
+        url: 'https://example.com',
+        title: 'Page',
+        hash: 'a'.repeat(64),
+        timestamp: '2026-04-05T12:00:00.000Z'
+      })
+      expect(hasStoredRecord(held.id)).toBe(true)
+      deleteCapture(capture.id)
+
+      expect(listCaptures(held.id)).toEqual([])
+      expect(hasStoredRecord(held.id)).toBe(true)
+      expect(hasStoredRecord(empty.id)).toBe(false)
+
+      // Added after the assertion on the deleted Capture, which these rows would satisfy alone.
+      insertStagingFile({
+        caseId: held.id,
+        kind: 'file',
+        origin: 'upload',
+        name: 'pooled.txt',
+        contentHash: 'b'.repeat(64),
+        path: `${held.id}/staging/pooled.txt`,
+        sizeBytes: 1,
+        arrivedAt: '2026-04-05T12:00:00.000Z'
+      })
+      upsertCaseMember({
+        caseId: held.id,
+        installationId: 'owner',
+        publicKeyPem: 'key',
+        memberCode: 'NK',
+        operatorName: 'Owner',
+        nodeId: 'node',
+        role: 'owner',
+        addedAtIndex: 0,
+        revokedAtIndex: null
+      })
+      recordDeletedCapture('deleted-capture', held.id)
+      expect(hasStoredRecord(empty.id)).toBe(false)
     })
 
     it('lists cases ordered by most recent first', () => {

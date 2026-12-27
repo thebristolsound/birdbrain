@@ -13,7 +13,7 @@ import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import * as noteRepo from '@main/services/db/noteRepo'
 import { casePins } from '@main/services/db/pinNoteRepo'
 import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
-import { getStorageRoot } from '@main/services/storage'
+import { ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
 import { IpcFailure } from '@main/ipcWrap'
 import type { AnnotationGroup } from '@shared/annotationGroups'
@@ -119,7 +119,8 @@ import type {
   TrustedTime,
   UndrawnAgreement,
   UndrawnAnnotation,
-  UndrawnCapture
+  UndrawnCapture,
+  WaybackRef
 } from '@shared/types'
 
 // The report renderer owns this shape. Aliasing rather than restating it keeps
@@ -847,6 +848,14 @@ export function isPinNote(note: Note): boolean {
   return note.pin !== undefined && !note.pin.captureDeleted
 }
 
+// The pins of each of `captures`, in the order given: the report sorts them by snapshot time and
+// leaves pins of one time as they come. A pin on any other Capture is dropped.
+function groupWaybackRefs(captures: Capture[], refs: WaybackRef[]): Map<string, WaybackRef[]> {
+  const byCaptureId = new Map(captures.map(({ id }): [string, WaybackRef[]] => [id, []]))
+  for (const ref of refs) byCaptureId.get(ref.captureId)?.push(ref)
+  return byCaptureId
+}
+
 export async function generateReport(
   caseId: string,
   options: ExportOptions,
@@ -951,13 +960,14 @@ export async function generateReport(
     linkSourceByCaptureId: new Map(),
     unreconciledChainCaptureIds: [],
     tsaTrustAnchorBundled: getTsaTrustBundle(settings.tsaUrl).bundled,
-    // Pinned archive.org references, read per exported capture (#401). Scoped
-    // with the captures, so a pin on a capture outside the selection does not
-    // appear in a package that does not contain the exhibit it hangs off.
-    // Corroboration only: nothing is fetched from archive.org here, and no
-    // artefact is added to the package.
-    waybackRefsByCaptureId: new Map(
-      captures.map((capture) => [capture.id, waybackRefRepo.listWaybackRefs(capture.id)])
+    // Pinned archive.org references (#401), from one read of the whole Case
+    // (#872) scoped to the exported Captures, so a pin on a capture outside the
+    // selection does not appear in a package that does not contain the exhibit
+    // it hangs off. Corroboration only: nothing is fetched from archive.org
+    // here, and no artefact is added to the package.
+    waybackRefsByCaptureId: groupWaybackRefs(
+      captures,
+      waybackRefRepo.listWaybackRefsForCase(caseId)
     ),
     fileExhibits: [],
     exhibitNumberByCaptureId: new Map(
@@ -1260,6 +1270,10 @@ export async function generateReport(
     // synchronous, so the entry's prevHash is the bundled chain head — the link
     // the verifier checks before trusting the entry's scope.
     const caseDir = join(getStorageRoot(), caseId)
+    // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
+    // One that has a record and no directory has lost it: the export fails, rather than sign a new
+    // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
+    if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
     initManifest(caseDir)
     const appended = appendManifestEntry(caseDir, {
       type: 'export',

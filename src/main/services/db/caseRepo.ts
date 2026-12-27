@@ -39,6 +39,30 @@ export function getCase(id: string): Case | undefined {
   return row ? rowToCase(row) : undefined
 }
 
+// Whether the database shows that this Case holds, or once held, something kept in its directory.
+// True when the Case has a Capture, an Exhibit, a pooled file, a roster row, a record of a Capture
+// deleted while the Case was shared, or a change log row for an Exhibit. Every Capture has an
+// Exhibit row, and the log keeps its rows when that one is deleted, so the log is what shows a
+// deleted Capture in a Case nobody shared. The log starts at migration 40: a Capture deleted from
+// such a Case before that leaves nothing to find. Neither does an export or an import of a Case
+// that held nothing, nor an import of a Case whose Captures were all deleted before it was
+// archived: the import writes the source chain into the new directory and none of these rows.
+export function hasStoredRecord(caseId: string): boolean {
+  return (
+    getDb()
+      .prepare(
+        `SELECT 1 FROM captures WHERE case_id = @caseId
+         UNION ALL SELECT 1 FROM exhibits WHERE case_id = @caseId
+         UNION ALL SELECT 1 FROM staging_files WHERE case_id = @caseId
+         UNION ALL SELECT 1 FROM case_members WHERE case_id = @caseId
+         UNION ALL SELECT 1 FROM deleted_captures WHERE case_id = @caseId
+         UNION ALL SELECT 1 FROM case_change_log WHERE case_id = @caseId AND kind = 'exhibit'
+         LIMIT 1`
+      )
+      .get({ caseId }) !== undefined
+  )
+}
+
 export function createCase(params: CreateCaseParams): Case {
   const id = uuid()
   const now = new Date().toISOString()

@@ -44,7 +44,7 @@ import {
   importExhibitAnnotationRows,
   importExhibitAnnotationPinRows
 } from '@main/services/annotations'
-import { getStorageRoot } from '@main/services/storage'
+import { ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import {
   CAPTURE_ARTIFACT_TYPES,
   defaultCaptureStore,
@@ -494,6 +494,10 @@ export async function exportCaseArchive(
   // the write itself, initManifest, or the signed append. Clean up on all of them.
   try {
     writeFileSync(outputPath, createStoredZip(entries))
+    // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
+    // One that has a record and no directory has lost it: the export fails, rather than sign a new
+    // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
+    if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
     initManifest(caseDir)
     appendManifestEntry(caseDir, {
       type: 'archive-export',

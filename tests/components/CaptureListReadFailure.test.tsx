@@ -44,6 +44,7 @@ let listFavorites: ReturnType<typeof vi.fn>
 let getMatchingSelectors: ReturnType<typeof vi.fn>
 let listTags: ReturnType<typeof vi.fn>
 let toggleFavorite: ReturnType<typeof vi.fn>
+let setFavoriteMany: ReturnType<typeof vi.fn>
 
 function renderList() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -70,12 +71,14 @@ beforeEach(() => {
   getMatchingSelectors = vi.fn(async (id: string) => (id === 'cap-a' ? [ACME] : []))
   listTags = vi.fn(async () => TAGS)
   toggleFavorite = vi.fn(async () => true)
+  setFavoriteMany = vi.fn(async () => ({ affected: 2 }))
   fakeBridge({
     captures: {
       list,
       listFavorites,
       getMatchingSelectors,
       toggleFavorite,
+      setFavoriteMany,
       getThumbnail: vi.fn(async () => null)
     },
     tags: { list: listTags, usageCountsForCase: vi.fn(async () => ({ t1: 1 })) }
@@ -192,6 +195,52 @@ describe('CaptureList when the favorites read fails', () => {
     fireEvent.click(item)
     await act(async () => {})
     expect(toggleFavorite).not.toHaveBeenCalled()
+  })
+})
+
+describe('CaptureList when a later read of the favorites fails', () => {
+  async function renderThenFail() {
+    const client = renderList()
+    await screen.findByRole('button', { name: 'Unfavorite capture' })
+    listFavorites.mockImplementation(locked)
+    await act(() => client.refetchQueries({ queryKey: queryKeys.captureFavorites('case1') }))
+    return screen.findByTestId('read-failed')
+  }
+
+  it('says so and toggles nothing, from the row or its menu, until a Retry', async () => {
+    const notice = await renderThenFail()
+    expect(notice.textContent).toContain('Failed to load favorites: database is locked')
+    expect(screen.queryByRole('button', { name: /avorite capture$/ })).toBeNull()
+
+    fireEvent.contextMenu(screen.getAllByTestId('capture-item')[0])
+    await screen.findByRole('menu')
+    const item = screen.getByTestId('context-menu-item-capture-favorite')
+    expect(item.textContent).toBe('Favorites not read')
+    fireEvent.click(item)
+    await act(async () => {})
+    expect(toggleFavorite).not.toHaveBeenCalled()
+
+    listFavorites.mockResolvedValue(['cap-a'])
+    fireEvent.click(within(notice).getByText('Retry'))
+    expect(await screen.findByText('Remove from favorites')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  // It sends the state it names, so an older list cannot flip a favorite.
+  it('still sets the favorites of a selection from the row menu', async () => {
+    useAppStore.setState({ selectedCaptureIds: new Set(['cap-a', 'cap-b']) })
+    await renderThenFail()
+
+    fireEvent.contextMenu(screen.getAllByTestId('capture-item')[0])
+    await screen.findByRole('menu')
+    fireEvent.click(screen.getByTestId('context-menu-item-capture-favorite'))
+    await waitFor(() =>
+      expect(setFavoriteMany).toHaveBeenCalledWith({
+        caseId: 'case1',
+        captureIds: ['cap-a', 'cap-b'],
+        favorite: true
+      })
+    )
   })
 })
 

@@ -22,7 +22,7 @@ function countTitle(count: number | undefined, noun: string, failed: boolean): s
 export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenExternal }: Props) {
   const tagsRead = useQuery(tagsForCaptureQueryOptions(capture.id))
   const notesRead = useQuery(notesQueryOptions(caseId))
-  const { favorites, favoritesRead, toggleFavorite } = useFavorites(caseId)
+  const { favorites, favoritesUnread, toggleFavorite } = useFavorites(caseId)
   const isFavorite = favorites.has(capture.id)
   // A pin's Note shows on its pin, in the Annotations section, not here (#2540).
   const noteCount = notesRead.data?.filter((n) => n.captureId === capture.id && !n.pin).length
@@ -46,18 +46,18 @@ export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenEx
       </button>
       <button
         // aria-disabled rather than disabled, so Tab reaches the reason in the title.
-        aria-disabled={!favoritesRead.data}
+        aria-disabled={!!favoritesUnread}
         onClick={() => {
-          if (favoritesRead.data) toggleFavorite(capture.id)
+          if (!favoritesUnread) toggleFavorite(capture.id)
         }}
         title={
-          favoritesRead.data
-            ? isFavorite
-              ? 'Unfavorite'
-              : 'Favorite'
-            : favoritesRead.isError
+          favoritesUnread
+            ? favoritesUnread === 'failed'
               ? 'Failed to load favorites'
               : 'Loading favorites'
+            : isFavorite
+              ? 'Unfavorite'
+              : 'Favorite'
         }
         className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-elevated aria-disabled:opacity-50"
       >

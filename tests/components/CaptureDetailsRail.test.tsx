@@ -97,6 +97,24 @@ describe('CaptureDetailsRail', () => {
     await waitFor(() => expect(toggleFavorite).toHaveBeenCalledWith('cap1'))
   })
 
+  // #683: the star would show what was stored before, and its click flips what is stored now.
+  it('refuses the star after a later read of the favorites fails', async () => {
+    const listFavorites = vi.fn(async (): Promise<string[]> => [])
+    renderRail(
+      async () => [],
+      async () => [],
+      listFavorites
+    )
+    listFavorites.mockImplementation(locked)
+    fireEvent.click(await screen.findByTitle('Favorite'))
+
+    const star = await screen.findByTitle('Failed to load favorites')
+    expect(toggleFavorite).toHaveBeenCalledTimes(1)
+    fireEvent.click(star)
+    await act(async () => {})
+    expect(toggleFavorite).toHaveBeenCalledTimes(1)
+  })
+
   it('counts 0 after a read that returned none', async () => {
     renderRail(
       async () => [],

@@ -86,7 +86,8 @@ export function CaptureList({
   const filteredCaptureIds = useAppStore((s) => s.filteredCaptureIds)
   const activeSelectorFilters = useAppStore((s) => s.activeSelectorFilters)
   const tagFilteredCaptureIds = useAppStore((s) => s.tagFilteredCaptureIds)
-  const { favorites, favoritesRead, favoritesUnread, toggleFavorite } = useFavorites(caseId)
+  const { favorites, favoritesRead, favoritesUnread, favoritesFailure, toggleFavorite } =
+    useFavorites(caseId)
   // Rows carry relative times; one interval here keeps every row current
   // instead of each owning its own.
   const nowTick = useTimeTick(60_000)
@@ -108,7 +109,6 @@ export function CaptureList({
 
   // These cost a row its star or its Selector badge and not the row, so they show above the rows,
   // one notice for each kind: a single one would name only the first that failed.
-  const favoritesFailure = failedRead(['favorites', favoritesRead])
   const matchesFailure = failedRead(
     ...matchingSelectorsResults.map((read) => ['matching selectors', read] as const)
   )
@@ -202,6 +202,7 @@ export function CaptureList({
     visibleSelectedIds,
     favorites,
     favoritesUnread,
+    favoritesHeld: !!favoritesRead.data,
     // The rejection is already reported by the mutation cache's onError; the
     // catch is only so a failed toggle is not also an unhandled rejection.
     onToggleFavorite: (id) => void toggleFavorite(id).catch(() => undefined),
@@ -503,7 +504,7 @@ export function CaptureList({
                   onClick={(e) => handleRowClick(cap.id, e)}
                   onToggleMultiSelect={(e) => handleCheckboxClick(cap.id, e)}
                   isFavorite={favorites.has(cap.id)}
-                  onToggleFavorite={favoritesRead.data && (() => toggleFavorite(cap.id))}
+                  onToggleFavorite={favoritesUnread ? undefined : () => toggleFavorite(cap.id)}
                   matchingSelectors={matchingSelectorsMap.get(cap.id)}
                   selectorsReading={!matchingSelectorsMap.has(cap.id)}
                   filterSelectorIds={activeSelectorFilters}

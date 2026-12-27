@@ -87,6 +87,7 @@ const FROZEN_ENTRY_HASHES = {
 const COMPANION_MESSAGE = 'the companion values on a capture entry require schemaVersion 8'
 const SCROLL_LOCK_MESSAGE =
   'method `companion` requires `scrollToLoad.scrollLockLifted` to be false'
+const NOT_REQUESTED_LOCK_MESSAGE = '`scrollLockLifted` requires `requested` to be true'
 
 // The launched entry taken in port mode that manifestSchema8.test.ts freezes.
 const PORT_MODE_CAPTURE_BODY = {
@@ -272,9 +273,14 @@ describe('manifest schema 8, companion values - the schema', () => {
     'refuses a companion entry whose scroll lock was lifted, Scroll-to-load %s',
     (_label, scrollToLoad) => {
       const result = parse(atEight(companionFields({ scrollToLoad })))
-      expect(result.error?.issues.map(({ message, path }) => ({ message, path }))).toEqual([
-        { message: SCROLL_LOCK_MESSAGE, path: ['scrollToLoad', 'scrollLockLifted'] }
-      ])
+      const path = ['scrollToLoad', 'scrollLockLifted']
+      // The record's own rule (#2470) refuses the second case too, beside the method's.
+      const expected = scrollToLoad.requested
+        ? [SCROLL_LOCK_MESSAGE]
+        : [NOT_REQUESTED_LOCK_MESSAGE, SCROLL_LOCK_MESSAGE]
+      expect(
+        result.error?.issues.map((issue) => ({ message: issue.message, path: issue.path }))
+      ).toEqual(expected.map((message) => ({ message, path })))
     }
   )
 

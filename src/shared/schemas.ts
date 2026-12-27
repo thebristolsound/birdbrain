@@ -634,6 +634,13 @@ export const ScrollToLoadRecordSchema = z
     message: '`ran` requires `requested` to be true',
     path: ['ran']
   })
+  // It lifted no scroll lock either, under any Capture Method (maintainer
+  // ruling on #2470, 2026-12-27). A requested phase that did not run may
+  // still record a lifted lock.
+  .refine((record) => record.requested || !record.scrollLockLifted, {
+    message: '`scrollLockLifted` requires `requested` to be true',
+    path: ['scrollLockLifted']
+  })
 
 export type ScrollToLoadRecord = z.infer<typeof ScrollToLoadRecordSchema>
 

@@ -27,6 +27,7 @@ import { RECEIPT_TSA, writeReceiptPackage } from '../helpers/receiptPackage'
 import {
   ENGINE_CAPTURE_ID,
   ENGINE_HASHES,
+  engineFields,
   writeEnginePackage
 } from '../helpers/captureEnginePackage'
 import { seedEngineCapture } from '../helpers/captureEngineCapture'
@@ -526,6 +527,18 @@ describe.skipIf(!haveBinary)('built verifier binary', () => {
     expect(proc.stdout).toContain('[PASS] manifest chain')
     expect(proc.stdout).toContain('RESULT: PASS')
     rmSync(companionDir, { recursive: true, force: true })
+  })
+
+  // #2470: under every method, not only `companion`. The method here is `background`.
+  it('exits 1 with a FAIL report on a lifted scroll lock when scrolling was not requested', () => {
+    const lockDir = mkdtempSync(join(tmpdir(), 'bb-binlock-'))
+    const scrollToLoad = { ...SCROLL_NOT_REQUESTED, scrollLockLifted: true }
+    writeEnginePackage(lockDir, engineFields({ scrollToLoad }), 8)
+    const proc = spawnSync(binaryPath, [lockDir], { encoding: 'utf-8' })
+    expect(proc.status, proc.stdout + proc.stderr).toBe(1)
+    expect(proc.stdout).toContain('[FAIL] manifest chain')
+    expect(proc.stdout).toContain('RESULT: FAIL')
+    rmSync(lockDir, { recursive: true, force: true })
   })
 
   // D9 of the Companion design, as the maintainer ruled on 2026-12-09.

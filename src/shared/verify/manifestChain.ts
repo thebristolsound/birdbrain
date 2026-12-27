@@ -4,7 +4,7 @@ import { FIELD_RULES } from '@shared/manifestEntryRules'
 import { ManifestEntrySchema, MANIFEST_ENTRY_TYPES } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
 import { canonicalStringify } from '@shared/verify/canonicalJson'
-import { verifyEntrySignature } from '@shared/verify/signature'
+import { isUsablePublicKey, verifyEntrySignature } from '@shared/verify/signature'
 import { buildTrustedTimeIndexFromEntries } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 
@@ -106,10 +106,11 @@ export function describeUnsupportedEntry(entry: UnsupportedEntry): string {
 //
 // SECURITY: this decides only WHICH non-pass outcome is reported, never whether
 // one is, and it does not by itself decide anything — an entry it flags is still
-// put through the checks in `verifyUnreadableEntry` below before the too-old
+// put through its position, link, hash and signature checks before the too-old
 // verdict is reported. Editing an entry to claim a newer schema therefore buys
 // no exculpation: the edit fails its own hash, and planting a fresh line fails
-// its signature under the local key, so both report as tampering as before.
+// its signature, which has to hold under the local key or under a key a later
+// import entry vouches for (`laterImportKey`), so both report as tampering.
 //
 // Exported for the package verifier's `export-entry.json`, which is a manifest
 // line too and takes the same screen and the same checks (#1197).
@@ -133,7 +134,7 @@ export function detectUnsupportedEntry(raw: unknown, index: number): Unsupported
 }
 
 // `canonicalStringify` recurses once per nesting level, and this module hands it
-// manifest lines as written: in `verifyUnreadableEntry` below a body the strict
+// manifest lines as written: in `unreadableKeylessFailure` below a body the strict
 // schema has never seen, and in `lineHashFailure` one the schema bounds except
 // for the value of an own `__proto__` key inside a `z.record`, which zod skips
 // without reading. A line nesting a few thousand arrays — bytes anyone can
@@ -163,46 +164,115 @@ function exceedsNestingDepth(value: unknown, limit: number): boolean {
   return false
 }
 
-// What a "verifier too old" verdict has to survive. These four checks are the
-// ones that do NOT depend on knowing an entry's fields — its position, its link
-// into the chain, the hash over its own canonical body, and a signature over
-// that hash by the LOCAL key (`opts.publicKeyPem`, the trust anchor the caller
-// was handed) — so this build can run them on an entry it cannot otherwise
-// read. Every one holds for an entry a newer Birdbrain wrote into this chain,
-// and none can be forged without the signing key, which is what keeps the
-// exculpation the too-old outcome carries out of a tamperer's reach: an edited
-// entry fails its hash and a planted one fails its signature, and both are
-// reported as the tamper verdicts they were before this outcome existed. The
-// key is never one read from the manifest itself: a key an unverified line
-// supplies could be the tamperer's own (the invariant stated at `tooNew`).
+// The three checks on an unreadable entry that need no key and do NOT depend on
+// knowing its fields: its position, its link into the chain, and the hash over
+// its own canonical body. An edited entry fails its hash.
 //
-// One rejection precedes the four and is not a check on the chain: a body nested
-// past MAX_ENTRY_DEPTH is refused before it is canonicalized, for the stack
-// reason given above.
-//
-// The signature is required with NO v1 grandfathering, unlike the readable path
-// below: an entry this build cannot read is never a legacy v1 entry — every v1
-// type is one it knows — so it comes from a writer that signs.
+// `lineHashFailure` refuses a body nested past MAX_ENTRY_DEPTH first, which is
+// not a check on the chain but the stack limit described above.
+function unreadableKeylessFailure(
+  raw: Record<string, unknown>,
+  expected: { index: number; prevHash: string }
+): string | undefined {
+  if (raw.index !== expected.index) return 'Index mismatch'
+  if (raw.prevHash !== expected.prevHash) return 'Chain link broken'
+  return lineHashFailure(raw, raw.entryHash)
+}
+
+// Whether a raw line's signature over its own `entryHash` holds under `pem`. It
+// is required with NO v1 grandfathering, unlike the readable path below: an
+// entry this build cannot read is never a legacy v1 entry — every v1 type is
+// one it knows — so it comes from a writer that signs.
+function signedBy(raw: Record<string, unknown>, pem: string): boolean {
+  const { entryHash, signature } = raw
+  return (
+    typeof entryHash === 'string' &&
+    typeof signature === 'string' &&
+    verifyEntrySignature(entryHash, signature, pem)
+  )
+}
+
+// What `export-entry.json` has to survive for a "verifier too old" verdict: the
+// checks above, and a signature by the key the caller supplies. Every one holds
+// for an entry a newer Birdbrain wrote, and none can be forged without the
+// signing key, which keeps the exculpation the too-old outcome carries out of a
+// tamperer's reach.
 export function verifyUnreadableEntry(
   raw: Record<string, unknown>,
   expected: { index: number; prevHash: string },
   publicKeyPem: string
 ): string | undefined {
-  const { entryHash, signature, ...body } = raw
-  if (body.index !== expected.index) return 'Index mismatch'
-  if (body.prevHash !== expected.prevHash) return 'Chain link broken'
-  if (exceedsNestingDepth(body, MAX_ENTRY_DEPTH)) return 'Entry too deeply nested'
-  const recomputed = createHash('sha256').update(canonicalStringify(body)).digest('hex')
-  if (typeof entryHash !== 'string' || recomputed !== entryHash) return 'Entry hash mismatch'
-  if (typeof signature !== 'string' || !verifyEntrySignature(entryHash, signature, publicKeyPem)) {
-    return 'Invalid signature'
+  const failure = unreadableKeylessFailure(raw, expected)
+  if (failure) return failure
+  return signedBy(raw, publicKeyPem) ? undefined : 'Invalid signature'
+}
+
+function parseObject(line: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(line)
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The key a run of entries verifies under. `null` when the import entry that
+// closes the run is vouched for but carries no key this build can use, so the
+// run's signatures cannot be checked here.
+type RunKey = string | null
+
+const carriedKey = (importEntry: Record<string, unknown>): RunKey =>
+  isUsablePublicKey(importEntry.sourcePublicKeyPem) ? importEntry.sourcePublicKeyPem : null
+
+// The key of the run an unreadable entry sits in, when an import entry after it
+// closes that run (#1199): a newer writer's entry inside an imported segment is
+// signed by the source key, and that key arrives with the import. `undefined`
+// when no later import is vouched for by the local key.
+//
+// SECURITY: no key read here is used until the import carrying it has passed
+// every check itself. The walk needs each line after the unreadable entry to
+// hold its position, link and hash, up to an import the LOCAL key signed. That
+// signature covers, through the hash links, every line before it. From there
+// the keys are taken backwards, each import verified under the key the one
+// after it carries, down to the import that closes the run. A line nobody with
+// the local key vouched for therefore changes no verdict: it leaves the walk
+// without an answer, and the caller reports the tamper verdict it would have
+// given without looking further.
+function laterImportKey(
+  lines: string[],
+  unreadable: { index: number; entryHash: string },
+  localPem: string
+): RunKey | undefined {
+  const earlierImports: Array<Record<string, unknown>> = []
+  let prevHash = unreadable.entryHash
+  for (let i = unreadable.index + 1; i < lines.length; i++) {
+    const raw = parseObject(lines[i])
+    if (!raw || unreadableKeylessFailure(raw, { index: i, prevHash })) return undefined
+    prevHash = raw.entryHash as string
+    if (raw.type !== 'import') continue
+    if (!signedBy(raw, localPem)) {
+      earlierImports.push(raw)
+      continue
+    }
+    let key = carriedKey(raw)
+    for (const earlier of earlierImports.reverse()) {
+      // The key of this import is not one this build can use, so neither is any
+      // key before it: nothing here can vouch for the import that carries it.
+      if (key === null) return null
+      if (!signedBy(earlier, key)) return undefined
+      key = carriedKey(earlier)
+    }
+    return key
   }
   return undefined
 }
 
-// The hash check of a readable entry, over the JSON.parse result of its line
-// (why: the LOAD-BEARING note in pass 2 of verifyManifestChainText).
-function lineHashFailure(raw: Record<string, unknown>, entryHash: string): string | undefined {
+// The hash check of an entry, over the JSON.parse result of its line (why: the
+// LOAD-BEARING note in pass 2 of verifyManifestChainText). `entryHash` is
+// unchecked on an entry this build cannot read, and only a string can match.
+function lineHashFailure(raw: Record<string, unknown>, entryHash: unknown): string | undefined {
   const body: Record<string, unknown> = { ...raw }
   delete body.entryHash
   delete body.signature
@@ -219,12 +289,17 @@ export interface ChainVerifyResult {
   // (X25). `valid` is false — nothing here was verified — but the chain is not
   // reported as broken or tampered, because this verifier cannot read it well
   // enough to say either way. Callers rendering a verdict must treat this as a
-  // fourth outcome, not as a failure. Only ever set once every entry PRECEDING
-  // the unreadable one has verified and the unreadable entry's own index,
-  // linkage, hash and signature under the local key hold: a chain that fails
-  // any of those is reported broken, whatever version its entries claim.
-  // Nothing at or after the unreadable entry is read, and the outcome claims
-  // nothing about those lines.
+  // fourth outcome, not as a failure. Only ever set once the index, linkage
+  // and hash of every entry up to and including the unreadable one hold, and
+  // the unreadable entry is vouched for by the local key: signed by it, or
+  // inside a segment closed by a later `import` entry that traces back to it.
+  // The signatures of those entries are checked too, except where the import
+  // that closes their segment carries no key this build can use (#1199). A
+  // chain that fails any check made is reported broken, whatever version its
+  // entries claim. Entries before the unreadable one need not verify ALONE
+  // under the local key: they may be signed by a key only a later import
+  // carries. Lines after the unreadable entry are read only to find that key,
+  // and the outcome claims nothing about them.
   unsupported?: UnsupportedEntry
   // Per-capture trusted-time axis keyed by contentHash, resolved from the
   // verified entries (#161). Empty when the chain is broken — no entry past the
@@ -292,11 +367,11 @@ export function verifyManifestChainText(
   const boundaries: Array<{ index: number; pem: string }> = []
   // The FIRST entry this build cannot read, kept with the raw object it came
   // from. Scanning STOPS at this entry. INVARIANT: nothing an unverified line
-  // says may influence a verdict — so no line after this one is read at all,
-  // not even for import boundaries, and the verdict is decided by the phased
-  // checks below pass 1, never here. A malformed line further down is not this
-  // build's to report once it has met an entry it cannot read, and a key
-  // embedded further down is not one it may verify anything against.
+  // says may influence a verdict — so no line after this one is parsed here,
+  // and the verdict is decided by the phased checks below pass 1. A malformed
+  // line further down is not this build's to report once it has met an entry
+  // it cannot read. A key embedded further down is used only after the import
+  // carrying it traces back to the local key (`laterImportKey`).
   let tooNew: { info: UnsupportedEntry; raw: Record<string, unknown> } | undefined
   for (let i = 0; i < lines.length; i++) {
     let parsed: unknown
@@ -329,35 +404,19 @@ export function verifyManifestChainText(
   // phases decide the verdict, ordered so the invariant above holds: (A) the
   // keyless checks — index, linkage, recomputed hash, downgrade guard — over
   // every entry preceding the unreadable one; (B) the unreadable entry itself,
-  // which must sit where the chain says it does and carry a hash and a
-  // signature under the LOCAL key, never a key read from the manifest; (C) the
-  // preceding entries' signatures, for which the unreadable entry's embedded
-  // sourcePublicKeyPem — when it is an `import` boundary — is now usable,
-  // because phase B proved the local key signed the bytes that carry it. That
-  // is what keeps an imported segment under an unreadable boundary from
-  // reporting 'Invalid signature' (the false accusation X25 forbids) without
-  // ever trusting an unverified line. A failure in any phase is the tamper
-  // verdict this build gave before the too-old outcome existed.
+  // which must sit where the chain says it does, carry a hash that holds, and
+  // be signed by the local key or by the key of the later `import` that closes
+  // its segment, once that import traces back to the local key; (C) the
+  // preceding entries' signatures. When the unreadable entry is itself an
+  // `import`, phase B has proved who signed the bytes that carry its
+  // sourcePublicKeyPem, so that key is usable for the segment before it.
   //
-  // SCOPE, NOT NECESSITY (#1199). Two chain shapes still report broken on a
-  // genuine chain, and neither is forced by soundness: (1) an unreadable entry
-  // whose own key sits beyond it — a newer writer inside an imported segment;
-  // (2) an unreadable `import` boundary whose pem this build cannot use, because
-  // a newer schema renamed the field or encoded the key in a form
-  // verifyEntrySignature fail-closes on, which resolves the segment before it to
-  // a key that is not the segment's own — the local key when the field is
-  // renamed, the unusable pem itself when it is present but rejected — and
-  // accuses a genuine entry either way. A sound
-  // alternative exists for both under the forward-compat assumptions phase B
-  // already makes: keep the keyless walk going THROUGH unreadable lines to the
-  // next boundary with an extractable pem, verify that boundary under its own
-  // resolved key — transitively anchored to the locally-signed tail, the
-  // SECURITY NOTE argument below — and only then use its pem for the segment
-  // before it; where no such boundary exists, decline to verify against a key
-  // known to be the wrong one rather than accuse under it. #1199 carries that
-  // design. Out of scope here, not impossible: every type this build writes is
-  // stamped schemaVersion 2, so neither shape exists before a writer from a
-  // schema this build cannot read produces one.
+  // An `import` that is vouched for but carries no key this build can use (a
+  // later schema renamed the field, or encoded the key in a new form) leaves
+  // the segment before it unverifiable here. Its entries are not accused under
+  // a key known to be the wrong one: their keyless checks still count, their
+  // signatures are not checked, and the verdict is too old (#1199). A failure
+  // in any check that does run is a tamper verdict.
   if (tooNew) {
     // Phase A — keyless integrity of the preceding entries. Mirrors the
     // index/linkage/hash/downgrade checks of the verified path below.
@@ -373,32 +432,40 @@ export function verifyManifestChainText(
       if (entry.schemaVersion >= 2) sawSigned = true
       prev = entry.entryHash
     }
-    // Phase B — the unreadable entry, under the local key only.
-    const failure = verifyUnreadableEntry(
-      tooNew.raw,
-      { index: tooNew.info.index, prevHash: prev },
-      opts.publicKeyPem
-    )
-    if (failure) return broken(tooNew.info.index, failure)
-    // Phase C — the preceding entries' signatures. The unreadable entry's pem
-    // is verified data now: phase B bound it, via the entry hash the local key
-    // signed, to the writer the chain trusts. Shape (2) above lands here, in
-    // both of its causes and by two different routes: a renamed field fails the
-    // `typeof` guard below, so no boundary is pushed and the segment falls back
-    // to the local key, while a pem that is present but in a form
-    // verifyEntrySignature rejects passes that guard and is used, so the segment
-    // is accused under that unusable pem and never under the local key. Both
-    // accuse a genuine entry. Disclosed and tracked in #1199, not fixed here.
-    const anchored = [...boundaries]
-    if (tooNew.raw.type === 'import' && typeof tooNew.raw.sourcePublicKeyPem === 'string') {
-      anchored.push({ index: tooNew.info.index, pem: tooNew.raw.sourcePublicKeyPem })
-    }
+    // Phase B — the unreadable entry. The local key is tried first, and when it
+    // holds no later line is read. Otherwise the entry may sit in an imported
+    // segment, signed by the key a later import carries.
+    const { raw, info } = tooNew
+    const failure = unreadableKeylessFailure(raw, { index: info.index, prevHash: prev })
+    if (failure) return broken(info.index, failure)
+    const run = signedBy(raw, opts.publicKeyPem)
+      ? opts.publicKeyPem
+      : laterImportKey(
+          lines,
+          { index: info.index, entryHash: raw.entryHash as string },
+          opts.publicKeyPem
+        )
+    // An entry with no signature at all is refused even where the key of its
+    // segment is unknown: every writer newer than this build signs.
+    const vouchedFor =
+      run === null ? typeof raw.signature === 'string' : run !== undefined && signedBy(raw, run)
+    if (run === undefined || !vouchedFor) return broken(info.index, 'Invalid signature')
+    // Phase C — the preceding entries' signatures. `last` covers the entries
+    // after the last import this build read: the unreadable entry's own key
+    // when it is an import, now that phase B has verified it, and the key of
+    // its segment otherwise. While `last` is known, an import that fails its
+    // own signature check here ends in a tamper verdict, so a key it carries
+    // never excuses anything. When `last` is null, none of those imports is
+    // verified, so no key they carry is used.
+    const last = raw.type === 'import' && run !== null ? carriedKey(raw) : run
     for (let i = 0; i < parsedEntries.length; i++) {
       const entry = parsedEntries[i]
       // v1 entries are grandfathered, exactly as in the verified path below.
       if (entry.schemaVersion < 2) continue
-      const pem = anchored.find((b) => b.index > i)?.pem ?? opts.publicKeyPem
-      if (!(entry.signature && verifyEntrySignature(entry.entryHash, entry.signature, pem))) {
+      if (!entry.signature) return broken(i, 'Invalid signature')
+      if (last === null) continue
+      const pem = boundaries.find((b) => b.index > i)?.pem ?? last
+      if (!verifyEntrySignature(entry.entryHash, entry.signature, pem)) {
         return broken(i, 'Invalid signature')
       }
     }

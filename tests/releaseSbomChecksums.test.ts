@@ -463,6 +463,16 @@ describe('release.yml publishes through publish.sh', () => {
     expect(RELEASE_YML).toContain('\\`sha256sum --check --ignore-missing SHA256SUMS.txt\\`')
   })
 
+  // Installed copies up to beta.27 report a genuine newer entry in imported history as
+  // tampered, and nothing can correct them, so the notes tell people to upgrade (#2471).
+  it('tells Shared Case members and package recipients to upgrade together', () => {
+    const notes = job.slice(at('Compose release notes'), at('Export the bill of materials'))
+    const text = notes.replace(/\s+/g, ' ')
+    expect(text).toContain('**Upgrade together.** If you share a Case, every member should move')
+    expect(text).toContain('everyone who receives it should upgrade Birdbrain too')
+    expect(text).toContain('Version 1.0.1-beta.27 and earlier can report a genuine record')
+  })
+
   // A pushed version tag is in the update feed before its files are uploaded, so the run
   // starts by hand and GitHub creates the tag when the draft is published (ADR-0047).
   it('starts by hand, and nothing in it pushes a tag', () => {

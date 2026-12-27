@@ -112,10 +112,11 @@ export interface PackageVerifyResult {
    * the chain is intact. `pass` stays false — no integrity claim is made — but
    * this is NOT a tamper verdict, and a caller must not render it as one. The
    * remedy is a newer verifier, and the reason names the version needed.
-   * Verify-core sets it only once the entries preceding the unreadable one
-   * have verified and that entry's own linkage, hash and signature under the
-   * package signing key hold — nothing at or after it is read — so this
-   * outcome cannot be bought by editing a manifest.
+   * Verify-core sets it only once the linkage and hash of every entry up to
+   * the unreadable one hold, and that entry is signed by the package signing
+   * key or sits in a segment closed by a later import that traces back to that
+   * key (`ChainVerifyResult.unsupported` has the exact terms), so this outcome
+   * cannot be bought by editing a manifest.
    *
    * `export-entry.json` is a manifest line too, and an unreadable one sets this
    * outcome on the same terms (#1197): it continues the bundled head, its hash

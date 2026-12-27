@@ -17,6 +17,7 @@ import { packageHash } from '@shared/verify/packageHash'
 import { ManifestEntrySchema, MANIFEST_ENTRY_TYPES } from '@shared/schemas'
 import { MANIFEST_FILENAME, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
+import { importedChainWithUnknownKey, importedNewerChain } from '../../helpers/futureManifestEntry'
 
 // Known-answer tests for manifest schema 3 (ADR-0023, rulings X17/X18/X24/X25).
 //
@@ -722,6 +723,21 @@ describe('manifest schema 3 — the verifier-too-old outcome', () => {
     expect(result.checks.every((check) => check.status !== 'fail')).toBe(true)
   })
 
+  it.each([
+    ['carries its key', importedNewerChain],
+    ['carries no key this build can use', importedChainWithUnknownKey]
+  ])(
+    'reports it for a newer entry inside imported history whose import %s (#1199)',
+    (_label, importedChain) => {
+      writeFileSync(join(caseDir, 'manifest.jsonl'), importedChain(CASE_ID).join('\n') + '\n')
+      writeFileSync(join(caseDir, 'signing-public-key.pem'), getPublicKeyPem(), 'utf-8')
+      const result = verifyEvidencePackage(caseDir)
+      expect(result.pass).toBe(false)
+      expect(result.unsupported?.reason).toContain('verifier too old (at index 1;')
+      expect(result.checks.filter((check) => check.status === 'fail')).toEqual([])
+    }
+  )
+
   it('still fails a package whose chain this build CAN read', () => {
     // The control for the check above: without a future entry the same minimal
     // directory fails on its missing index, so the outcome above is the screen
@@ -822,9 +838,8 @@ describe('manifest schema 3 — the too-old verdict is not for sale', () => {
     // The invariant: nothing an unverified line says may influence a verdict.
     // A two-line manifest — an unreadable entry signed with a key the forger
     // generated, then an import line embedding that key's pem — must not buy
-    // the too-old exculpation: the line after the unreadable entry is never
-    // read, so the unreadable entry verifies under the case key alone, and the
-    // forger's signature fails it.
+    // the too-old exculpation: the case key signed neither line, so the planted
+    // import vouches for nothing, and the forger's signature fails.
     const forger = generateKeyPairSync('rsa', {
       modulusLength: 2048,
       publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -874,9 +889,9 @@ describe('manifest schema 3 — the too-old verdict is not for sale', () => {
 
   it('does not re-key the preceding entries from a line after the unreadable one', () => {
     // A genuine chain ending in a genuine unreadable entry, with a forged
-    // import line appended after it. Nothing at or after the unreadable entry
-    // is read, so the forged pem influences nothing: the verdict stays
-    // too-old, decided at the genuine unreadable entry.
+    // import line appended after it. The case key signed the unreadable entry,
+    // so no line after it is read and the forged pem influences nothing: the
+    // verdict stays too-old, decided at the genuine unreadable entry.
     const chain = buildChain([
       CAPTURE_BODY,
       { ...EXHIBIT_BODY, schemaVersion: MANIFEST_SCHEMA_VERSION + 1 }

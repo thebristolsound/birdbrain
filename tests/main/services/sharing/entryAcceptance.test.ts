@@ -14,7 +14,11 @@ import {
   nonEmptyLines,
   unstorableEntry
 } from '@main/services/sharing/entryAcceptance'
-import { appendFutureEntry } from '../../../helpers/futureManifestEntry'
+import {
+  appendFutureEntry,
+  importedChainWithUnknownKey,
+  importedNewerChain
+} from '../../../helpers/futureManifestEntry'
 import { memberChainPath } from '../../../../src/packages/evidence-package-layout/index'
 
 // Acceptance of a remote member's chain segment (#1512): appended only when
@@ -300,6 +304,26 @@ describe('acceptEntrySegment', () => {
     })
     expect(nonEmptyLines(stored())).toEqual(first)
   })
+
+  // #1199: the member imported history from an installation on a newer build. The
+  // entries before the unreadable one are signed by that installation's key, which
+  // only the import after it carries, so stored alone they would read as broken.
+  it.each([
+    ['carries the key', importedNewerChain],
+    ['carries no key this build can use', importedChainWithUnknownKey]
+  ])(
+    'stores nothing of an imported segment holding a newer entry, when its import %s',
+    (_label, chain) => {
+      expect(accept(0, chain(CASE_ID))).toMatchObject({
+        outcome: 'newer-version',
+        appended: 0,
+        index: 1,
+        head: null,
+        lines: []
+      })
+      expect(existsSync(join(caseDir, memberChainPath(MEMBER_ID)))).toBe(false)
+    }
+  )
 
   it('reports a newer-schema entry at the very start with no head', () => {
     const [future] = nonEmptyLines(

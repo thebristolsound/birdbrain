@@ -1,5 +1,5 @@
 import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
-import { verifyManifestChainText } from '@shared/verify'
+import { verifyManifestChainText, type ChainVerifyResult } from '@shared/verify'
 import type { CaseMember } from '@shared/types'
 import { appendMemberChainLines, readEntries, readMemberChainText } from '@main/services/manifest'
 
@@ -12,11 +12,15 @@ import { appendMemberChainLines, readEntries, readMemberChainText } from '@main/
 // decides, line by line, and a segment that fails is dropped whole.
 //
 // An entry from a newer Birdbrain is not a forgery (X25). verifyManifestChainText
-// reports it as `unsupported` once every entry before it has verified and the
-// entry itself sits where the chain says, hashes to what it claims and is
-// signed by the member's key. The lines before it are appended, the chain
-// stops there, and the session records `newer-version`; after an upgrade the
-// next session asks for that index again and the chain resumes.
+// reports it as `unsupported` once the entry and every one before it sit where
+// the chain says and hash to what they claim, and the member's key vouches for
+// it: by its signature, or through a later `import` when the entry sits in
+// history the member imported (#1199). The lines before it are appended when
+// they verify on their own under the member's key. Lines of an imported
+// segment do not, because their key arrives with the import after the
+// unreadable entry, so then nothing is appended. The chain stops there, and
+// the session records `newer-version`; after an upgrade the next session asks
+// again from the stored head and the chain resumes.
 
 export interface ChainHeadRef {
   index: number
@@ -33,8 +37,9 @@ export type EntryAcceptance =
   // The chain plus the segment failed verification at `index`. Nothing is
   // appended.
   | { outcome: 'rejected'; index: number; reason: string }
-  // Every line before `index` was appended; the entry at `index` is from a
-  // newer schema than this build reads. `head` is the last line stored.
+  // The entry at `index` is from a newer schema than this build reads. The
+  // lines before it were appended if they verify without it, and none was
+  // otherwise. `head` is the last line stored.
   | {
       outcome: 'newer-version'
       appended: number
@@ -149,17 +154,19 @@ export function acceptEntrySegment(params: AcceptEntrySegmentParams): EntryAccep
   }
 
   const candidate = [...stored, ...segment]
-  const result = verifyManifestChainText(candidate.join('\n') + '\n', {
-    publicKeyPem: member.publicKeyPem
-  })
+  const verify = (chain: string[]): ChainVerifyResult =>
+    verifyManifestChainText(chain.join('\n') + '\n', { publicKeyPem: member.publicKeyPem })
+  const result = verify(candidate)
 
-  // How much of the candidate verified: all of it, or everything before the
-  // entry this build cannot read.
-  let verifiedCount: number
+  // The chain to store: all of the candidate, or everything before the entry
+  // this build cannot read when that stands on its own. Every later walk over
+  // the stored chain has only these lines and the member's key to go by.
+  let verified: string[]
   if (result.valid) {
-    verifiedCount = candidate.length
+    verified = candidate
   } else if (result.unsupported) {
-    verifiedCount = result.unsupported.index
+    const before = candidate.slice(0, result.unsupported.index)
+    verified = verify(before).valid ? before : stored
   } else {
     return {
       outcome: 'rejected',
@@ -168,7 +175,6 @@ export function acceptEntrySegment(params: AcceptEntrySegmentParams): EntryAccep
     }
   }
 
-  const verified = candidate.slice(0, verifiedCount)
   const toAppend = verified.slice(stored.length)
   appendMemberChainLines(caseDir, member.installationId, toAppend)
   const head = headOf(verified)

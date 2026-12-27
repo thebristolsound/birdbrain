@@ -591,7 +591,8 @@ for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*
   while [ -z "$found" ] && IFS= read -r stamp; do
     named=$((named + 1))
     # A token that does not decode or parse is passed over, like one that attests something else.
-    printf '%s' "$stamp" | jq -r '.tsaToken' | tr -d ' \\t\\r\\n' |
+    # White space and control characters come out of the token, as they do in ${ROOT.verifyScript}.
+    printf '%s' "$stamp" | jq -r '[.tsaToken | explode[] | select(. > 32)] | implode' |
       openssl base64 -d -A >"$token" 2>/dev/null || : >"$token"
     if imprint=$(token_imprint "$token" "$parsed") && [ "$imprint" = "$hash" ]; then
       found=$(printf '%s' "$stamp" | jq -r '.index')

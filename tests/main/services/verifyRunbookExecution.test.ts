@@ -2182,6 +2182,37 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
   )
 
+  // The schema lets a tsaToken hold any string. verify.sh and the page drop every
+  // character up to code 32 from it, so the by-hand block has to as well.
+  it.skipIf(!RUNS)(
+    'reads a token with a control character in it as verify.sh does, by hand and on the page',
+    async () => {
+      const controls = Array.from({ length: 33 }, (_, code) => String.fromCharCode(code)).join('')
+      const { hash } = await ingestUnstamped()
+      const token = bindingToken(hash)
+      const index = appendStamp(`${token.slice(0, 40)}${controls}${token.slice(40)}`, hash)
+      const dir = await exportPackage('control-characters')
+      expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
+
+      const tokenSha = sha256(Buffer.from(token, 'base64'))
+      const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runOver(imprintBlock(runbook), dir, hash, shell)).toEqual({
+          status: 0,
+          stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+        })
+        expect(runOver(imprintBlock(page), dir, hash, shell)).toEqual({
+          status: 0,
+          stdout: `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}\n`
+        })
+      }
+    }
+  )
+
   // The threat model page prints the same reading for a package whose own
   // VERIFY.md has the old step.
   it.skipIf(!RUNS)(

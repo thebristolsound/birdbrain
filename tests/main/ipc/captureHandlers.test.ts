@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -214,18 +214,14 @@ describe('captureHandlers', () => {
     captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
     exhibitRepo.getExhibit.mockReturnValue({ authorInstallationId: 'inst-alice' })
     resolveTrustedTime.mockReturnValue(stamped)
-    // The handler reads the Case manifest itself before it resolves (#457).
-    getStorageRoot.mockReturnValue(outDir)
-    const caseDir = join(outDir, 'case-1')
-    mkdirSync(caseDir)
-    writeFileSync(
-      join(caseDir, 'manifest.jsonl'),
-      JSON.stringify({ type: 'capture', contentHash: 'abc123' }) + '\n'
-    )
 
     expect(handlers['captures:trustedTime'](caller, 'cap-1')).toEqual(stamped)
     expect(exhibitRepo.getExhibit).toHaveBeenCalledWith('cap-1')
-    expect(resolveTrustedTime).toHaveBeenCalledExactlyOnceWith(caseDir, 'abc123', 'inst-alice')
+    expect(resolveTrustedTime).toHaveBeenCalledExactlyOnceWith(
+      '/storage/case-1',
+      'abc123',
+      'inst-alice'
+    )
   })
 
   it('answers null for an unknown id on captures:trustedTime without reading a manifest', () => {
@@ -233,6 +229,7 @@ describe('captureHandlers', () => {
     captureRepo.getCapture.mockReturnValue(undefined)
 
     expect(handlers['captures:trustedTime'](caller, 'missing')).toBeNull()
+    expect(getStorageRoot).not.toHaveBeenCalled()
     expect(resolveTrustedTime).not.toHaveBeenCalled()
   })
 

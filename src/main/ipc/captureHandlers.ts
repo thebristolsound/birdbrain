@@ -93,11 +93,12 @@ type CaptureChannel =
   | 'annotations:deletePin'
   | 'annotations:restorePin'
 
-// Fails where `resolveTrustedTime` would answer 'none' for want of evidence (#457): a Case manifest
-// that is absent or holds no entry, or one where no entry records the Capture's bytes, which Verify
-// reports as not anchored. Another member's Capture is recorded in their chain, so the chains the
-// Shared Case walk accepted count too. As in Verify, a row with no manifest index is from before
-// the chain and needs no entry.
+// Called when `resolveTrustedTime` answers 'none', and fails when that is for want of evidence
+// (#457): a Case manifest that is absent or holds no entry, or one where no `capture` entry records
+// the Capture's bytes, which Verify reports as not anchored. An `exhibit` entry over the same bytes
+// records an imported file, not the Capture. Another member's Capture is recorded in their chain,
+// so the chains the Shared Case walk accepted count too. As in Verify, a row with no manifest index
+// is from before the chain and needs no entry.
 function assertManifestNamesCapture(caseDir: string, capture: Capture): void {
   const manifest = readManifestSnapshot(caseDir)
   if (manifest.entries.length === 0) {
@@ -105,7 +106,7 @@ function assertManifestNamesCapture(caseDir: string, capture: Capture): void {
   }
   if (capture.manifestIndex === undefined) return
   const names = ({ type, contentHash }: Record<string, unknown>): boolean =>
-    (type === 'capture' || type === 'exhibit') && contentHash === capture.hash
+    type === 'capture' && contentHash === capture.hash
   if (manifest.entries.some(names)) return
   const accepted = readSharedCaseSnapshot(caseDir, manifest).verification?.entries.values() ?? []
   for (const entries of accepted) if (entries.some(names)) return
@@ -345,17 +346,19 @@ export function captureHandlers({
     'captures:getMethodFacts': (_, captureId) => readCaptureMethodFacts(captureId),
 
     // The trusted-time axis for the Chain of custody section (#457): from the manifest and
-    // never written to the mirror, as on the PDF cover above. Missing evidence is a failure here.
+    // never written to the mirror, as on the PDF cover above. A token the manifest still holds is
+    // the answer even when the Capture's own entry is damaged; 'none' for want of evidence fails.
     'captures:trustedTime': (_, captureId) => {
       const capture = captureRepo.getCapture(captureId)
       if (!capture) return null
       const caseDir = join(getStorageRoot(), capture.caseId)
-      assertManifestNamesCapture(caseDir, capture)
-      return resolveTrustedTime(
+      const result = resolveTrustedTime(
         caseDir,
         capture.hash,
         exhibitRepo.getExhibit(capture.id)?.authorInstallationId
       )
+      if (result.trustedTime === 'none') assertManifestNamesCapture(caseDir, capture)
+      return result
     },
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),

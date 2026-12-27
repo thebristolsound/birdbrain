@@ -116,7 +116,8 @@ export function ForensicsTab({ capture, caseId }: Props) {
 
 // The trusted-time axis (#120), beside the chain status so the two read independently. It comes
 // from the manifest and never from the Capture row, whose copy is rebuildable and can disagree.
-// 'none' draws nothing: a Capture that was never eligible needs no placeholder.
+// 'none' draws nothing. It is the answer for a Capture that was never eligible, and for another
+// member's Capture with no token yet, because 'pending' is read from this installation's chain.
 function TrustedTime({ captureId }: { captureId: string }) {
   const { data, isError, isFetching } = useQuery(captureTrustedTimeQueryOptions(captureId))
   const { data: settings } = useQuery(settingsQueryOptions)

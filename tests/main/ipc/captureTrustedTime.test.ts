@@ -23,10 +23,21 @@ import { chainText } from '../../helpers/unsignedChain'
 
 // `captures:trustedTime` against a real database, storage root and manifest (#457): the known
 // answers for what the Chain of custody section shows. The mirror column disagrees with the
-// manifest in every case, and must not change.
+// manifest in every case, and `afterEach` checks that no read changed it.
+
+const failure = (message: string, code: string) => expect.objectContaining({ message, code })
+const NOT_IN_MANIFEST = failure('No Manifest Entry names this Capture', 'CAPTURE_NOT_IN_MANIFEST')
+
+const rsaKeyPair = () =>
+  generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  })
 
 describe('captures:trustedTime known answers', () => {
   let tempDir: string
+  let ingested: { id: string; mirror: TrustedTime }
   const caller: IpcCaller = { send: vi.fn() }
   const handlers = captureHandlers({
     dialog: { showSaveDialog: vi.fn() },
@@ -42,8 +53,10 @@ describe('captures:trustedTime known answers', () => {
   })
 
   afterEach(() => {
+    const mirror = getCapture(ingested.id)?.trustedTimeStatus
     closeDatabase()
     rmSync(tempDir, { recursive: true, force: true })
+    expect(mirror).toBe(ingested.mirror)
   })
 
   async function ingestWithMirror(mirror: TrustedTime) {
@@ -70,6 +83,7 @@ describe('captures:trustedTime known answers', () => {
       async () => null
     )
     setCaptureTrustedTime(capture.id, mirror)
+    ingested = { id: capture.id, mirror }
     return { ...capture, caseDir: join(getStorageRoot(), caseId) }
   }
 
@@ -103,7 +117,6 @@ describe('captures:trustedTime known answers', () => {
       tsaName: 'tsa.example.net',
       stampedAt: '2026-04-05T12:00:04.000Z'
     })
-    expect(getCapture(capture.id)?.trustedTimeStatus).toBe('none')
   })
 
   it('answers pending when the mirror claims a token the manifest lacks', async () => {
@@ -114,7 +127,6 @@ describe('captures:trustedTime known answers', () => {
     expect(handlers['captures:trustedTime'](caller, capture.id)).toStrictEqual({
       trustedTime: 'pending'
     })
-    expect(getCapture(capture.id)?.trustedTimeStatus).toBe('rfc3161')
     expect(readFileSync(manifest, 'utf-8')).toBe(before)
   })
 
@@ -125,16 +137,29 @@ describe('captures:trustedTime known answers', () => {
     expect(handlers['captures:trustedTime'](caller, capture.id)).toStrictEqual({
       trustedTime: 'pending'
     })
-    expect(getCapture(capture.id)?.trustedTimeStatus).toBe('rfc3161')
+  })
+
+  it('answers the retained token when the entry that records the Capture is damaged', async () => {
+    const capture = await ingestWithMirror('none')
+    recordToken(capture, capture.hash)
+    const manifest = join(capture.caseDir, MANIFEST_FILENAME)
+    const [, stamp] = readFileSync(manifest, 'utf-8').split('\n')
+    writeFileSync(manifest, `{"type":"capture","conte\n${stamp}\n`)
+
+    expect(handlers['captures:trustedTime'](caller, capture.id)).toStrictEqual({
+      trustedTime: 'rfc3161',
+      tsaName: 'tsa.example.net',
+      stampedAt: '2026-04-05T12:00:04.000Z'
+    })
   })
 
   // Missing evidence is its own failure, never an answer about a timestamp.
   it('fails when the Case manifest is absent', async () => {
-    const capture = await ingestWithMirror('none')
+    const capture = await ingestWithMirror('pending')
     rmSync(join(capture.caseDir, MANIFEST_FILENAME))
 
     expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(
-      'The Case manifest is missing or holds no entry'
+      failure('The Case manifest is missing or holds no entry', 'MANIFEST_EMPTY')
     )
   })
 
@@ -142,25 +167,34 @@ describe('captures:trustedTime known answers', () => {
     ['is an empty file', ''],
     ['holds only blank lines', '\n \n']
   ])('fails when the Case manifest %s', async (_title, text) => {
-    const capture = await ingestWithMirror('none')
+    const capture = await ingestWithMirror('pending')
     writeFileSync(join(capture.caseDir, MANIFEST_FILENAME), text)
 
     expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(
-      'The Case manifest is missing or holds no entry'
+      failure('The Case manifest is missing or holds no entry', 'MANIFEST_EMPTY')
     )
   })
 
   it('fails when no entry of the manifest names the Capture', async () => {
-    const capture = await ingestWithMirror('none')
+    const capture = await ingestWithMirror('pending')
     const [entry] = readManifestSnapshot(capture.caseDir).entries
     writeFileSync(
       join(capture.caseDir, MANIFEST_FILENAME),
       chainText([{ ...entry, contentHash: 'b'.repeat(64) }], () => true)
     )
 
-    expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(
-      'No Manifest Entry names this Capture'
+    expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(NOT_IN_MANIFEST)
+  })
+
+  it("fails when only an imported file's entry holds the Capture's hash", async () => {
+    const capture = await ingestWithMirror('pending')
+    const [entry] = readManifestSnapshot(capture.caseDir).entries
+    writeFileSync(
+      join(capture.caseDir, MANIFEST_FILENAME),
+      chainText([{ ...entry, type: 'exhibit' }], () => true)
     )
+
+    expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(NOT_IN_MANIFEST)
   })
 
   it('answers none for a Capture whose row records no manifest index', async () => {
@@ -190,20 +224,21 @@ describe('captures:trustedTime known answers', () => {
     })
   })
 
-  it("answers none for a teammate's Capture that only their chain names", async () => {
-    const capture = await ingestWithMirror('pending')
+  // Moves the Capture's entry to a teammate's chain, which the Owner's chain merges. The roster
+  // names the key that signed the teammate's chain only when `signedByRosterKey` is true.
+  function moveToTeammateChain(
+    capture: Awaited<ReturnType<typeof ingestWithMirror>>,
+    signedByRosterKey: boolean
+  ) {
     const peerId = 'installation-peer-0001'
-    const peerKey = generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
-    })
+    const peerKey = rsaKeyPair()
     const [own] = readManifestSnapshot(capture.caseDir).entries
     const peerEntry: Record<string, unknown> = { ...own, operatorId: peerId }
     delete peerEntry.entryHash
     delete peerEntry.signature
     const entryHash = createHash('sha256').update(canonicalStringify(peerEntry)).digest('hex')
-    const signature = createSign('sha256').update(entryHash).sign(peerKey.privateKey, 'base64')
+    const signingKey = signedByRosterKey ? peerKey : rsaKeyPair()
+    const signature = createSign('sha256').update(entryHash).sign(signingKey.privateKey, 'base64')
     writeFileSync(
       join(capture.caseDir, memberChainPath(peerId)),
       JSON.stringify({ ...peerEntry, entryHash, signature }) + '\n'
@@ -245,10 +280,25 @@ describe('captures:trustedTime known answers', () => {
     getDb()
       .prepare('UPDATE exhibits SET author_installation_id = ?, member_code = ? WHERE id = ?')
       .run(peerId, 'RP', capture.id)
+  }
+
+  it("answers none for a teammate's Capture that only their chain names", async () => {
+    const capture = await ingestWithMirror('pending')
+    moveToTeammateChain(capture, true)
     expect(readCaseChains(capture.caseDir).shared().verification?.valid).toBe(true)
 
     expect(handlers['captures:trustedTime'](caller, capture.id)).toStrictEqual({
       trustedTime: 'none'
     })
+  })
+
+  it("fails when the teammate's chain that names the Capture is not accepted", async () => {
+    const capture = await ingestWithMirror('pending')
+    moveToTeammateChain(capture, false)
+    // The Owner's own chain is accepted, so the check has a chain to look through.
+    const accepted = readCaseChains(capture.caseDir).shared().verification?.entries
+    expect([...(accepted?.keys() ?? [])]).toEqual(['installation-owner-0001'])
+
+    expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(NOT_IN_MANIFEST)
   })
 })

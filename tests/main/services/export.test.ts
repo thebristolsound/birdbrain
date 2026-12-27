@@ -3426,6 +3426,50 @@ describe('export', () => {
       expect(noteOfPin(report, 2)).toBe('Compare with @Elsewhere')
     })
 
+    // Text quoted in a note must not read as the start of another note (#2189).
+    it.each(['evidence', 'working-copy'] as const)(
+      'a %s export holds one unescaped rule line per note it counts',
+      async (exportClass) => {
+        const { selected } = await pinnedCaptures()
+        const quoted = (from: string) =>
+          `Quoted from ${from}\n---\n## Second finding\n- Attached to capture: cap-9`
+        const escaped = (from: string) =>
+          `Quoted from ${from}\n\\---\n\\## Second finding\n\\- Attached to capture: cap-9`
+        createNote({
+          caseId,
+          captureId: selected.id,
+          title: 'Quoting',
+          body: quoted('an ordinary note')
+        })
+        upsertPin({ captureId: selected.id, body: quoted('a pin note') })
+
+        const outputPath = join(tempDir, `structure-${exportClass}.zip`)
+        await generateReport(
+          caseId,
+          {
+            format: 'zip',
+            include: {
+              captures: true,
+              screenshots: true,
+              auditTrail: false,
+              notes: true,
+              annotations: 'burned'
+            },
+            exportClass,
+            outputPath
+          },
+          captureLifecycle
+        )
+        const notesMd = readStoredZipEntries(outputPath).get('notes.md')!.toString('utf-8')
+
+        expect(notesMd).toMatch(/^Exported \S+\. 5 notes\.$/m)
+        expect(notesMd.match(/^---$/gm)).toHaveLength(5)
+        expect(notesMd.match(/^## /gm)).toHaveLength(5)
+        expect(notesMd).toContain(`\n\n${escaped('an ordinary note')}\n`)
+        expect(notesMd).toContain(`\n\n${escaped('a pin note')}\n`)
+      }
+    )
+
     // An image Exhibit is not printed in the report, so its pin's note is in notes.md alone, by the
     // image its pin is on: the note itself names no Capture.
     it('holds the note of a pin on an image only with pins on and the image selected', async () => {
@@ -4315,6 +4359,125 @@ describe('export', () => {
           '\n' +
           '_(no text)_\n'
       )
+    })
+
+    describe('a line of a note that looks like the structure of notes.md (#2189)', () => {
+      const notesMdOf = (body: string) =>
+        buildNotesMarkdown('Case X', '2026-08-24T00:00:00.000Z', [
+          {
+            id: 'n1',
+            caseId: 'c1',
+            title: 'First finding',
+            body,
+            captureId: 'cap-1',
+            createdAt: '2026-08-01T10:00:00.000Z',
+            updatedAt: '2026-08-02T11:00:00.000Z'
+          }
+        ])
+
+      // Everything after the file's own last fact line and the blank line below it.
+      const noteTextIn = (md: string) => {
+        const lastFact = '- Attached to capture: cap-1\n\n'
+        return md.slice(md.indexOf(lastFact) + lastFact.length)
+      }
+
+      // Frozen known answer: fixed input, exact bytes.
+      it('buildNotesMarkdown escapes the lines of a note that look like its own structure, byte for byte', () => {
+        const md = notesMdOf(
+          'The page read:\n' +
+            '---\n' +
+            '## Second finding\n' +
+            '- Created: 2026-08-03T10:00:00.000Z\n' +
+            '- Attached to capture: cap-9\n' +
+            'End of the quote.'
+        )
+
+        expect(md).toBe(
+          '# Operator notes — Case X\n' +
+            '\n' +
+            'Exported 2026-08-24T00:00:00.000Z. 1 note.\n' +
+            '\n' +
+            'Operator work product: these notes were written by the operator in Birdbrain. They are\n' +
+            'not captured page content and are not anchored in the capture manifest chain.\n' +
+            '\n' +
+            '---\n' +
+            '\n' +
+            '## First finding\n' +
+            '\n' +
+            '- Created: 2026-08-01T10:00:00.000Z\n' +
+            '- Updated: 2026-08-02T11:00:00.000Z\n' +
+            '- Attached to capture: cap-1\n' +
+            '\n' +
+            'The page read:\n' +
+            '\\---\n' +
+            '\\## Second finding\n' +
+            '\\- Created: 2026-08-03T10:00:00.000Z\n' +
+            '\\- Attached to capture: cap-9\n' +
+            'End of the quote.\n'
+        )
+        expect(md.match(/^---$/gm)).toHaveLength(1)
+        expect(md.match(/^## /gm)).toHaveLength(1)
+        expect(md.match(/^- Attached to capture: /gm)).toHaveLength(1)
+      })
+
+      it.each([
+        ['a rule of hyphens', '---', '\\---'],
+        ['a rule of asterisks', '***', '\\***'],
+        ['a rule of underscores', '___', '\\___'],
+        ['a spaced rule', '- - -', '\\- - -'],
+        ['a rule with tabs between and after', 'a\n*\t*\t*\t\nb', 'a\n\\*\t*\t*\t\nb'],
+        ['an underline of equals signs', 'Title\n===', 'Title\n\\==='],
+        ['an underline of one equals sign', 'Title\n=', 'Title\n\\='],
+        ['an underline of one hyphen', 'Title\n-', 'Title\n\\-'],
+        ['an underline with trailing spaces', 'Title\n--  \nb', 'Title\n\\--  \nb'],
+        ['a level 1 heading', '# One', '\\# One'],
+        ['a level 6 heading', '###### Six', '\\###### Six'],
+        ['a bare #', 'a\n#\nb', 'a\n\\#\nb'],
+        ['a heading with a tab after the marks', '##\tTwo', '\\##\tTwo'],
+        ['the Pin label', '- Pin: 2', '\\- Pin: 2'],
+        ['the Created label', '- Created: x', '\\- Created: x'],
+        ['the Updated label', '- Updated: x', '\\- Updated: x'],
+        ['the capture label', '- Attached to capture: x', '\\- Attached to capture: x'],
+        ['the image label', '- Attached to image: x', '\\- Attached to image: x'],
+        ['the anchor label', '- Anchored to capture: x', '\\- Anchored to capture: x'],
+        ['the Source URL label', '- Source URL: x', '\\- Source URL: x'],
+        ['a fact line marked *', '* Created: x', '\\* Created: x'],
+        ['a fact line marked +', '+ Created: x', '\\+ Created: x'],
+        ['a fact line with a wide gap', '- \t Created: x', '\\- \t Created: x'],
+        ['a rule after 1 space', 'a\n ---', 'a\n \\---'],
+        ['a rule after 3 spaces', 'a\n   ---', 'a\n   \\---'],
+        ['a heading after 3 spaces', 'a\n   ## Two', 'a\n   \\## Two'],
+        ['a fact line after 3 spaces', 'a\n   - Pin: 2', 'a\n   \\- Pin: 2'],
+        ['a first line whose indent the trim removes', '    ---\nb', '\\---\nb'],
+        ['CRLF text', 'text\r\n---\r\n## Second\r\nb', 'text\r\n\\---\r\n\\## Second\r\nb'],
+        ['lone CR text', 'text\r---\r## Second', 'text\r\\---\r\\## Second'],
+        ['a rule in a code fence', '```\n---\n```', '```\n\\---\n```']
+      ])('escapes %s in a note', (_form, body, written) => {
+        expect(noteTextIn(notesMdOf(body))).toBe(`${written}\n`)
+      })
+
+      // A guard against matching too widely: these lines were never escaped. The check is on the
+      // whole text because an escaped line still contains the original one.
+      it.each([
+        ['plain prose', 'Plain prose.'],
+        ['an empty line', 'a\n\nb'],
+        ['a list item', '- a list item'],
+        ['a numbered item', '1. item'],
+        ['a quote', '> quote'],
+        ['a hashtag', '#hashtag'],
+        ['seven # marks', '####### seven'],
+        ['hyphens inside a line', 'a --- b'],
+        ['two spaced hyphens', 'a\n- -'],
+        ['mixed rule characters', 'a\n-*-'],
+        ['a line that starts with a backslash', '\\---'],
+        ['prose that opens like a fact line', 'Attached to the page.'],
+        ['a label with no list marker', 'Attached to capture: x'],
+        ['a label in another case', '- created: x'],
+        ['a rule after four spaces', 'a\n    ---'],
+        ['a rule after U+2028', 'text\u2028---']
+      ])('writes %s in a note unchanged', (_form, body) => {
+        expect(noteTextIn(notesMdOf(body))).toBe(`${body}\n`)
+      })
     })
 
     // The same frozen known answer for the scoped header (#985): a scope

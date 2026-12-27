@@ -293,6 +293,10 @@ export const IPC_CHANNELS = {
   SHELL_SHOW_ITEM_IN_FOLDER: 'shell:showItemInFolder',
   SHELL_OPEN_PATH: 'shell:openPath',
 
+  // Clipboard. Only for a copy made while a page viewer holds the focus (#915); the renderer's
+  // own `navigator.clipboard` serves every other one.
+  CLIPBOARD_WRITE_TEXT: 'clipboard:writeText',
+
   // Exhibits (ADR-0023). Read paths only in this cut: Captures are the sole
   // populated kind, and commit/discard arrive with the Staging Pool.
   EXHIBITS_INVENTORY: 'exhibits:inventory',
@@ -401,6 +405,7 @@ export const IPC_CHANNELS = {
   GUEST_MOUSE_DOWN: 'event:guestMouseDown',
   GUEST_MOUSE_UP: 'event:guestMouseUp',
   GUEST_FIND_PINS: 'event:guestFindPins',
+  GUEST_COPY_URL: 'event:guestCopyUrl',
   WEBVIEW_REQUESTS_BLOCKED: 'event:webviewRequestsBlocked',
   INVESTIGATION_PROGRESS: 'event:investigationProgress',
   WAYBACK_LINK_PROGRESS: 'event:waybackLinkProgress',
@@ -582,6 +587,12 @@ export interface GuestMouseUpEvent {
 // The keys of the pin note search went down in a guest (#2548), where no document of the app sees
 // them.
 export interface GuestFindPinsEvent {
+  guestWebContentsId: number
+}
+
+// The copy keys went down in a guest with nothing selected there (#915), so the Capture's stored
+// URL is what the window around it copies.
+export interface GuestCopyUrlEvent {
   guestWebContentsId: number
 }
 
@@ -1576,6 +1587,8 @@ export interface IpcInvokeContract {
   'shell:showItemInFolder': { args: [path: string]; result: void }
   'shell:openPath': { args: [path: string]; result: void }
 
+  'clipboard:writeText': { args: [text: string]; result: void }
+
   'extension:path': { args: []; result: string }
   'extension:openFolder': { args: []; result: void }
 
@@ -1765,6 +1778,7 @@ export interface IpcEventContract {
   'event:guestMouseDown': GuestMouseDownEvent
   'event:guestMouseUp': GuestMouseUpEvent
   'event:guestFindPins': GuestFindPinsEvent
+  'event:guestCopyUrl': GuestCopyUrlEvent
   'event:webviewRequestsBlocked': WebviewRequestsBlockedEvent
   'event:logEntry': LogEntry
   // Shared Cases (#1810): any invite, pending join or roster change in a

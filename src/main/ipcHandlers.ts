@@ -1,4 +1,4 @@
-import { app, dialog, shell } from 'electron'
+import { app, clipboard, dialog, shell } from 'electron'
 import type { LaunchedBrowserLeftover } from '@shared/types'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
@@ -15,6 +15,7 @@ import { createVpnWarningService, type VpnWarningService } from '@main/services/
 import { registerHandlers } from '@main/ipc/handlers'
 import { captureHandlers } from '@main/ipc/captureHandlers'
 import { caseHandlers } from '@main/ipc/caseHandlers'
+import { clipboardHandlers } from '@main/ipc/clipboardHandlers'
 import { dbAdminHandlers } from '@main/ipc/dbAdminHandlers'
 import { closedDbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { exhibitHandlers } from '@main/ipc/exhibitHandlers'
@@ -99,6 +100,7 @@ export function registerIpcHandlers(deps: {
   registerHandlers(exportHandlers({ dialog, captureLifecycle, remember: revealFiles.remember }))
   // Shell — reveal/open a file the main process just wrote (export completion).
   registerHandlers(revealFiles.handlers)
+  registerHandlers(clipboardHandlers({ writeText: (text) => clipboard.writeText(text) }))
   // The startup recovery window's channels (#1739) refuse once the app has started.
   registerHandlers(closedDbRecoveryHandlers())
   registerHandlers(

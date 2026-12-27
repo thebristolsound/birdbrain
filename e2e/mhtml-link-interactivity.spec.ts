@@ -49,7 +49,21 @@ function rowY(name: RowName, frame: 'main' | 'sub'): number {
   return frame === 'main' ? top : FRAME_TOP + top
 }
 
-function linksDocument(sentinel: string, fileTarget: string, frame: 'main' | 'sub'): string {
+// A frame in a closed shadow root, between the links and the iframe. Its host can take focus
+// itself, so the page's own document shows neither the frame nor what is selected in it.
+const CLOSED_ROOT = { x: 100, y: 262, text: 'text in a closed root' }
+const CLOSED_ROOT_HTML =
+  '<div tabindex="0" style="position:absolute;left:10px;top:230px;width:300px;height:64px">' +
+  '<template shadowrootmode="closed">' +
+  `<iframe srcdoc="${CLOSED_ROOT.text}" style="width:300px;height:64px;border:0"></iframe>` +
+  '</template></div>'
+
+function linksDocument(
+  sentinel: string,
+  fileTarget: string,
+  frame: 'main' | 'sub',
+  extra = ''
+): string {
   const at = (name: RowName) =>
     `position:absolute;left:10px;top:${ROWS.indexOf(name) * ROW.gap + 10}px;` +
     `width:300px;height:${ROW.height}px;margin:0;display:block`
@@ -69,12 +83,13 @@ function linksDocument(sentinel: string, fileTarget: string, frame: 'main' | 'su
     `<a href="#far-${frame}" style="${at('fragment')}">${frame} fragment</a>` +
     `<a href="https://example.test/${frame}" style="${at('public')}">${frame} public</a>` +
     `<div id="far-${frame}" style="position:absolute;top:2600px">far</div>` +
+    extra +
     iframe +
     '</body></html>'
   )
 }
 
-function linksMhtml(sentinel: string, fileTarget: string): string {
+function linksMhtml(sentinel: string, fileTarget: string, extra: string): string {
   const part = (id: string, location: string, html: string) => [
     '------BOUNDARY',
     'Content-Type: text/html',
@@ -95,7 +110,7 @@ function linksMhtml(sentinel: string, fileTarget: string): string {
     ...part(
       'frame-main@mhtml.blink',
       `${sentinel}/page.html`,
-      linksDocument(sentinel, fileTarget, 'main')
+      linksDocument(sentinel, fileTarget, 'main', extra)
     ),
     ...part(
       'frame-sub@mhtml.blink',
@@ -272,12 +287,14 @@ interface Target {
   title: string
 }
 
-// `targets` are further Captures in the Case, each of a page the fixture links to.
+// `targets` are further Captures in the Case, each of a page the fixture links to. `extra` is HTML
+// added to the stored page's main document.
 async function openLinksCapture(
   page: Page,
   sentinel: Sentinel,
   fileTarget: string,
-  targets: Target[] = []
+  targets: Target[] = [],
+  extra = ''
 ) {
   await page.setViewportSize({ width: 1200, height: 800 })
   await page.evaluate(() => {
@@ -294,7 +311,7 @@ async function openLinksCapture(
   await seedCapture(
     page,
     caseId,
-    linksMhtml(sentinel.origin, fileTarget),
+    linksMhtml(sentinel.origin, fileTarget, extra),
     `${sentinel.origin}/page.html`
   )
   await page.evaluate((id) => {
@@ -875,6 +892,89 @@ test.describe('stored-page viewer links', () => {
     })
     await from.click()
     await expect(page.getByTestId('mhtml-viewer')).toBeVisible()
+    expect(sentinel.requests).toEqual([])
+  })
+
+  // #915. The guest's keys never reach the document around it, so the main process reports a copy
+  // key pressed there with nothing selected, and leaves the key to Chromium in every case.
+  test('Ctrl+C in the guest copies the Capture URL, or the text selected there', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(120000)
+    await recordGuestEvents(electronApp)
+    await openLinksCapture(page, sentinel, fileTarget, [], CLOSED_ROOT_HTML)
+    await waitForGuestLoad(electronApp)
+    const viewer = (await page.getByTestId('mhtml-viewer').boundingBox())!
+    // Longer than a click takes to reach the guest, or the read of its selection to answer.
+    const settle = () => page.waitForTimeout(700)
+    // The window's own clicks, so focus moves as an Operator's does, right of every link.
+    const click = async (frame: 'main' | 'sub') => {
+      await page.mouse.click(viewer.x + 330, viewer.y + rowY('absolute', frame))
+      await settle()
+    }
+    const pressKey = (keyCode: string, modifiers: Modifier[] = ['control']) =>
+      electronApp.evaluate(
+        ({ webContents }, { keyCode, modifiers }) => {
+          const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+          if (!guest) throw new Error('no guest webContents')
+          guest.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+          guest.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+        },
+        { keyCode, modifiers }
+      )
+    const pressCopy = async (modifiers?: Modifier[]) => {
+      await electronApp.evaluate(({ clipboard }) => clipboard.writeText('from before'))
+      await pressKey('C', modifiers)
+    }
+    const copied = () => electronApp.evaluate(({ clipboard }) => clipboard.readText())
+    const notice = page.getByText('Copied URL', { exact: true })
+
+    // Playwright's focus emulation lets the window write the clipboard while the guest has the
+    // focus. Without the driver the browser refuses that write, so it is refused here.
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () =>
+        Promise.reject(new DOMException('Document is not focused.', 'NotAllowedError'))
+    })
+
+    // Selected text first, so the notice has not been shown yet.
+    await click('main')
+    await pressKey('A')
+    await pressCopy()
+    await expect.poll(copied).toContain('main absolute')
+    await settle()
+    expect(await copied()).toContain('main absolute')
+    await expect(notice).toHaveCount(0)
+
+    // Focus in the embedded frame: what is selected there is unknown to the main document. The
+    // first click clears the main document's own selection.
+    await click('main')
+    await click('sub')
+    await pressCopy()
+    await settle()
+    expect(await copied()).toBe('from before')
+    await expect(notice).toHaveCount(0)
+
+    // Text selected in the frame of the closed shadow root. Only the DevTools protocol shows that
+    // the focused element has one.
+    await click('main')
+    await page.mouse.click(viewer.x + CLOSED_ROOT.x, viewer.y + CLOSED_ROOT.y)
+    await settle()
+    await pressKey('A')
+    await pressCopy()
+    await expect.poll(copied).toBe(CLOSED_ROOT.text)
+    await settle()
+    expect(await copied()).toBe(CLOSED_ROOT.text)
+    await expect(notice).toHaveCount(0)
+
+    await click('main')
+    await pressCopy(['control', 'shift'])
+    await settle()
+    expect(await copied()).toBe('from before')
+
+    await pressCopy()
+    await expect.poll(copied).toBe(`${sentinel.origin}/page.html`)
+    await expect(notice).toHaveCount(1)
     expect(sentinel.requests).toEqual([])
   })
 

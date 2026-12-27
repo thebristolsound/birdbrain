@@ -228,6 +228,20 @@ test.describe('legacy HTML viewer guard', () => {
       const after = (await guestState(electronApp))!
       expect(after.url).toBe(loaded.url)
       expect(after.frames.filter((url) => url.startsWith('file:'))).toEqual([loaded.url])
+
+      // #915: the copy keys work in this viewer too. The click puts the focus in its guest.
+      const viewer = (await page.getByTestId('legacy-html-viewer').boundingBox())!
+      await page.mouse.click(viewer.x + 200, viewer.y + 20)
+      await electronApp.evaluate(({ clipboard, webContents }) => {
+        clipboard.writeText('from before')
+        const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+        if (!guest) throw new Error('no guest webContents')
+        guest.sendInputEvent({ type: 'keyDown', keyCode: 'C', modifiers: ['control'] })
+        guest.sendInputEvent({ type: 'keyUp', keyCode: 'C', modifiers: ['control'] })
+      })
+      await expect
+        .poll(() => electronApp.evaluate(({ clipboard }) => clipboard.readText()))
+        .toBe('https://legacy.example/page')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -138,8 +138,8 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   let running: DownloadRun | null = null
   // The file a quit would install, unless `fileDropped`.
   let downloadedVersion: string | null = null
-  // True from the start of a download until one finishes. electron-updater empties its
-  // cache for the new file, so a download that fails leaves nothing to install either.
+  // True from the start of a download until one finishes. electron-updater can empty its
+  // cache at any point in between, so a failed download counts as having dropped the file.
   let fileDropped = false
   // The version the Operator clicked Download for, until its download starts.
   let requestedVersion: string | null = null
@@ -177,8 +177,8 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
 
   // The only place that sets autoInstallOnAppQuit. electron-updater reads it twice:
   // right after update-downloaded, to add its quit handler, and again at quit. It
-  // must be off while no downloaded file is in the cache: the AppImage install deletes
-  // the running app before it moves that file into place (#2680).
+  // must be off from the start of a download until one finishes: the AppImage install
+  // deletes the running app before it moves the downloaded file into place (#2680).
   function syncInstallOnQuit(): void {
     autoUpdater.autoInstallOnAppQuit =
       installOnQuit && !fileDropped && !isOffChannel(downloadedVersion)

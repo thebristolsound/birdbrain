@@ -837,6 +837,23 @@ describe('updater service — a download over a downloaded update (#2680)', () =
     expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
   })
 
+  it('installs nothing at quit when a beta arrives after a switch to Stable', async () => {
+    let channel: ReleaseChannel = 'beta'
+    const { svc, second, flagAtStart } = await downloadedOnce('2.0.0', {
+      getChannel: () => channel
+    })
+    autoUpdater.emit('update-available', { version: '2.1.0-beta.1' })
+    expect(flagAtStart).toHaveLength(1)
+    channel = 'stable'
+    svc.applySettingsChange({ releaseChannel: 'stable' })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    autoUpdater.emit('update-downloaded', { version: '2.1.0-beta.1' })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    second.resolve()
+    await flush()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+  })
+
   it('keeps the downloaded update for quit while the next download waits on the Egress', async () => {
     let egress: EgressSetting = { kind: 'direct' }
     let refuse: (err: Error) => void = () => {}

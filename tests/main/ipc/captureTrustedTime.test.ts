@@ -1,20 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { createHash, createSign, generateKeyPairSync } from 'crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { captureHandlers } from '@main/ipc/captureHandlers'
 import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
-import { closeDatabase, initDatabase } from '@main/services/db/core'
+import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getCapture, setCaptureTrustedTime } from '@main/services/db/captureRepo'
-import { appendManifestEntry } from '@main/services/manifest'
+import { appendManifestEntry, readCaseChains, readManifestSnapshot } from '@main/services/manifest'
 import { initSettings } from '@main/services/settings'
+import { getPublicKeyPem } from '@main/services/signingKey'
 import { getStorageRoot, initStorage } from '@main/services/storage'
 import { MANIFEST_FILENAME } from '@shared/constants'
 import type { TrustedTime } from '@shared/types'
+import { canonicalStringify } from '@shared/verify'
+import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
+import { chainText } from '../../helpers/unsignedChain'
 
 // `captures:trustedTime` against a real database, storage root and manifest (#457): the known
 // answers for what the Chain of custody section shows. The mirror column disagrees with the
@@ -121,5 +126,129 @@ describe('captures:trustedTime known answers', () => {
       trustedTime: 'pending'
     })
     expect(getCapture(capture.id)?.trustedTimeStatus).toBe('rfc3161')
+  })
+
+  // Missing evidence is its own failure, never an answer about a timestamp.
+  it('fails when the Case manifest is absent', async () => {
+    const capture = await ingestWithMirror('none')
+    rmSync(join(capture.caseDir, MANIFEST_FILENAME))
+
+    expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(
+      'The Case manifest is missing or holds no entry'
+    )
+  })
+
+  it.each([
+    ['is an empty file', ''],
+    ['holds only blank lines', '\n \n']
+  ])('fails when the Case manifest %s', async (_title, text) => {
+    const capture = await ingestWithMirror('none')
+    writeFileSync(join(capture.caseDir, MANIFEST_FILENAME), text)
+
+    expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(
+      'The Case manifest is missing or holds no entry'
+    )
+  })
+
+  it('fails when no entry of the manifest names the Capture', async () => {
+    const capture = await ingestWithMirror('none')
+    const [entry] = readManifestSnapshot(capture.caseDir).entries
+    writeFileSync(
+      join(capture.caseDir, MANIFEST_FILENAME),
+      chainText([{ ...entry, contentHash: 'b'.repeat(64) }], () => true)
+    )
+
+    expect(() => handlers['captures:trustedTime'](caller, capture.id)).toThrow(
+      'No Manifest Entry names this Capture'
+    )
+  })
+
+  it('answers none for a Capture whose row records no manifest index', async () => {
+    const capture = await ingestWithMirror('pending')
+    const [entry] = readManifestSnapshot(capture.caseDir).entries
+    writeFileSync(
+      join(capture.caseDir, MANIFEST_FILENAME),
+      chainText([{ ...entry, contentHash: 'b'.repeat(64) }], () => true)
+    )
+    getDb().prepare('UPDATE captures SET manifest_index = NULL WHERE id = ?').run(capture.id)
+
+    expect(handlers['captures:trustedTime'](caller, capture.id)).toStrictEqual({
+      trustedTime: 'none'
+    })
+  })
+
+  it('answers none for an entry from before Captures were timestamped', async () => {
+    const capture = await ingestWithMirror('pending')
+    const [entry] = readManifestSnapshot(capture.caseDir).entries
+    writeFileSync(
+      join(capture.caseDir, MANIFEST_FILENAME),
+      chainText([{ ...entry, schemaVersion: 1 }])
+    )
+
+    expect(handlers['captures:trustedTime'](caller, capture.id)).toStrictEqual({
+      trustedTime: 'none'
+    })
+  })
+
+  it("answers none for a teammate's Capture that only their chain names", async () => {
+    const capture = await ingestWithMirror('pending')
+    const peerId = 'installation-peer-0001'
+    const peerKey = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+    })
+    const [own] = readManifestSnapshot(capture.caseDir).entries
+    const peerEntry: Record<string, unknown> = { ...own, operatorId: peerId }
+    delete peerEntry.entryHash
+    delete peerEntry.signature
+    const entryHash = createHash('sha256').update(canonicalStringify(peerEntry)).digest('hex')
+    const signature = createSign('sha256').update(entryHash).sign(peerKey.privateKey, 'base64')
+    writeFileSync(
+      join(capture.caseDir, memberChainPath(peerId)),
+      JSON.stringify({ ...peerEntry, entryHash, signature }) + '\n'
+    )
+
+    const owner = {
+      caseId: capture.caseId,
+      timestamp: capture.timestamp,
+      operatorId: 'installation-owner-0001',
+      operatorName: 'Owner',
+      toolVersion: '0.1.0',
+      schemaVersion: 4
+    }
+    const memberAdd = (id: string, pem: string, code: string, role: string) => ({
+      ...owner,
+      type: 'member-add',
+      memberInstallationId: id,
+      memberPublicKeyPem: pem,
+      memberCode: code,
+      memberOperatorName: id,
+      nodeId: `node-${id}`,
+      role
+    })
+    writeFileSync(
+      join(capture.caseDir, MANIFEST_FILENAME),
+      chainText(
+        [
+          memberAdd(owner.operatorId, getPublicKeyPem(), 'CO', 'owner'),
+          memberAdd(peerId, peerKey.publicKey, 'RP', 'member'),
+          {
+            ...owner,
+            type: 'merge',
+            heads: [{ installationId: peerId, index: 0, entryHash, entriesReceived: 1 }]
+          }
+        ],
+        () => true
+      )
+    )
+    getDb()
+      .prepare('UPDATE exhibits SET author_installation_id = ?, member_code = ? WHERE id = ?')
+      .run(peerId, 'RP', capture.id)
+    expect(readCaseChains(capture.caseDir).shared().verification?.valid).toBe(true)
+
+    expect(handlers['captures:trustedTime'](caller, capture.id)).toStrictEqual({
+      trustedTime: 'none'
+    })
   })
 })

@@ -263,6 +263,7 @@ const CODE_LABELS: Record<LogCode, string> = {
     "Left an exhibit's thumbnail unrecorded: the case's records do not confirm which entry it is",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",
   'staging.path_unrepaired': "Couldn't repair the file location of an imported pooled file",
+  'staging.upload_failed': "Couldn't add a file to the Staging Pool",
   'staging.commit_failed': "Couldn't commit a pooled file to the case",
   'staging.discard_failed': "Couldn't delete a pooled file; it stays in the pool",
   'persona.orphan_partitions_cleared': 'Cleared browser data left by a persona no longer on file',

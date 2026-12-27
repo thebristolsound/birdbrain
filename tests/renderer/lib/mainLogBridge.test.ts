@@ -69,6 +69,13 @@ describe('mainLogBridge', () => {
     expect(toastFns.warning).not.toHaveBeenCalled()
   })
 
+  it('does not toast a failed Staging Pool upload, which the mutation already shows', async () => {
+    const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
+    subscribeToMainLog()
+    listener?.({ ...entry('error'), source: 'staging', code: 'staging.upload_failed' })
+    expect(toastFns.error).not.toHaveBeenCalled()
+  })
+
   it('does not toast an exhibit id the startup backfill could not confirm', async () => {
     const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
     subscribeToMainLog()

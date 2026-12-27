@@ -710,6 +710,15 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     )
   }
 
+  /** The notice of a read behind the whole rail: inside the rail, above the tree. */
+  async function expectRailFailure(what: string) {
+    await expectFailure(what)
+    const notice = screen.getByTestId('read-failed')
+    const railTree = screen.getByRole('tree', { name: 'Case data' })
+    expect(railTree.closest('aside')?.contains(notice)).toBe(true)
+    expect(notice.compareDocumentPosition(railTree)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  }
+
   async function retry() {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByTestId('read-failed')).toBeNull())
@@ -720,7 +729,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     renderExplorer()
     const rail = await tree()
 
-    await expectFailure('selectors')
+    await expectRailFailure('selectors')
     expect(rail.getByTestId('data-tree-node-keyword-hits')).toBeTruthy()
     expect(rail.queryByTestId('data-tree-count-keyword-hits')).toBeNull()
 
@@ -735,7 +744,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     await rail.findByTestId('data-tree-count-keyword-hits')
     fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
 
-    await expectFailure('selector match counts')
+    await expectRailFailure('selector match counts')
     expect(rail.getByTestId('data-tree-node-keyword:s1')).toBeTruthy()
     expect(rail.queryByTestId('data-tree-count-keyword:s1')).toBeNull()
     expect(rail.queryByTestId('data-tree-count-keyword:s2')).toBeNull()
@@ -746,12 +755,58 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     expect(text(rail.getByTestId('data-tree-count-keyword:s2'))).toBe('0')
   })
 
+  it('gives Keyword Hits no count, not 0, while the selectors are being read', async () => {
+    vi.mocked(window.birdbrain.selectors.list).mockReturnValue(new Promise(() => {}))
+    renderExplorer()
+    const rail = await tree()
+    // The other reads behind the rail have answered, so only this one is still out.
+    await rail.findByTestId('data-tree-node-indicator-category:emails')
+
+    expect(window.birdbrain.selectors.list).toHaveBeenCalledOnce()
+    expect(rail.getByTestId('data-tree-node-keyword-hits')).toBeTruthy()
+    expect(rail.queryByTestId('data-tree-count-keyword-hits')).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('gives each keyword no count, not 0, while the match counts are being read', async () => {
+    vi.mocked(window.birdbrain.selectors.matchCounts).mockReturnValue(new Promise(() => {}))
+    renderExplorer()
+    const rail = await tree()
+    await rail.findByTestId('data-tree-count-keyword-hits')
+    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+
+    expect(window.birdbrain.selectors.matchCounts).toHaveBeenCalledOnce()
+    for (const id of ['s1', 's2']) {
+      expect(rail.getByTestId(`data-tree-node-keyword:${id}`)).toBeTruthy()
+      expect(rail.queryByTestId(`data-tree-count-keyword:${id}`)).toBeNull()
+    }
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('reads the selectors and the match counts again from one Retry when both failed', async () => {
+    vi.mocked(window.birdbrain.selectors.list).mockRejectedValueOnce(locked())
+    vi.mocked(window.birdbrain.selectors.matchCounts).mockRejectedValueOnce(locked())
+    const client = renderExplorer()
+    const rail = await tree()
+    await waitFor(() => {
+      for (const key of [queryKeys.selectors('case1'), queryKeys.selectorMatchCounts('case1')]) {
+        expect(client.getQueryState(key)?.status).toBe('error')
+      }
+    })
+    await expectRailFailure('selectors')
+
+    await retry()
+    expect(text(await rail.findByTestId('data-tree-count-keyword-hits'))).toBe('2')
+    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    expect(text(await rail.findByTestId('data-tree-count-keyword:s1'))).toBe('3')
+  })
+
   it('shows a failed indicator categories read in the rail, and the rows after a Retry', async () => {
     vi.mocked(window.birdbrain.extractedData.categories).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
 
-    await expectFailure('indicator categories')
+    await expectRailFailure('indicator categories')
     expect(rail.queryByTestId('data-tree-node-indicator-category:emails')).toBeNull()
 
     await retry()
@@ -781,6 +836,10 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
       'read-failed',
       'data-tree-node-indicator-category:phones'
     ])
+    // A tree owns only tree items; this one sits at the level of the category's children.
+    const item = screen.getByTestId('read-failed').parentElement
+    expect(item?.getAttribute('role')).toBe('treeitem')
+    expect(item?.getAttribute('aria-level')).toBe('3')
 
     // Another category's read worked, so only the one that failed says so.
     fireEvent.click(rail.getByLabelText('Expand phones'))
@@ -839,6 +898,28 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
 
     await retry()
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+  })
+
+  it('says a keyword is loading its matches, and that it has no files once they are read as none', async () => {
+    let answer!: (captureIds: string[]) => void
+    vi.mocked(window.birdbrain.selectors.matchingCaptures).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    renderExplorer()
+    const rail = await tree()
+    await rail.findByTestId('data-tree-count-keyword-hits')
+    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    await selectNode('keyword:s1')
+
+    expect(await screen.findByText('Loading matches…')).toBeTruthy()
+    expect(screen.queryByText('No files under this node.')).toBeNull()
+
+    await act(async () => answer([]))
+    expect(await screen.findByText('No files under this node.')).toBeTruthy()
+    expect(screen.queryByText('Loading matches…')).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
   it('keeps the counts, the categories and the matched files when every refetch fails', async () => {

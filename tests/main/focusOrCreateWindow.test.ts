@@ -1,9 +1,12 @@
+import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import {
   createMainWindowFocus,
-  restartOptions,
+  restartArguments,
+  runningAppImage,
+  START_AFTER_EXIT,
   STUCK_QUIT_MS,
   type FocusableWindow
 } from '@main/focusOrCreateWindow'
@@ -229,21 +232,45 @@ describe('focusOrCreate once a quit has begun', () => {
   })
 })
 
-describe('restartOptions', () => {
-  const argv = ['/opt/Birdbrain/birdbrain', '--no-sandbox', 'birdbrain://open']
-
+describe('restartArguments', () => {
   it('keeps the arguments of the stuck copy and hands on only the new deep link', () => {
-    expect(restartOptions(argv, undefined, 'birdbrain://settings')).toEqual({
-      args: ['--no-sandbox', 'birdbrain://settings']
-    })
-    expect(restartOptions(argv, undefined, null)).toEqual({ args: ['--no-sandbox'] })
+    const argv = ['/opt/Birdbrain/birdbrain', '--no-sandbox', 'birdbrain://open']
+    expect(restartArguments(argv, 'birdbrain://settings')).toEqual([
+      '--no-sandbox',
+      'birdbrain://settings'
+    ])
+    expect(restartArguments(argv, null)).toEqual(['--no-sandbox'])
+  })
+})
+
+describe('runningAppImage', () => {
+  const env = { APPIMAGE: '/home/op/Birdbrain.AppImage', APPDIR: '/tmp/.mount_Birdbr1' }
+
+  it('names the file this process was mounted from', () => {
+    expect(runningAppImage(env, '/tmp/.mount_Birdbr1/birdbrain')).toBe(env.APPIMAGE)
   })
 
-  it('starts the AppImage file, not the binary in its mount', () => {
-    expect(restartOptions(argv, '/home/op/Birdbrain.AppImage', null)).toEqual({
-      args: ['--no-sandbox'],
-      execPath: '/home/op/Birdbrain.AppImage'
-    })
+  // A terminal that is an AppImage hands its own variables to what it starts.
+  it('is null for an installed copy, whatever variables it inherited', () => {
+    expect(runningAppImage({}, '/opt/Birdbrain/birdbrain')).toBeNull()
+    expect(runningAppImage(env, '/opt/Birdbrain/birdbrain')).toBeNull()
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('START_AFTER_EXIT', () => {
+  it('starts the file with its arguments only once the other end of its input is gone', async () => {
+    const args = ['--flag=a b', 'birdbrain://capture?caseId=1&captureId=$HOME']
+    const child = spawn('/bin/sh', ['-c', START_AFTER_EXIT, '/usr/bin/printf', '%s\\n', ...args])
+    let out = ''
+    child.stdout.on('data', (chunk) => (out += chunk))
+    const ended = new Promise((resolve) => child.on('close', resolve))
+
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(out).toBe('')
+
+    child.stdin.end()
+    expect(await ended).toBe(0)
+    expect(out).toBe(args.join('\n') + '\n')
   })
 })
 
@@ -390,11 +417,13 @@ describe('the main window wiring in index.ts', () => {
   // app.quit would run into whatever holds the quit up.
   it('ends a stuck copy with app.exit once its replacement is asked for', () => {
     const restart = block('function restartStuckCopy(', '\n}')
-    const relaunch = 'app.relaunch(restartOptions(process.argv, process.env.APPIMAGE, deepLink))'
-    expect(restart).toContain(relaunch)
+    expect(restart).toContain('const args = restartArguments(process.argv, deepLink)')
+    expect(restart).toContain('const appImage = runningAppImage(process.env, process.execPath)')
+    expect(restart).toContain("spawn('/bin/sh', ['-c', START_AFTER_EXIT, appImage, ...args]")
+    expect(restart).toContain('else app.relaunch({ args })')
     // Deferred, so that the launching process has its answer and does not take the lock itself.
     const exit = 'setTimeout(() => app.exit(0), LAUNCHER_ANSWER_MS)'
-    expect(restart.indexOf(exit)).toBeGreaterThan(restart.indexOf(relaunch))
+    expect(restart.indexOf(exit)).toBeGreaterThan(restart.indexOf('app.relaunch('))
     expect(restart).not.toContain('app.quit(')
     expect(block('const mainWindowFocus =', '\n})')).toContain('restart: restartStuckCopy')
   })

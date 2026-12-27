@@ -13,6 +13,7 @@ import {
   webContents as electronWebContents,
   webFrameMain
 } from 'electron'
+import { spawn } from 'child_process'
 import { availableParallelism } from 'os'
 import { join, resolve } from 'path'
 import { is } from '@electron-toolkit/utils'
@@ -44,7 +45,12 @@ import { getCapture } from '@main/services/db/captureRepo'
 import { resolveWindowSize, MIN_WINDOW_SIZE } from '@main/windowSize'
 import { CAPTURE_SERVER_PORT_OVERRIDE, resolveCaptureServerPort } from '@main/captureServerPort'
 import { revealWhenReady } from '@main/windowReveal'
-import { createMainWindowFocus, restartOptions } from '@main/focusOrCreateWindow'
+import {
+  createMainWindowFocus,
+  restartArguments,
+  runningAppImage,
+  START_AFTER_EXIT
+} from '@main/focusOrCreateWindow'
 import {
   allowWebviewPermission,
   decideWebviewAttach,
@@ -628,12 +634,19 @@ function openMainWindow(): BrowserWindow {
 
 // Replaces a copy stuck in its quit with a fresh one (#650). app.exit, not app.quit: a quit is what
 // got stuck. before-quit has already run, so markCleanExit is done and the record stays a clean
-// exit. app.relaunch starts the fresh copy once this one is gone, so that it can get the lock.
+// exit. The fresh copy starts once this one is gone, so that it can get the lock.
 // The exit waits a moment because Electron answers the launching process only after its
 // second-instance event returns: left without an answer, that process takes the lock itself and
 // the fresh copy is refused.
 function restartStuckCopy(deepLink: string | null): void {
-  app.relaunch(restartOptions(process.argv, process.env.APPIMAGE, deepLink))
+  const args = restartArguments(process.argv, deepLink)
+  const appImage = runningAppImage(process.env, process.execPath)
+  if (appImage) {
+    spawn('/bin/sh', ['-c', START_AFTER_EXIT, appImage, ...args], {
+      detached: true,
+      stdio: ['pipe', 'ignore', 'ignore']
+    }).unref()
+  } else app.relaunch({ args })
   setTimeout(() => app.exit(0), LAUNCHER_ANSWER_MS)
 }
 

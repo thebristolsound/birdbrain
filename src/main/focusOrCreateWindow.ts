@@ -52,20 +52,26 @@ export interface MainWindowFocus<W extends FocusableWindow, T> {
   rendererReplaced(win: W): void
 }
 
-// What app.relaunch() needs to start this copy again on `deepLink`: every argument it was started
-// with but its own deep link, which it has already followed. An AppImage runs from a mount that
-// goes away with the process, so the file itself is started, not the binary inside the mount.
-export function restartOptions(
-  argv: string[],
-  appImage: string | undefined,
-  deepLink: string | null
-): { args: string[]; execPath?: string } {
+// Every argument this copy was started with but its own deep link, which it has already followed,
+// and then the new one.
+export function restartArguments(argv: string[], deepLink: string | null): string[] {
   const kept = argv.slice(1).filter((arg) => !arg.startsWith(`${DEEP_LINK_SCHEME}://`))
-  return {
-    args: deepLink === null ? kept : [...kept, deepLink],
-    ...(appImage ? { execPath: appImage } : {})
-  }
+  return deepLink === null ? kept : [...kept, deepLink]
 }
+
+// The AppImage file this process runs from, or null when it runs from anywhere else. APPIMAGE alone
+// does not say so: a process started from another AppImage inherits that one's.
+export function runningAppImage(env: NodeJS.ProcessEnv, execPath: string): string | null {
+  const { APPIMAGE, APPDIR } = env
+  return APPIMAGE && APPDIR && execPath.startsWith(`${APPDIR}/`) ? APPIMAGE : null
+}
+
+// Starts an AppImage once this copy is gone, as `sh -c START_AFTER_EXIT <file> <args>` with a pipe
+// from this copy as its input: `read` ends when the pipe closes. app.relaunch cannot do it. It
+// waits in a process started from the AppImage's mount, which goes away with this copy.
+// The fresh copy inherits descriptors this one had open in the old mount, so that mount stays until
+// the fresh copy ends.
+export const START_AFTER_EXIT = 'read -r _; exec "$0" "$@" </dev/null'
 
 export function createMainWindowFocus<W extends FocusableWindow, T>(
   deps: MainWindowFocusDeps<W, T>

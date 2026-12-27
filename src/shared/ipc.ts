@@ -1540,7 +1540,10 @@ export interface IpcInvokeContract {
     args: [caseId: string, query: string]
     result: ExtractedDataSearchResult[]
   }
-  'extractedData:reprocess': { args: [caseId: string]; result: { processed: number } }
+  'extractedData:reprocess': {
+    args: [caseId: string]
+    result: { processed: number; failed: string[] }
+  }
 
   'db:stats': { args: []; result: DbStats }
   'db:tableRows': { args: [params: DbTableRowsParams]; result: DbTableRowsResult }

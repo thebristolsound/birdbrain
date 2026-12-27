@@ -60,13 +60,14 @@ describe('captureLifecycle.reprocessCase', () => {
     })
     // No source files written — both should be counted but extract nothing
     const result = await captureLifecycle.reprocessCase(c.id)
-    expect(result).toEqual({ processed: 2 })
+    expect(result.processed).toBe(2)
+    expect(result.failed).toHaveLength(2)
   })
 
   it('returns processed: 0 when the case has no captures', async () => {
     const c = createCase({ name: 'Empty' })
     const result = await captureLifecycle.reprocessCase(c.id)
-    expect(result).toEqual({ processed: 0 })
+    expect(result).toEqual({ processed: 0, failed: [] })
   })
 
   it('clears legacy extracted rows even when the source file is missing now', async () => {
@@ -89,6 +90,29 @@ describe('captureLifecycle.reprocessCase', () => {
 
     // No source file → re-extraction inserts nothing → the count is now 0
     expect(getExtractedDataCountForCase(c.id)).toBe(0)
+  })
+
+  it('keeps the existing extracted rows when the new extraction fails', async () => {
+    const c = createCase({ name: 'C' })
+    const cap = insertCapture({
+      caseId: c.id,
+      url: 'https://a',
+      title: 'A',
+      hash: 'h1',
+      timestamp: new Date().toISOString()
+    })
+    insertExtractedData(cap.id, c.id, 'https://a', [
+      { category: 'ioc', subcategory: 'email', value: 'kept@example.com' }
+    ])
+
+    // A directory where the .html file is expected makes the read throw, so the
+    // new extraction fails and the old rows must survive.
+    mkdirSync(join(tempDir, c.id, `${cap.id}.html`), { recursive: true })
+
+    const result = await captureLifecycle.reprocessCase(c.id)
+
+    expect(getExtractedDataCountForCase(c.id)).toBeGreaterThan(0)
+    expect(result.failed).toEqual([cap.id])
   })
 
   it('re-extracts from the source HTML when present', async () => {
@@ -140,7 +164,7 @@ describe('captureLifecycle.reprocessCase', () => {
     writeHtml(tempDir, c.id, cap2.id, '<html><body>email me at b@example.com</body></html>')
 
     const result = await captureLifecycle.reprocessCase(c.id)
-    expect(result).toEqual({ processed: 2 })
+    expect(result).toEqual({ processed: 2, failed: [cap1.id] })
     // cap2 should still have produced extracted rows
     expect(getExtractedDataCountForCase(c.id)).toBeGreaterThan(0)
   })
@@ -173,7 +197,7 @@ describe('captureLifecycle.reprocessCase', () => {
       })
 
     const result = await captureLifecycle.reprocessCase(c.id)
-    expect(result).toEqual({ processed: 2 })
+    expect(result).toEqual({ processed: 2, failed: [cap1.id] })
     // cap2 should still have produced extracted rows despite cap1 throwing.
     expect(getExtractedDataCountForCase(c.id)).toBeGreaterThan(0)
 

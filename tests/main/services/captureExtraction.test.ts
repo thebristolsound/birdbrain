@@ -165,7 +165,7 @@ describe('capture extraction through the utility process', () => {
       expect(request.mhtmlPath).toContain(capture.id)
       settle({ ok: true, rows: CANNED_ROWS, durationMs: 1 })
     }
-    expect(await reprocess).toEqual({ processed: 2 })
+    expect(await reprocess).toEqual({ processed: 2, failed: [] })
     expect(storedRows(first.id)).toEqual(rowKeys(CANNED_ROWS))
     expect(storedRows(second.id)).toEqual(rowKeys(CANNED_ROWS))
     expect(extract).not.toHaveBeenCalled()

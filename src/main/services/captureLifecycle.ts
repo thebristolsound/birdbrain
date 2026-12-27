@@ -449,7 +449,7 @@ export interface CaptureLifecycle {
   // are outcomes, not throws; see DuplicateCaptureRefusal.
   duplicate: (captureId: string) => Promise<DuplicateCaptureResult>
   verify: (captureId: string) => Promise<HashVerification>
-  reprocessCase: (caseId: string) => Promise<{ processed: number }>
+  reprocessCase: (caseId: string) => Promise<{ processed: number; failed: string[] }>
 }
 
 // Thrown by deleteMany before any write when an id's row lives in another case.
@@ -1274,13 +1274,15 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   // Page decoding, extraction, and field indexing run in the utility process;
   // this side names the stored files and writes the rows. Diagnostics records
   // the process-measured duration for each operation, not main-process blocking time.
+  // Resolves true when the extraction succeeded (or there is no extractor to run),
+  // false when it failed; the error is logged here, not thrown.
   async function runCaptureProcessing(
     captureId: string,
     caseId: string,
     url: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { extraction } = deps
-    if (!extraction) return
+    if (!extraction) return true
     try {
       const outcome = await extraction.extract({
         mhtmlPath: store.artifactPaths(caseId, captureId, 'mhtml').abs,
@@ -1293,9 +1295,12 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       // Capture deleted while its extraction ran gets no rows.
       if (captureRepo.getCapture(captureId)) {
         saveFieldBuild(captureId, url, outcome.fieldBuild)
-        if (outcome.ok) extractedDataRepo.insertExtractedData(captureId, caseId, url, outcome.rows)
+        if (outcome.ok) {
+          extractedDataRepo.replaceExtractedDataForCapture(captureId, caseId, url, outcome.rows)
+        }
       }
       if (!outcome.ok) throw outcome.error
+      return true
     } catch (err) {
       logger.error(
         'captureLifecycle',
@@ -1303,6 +1308,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         { captureId: ident(captureId) },
         err
       )
+      return false
     }
   }
 
@@ -2347,15 +2353,25 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
 
     async reprocessCase(caseId) {
       const captures = captureRepo.listCaptures(caseId)
+      const failed: string[] = []
       for (const cap of captures) {
         await new Promise<void>((resolve) => setImmediate(resolve))
         // Swallow per-capture errors so one bad capture doesn't poison the batch.
         try {
-          // Always clear first so legacy rows don't linger when a capture has no
-          // readable source file anymore.
-          extractedDataRepo.deleteExtractedDataForCapture(cap.id)
-          await runCaptureProcessing(cap.id, caseId, cap.url)
+          // A Capture with no stored page has nothing to re-read: clear its stale rows
+          // and report it. Otherwise runCaptureProcessing replaces the rows only when
+          // extraction succeeds, so the old data stays if the page cannot be read.
+          const hasSource =
+            existsSync(store.artifactPaths(caseId, cap.id, 'mhtml').abs) ||
+            existsSync(store.artifactPaths(caseId, cap.id, 'html').abs)
+          if (!hasSource) {
+            extractedDataRepo.deleteExtractedDataForCapture(cap.id)
+            failed.push(cap.id)
+          } else if (!(await runCaptureProcessing(cap.id, caseId, cap.url))) {
+            failed.push(cap.id)
+          }
         } catch (err) {
+          failed.push(cap.id)
           logger.error(
             'captureLifecycle',
             'captureLifecycle.reprocess_failed',
@@ -2376,7 +2392,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           )
         }
       }
-      return { processed: captures.length }
+      return { processed: captures.length, failed }
     }
   }
   return lifecycle

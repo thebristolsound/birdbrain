@@ -1,6 +1,11 @@
-import { closeSync, openSync, renameSync, rmSync, writeSync } from 'fs'
+import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'fs'
 import { randomBytes } from 'crypto'
 import { basename, dirname, join } from 'path'
+import {
+  RENAME_ATTEMPTS,
+  RENAME_RETRY_MS,
+  RETRYABLE_RENAME_CODES
+} from '@main/services/db/renameRetry'
 
 /**
  * Bytes a zip entry reads chunk by chunk, of a size known before the first
@@ -217,12 +222,29 @@ function writeAt(fd: number, bytes: Buffer, position: number): void {
   }
 }
 
+// The wait blocks the thread: an export rolls its audit entry back when the
+// package fails, and an await here would let another entry land after that one.
+function renameWithRetrySync(from: string, to: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(from, to)
+      return
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code
+      if (attempt >= RENAME_ATTEMPTS || !RETRYABLE_RENAME_CODES.has(String(code))) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRY_MS)
+    }
+  }
+}
+
 /**
  * The bytes `createStoredZip` returns for the same entries, written to
  * `outputPath` one chunk at a time. They are written under a temporary name
- * beside it and renamed onto it once the last byte is written; a write that
- * fails removes the temporary file, or names it in its error when it cannot,
- * and leaves `outputPath` as it was.
+ * beside it, flushed to disk after the last byte and only then renamed onto
+ * it; a rename refused while another program holds the file is retried a
+ * bounded number of times. A write, flush or rename that fails removes the
+ * temporary file, or names it in its error when it cannot, and leaves
+ * `outputPath` as it was.
  */
 export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): void {
   const partialPath = join(
@@ -240,10 +262,11 @@ export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): vo
         },
         rewrite: (bytes, at) => writeAt(fd, bytes, at)
       })
+      fsyncSync(fd)
     } finally {
       closeSync(fd)
     }
-    renameSync(partialPath, outputPath)
+    renameWithRetrySync(partialPath, outputPath)
   } catch (err) {
     try {
       rmSync(partialPath, { force: true })

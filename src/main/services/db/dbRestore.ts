@@ -31,6 +31,11 @@ import {
   SNAPSHOT_RETENTION,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
+import {
+  RENAME_ATTEMPTS,
+  RENAME_RETRY_MS,
+  RETRYABLE_RENAME_CODES
+} from '@main/services/db/renameRetry'
 import { logger } from '@main/services/logger'
 import type { DbRecoveryCopyFailure } from '@shared/ipc'
 
@@ -89,12 +94,6 @@ const SOURCE_BUSY_TIMEOUT_MS = 1000
 const MAX_STALLED_STEPS = 20
 // better-sqlite3's own default; a progress callback has to return the rate.
 const PAGES_PER_STEP = 100
-
-// A rename refused while another program briefly holds a file fails with one
-// of these; it is retried a bounded number of times before the restore gives up.
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
-const RENAME_ATTEMPTS = 5
-const RENAME_RETRY_MS = 50
 
 let inProgress = false
 

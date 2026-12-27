@@ -556,9 +556,8 @@ Gitleaks and run a dependency audit. The audit is currently advisory because
 known transitive advisories remain, which weakens its value as a release gate.
 
 Production builds remove `'unsafe-inline'` from `script-src`; development retains
-it for Vite tooling. This is stronger than the older limitation still described
-in `SECURITY.md`, which should be updated to distinguish development and
-production behavior.
+it for Vite tooling. Styles keep `'unsafe-inline'` in both, which `SECURITY.md`
+lists as a known limitation.
 
 Release artifacts are not currently Authenticode-signed or macOS-notarized.
 Update metadata includes SHA-512 hashes and is delivered through GitHub Releases,
@@ -872,11 +871,9 @@ points. They are recommendations, not committed features.
    notarization, and documented Linux package signing.
 2. **Make dependency policy enforceable.** Resolve known advisories and convert
    the high-severity audit from advisory to a release gate.
-3. **Align security documentation with production CSP.** Remove the stale claim
-   that production scripts require `'unsafe-inline'`.
-4. **Add privacy-preserving local diagnostics.** Use structured events, evidence
+3. **Add privacy-preserving local diagnostics.** Use structured events, evidence
    redaction, rotation, and explicit support-bundle export.
-5. **Publish recovery procedures.** Document database backup, storage migration,
+4. **Publish recovery procedures.** Document database backup, storage migration,
    signing-key loss, and credential-store failure.
 
 ### Evidence and governance

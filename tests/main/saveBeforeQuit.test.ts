@@ -1,0 +1,441 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMainWindowFocus, STUCK_QUIT_MS } from '@main/focusOrCreateWindow'
+import {
+  createSaveBeforeQuit,
+  SAVE_ANSWER_MS,
+  type ClosingWindow,
+  type UnsavedChoice
+} from '@main/saveBeforeQuit'
+
+// Electron around the module, as src/main/index.ts wires it: app.quit() raises before-quit, a quit
+// that goes on tears the services down and closes the window, and a page with unsaved text refuses
+// to unload unless will-prevent-unload is prevented.
+function fakeApp({ platform = 'linux' as 'linux' | 'darwin' } = {}) {
+  const events: string[] = []
+  const state = {
+    destroyed: false,
+    unsaved: false,
+    tornDown: false,
+    exited: false,
+    quitBeganAt: null as number | null
+  }
+  const requests: number[] = []
+  const dialogs: Array<{
+    quits: boolean
+    signal: AbortSignal
+    answer: (choice: UnsavedChoice) => void
+  }> = []
+  const calls = { show: 0, focus: 0 }
+
+  const closed = (): void => {
+    state.destroyed = true
+    if (platform !== 'darwin') app.quit()
+  }
+  const win = {
+    isDestroyed: () => state.destroyed,
+    isMinimized: () => false,
+    restore: () => {},
+    show: () => void calls.show++,
+    focus: () => void calls.focus++,
+    once: () => {},
+    close: () => {
+      if (state.destroyed || !gate.closeRequested(win)) return
+      if (state.unsaved && !gate.mayUnload(win)) {
+        events.push('refused to unload')
+        return
+      }
+      events.push('closed')
+      closed()
+    },
+    destroy: () => {
+      if (state.destroyed) return
+      events.push('destroyed')
+      closed()
+    }
+  }
+  const app = {
+    quit: (): void => {
+      if (state.tornDown) return
+      if (!gate.quitRequested()) return
+      state.tornDown = true
+      state.quitBeganAt ??= performance.now()
+      events.push('torn down')
+      win.close()
+      state.exited = state.destroyed
+    }
+  }
+  const gate = createSaveBeforeQuit<ClosingWindow>({
+    mainWindow: () => (state.destroyed ? null : win),
+    requestSave: (_win, requestId) => void requests.push(requestId),
+    ask: (_win, { quits, signal }) =>
+      new Promise((resolve) => {
+        dialogs.push({ quits, signal, answer: resolve })
+        signal.addEventListener('abort', () => resolve('stay'))
+      }),
+    closingQuits: platform !== 'darwin',
+    quit: app.quit,
+    changeLost: () => void events.push('change lost')
+  })
+  const restart = vi.fn()
+  const focus = createMainWindowFocus({
+    mainWindow: () => (state.destroyed ? null : win),
+    recoveryWindow: () => null,
+    startupFinished: () => true,
+    quitBeganAt: () => state.quitBeganAt,
+    now: () => performance.now(),
+    create: () => win,
+    navigate: () => {},
+    restart
+  })
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+  return {
+    app,
+    calls,
+    dialogs,
+    events,
+    focus,
+    gate,
+    requests,
+    restart,
+    settle,
+    state,
+    win,
+    type: () => {
+      state.unsaved = true
+      gate.reportUnsaved(true)
+    },
+    // The page's answer to the newest request.
+    answer: async (saved: boolean) => {
+      if (saved) state.unsaved = false
+      gate.answerSave(requests[requests.length - 1], saved)
+      await settle()
+    }
+  }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: [
+      'setTimeout',
+      'clearTimeout',
+      'setInterval',
+      'clearInterval',
+      'setImmediate',
+      'clearImmediate',
+      'performance'
+    ]
+  })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+function withNote(options?: Parameters<typeof fakeApp>[0]) {
+  const fake = fakeApp(options)
+  fake.gate.reportUnsaved(false)
+  fake.type()
+  return fake
+}
+
+describe('a quit with an unsaved note', () => {
+  it('tears nothing down until the note is saved, then exits with no dialog', async () => {
+    const { app, answer, dialogs, events, requests, state } = withNote()
+
+    app.quit()
+    expect(requests).toHaveLength(1)
+    expect(events).toEqual([])
+
+    await answer(true)
+    expect(events).toEqual(['torn down', 'closed'])
+    expect(state.exited).toBe(true)
+    expect(dialogs).toEqual([])
+  })
+
+  it('asks the page even when it last reported nothing unsaved', async () => {
+    const { app, answer, events, gate, requests, state } = fakeApp()
+    gate.reportUnsaved(false)
+    // Typed, and the report has not arrived yet.
+    state.unsaved = true
+
+    app.quit()
+    expect(requests).toHaveLength(1)
+    await answer(true)
+    expect(events).toEqual(['torn down', 'closed'])
+  })
+
+  it('goes on at once while no page has reported', () => {
+    const { app, events, requests } = fakeApp()
+    app.quit()
+    expect(requests).toEqual([])
+    expect(events).toEqual(['torn down', 'closed'])
+  })
+
+  it('does not close a window over text typed after the answer', async () => {
+    const { app, answer, events, state } = withNote()
+    app.quit()
+    state.unsaved = true
+    await answer(true)
+    state.unsaved = true
+    expect(events).not.toContain('refused to unload')
+    expect(state.exited).toBe(true)
+  })
+
+  it('exits without the change when the save fails and the Operator gives it up', async () => {
+    const { app, answer, dialogs, events, settle, state } = withNote()
+    app.quit()
+    await answer(false)
+    expect(dialogs).toHaveLength(1)
+    expect(dialogs[0].quits).toBe(true)
+    expect(events).toEqual([])
+
+    dialogs[0].answer('lose')
+    await settle()
+    expect(events).toEqual(['change lost', 'torn down', 'closed'])
+    expect(state.exited).toBe(true)
+  })
+
+  it('leaves everything as it was after Stay, and a later quit works', async () => {
+    const { app, answer, dialogs, events, requests, settle, state } = withNote()
+    app.quit()
+    await answer(false)
+    dialogs[0].answer('stay')
+    await settle()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(events).toEqual([])
+    expect(state).toMatchObject({ destroyed: false, tornDown: false, quitBeganAt: null })
+
+    app.quit()
+    expect(requests).toHaveLength(2)
+    await answer(true)
+    expect(events).toEqual(['torn down', 'closed'])
+  })
+
+  it('asks the Operator when the page does not answer in time', async () => {
+    const { app, dialogs, events, gate, requests, settle } = withNote()
+    app.quit()
+    await vi.advanceTimersByTimeAsync(SAVE_ANSWER_MS - 1)
+    expect(dialogs).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(dialogs).toHaveLength(1)
+    // Too late to count: the dialog is up.
+    gate.answerSave(requests[0], true)
+    await settle()
+    expect(events).toEqual([])
+  })
+
+  // A process that was blocked past the limit runs one timer callback before it reads the answer.
+  it('reads an answer that was held up while this process was blocked', async () => {
+    const { answer, app, dialogs, state } = withNote()
+    app.quit()
+    await vi.advanceTimersToNextTimerAsync()
+    expect(dialogs).toEqual([])
+    await answer(true)
+    expect(state.exited).toBe(true)
+  })
+
+  it('quits a page that hangs with nothing unsaved, with no dialog', async () => {
+    const { app, dialogs, events, gate } = fakeApp()
+    gate.reportUnsaved(false)
+    app.quit()
+    await vi.advanceTimersByTimeAsync(SAVE_ANSWER_MS)
+    expect(dialogs).toEqual([])
+    expect(events).toEqual(['destroyed', 'torn down'])
+  })
+
+  it('starts one save for a quit asked for twice', async () => {
+    const { app, answer, dialogs, requests } = withNote()
+    app.quit()
+    app.quit()
+    await answer(false)
+    app.quit()
+    expect(requests).toHaveLength(1)
+    expect(dialogs).toHaveLength(1)
+  })
+
+  it('stops waiting for a page that has crashed', async () => {
+    const { app, dialogs, gate, settle, win } = withNote()
+    app.quit()
+    gate.rendererReplaced(win)
+    await settle()
+    expect(dialogs).toHaveLength(1)
+  })
+
+  it('does not wait for the page of a reloaded window until it reports', () => {
+    const { app, gate, requests, state, win } = withNote()
+    state.unsaved = false
+    gate.rendererReplaced(win)
+    app.quit()
+    expect(requests).toEqual([])
+  })
+})
+
+describe('a launch during the save step', () => {
+  it('focuses the window however long the dialog is open, and after Stay', async () => {
+    const { app, answer, calls, dialogs, focus, restart, settle } = withNote()
+    app.quit()
+    focus.focusOrCreate()
+    expect(calls).toEqual({ show: 1, focus: 1 })
+
+    await answer(false)
+    await vi.advanceTimersByTimeAsync(STUCK_QUIT_MS * 3)
+    focus.focusOrCreate()
+    expect(calls).toEqual({ show: 2, focus: 2 })
+
+    dialogs[0].answer('stay')
+    await settle()
+    await vi.advanceTimersByTimeAsync(STUCK_QUIT_MS * 3)
+    focus.focusOrCreate()
+    expect(calls).toEqual({ show: 3, focus: 3 })
+    expect(restart).not.toHaveBeenCalled()
+  })
+
+  it('counts the 10 seconds from the end of the save step', async () => {
+    const { app, answer, dialogs, settle, state } = withNote()
+    app.quit()
+    await answer(false)
+    await vi.advanceTimersByTimeAsync(STUCK_QUIT_MS)
+    const decided = performance.now()
+    dialogs[0].answer('lose')
+    await settle()
+    expect(state.quitBeganAt).toBe(decided)
+  })
+})
+
+describe('closing the window', () => {
+  it('saves first, then closes and quits', async () => {
+    const { answer, events, win } = withNote()
+    win.close()
+    expect(events).toEqual([])
+    await answer(true)
+    expect(events).toEqual(['closed', 'torn down'])
+  })
+
+  it('quits when the change is given up, and keeps the window after Stay', async () => {
+    const { answer, dialogs, events, settle, win } = withNote()
+    win.close()
+    await answer(false)
+    expect(dialogs[0].quits).toBe(true)
+    dialogs[0].answer('stay')
+    await settle()
+    expect(events).toEqual([])
+
+    win.close()
+    await answer(false)
+    dialogs[1].answer('lose')
+    await settle()
+    expect(events).toEqual(['change lost', 'torn down', 'closed'])
+  })
+
+  it('closes only the window on macOS, and says so', async () => {
+    const { answer, dialogs, events, settle, win } = withNote({ platform: 'darwin' })
+    win.close()
+    await answer(false)
+    expect(dialogs[0].quits).toBe(false)
+    dialogs[0].answer('lose')
+    await settle()
+    expect(events).toEqual(['change lost', 'closed'])
+  })
+
+  it('becomes a quit when one is asked for meanwhile', async () => {
+    const { app, answer, events, win } = withNote({ platform: 'darwin' })
+    win.close()
+    app.quit()
+    await answer(true)
+    expect(events).toEqual(['torn down', 'closed'])
+  })
+})
+
+describe('a quit nobody can answer a dialog for', () => {
+  it('saves and exits', async () => {
+    const { answer, events, gate } = withNote()
+    gate.quitUnattended()
+    expect(events).toEqual([])
+    await answer(true)
+    expect(events).toEqual(['torn down', 'closed'])
+  })
+
+  it.each([
+    ['fails', ['torn down', 'closed'], (fake: ReturnType<typeof withNote>) => fake.answer(false)],
+    // The window goes first: a page that hangs would stay open over the closed database.
+    ['has no answer', ['destroyed', 'torn down'], () => vi.advanceTimersByTimeAsync(SAVE_ANSWER_MS)]
+  ])('exits without the change, and with no dialog, when the save %s', async (_, after, end) => {
+    const fake = withNote()
+    fake.gate.quitUnattended()
+    await end(fake)
+    expect(fake.dialogs).toEqual([])
+    expect(fake.events).toEqual(['change lost', ...after])
+  })
+
+  it('takes away a dialog that is open', async () => {
+    const { app, answer, dialogs, events, gate, settle } = withNote()
+    app.quit()
+    await answer(false)
+    gate.quitUnattended()
+    await settle()
+    expect(dialogs[0].signal.aborted).toBe(true)
+    expect(events).toEqual(['change lost', 'torn down', 'closed'])
+  })
+
+  it('saves without quitting when the session only may end', async () => {
+    const { answer, events, gate, requests, state } = withNote()
+    gate.saveNow()
+    expect(requests).toHaveLength(1)
+    await answer(true)
+    expect(events).toEqual([])
+    expect(state.destroyed).toBe(false)
+  })
+})
+
+describe('an update install', () => {
+  // electron-updater starts the installer and quits in a setImmediate.
+  const installer = (fake: ReturnType<typeof withNote>, starts = true) =>
+    vi.fn(() => {
+      fake.events.push('installer')
+      if (starts) setImmediate(fake.app.quit)
+    })
+
+  it('starts the installer only once the note is saved', async () => {
+    const fake = withNote()
+    const install = installer(fake)
+    fake.gate.beforeInstall(install)
+    expect(install).not.toHaveBeenCalled()
+    await fake.answer(true)
+    await fake.answer(true)
+    expect(fake.events).toEqual(['installer', 'torn down', 'closed'])
+  })
+
+  it('does not start it after Stay', async () => {
+    const fake = withNote()
+    const install = installer(fake)
+    fake.gate.beforeInstall(install)
+    await fake.answer(false)
+    fake.dialogs[0].answer('stay')
+    await fake.settle()
+    expect(install).not.toHaveBeenCalled()
+    expect(fake.events).toEqual([])
+  })
+
+  it('asks once when the change is given up', async () => {
+    const fake = withNote()
+    fake.gate.beforeInstall(installer(fake))
+    await fake.answer(false)
+    fake.dialogs[0].answer('lose')
+    await fake.settle()
+    await fake.settle()
+    expect(fake.dialogs).toHaveLength(1)
+    expect(fake.events).toEqual(['change lost', 'installer', 'torn down', 'closed'])
+  })
+
+  it('asks again at the next quit when the installer did not start', async () => {
+    const fake = withNote()
+    fake.gate.beforeInstall(installer(fake, false))
+    await fake.answer(false)
+    fake.dialogs[0].answer('lose')
+    await fake.settle()
+    await fake.settle()
+    fake.app.quit()
+    expect(fake.requests).toHaveLength(2)
+    expect(fake.events).toEqual(['change lost', 'installer'])
+  })
+})

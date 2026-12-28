@@ -88,7 +88,7 @@ describe('makeTreeWritable', () => {
     write('outside/kept.txt', ['kept'])
     chmodSync(join(repo, 'outside/kept.txt'), 0o444)
     mkdirSync(join(repo, 'tree'))
-    // A junction, because Windows lets an ordinary user create one; other platforms ignore the type.
+    // A junction, because Windows lets an ordinary user create one; elsewhere the type is ignored.
     symlinkSync(join(repo, 'outside'), join(repo, 'tree/link'), 'junction')
     makeTreeWritable(join(repo, 'tree'))
     expect(isWritable('outside/kept.txt')).toBe(false)

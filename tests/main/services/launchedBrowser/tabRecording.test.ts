@@ -415,7 +415,9 @@ describe('tab recording', () => {
   it('lets a crashed tab go until it loads again', async () => {
     const { recording, page } = setUp()
     document(page, 'D1', 'https://a.test/')
+    const beforeCrash = recording.navigationId()
     recording.crashed()
+    expect(recording.navigationId()).not.toBe(beforeCrash)
     expect(recording.isCrashed()).toBe(true)
     expect(recording.committedUrl()).toBeUndefined()
     document(page, 'D2', 'https://a.test/')

@@ -363,7 +363,9 @@ describe('Capture Lifecycle: the launched route', () => {
     expect(events.at(-1)).toMatchObject({
       type: 'failed',
       source: 'launched',
-      error: expect.stringMatching(/^(?!Error: )./)
+      error: expect.stringMatching(
+        /^The capture entry fails the strict schema, so it was not signed: /
+      )
     })
     expect(listCaptures(caseId)).toEqual([])
   })

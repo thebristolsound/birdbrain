@@ -317,6 +317,7 @@ describe('captureServer', () => {
   it('POST /api/session/start fails without active case', async () => {
     const res = await serverPost('/api/session/start')
     expect(res.status).toBe(400)
+    expect(await readJson(res)).toEqual({ error: 'No Active Case' })
   })
 
   it('POST /api/session/start and /stop manage session state', async () => {

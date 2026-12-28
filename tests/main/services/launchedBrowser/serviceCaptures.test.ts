@@ -433,7 +433,10 @@ describe('clicked Captures in the launched browser', () => {
     await settle()
     expect(h.tabs()[0]).toMatchObject({ targetId: 'first-tab', refusal: 'not-http' })
     const status = await h.service.capture('first-tab', { scrollToLoad: false })
-    expect(status.state === 'open' && status.browser.capture).toMatchObject({ state: 'refused' })
+    expect(status.state === 'open' && status.browser.capture).toMatchObject({
+      state: 'refused',
+      message: 'http and https pages only'
+    })
     expect(h.capture).not.toHaveBeenCalled()
   })
 
@@ -1373,6 +1376,10 @@ describe('the connection each launched Capture states', () => {
     '--remote-debugging-port, a port on the loopback address that other programs on this ' +
     'computer could also connect to.'
 
+  const HTTP_CACHE_SENTENCE =
+    "The browser's HTTP cache was disabled with Network.setCacheDisabled on every recorded target " +
+    'for the whole Capture Session. A service worker can still answer from its own storage.'
+
   it.each([
     ['pipe', PIPE_SENTENCE],
     ['port', PORT_SENTENCE]
@@ -1385,6 +1392,7 @@ describe('the connection each launched Capture states', () => {
       await h.service.capture('first-tab', { scrollToLoad: false })
       const [input] = h.capture.mock.calls[0]
       expect(input.writer.warcinfo?.transport).toBe(sentence)
+      expect(input.writer.warcinfo?.['http-cache']).toBe(HTTP_CACHE_SENTENCE)
       expect(h.admitted[0].browser.connection).toBe(connection)
       await h.service.endCaptureSession()
     }

@@ -93,9 +93,10 @@ export function WaybackCompare({ capture }: Props) {
 
         <div className="@container/snapshot flex min-w-[300px] flex-1 flex-col overflow-hidden">
           {/* As the accepted drawing has it (#898): below 420 pixels the label shortens to
-              "Snapshot" and the count takes a line of its own under this one. Only the date
-              truncates; the label and the count never do. */}
-          <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface px-3 py-2 @min-[420px]/snapshot:flex-nowrap">
+              "Snapshot", and only the date truncates; the label and the count never do. The
+              count takes a line of its own below 500 pixels, not the drawing's 420, so that its
+              longer words do not push Open out of the pane (#2453). */}
+          <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface px-3 py-2 @min-[500px]/snapshot:flex-nowrap">
             <span
               data-testid="wayback-snapshot-label"
               title={WAYBACK_NONEVIDENCE_HINT}
@@ -111,9 +112,9 @@ export function WaybackCompare({ capture }: Props) {
               <span
                 data-testid="wayback-blocked-count"
                 title={WAYBACK_BLOCKED_HINT}
-                className="order-last basis-full whitespace-nowrap text-[11px] tabular-nums text-text-muted @min-[420px]/snapshot:order-none @min-[420px]/snapshot:basis-auto @min-[420px]/snapshot:shrink-0"
+                className="order-last basis-full whitespace-nowrap text-[11px] tabular-nums text-text-muted @min-[500px]/snapshot:order-none @min-[500px]/snapshot:basis-auto @min-[500px]/snapshot:shrink-0"
               >
-                <span aria-hidden className="hidden @min-[420px]/snapshot:inline">
+                <span aria-hidden className="hidden @min-[500px]/snapshot:inline">
                   ·{' '}
                 </span>
                 {blockedRequestsLabel(shownBlocked.count, shownBlocked.loading)}

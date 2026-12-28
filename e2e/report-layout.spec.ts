@@ -170,14 +170,15 @@ async function exportPackage(
 // Each rule breaks the exported report in one way that the check has to see.
 const DEFECTS: { name: string; css: string; rule: Violation['rule']; where: string }[] = [
   {
-    name: 'the #633 grid, on the elements it shattered',
+    // Today's step number is out of the flow, so the bold title takes the 20pt cell.
+    name: 'the #633 grid with the step number of today',
     css: '.steps > li { display: grid; grid-template-columns: 20pt 1fr; }',
     rule: 'narrow-box',
     where: 'LI. > STRONG.'
   },
   {
-    // The step number took the first cell then, which put the prose in the 20pt column.
-    name: 'the #633 grid, on the prose between them',
+    // #633 as it shipped: the number took the first cell, which put the prose in the 20pt column.
+    name: 'the #633 grid with the step number it had',
     css: `.steps > li { display: grid; grid-template-columns: 20pt 1fr; }
       .steps > li::before { position: static; }`,
     rule: 'shattered-text',

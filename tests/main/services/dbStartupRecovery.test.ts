@@ -1460,16 +1460,88 @@ describe('startup recovery of an unreadable database', () => {
         expect(readFileSync(dbPath)).toEqual(UNREADABLE)
       })
 
-      it('creates no database when the file is gone on the next launch', async () => {
-        await endAtTheRename()
-        rmSync(dbPath)
-        const recovery = nextLaunch()
+      // The maintainer's ruling of 2026-12-27 on #429: with the file gone and a copy stored,
+      // this launch offers the restore and the empty start too.
+      describe('when the file is gone on the next launch', () => {
+        beforeEach(async () => {
+          await endAtTheRename()
+          rmSync(dbPath)
+        })
 
-        expect(recovery.startAsIs()).toEqual({ status: 'unreadable' })
-        expect(await recovery.restore(OLDER)).toEqual({ status: 'copy_failed', cause: 'unknown' })
+        it('creates no database by itself', () => {
+          expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+          expect(nextLaunch().startAsIs()).toEqual({ status: 'unreadable' })
 
-        expect(existsSync(dbPath)).toBe(false)
-        expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+          expect(existsSync(dbPath)).toBe(false)
+          expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        })
+
+        it('restores a copy, and removes the marker', async () => {
+          const kept = keptCopies()
+          const errors: string[] = []
+
+          expect(await nextLaunch(errors).restore(OLDER)).toEqual({ status: 'restored' })
+
+          expect(markerOf(dbPath)).toBe('older')
+          expect(existsSync(markerPath())).toBe(false)
+          expect(keptCopies()).toEqual(kept)
+          expect(startupDatabaseState(dbPath)).toBe('intact')
+          expect(errors).toEqual([])
+        })
+
+        it('starts empty, creates no file itself, and removes the marker', async () => {
+          const copies = readdirSync(snapshotDir)
+
+          expect(await nextLaunch().startEmpty()).toEqual({ status: 'started' })
+
+          expect(readdirSync(dir)).toEqual([basename(snapshotDir)])
+          expect(readdirSync(snapshotDir)).toEqual(copies)
+        })
+
+        it('keeps leftover logs before a restore, and before an empty start', async () => {
+          const log = join(snapshotDir, 'unreadable-database-2026-12-07T09-00-00-000Z.db-wal')
+          for (const run of ['restore', 'startEmpty'] as const) {
+            rmSync(dbPath, { force: true })
+            writeFileSync(`${dbPath}-wal`, UNREADABLE)
+
+            expect((await nextLaunch()[run](NEWER)).status).toMatch(/^(restored|started)$/)
+
+            expect(existsSync(`${dbPath}-wal`)).toBe(false)
+            expect(readFileSync(log)).toEqual(UNREADABLE)
+            rmSync(log)
+          }
+        })
+
+        it('keeps the marker bytes when a restore fails at the rename again', async () => {
+          fsHooks.failOn = failRename
+
+          expect(await nextLaunch().restore(OLDER)).toEqual({ status: 'ended', keptCopyPath: null })
+
+          expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+          expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+        })
+
+        it('offers no empty start with no copy stored, and keeps the marker', async () => {
+          removeSnapshots()
+
+          expect(await nextLaunch().startEmpty()).toEqual({ status: 'not_offered' })
+
+          expect(existsSync(dbPath)).toBe(false)
+          expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        })
+
+        it.each<[string, () => void]>([
+          ['an unreadable file', () => writeFileSync(dbPath, UNREADABLE)],
+          ['a database that reads', () => writeDb(dbPath, 'came back', 47)]
+        ])('refuses the empty start on %s that is there, and keeps the marker', async (_, put) => {
+          put()
+          const found = readFileSync(dbPath)
+
+          expect(await nextLaunch().startEmpty()).toEqual({ status: 'file_present' })
+
+          expect(readFileSync(dbPath)).toEqual(found)
+          expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        })
       })
 
       it('keeps naming the first copy when a restore on the next launch ends it again', async () => {

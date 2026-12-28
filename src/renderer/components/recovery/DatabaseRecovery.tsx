@@ -80,8 +80,13 @@ const FOOT = 'flex items-center justify-between gap-2'
 // The path of a kept write-ahead log or its index, kept where no database file was left.
 const KEPT_LOG = /-(wal|shm)$/
 
-// Whether the window shows its missing-file texts and offers the empty start.
-const isMissing = ({ databaseMissing }: DbRecoveryState): boolean => databaseMissing === true
+const isFileGone = ({ databaseMissing, earlierFailure }: DbRecoveryState): boolean =>
+  databaseMissing === true || earlierFailure?.database === 'missing'
+
+// Whether the window shows its missing-file texts and offers the empty start. After an earlier
+// failed restore it needs a stored copy too (the ruling of 2026-12-27 on #429).
+const isMissing = (state: DbRecoveryState): boolean =>
+  isFileGone(state) && (state.databaseMissing === true || state.snapshots.length > 0)
 
 const EARLIER_LEAD = 'A restore failed on an earlier start and may have changed the database file.'
 
@@ -168,7 +173,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   const { snapshots, databasePath, copiesFolderExists, earlierFailure } = state
   const missing = isMissing(state)
   const canStartAsIs = earlierFailure?.database === 'reads' && !startRefused
-  const canRestore = earlierFailure?.database !== 'missing' && snapshots.length > 0
+  const canRestore = snapshots.length > 0
   // After an earlier failed restore the file that gets copied first may be one that reads.
   const fileToCopy = earlierFailure ? 'the database file as it is now' : 'the unreadable file'
   const chosen = snapshots.find(({ fileName }) => fileName === selected) ?? null
@@ -199,14 +204,16 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
 
   // Back to the list of a missing file, which may not be missing any more: the state is read
   // again, and the list follows what is there now.
-  const backToFreshList = async (noticeFor: (fileThere: boolean) => Notice): Promise<void> => {
+  const backToFreshList = async (
+    noticeFor: (fileThere: boolean, fresh: DbRecoveryState) => Notice
+  ): Promise<void> => {
     const fresh = await birdbrain.dbRecovery.state().catch(() => null)
     if (!fresh) return setLoadFailed(true)
-    const fileThere = !isMissing(fresh)
+    const fileThere = !isFileGone(fresh)
     setState(fresh)
     // What failed until now found no file and replaced none, so it changed nothing of this one.
     if (fileThere) setRestoreFailed(false)
-    backToList(noticeFor(fileThere), refused, fresh.snapshots)
+    backToList(noticeFor(fileThere, fresh), refused, fresh.snapshots)
   }
 
   const ended = (path: string | null): void => {
@@ -226,9 +233,11 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       setRestoreTried(true)
       setRestoreFailed(true)
       if (missing) {
-        return void backToFreshList((fileThere) => ({
-          kind: fileThere ? 'restore_failed_file_present' : 'restore_failed'
-        }))
+        return void backToFreshList((fileThere, fresh) => {
+          if (fileThere) return { kind: 'restore_failed_file_present' }
+          // With the copies gone too, the screen after an earlier failure offers only to quit.
+          return { kind: isMissing(fresh) ? 'restore_failed' : 'start_failed' }
+        })
       }
       return backToList({ kind: 'restore_failed' })
     }
@@ -290,7 +299,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
         `The copy from ${copyDate(notice.snapshot.createdAt, 'day')} could not be read. ` +
           `Nothing was replaced.${selected ? ' Choose another copy.' : ''}`}
       {notice.kind === 'copy_failed' &&
-        (missing
+        (isFileGone(state)
           ? 'Nothing was changed. Birdbrain could not copy what is left of the database to the ' +
             `copies folder${COPY_FAILURE[notice.cause]}`
           : `Nothing was replaced. Birdbrain could not copy ${fileToCopy} to the copies ` +
@@ -608,7 +617,9 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   } else if (earlierFailure) {
     const { database, keptCopyPath: earlierCopy, keptCopyFound } = earlierFailure
     let next = 'Birdbrain cannot read the file. Restore a copy to start Birdbrain, or quit.'
-    if (database === 'missing') {
+    if (missing) {
+      next = 'The file is not there now. Restore a copy, start with an empty database, or quit.'
+    } else if (database === 'missing') {
       next =
         'The file is not there now, and Birdbrain will not create a new one in its place. ' +
         'Quit to leave everything as it is.'
@@ -668,6 +679,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
                 Start on the file as it is
               </button>
             )}
+            {missing && startEmptyButton}
             {canRestore && restoreButton}
           </span>
         </div>

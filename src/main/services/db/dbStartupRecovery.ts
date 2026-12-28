@@ -396,10 +396,11 @@ export interface UnreadableDatabaseRecovery {
  * operator chooses there between a restore and the file as it is, so a file that
  * reads is copied and restored over like any other, and `startAsIs` is offered.
  *
- * `missing` is a launch that found no file (#429). A restore then has only
- * leftover sidecars to keep, and stops when a file or a sidecar that was not kept
- * is there before the replace. One that fails after its last check ends the
- * recovery and leaves no marker, because the marker names a copy of a database.
+ * `missing` is a launch that found no file (#429). While there is none, there and on
+ * a `restore_ended` launch, a restore has only leftover sidecars to keep, and stops
+ * when a file or a sidecar that was not kept is there before the replace. One that
+ * fails after its last check ends the recovery and writes no marker, because the
+ * marker names a copy of a database. `startEmpty` is offered there too.
  *
  * `keep`, `restore` and `startEmpty` wait on the disk, so the window can call again before one
  * answers. Until it does, every call is refused with `RecoveryBusyError` and
@@ -486,7 +487,7 @@ export function createUnreadableDatabaseRecovery(
     if (launch !== 'restore_ended' && isIntactDatabase(dbPath)) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
-      const logsAlone = launch === 'missing' && !isFileThere(dbPath)
+      const logsAlone = launch !== 'unreadable' && !isFileThere(dbPath)
       return { status: 'copied', kept: await (logsAlone ? keepLogs() : keepDatabase()) }
     } catch (err) {
       return copyFailed(err)

@@ -1836,8 +1836,10 @@ if [ "$required_tokens" -eq 0 ] && [ "$receipt_tokens" -eq 0 ]; then
     note 'the signed manifest carries no RFC 3161 token, so it makes no trusted-time claim'
   fi
 elif [ ! -f "$TSA_ROOT" ]; then
-  note "$TSA_ROOT is absent: this case was configured with a non-default timestamp authority"
-  note "obtain that authority's own root and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile"
+  # The export encloses the root by the setting at export, whichever authority
+  # signed the token, so nothing here says who that was.
+  note "$TSA_ROOT is absent: Birdbrain was set to a non-default authority at export, and no anchor is bundled"
+  note "obtain the root of the authority that signed the token yourself and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile"
   incomplete "$((required_tokens + receipt_tokens)) signed token(s) were not verified: no anchor is enclosed for this script to name"
 elif openssl x509 -in "$TSA_ROOT" -noout -subject -issuer -fingerprint -sha256 \\
   >"$tmp/anchor.txt" 2>&1; then

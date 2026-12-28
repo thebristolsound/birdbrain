@@ -2794,7 +2794,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 
   // The export encloses the root by the setting it runs under, whatever authority signed.
   it.skipIf(!RUNS)(
-    'both documents send a reader with no root to the authority that signed the token',
+    'both documents and verify.sh send a reader with no root to the authority that signed the token',
     async () => {
       const { id, hash } = await ingestUnstamped()
       appendStamp(bindingToken(hash), hash)
@@ -2823,6 +2823,17 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         )
         expect(flat).toContain('Never use `tsa-intermediates.pem` as `-CAfile`')
       }
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(3)
+      expect(output).toContain(
+        '   tsa-root.pem is absent: Birdbrain was set to a non-default authority at export, and ' +
+          'no anchor is bundled\n' +
+          '   obtain the root of the authority that signed the token yourself and re-run the ' +
+          'step 6b command from VERIFY.md with it as -CAfile\n' +
+          '   INCOMPLETE [step 6] 1 signed token(s) were not verified: no anchor is enclosed for ' +
+          'this script to name\n'
+      )
+      expect(output).not.toContain('this case was configured')
       // The signing authority's root, supplied by the reader, is the one that settles it.
       writeFileSync(root, bundled)
       for (const text of documents) expect(followByHand(text, dir, hash).verdict).toBe('pass')

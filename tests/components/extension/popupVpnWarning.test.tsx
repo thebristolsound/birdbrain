@@ -144,7 +144,7 @@ async function pressAgain(): Promise<void> {
   expect((screen.getByRole('button', { name: 'Stop session' }) as HTMLButtonElement).disabled).toBe(
     false
   )
-  expect(screen.getByText(/Right-click the page to capture/)).toBeTruthy()
+  expect(screen.getByText('For a scrolling screenshot, right-click the page.')).toBeTruthy()
 
   fireEvent.click(again)
   await waitFor(() => expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(2))
@@ -212,7 +212,7 @@ describe('the VPN warning in the popup', () => {
     )
     expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
-    expect(screen.queryByText(/Right-click the page to capture/)).toBeNull()
+    expect(screen.queryByText('For a scrolling screenshot, right-click the page.')).toBeNull()
     expect(manualCaptures()).toEqual([])
     expect(sessionStore[OPEN_WARNING_KEY]).toBe(TAB_ID)
   })

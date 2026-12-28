@@ -131,7 +131,7 @@ describe('extension options page', () => {
     await renderPage()
 
     expect(await screen.findByText('Connected')).toBeTruthy()
-    expect(screen.getByText(/Status refreshes every 30 seconds/)).toBeTruthy()
+    expect(screen.getByText('Status refreshes every 30 seconds.')).toBeTruthy()
   })
 
   it('says the app is closed, and what to do about it, when status fails', async () => {
@@ -141,12 +141,26 @@ describe('extension options page', () => {
 
     expect(await screen.findByText('Not connected')).toBeTruthy()
     expect(
-      screen.getByText(/Open the desktop app and this page reconnects on its own/)
+      screen.getByText('Open the desktop app. This page checks again every 30 seconds.')
     ).toBeTruthy()
     expect(screen.getByText('Unavailable while the app is closed')).toBeTruthy()
     // No status means no honest claim about the app's screenshot setting.
     expect(screen.getByText('Unknown')).toBeTruthy()
-    expect(screen.getByText(/Open the desktop app to see the setting/)).toBeTruthy()
+    // The connection note already says to open the app, so nothing repeats it.
+    expect(screen.queryByText(/Open the desktop app to see the setting/)).toBeNull()
+    expect(screen.queryByText(/token is read back/)).toBeNull()
+    expect(document.querySelectorAll('p:empty')).toHaveLength(0)
+  })
+
+  it('says where the screenshot setting is and what it does not change', async () => {
+    await renderPage()
+
+    expect(
+      await screen.findByText(
+        'Set in the app under Settings → Capture. MHTML and page text are captured either way. ' +
+          'Very tall pages may have their screenshots cut short.'
+      )
+    ).toBeTruthy()
   })
 
   it('says the token is not issued yet when the app has not sent one', async () => {

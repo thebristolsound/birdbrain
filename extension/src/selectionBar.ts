@@ -400,7 +400,7 @@ async function showFromSelection(): Promise<void> {
       ? enabled
         ? ''
         : 'Select an active case in Birdbrain first'
-      : 'Birdbrain is not running'
+      : "Can't reach the Birdbrain app"
   }
   render()
 }

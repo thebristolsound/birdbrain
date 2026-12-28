@@ -152,7 +152,7 @@ describe('the popup theme around the status fetch', () => {
       preinit()
       render(<Popup />)
 
-      expect(await screen.findByText("Birdbrain isn't running")).toBeTruthy()
+      expect(await screen.findByText("Can't reach the Birdbrain app")).toBeTruthy()
       expect(isDark()).toBe(dark)
       expect(localStorage.getItem('bb-theme')).toBeNull()
     }

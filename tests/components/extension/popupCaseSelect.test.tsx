@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The rebuilt extension popup (#387): the "Logging to" case select over the one
+// The rebuilt extension popup (#387): the "Active Case" select over the one
 // global active case, the no-case single-row select, and the page-status block.
 //
 // Lives under tests/components/ because that is the only .tsx glob the jsdom
@@ -131,7 +131,7 @@ describe('popup case select', () => {
   it('fronts with the active case and offers the full list under "Set active case"', async () => {
     await renderPopup()
 
-    expect(await screen.findByText('Logging to')).toBeTruthy()
+    expect(await screen.findByText('Active Case')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
 
     const menu = screen.getByRole('menu')
@@ -140,11 +140,13 @@ describe('popup case select', () => {
     // The footnote is the whole reason per-tab binding was withdrawn: there is
     // one active case and the app follows it.
     expect(
-      within(menu).getByText('One active case — switching here switches the Birdbrain app too.')
+      within(menu).getByText(
+        "Also sets the app's Active Case, except while a launched browser is open."
+      )
     ).toBeTruthy()
   })
 
-  it('activates the picked case and shows it as the one being logged to', async () => {
+  it('activates the picked case and shows it as the Active Case', async () => {
     await renderPopup()
     fireEvent.click(await screen.findByRole('button', { name: /Operation Nightjar/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
@@ -177,17 +179,28 @@ describe('popup case select', () => {
     await renderPopup()
 
     expect(await screen.findByText('No case selected')).toBeTruthy()
+    expect(screen.queryByText(/being logged/)).toBeNull()
+    expect(
+      screen.getByText(
+        'The extension sends what you capture or select only to the Birdbrain app on this computer.'
+      )
+    ).toBeTruthy()
     // The prototype replaced the old link-out to the app with this control, so
     // there must be no "open the app to choose" escape hatch here.
     fireEvent.click(screen.getByRole('button', { name: /Select a case/ }))
     const list = screen.getByRole('listbox')
     expect(within(list).getByRole('option', { name: /Operation Nightjar/ })).toBeTruthy()
+    expect(
+      within(list).getByText(
+        "Also sets the app's Active Case, except while a launched browser is open."
+      )
+    ).toBeTruthy()
 
     fireEvent.click(within(list).getByRole('option', { name: /Kestrel/ }))
     await waitFor(() =>
       expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b', expect.any(AbortSignal))
     )
-    expect(await screen.findByText('Logging to')).toBeTruthy()
+    expect(await screen.findByText('Active Case')).toBeTruthy()
   })
 
   it('says so plainly when the app has no cases yet', async () => {
@@ -195,13 +208,13 @@ describe('popup case select', () => {
     vi.mocked(getCases).mockResolvedValue([])
     await renderPopup()
 
-    expect(await screen.findByText(/No cases yet/)).toBeTruthy()
+    expect(await screen.findByText('No cases yet. Create one in the Birdbrain app.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Select a case/ })).toBeNull()
   })
 
   it('points the gear at the extension options page and offers no session toggle', async () => {
     await renderPopup()
-    await screen.findByText('Logging to')
+    await screen.findByText('Active Case')
 
     fireEvent.click(screen.getByRole('button', { name: 'Extension options' }))
     expect(openOptionsPage).toHaveBeenCalledTimes(1)
@@ -228,11 +241,12 @@ describe('popup case select', () => {
     vi.mocked(getStatus).mockRejectedValueOnce(new Error('ECONNREFUSED'))
     await renderPopup()
 
-    expect(await screen.findByText("Birdbrain isn't running")).toBeTruthy()
+    expect(await screen.findByText("Can't reach the Birdbrain app")).toBeTruthy()
+    expect(screen.getByText('Open the desktop app, then retry.')).toBeTruthy()
     vi.mocked(getStatus).mockResolvedValue(status())
     fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
 
-    expect(await screen.findByText('Logging to')).toBeTruthy()
+    expect(await screen.findByText('Active Case')).toBeTruthy()
   })
 })
 
@@ -414,11 +428,11 @@ describe('a Case switch and the Capture after it', () => {
       await renderPopup()
       await pickFromList()
       expect(trigger(/Switching/).disabled).toBe(true)
-      expect(screen.queryByText('Logging to')).toBeNull()
+      expect(screen.queryByText('Active Case')).toBeNull()
 
       appHolds(KESTREL)
       await act(async () => held.reply({ status: 'ok', case: KESTREL }))
-      expect(await screen.findByText('Logging to')).toBeTruthy()
+      expect(await screen.findByText('Active Case')).toBeTruthy()
       expect(trigger(/Kestrel/)).toBeTruthy()
     })
 
@@ -454,7 +468,7 @@ describe('a Case switch and the Capture after it', () => {
       expect(signal.aborted).toBe(true)
       expect(screen.getByRole('button', { name: 'Switching' })).toBeTruthy()
       await act(() => vi.advanceTimersByTimeAsync(10_000))
-      expect(screen.getByText("Birdbrain isn't running")).toBeTruthy()
+      expect(screen.getByText("Can't reach the Birdbrain app")).toBeTruthy()
       expect(screen.queryByText('Operation Nightjar')).toBeNull()
 
       // A reply this late names nothing.
@@ -493,12 +507,12 @@ describe('a Case switch and the Capture after it', () => {
     await renderPopup()
     await pickKestrel()
 
-    expect(await screen.findByText("Birdbrain isn't running")).toBeTruthy()
+    expect(await screen.findByText("Can't reach the Birdbrain app")).toBeTruthy()
     const types = () => sentMessages.map((m) => m.type)
     expect(types()).not.toContain('CASE_ACTIVATED')
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
-    expect(await screen.findByText('Logging to')).toBeTruthy()
+    expect(await screen.findByText('Active Case')).toBeTruthy()
     await waitFor(() => expect(types()).toContain('CASE_ACTIVATED'))
     // Asked after the background has read the app again, so it counts the new Case's Selectors.
     await waitFor(() =>
@@ -535,6 +549,7 @@ describe('popup page status', () => {
     backgroundReplies = { GET_PAGE_STATUS: pageStatus({ lookupFailed: true }) }
     await renderPopup()
     expect(await screen.findByText('Capture status unavailable')).toBeTruthy()
+    expect(screen.getByText('Reopen the popup to retry.')).toBeTruthy()
   })
 
   it('hides Capture now and says why when the page is ignored by an operator rule', async () => {
@@ -544,10 +559,10 @@ describe('popup page status', () => {
     await renderPopup()
 
     expect(await screen.findByText("This page can't be captured")).toBeTruthy()
-    expect(screen.getByText('Ignored by your rule: secret.example.*')).toBeTruthy()
+    expect(screen.getByText('Ignored by your rule secret.example.*')).toBeTruthy()
     expect(screen.getByText("Selectors don't run on ignored pages.")).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
-    expect(screen.getByText(/Right-click the page to capture/)).toBeTruthy()
+    expect(screen.getByText('For a scrolling screenshot, right-click the page.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Stop/ })).toBeNull()
   })
 
@@ -558,7 +573,9 @@ describe('popup page status', () => {
     await renderPopup()
 
     expect(await screen.findByText("This page can't be captured")).toBeTruthy()
-    expect(screen.getByText('Browser, extension and local pages are always ignored.')).toBeTruthy()
+    expect(
+      screen.getByText('Browser pages, extension pages and local files are never captured.')
+    ).toBeTruthy()
   })
 
   it('reports a stored capture with its manifest index', async () => {
@@ -575,8 +592,24 @@ describe('popup page status', () => {
   it('invites a capture after the stored lookup finds none', async () => {
     await renderPopup()
 
-    expect(await screen.findByText('Not captured yet')).toBeTruthy()
-    expect(screen.getByText('Right-click to capture this page.')).toBeTruthy()
+    const text = await screen.findByText('Not captured yet')
+    expect(screen.queryByText('Right-click to capture this page.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
+    // No empty line between the page status and the selector summary.
+    expect(text.parentElement!.nextElementSibling!.textContent).toBe(
+      'No selectors set for this case.'
+    )
+  })
+
+  it('names a tab with no page and draws no second line', async () => {
+    backgroundReplies = { GET_PAGE_STATUS: pageStatus({ url: null }) }
+    await renderPopup()
+
+    const text = await screen.findByText('No page to capture')
+    expect(screen.queryByText('Open a page in this tab first.')).toBeNull()
+    expect(text.parentElement!.nextElementSibling!.textContent).toBe(
+      'For a scrolling screenshot, right-click the page.'
+    )
   })
 
   it('says the status is unavailable rather than inventing one when nothing answers', async () => {
@@ -597,6 +630,7 @@ describe('popup page status', () => {
     await renderPopup()
 
     expect(await screen.findByText('Checking this page…')).toBeTruthy()
+    expect(screen.getByText('Loading your ignore rules.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
   })
 
@@ -647,8 +681,38 @@ describe('popup page status', () => {
       )
     )
     expect(
-      await screen.findByText('Not captured — ignored by your rule: secret.example.*')
+      await screen.findByText('Not captured: ignored by your rule secret.example.*')
     ).toBeTruthy()
+  })
+
+  it.each<[string, ManualCaptureResponse | undefined, string]>([
+    [
+      'the background does not answer',
+      undefined,
+      'Not captured: the extension did not answer. Try again.'
+    ],
+    [
+      'the ignore rules are still loading',
+      { started: false, blocked: null, notReady: true },
+      'Not captured: your ignore rules are still loading. Try again.'
+    ],
+    [
+      'the built-in list blocks the page',
+      { started: false, blocked: { reason: 'default', pattern: null }, notReady: false },
+      "This page can't be captured."
+    ],
+    [
+      'the tab has no page',
+      { started: false, blocked: null, notReady: false },
+      'Not captured: this tab has no page.'
+    ]
+  ])('says why nothing was captured when %s', async (_why, reply, notice) => {
+    backgroundReplies = { GET_PAGE_STATUS: pageStatus(), MANUAL_CAPTURE: reply }
+    await renderPopup()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(notice)
   })
 
   it('says so when a capture of the page is already running (#963)', async () => {
@@ -666,9 +730,9 @@ describe('popup page status', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
 
     expect(
-      await screen.findByText('Not captured — a capture of this page is already running.')
+      await screen.findByText('Not captured: a capture of this page is already running.')
     ).toBeTruthy()
-    expect(screen.queryByText('Not captured — this tab has no page to capture.')).toBeNull()
+    expect(screen.queryByText('Not captured: this tab has no page.')).toBeNull()
   })
 
   it('shows the capture in flight once the background accepts it', async () => {
@@ -687,7 +751,7 @@ describe('popup page status', () => {
     fireEvent.click(button)
 
     expect(await screen.findByText('Capturing…')).toBeTruthy()
-    expect(screen.getByText('Serializing page and assets')).toBeTruthy()
+    expect(screen.queryByText('Serializing page and assets')).toBeNull()
     // A second click must not queue a second capture of the same page.
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Stop capture' })).toBeTruthy()
@@ -748,7 +812,7 @@ describe('Stop capture and Stop session', () => {
       expect(alerts()).toEqual([STOPPING])
       expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
       expect(sent('SESSION_STOPPED')).toEqual([])
-      expect(dot()).toBe('Recording')
+      expect(dot()).toBe('Session running')
       expect(button('Stop session')).toBeTruthy()
     }
   )
@@ -818,7 +882,7 @@ describe('Stop capture and Stop session', () => {
     expect(sent('STOP_CAPTURE')).toHaveLength(2)
     expect(alerts()).toEqual([STOPPING])
     expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
-    expect(dot()).toBe('Recording')
+    expect(dot()).toBe('Session running')
   })
 
   // #2556: the first Case menu row lies over Stop capture until a pick closes the menu, and Retry
@@ -890,7 +954,7 @@ describe('Stop capture and Stop session', () => {
 
     expect(alerts()).toEqual([CAPTURE_NOT_STOPPED])
     expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
-    expect(dot()).toBe('Recording')
+    expect(dot()).toBe('Session running')
   })
 
   it('shows the session running after a failed Stop session, until one succeeds', async () => {
@@ -899,7 +963,7 @@ describe('Stop capture and Stop session', () => {
     await click('Stop session')
     expect(alerts()).toEqual([SESSION_NOT_STOPPED])
     expect(sent('SESSION_STOPPED')).toEqual([])
-    expect(dot()).toBe('Recording')
+    expect(dot()).toBe('Session running')
     expect((button('Stop session') as HTMLButtonElement).disabled).toBe(false)
 
     // Each action keeps its own message.

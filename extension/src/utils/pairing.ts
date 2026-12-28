@@ -128,7 +128,7 @@ async function openSession({ pairingId, secret }: Pairing): Promise<Session | nu
   if (!res.ok) return null
   const answer = (await res.json()) as SessionOpenAnswer
   const agreed = { ...nonces, appNonce: answer.nonce }
-  // Whoever answered does not hold the secret, so nothing is sent to it.
+  // Whoever answered does not hold the secret, so it gets no token.
   if (!(await checkSession(key, 'app', agreed, answer.proof))) return null
   return { pairingId, token: await deriveSessionToken(key, agreed) }
 }

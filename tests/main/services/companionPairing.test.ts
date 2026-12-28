@@ -374,6 +374,15 @@ describe('the pairings file', () => {
     expect(after.state().pairings.map(({ browser }) => browser)).toEqual(['Chrome', 'Edge'])
   })
 
+  it('goes by its own list once it has written, though the new file is then deleted', async () => {
+    writeFileSync(path, 'damaged')
+    const app = service({ store: pairingFileStore(path) })
+    await paired(app, 'Chrome')
+    rmSync(path)
+    await paired(app, 'Edge')
+    expect(app.state().pairings.map(({ browser }) => browser)).toEqual(['Chrome', 'Edge'])
+  })
+
   it('keeps the earlier pairings when a removal is the next write', async () => {
     const first = service({ store: pairingFileStore(path) })
     const removed = await paired(first, 'Brave')

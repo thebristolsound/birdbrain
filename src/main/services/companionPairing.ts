@@ -173,6 +173,17 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
     if (stored) pairings = stored
   }
 
+  /** Puts the change on disk, then in memory. Throws, without the change, when it cannot. */
+  function save(change: (stored: PairingRecord[]) => PairingRecord[]): void {
+    // What kept the file from being read at the start may have passed, and this write would leave
+    // out the pairings in it.
+    if (unread) load()
+    const changed = change(pairings)
+    store?.write(changed)
+    pairings = changed
+    unread = false
+  }
+
   const isoNow = (): string => new Date(now()).toISOString()
 
   function currentCode(): CodeOnShow | null {
@@ -224,12 +235,9 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
     },
 
     remove(id) {
-      if (unread) load()
-      // On disk first: one still in the file would be back at the next start, so a removal that
-      // failed leaves the browser in the list to be removed again.
-      const kept = pairings.filter((record) => record.id !== id)
-      store?.write(kept)
-      pairings = kept
+      // One still in the file would be back at the next start, so a removal that could not be saved
+      // leaves the browser in the list to be removed again.
+      save((stored) => stored.filter((record) => record.id !== id))
       for (const [token, pairingId] of sessions) if (pairingId === id) sessions.delete(token)
       onChange(state())
       return state()
@@ -284,18 +292,14 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
       // From here to the end nothing awaits, so two right answers cannot both use the code.
       if (currentCode() !== code) return null
       codeOnShow = null
-      // What kept the file from being read at the start may have passed, and the write below would
-      // leave out the pairings in it.
-      if (unread) load()
       const at = isoNow()
       const record = { id, browser, pairedAt: at, lastUsedAt: at, secret: exchange.secret }
       try {
-        store?.write([...pairings, record])
+        save((stored) => [...stored, record])
       } catch (err) {
         onChange(state())
         throw err
       }
-      pairings = [...pairings, record]
       lastUsedWrites.set(id, now())
       lastCode = { outcome: 'used', browser, at }
       onChange(state())

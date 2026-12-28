@@ -7,6 +7,7 @@ import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
+import { extractRunbookBlocks } from '../../helpers/runbookBlocks'
 
 // ADR-0023: the package names the manifest schema version it needs and where a
 // current verifier is, so a recipient holding an old verifier learns it from
@@ -125,6 +126,43 @@ describe('buildVerifyRunbook', () => {
         'chain it reads. It also exits non-zero on `CHAIN UNREADABLE`, for a chain `jq` fails ' +
         'on, and on `CHAIN MISSING OR EMPTY`, when `manifest.jsonl` is missing or holds no ' +
         'JSON object.'
+    )
+  })
+
+  // Some shells stop at a file pattern that matches nothing, and most packages hold no member
+  // or lineage chain. In each block the patterns stand in quotes, for `find`.
+  it('names no chain by an unquoted file pattern in the receipt and merge-head blocks', () => {
+    const blocks = extractRunbookBlocks(render(3)).filter(
+      ({ code }) => code.includes('receipt=$(mktemp)') || code.includes('echo "head OK')
+    )
+    expect(blocks).toHaveLength(2)
+    for (const { code } of blocks) {
+      expect(code).toContain(
+        "find . -path './manifest.*.jsonl' -o -path './lineage/*/manifest.*.jsonl'"
+      )
+      // A comment, or a `case` pattern, which is matched against text and never against files.
+      const unquoted = code
+        .split('\n')
+        .filter((line) => !/^ *#|\bcase\b|;;$/.test(line))
+        .join('\n')
+        .replace(/'[^']*'/g, '')
+        .replace(/\$\{[^}]*\}/g, '')
+      expect(unquoted).not.toContain('*')
+    }
+  })
+
+  it('says below the receipt and merge-head blocks what CHAINS NOT LISTED means', () => {
+    const text = prose(render(3))
+    expect(text).toContain(
+      'On `CHAINS NOT LISTED` it exits non-zero as well: `find` did not read the whole package ' +
+        'or the list could not be written, so a chain can be missing from the result.'
+    )
+    expect(belowBlock(render(3), 'echo "head OK')).toBe(
+      'The block exits non-zero on any `head MISMATCH`, and on `CHAIN UNREADABLE`, for a chain ' +
+        '`jq` fails on, even when every head it could read matches. It also exits non-zero on ' +
+        '`CHAIN MISSING OR EMPTY`, when `manifest.jsonl` is missing or holds no JSON object, and ' +
+        'on `CHAINS NOT LISTED`, when `find` did not read the whole package or the list could ' +
+        'not be written, so a chain can be missing from the result.'
     )
   })
 

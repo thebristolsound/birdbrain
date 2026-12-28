@@ -256,9 +256,9 @@ attested=0
 jq -en 'any(inputs; type == "object")' manifest.jsonl >/dev/null ||
   { echo "CHAIN MISSING, EMPTY OR UNREADABLE: manifest.jsonl"; failed=1; }
 # find lists the chains, because some shells stop at a file pattern that matches nothing.
-{ echo manifest.jsonl
+{ echo manifest.jsonl &&
   find . -path './manifest.*.jsonl' -o -path './lineage/*/manifest.*.jsonl'; } >"$chains" ||
-  { echo "CHAINS NOT LISTED: find failed"; failed=1; }
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
 while IFS= read -r chain; do
   chain=${chain#./}
   [ -e "$chain" ] || continue
@@ -306,7 +306,7 @@ incomplete, not failed. Never use `tsa-intermediates.pem` as `-CAfile`: those
 certificates came out of the tokens you are checking, so they prove nothing.
 
 The block exits non-zero, with a message, when no token attests the content hash,
-a chain cannot be read or `find` cannot list the chains. If it prints `no signed token names` and the hash is
+a chain cannot be read or the list of chains is incomplete. If it prints `no signed token names` and the hash is
 the right one, the package makes no trusted-time claim for that page or file,
 which is not a failure of the package.
 

@@ -2046,17 +2046,19 @@ describe('verifySharedCase — a Case forked from a replica', () => {
   // A loop that kept only its last head's result would pass the one-head case above.
   it.skipIf(!HAS_JQ)('fails when the head read first was edited and a later one matches', () => {
     const { member, reshared, ownerHead, third } = resharedFixture()
-    const edited = member.jsonl.replace(member.hashes[1], 'f'.repeat(64))
+    // The head `manifest.jsonl` names, which the block reads before every other chain's.
+    const edited = reshared.jsonl.replace(reshared.hashes[ownerHead], 'f'.repeat(64))
+    expect(edited).not.toBe(reshared.jsonl)
     const out = runbookOver(
       {
         'manifest.jsonl': third.jsonl,
-        [memberChainPath(MEMBER_ID)]: reshared.jsonl,
-        [lineageChainPath(CASE_ID, MEMBER_ID)]: edited
+        [memberChainPath(MEMBER_ID)]: edited,
+        [lineageChainPath(CASE_ID, MEMBER_ID)]: member.jsonl
       },
       { fails: true }
     )
     const heads = out.split('\n').filter((l) => l.startsWith('head '))
-    expect(heads).toEqual([`head MISMATCH: ${MEMBER_ID} #1`, `head OK: ${MEMBER_ID} #${ownerHead}`])
+    expect(heads).toEqual([`head MISMATCH: ${MEMBER_ID} #${ownerHead}`, `head OK: ${MEMBER_ID} #1`])
   })
 
   it('reads the lineage directory by the Package Layout’s names only', () => {

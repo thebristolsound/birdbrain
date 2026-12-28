@@ -656,9 +656,9 @@ named=0
 attested=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
 # find lists the chains, because some shells stop at a file pattern that matches nothing.
-{ echo ${ROOT.manifest}
+{ echo ${ROOT.manifest} &&
   find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
-  { echo "CHAINS NOT LISTED: find failed"; failed=1; }
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
 while IFS= read -r chain; do
   chain=\${chain#./}
   [ -e "$chain" ] || continue
@@ -706,8 +706,9 @@ A content hash with signed tokens of which none has that hash as its imprint is
 a failure too, and the block prints \`NO TOKEN ATTESTS\`. When it prints \`no signed
 token names\`, the package makes no trusted-time claim for that exhibit, which is
 not a failure of the package, although the block still exits non-zero.
-When it prints \`CHAINS NOT LISTED\`, \`find\` did not read the whole package, so a
-chain can be missing from the result: correct that and run the block again.
+When it prints \`CHAINS NOT LISTED\`, \`find\` did not read the whole package or the
+list could not be written, so a chain can be missing from the result: correct
+that and run the block again.
 When two exhibits share a Content Hash, this step checks only the first signed
 token whose imprint is that hash, by hand and in \`${ROOT.verifyScript}\`: a later one
 is not verified. In a Shared Case that one is the enclosed token, and another
@@ -746,11 +747,17 @@ for \`${ROOT.manifest}\` and for every member and lineage chain alike:
 
 \`\`\`sh
 receipt=$(mktemp)
+chains=$(mktemp)
 list=$(mktemp)
 owners=$(mktemp)
 failed=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
-for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*')}; do
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r chain; do
+  chain=\${chain#./}
   [ -e "$chain" ] || continue
   # A member who has written nothing holds an empty chain, which passes; the package's own
   # chain must hold an entry.
@@ -780,7 +787,7 @@ for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*
       failed=1
     fi
   done <"$list"
-done
+done <"$chains"
 # The chain that holds the roster: ${ROOT.manifest}, unless its entries since its last import
 # hold no member-add. Then it is the member chain whose first such entry names its own member
 # the Owner, once a merge in ${ROOT.manifest} names that chain at or past that entry.
@@ -793,7 +800,9 @@ segment=$(jq -rs 'map(objects) | (map(select(.type == "import") | .index) | max 
 claims=0
 unread=0
 if [ "$segment" = member ] || [ "$segment" = none ]; then
-  for chain in ${memberChainPath('*')}; do
+  while IFS= read -r chain; do
+    chain=\${chain#./}
+    case "$chain" in ${ROOT.manifest} | ${LINEAGE_DIRECTORY}/*) continue ;; esac
     [ -e "$chain" ] || continue
     claim=$(jq -rs --arg chain "$chain" 'map(objects)
       | (map(select(.type == "import") | .index) | max // 0) as $cut
@@ -811,7 +820,7 @@ if [ "$segment" = member ] || [ "$segment" = none ]; then
     else
       echo "OWNER CHAIN NOT ANCHORED: $chain"; failed=1
     fi
-  done
+  done <"$chains"
   [ "$claims" -le 1 ] || { echo "OWNER CLAIMED BY $claims CHAINS"; failed=1; }
   # A member's chain names no roster, so one it can read must claim the Owner.
   if [ "$segment" = member ] && [ "$claims" = 0 ] && [ "$unread" = 0 ]; then
@@ -854,7 +863,7 @@ while IFS= read -r owner; do
     failed=1
   fi
 done <"$owners"
-rm -f "$receipt" "$list" "$owners"
+rm -f "$receipt" "$chains" "$list" "$owners"
 [ "$failed" = 0 ]
 \`\`\`
 
@@ -862,6 +871,10 @@ The block exits non-zero on any \`RECEIPT FAIL\` or \`RECEIPT NAMES NO MERGE\`, 
 chain it reads. It also exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\`
 fails on, and on \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or
 holds no JSON object.
+
+On \`CHAINS NOT LISTED\` it exits non-zero as well: \`find\` did not read the whole
+package or the list could not be written, so a chain can be missing from the
+result.
 
 It also exits non-zero on \`MEMBER CHAIN MISSING\`, naming a member chain the roster
 requires and the package does not hold, whether or not any chain holds a receipt.
@@ -935,7 +948,9 @@ old", which is not a verdict about the package. \`${ROOT.manifest}\` is the chai
 the member who exported the package, signed by \`${ROOT.signingPublicKey}\`. Every other
 member's chain sits beside it as \`${memberChainPath('{installationId}')}\`. A package
 of a Case nobody shared has none of these files, and the blocks below print
-nothing for it.
+nothing for it. The one exception is the package of a Case that held no evidence
+(see Trust model): the block on \`merge\` heads prints \`CHAIN MISSING OR EMPTY\` for
+its empty \`${ROOT.manifest}\`.
 
 \`${ROOT.verifyScript}\` runs this section as ${stepRef(MEMBER_CHAINS_STEP.id)}, *${MEMBER_CHAINS_STEP.scriptTitle}*,
 between ${stepRef(4)} and ${stepRef(5)}, and prints it only for a package that carries a member
@@ -1025,7 +1040,8 @@ rm -f "$chains"
 
 The block also exits non-zero on \`CHAIN MISSING\`, for a \`${ROOT.manifest}\` that is
 absent, on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on \`CHAINS NOT
-LISTED\`, when \`find\` did not read the whole package.
+LISTED\`, when \`find\` did not read the whole package or the list could not be
+written.
 
 Every \`merge\` names the head of another member's chain it received, and each
 head must be an entry in that member's chain, in the Case the \`merge\` belongs
@@ -1037,9 +1053,16 @@ installation can hold a chain in both Cases, so the Case decides which file to
 read:
 
 \`\`\`sh
+chains=$(mktemp)
 heads=$(mktemp)
 failed=0
-for f in manifest*.jsonl ${LINEAGE_DIRECTORY}/*/manifest.*.jsonl; do
+[ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r f; do
+  f=\${f#./}
   [ -e "$f" ] || continue
   case "$f" in
     ${LINEAGE_DIRECTORY}/*) chain_case=$(basename "$(dirname "$f")") ;;
@@ -1052,8 +1075,11 @@ for f in manifest*.jsonl ${LINEAGE_DIRECTORY}/*/manifest.*.jsonl; do
        end) as $merge_case
     | .heads[] | "\\($merge_case) \\(.installationId) \\(.index) \\(.entryHash)"' "$f" >>"$heads"; then
     echo "CHAIN UNREADABLE: $f"; failed=1
+  elif [ "$f" = ${ROOT.manifest} ] &&
+    ! jq -en 'any(inputs; type == "object")' "$f" >/dev/null; then
+    echo "CHAIN MISSING OR EMPTY: $f"; failed=1
   fi
-done
+done <"$chains"
 # Read from a file, not a pipe: a pipeline's status is its last command's, which drops
 # jq's, and sh and bash run a piped loop in a subshell, which drops the loop's flag.
 while read -r merge_case id index hash; do
@@ -1064,23 +1090,29 @@ while read -r merge_case id index hash; do
     chain="${LINEAGE_DIRECTORY}/$merge_case/manifest.$id.jsonl"
     if [ ! -e "$chain" ]; then
       chain=${ROOT.manifest}
-      for c in manifest*.jsonl; do
+      while IFS= read -r c; do
+        c=\${c#./}
+        case "$c" in ${LINEAGE_DIRECTORY}/*) continue ;; esac
         if jq -e --arg merge_case "$merge_case" 'select(.type == "import" and .sourceCaseId == $merge_case)' "$c" > /dev/null; then
           chain=$c
           break
         fi
-      done
+      done <"$chains"
     fi
   fi
   actual=$(sed -n "$((index + 1))p" "$chain" | jq -r '.entryHash')
   if [ "$actual" = "$hash" ]; then echo "head OK: $id #$index"; else echo "head MISMATCH: $id #$index"; failed=1; fi
 done <"$heads"
-rm -f "$heads"
+rm -f "$chains" "$heads"
 [ "$failed" = 0 ]
 \`\`\`
 
 The block exits non-zero on any \`head MISMATCH\`, and on \`CHAIN UNREADABLE\`, for a
-chain \`jq\` fails on, even when every head it could read matches.
+chain \`jq\` fails on, even when every head it could read matches. It also exits
+non-zero on \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or holds
+no JSON object, and on \`CHAINS NOT LISTED\`, when \`find\` did not read the whole
+package or the list could not be written, so a chain can be missing from the
+result.
 
 An \`exclude\` in the Owner's chain records that the Owner excluded an Exhibit.
 The Exhibit stays in the package, its entry stays in its author's chain, and

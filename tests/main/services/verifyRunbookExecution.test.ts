@@ -2512,12 +2512,36 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       expect(hashed.stdout.trim().split('\n').at(-1)).toBe(`${entryHash}  -`)
 
       for (const shell of ['sh', 'bash'] as const) {
-        const { status, stdout } = runPlain([block('receipt=$(mktemp)')], dir, shell)
-        expect(stdout).toBe('CHAIN MISSING OR EMPTY: manifest.jsonl\n')
-        expect(status).not.toBe(0)
+        for (const marker of ['receipt=$(mktemp)', 'echo "head OK']) {
+          const { status, stdout } = runPlain([block(marker)], dir, shell)
+          expect(stdout, marker).toBe('CHAIN MISSING OR EMPTY: manifest.jsonl\n')
+          expect(status, marker).not.toBe(0)
+        }
       }
     }
   )
+
+  // A list `echo` did not start is a list with a chain missing. In the braces only the last
+  // command's status counts, so `find` would hide the failure without the `&&`.
+  it.skipIf(!RUNS)('all four blocks fail when a chain list cannot be written', () => {
+    const runbook = readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+    const page = readFileSync(join(process.cwd(), 'website/content/docs/threat-model.mdx'), 'utf-8')
+    const listing = extractRunbookBlocks(runbook).filter(({ code }) =>
+      ['asn1parse', 'receipt=$(mktemp)', 'echo "head OK'].some((text) => code.includes(text))
+    )
+    expect(listing).toHaveLength(3)
+    const echo = 'echo() { [ "$1" != manifest.jsonl ] && command echo "$@"; }'
+    for (const block of [...listing, imprintBlock(page)]) {
+      const failing = { ...block, code: `${echo}\n${block.code}` }
+      for (const shell of ['sh', 'bash'] as const) {
+        const { status, stdout } = runOver(failing, packageDir, contentHash, shell)
+        expect(stdout, block.section).toMatch(
+          /^CHAINS NOT LISTED: the list of chains is incomplete\n/
+        )
+        expect(status, block.section).not.toBe(0)
+      }
+    }
+  })
 
   /** The one block of `text` that reads a token's imprint. */
   const imprintBlock = (text: string): RunbookBlock => {
@@ -2677,11 +2701,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       for (const shell of ['sh', 'bash'] as const) {
         const read = runOver(failing, dir, hash, shell)
         expect(read.status, path).toBe(1)
-        expect(read.stdout).toMatch(/^CHAINS NOT LISTED: find failed\n/)
+        expect(read.stdout).toMatch(/^CHAINS NOT LISTED: the list of chains is incomplete\n/)
         expect(read.stdout).toContain(`manifest.jsonl ${found}`)
         expect(runOver(failing, dir, unnamed, shell), path).toEqual({
           status: 1,
-          stdout: 'CHAINS NOT LISTED: find failed\n'
+          stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
         })
       }
     }
@@ -3704,6 +3728,24 @@ describe("the runbook's receipt block under a plain shell", () => {
     expect(receiptBlock.placeholders).toEqual([])
   })
 
+  // bash drops a whole loop over an unmatched pattern there, as zsh does by default.
+  it.skipIf(!RUNS)('reads every chain where an unmatched file pattern is an error', () => {
+    const { mergeIndex } = writeReceiptPackage(dir)
+    expect(existsSync(join(dir, LINEAGE_DIRECTORY))).toBe(false)
+    const { status, stdout } = runPlain([receiptBlock], dir, 'bash', ['-O', 'failglob'])
+    expect(stdout).toBe(`RECEIPT FAIL: merge #${mergeIndex} of manifest.jsonl\n`)
+    expect(status).not.toBe(0)
+  })
+
+  it.skipIf(!RUNS)("finds the Owner's chain where an unmatched file pattern is an error", () => {
+    writeReceiptPackage(dir, { withoutReceipt: true })
+    exportedByMember(memberPem())
+    rmSync(join(dir, ownerChain))
+    const { status, stdout } = runPlain([receiptBlock], dir, 'bash', ['-O', 'failglob'])
+    expect(stdout).toBe("OWNER CHAIN MISSING: manifest.jsonl is a member's chain\n")
+    expect(status).not.toBe(0)
+  })
+
   for (const shell of ['sh', 'bash'] as const) {
     it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt that does not verify`, () => {
       const { mergeIndex } = writeReceiptPackage(dir, { wrongImprint: true })
@@ -4247,7 +4289,7 @@ describe("the runbook's merge-head block under a plain shell", () => {
 
   for (const shell of ['sh', 'bash'] as const) {
     it.skipIf(!RUNS)(`exits 0 under ${shell} when every head matches`, () => {
-      const heads = [...headsOf(memberChain), ...headsOf('manifest.jsonl')]
+      const heads = [...headsOf('manifest.jsonl'), ...headsOf(memberChain)]
       expect(heads).toHaveLength(2)
       const plain = runPlain([headBlock], dir, shell)
       expect(plain.stdout.trim().split('\n')).toEqual(heads)
@@ -4258,7 +4300,7 @@ describe("the runbook's merge-head block under a plain shell", () => {
       it.skipIf(!RUNS)(`exits non-zero under ${shell} when ${name}`, () => {
         const heads =
           readable === null
-            ? [...headsOf(memberChain), ...headsOf('manifest.jsonl')]
+            ? [...headsOf('manifest.jsonl'), ...headsOf(memberChain)]
             : headsOf(readable)
         expect(heads.length).toBeGreaterThan(0)
         damage()
@@ -4268,7 +4310,40 @@ describe("the runbook's merge-head block under a plain shell", () => {
         expect(runRunbookBlocks([headBlock], { cwd: dir }).ok).toBe(false)
       })
     }
+
+    // No head is left to compare here, so the manifest alone decides: a member's `merge`, as
+    // the other cases have, would name a head in it and fail the block by itself.
+    for (const [state, damage] of [
+      ['is missing', () => rmSync(join(dir, 'manifest.jsonl'))],
+      ['is empty', () => writeFileSync(join(dir, 'manifest.jsonl'), '')]
+    ] as const) {
+      it.skipIf(!RUNS)(`exits non-zero under ${shell} when the package manifest ${state}`, () => {
+        writeReceiptPackage(dir, { withoutReceipt: true })
+        damage()
+        const plain = runPlain([headBlock], dir, shell)
+        expect(plain.stdout).toBe('CHAIN MISSING OR EMPTY: manifest.jsonl\n')
+        expect(plain.status).not.toBe(0)
+        expect(runRunbookBlocks([headBlock], { cwd: dir }).ok).toBe(false)
+      })
+    }
   }
+
+  // bash drops a whole loop over an unmatched pattern there, as zsh does by default.
+  it.skipIf(!RUNS)('reads every chain where an unmatched file pattern is an error', () => {
+    expect(existsSync(join(dir, LINEAGE_DIRECTORY))).toBe(false)
+    const [ownHead] = headsOf('manifest.jsonl')
+    const matching = headsOf(memberChain)
+    const at = Number(ownHead.split('#')[1])
+    const lines = readFileSync(join(dir, memberChain), 'utf-8').trim().split('\n')
+    lines[at] = JSON.stringify({ ...JSON.parse(lines[at]), entryHash: 'f'.repeat(64) })
+    writeFileSync(join(dir, memberChain), `${lines.join('\n')}\n`)
+    const { status, stdout } = runPlain([headBlock], dir, 'bash', ['-O', 'failglob'])
+    expect(stdout.trim().split('\n')).toEqual([
+      ownHead.replace('head OK', 'head MISMATCH'),
+      ...matching
+    ])
+    expect(status).not.toBe(0)
+  })
 })
 
 describe('runbook block extraction', () => {

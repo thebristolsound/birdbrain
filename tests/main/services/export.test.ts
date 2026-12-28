@@ -4332,6 +4332,69 @@ describe('export', () => {
       expect(courtNames).toEqual(fullNames.filter((n) => n !== 'notes.md'))
     })
 
+    it('names the documents with no signed entry, and notes.md only when the package holds it (#493)', async () => {
+      await ingest(caseId, '<html><body>Content</body></html>')
+
+      for (const notes of [true, false]) {
+        const label = notes ? 'with notes' : 'without notes'
+        const outputPath = join(tempDir, `unsigned-documents-${notes}.zip`)
+        await generateReport(
+          caseId,
+          {
+            format: 'zip',
+            include: { ...EVIDENCE_INCLUDE, notes },
+            exportClass: 'evidence',
+            outputPath
+          },
+          captureLifecycle
+        )
+        const entries = readStoredZipEntries(outputPath)
+        const evidence = JSON.parse(entries.get('evidence.json')!.toString('utf-8')) as {
+          artifacts: Array<{ path: string }>
+        }
+        const paragraphs = [
+          ...entries
+            .get('report.html')!
+            .toString('utf-8')
+            .matchAll(/<p>([\s\S]*?)<\/p>/g)
+        ].map((match) => ({
+          html: match[1],
+          text: match[1]
+            .replace(/<[^>]+>/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+        }))
+
+        const found = paragraphs.filter(({ text }) =>
+          text.includes('documents with no signed entry of their own')
+        )
+        expect(
+          found.map(({ text }) => text),
+          label
+        ).toEqual([
+          (notes
+            ? 'report.html, certification.html, VERIFY.md and notes.md'
+            : 'report.html, certification.html and VERIFY.md') +
+            ' are documents with no signed entry of their own. Step 1 checks them only against ' +
+            'the index, which is not signed. Only the package hash in the signed export entry ' +
+            "binds them, which Birdbrain's own verifier checks and no step above recomputes."
+        ])
+        const exportEntryParagraph = paragraphs.findIndex(({ text }) =>
+          text.startsWith('Where a package carries a signed export entry')
+        )
+        expect(exportEntryParagraph, label).toBeGreaterThan(-1)
+        expect(paragraphs.indexOf(found[0]), label).toBe(exportEntryParagraph + 1)
+
+        const named = [...found[0].html.matchAll(/<code>([^<]+)<\/code>/g)].map((m) => m[1])
+        expect(named, label).toHaveLength(notes ? 4 : 3)
+        const indexed = evidence.artifacts.map((artifact) => artifact.path)
+        for (const file of named) {
+          expect([...entries.keys()], label).toContain(file)
+          expect(indexed, label).toContain(file)
+        }
+      }
+    })
+
     it('writes notes.md even when the case has no notes, so exclusion stays distinguishable', async () => {
       await ingest(caseId, '<html><body>Content</body></html>')
 
@@ -5560,7 +5623,10 @@ describe('export', () => {
         'The original is in the Evidence Package.',
         'Birdbrain did not retrieve, hash or package the archived content',
         'this package contains no copy of it',
-        'A reviewer holding the evidence package can reproduce every integrity claim it makes',
+        'A reviewer holding this Evidence Package can repeat the checks below with standard ' +
+          'tools; VERIFY.md gives the commands.',
+        'report.html, certification.html and VERIFY.md are documents with no signed entry of ' +
+          'their own.',
         'An exhibit absent from the package',
         'configured when the package was built',
         'I have not altered the captures, the manifest or the packaged artefacts'
@@ -5574,13 +5640,23 @@ describe('export', () => {
         'The original is held by the tool.',
         'Birdbrain did not retrieve or hash the archived content',
         'this report contains no copy of it',
-        'A reviewer holding an evidence package exported from this case can reproduce every ' +
-          "integrity claim this report makes using standard tools. The full procedure, including exact commands, is in that package's VERIFY.md.",
+        'A reviewer holding an Evidence Package exported from this Case can repeat the checks ' +
+          "below with standard tools; that package's VERIFY.md gives the commands.",
         'These steps require an evidence package',
         'An exhibit absent from a package',
         'configured when this report was generated',
         'I have not altered the captures or the manifest'
       ]
+
+      const assertTrustWording = (report: string, label: string): void => {
+        expect(report, label).toContain(
+          'Some things still rest on the people who made the records: who each Operator is, the ' +
+            "capture time of any exhibit with no trusted timestamp, and each installation's " +
+            'signing key, which its Operator holds.'
+        )
+        expect(report, label).not.toContain('taken on trust')
+        expect(report, label).not.toContain('every integrity claim')
+      }
 
       // Both operator statements: one after a verification run and one without.
       for (const [format, auditTrail] of [
@@ -5592,6 +5668,7 @@ describe('export', () => {
         const label = `${format}, verification ${auditTrail ? 'run' : 'not run'}`
         for (const sentence of packageSentences) expect(report, label).not.toContain(sentence)
         for (const sentence of standaloneSentences) expect(report, label).toContain(sentence)
+        assertTrustWording(report, label)
         // "the package hash" is the field of an export entry, named in a general note.
         expect(report, label).not.toMatch(/\b(?:this|the) (?:evidence )?package\b(?! hash)/i)
         expect(report, label).not.toMatch(/\bpackaged\b/i)
@@ -5601,6 +5678,7 @@ describe('export', () => {
         const label = `zip, verification ${auditTrail ? 'run' : 'not run'}`
         for (const sentence of packageSentences) expect(report, label).toContain(sentence)
         for (const sentence of standaloneSentences) expect(report, label).not.toContain(sentence)
+        assertTrustWording(report, label)
       }
     })
 

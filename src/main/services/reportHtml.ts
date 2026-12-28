@@ -1573,17 +1573,19 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
 <section class="sheet">
   <h2>Independent verification instructions</h2>
   <div class="rule-medium"></div>
+  <p>A reviewer holding ${
+    isPackagedExport(options)
+      ? `this Evidence Package can repeat the checks below with standard tools;
+  <code>VERIFY.md</code> gives the commands.`
+      : `an Evidence Package exported from this Case can repeat the checks below with standard
+  tools; that package's <code>VERIFY.md</code> gives the commands.`
+  } Some things still rest on the people who made the records: who each Operator is, the capture
+  time of any exhibit with no trusted timestamp, and each installation's signing key, which its
+  Operator holds.</p>
   ${
     isPackagedExport(options)
-      ? `<p>Nothing in this report needs to be taken on trust. A reviewer holding the evidence package
-  can reproduce every integrity claim it makes using standard tools. The full procedure,
-  including exact commands, is in <code>VERIFY.md</code>.</p>
-  `
-      : `<p>Nothing in this report needs to be taken on trust. A reviewer holding an evidence package
-  exported from this case can reproduce every integrity claim this report makes using standard
-  tools. The full procedure, including exact commands, is in that package's
-  <code>VERIFY.md</code>.</p>
-  <div class="alert">
+      ? ''
+      : `<div class="alert">
     <p class="alert-title">These steps require an evidence package</p>
     <p>This document was exported on its own. The files named below — the stored page archives,
     the manifest, the signing key, the timestamp tokens and <code>evidence.json</code> — are not
@@ -1663,6 +1665,18 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   package hash in that entry. A package built before export entries existed has none, and its
   index is bound to no signed statement.</p>
   ${
+    isPackagedExport(options)
+      ? `<p><code>report.html</code>, <code>certification.html</code>${
+          options.include.notes
+            ? `, <code>VERIFY.md</code> and
+  <code>notes.md</code>`
+            : ' and <code>VERIFY.md</code>'
+        } are documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks them
+  only against the index, which is not signed. Only the package hash in the signed export entry
+  binds them, which Birdbrain's own verifier checks and no step above recomputes.</p>
+  `
+      : ''
+  }${
     data.tsaTrustAnchorBundled
       ? ''
       : `<div class="alert">

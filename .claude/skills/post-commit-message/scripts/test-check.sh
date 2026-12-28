@@ -30,6 +30,8 @@ done
 for f in "$fx"/fail-*.txt; do
   "$check" "$f" >/dev/null 2>&1; expect 1 $? "direct $(basename "$f")"
 done
+(cd "$fx" && "$check" pass-body.txt) >/dev/null 2>&1
+expect 0 $? "direct finds a relative path from outside the repository root"
 
 expect 0 "$(hook "git status")" "hook ignores non-commit"
 expect 0 "$(hook "git commit -q -F pass-body.txt")" "hook allows a passing -F file"

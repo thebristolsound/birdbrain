@@ -358,6 +358,13 @@ was. "The current database is unchanged and still open." means the replacement
 did not happen. If a restore leaves the database file unreadable, a dialog asks
 you to quit, and at the next start the recovery window offers the saved copies.
 
+**A missing database file opens the recovery window.** If `birdbrain.db` is gone when Birdbrain
+starts, and `db-snapshots` holds at least one saved copy, Birdbrain does not create a new
+database by itself. A window says that the file is not there, and you can restore a copy, start with
+an empty database, or quit with nothing changed. An empty database holds none of your earlier Cases.
+The saved copies and the capture files stay on disk. With no saved copy, Birdbrain starts as a new
+installation does.
+
 Two more things a restore does not do, both worth knowing before you click it:
 
 - **It does not take you back to the old schema.** Birdbrain re-opens the

@@ -38,6 +38,13 @@ Two moments can cost an Operator every Case:
 Fixed:
 
 1. A missing database file is a first launch and starts as it does today.
+   **Amended 2026-12-28 for [#429](https://github.com/thebristolsound/birdbrain/issues/429):** this
+   holds only while `db-snapshots` holds no snapshot. By the maintainer's ruling of 2026-12-25, a
+   missing file with at least one snapshot opens the recovery window, and Birdbrain creates no
+   database until the Operator chooses. By the ruling of 2026-12-27, the screen shown after an
+   earlier restore failed also offers the snapshots and the empty start when the file is missing and
+   at least one snapshot exists. With no snapshot, that screen stays as it was. A snapshot folder
+   that cannot be read stops the start with an error, and no database is created.
 2. A file that is present and fails the check is never upgraded, replaced, or treated as new without
    the Operator's action.
 3. The dialog lists the snapshots and restores the one chosen.
@@ -62,6 +69,10 @@ Open choices. Only the second has a recommendation on record:
   beside the list.
 - **Starting with an empty database on purpose.** Nobody has ruled on it. Draw no such button. Say
   whether the no-snapshot state is a dead end without one.
+  **Amended 2026-12-28 for [#429](https://github.com/thebristolsound/birdbrain/issues/429):** the
+  maintainer ruled on 2026-12-25 and 2026-12-27 that the window offers it while the database file is
+  missing and a snapshot exists, on the missing-file screen and on the screen shown after an earlier
+  restore failed. It asks for confirmation first. It is never offered while a file is present.
 
 Constraint: a native message box can hold text and buttons and cannot hold a list, so the list needs
 a small window of its own. Assume no access to any Case data, name, or count. The saved theme is

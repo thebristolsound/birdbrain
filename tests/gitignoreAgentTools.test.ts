@@ -197,3 +197,32 @@ describe('agent-tool directories in .gitignore (#1367)', () => {
     expect(audit(reasoned, tracked)).toEqual([])
   })
 })
+
+describe('exported zips in .gitignore (#640)', () => {
+  const ignored = [
+    'Testing_evidence.zip',
+    'any name the operator types.zip',
+    'birdbrain-report-20260817-2001.zip',
+    'birdbrain-logs.zip'
+  ]
+  // The report-named fixture fails if the birdbrain-report rule moves below the negation.
+  const fixtures = [
+    'tests/fixtures/package.zip',
+    'tests/fixtures/export-known-answer/v1/package.zip',
+    'tests/fixtures/birdbrain-report-20260817-2001.zip'
+  ]
+  const rules = decidingRules(GITIGNORE, [...ignored, ...fixtures])
+
+  it.each(ignored)('ignores %s in the repository root', (path) => {
+    expect(isIgnored(rules.get(path))).toBe(true)
+  })
+
+  it.each(fixtures)('re-includes %s', (path) => {
+    expect(rules.get(path)?.pattern).toBe('!tests/fixtures/**/*.zip')
+  })
+
+  it('finds no tracked zip', () => {
+    expect(TRACKED).toContain('.gitignore')
+    expect(TRACKED.filter((path) => path.endsWith('.zip'))).toEqual([])
+  })
+})

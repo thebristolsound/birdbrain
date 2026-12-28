@@ -157,6 +157,14 @@ docs/reference/
 # The folder scripts/install-tools.sh copies that package into before renaming it into place
 .vale/styles/.Google.tmp.*/
 
+# Exported evidence packages, problem-report bundles and log bundles. They carry captured page
+# content, operator identity and diagnostics, and must never enter history. The operator picks the
+# file name in the save dialog, so every zip is ignored.
+*.zip
+birdbrain-report-*.zip
+# A zip added as a test fixture is meant to be committed, so git still reports it.
+!tests/fixtures/**/*.zip
+
 # Claude Code usage insights reports
 report-*.html
 

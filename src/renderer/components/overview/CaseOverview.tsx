@@ -150,12 +150,16 @@ export function CaseOverview() {
   // (maintainer ruling 2026-08-21).
   const mapLabels = useMemo<BacklinkMapLabels>(
     () => ({
-      capture: Object.fromEntries(captures.map((c) => [c.id, c.title || c.url])),
-      selector: Object.fromEntries(selectors.map((s) => [s.id, s.label || s.pattern])),
-      tag: Object.fromEntries(tags.map((t) => [t.id, t.name])),
+      capture: capturesRead.data
+        ? Object.fromEntries(capturesRead.data.map((c) => [c.id, c.title || c.url]))
+        : null,
+      selector: selectorsRead.data
+        ? Object.fromEntries(selectorsRead.data.map((s) => [s.id, s.label || s.pattern]))
+        : null,
+      tag: tagsRead.data ? Object.fromEntries(tagsRead.data.map((t) => [t.id, t.name])) : null,
       note: Object.fromEntries(notes.map((n) => [n.id, noteLabel(n)]))
     }),
-    [captures, selectors, tags, notes]
+    [capturesRead.data, selectorsRead.data, tagsRead.data, notes]
   )
 
   const openNote = useCallback(

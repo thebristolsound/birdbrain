@@ -15,6 +15,7 @@ vi.mock('@renderer/lib/notify', () => ({
 import { NotesOverview } from '@renderer/components/notes/NotesOverview'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { NOTE_COMPOSER_EVENT, openNoteComposer } from '@renderer/components/onboarding/tourEffects'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubResizeObserver } from './resizeObserverStub'
 
@@ -363,6 +364,31 @@ describe('Notes workspace', () => {
   })
 })
 
+// #683: React Query keeps the rows of an earlier read when a later one fails.
+describe('NotesOverview when a later read fails', () => {
+  it('keeps the rows and the open editor', async () => {
+    notes = [makeNote('a', 'Zulu')]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <NotesOverview />
+      </QueryClientProvider>
+    )
+    const title = await screen.findByLabelText('Note title')
+    fireEvent.change(title, { target: { value: 'Zulu, unsaved' } })
+
+    list.mockRejectedValue(new Error('Read error'))
+    await act(() => client.refetchQueries({ queryKey: queryKeys.notes('case-1') }))
+    expect(client.getQueryState(queryKeys.notes('case-1'))?.status).toBe('error')
+    // Wait for React to draw the error state, not only for the cache to hold it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect(screen.getByTestId('note-row-a')).toBeTruthy()
+    expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Zulu, unsaved')
+    expect(screen.queryByText(/Failed to load notes/)).toBeNull()
+  })
+})
+
 describe('NotesOverview list column', () => {
   it('collapses to the rail the Captures list uses, and remembers it for both screens', async () => {
     notes = [makeNote('a', 'Zulu'), makeNote('b', 'Alpha')]
@@ -695,6 +721,39 @@ describe('pin notes in Notes', () => {
       )
     )
     expect(screen.queryByTestId('note-show-on-screenshot')).toBeNull()
+  })
+
+  // #683: without who and when, the notice reads as if nobody had recorded them.
+  it('says when who deleted the Capture could not be read, and names them after a Retry', async () => {
+    deletions = [
+      { captureId: 'cap-1', operatorName: 'J. Lind', timestamp: '2026-12-13T09:00:00.000Z' }
+    ]
+    vi.mocked(window.birdbrain.notes.captureDeletions).mockRejectedValueOnce(
+      new Error('database is locked')
+    )
+    notes = [pinNote('pin-a', { captureDeleted: true, captureTitle: null })]
+    renderNotes()
+    const failure = await screen.findByTestId('read-failed')
+    expect(failure.textContent).toContain(
+      'Failed to load who deleted the Capture and when: database is locked'
+    )
+
+    fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('note-deleted-capture-notice').textContent).toContain('J. Lind')
+    )
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('does not mention an unread deletion list over a note with no deleted Capture', async () => {
+    const read = vi.mocked(window.birdbrain.notes.captureDeletions)
+    read.mockRejectedValue(new Error('database is locked'))
+    notes = [makeNote('n1', 'Crew roster lead')]
+    renderNotes()
+    await screen.findByLabelText('Note title')
+    await waitFor(() => expect(read).toHaveBeenCalled())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
   it('says so over a note that mentions a pin note whose Capture was deleted', async () => {

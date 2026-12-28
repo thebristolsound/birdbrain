@@ -10,6 +10,7 @@ import { ExportDialog } from '@renderer/components/export/ExportDialog'
 import { ExportIcon } from '@renderer/components/export/exportIcon'
 import { BatchTagPopover } from '@renderer/components/captures/BatchTagPopover'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
+import { UNREAD_FAVORITES_LABEL } from '@renderer/components/contextmenu/entityMenu'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import { notify } from '@renderer/lib/notify'
 
@@ -50,7 +51,7 @@ export function CaptureSelectionBar({
   const tagButtonRef = useRef<HTMLButtonElement>(null)
 
   const { data: cases = [] } = useQuery(casesQueryOptions)
-  const { data: favoriteIds = [] } = useQuery(captureFavoritesQueryOptions(caseId))
+  const { data: favoriteIds } = useQuery(captureFavoritesQueryOptions(caseId))
   // An unread list offers no second Recapture, as no Persona does.
   const { data: personas = [] } = useQuery(personasQueryOptions)
   const { setFavoriteMany } = useCapturesMutations(caseId)
@@ -58,7 +59,7 @@ export function CaptureSelectionBar({
 
   const caseName = cases.find((c) => c.id === caseId)?.name ?? 'Case'
 
-  function handleFavorite() {
+  function handleFavorite(favoriteIds: string[]) {
     // setFavoriteMany takes an explicit boolean: favorite everything unless
     // the whole selection is already favorited, in which case unfavorite it.
     const favorite = !selectedIds.every((id) => favoriteIds.includes(id))
@@ -150,9 +151,12 @@ export function CaptureSelectionBar({
         )}
       </div>
       <button
-        onClick={handleFavorite}
-        title="Favorite selection"
-        className={`${ICON_BTN} text-text-secondary`}
+        // Unread favorites cannot say whether the click favorites or unfavorites (#683).
+        // aria-disabled rather than disabled, so Tab reaches the reason in the title.
+        aria-disabled={!favoriteIds}
+        onClick={favoriteIds && (() => handleFavorite(favoriteIds))}
+        title={favoriteIds ? 'Favorite selection' : UNREAD_FAVORITES_LABEL.failed}
+        className={`${ICON_BTN} text-text-secondary aria-disabled:opacity-50`}
       >
         <Star className="h-[13px] w-[13px]" strokeWidth={1.9} />
       </button>

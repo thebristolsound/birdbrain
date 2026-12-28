@@ -515,7 +515,11 @@ describe('the command palette when a read fails (#683)', () => {
     )
     expect(screen.queryByText(/No cases match/)).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    // A browser focuses a button on the press; fireEvent.click alone leaves focus in the input.
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    act(() => retry.focus())
+    expect(document.activeElement).toBe(retry)
+    fireEvent.click(retry)
 
     expect(await screen.findByText('Nightjar')).toBeTruthy()
     // Retry unmounts with the failure, so focus goes back to the input.

@@ -15,7 +15,7 @@ import {
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
-import { Button } from '@renderer/components/ui'
+import { ReadFailed, failedRead } from '@renderer/components/ui'
 import { NOTE_COMPOSER_EVENT } from '@renderer/components/onboarding/tourEffects'
 import { useAppStore } from '@renderer/stores/appStore'
 import { useListColumnCollapsed } from '@renderer/hooks/useListColumnCollapsed'
@@ -96,14 +96,10 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const resolve = useMentionResolver(caseId)
   const { collapsed, setCollapsed } = useListColumnCollapsed()
   const listWidth = useListColumnWidth(LIST_PANEL_ID)
-  const {
-    data: allNotes = [],
-    isLoading,
-    isError,
-    error,
-    refetch
-    // Read each time Notes opens: a sync round brings members' notes and refetches no list (#2540).
-  } = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
+  // Read each time Notes opens: a sync round brings members' notes and refetches no list (#2540).
+  const notesRead = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
+  const { data: allNotes = [], isLoading, refetch } = notesRead
+  const notesFailure = failedRead(['notes', notesRead])
   const search = useQuery(notesSearchQueryOptions(caseId, debouncedQuery))
   const all =
     createdNote && !allNotes.some((n) => n.id === createdNote.id)
@@ -223,17 +219,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   }
 
   if (isLoading) return <div className="p-6 text-text-muted">Loading notes…</div>
-  if (isError)
-    return (
-      <div className="space-y-2 p-6">
-        <p className="text-sm text-danger-fg">
-          Failed to load notes: {error instanceof Error ? error.message : 'Unknown error'}
-        </p>
-        <Button variant="outline" size="sm" onClick={() => void refetch()}>
-          Retry
-        </Button>
-      </div>
-    )
+  if (notesFailure) return <ReadFailed {...notesFailure} />
 
   const selectedIndex = selected ? notes.findIndex((n) => rowKey(n) === rowKey(selected)) : -1
 

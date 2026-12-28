@@ -7,6 +7,7 @@ import type { MentionTargetType } from '@shared/noteDoc'
 import { captureDeletionsQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
 import { choosePin } from '@renderer/components/captures/annotation/openPin'
 import { useAppStore } from '@renderer/stores/appStore'
+import { ReadFailed, failedRead } from '@renderer/components/ui'
 import { NoteEditor } from '@renderer/components/notes/NoteEditor'
 import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
 import { useNoteAutosave } from '@renderer/components/notes/useNoteAutosave'
@@ -59,7 +60,10 @@ export function NoteWorkspaceDetail({
     onChange: changeBody,
     testId: 'note-body-input'
   })
-  const { data: deletions = [] } = useQuery(captureDeletionsQueryOptions(note.caseId))
+  const deletionsRead = useQuery(captureDeletionsQueryOptions(note.caseId))
+  const deletions = deletionsRead.data
+  // The notice stays, in its form for a deletion nobody recorded, so the failure shows under it.
+  const deletionsFailure = failedRead(['who deleted the Capture and when', deletionsRead])
   const navigate = useNavigate()
   const resolve = useMentionResolver(note.caseId)
   const captureLink = useNoteCaptureLink(note, resolve)
@@ -113,7 +117,7 @@ export function NoteWorkspaceDetail({
     [notes, note.id]
   )
   const notices = useMemo(
-    () => deletedCaptureNotices(note, mentions, notes, deletions),
+    () => deletedCaptureNotices(note, mentions, notes, deletions ?? []),
     [note, mentions, notes, deletions]
   )
 
@@ -226,6 +230,9 @@ export function NoteWorkspaceDetail({
                 </p>
               ))}
             </div>
+          ) : null}
+          {notices.length > 0 && deletionsFailure ? (
+            <ReadFailed {...deletionsFailure} compact className="mx-7 mt-2" />
           ) : null}
           {note.pin ? (
             <div

@@ -855,6 +855,19 @@ describe('the startup recovery window', () => {
       await screen.findByRole('alert')
     })
 
+    it('still does not say so when the next start answers that a log was not kept', async () => {
+      const { dbRecovery, empty } = await mount([NEWEST], gone)
+      chooseEmpty()
+      await act(async () => empty.reject(new Error('EPERM')))
+      await screen.findByRole('alert')
+
+      dbRecovery.startEmpty.mockResolvedValue({ status: 'copy_failed', cause: 'disk-full' })
+      chooseEmpty()
+
+      expect(await screen.findByText(/could not copy what is left of the database/)).toBeTruthy()
+      expect(document.body.textContent).not.toContain('Nothing has been changed')
+    })
+
     it('ends when the recovery has ended', async () => {
       const { empty, settle } = await mount([NEWEST], gone)
       chooseEmpty()

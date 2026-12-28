@@ -131,7 +131,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   // A restore call failed or was rejected, whatever the window made of it since.
   const [restoreTried, setRestoreTried] = useState(false)
   // An empty start that throws can have removed one leftover log and not the other, so from
-  // then on no screen says that nothing has been changed.
+  // then on the lead sentence of each screen leaves out that nothing has been changed. A notice
+  // speaks of the last call alone.
   const [emptyStartThrew, setEmptyStartThrew] = useState(false)
 
   useEffect(() => {

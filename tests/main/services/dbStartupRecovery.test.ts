@@ -9,6 +9,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,6 +28,8 @@ const fsHooks = vi.hoisted(() => ({
   afterCopy: null as null | ((dest: string) => void),
   // Before a read stream of the file at `path` starts.
   onRead: null as null | ((path: string) => void),
+  // Once that stream has read the whole file, before the code under test hears of it.
+  afterRead: null as null | ((path: string) => void),
   // While this is a list, every synchronous file-system call is added to it by name, and so
   // are the asynchronous copy, the flush of a file handle and the start of a read stream.
   calls: null as null | string[]
@@ -76,7 +79,9 @@ vi.mock('node:fs', async (importOriginal) => {
     createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
       fsHooks.calls?.push('createReadStream')
       fsHooks.onRead?.(String(args[0]))
-      return actual.createReadStream(...args)
+      const stream = actual.createReadStream(...args)
+      stream.once('end', () => fsHooks.afterRead?.(String(args[0])))
+      return stream
     }
   }
 })
@@ -244,10 +249,21 @@ describe('startup recovery of an unreadable database', () => {
 
   // The first read of the live index proves its copy. The second is in the comparison before
   // the replace, which has read the log by then.
-  const rewriteLogWhileIndexIsCompared = (bytes: string): void => {
+  const rewriteLogWhileIndexIsCompared = (bytes: string, modified?: Date): void => {
     let reads = 0
     fsHooks.onRead = (path) => {
-      if (path === `${dbPath}-shm` && ++reads === 2) writeFileSync(`${dbPath}-wal`, bytes)
+      if (path !== `${dbPath}-shm` || ++reads !== 2) return
+      writeFileSync(`${dbPath}-wal`, bytes)
+      if (modified) utimesSync(`${dbPath}-wal`, modified, modified)
+    }
+  }
+
+  // The live index is the last file the comparison reads, so `change` runs after every hash
+  // and before the last look.
+  const onceIndexIsCompared = (change: () => void): void => {
+    let reads = 0
+    fsHooks.afterRead = (path) => {
+      if (path === `${dbPath}-shm` && ++reads === 2) change()
     }
   }
 
@@ -264,6 +280,7 @@ describe('startup recovery of an unreadable database', () => {
     fsHooks.failOn = null
     fsHooks.afterCopy = null
     fsHooks.onRead = null
+    fsHooks.afterRead = null
     fsHooks.calls = null
     vi.useRealTimers()
     closeDatabase()
@@ -1225,6 +1242,65 @@ describe('startup recovery of an unreadable database', () => {
       expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
     })
 
+    it('stops when the file is rewritten while its write-ahead log is compared', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+      let reads = 0
+      fsHooks.onRead = (path) => {
+        if (path === `${dbPath}-wal` && ++reads === 2) writeFileSync(dbPath, 'a later bad write')
+      }
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      expect(readFileSync(dbPath, 'utf8')).toBe('a later bad write')
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('pages not yet in the file')
+    })
+
+    describe.each([
+      ['a restore of an unreadable file', 'unreadable', 'restore', { status: 'restore_failed' }],
+      ['a restore with no file', 'missing', 'restore', { status: 'restore_failed' }],
+      ['an empty start', 'missing', 'startEmpty', { status: 'copy_failed', cause: 'unknown' }]
+    ] as const)('a log that changes once it was compared, in %s', (_what, launch, run, answer) => {
+      const FIRST = 'first log'
+      const LATER = 'later log'
+
+      beforeEach(() => {
+        if (launch === 'unreadable') writeFileSync(dbPath, UNREADABLE)
+        writeFileSync(`${dbPath}-wal`, FIRST)
+        writeFileSync(`${dbPath}-shm`, 'index')
+      })
+
+      afterEach(() => {
+        expect(existsSync(dbPath)).toBe(launch === 'unreadable')
+        if (launch === 'unreadable') expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      })
+
+      // SQLite reuses a log from its start after a checkpoint and does not shorten it. The time
+      // is set, so that a coarse clock cannot give both writes the same one.
+      it('stops on other bytes of the same length', async () => {
+        expect(LATER).toHaveLength(FIRST.length)
+        rewriteLogWhileIndexIsCompared(LATER, new Date('2001-01-01T00:00:00.000Z'))
+
+        const recovery = createUnreadableDatabaseRecovery(dbPath, () => {}, launch)
+        expect(await recovery[run](NEWER)).toEqual(answer)
+
+        expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe(LATER)
+        expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+      })
+
+      it('stops when only the index changed', async () => {
+        onceIndexIsCompared(() => writeFileSync(`${dbPath}-shm`, 'a later, longer index'))
+
+        const recovery = createUnreadableDatabaseRecovery(dbPath, () => {}, launch)
+        expect(await recovery[run](NEWER)).toEqual(answer)
+
+        expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe(FIRST)
+        expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('a later, longer index')
+      })
+    })
+
     // #2403 review. The comparison runs after the last check, so a log written while that
     // check runs is never removed without a copy.
     it('stops when a write-ahead log appears during the check before the replace', async () => {
@@ -1797,15 +1873,23 @@ describe('startup recovery of an unreadable database', () => {
 
       it('stops when a kept log changed while the snapshot was staged', async () => {
         writeFileSync(`${dbPath}-wal`, LOG)
+        const recovery = missing()
         fsHooks.afterCopy = (dest) => {
           if (dest === `${dbPath}.restore.partial`) writeFileSync(`${dbPath}-wal`, UNREADABLE)
         }
 
-        expect(await missing().restore(NEWER)).toEqual({ status: 'restore_failed' })
+        expect(await recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
 
         expect(readFileSync(`${dbPath}-wal`)).toEqual(UNREADABLE)
         expect(existsSync(dbPath)).toBe(false)
         expect(errors).toEqual(['restore'])
+
+        // The next attempt keeps the log as it is now, then restores.
+        fsHooks.afterCopy = null
+        vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
+        expect(await recovery.restore(NEWER)).toEqual({ status: 'restored' })
+        const kept = keptCopies().map((name) => readFileSync(join(snapshotDir, name), 'utf8'))
+        expect(kept.sort()).toEqual([LOG.toString(), UNREADABLE.toString()].sort())
       })
 
       it.each([
@@ -2003,6 +2087,40 @@ describe('startup recovery of an unreadable database', () => {
           await expect(missing().startEmpty()).rejects.toThrow('injected rmSync failure')
 
           expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
+          expect(errors).toEqual(['copy'])
+        })
+
+        it('keeps the log it removed when it cannot remove the index, and can start later', async () => {
+          leaveLogs()
+          fsHooks.failOn = (op, target) =>
+            op === 'rmSync' && target === `${dbPath}-shm` ? 'EPERM' : null
+          const recovery = missing()
+
+          await expect(recovery.startEmpty()).rejects.toThrow('injected rmSync failure')
+
+          expect(existsSync(`${dbPath}-wal`)).toBe(false)
+          expect(readFileSync(join(snapshotDir, `${KEPT}-wal`))).toEqual(LOG)
+          expect(readFileSync(`${dbPath}-shm`)).toEqual(INDEX)
+
+          fsHooks.failOn = null
+          vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
+          expect(await recovery.startEmpty()).toEqual({ status: 'started' })
+          expect(readdirSync(dir)).toEqual([basename(snapshotDir)])
+          expect(readFileSync(join(snapshotDir, `${KEPT}-wal`))).toEqual(LOG)
+        })
+
+        // A link that points at itself is a path the look cannot examine, on any account.
+        it('starts nothing on a log it cannot examine once the logs were compared', async () => {
+          leaveLogs()
+          onceIndexIsCompared(() => {
+            rmSync(`${dbPath}-shm`)
+            symlinkSync(`${basename(dbPath)}-shm`, `${dbPath}-shm`)
+          })
+
+          expect(await missing().startEmpty()).toEqual({ status: 'copy_failed', cause: 'unknown' })
+
+          expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
+          expect(readlinkSync(`${dbPath}-shm`)).toBe(`${basename(dbPath)}-shm`)
           expect(errors).toEqual(['copy'])
         })
 

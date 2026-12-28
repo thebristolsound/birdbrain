@@ -121,17 +121,19 @@ async function compareWithLive(
   }
 }
 
-// The size and modification time of each sidecar at `dbPath`. A look that fails gives its error
-// code: a sidecar that cannot be examined has not changed by that alone.
-function sidecarStamps(dbPath: string): string {
-  return SIDECAR_SUFFIXES.map((suffix) => {
-    try {
-      const found = statSync(`${dbPath}${suffix}`, { bigint: true, throwIfNoEntry: false })
-      return found ? `${found.size}@${found.mtimeNs}` : 'none'
-    } catch (err) {
-      return String((err as NodeJS.ErrnoException).code)
-    }
-  }).join()
+// The size and modification time of the file at `dbPath` and of each sidecar. A look that fails
+// gives its error code: a file that cannot be examined has not changed by that alone.
+function liveStamps(dbPath: string): string {
+  return ['', ...SIDECAR_SUFFIXES]
+    .map((suffix) => {
+      try {
+        const found = statSync(`${dbPath}${suffix}`, { bigint: true, throwIfNoEntry: false })
+        return found ? `${found.size}@${found.mtimeNs}` : 'none'
+      } catch (err) {
+        return String((err as NodeJS.ErrnoException).code)
+      }
+    })
+    .join()
 }
 
 /** The marker a recovery that ended leaves beside the database, in the data folder. */
@@ -483,13 +485,14 @@ export function createUnreadableDatabaseRecovery(
   }
 
   // Compares what was kept with the live files. The answer is a last look, for the caller to
-  // take with nothing awaited after it: whether they matched, and no sidecar has changed its
-  // size or modification time since before the comparison. The comparison waits on the disk
-  // for each file in turn, so a log can be rewritten once it has been read.
+  // take with nothing awaited after it: whether they matched, and neither the file nor a
+  // sidecar has changed its size or modification time since before the comparison. The
+  // comparison waits on the disk for each file in turn, so one can be rewritten once it has
+  // been read.
   const compareForReplace = async ({ path, main }: Kept): Promise<() => boolean> => {
-    const before = sidecarStamps(dbPath)
+    const before = liveStamps(dbPath)
     const matched = (await compareWithLive(path, dbPath, main)) === 'same'
-    return () => matched && sidecarStamps(dbPath) === before
+    return () => matched && liveStamps(dbPath) === before
   }
 
   // Whether a file is there that a replace would remove or cover and that has no copy. Only

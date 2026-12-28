@@ -1054,7 +1054,8 @@ export type DbRecoveryStartResult =
 // database file gone, or that follows a restore that ended a recovery and still has a stored
 // snapshot (`not_offered` otherwise). `started`: the app creates a new database next.
 // `file_present`: a file is there now, and nothing was changed.
-// `copy_failed`: a leftover log could not be kept, and none was removed.
+// `copy_failed`: a leftover log could not be kept, or changed after it was kept, and none was
+// removed.
 export type DbRecoveryEmptyStartResult =
   | { status: 'started' }
   | { status: 'file_present' }

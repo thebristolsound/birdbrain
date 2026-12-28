@@ -2924,7 +2924,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       status: 1,
       stdout: 'CASE NOT COMPARED: jq failed on export-entry.json or evidence.json\n'
     })
-    expect(verifyEvidencePackage(dir).pass).toBe(false)
+    expect(verifyEvidencePackage(dir).checks.filter((c) => c.status === 'fail')).toEqual([
+      { name: 'export entry', status: 'fail', reason: 'evidence.json names no Case' }
+    ])
     editIndex(dir, (index) => Object.assign(index, { case: { id } }))
     expect(runPlain([block], dir).status).toBe(0)
     for (const other of ['', null, 5]) {

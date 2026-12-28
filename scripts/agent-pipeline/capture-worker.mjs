@@ -1,5 +1,5 @@
 /* global window, document, FormData, Blob, atob */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { Buffer } from 'node:buffer'
 import { _electron } from '/work/node_modules/@playwright/test/index.mjs'
 import { prepareProfile, profileLaunch } from '/work/scripts/dev-seed/profile.mjs'
@@ -52,10 +52,11 @@ try {
     ])
     .png()
     .toBuffer()
+  // No route hands out the app's own token, so it is read from its file (#2379).
+  const token = (await readFile(`${profile}/server-token`, 'utf-8')).trim()
   await page.evaluate(
-    async ({ id, screenshot }) => {
+    async ({ id, screenshot, token }) => {
       const base = 'http://127.0.0.1:19845'
-      const status = await (await fetch(`${base}/api/status`)).json()
       const form = new FormData()
       for (const [key, value] of Object.entries({
         source: 'manual',
@@ -87,13 +88,13 @@ try {
       const response = await fetch(`${base}/api/captures`, {
         method: 'POST',
         body: form,
-        headers: { 'X-Birdbrain-Token': status.serverToken }
+        headers: { 'X-Birdbrain-Token': token }
       })
       const result = await response.json()
       if (!response.ok || result.status !== 'ok') throw new Error('fixture capture failed')
       window.location.hash = `/cases/${id}/captures`
     },
-    { id: caseId, screenshot: screenshot.toString('base64') }
+    { id: caseId, screenshot: screenshot.toString('base64'), token }
   )
   await page.getByTestId('capture-item').first().click()
   await page.getByTestId('forensics-reverify-btn').waitFor()

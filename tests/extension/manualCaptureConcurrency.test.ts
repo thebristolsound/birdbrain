@@ -114,6 +114,8 @@ async function flush(turns = 5): Promise<void> {
 
 const STATUS: CaptureServerStatus = {
   running: true,
+  paired: true,
+  protocol: 1,
   activeCase: { id: 'case-a', name: 'Case A' },
   sessionActive: false,
   captureCount: 0,

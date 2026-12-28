@@ -4,6 +4,7 @@ import { serve } from '@hono/node-server'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { zValidator } from '@hono/zod-validator'
+import type { ZodType } from 'zod'
 import type { Server } from 'http'
 import type { BrowserWindow } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
@@ -45,6 +46,7 @@ import {
   type ActiveSelectorsResult,
   type CaptureServerCase,
   type CaptureServerStatus,
+  type CaptureServerUnpairedStatus,
   type CaptureUploadResult,
   type ExtensionAttachBase,
   type ExtensionNoteCreateResult,
@@ -59,8 +61,16 @@ import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import { createSessionService, type SessionService } from '@main/services/session'
 import { createVpnWarningService, type VpnWarningService } from '@main/services/vpnWarning'
+import {
+  createPairingService,
+  PairingFinishSchema,
+  PairingStartSchema,
+  SessionOpenSchema,
+  type PairingService
+} from '@main/services/companionPairing'
+import { COMPANION_PROTOCOL, PAIRING_ROUTES } from '@shared/companionPairing'
 
-import { CAPTURE_SERVER_PORT, NO_OPERATOR_NAME } from '@shared/constants'
+import { CAPTURE_SERVER_PORT, COMPANION_EXTENSION_ID, NO_OPERATOR_NAME } from '@shared/constants'
 import { effectiveIgnorePatternsForCase } from '@main/services/exclusionPolicy'
 import { logger } from '@main/services/logger'
 export { CAPTURE_SERVER_PORT }
@@ -75,6 +85,9 @@ export interface CaptureServerDeps {
   // The popup's VPN warning (#2060). Main passes the instance the IPC handlers use, so a Case
   // answered in the popup or the app is not warned again in the other. Optional for tests.
   vpnWarning?: VpnWarningService
+  // The browsers paired with the app (#2379). Main passes the instance the IPC handlers use. The
+  // default holds no pairing, so it refuses every extension.
+  pairing?: PairingService
 }
 
 let server: Server | null = null
@@ -114,9 +127,19 @@ function emitExtensionAttach(event: ExtensionAttachEvent): void {
 // The single source of truth for the pipeline self-test route.
 const CAPTURE_TEST_ROUTE = '/api/captures/test'
 
-// The methods the token guard lets through without a token: the reads SECURITY.md discloses, and
-// the CORS preflight. Any other method needs the token, whether or not a route uses it yet (#817).
-const TOKEN_EXEMPT_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+// What the token guard lets through without a token. The status check answers such a caller less,
+// and the routes that give a caller its token check their own proof instead. Anything else needs
+// the token, reads included, whether or not a route uses it yet (#817, #2379).
+const TOKENLESS_REQUESTS: ReadonlySet<string> = new Set([
+  'GET /api/status',
+  'HEAD /api/status',
+  ...Object.values(PAIRING_ROUTES).map((path) => `POST ${path}`)
+])
+
+const PAIRING_BODY_LIMIT = 4 * 1024
+
+const EXTENSION_SCHEME = 'chrome-extension://'
+const COMPANION_ORIGIN = `${EXTENSION_SCHEME}${COMPANION_EXTENSION_ID}`
 
 // The one place an admission refusal becomes a status code. The messages are
 // the wire contract the extension shows the operator; the policy itself is the
@@ -157,6 +180,7 @@ function screenshotFileOf(field: unknown): Blob | undefined {
 export function createApp(deps: CaptureServerDeps): Hono {
   const { selectorLifecycle, captureLifecycle, token } = deps
   const vpnWarning = deps.vpnWarning ?? createVpnWarningService()
+  const pairing = deps.pairing ?? createPairingService()
   const app = new Hono()
   const requiredToken = token ?? getServerToken()
 
@@ -176,19 +200,26 @@ export function createApp(deps: CaptureServerDeps): Hono {
     if (!isLoopback) {
       return c.json({ error: 'Forbidden' }, 403)
     }
+    // Any extension but the Companion (#930). This turns away one that says who it is. Another
+    // extension can send a request with no Origin or a false one, so what it could do with the
+    // answer is held by pairing, below, and not by this line.
+    const origin = c.req.header('Origin') ?? ''
+    if (origin.startsWith(EXTENSION_SCHEME) && origin !== COMPANION_ORIGIN) {
+      return c.json({ error: 'Forbidden' }, 403)
+    }
     await next()
   })
 
   // Body size limit: 250 MB max to prevent memory exhaustion
   app.use('*', bodyLimit({ maxSize: 250 * 1024 * 1024 }))
 
-  // Allow requests from Chrome extension
+  // Allow requests from the Companion extension
   app.use(
     '*',
     cors({
       origin: (origin) => {
         if (
-          origin.startsWith('chrome-extension://') ||
+          origin === COMPANION_ORIGIN ||
           origin.startsWith('http://localhost:') ||
           origin.startsWith('http://127.0.0.1:')
         ) {
@@ -201,23 +232,61 @@ export function createApp(deps: CaptureServerDeps): Hono {
     })
   )
 
-  // Require auth token on every request that is not a read. Hono runs this only for routes
-  // registered below it, so register every route after this block (#817).
+  // Two tokens are good: the app's own, which its self-test reads from memory and
+  // the end-to-end tests from its file, and the one a paired extension's open session derived.
+  const callerOf = (c: Context): 'app' | 'companion' | null => {
+    const token = c.req.header('X-Birdbrain-Token')
+    if (token === requiredToken) return 'app'
+    return pairing.authenticate(token) ? 'companion' : null
+  }
+
+  // Require a token on every request not listed above. CORS has answered a preflight by now. Hono
+  // runs this only for routes registered below it, so register every route after this block (#817).
   app.use('*', async (c, next) => {
-    if (!TOKEN_EXEMPT_METHODS.has(c.req.method)) {
-      const token = c.req.header('X-Birdbrain-Token')
-      if (token !== requiredToken) {
-        return c.json({ error: 'Unauthorized' }, 401)
-      }
-    }
+    const tokenless = TOKENLESS_REQUESTS.has(`${c.req.method} ${c.req.path}`)
+    if (!tokenless && !callerOf(c)) return c.json({ error: 'Unauthorized' }, 401)
     await next()
   })
 
+  // Pairing and sessions (#2379). A refusal is the same 403 whichever check failed, so it does not
+  // tell a wrong code from a used one, or a removed pairing from a wrong proof.
+  const pairingRoute = <T>(
+    path: string,
+    schema: ZodType<T>,
+    answer: (body: T) => Promise<object | null>
+  ): void => {
+    app.post(path, bodyLimit({ maxSize: PAIRING_BODY_LIMIT }), async (c) => {
+      const refused = (): Response => c.json({ error: 'Pairing refused' }, 403)
+      if (c.req.header('Origin') !== COMPANION_ORIGIN) return refused()
+      const body = schema.safeParse(await c.req.json().catch(() => null))
+      if (!body.success) return refused()
+      try {
+        const given = await answer(body.data)
+        return given ? c.json(given) : refused()
+      } catch (err) {
+        logger.error('companionPairing', 'companionPairing.request_failed', undefined, err)
+        return c.json({ error: 'Birdbrain could not finish the pairing' }, 500)
+      }
+    })
+  }
+  pairingRoute(PAIRING_ROUTES.start, PairingStartSchema, pairing.start)
+  pairingRoute(PAIRING_ROUTES.session, SessionOpenSchema, pairing.openSession)
+  pairingRoute(PAIRING_ROUTES.finish, PairingFinishSchema, pairing.finish)
+
   // Status endpoint — also tracks extension connection
   app.get('/api/status', (c) => {
-    const origin = c.req.header('Origin') ?? ''
-    const fromExtension = origin.startsWith('chrome-extension://')
-    if (fromExtension) {
+    const caller = callerOf(c)
+    if (!caller) {
+      return c.json({
+        running: true,
+        paired: false,
+        protocol: COMPANION_PROTOCOL,
+        theme: getSettings().theme
+      } satisfies CaptureServerUnpairedStatus)
+    }
+    // Not told by the Origin header: Chrome sends none on the extension's status check, and any
+    // local program can write one.
+    if (caller === 'companion') {
       // The extension reports its version here, so a copy Chrome has not reloaded is flagged when
       // it connects, not at its first Capture (#631). One built before that reports none, which
       // passes on as null and so never matches the app's version.
@@ -240,20 +309,10 @@ export function createApp(deps: CaptureServerDeps): Hono {
     const activeCase = session.activeCaseId ? caseRepo.getCase(session.activeCaseId) : null
     const settings = getSettings()
     const allCases = includeCases ? caseRepo.listCases() : null
-    // Token exposure is now extension-only (#228): the renderer talks to main
-    // over IPC and never reads this. The two dev-server origins that used to be
-    // granted (http://localhost:<port>, http://127.0.0.1:<port>) existed solely
-    // to bootstrap the renderer's fetch wrapper, which no longer exists.
-    //
-    // The origin-less grant stays: Chrome normally sends an Origin on the
-    // extension's status poll, but a fetch that omits it would otherwise lose
-    // pairing. The DNS-rebinding guard above already rejects rebound hostnames
-    // before this runs, and file:// is still not trusted — such a page receives
-    // no CORS grant and so cannot read the body.
-    const includeToken = !origin || origin.startsWith('chrome-extension://')
     const status: CaptureServerStatus = {
       running: true,
-      ...(includeToken ? { serverToken: requiredToken } : {}),
+      paired: true,
+      protocol: COMPANION_PROTOCOL,
       activeCase: activeCase ? { id: activeCase.id, name: activeCase.name } : null,
       sessionActive: session.sessionActive,
       captureCount: session.captureCount,

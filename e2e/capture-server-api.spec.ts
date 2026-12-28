@@ -10,26 +10,29 @@ import { CAPTURE_SERVER_BASE_URL, createCase, seedCapture, serverToken } from '.
 const api = (path: string) => `${CAPTURE_SERVER_BASE_URL}${path}`
 
 test.describe('Capture server API against the running app', () => {
-  test('status hands an origin-less caller the token and lists cases', async ({
-    page,
-    request
-  }) => {
+  test('status and cases name a case only to a caller with a token', async ({ page, request }) => {
     const caseId = await createCase(page, 'Server Status Case')
+    const headers = { 'X-Birdbrain-Token': await serverToken(page) }
 
-    const res = await request.get(api('/api/status'))
+    const unpaired = await (await request.get(api('/api/status'))).json()
+    expect(Object.keys(unpaired).sort()).toEqual(['paired', 'protocol', 'running', 'theme'])
+    expect(unpaired).toMatchObject({ running: true, paired: false })
+    expect((await request.get(api('/api/cases'))).status()).toBe(401)
+
+    const res = await request.get(api('/api/status'), { headers })
     expect(res.status()).toBe(200)
     const status = await res.json()
     expect(status.running).toBe(true)
-    expect(typeof status.serverToken).toBe('string')
-    expect(status.serverToken.length).toBeGreaterThan(0)
     expect(status.cases).toContainEqual({ id: caseId, name: 'Server Status Case' })
 
     // includeCases=false drops the list but keeps the rest of the status.
-    const lean = await (await request.get(api('/api/status?includeCases=false'))).json()
+    const lean = await (
+      await request.get(api('/api/status?includeCases=false'), { headers })
+    ).json()
     expect(lean.cases).toEqual([])
     expect(lean.running).toBe(true)
 
-    const cases = await (await request.get(api('/api/cases'))).json()
+    const cases = await (await request.get(api('/api/cases'), { headers })).json()
     expect(cases).toContainEqual(
       expect.objectContaining({ id: caseId, name: 'Server Status Case', captureCount: 0 })
     )
@@ -43,10 +46,14 @@ test.describe('Capture server API against the running app', () => {
     // the first is the target of the refused activations.
     const caseId = await createCase(page, 'Server Auth Case')
     const activeId = await createCase(page, 'Server Auth Active Case')
+    const headers = { 'X-Birdbrain-Token': await serverToken(page) }
     // The workspace activates its case from an effect after the route has
     // changed, so wait for the server to report it before the refused calls.
     await expect
-      .poll(async () => (await (await request.get(api('/api/status'))).json()).activeCase?.id)
+      .poll(
+        async () =>
+          (await (await request.get(api('/api/status'), { headers })).json()).activeCase?.id
+      )
       .toBe(activeId)
 
     const missing = await request.post(api(`/api/cases/${caseId}/activate`))
@@ -75,15 +82,15 @@ test.describe('Capture server API against the running app', () => {
     expect(capture.status()).toBe(401)
 
     // Neither refused call changed state the status route reports.
-    const status = await (await request.get(api('/api/status'))).json()
+    const status = await (await request.get(api('/api/status'), { headers })).json()
     expect(status.activeCase).toEqual({ id: activeId, name: 'Server Auth Active Case' })
-    const cases = await (await request.get(api('/api/cases'))).json()
+    const cases = await (await request.get(api('/api/cases'), { headers })).json()
     expect(cases).toContainEqual(expect.objectContaining({ id: caseId, captureCount: 0 }))
   })
 
   test('a Host header that is not loopback is refused before routing', async ({ page }) => {
     // The DNS-rebinding guard: a page on a rebound hostname reaches 127.0.0.1
-    // carrying its own name in Host, and must get nothing back, token included.
+    // carrying its own name in Host, and must get nothing back.
     // Node's http client is used because Playwright's request context connects
     // to whatever host the Host header names.
     await expect(page.getByTestId('app-ready')).toBeAttached()
@@ -109,7 +116,6 @@ test.describe('Capture server API against the running app', () => {
     )
     expect(status).toBe(403)
     expect(JSON.parse(body)).toEqual({ error: 'Forbidden' })
-    expect(body).not.toContain('serverToken')
   })
 
   test('activating a case and starting a session lights the REC indicator', async ({
@@ -117,8 +123,7 @@ test.describe('Capture server API against the running app', () => {
     request
   }) => {
     await expect(page.getByTestId('dashboard')).toBeVisible()
-    const { serverToken } = await (await request.get(api('/api/status'))).json()
-    const headers = { 'X-Birdbrain-Token': serverToken }
+    const headers = { 'X-Birdbrain-Token': await serverToken(page) }
 
     // On the dashboard no case is active yet, so a session cannot start, and
     // an unknown id does not become the active case.
@@ -141,7 +146,7 @@ test.describe('Capture server API against the running app', () => {
     expect(await started.json()).toEqual({ status: 'ok', sessionActive: true })
     await expect(rec.first()).toBeVisible({ timeout: 10000 })
 
-    const status = await (await request.get(api('/api/status'))).json()
+    const status = await (await request.get(api('/api/status'), { headers })).json()
     expect(status.activeCase).toEqual({ id: caseId, name: 'Server Session Case' })
     expect(status.sessionActive).toBe(true)
 
@@ -156,8 +161,7 @@ test.describe('Capture server API against the running app', () => {
   }) => {
     test.setTimeout(60000)
     const caseId = await createCase(page, 'Server Refusal Case')
-    const { serverToken } = await (await request.get(api('/api/status'))).json()
-    const headers = { 'X-Birdbrain-Token': serverToken }
+    const headers = { 'X-Birdbrain-Token': await serverToken(page) }
 
     const form = (fields: Record<string, string>) => ({
       source: 'manual',

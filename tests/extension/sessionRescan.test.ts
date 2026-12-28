@@ -86,6 +86,8 @@ const MATCHES: SelectorMatchInfo[] = [match('sel-1', 0), match('sel-2', 1), matc
 function statusWith(sessionActive: boolean, caseId = 'case-a'): CaptureServerStatus {
   return {
     running: true,
+    paired: true,
+    protocol: 1,
     activeCase: { id: caseId, name: 'Case A' },
     sessionActive,
     captureCount: 0,

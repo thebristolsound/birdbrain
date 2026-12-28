@@ -195,6 +195,11 @@ export const IPC_CHANNELS = {
   SESSION_START: 'session:start',
   SESSION_STOP: 'session:stop',
 
+  // Pairing with the browser extension (#2379)
+  PAIRING_STATE: 'pairing:state',
+  PAIRING_SHOW_CODE: 'pairing:showCode',
+  PAIRING_REMOVE: 'pairing:remove',
+
   // The launched browser (#1831). A launch takes an executable path, and main starts it only
   // when `list` would list it. `chooseExecutable` opens the file dialog in main, so the
   // Operator's pick never arrives as a path from the renderer.
@@ -399,6 +404,7 @@ export const IPC_CHANNELS = {
   NEW_CAPTURE: 'event:newCapture',
   SESSION_STATE_CHANGED: 'event:sessionStateChanged',
   EXTENSION_CONNECTION: 'event:extensionConnection',
+  PAIRING_CHANGED: 'event:pairingChanged',
   EXTENSION_ATTACH: 'event:extensionAttach',
   SELECTOR_REMATCHED: 'event:selector:rematched',
   DEEP_LINK_NAVIGATE: 'event:deepLinkNavigate',
@@ -501,6 +507,23 @@ export interface ArchiveProgressEvent {
 export interface ArchiveExportResult {
   canceled: boolean
   filePath?: string
+}
+
+// A browser whose copy of the extension is paired with this app (#2379). The secret stays in main.
+export interface PairedBrowser {
+  id: string
+  /** The product name the extension reported when it paired. */
+  browser: string
+  pairedAt: string
+  lastUsedAt: string
+}
+
+export interface PairingState {
+  /** The one-time code on show, or null when there is none to type. */
+  code: { digits: string; expiresAt: string } | null
+  /** What ended the last code, other than its time running out. In memory only. */
+  lastCode: { outcome: 'used'; browser: string; at: string } | { outcome: 'refused' } | null
+  pairings: PairedBrowser[]
 }
 
 // Session snapshot pushed whenever capture session state changes.
@@ -1517,6 +1540,10 @@ export interface IpcInvokeContract {
   'session:start': { args: []; result: SessionStateEvent }
   'session:stop': { args: []; result: SessionStateEvent }
 
+  'pairing:state': { args: []; result: PairingState }
+  'pairing:showCode': { args: []; result: PairingState }
+  'pairing:remove': { args: [id: string]; result: PairingState }
+
   'launchedBrowser:list': { args: []; result: LaunchedBrowserOption[] }
   // null when the Operator cancelled the file dialog.
   'launchedBrowser:chooseExecutable': { args: []; result: LaunchedBrowserOption | null }
@@ -1839,6 +1866,7 @@ export interface IpcEventContract {
   'event:newCapture': Capture
   'event:sessionStateChanged': SessionStateEvent
   'event:extensionConnection': ExtensionConnectionEvent
+  'event:pairingChanged': PairingState
   'event:extensionAttach': ExtensionAttachEvent
   'event:captureActivity': CaptureEvent
   'event:recaptureJob': BackgroundJobView

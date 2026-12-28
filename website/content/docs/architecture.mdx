@@ -241,15 +241,16 @@ The server:
 
 - binds only to `127.0.0.1`;
 - rejects non-loopback Host headers as a DNS-rebinding defense;
-- requires a per-installation random bearer token for mutations;
+- refuses requests from any browser extension but Birdbrain's own;
+- requires a token for every request, reads included, apart from pairing and a
+  short status answer;
 - validates request bodies with Zod-backed schemas;
 - caps MHTML at 200 MB and screenshots at 100 MB;
 - applies URL blocklists and deduplication policy; and
 - emits Capture events for received, stored, skipped, and failed outcomes.
 
-Some read-only endpoints expose Case names and active Selector patterns without
-authentication to local processes. This is a known metadata-confidentiality
-trade-off, not an internet-facing exposure.
+A local process without a token learns only that the application is running, the
+protocol number it speaks, and its light or dark theme.
 
 #### Capture Lifecycle
 
@@ -474,18 +475,23 @@ the system browser, and constrains webview attachment and navigation.
 
 Binding to loopback does not make the Capture Server private, and the design
 does not assume that it does. Host-header checks address DNS rebinding,
-mutation routes require a random per-install token, schemas constrain request shape, and size limits bound
-individual uploads. The server-token file is local to the application data
-directory; failure to persist it degrades to an in-memory token rather than a
-fixed credential. Birdbrain stores the token as plain text protected by OS file
-permissions and does not wrap it with Electron `safeStorage`.
+every route that reads or changes Case data requires a token, schemas constrain
+request shape, and size limits bound individual uploads. The application makes
+its own token at each launch and writes it to a file in the application data
+directory; if the write fails, the token stays in memory only. Birdbrain stores
+the token and the pairing secrets as plain text protected by OS file permissions
+and does not wrap them with Electron `safeStorage`.
 
 ### Authentication and authorization
 
-The only authentication is at the extension-to-server boundary: possession of
-the installation token. It identifies an authorized local client, not a human
-identity. Electron IPC relies on the trusted application renderer and its
-constrained preload API.
+The only authentication is at the extension-to-server boundary. The Operator
+pairs each browser profile once, by typing a code the application shows into the
+extension's options page. Both sides keep a secret from that exchange, prove to
+each other that they hold it when a session opens, and derive the session's
+token from it. The application accepts its own launch token as well, for
+tools that run as the same operating-system user. Either token identifies an
+authorized local client, not a human identity. Electron IPC relies on the
+trusted application renderer and its constrained preload API.
 
 Birdbrain does not implement accounts, sessions tied to people, RBAC, approval
 workflows, or Case-level access policies. Operator name, role, and organization
@@ -814,7 +820,7 @@ the application archive where required.
 
 Birdbrain requires no container, Kubernetes cluster, serverless function, or
 external database. Installation creates application data, settings, the SQLite
-database, the storage root, an installation identity, a server token, and a signing key
+database, the storage root, an installation identity, and a signing key
 pair on the workstation.
 
 The runtime starts:

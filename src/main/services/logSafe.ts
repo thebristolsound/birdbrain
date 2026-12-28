@@ -272,6 +272,7 @@ export const QUERY_DOMAINS = [
   'launchedBrowser',
   'manifest',
   'notes',
+  'pairing',
   'persona',
   'recaptureQueue',
   'search',

@@ -433,9 +433,9 @@ describe('CaseOverview when a read fails (#683)', () => {
       expectNoEmptyCopy()
       const tiles = ['captures', 'sources', 'selectors', 'tags', 'notes'] as const
       for (const tile of tiles) {
-        const text = screen.getByTestId(`overview-metric-${tile}`).textContent
-        if ((unreadTiles as readonly string[]).includes(tile)) expect(text).toBe('—')
-        else await waitFor(() => expect(text).toMatch(/^[1-9]/))
+        const text = () => screen.getByTestId(`overview-metric-${tile}`).textContent
+        if ((unreadTiles as readonly string[]).includes(tile)) expect(text()).toBe('—')
+        else await waitFor(() => expect(text()).toMatch(/^[1-9]/))
       }
 
       repair()
@@ -476,6 +476,20 @@ describe('CaseOverview when a read fails (#683)', () => {
     expect(screen.getByTestId('overview-metric-captures').parentElement?.textContent).toContain(
       '+2'
     )
+  })
+
+  it('calls no mentioned capture missing on the map while the captures are being read', async () => {
+    let answer = () => {}
+    ;(window.birdbrain.captures as unknown as Record<string, unknown>).list = vi.fn(
+      () => new Promise((resolve) => (answer = () => resolve(CAPTURES)))
+    )
+    renderOverview()
+
+    expect(await screen.findByTitle('(reading capture…)')).toBeTruthy()
+    expect(screen.queryByTitle('(missing capture)')).toBeNull()
+
+    answer()
+    expect(await screen.findByTitle('Alpha')).toBeTruthy()
   })
 
   it('shows the failure, not an endless skeleton, when the Case read fails', async () => {

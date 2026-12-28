@@ -134,8 +134,12 @@ export interface CaptureMenuTarget {
    * this rather than from `isFavorite`, which describes one row.
    */
   allFavorite: boolean
+  /** Set until the favorites are read; the two fields above mean nothing before that. */
+  favoritesUnread?: 'reading' | 'failed'
   /** Tags available to apply, for the "Add tag" submenu. */
   tags: TagOption[]
+  /** Set when `tags` is empty because the list was not read, not because there are none. */
+  tagsUnread?: 'reading' | 'failed'
   actions: CaptureMenuActions
 }
 
@@ -357,8 +361,16 @@ function captureNoun(n: number): string {
  * row).
  */
 export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
-  const { actions, targetIds, inSelection, isFavorite, allFavorite, tags } = target
+  const { actions, targetIds, inSelection, isFavorite, allFavorite, tags, tagsUnread } = target
+  const { favoritesUnread } = target
   const count = targetIds.length
+  const favoriteItem = (label: string): MenuAction => ({
+    id: 'capture-favorite',
+    label: favoritesUnread ? UNREAD_FAVORITES_LABEL[favoritesUnread] : label,
+    icon: Star,
+    disabled: !!favoritesUnread,
+    run: actions.toggleFavorite
+  })
   const withPersona: MenuAction[] = actions.recaptureWithPersona
     ? [
         {
@@ -389,13 +401,8 @@ export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
         shortcut: 'Esc',
         run: actions.clearSelection
       },
-      tagSubmenu(tags, actions.addTag, `Add tag to ${noun}`, true),
-      {
-        id: 'capture-favorite',
-        label: allFavorite ? `Unfavorite ${noun}` : `Favorite ${noun}`,
-        icon: Star,
-        run: actions.toggleFavorite
-      },
+      tagSubmenu(tags, tagsUnread, actions.addTag, `Add tag to ${noun}`, true),
+      favoriteItem(allFavorite ? `Unfavorite ${noun}` : `Favorite ${noun}`),
       {
         id: 'capture-recapture',
         label: `Recapture ${noun}`,
@@ -449,19 +456,14 @@ export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
       icon: Hash,
       run: actions.copyHash
     },
-    tagSubmenu(tags, actions.addTag, 'Add tag', true),
+    tagSubmenu(tags, tagsUnread, actions.addTag, 'Add tag', true),
     {
       id: 'capture-quote-note',
       label: 'Quote into note',
       icon: StickyNote,
       run: actions.quoteIntoNote
     },
-    {
-      id: 'capture-favorite',
-      label: isFavorite ? 'Remove from favorites' : 'Add to favorites',
-      icon: Star,
-      run: actions.toggleFavorite
-    },
+    favoriteItem(isFavorite ? 'Remove from favorites' : 'Add to favorites'),
     {
       id: 'capture-duplicate',
       label: 'Duplicate',
@@ -487,8 +489,20 @@ export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
   ]
 }
 
+// The item names what its click does, which is unknown until the favorites are read (#683). A read
+// in progress gets the bare noun, since a menu opened early would otherwise flash a failure.
+export const UNREAD_FAVORITES_LABEL = { reading: 'Favorites', failed: 'Favorites not read' }
+
+// Only a list that was read can say there are no tags (#683).
+const NO_TAGS_LABEL = {
+  read: 'No tags yet — add one on Signals',
+  reading: 'Reading tags…',
+  failed: 'Failed to load tags — retry on Signals'
+}
+
 function tagSubmenu(
   tags: TagOption[],
+  unread: CaptureMenuTarget['tagsUnread'],
   addTag: (tagId: string) => void,
   label: string,
   separatorBefore: boolean
@@ -498,7 +512,7 @@ function tagSubmenu(
     label,
     icon: TagIcon,
     separatorBefore,
-    emptyLabel: 'No tags yet — add one on Signals',
+    emptyLabel: NO_TAGS_LABEL[unread ?? 'read'],
     items: tags.map((tag) => ({
       id: `capture-add-tag-${tag.id}`,
       label: tag.name,

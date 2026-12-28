@@ -3,7 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useMatchRoute, useNavigate } from '@tanstack/react-router'
 import { Activity, Clock, Loader2, Puzzle, type LucideIcon } from 'lucide-react'
 import type { EgressSetting } from '@shared/types'
-import { Button, Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui'
+import {
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  ReadFailed,
+  failedRead
+} from '@renderer/components/ui'
 import { useAppStore } from '@renderer/stores/appStore'
 import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { vpnStatusQueryOptions } from '@renderer/lib/api/egress'
@@ -72,10 +79,12 @@ export function StatusGroup() {
   const latestRecaptureEvent = useAppStore((s) =>
     s.captureEvents.find((event) => event.source === 'recapture')
   )
-  const { data: queue, refetch: refetchQueue } = useQuery({
+  const queueRead = useQuery({
     ...recaptureQueueQueryOptions,
     refetchInterval: (query) => ((query.state.data?.pending ?? 0) > 0 ? 2000 : false)
   })
+  const { data: queue, refetch: refetchQueue } = queueRead
+  const queueFailure = failedRead(['background captures', queueRead])
   useEffect(() => {
     if (latestRecaptureEvent) void refetchQueue()
   }, [latestRecaptureEvent, refetchQueue])
@@ -95,7 +104,8 @@ export function StatusGroup() {
     failCount: captureStats.failCount,
     sessionActive,
     pending,
-    held
+    held,
+    queueUnread: queueFailure ? 'failed' : queue ? undefined : 'reading'
   })
   const [extension, egressSignal, health] = model.signals
 
@@ -205,6 +215,14 @@ export function StatusGroup() {
         {/* An Egress still being read takes the unknown Egress's icon, as a failed read does. */}
         <Row icon={egressIcon(iconEgress ?? UNREAD_EGRESS, vpnSeen)} signal={egressSignal} />
         <Row icon={Activity} signal={health} />
+        {queueFailure && (
+          <ReadFailed {...queueFailure} compact className="border-t border-border px-2.5 py-2" />
+        )}
+        {queueRead.isPending && (
+          <div className="border-t border-border px-2.5 py-2 text-[11px] text-text-muted">
+            Reading background captures…
+          </div>
+        )}
         {model.held && heldBatches.length > 0 && (
           <div data-testid="recapture-held" className="border-t border-border px-2.5 py-2">
             <div className="text-[11px] text-text-primary">{model.held}</div>

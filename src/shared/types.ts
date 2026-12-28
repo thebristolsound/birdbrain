@@ -980,6 +980,15 @@ export interface DiagnosticsSlowOp {
 // starting, so there is no unset state. See #414.
 export type KeyProtectionState = 'protected' | 'plaintext'
 
+// A launch that found Birdbrain already running, handed over to it and quit (#654). It holds no
+// arguments, links or paths: the snapshot goes into bug reports.
+export interface RefusedLaunch {
+  at: string
+  version: string
+  platform: string
+  installFormat: string
+}
+
 export interface DiagnosticsSnapshot {
   generatedAt: string
   app: {
@@ -1027,6 +1036,8 @@ export interface DiagnosticsSnapshot {
   trustedTimestamping: {
     enabled: boolean
   }
+  // The newest 20 launches the single-instance lock refused, newest first.
+  refusedLaunches: RefusedLaunch[]
 }
 
 // Whether the storage folder takes a write (#1184). Kept out of DiagnosticsSnapshot:
@@ -1271,6 +1282,10 @@ export const LOG_CODES = [
   // How many requests a <webview> partition's allow-list refused since the partition's last
   // such line (#898): the partition and the count, at most once a minute per partition.
   'app.webview_requests_blocked',
+  // Birdbrain went on without a note change it could not save (#650), to quit, to close its window
+  // or to install an update: the Operator chose to, or nobody could be asked any more (a termination
+  // signal, the end of the session, or an installer that had started).
+  'app.quit_note_lost',
   // Pre-migration snapshots (#413). The creation entry is the only durable
   // record that an upgrade was recoverable; the prune entry is the only place
   // a snapshot directory that has stopped bounding itself shows up.

@@ -1,6 +1,6 @@
 // The by-hand verification runbook (#122 §10), shipped INSIDE every evidence
 // package via buildEvidenceZip. It reproduces the full integrity claim using
-// only stock tools (sha256sum, openssl, jq) plus a documented canonicalization
+// only stock tools (sha256sum, openssl, jq, find) plus a documented canonicalization
 // recipe — zero Birdbrain code.
 //
 // CANONICAL TSA CHECK LIVES HERE: the programmatic verifier (and the standalone
@@ -97,7 +97,7 @@ export function buildVerifyRunbook(
   return `# Verifying this evidence package by hand
 
 You can check this package **without running Birdbrain**, using \`sha256sum\`,
-\`openssl\` and \`jq\`. The checks show whether the files match the Manifest,
+\`openssl\`, \`jq\` and \`find\`. The checks show whether the files match the Manifest,
 whether each signed entry verifies under the key that applies to it, and whether
 a time-stamping authority (TSA) signed each token ${stepRef(6)} requires, once you have
 confirmed that authority's root by ${stepRef('6a')}. ${sentenceStart(stepRef(6))} requires the token of each
@@ -548,9 +548,9 @@ openssl x509 -in ${ROOT.tsaRoot} -noout -subject -issuer -fingerprint -sha256
 # subject and issuer must be identical (self-signed); fingerprint must match above
 \`\`\`
 
-If \`${ROOT.tsaRoot}\` is absent, the case was configured with a non-default
-authority and no anchor is bundled: obtain that authority's root yourself and use
-it as \`-CAfile\` below. Never use \`${ROOT.tsaIntermediates}\` as
+If \`${ROOT.tsaRoot}\` is absent, Birdbrain was set to a non-default authority at
+export and no anchor is bundled: obtain the root of the authority that signed the
+token yourself and use it as \`-CAfile\` below. Never use \`${ROOT.tsaIntermediates}\` as
 \`-CAfile\` — those certificates came out of the tokens being checked, so
 trusting them proves nothing.
 
@@ -561,15 +561,90 @@ so a \`.tst\` deleted from the package is visible there and invisible in a
 directory listing. Walk the exhibits ${stepRef(5)} still requires present — captures
 and committed exhibits of every other kind alike, active, and inside the
 selection if one is declared — and look up each one's token by
-its \`contentHash\`: a signed token found that way with no enclosed file is a
+its \`contentHash\`. An entry can name a hash that its token does not attest, so
+read each token's own message imprint, in manifest order, and use the first
+token whose imprint is that hash. This block does that for one \`contentHash\`,
+in each chain the package holds. Another member's exhibit has its tokens in that
+member's chain, \`${memberChainPath('{installationId}')}\`, or, when the Case was
+forked, in \`${lineageChainPath('{sourceCaseId}', '{installationId}')}\`. Save the
+block to a file outside the package and run \`sh <file>\` in the package
+directory. Do not paste it at a prompt: zsh rewrites part of it there, and can
+then report a sound token as unreadable:
+
+\`\`\`sh
+${VERIFY_RECIPES.tokenImprint}
+hash=<contentHash>
+chains=$(mktemp)
+list=$(mktemp)
+token=$(mktemp)
+parsed=$(mktemp)
+failed=0
+named=0
+attested=0
+[ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest}
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: find failed"; failed=1; }
+while IFS= read -r chain; do
+  chain=\${chain#./}
+  [ -e "$chain" ] || continue
+  if ! jq -c --arg h "$hash" '${VERIFY_RECIPES.signedTokenFilter}
+    | select(.captureContentHash == $h)' "$chain" >"$list"; then
+    echo "CHAIN UNREADABLE: $chain"; failed=1; : >"$list"
+  elif [ "$chain" = ${ROOT.manifest} ] &&
+    ! jq -en 'any(inputs; type == "object")' "$chain" >/dev/null; then
+    echo "CHAIN MISSING OR EMPTY: $chain"; failed=1
+  fi
+  found=''
+  while [ -z "$found" ] && IFS= read -r stamp; do
+    named=$((named + 1))
+    # A token that does not decode or parse is passed over, like one that attests something else.
+    # White space and control characters come out of the token, as they do in ${ROOT.verifyScript}.
+    printf '%s' "$stamp" | jq -r '[.tsaToken | explode[] | select(. > 32)] | implode' |
+      openssl base64 -d -A >"$token" 2>/dev/null || : >"$token"
+    if imprint=$(token_imprint "$token" "$parsed") && [ "$imprint" = "$hash" ]; then
+      found=$(printf '%s' "$stamp" | jq -r '.index')
+      attested=1
+      echo "$chain entry $found attests $hash; its token has SHA-256 $(sha256sum "$token" | cut -d' ' -f1)"
+    fi
+  done <"$list"
+done <"$chains"
+if [ "$failed" = 0 ] && [ "$attested" = 0 ]; then
+  failed=1
+  if [ "$named" = 0 ]; then
+    echo "no signed token names $hash"
+  else
+    echo "NO TOKEN ATTESTS $hash: $named signed token(s) name it"
+  fi
+fi
+rm -f "$chains" "$list" "$token" "$parsed"
+[ "$failed" = 0 ]
+\`\`\`
+
+The enclosed file is the one with a SHA-256 the block prints
+(\`sha256sum ${timestampTokenPath('*')}\`): no enclosed file with those bytes is a
 failure, not an absence of work, even when a deleted capture shares that hash.
+A package encloses one token for each content hash. When members of a Shared
+Case each recorded and stamped the same bytes, the block prints a line for each
+of their chains, and it is a failure only when no enclosed file has any of the
+printed SHA-256 values.
+A content hash with signed tokens of which none has that hash as its imprint is
+a failure too, and the block prints \`NO TOKEN ATTESTS\`. When it prints \`no signed
+token names\`, the package makes no trusted-time claim for that exhibit, which is
+not a failure of the package, although the block still exits non-zero.
+When it prints \`CHAINS NOT LISTED\`, \`find\` did not read the whole package, so a
+chain can be missing from the result: correct that and run the block again.
 When two exhibits share a Content Hash, this step checks only the first signed
-token over that hash, by hand and in \`${ROOT.verifyScript}\`: a second signed token
-over it is not verified.
-A token no such capture leads you to is expected absent, as its page and
-screenshot are in ${stepRef(5)}. The \`.tst\` files are bare RFC 3161 tokens,
-each a \`TimeStampToken\`, not full \`TimeStampResp\` structures, so \`-token_in\`
-is required — without it OpenSSL reports an ASN.1 error, not a verdict.
+token whose imprint is that hash, by hand and in \`${ROOT.verifyScript}\`: a later one
+is not verified. In a Shared Case that one is the enclosed token, and another
+chain's token over the same hash is not verified.
+A token the block passes over, or that no such exhibit leads you to, is expected
+absent, as a deleted capture's page and screenshot are in ${stepRef(5)}.
+
+The \`.tst\` files are bare RFC 3161 tokens, each a \`TimeStampToken\`, not full
+\`TimeStampResp\` structures, so \`-token_in\` is required — without it OpenSSL
+reports an ASN.1 error, not a verdict.
 
 \`\`\`sh
 openssl ts -verify -digest <contentHash> -in ${timestampTokenPath('<token>')} -token_in \\

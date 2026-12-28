@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { SessionRecord } from '@shared/types'
+import type { RefusedLaunch, SessionRecord } from '@shared/types'
 
 // A launch writes session.lock and clears it in before-quit. A lock that is
 // still present at the next launch records an unclean exit in sessions.json.
@@ -13,6 +13,8 @@ import type { SessionRecord } from '@shared/types'
 const SESSIONS_FILE = 'sessions.json'
 const LOCK_FILE = 'session.lock'
 const MAX_SESSIONS = 20
+const REFUSED_LAUNCHES_FILE = 'refused-launches.json'
+const MAX_REFUSED_LAUNCHES = 20
 
 export interface SessionInfo {
   version: string
@@ -200,4 +202,58 @@ export function takeUncleanSession(logDir: string): SessionRecord | null {
 
 export function currentSession(): string {
   return currentSessionId
+}
+
+// Launches that lost the single-instance lock (#654): each found the app already running and quit.
+// They have a file of their own because the refused process is not the one that owns
+// sessions.json. Writing there would race the running process's read-modify-write, and twenty
+// relaunches would push every crash record out of its cap.
+
+// Oldest first, like readSessions. Only the fields below are read back, whatever the file holds:
+// the diagnostics snapshot carries them into a bug report.
+export function readRefusedLaunches(logDir: string): RefusedLaunch[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(logDir, REFUSED_LAUNCHES_FILE), 'utf8'))
+    if (!Array.isArray(parsed)) return []
+    const text = (value: unknown): string => (typeof value === 'string' ? value : 'unknown')
+    return parsed
+      .filter((r) => typeof r?.at === 'string')
+      .map((r) => ({
+        at: r.at,
+        version: text(r.version),
+        platform: text(r.platform),
+        installFormat: text(r.installFormat)
+      }))
+  } catch {
+    return []
+  }
+}
+
+// Synchronous, because the caller quits straight after. Best-effort: a refused process that could
+// not write its record must still quit. Written under a temporary name and renamed, so that the
+// running copy never reads a torn file; the pid keeps two refused launches off each other's.
+export function recordRefusedLaunch(logDir: string, info: SessionInfo): void {
+  const record: RefusedLaunch = {
+    at: new Date().toISOString(),
+    version: info.version,
+    platform: info.platform,
+    installFormat: info.installFormat
+  }
+  const path = join(logDir, REFUSED_LAUNCHES_FILE)
+  const partial = `${path}.${process.pid}.partial`
+  try {
+    mkdirSync(logDir, { recursive: true })
+    writeFileSync(
+      partial,
+      JSON.stringify([...readRefusedLaunches(logDir), record].slice(-MAX_REFUSED_LAUNCHES), null, 2)
+    )
+    renameSync(partial, path)
+  } catch {
+    // The launch goes unrecorded.
+    try {
+      rmSync(partial, { force: true })
+    } catch {
+      // Nor can the temporary file go; the next launch does not read it.
+    }
+  }
 }

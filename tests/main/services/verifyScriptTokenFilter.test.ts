@@ -48,8 +48,8 @@ function selected(lines: string[]): string[] {
 describe('verify.sh signed_token_filter', () => {
   it('is the one definition the script uses everywhere it selects a token', () => {
     expect(VERIFY_SCRIPT).toContain(`signed_token_filter='${TOKEN_FILTER}'\n`)
-    // Three sites read it: the work set and the two per-capture lookups.
-    expect(VERIFY_SCRIPT.split('$signed_token_filter').length - 1).toBe(3)
+    // One site reads it: the list of signed tokens every later lookup is made from.
+    expect(VERIFY_SCRIPT.split('$signed_token_filter').length - 1).toBe(1)
   })
 
   it.skipIf(!HAS_JQ)('takes a content stamp and an omitted subject, never an entry stamp', () => {

@@ -45,14 +45,20 @@ export const caseAutoCapturePolicyQueryOptions = (caseId: string) =>
     enabled: !!caseId
   })
 
-export function useCaseAutoCapturePolicyMutation(caseId: string) {
+// The next save replaces the whole policy, so the one this save stored goes into the cache at
+// once: a re-read that fails would otherwise leave the older list there with no sign of it.
+// The Case comes from the save, because the card can show another one by the time it returns.
+export function useCaseAutoCapturePolicyMutation() {
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (params: SetAutoCapturePolicyParams) =>
       birdbrain.cases.setAutoCapturePolicy(params),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.caseAutoCapturePolicy(caseId) }),
+    onSuccess: (saved, { caseId }) => {
+      const { queryKey } = caseAutoCapturePolicyQueryOptions(caseId)
+      queryClient.setQueryData(queryKey, saved)
+      return queryClient.invalidateQueries({ queryKey })
+    },
     meta: { action: 'save auto-capture exclusions' }
   })
 }

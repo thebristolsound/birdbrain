@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { cleanup, renderHook, act } from '@testing-library/react'
 import type { Note } from '@shared/types'
 import { useInlineNoteEditor } from '@renderer/components/captures/useInlineNoteEditor'
+import { followNoteSaveRequests } from '@renderer/lib/noteSaves'
+import { fakeBridge } from '../renderer/fakeBridge'
 import { EMPTY_NOTE_DOC, noteDocToText, plainTextToNoteDoc } from '@shared/noteDoc'
 
 const captureTitle = 'My capture'
@@ -416,5 +418,251 @@ describe('useInlineNoteEditor', () => {
       await vi.advanceTimersByTimeAsync(1500)
     })
     expect(onUpdate).not.toHaveBeenCalled()
+  })
+})
+
+// Main asks for this before it quits (#650).
+describe("a quit with text in a Capture's note", () => {
+  const notesSaved = vi.fn<(requestId: number, saved: boolean) => Promise<void>>(async () => {})
+  const noteUnsaved = vi.fn<(unsaved: boolean) => Promise<void>>(async () => {})
+  let ask: (payload: { requestId: number }) => void
+  let stop: () => void
+
+  beforeEach(() => {
+    // The editors the tests above left mounted would be asked to save too.
+    cleanup()
+    notesSaved.mockClear()
+    noteUnsaved.mockClear()
+    fakeBridge({
+      app: { noteUnsaved, notesSaved },
+      onSaveNotes: (listener: typeof ask) => {
+        ask = listener
+        return () => {}
+      }
+    })
+    stop = followNoteSaveRequests()
+  })
+  afterEach(() => {
+    cleanup()
+    stop()
+  })
+
+  it('writes the text at once and says it is stored', async () => {
+    const notes = [note('a', 'old', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi.fn(async ({ bodyDoc }: { bodyDoc: string }) => ({ ...notes[0], bodyDoc }))
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('new')))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+    await act(async () => ask({ requestId: 1 }))
+    expect(onUpdate).toHaveBeenCalledWith({ id: 'a', bodyDoc: doc('new') })
+    expect(notesSaved.mock.calls).toEqual([[1, true]])
+    expect(noteUnsaved).toHaveBeenLastCalledWith(false)
+  })
+
+  it('creates one note for text that is typed on while its note is created', async () => {
+    let finish!: () => void
+    const onCreate = vi.fn(
+      ({ bodyDoc }: { bodyDoc: string }) =>
+        new Promise<Note>((resolve) => {
+          finish = () => resolve({ ...note('made', '', '2026-01-02T00:00:00Z'), bodyDoc })
+        })
+    )
+    const onUpdate = vi.fn(async ({ bodyDoc }: { bodyDoc: string }) => ({
+      ...note('made', '', '2026-01-03T00:00:00Z'),
+      bodyDoc
+    }))
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes: [], captureId: 'cap-1', captureTitle, onCreate, onUpdate })
+    )
+    act(() => result.current.change(() => doc('one')))
+    act(() => ask({ requestId: 2 }))
+    await act(async () => {})
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => finish())
+    expect(onCreate).toHaveBeenCalledTimes(1)
+    expect(onUpdate.mock.calls).toEqual([[{ id: 'made', bodyDoc: doc('one two') }]])
+    expect(notesSaved.mock.calls).toEqual([[2, true]])
+  })
+
+  it('writes text typed before the quit while its note was being created', async () => {
+    let finish!: () => void
+    const onCreate = vi.fn(
+      ({ bodyDoc }: { bodyDoc: string }) =>
+        new Promise<Note>((resolve) => {
+          finish = () => resolve({ ...note('made', '', '2026-01-02T00:00:00Z'), bodyDoc })
+        })
+    )
+    const onUpdate = vi.fn(async ({ bodyDoc }: { bodyDoc: string }) => ({
+      ...note('made', '', '2026-01-03T00:00:00Z'),
+      bodyDoc
+    }))
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes: [], captureId: 'cap-1', captureTitle, onCreate, onUpdate })
+    )
+    act(() => result.current.change(() => doc('one')))
+    act(() => void result.current.flush())
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => ask({ requestId: 4 }))
+    await act(async () => finish())
+    expect(onUpdate.mock.calls).toEqual([[{ id: 'made', bodyDoc: doc('one two') }]])
+    expect(notesSaved.mock.calls).toEqual([[4, true]])
+  })
+
+  it('says the text is not stored when the write fails', async () => {
+    const onCreate = vi.fn(async () => Promise.reject(new Error('Disk full')))
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({
+        notes: [],
+        captureId: 'cap-1',
+        captureTitle,
+        onCreate,
+        onUpdate: vi.fn()
+      })
+    )
+    act(() => result.current.change(() => doc('one')))
+    await act(async () => ask({ requestId: 3 }))
+    expect(notesSaved.mock.calls).toEqual([[3, false]])
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+  })
+
+  // updateNote answers with nothing for another member's note and for one that is gone.
+  it('says the text is not stored when the update stored nothing', async () => {
+    const notes = [note('a', 'theirs', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi.fn(async () => undefined)
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('mine')))
+    await act(async () => ask({ requestId: 5 }))
+    expect(onUpdate).toHaveBeenCalledWith({ id: 'a', bodyDoc: doc('mine') })
+    expect(notesSaved.mock.calls).toEqual([[5, false]])
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+  })
+
+  it('still says so when the refused update came before the quit, and after Esc', async () => {
+    const notes = [note('a', 'theirs', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi.fn(async () => undefined)
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('mine')))
+    await act(async () => void (await result.current.flush()))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+    // A second blur finds nothing new to write.
+    await act(async () => void (await result.current.flush()))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+    // Esc brings back the refused text, not the stored one.
+    act(() => result.current.revert())
+    expect(result.current.currentDoc()).toBe(doc('mine'))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+
+    await act(async () => ask({ requestId: 6 }))
+    expect(notesSaved.mock.calls).toEqual([[6, false]])
+  })
+
+  it('says the text is stored once a later update stored it', async () => {
+    const notes = [note('a', 'old', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi
+      .fn(async ({ bodyDoc }: { bodyDoc: string }): Promise<Note | undefined> => {
+        return { ...notes[0], bodyDoc }
+      })
+      .mockResolvedValueOnce(undefined)
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('one')))
+    await act(async () => void (await result.current.flush()))
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => void (await result.current.flush()))
+    act(() => result.current.change(() => doc('one')))
+    await act(async () => ask({ requestId: 7 }))
+    expect(onUpdate).toHaveBeenCalledTimes(3)
+    expect(notesSaved.mock.calls).toEqual([[7, true]])
+  })
+
+  it('does not hold the refusal against the note of the next Capture', async () => {
+    const notes = [
+      note('a', 'theirs', '2026-01-01T00:00:00Z'),
+      { ...note('b', 'mine', '2026-01-01T00:00:00Z'), captureId: 'cap-2' }
+    ]
+    const { result, rerender } = renderHook(
+      ({ captureId }: { captureId: string }) =>
+        useInlineNoteEditor({
+          notes,
+          captureId,
+          captureTitle,
+          onCreate: vi.fn(),
+          onUpdate: vi.fn(async () => undefined)
+        }),
+      { initialProps: { captureId: 'cap-1' } }
+    )
+    // The same text as the other note's, so that only a cleared refusal tells them apart.
+    act(() => result.current.change(() => doc('mine')))
+    await act(async () => void (await result.current.flush()))
+    rerender({ captureId: 'cap-2' })
+    expect(noteUnsaved).toHaveBeenLastCalledWith(false)
+    await act(async () => ask({ requestId: 8 }))
+    expect(notesSaved.mock.calls).toEqual([[8, true]])
+  })
+
+  it('sends text once when the stored copy reads differently from it', async () => {
+    const notes = [note('a', 'old', '2026-01-01T00:00:00Z')]
+    const onUpdate = vi.fn(async () => {
+      // Sent without end otherwise, which no timeout of a test could stop.
+      if (onUpdate.mock.calls.length > 3) throw new Error('Sent again')
+      return { ...notes[0], bodyDoc: doc('as stored') }
+    })
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('as typed')))
+    await act(async () => ask({ requestId: 9 }))
+    expect(onUpdate).toHaveBeenCalledTimes(1)
+    expect(notesSaved.mock.calls).toEqual([[9, true]])
+  })
+
+  it('reports text typed while an update is written as unsaved', async () => {
+    const notes = [note('a', 'old', '2026-01-01T00:00:00Z')]
+    let finish!: () => void
+    const onUpdate = vi.fn(
+      ({ bodyDoc }: { bodyDoc: string }) =>
+        new Promise<Note>((resolve) => {
+          finish = () => resolve({ ...notes[0], bodyDoc })
+        })
+    )
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes, captureId: 'cap-1', captureTitle, onCreate: vi.fn(), onUpdate })
+    )
+    act(() => result.current.change(() => doc('one')))
+    act(() => void result.current.flush())
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => finish())
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+  })
+
+  it('reports text typed while its note is created as unsaved', async () => {
+    let finish!: () => void
+    const onCreate = vi.fn(
+      ({ bodyDoc }: { bodyDoc: string }) =>
+        new Promise<Note>((resolve) => {
+          finish = () => resolve({ ...note('made', '', '2026-01-02T00:00:00Z'), bodyDoc })
+        })
+    )
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({
+        notes: [],
+        captureId: 'cap-1',
+        captureTitle,
+        onCreate,
+        onUpdate: vi.fn()
+      })
+    )
+    act(() => result.current.change(() => doc('one')))
+    act(() => void result.current.flush())
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => finish())
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
   })
 })

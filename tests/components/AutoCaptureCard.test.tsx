@@ -65,6 +65,12 @@ async function openDisclosure() {
   fireEvent.click(summary)
 }
 
+async function addExclusion(pattern: string) {
+  const input = await screen.findByTestId('exclusion-input')
+  fireEvent.change(input, { target: { value: pattern } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -297,6 +303,80 @@ describe('AutoCaptureCard exclusion editing', () => {
     )
   })
 
+  // #683: a save replaces the stored list, so a list older than it drops an exclusion.
+  it('keeps an exclusion whose save was not followed by a successful re-read', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy } = renderStoredCard({
+      exclusions: ['a.com', 'b.com'],
+      mode: 'stack'
+    })
+    await openDisclosure()
+    await screen.findByLabelText('Remove exclusion b.com')
+    getAutoCapturePolicy.mockRejectedValue(new Error('database is locked'))
+
+    await addExclusion('c.com')
+    // The read on mount, then the one that fails after the save.
+    await waitFor(() => expect(getAutoCapturePolicy).toHaveBeenCalledTimes(2))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    await addExclusion('d.com')
+
+    await waitFor(() => expect(setAutoCapturePolicy).toHaveBeenCalledTimes(2))
+    expect(setAutoCapturePolicy).toHaveBeenLastCalledWith({
+      caseId: 'case-1',
+      exclusions: ['a.com', 'b.com', 'c.com', 'd.com'],
+      mode: 'stack'
+    })
+  })
+
+  it('builds an add, a remove and the duplicate check on the exclusion being saved', async () => {
+    const { setAutoCapturePolicy } = renderStoredCard(
+      { exclusions: ['a.com', 'b.com'], mode: 'stack' },
+      { hold: true }
+    )
+    await openDisclosure()
+    await screen.findByLabelText('Remove exclusion b.com')
+    const sent = () => setAutoCapturePolicy.mock.calls.map(([params]) => params.exclusions)
+
+    await addExclusion('c.com')
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    await addExclusion('d.com')
+    await waitFor(() => expect(sent()).toHaveLength(2))
+    fireEvent.click(screen.getByLabelText('Remove exclusion a.com'))
+    await waitFor(() => expect(sent()).toHaveLength(3))
+    await addExclusion('d.com')
+
+    expect(screen.getByTestId('exclusion-error').textContent).toContain('already excluded')
+    expect(sent()).toEqual([
+      ['a.com', 'b.com', 'c.com'],
+      ['a.com', 'b.com', 'c.com', 'd.com'],
+      ['b.com', 'c.com', 'd.com']
+    ])
+  })
+
+  it('puts a save that returns after the Case changed under its own Case', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy, showCase } = renderCard({
+      exclusions: ['a.com'],
+      mode: 'stack'
+    })
+    let finish = () => {}
+    setAutoCapturePolicy.mockImplementation(
+      ({ exclusions, mode }) =>
+        new Promise((resolve) => (finish = () => resolve({ exclusions, mode })))
+    )
+    await openDisclosure()
+    await screen.findByLabelText('Remove exclusion a.com')
+    await addExclusion('b.com')
+    await waitFor(() => expect(setAutoCapturePolicy).toHaveBeenCalledTimes(1))
+
+    showCase('case-2')
+    await screen.findByLabelText('Remove exclusion a.com')
+    getAutoCapturePolicy.mockRejectedValue(new Error('database is locked'))
+    await act(async () => finish())
+
+    expect(screen.queryByLabelText('Remove exclusion b.com')).toBeNull()
+    showCase('case-1')
+    expect(await screen.findByLabelText('Remove exclusion b.com')).toBeTruthy()
+  })
+
   it('does not carry a mode being saved for one Case over to the next', async () => {
     const { setAutoCapturePolicy, showCase } = renderStoredCard(
       { exclusions: ['a.com'], mode: 'stack' },
@@ -379,5 +459,76 @@ describe('AutoCaptureCard and the app-wide setting', () => {
 
     expect(navigate).toHaveBeenCalledWith({ to: '/settings' })
     expect(update).not.toHaveBeenCalled()
+  })
+})
+
+// #683: the list a write replaces has to have been read first.
+describe('AutoCaptureCard before the exclusions are read (#683)', () => {
+  const STORED: CaseAutoCapturePolicy = { exclusions: ['a.com', 'b.com'], mode: 'override' }
+
+  /** Tries both writes with whatever controls the card offers. */
+  function attemptWrites() {
+    const input = screen.queryByTestId('exclusion-input')
+    if (input) {
+      fireEvent.change(input, { target: { value: 'c.com' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    for (const option of screen.queryAllByRole('radio')) fireEvent.click(option)
+  }
+
+  it('writes nothing and claims no count while the read is held, then keeps every exclusion', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy, showCase } = renderCard(STORED)
+    let answer = () => {}
+    getAutoCapturePolicy.mockImplementation(
+      () => new Promise((resolve) => (answer = () => resolve(STORED)))
+    )
+    // Another Case, whose read is the held one.
+    showCase('case-2')
+    fireEvent.click(screen.getByTestId('exclusions-summary'))
+    attemptWrites()
+    await act(async () => {})
+    expect(setAutoCapturePolicy).not.toHaveBeenCalled()
+    expect(screen.getByTestId('exclusions-summary').textContent).toBe('Reading exclusions…')
+
+    await act(async () => answer())
+    await addExclusion('c.com')
+    await waitFor(() =>
+      expect(setAutoCapturePolicy).toHaveBeenCalledWith({
+        caseId: 'case-2',
+        exclusions: ['a.com', 'b.com', 'c.com'],
+        mode: 'override'
+      })
+    )
+    expect(setAutoCapturePolicy).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a failed read with a Retry, writes nothing, and keeps every exclusion after it', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy, showCase } = renderCard(STORED)
+    await screen.findByText(/2 exclusions/)
+    fireEvent.click(screen.getByTestId('exclusions-summary'))
+    getAutoCapturePolicy.mockRejectedValueOnce(new Error('database is locked'))
+    showCase('case-2')
+    await act(async () => {})
+    attemptWrites()
+    await act(async () => {})
+
+    expect(setAutoCapturePolicy).not.toHaveBeenCalled()
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load exclusions: database is locked'
+    )
+    expect(screen.queryByText(/0 exclusions/)).toBeNull()
+    attemptWrites()
+    await act(async () => {})
+    expect(setAutoCapturePolicy).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await addExclusion('c.com')
+    await waitFor(() =>
+      expect(setAutoCapturePolicy).toHaveBeenCalledWith({
+        caseId: 'case-2',
+        exclusions: ['a.com', 'b.com', 'c.com'],
+        mode: 'override'
+      })
+    )
   })
 })

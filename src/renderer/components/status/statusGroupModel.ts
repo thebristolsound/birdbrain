@@ -43,6 +43,8 @@ export interface StatusInput {
   sessionActive: boolean
   /** Background captures queued or running (recapture queue). */
   pending?: number
+  /** Set until the queue is read: `pending` and `held` are then unknown, not 0 (#683). */
+  queueUnread?: 'reading' | 'failed'
   /** Background captures an earlier session or a restore left queued, held until resumed. */
   held?: number
 }
@@ -173,7 +175,9 @@ export function statusModel(input: StatusInput): StatusModel {
     `Status: ${lead}. Egress: ${egressSignal.text}. Extension: ${sentence(extension.text)} ` +
     `${health.text}.` +
     (queued ? ` ${queued}.` : '') +
-    (held ? ` ${held}.` : '')
+    (held ? ` ${held}.` : '') +
+    (input.queueUnread === 'failed' ? ' Background captures not read.' : '') +
+    (input.queueUnread === 'reading' ? ' Reading background captures.' : '')
 
   return {
     signals: [extension, egressSignal, health],

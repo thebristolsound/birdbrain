@@ -34,7 +34,7 @@ const DISCLOSURE_ITEMS: Array<{ name: string; detail: string }> = [
   {
     name: 'diagnostics.json',
     detail:
-      'versions, performance figures, database size and schema version, record counts, and whether the signing key is encrypted and timestamping is on'
+      'versions, performance figures, database size and schema version, record counts, whether the signing key is encrypted and timestamping is on, and the last 20 launches that found Birdbrain already open (when, and their version, platform and install format)'
   },
   { name: 'sessions.json', detail: 'a record of your last 20 app launches (for crash detection)' },
   {

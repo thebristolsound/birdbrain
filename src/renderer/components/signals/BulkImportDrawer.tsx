@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { Selector } from '@shared/types'
 import { useSelectorsMutations } from '@renderer/lib/api/selectors'
 import { parseBulkPatterns } from '@renderer/components/signals/signalsModel'
@@ -6,6 +6,8 @@ import { parseBulkPatterns } from '@renderer/components/signals/signalsModel'
 interface BulkImportDrawerProps {
   caseId: string
   existingSelectors: Selector[]
+  /** Why nothing can be imported yet: `existingSelectors` was not read, so it is not the list (#683). */
+  unreadReason?: string | null
   onClose: () => void
 }
 
@@ -17,11 +19,17 @@ interface BulkImportDrawerProps {
 // but the counts tell an operator pasting an IoC feed how much of it this case
 // already holds — which is the question they are pasting to answer — and they
 // cost no extra space. Recorded as a deliberate superset on #400.
-export function BulkImportDrawer({ caseId, existingSelectors, onClose }: BulkImportDrawerProps) {
+export function BulkImportDrawer({
+  caseId,
+  existingSelectors,
+  unreadReason,
+  onClose
+}: BulkImportDrawerProps) {
   const [text, setText] = useState('')
   const [isRegex, setIsRegex] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const { bulkCreate } = useSelectorsMutations(caseId)
+  const unreadReasonId = useId()
 
   const parsed = useMemo(
     () => parseBulkPatterns(text, existingSelectors, isRegex),
@@ -72,17 +80,27 @@ export function BulkImportDrawer({ caseId, existingSelectors, onClose }: BulkImp
       </label>
 
       <div className="mt-2 flex items-center justify-between gap-2">
-        <span data-testid="bulk-add-preview" className="text-[10px] text-text-faint">
-          <span data-testid="bulk-add-new-count" className="font-semibold text-accent">
-            {parsed.unique.length}
-          </span>{' '}
-          new ·{' '}
-          <span data-testid="bulk-add-dup-count">
-            {parsed.withinPasteDuplicates + parsed.existingDuplicates}
-          </span>{' '}
-          duplicates skipped · <span data-testid="bulk-add-blank-count">{parsed.blankCount}</span>{' '}
-          blank
-        </span>
+        {unreadReason ? (
+          <span
+            id={unreadReasonId}
+            data-testid="bulk-add-unread"
+            className="text-[10px] text-danger-fg"
+          >
+            {unreadReason}
+          </span>
+        ) : (
+          <span data-testid="bulk-add-preview" className="text-[10px] text-text-faint">
+            <span data-testid="bulk-add-new-count" className="font-semibold text-accent">
+              {parsed.unique.length}
+            </span>{' '}
+            new ·{' '}
+            <span data-testid="bulk-add-dup-count">
+              {parsed.withinPasteDuplicates + parsed.existingDuplicates}
+            </span>{' '}
+            duplicates skipped · <span data-testid="bulk-add-blank-count">{parsed.blankCount}</span>{' '}
+            blank
+          </span>
+        )}
         <div className="flex shrink-0 gap-2">
           <button
             type="button"
@@ -95,7 +113,8 @@ export function BulkImportDrawer({ caseId, existingSelectors, onClose }: BulkImp
             type="button"
             data-testid="bulk-add-submit"
             onClick={handleImport}
-            disabled={parsed.unique.length === 0 || submitting}
+            disabled={!!unreadReason || parsed.unique.length === 0 || submitting}
+            aria-describedby={unreadReason ? unreadReasonId : undefined}
             className="h-7 rounded bg-accent-fill px-[11px] text-xs font-medium text-white disabled:opacity-50"
           >
             {submitting ? 'Importing…' : 'Import'}

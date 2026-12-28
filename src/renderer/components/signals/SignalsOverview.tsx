@@ -104,6 +104,12 @@ export function SignalsOverview() {
 
   const selectorsFailure = failedRead(['selectors', selectorsRead])
   const tagsFailure = failedRead(['tags', tagsRead])
+  // Until the list is read, a new selector cannot be checked for a duplicate, so none is stored.
+  const selectorsUnread = selectorsRead.data
+    ? null
+    : selectorsFailure
+      ? 'The selectors could not be read, so a duplicate would go unnoticed. Retry below, then add yours.'
+      : 'The selectors are still being read. Try again in a moment.'
   // These cost a row its numbers and not the row, so each card shows them above its list.
   const selectorMatchFailure = failedRead(
     ['selector match counts', matchCountsRead],
@@ -455,6 +461,7 @@ export function SignalsOverview() {
                 <BulkImportDrawer
                   caseId={caseId}
                   existingSelectors={selectors}
+                  unreadReason={selectorsUnread}
                   onClose={() => setBulkOpen(false)}
                 />
               )}
@@ -462,6 +469,7 @@ export function SignalsOverview() {
               <AddSelectorRow
                 ref={selectorInputRef}
                 prefill={selectorPrefill}
+                unreadReason={selectorsUnread}
                 onAdd={handleAddSelector}
                 onFocusList={() =>
                   selectorSignals[0] && rowRefs.current.get(selectorSignals[0].id)?.focus()
@@ -535,7 +543,7 @@ export function SignalsOverview() {
         <SignalDetailRail
           caseId={caseId}
           signal={selected}
-          failure={selectorsFailure ?? tagsFailure}
+          failure={failedRead(['selectors', selectorsRead], ['tags', tagsRead])}
           signalsRead={!!selectorsRead.data && !!tagsRead.data}
           captures={recentCaptures}
           totalCaptures={captures?.length}

@@ -1,9 +1,12 @@
-import { execFileSync } from 'child_process'
+import { spawnSync } from 'child_process'
 import { PACKAGE_ROOT_FILES } from '../../src/packages/evidence-package-layout/index'
 
 export interface VerifyRun {
   status: number
+  /** Standard output, with standard error after it when the script did not exit 0. */
   output: string
+  /** Standard error whatever the status, for what a shell says of a command it cannot run. */
+  stderr: string
 }
 
 export interface VerifyRunOptions {
@@ -17,16 +20,16 @@ export interface VerifyRunOptions {
  * directory, under `/bin/sh`. Callers gate on HAS_OPENSSL and HAS_JQ.
  */
 export function runVerifyScript(dir: string, { env, args = [] }: VerifyRunOptions = {}): VerifyRun {
-  try {
-    const stdout = execFileSync('/bin/sh', [PACKAGE_ROOT_FILES.verifyScript, ...args], {
-      cwd: dir,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: env ?? process.env
-    })
-    return { status: 0, output: stdout }
-  } catch (error) {
-    const spawned = error as { status?: number; stdout?: string; stderr?: string }
-    return { status: spawned.status ?? 1, output: `${spawned.stdout ?? ''}${spawned.stderr ?? ''}` }
+  const run = spawnSync('/bin/sh', [PACKAGE_ROOT_FILES.verifyScript, ...args], {
+    cwd: dir,
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: env ?? process.env
+  })
+  const status = run.status ?? 1
+  return {
+    status,
+    output: status === 0 ? run.stdout : `${run.stdout ?? ''}${run.stderr ?? ''}`,
+    stderr: run.stderr ?? ''
   }
 }

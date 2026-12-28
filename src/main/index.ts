@@ -7,12 +7,14 @@ import {
   globalShortcut,
   ipcMain,
   nativeTheme,
+  powerMonitor,
   safeStorage,
   shell,
   session as electronSession,
   webContents as electronWebContents,
   webFrameMain
 } from 'electron'
+import { spawn } from 'child_process'
 import { availableParallelism } from 'os'
 import { join, resolve } from 'path'
 import { is } from '@electron-toolkit/utils'
@@ -43,6 +45,13 @@ import { getCapture } from '@main/services/db/captureRepo'
 import { resolveWindowSize, MIN_WINDOW_SIZE } from '@main/windowSize'
 import { CAPTURE_SERVER_PORT_OVERRIDE, resolveCaptureServerPort } from '@main/captureServerPort'
 import { revealWhenReady } from '@main/windowReveal'
+import {
+  createMainWindowFocus,
+  restartArguments,
+  runningAppImage,
+  START_AFTER_EXIT
+} from '@main/focusOrCreateWindow'
+import { createSaveBeforeQuit, type UnsavedChoice } from '@main/saveBeforeQuit'
 import {
   allowWebviewPermission,
   decideWebviewAttach,
@@ -126,7 +135,12 @@ import {
 } from '@main/services/logger'
 import { code, ident, tag } from '@main/services/logSafe'
 import { detectInstallFormat } from '@main/services/diagnostics'
-import { markCleanExit, markCrashed, startSession } from '@main/services/sessionLog'
+import {
+  markCleanExit,
+  markCrashed,
+  recordRefusedLaunch,
+  startSession
+} from '@main/services/sessionLog'
 import {
   IPC_CHANNELS,
   type DeepLinkTarget,
@@ -145,9 +159,15 @@ const appWindows = new Set<BrowserWindow>()
 
 // One listener per live window; the previous window's is dropped on recreate (macOS).
 let windowThemeWatcher: (() => void) | null = null
-// Deep link received before the renderer was ready (cold start); flushed once
-// the window finishes loading.
-let pendingNavigate: DeepLinkTarget | null = null
+// The window recoverUnreadableDatabase opens, while it is open.
+let databaseRecoveryWindow: BrowserWindow | null = null
+// From the first to the second, a relaunch, a deep link or the macOS dock click may open a main
+// window. The second is when the quit began, on performance.now()'s clock.
+let startupFinished = false
+let quitBeganAt: number | null = null
+const LAUNCHER_ANSWER_MS = 200
+// How long a window may take to close in a quit before it is destroyed.
+const QUIT_CLOSE_MS = 2000
 // Update-delivery service; disposed on quit.
 let updaterService: UpdaterService | null = null
 // Data extraction's utility process (#598). Forked on the first extraction,
@@ -367,6 +387,14 @@ function createWindow(): BrowserWindow {
   // Electron 38+, which strands the window hidden forever (#643).
   revealWhenReady(win)
 
+  win.on('close', (event) => {
+    if (!saveBeforeQuit.closeRequested(win)) event.preventDefault()
+  })
+  // Windows only, where a session that ends sends no before-quit. The first event asks whether the
+  // session may end, and another program can still refuse.
+  win.on('query-session-end', () => saveBeforeQuit.saveNow())
+  win.on('session-end', () => saveBeforeQuit.quitUnattended())
+
   win.on('closed', () => {
     appWindows.delete(win)
     if (mainWindow === win) {
@@ -386,13 +414,12 @@ function createWindow(): BrowserWindow {
     if (overlay) win.setTitleBarOverlay(overlay)
   })
 
-  // Flush a deep link that arrived before the renderer was listening (cold start).
-  win.webContents.on('did-finish-load', () => {
-    if (pendingNavigate) {
-      sendEvent(win.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, pendingNavigate)
-      pendingNavigate = null
-    }
+  // A reload starts a renderer that has to ask for its deep link again.
+  win.webContents.on('did-navigate', () => {
+    mainWindowFocus.rendererReplaced(win)
+    saveBeforeQuit.rendererReplaced(win)
   })
+  win.webContents.on('render-process-gone', () => saveBeforeQuit.rendererReplaced(win))
 
   // Nothing attaches as a guest without a partition this app recognises and a `src`
   // inside that partition's allow-list (or, for an evidence viewer, inside the storage
@@ -543,6 +570,7 @@ function recoverUnreadableDatabase(
         webviewTag: false
       }
     })
+    databaseRecoveryWindow = win
     revealWhenReady(win)
 
     let restored = false
@@ -592,6 +620,7 @@ function recoverUnreadableDatabase(
       if (restored && !quitting) event.preventDefault()
     })
     win.on('closed', () => {
+      databaseRecoveryWindow = null
       app.off('before-quit', noteQuit)
       nativeTheme.off('updated', followOsTheme)
       if (!restored) app.quit()
@@ -608,26 +637,100 @@ function recoverUnreadableDatabase(
   })
 }
 
-// Bring the existing window to the foreground (used when a deep link arrives).
-function focusMainWindow(): void {
-  const win = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null
-  if (!win) return
+// Opens the main window and gives it to the capture server and the logger, which send it events.
+function openMainWindow(): BrowserWindow {
+  const win = createWindow()
+  setMainWindow(win)
+  setLoggerWindow(win)
+  return win
+}
+
+// Replaces a copy stuck in its quit with a fresh one (#650). app.exit, not app.quit: a quit is what
+// got stuck. before-quit has already run, so markCleanExit is done and the record stays a clean
+// exit. The fresh copy starts once this one is gone, so that it can get the lock.
+// The exit waits a moment because Electron answers the launching process only after its
+// second-instance event returns: left without an answer, that process takes the lock itself and
+// the fresh copy is refused.
+// An exit with code 0 is also when electron-updater installs a downloaded update. That would remove
+// the file the fresh copy starts from, or run the installer against it, so the update waits.
+function restartStuckCopy(deepLink: string | null): void {
+  updaterService?.skipInstallOnQuit()
+  const args = restartArguments(process.argv, deepLink)
+  const appImage = runningAppImage(process.env, process.execPath)
+  if (appImage) {
+    spawn('/bin/sh', ['-c', START_AFTER_EXIT, appImage, ...args], {
+      detached: true,
+      stdio: ['pipe', 'ignore', 'ignore']
+    }).unref()
+  } else app.relaunch({ args })
+  setTimeout(() => app.exit(0), LAUNCHER_ANSWER_MS)
+}
+
+const mainWindowFocus = createMainWindowFocus<BrowserWindow, DeepLinkTarget>({
+  mainWindow: () => mainWindow,
+  recoveryWindow: () => databaseRecoveryWindow,
+  startupFinished: () => startupFinished,
+  quitBeganAt: () => quitBeganAt,
+  now: () => performance.now(),
+  create: openMainWindow,
+  navigate: (win, target) => sendEvent(win.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, target),
+  restart: restartStuckCopy
+})
+
+// Asks what to do about a note change that could not be saved, when the app or its window is about
+// to close.
+async function askAboutUnsavedNote(
+  win: BrowserWindow,
+  { quits, pageGone, signal }: { quits: boolean; pageGone: boolean; signal: AbortSignal }
+): Promise<UnsavedChoice> {
+  const lost = quits
+    ? 'If you quit now, the last change to the note is lost.'
+    : 'If you close the window now, the last change to the note is lost.'
+  // Untrue once the page that held the text is gone.
+  const stay = quits
+    ? 'If you stay, Birdbrain keeps running and the note keeps your text, so you can try again or ' +
+      'copy it.'
+    : 'If you stay, the note keeps your text, so you can try again or copy it.'
   if (win.isMinimized()) win.restore()
   win.show()
-  win.focus()
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    title: 'Birdbrain',
+    message: 'This note has changes that could not be saved',
+    detail: pageGone ? lost : `${lost} ${stay}`,
+    buttons: [quits ? 'Quit and lose the change' : 'Close and lose the change', 'Stay'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    signal
+  })
+  return response === 0 ? 'lose' : 'stay'
+}
+
+const saveBeforeQuit = createSaveBeforeQuit<BrowserWindow>({
+  mainWindow: () => mainWindow,
+  requestSave: (win, requestId) =>
+    sendEvent(win.webContents, IPC_CHANNELS.SAVE_NOTES, { requestId }),
+  ask: askAboutUnsavedNote,
+  closingQuits: process.platform !== 'darwin',
+  quit: () => app.quit(),
+  changeLost: () => logger.warn('app', 'app.quit_note_lost')
+})
+
+// Closes what a quit left open. The database closes during the quit, so no window may outlive it
+// for long: a page that hangs never answers its close.
+function destroyWindowsLeftOpen(): void {
+  for (const contents of electronWebContents.getAllWebContents()) {
+    BrowserWindow.fromWebContents(contents)?.destroy()
+  }
 }
 
 // Focus the app and route the renderer in response to a birdbrain:// URL.
 function dispatchDeepLink(url: string | null): void {
   if (!url) return
   const target = parseDeepLink(url)
-  focusMainWindow()
-  if (!target) return
-  if (mainWindow && !mainWindow.webContents.isLoading()) {
-    sendEvent(mainWindow.webContents, IPC_CHANNELS.DEEP_LINK_NAVIGATE, target)
-  } else {
-    pendingNavigate = target
-  }
+  mainWindowFocus.focusOrCreate(url)
+  if (target) mainWindowFocus.navigateWhenReady(target)
 }
 
 function registerProtocolClient(): void {
@@ -647,6 +750,10 @@ function registerProtocolClient(): void {
 // Wayback replay pane may follow archive.org's own redirects but never leaves the
 // replay prefix. A guest on any other partition navigates nowhere.
 app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-prevent-unload', (event) => {
+    // Unloads the page all the same.
+    if (saveBeforeQuit.mayUnload(BrowserWindow.fromWebContents(contents))) event.preventDefault()
+  })
   if (contents.getType() !== 'webview') return
   const partition = webviewPartitionOf(contents)
   attachedUrls.bind(contents)
@@ -738,6 +845,13 @@ disableDnsPrefetch(app.commandLine)
 // spawning a second window.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
+  // Otherwise nothing says that a second installed copy, perhaps of another version, was opened
+  // and handed over to the running one (#654).
+  recordRefusedLaunch(sessionLogDir(), {
+    version: app.getVersion(),
+    platform: process.platform,
+    installFormat: detectInstallFormat(app.isPackaged)
+  })
   app.quit()
 } else {
   registerProtocolClient()
@@ -747,8 +861,9 @@ if (!gotSingleInstanceLock) {
     // Unconditionally, before the dispatch: an ordinary relaunch carries no deep link,
     // and dispatchDeepLink() returns early on one — so routing focus through it alone
     // meant a relaunch raised nothing and the second process exited 0 in silence (#642).
-    focusMainWindow()
-    dispatchDeepLink(findDeepLinkInArgv(argv))
+    const deepLink = findDeepLinkInArgv(argv)
+    mainWindowFocus.focusOrCreate(deepLink)
+    dispatchDeepLink(deepLink)
   })
 
   // macOS delivers deep links through open-url, whether or not the app is running.
@@ -760,6 +875,21 @@ if (!gotSingleInstanceLock) {
   app
     .whenReady()
     .then(async () => {
+      // Electron's own handlers for these quit too, but before-quit cannot tell such a quit from
+      // the menu's, whose dialog somebody is there to answer. Set here because Electron sets its
+      // own later than this file loads. Once each, as Electron's are: a second signal ends the
+      // process.
+      for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+        process.once(name, () => saveBeforeQuit.quitUnattended())
+      }
+      // Linux and macOS. Prevented, the system gives the app a few seconds to exit by itself.
+      // Electron's types leave the event out.
+      const onShutdown = (event: Electron.Event): void => {
+        event.preventDefault()
+        saveBeforeQuit.quitUnattended()
+      }
+      powerMonitor.on('shutdown', onShutdown as () => void)
+
       // Initialize database
       const userDataPath = process.env.BIRDBRAIN_USER_DATA || app.getPath('userData')
 
@@ -998,7 +1128,7 @@ if (!gotSingleInstanceLock) {
 
       // Update-delivery service (notify/check-only). Broadcasts status transitions
       // to the renderer; reads the release channel + auto-check policy from settings.
-      updaterService = createUpdaterService({
+      const updater = createUpdaterService({
         emit: (updateStatus) => {
           if (mainWindow && !mainWindow.isDestroyed()) {
             sendEvent(mainWindow.webContents, IPC_CHANNELS.UPDATE_STATUS, updateStatus)
@@ -1008,6 +1138,7 @@ if (!gotSingleInstanceLock) {
         isAutoCheckEnabled: () => getSettings().autoCheckForUpdates,
         getEgress: () => getSettings().egress
       })
+      updaterService = updater
 
       // Shared Cases (#1810, #1809, #1881). The sync service opens the Iroh
       // transport at launch when a Shared Case exists, otherwise on the first
@@ -1060,10 +1191,16 @@ if (!gotSingleInstanceLock) {
       // Register IPC handlers
       registerIpcHandlers({
         vpnWarning,
+        takeDeepLink: mainWindowFocus.takeTarget,
+        noteSaves: saveBeforeQuit,
         selectorLifecycle,
         captureLifecycle,
         recaptureService,
-        updaterService,
+        // The installer starts before the quit it asks for, so the notes are saved before both.
+        updaterService: {
+          ...updater,
+          install: () => saveBeforeQuit.beforeInstall(updater.install)
+        },
         sessionService,
         launchedBrowser: launchedBrowserService,
         checkLeftoverBrowsers,
@@ -1115,9 +1252,8 @@ if (!gotSingleInstanceLock) {
       })
 
       // Create window and connect to capture server
-      const win = createWindow()
-      setMainWindow(win)
-      setLoggerWindow(win)
+      openMainWindow()
+      startupFinished = true
       // destroy, not close: the recovery window refuses a close once it has restored.
       recoveryWindow?.destroy()
 
@@ -1130,18 +1266,15 @@ if (!gotSingleInstanceLock) {
       // the network.
       syncService.start()
 
-      app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
-          const next = createWindow()
-          setMainWindow(next)
-          setLoggerWindow(next)
-        }
+      // With a window on screen macOS brings the app forward itself, and focusing the main window
+      // here would put it over a popped-out panel.
+      app.on('activate', (_event, hasVisibleWindows) => {
+        if (!hasVisibleWindows) mainWindowFocus.focusOrCreate()
       })
 
-      // Windows/Linux cold start: the deep link is in this process's argv.
-      if (process.platform !== 'darwin') {
-        dispatchDeepLink(findDeepLinkInArgv(process.argv))
-      }
+      // The deep link of a cold start is in this process's argv on Windows and Linux. On macOS only
+      // a copy that replaced a stuck one has it there (restartStuckCopy).
+      dispatchDeepLink(findDeepLinkInArgv(process.argv))
     })
     .catch((err) => {
       // Startup failures are fatal by definition — there is no window to recover
@@ -1211,12 +1344,22 @@ if (!gotSingleInstanceLock) {
     }
   })
 
-  app.on('before-quit', async () => {
+  app.on('before-quit', async (event) => {
+    // Nothing below runs until the notes are saved or given up. After "Stay" the app goes on as it
+    // was, and that quit never began.
+    if (!saveBeforeQuit.quitRequested()) {
+      event.preventDefault()
+      return
+    }
     // markCleanExit MUST run first and synchronously. Electron does not await
     // an async before-quit listener, so anything sequenced after `await
     // stopCaptureServer()` may never run — which would leave session.lock in
     // place and record every ordinary quit as unclean on next launch.
     markCleanExit(sessionLogDir())
+    // Before the first await too: a relaunch during the quit must open no window. The first quit
+    // counts, so asking again does not put off the restart of a stuck copy.
+    quitBeganAt ??= performance.now()
+    setTimeout(destroyWindowsLeftOpen, QUIT_CLOSE_MS)
     // Also before the first await, for the same reason: the launched browser is killed outright
     // rather than asked to close.
     launchedBrowserService?.killForQuit()

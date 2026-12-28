@@ -873,6 +873,43 @@ describe('updater service — a download over a downloaded update (#2680)', () =
   })
 })
 
+// The exit that replaces a copy stuck in its quit has code 0, on which electron-updater installs.
+describe('updater service — skipInstallOnQuit (#650)', () => {
+  async function stuckWithADownload() {
+    process.env.APPIMAGE = '/tmp/app.AppImage'
+    const { deps } = makeDeps()
+    const svc = createUpdaterService(deps)
+    svc.start()
+    autoUpdater.downloadUpdate = vi.fn(async () => {
+      autoUpdater.emit('update-downloaded', { version: '2.0.0' })
+      return []
+    })
+    autoUpdater.emit('update-available', { version: '2.0.0' })
+    await flush()
+    // before-quit disposes the service before the quit gets stuck.
+    svc.dispose()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+    return svc
+  }
+
+  it('leaves a downloaded update uninstalled at the exit that follows', async () => {
+    const svc = await stuckWithADownload()
+    svc.skipInstallOnQuit()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+  })
+
+  // The window of a stuck copy can still be open, and its controls answer until the exit.
+  it('stays off through a settings change and a click on Restart to update', async () => {
+    const svc = await stuckWithADownload()
+    svc.skipInstallOnQuit()
+    svc.applySettingsChange({ releaseChannel: 'stable' })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    expect(svc.getStatus().state).toBe('downloaded')
+    svc.install()
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+  })
+})
+
 describe('updater service — dispose', () => {
   it('detaches listeners and clears timers', () => {
     vi.useFakeTimers()

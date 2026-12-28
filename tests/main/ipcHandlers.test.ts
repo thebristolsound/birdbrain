@@ -403,6 +403,7 @@ beforeEach(async () => {
     })),
     download: vi.fn(async () => undefined),
     install: vi.fn(),
+    skipInstallOnQuit: vi.fn(),
     applySettingsChange: vi.fn(),
     dispose: vi.fn()
   }
@@ -2450,6 +2451,50 @@ describe('ipcHandlers — settings', () => {
     expect(expectOk(await invoke(IPC_CHANNELS.SETTINGS_CHOOSE_STORAGE_PATH))).toBeNull()
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/data/x'] })
     expect(expectOk(await invoke(IPC_CHANNELS.SETTINGS_CHOOSE_STORAGE_PATH))).toBe('/data/x')
+  })
+})
+
+describe('ipcHandlers — deep links', () => {
+  it('answers the renderer from the source it was registered with, and null without one', async () => {
+    expect(expectOk(await invoke(IPC_CHANNELS.APP_TAKE_DEEP_LINK))).toBeNull()
+
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService,
+      updaterService,
+      sessionService,
+      sharingService,
+      takeDeepLink: () => ({ caseId: 'case-4', captureId: 'cap-9' })
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.APP_TAKE_DEEP_LINK))).toEqual({
+      caseId: 'case-4',
+      captureId: 'cap-9'
+    })
+  })
+})
+
+describe('ipcHandlers — unsaved notes', () => {
+  it('passes on what the page says to the source it was registered with, and drops it without one', async () => {
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTE_UNSAVED, true))
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTES_SAVED, 1, true))
+
+    const noteSaves = { reportUnsaved: vi.fn(), answerSave: vi.fn() }
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService,
+      updaterService,
+      sessionService,
+      sharingService,
+      noteSaves
+    })
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTE_UNSAVED, true))
+    expect(noteSaves.reportUnsaved.mock.calls).toEqual([[true]])
+    expectOk(await invoke(IPC_CHANNELS.APP_NOTES_SAVED, 7, false))
+    expect(noteSaves.answerSave.mock.calls).toEqual([[7, false]])
   })
 })
 

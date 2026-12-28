@@ -1,6 +1,7 @@
 // One-shot commands with no cache identity — a single bridge call each, no
 // caching, no error handling, no logging. Callers already handle failures.
 
+import type { DeepLinkTarget } from '@shared/ipc'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 export function openCaptureExternal(url: string): Promise<void> {
@@ -37,4 +38,16 @@ export function openExtensionFolder(): Promise<void> {
 
 export function chooseStoragePath(): Promise<string | null> {
   return birdbrain.settings.chooseStoragePath()
+}
+
+export function takeDeepLink(): Promise<DeepLinkTarget | null> {
+  return birdbrain.app.takeDeepLink()
+}
+
+export function reportUnsavedNote(unsaved: boolean): Promise<void> {
+  return birdbrain.app.noteUnsaved(unsaved)
+}
+
+export function answerNoteSave(requestId: number, saved: boolean): Promise<void> {
+  return birdbrain.app.notesSaved(requestId, saved)
 }

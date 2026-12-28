@@ -3,6 +3,8 @@ import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { casesQueryOptions } from '@renderer/lib/api/cases'
 import { settingsQueryOptions } from '@renderer/lib/api/settings'
+import { takeDeepLink } from '@renderer/lib/api/system'
+import { followDeepLink } from '@renderer/lib/deepLink'
 import type { BirdbrainSettings } from '@shared/types'
 
 type Section = BirdbrainSettings['lastActiveSection']
@@ -71,39 +73,38 @@ export function useSessionRestore() {
   useEffect(() => {
     if (hasRestoredRef.current) return
     if (isLoading) return
-    if (isError) {
-      hasRestoredRef.current = true
-      setRestoring(false)
-      return
-    }
-    if (cases === undefined) return
+    if (cases === undefined && !isError) return
 
+    // Once only, and with no cleanup: the cases can change while the restore waits, which runs this
+    // effect again, and a restore given up then would leave the loading screen up for good.
     hasRestoredRef.current = true
-    let cancelled = false
+
+    async function startRoute(): Promise<RouteResult | null> {
+      if (isError) return null
+      const settings = await queryClient.fetchQuery(settingsQueryOptions)
+      return resolveStartRoute({
+        lastActiveCaseId: settings.lastActiveCaseId,
+        lastActiveSection: settings.lastActiveSection,
+        cases: cases ?? []
+      })
+    }
 
     async function restore() {
       try {
-        const settings = await queryClient.fetchQuery(settingsQueryOptions)
-        if (cancelled) return
-
-        const route = resolveStartRoute({
-          lastActiveCaseId: settings.lastActiveCaseId,
-          lastActiveSection: settings.lastActiveSection,
-          cases: cases ?? []
-        })
-
-        await navigate(route as Parameters<typeof navigate>[0])
+        // A failed read opens the dashboard; the query cache logs the failure.
+        const route = await startRoute().catch(() => null)
+        // A deep link takes the place of the start route (#650). Asked for last, because main holds
+        // each link until this call and sends it at once afterwards.
+        const target = await takeDeepLink()
+        if (target) await followDeepLink(target, navigate)
+        else if (route) await navigate(route as Parameters<typeof navigate>[0])
       } finally {
-        if (!cancelled) setRestoring(false)
+        setRestoring(false)
       }
     }
 
-    restore()
-
-    return () => {
-      cancelled = true
-    }
-  }, [isLoading, isError, cases, navigate])
+    void restore()
+  }, [isLoading, isError, cases, navigate, queryClient])
 
   return { restoring }
 }

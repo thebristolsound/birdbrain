@@ -14,10 +14,10 @@
 // real root, which is why step 6a prints its fingerprint rather than asserting
 // it. Step 6 finds its required tokens the way the binary does: it walks the
 // captures that are active (no later deletion entry) and, on a
-// selection-scoped package, named in the signed selection, and takes each
-// one's signed token by contentHash. A deleted or out-of-scope capture is never
-// visited, so its token is expected absent, as its page and screenshot are in
-// step 5.
+// selection-scoped package, named in the signed selection, and takes for each
+// one the first signed token whose imprint is its contentHash. A deleted or
+// out-of-scope capture is never visited, so its token is expected absent, as
+// its page and screenshot are in step 5.
 //
 // Written as POSIX sh with no bashisms so it runs under dash, bash and the BSD
 // sh on macOS. Held in step with VERIFY.md by
@@ -870,8 +870,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 #
 # REQUIRED TOOLS. Every tool this script uses is named here and checked for
 # before any check runs; a missing one exits 2 naming it:
-#   jq, openssl, sha256sum (or shasum, on macOS), cut, dirname, grep, rm, tr,
-#   mktemp.
+#   jq, openssl, sha256sum (or shasum, on macOS), cat, cut, dirname, grep, rm,
+#   tr, mktemp.
 #
 # This is the executable form of ${ROOT.verifyRunbook}. It runs the same six steps against
 # the package it sits in, and ${stepRef(MEMBER_CHAINS_STEP.id)} as well for a Shared Case package, prints a
@@ -911,11 +911,13 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # the lines that check verified, every whole-file read of ${ROOT.manifest} after
 # ${stepRef(4)} takes a copy jq wrote, and a copy of either that jq does not finish is
 # INCOMPLETE. A member chain holding an entry from a newer schema than this
-# script reads, or a chain file ${stepRef(MEMBER_CHAINS_STEP.id)} cannot open, is INCOMPLETE. A signed token whose
-# capture is active and in scope but whose bytes the package does not enclose
-# is a FAILURE, not a silence; a deleted or out-of-selection capture's token is
-# expected absent, exactly like its page and screenshot. What exit 0 does NOT
-# mean: it does not recompute a package-wide hash the way the binary verifier
+# script reads, or a chain file ${stepRef(MEMBER_CHAINS_STEP.id)} cannot open, is INCOMPLETE. For each
+# exhibit that is active and in scope, ${stepRef(6)} takes the first signed token whose
+# imprint is its content hash. A missing file for that token is a FAILURE, not a
+# silence, and so is an exhibit whose signed tokens all attest something else. A
+# token passed over on the way is expected absent, and so is a deleted or
+# out-of-selection capture's token, exactly like its page and screenshot. What
+# exit 0 does NOT mean: it does not recompute a package-wide hash the way the binary verifier
 # does, so no check here binds a document with no signed entry of its own
 # (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}) beyond the unsigned
 # index, and evidence.json, which that index does not list, is not hashed by
@@ -947,12 +949,13 @@ ${renderShellPathHelpers()}
 need() {
   command -v "$1" >/dev/null 2>&1 && return 0
   printf '${ROOT.verifyScript}: required tool "%s" was not found on PATH.\\n' "$1" >&2
-  printf '${ROOT.verifyScript}: needs jq, openssl, sha256sum (or shasum), cut, dirname, grep, rm, tr, mktemp.\\n' >&2
+  printf '${ROOT.verifyScript}: needs jq, openssl, sha256sum (or shasum), cat, cut, dirname, grep, rm, tr, mktemp.\\n' >&2
   exit 2
 }
 
 need jq
 need openssl
+need cat
 need cut
 need dirname
 need grep
@@ -1629,24 +1632,68 @@ ${openStep(6)}
 # that same signed entry - never from a file name, and never from evidence.json.
 #
 # The REQUIRED tokens are found the way ${stepRef(5)} and the binary find pages: walk
-# the captures that are active and in scope, and take each one's signed token by
-# its contentHash. A deleted or out-of-selection capture is never visited, so
-# its token is expected absent without any exclusion list to get wrong.
+# the captures that are active and in scope, and take for each one the first
+# signed token whose own imprint is its contentHash. An entry can name a hash its
+# token does not attest, so the imprint is read out of the token, never taken
+# from the entry or from which bytes happen to be enclosed. A deleted or
+# out-of-selection capture is never visited, so its token is expected absent
+# without any exclusion list to get wrong.
 # A schema-4 stamp with subject "entry" binds a merge entry's Entry Hash, not
 # an Exhibit's content, and the binary excludes it from trusted time. This
 # filter must agree, or the runbook would present a receipt as a capture's
 # timestamp and contradict the binary (#1518 review).
 signed_token_filter='${VERIFY_RECIPES.signedTokenFilter}'
-jq -r "$signed_token_filter"' | "\\(.captureContentHash) \\(.tsaToken)"' \\
-  "$case_entries" >"$tmp/signed-tokens.txt"
+# White space comes out of the token, because the base64 reading ignores it and a
+# line break left in would start a record no entry signed. A hash is compared as
+# it is written, so one that holds white space names no exhibit: it becomes "-",
+# and its token still counts for the reverse pass below.
+jq -r "$signed_token_filter"' | [
+    (.captureContentHash | tostring | if . == "" or any(explode[]; . <= 32) then "-" else . end),
+    (.tsaToken | [explode[] | select(. > 32)] | implode)
+  ] | "\\(.[0]) \\(.[1])"' "$case_entries" >"$tmp/signed-tokens.txt"
 
+${VERIFY_RECIPES.tokenImprint}
+
+# Each signed token is read once. named-hashes.txt holds every hash a token's
+# entry names, attesting-tokens.txt the hash and the token's sha256 where the
+# token attests it, both in manifest order. signed-shas.txt holds the bytes of
+# every signed token, passed over or not, so the reverse pass below does not
+# report a refused or a deleted capture's enclosed token as unaccounted for.
+: >"$tmp/named-hashes.txt"
+: >"$tmp/attesting-tokens.txt"
+: >"$tmp/signed-shas.txt"
 signed_tokens=0
-while IFS= read -r signed_line; do
-  [ -n "$signed_line" ] && signed_tokens=$((signed_tokens + 1))
+while IFS=' ' read -r named encoded; do
+  [ -n "$named" ] || continue
+  signed_tokens=$((signed_tokens + 1))
+  printf '%s\\n' "$named" >>"$tmp/named-hashes.txt"
+  [ -n "$encoded" ] || continue
+  printf '%s' "$encoded" | openssl base64 -d -A >"$tmp/signed-token.der" 2>/dev/null || continue
+  token_sha=$(sha256_of "$tmp/signed-token.der")
+  printf '%s\\n' "$token_sha" >>"$tmp/signed-shas.txt"
+  attested=$(token_imprint "$tmp/signed-token.der" "$tmp/asn1.txt") || continue
+  [ "$attested" = "$named" ] || continue
+  printf '%s %s\\n' "$named" "$token_sha" >>"$tmp/attesting-tokens.txt"
 done <"$tmp/signed-tokens.txt"
 
 : >"$tmp/required-tokens.txt"
 required_tokens=0
+unattested=0
+
+# Requires the first signed token that attests a content hash. A hash that
+# signed tokens name and none attests is a failure; one that none names makes no
+# trusted-time claim.
+require_token() { # kind, id, content hash
+  attesting=$(grep -m1 "^$3 " "$tmp/attesting-tokens.txt")
+  if [ -n "$attesting" ]; then
+    printf '%s %s\\n' "$2" "$attesting" >>"$tmp/required-tokens.txt"
+    required_tokens=$((required_tokens + 1))
+  elif grep -qxF -e "$3" "$tmp/named-hashes.txt"; then
+    unattested=$((unattested + 1))
+    fail "$1 $2: no signed token attests its content hash $3: each one that names it attests something else or cannot be read"
+  fi
+}
+
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   id=$(field "$line" '.captureId')
@@ -1654,13 +1701,7 @@ while IFS= read -r line; do
   if [ "$have_selection" -eq 1 ] && ! in_list "$selection" "$id"; then
     continue
   fi
-  imprint=$(field "$line" '.contentHash')
-  encoded=$(jq -rn --arg h "$imprint" \\
-    "first(inputs | $signed_token_filter | select(.captureContentHash == \\$h) | .tsaToken) // empty" \\
-    "$case_entries")
-  [ -n "$encoded" ] || continue
-  printf '%s %s %s\\n' "$id" "$imprint" "$encoded" >>"$tmp/required-tokens.txt"
-  required_tokens=$((required_tokens + 1))
+  require_token capture "$id" "$(field "$line" '.contentHash')"
 done <"$tmp/captures.jsonl"
 
 # The same walk over committed Exhibits of every other kind: committing one runs
@@ -1673,13 +1714,7 @@ while IFS= read -r line; do
   if [ "$have_selection" -eq 1 ] && ! in_list "$selection" "$id"; then
     continue
   fi
-  imprint=$(field "$line" '.contentHash')
-  encoded=$(jq -rn --arg h "$imprint" \\
-    "first(inputs | $signed_token_filter | select(.captureContentHash == \\$h) | .tsaToken) // empty" \\
-    "$case_entries")
-  [ -n "$encoded" ] || continue
-  printf '%s %s %s\\n' "$id" "$imprint" "$encoded" >>"$tmp/required-tokens.txt"
-  required_tokens=$((required_tokens + 1))
+  require_token exhibit "$id" "$(field "$line" '.contentHash')"
 done <"$tmp/exhibits.jsonl"
 
 # Receipt stamps (#1515): a schema-4 stamp with subject "entry" binds a merge
@@ -1747,7 +1782,7 @@ anchor_named=0
 verified_count=0
 receipts_verified=0
 
-if [ "$required_tokens" -eq 0 ] && [ "$signed_tokens" -gt 0 ]; then
+if [ "$required_tokens" -eq 0 ] && [ "$unattested" -eq 0 ] && [ "$signed_tokens" -gt 0 ]; then
   note "$signed_tokens signed token(s) belong only to deleted or out-of-scope captures, so they are expected absent and need no anchor"
 fi
 if [ "$required_tokens" -eq 0 ] && [ "$receipt_tokens" -eq 0 ]; then
@@ -1777,23 +1812,9 @@ fi
 untrusted=''
 [ -f "$TSA_INTERMEDIATES" ] && untrusted="$TSA_INTERMEDIATES"
 
-# The bytes of every signed token, required or not, so the reverse pass below
-# does not report a deleted capture's enclosed token as unaccounted for.
-: >"$tmp/signed-shas.txt"
-while IFS=' ' read -r imprint encoded; do
-  [ -n "$encoded" ] || continue
-  printf '%s' "$encoded" | openssl base64 -d -A >"$tmp/signed-token.der" 2>/dev/null || continue
-  sha256_of "$tmp/signed-token.der" >>"$tmp/signed-shas.txt"
-done <"$tmp/signed-tokens.txt"
-
 # Every required token: it must be enclosed, and it must verify to the anchor.
-while IFS=' ' read -r id imprint encoded; do
-  [ -n "$encoded" ] || continue
-  if ! printf '%s' "$encoded" | openssl base64 -d -A >"$tmp/signed-token.der" 2>/dev/null; then
-    fail "capture $id: its signed timestamp entry carries a tsaToken that is not base64"
-    continue
-  fi
-  token_sha=$(sha256_of "$tmp/signed-token.der")
+while IFS=' ' read -r id imprint token_sha; do
+  [ -n "$token_sha" ] || continue
   token=$(grep "^$token_sha " "$tmp/file-index.txt" | cut -d' ' -f2)
   if [ -z "$token" ]; then
     fail "capture $id: the signed manifest carries a timestamp token for imprint $imprint but no enclosed file holds those bytes"

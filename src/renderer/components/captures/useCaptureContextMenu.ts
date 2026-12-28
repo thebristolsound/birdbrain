@@ -17,6 +17,10 @@ interface CaptureContextMenuOptions {
   /** Selected rows the current filter shows, in display order. */
   visibleSelectedIds: string[]
   favorites: Set<string>
+  /** Set until `favorites` is read. Until then no toggle is offered. */
+  favoritesUnread: CaptureMenuTarget['favoritesUnread']
+  /** Whether an earlier read filled `favorites`, though the last one may have failed. */
+  favoritesHeld: boolean
   onToggleFavorite: (captureId: string) => void
   /** Opens the route's delete confirmation for these ids. */
   onDeleteSelection: (ids: string[]) => void
@@ -47,6 +51,8 @@ export function useCaptureContextMenu({
   caseId,
   visibleSelectedIds,
   favorites,
+  favoritesUnread,
+  favoritesHeld,
   onToggleFavorite,
   onDeleteSelection,
   onOpenExternal,
@@ -58,7 +64,7 @@ export function useCaptureContextMenu({
   const clearCaptureSelection = useAppStore((s) => s.clearCaptureSelection)
   const setSelectionAnchor = useAppStore((s) => s.setSelectionAnchor)
 
-  const { data: tags = [] } = useQuery(tagsQueryOptions)
+  const { data: tags, isError: tagsFailed } = useQuery(tagsQueryOptions)
   // An unread list offers no second Recapture, as no Persona does.
   const { data: personas = [] } = useQuery(personasQueryOptions)
   const hasPersona = personas.length > 0
@@ -84,7 +90,11 @@ export function useCaptureContextMenu({
         inSelection,
         isFavorite: favorites.has(capture.id),
         allFavorite,
-        tags: tags.map((tag) => ({ id: tag.id, name: tag.name, color: tag.color ?? null })),
+        // Several rows are set to a named state, not toggled, so the ids of an earlier read
+        // serve, as they do for the selection bar.
+        favoritesUnread: targetIds.length > 1 && favoritesHeld ? undefined : favoritesUnread,
+        tags: (tags ?? []).map((tag) => ({ id: tag.id, name: tag.name, color: tag.color ?? null })),
+        tagsUnread: tags ? undefined : tagsFailed ? 'failed' : 'reading',
         actions: {
           open: () => {
             selectCapture(capture.id)
@@ -148,7 +158,10 @@ export function useCaptureContextMenu({
     [
       visibleSelectedIds,
       favorites,
+      favoritesUnread,
+      favoritesHeld,
       tags,
+      tagsFailed,
       selectCapture,
       setSelectionAnchor,
       toggleCaptureSelection,

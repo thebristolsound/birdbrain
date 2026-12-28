@@ -171,6 +171,19 @@ describe('computeBacklinkMap', () => {
     expect(byKey['ent:tag:gone']).toBe('(missing tag)')
   })
 
+  // #683: a target is missing only from a list that was read.
+  it('calls a target missing only once its list was read', () => {
+    const model = build({
+      notes: [note('n1')],
+      edges: [edge('n1', 'capture', 'cap1'), edge('n1', 'tag', 'gone')],
+      labels: { capture: null, tag: {} }
+    })
+    const byKey = Object.fromEntries(model.nodes.map((n) => [n.key, n.full]))
+
+    expect(byKey['ent:capture:cap1']).toBe('(reading capture…)')
+    expect(byKey['ent:tag:gone']).toBe('(missing tag)')
+  })
+
   it('middle-truncates a long node label and keeps the original on `full`', () => {
     const long = 'Extremely Long Capture Title Indeed'
     const model = build({

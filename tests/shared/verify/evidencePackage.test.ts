@@ -2046,6 +2046,68 @@ describe('verifyEvidencePackage — exhibits of every kind (#1156)', () => {
     }
   })
 
+  // #1517: the packager encloses the first token that attests the exhibit, and
+  // this verifier once looked for the first one that names it.
+  for (const kind of ['capture', 'committed exhibit'] as const) {
+    it(`binds the first timestamp token that attests a ${kind}, past ones that do not`, async () => {
+      const [id, contentHash] =
+        kind === 'capture'
+          ? [fixture.captureId, fixture.captureHash]
+          : [
+              fixture.document.id,
+              listExhibits(fixture.caseId).find((e) => e.id === fixture.document.id)!.contentHash
+            ]
+      const tokenOver = (hash: string): Buffer =>
+        buildSyntheticToken({
+          contentHash: hash,
+          genTime: new Date('2026-04-05T12:01:00.000Z'),
+          tsaDnsName: 'tsa.example.com'
+        })
+      const binding = tokenOver(contentHash)
+      for (const token of [tokenOver('f'.repeat(64)), Buffer.from('not a token'), binding]) {
+        appendManifestEntry(join(tempDir, 'captures', fixture.caseId), {
+          type: 'timestamp',
+          caseId: fixture.caseId,
+          captureContentHash: contentHash,
+          timestamp: '2026-04-05T12:01:00.000Z',
+          tsaToken: token.toString('base64'),
+          operatorId: 'op',
+          operatorName: 'Test Operator',
+          toolVersion: '0.1.0'
+        })
+      }
+
+      const outputPath = join(tempDir, 'refused-first.zip')
+      await generateReport(
+        fixture.caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: true,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        createCaptureLifecycle({
+          selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
+        })
+      )
+      const dir = join(tempDir, 'refused-first')
+      unzipToDir(outputPath, dir)
+      expect(readFileSync(join(dir, 'timestamps', `${id}.tst`)).equals(binding)).toBe(true)
+
+      const result = verifyEvidencePackage(dir)
+      const name = `${kind === 'capture' ? 'capture' : 'exhibit'} ${id} timestamp`
+      const check = checkNamed(result, name)
+      expect(check?.status, check?.reason).toBe('pass')
+      expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+    })
+  }
+
   it('fails a fabricated derived-file row in evidence.json', () => {
     // The row is a provenance claim: it says the tool computed this file from
     // this Exhibit. Nothing in the chain says so, so the index and the chain

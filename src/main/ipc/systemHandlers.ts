@@ -1,5 +1,5 @@
 import { existsSync, writeFileSync } from 'fs'
-import type { VpnWarningOccasion } from '@shared/ipc'
+import type { DeepLinkTarget, VpnWarningOccasion } from '@shared/ipc'
 import type { BirdbrainSettings } from '@shared/types'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as settings from '@main/services/settings'
@@ -7,6 +7,7 @@ import { getExtensionPath, extensionPathExists } from '@main/services/extensionP
 import { getInstallationId } from '@main/services/installationId'
 import { getStorageRoot } from '@main/services/storage'
 import { trimmedOperatorName } from '@main/services/operatorName'
+import type { ClosingWindow, SaveBeforeQuit } from '@main/saveBeforeQuit'
 import type { UpdaterService } from '@main/services/updater'
 import type { VpnWarningService } from '@main/services/vpnWarning'
 import { diagnosticsService } from '@main/services/diagnostics'
@@ -30,6 +31,8 @@ export interface SystemPorts {
   dialog: SaveDialog & OpenDialog
   shell: OpenPath & ShowItemInFolder
   getVersion: () => string
+  takeDeepLink: () => DeepLinkTarget | null
+  noteSaves: Pick<SaveBeforeQuit<ClosingWindow>, 'reportUnsaved' | 'answerSave'>
   updaterService: Pick<
     UpdaterService,
     'applySettingsChange' | 'getStatus' | 'check' | 'download' | 'install'
@@ -47,6 +50,9 @@ type SystemChannel =
   | 'extension:path'
   | 'extension:openFolder'
   | 'app:getVersion'
+  | 'app:takeDeepLink'
+  | 'app:noteUnsaved'
+  | 'app:notesSaved'
   | 'diagnostics:get'
   | 'diagnostics:unreconciledDeletions'
   | 'diagnostics:probeStorageRoot'
@@ -69,6 +75,8 @@ export function systemHandlers({
   dialog,
   shell,
   getVersion,
+  takeDeepLink,
+  noteSaves,
   updaterService,
   vpnWarning,
   onOperatorNameSet
@@ -147,6 +155,9 @@ export function systemHandlers({
 
     // App
     'app:getVersion': () => getVersion(),
+    'app:takeDeepLink': () => takeDeepLink(),
+    'app:noteUnsaved': (_, unsaved) => noteSaves.reportUnsaved(unsaved),
+    'app:notesSaved': (_, requestId, saved) => noteSaves.answerSave(requestId, saved),
 
     'diagnostics:get': () => diagnosticsService.snapshot(),
     // On demand only — see the channel's comment in shared/ipc.ts for why this is

@@ -64,6 +64,7 @@ import {
 import type { ExportOptions } from '@shared/types'
 import { legendRows } from '../../helpers/annotatedCase'
 import { rewriteArchive as rewriteRepairedArchive } from '../../helpers/archiveDerivedFiles'
+import { followByHand, type HandReading } from '../../helpers/imprintByHand'
 import { HAS_JQ } from '../../helpers/jq'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
@@ -217,11 +218,12 @@ describe('Shared Case export, import and fork (#1511)', () => {
     chain: Chain,
     by: ReturnType<typeof operator>,
     author: { installationId: string; memberCode: string } | null,
-    exhibitNumber: number
+    exhibitNumber: number,
+    content?: string
   ): string {
     const exhibitId = `${by.operatorId}-doc-${exhibitNumber}`
     const path = `${caseId}/documents/${exhibitId}.pdf`
-    const bytes = Buffer.from(`%PDF statement ${exhibitId}`)
+    const bytes = Buffer.from(content ?? `%PDF statement ${exhibitId}`)
     const contentHash = createHash('sha256').update(bytes).digest('hex')
     const abs = join(getStorageRoot(), path)
     mkdirSync(dirname(abs), { recursive: true })
@@ -1533,6 +1535,250 @@ describe('Shared Case export, import and fork (#1511)', () => {
       `entries 0 to ${last}: ${owner.lines.length} signed entr(ies) verified under the key ` +
         `import entry ${last + 1} carries (SHA-256 ${fingerprint})`
     )
+  })
+
+  // #1517: each member stamps their own Exhibits, so two members who add the
+  // same bytes each sign a token over one Content Hash. The package encloses one
+  // token per hash, and a by-hand reading of either chain must not fail it.
+  describe.skipIf(!HAS_OPENSSL || !HAS_JQ)('the same bytes stamped by two members', () => {
+    const SHARED = '%PDF the same bytes from two members'
+    const MEMBER_ONLY = '%PDF bytes one member stamped'
+    const digest = (text: string): string => createHash('sha256').update(text).digest('hex')
+    let tsa: LocalTsa
+
+    beforeAll(() => {
+      tsa = createLocalTsa()
+      localRoot.pem = tsa.rootPem
+    })
+
+    afterAll(() => {
+      tsa?.dispose()
+      localRoot.pem = ''
+    })
+
+    /** Adds a document holding `content` to `chain`, and its author's own stamp over it. */
+    function stamped(
+      chain: Chain,
+      by: ReturnType<typeof operator>,
+      author: { installationId: string; memberCode: string } | null,
+      exhibitNumber: number,
+      content: string,
+      imprint = digest(content)
+    ): { index: number; tokenSha: string; token: Buffer } {
+      document(chain, by, author, exhibitNumber, content)
+      const token = tsa.issueToken(imprint)
+      chain.append({
+        type: 'timestamp',
+        caseId,
+        captureContentHash: digest(content),
+        subject: 'content',
+        timestamp: TIME,
+        tsaToken: token.toString('base64'),
+        ...by,
+        schemaVersion: 4
+      })
+      return {
+        index: chain.lines.length - 1,
+        tokenSha: createHash('sha256').update(token).digest('hex'),
+        token
+      }
+    }
+
+    /** The imprint block of a document, run by hand over `hash` in the package. */
+    function byHand(text: string, dir: string, hash: string) {
+      const blocks = extractRunbookBlocks(text).filter(({ code }) => code.includes('asn1parse'))
+      expect(blocks).toHaveLength(1)
+      const code = blocks[0].code.split('<contentHash>').join(hash)
+      const { status, stdout } = spawnSync('sh', ['-c', code], { cwd: dir, encoding: 'utf-8' })
+      return { status, lines: stdout.trim().split('\n') }
+    }
+
+    /**
+     * Follows both documents over `hash`. Each stamp of `stamps` must be printed
+     * under its chain's path, and one of their tokens must be the enclosed file.
+     */
+    function expectByHand(
+      { dir, zip }: { dir: string; zip: Map<string, Buffer> },
+      hash: string,
+      stamps: Array<{ path: string; index: number; tokenSha: string }>
+    ): void {
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      expect(byHand(zip.get('VERIFY.md')!.toString('utf-8'), dir, hash)).toEqual({
+        status: 0,
+        lines: stamps.map(
+          ({ path, index, tokenSha }) =>
+            `${path} entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}`
+        )
+      })
+      expect(byHand(page, dir, hash)).toEqual({
+        status: 0,
+        lines: stamps.map(
+          ({ path, index, tokenSha }) =>
+            `${path} entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}`
+        )
+      })
+      const enclosed = [...zip]
+        .filter(([name]) => name.startsWith('timestamps/'))
+        .map(([, bytes]) => createHash('sha256').update(bytes).digest('hex'))
+      expect(stamps.filter(({ tokenSha }) => enclosed.includes(tokenSha))).toEqual([stamps[0]])
+    }
+
+    /** What following the timestamp step of each document gives over the shared bytes. */
+    function handReadings({ dir, zip }: { dir: string; zip: Map<string, Buffer> }): HandReading[] {
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      return [zip.get('VERIFY.md')!.toString('utf-8'), page].map((text) =>
+        followByHand(text, dir, digest(SHARED))
+      )
+    }
+
+    function expectBothPass(dir: string): void {
+      const { binary, script, scriptOutput } = checkConformance(dir)
+      expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
+    }
+
+    it('passes both verifiers and the by-hand steps, although one token is enclosed', async () => {
+      let own = { index: 0, tokenSha: '' }
+      let theirs = { index: 0, tokenSha: '' }
+      ownerReplica(
+        (owner) => (own = stamped(owner, LOCAL(), null, 7, SHARED)),
+        (peer) => {
+          const author = { installationId: PEER_ID, memberCode: 'RP' }
+          theirs = stamped(peer, PEER, author, 7, SHARED)
+        }
+      )
+      expect(theirs.tokenSha).not.toBe(own.tokenSha)
+      const exported = await exportPackage()
+      expectBothPass(exported.dir)
+      expectByHand(exported, digest(SHARED), [
+        { path: 'manifest.jsonl', ...own },
+        { path: memberChainPath(PEER_ID), ...theirs }
+      ])
+    })
+
+    it("passes by a refused token in the exporter's chain for a member's binding one", async () => {
+      let theirs = { index: 0, tokenSha: '' }
+      ownerReplica(
+        (owner) => stamped(owner, LOCAL(), null, 7, SHARED, 'f'.repeat(64)),
+        (peer) => {
+          const author = { installationId: PEER_ID, memberCode: 'RP' }
+          theirs = stamped(peer, PEER, author, 7, SHARED)
+        }
+      )
+      const exported = await exportPackage()
+      expectBothPass(exported.dir)
+      expect(handReadings(exported)).toMatchObject([
+        { verdict: 'pass', taken: [theirs.tokenSha] },
+        { verdict: 'pass', taken: [theirs.tokenSha] }
+      ])
+    })
+
+    /** A package over bytes both members stamped, and the path of the one token it encloses. */
+    async function bothStamped() {
+      let own = { index: 0, tokenSha: '' }
+      let theirs: ReturnType<typeof stamped> = { index: 0, tokenSha: '', token: Buffer.alloc(0) }
+      ownerReplica(
+        (owner) => (own = stamped(owner, LOCAL(), null, 7, SHARED)),
+        (peer) => {
+          const author = { installationId: PEER_ID, memberCode: 'RP' }
+          theirs = stamped(peer, PEER, author, 7, SHARED)
+        }
+      )
+      const exported = await exportPackage()
+      const tokens = [...exported.zip.keys()].filter((name) => name.startsWith('timestamps/'))
+      expect(tokens).toHaveLength(1)
+      return { exported, own, theirs, tokenPath: tokens[0] }
+    }
+
+    /** Puts `bytes` at `path`, or removes the file, and makes the unsigned index agree. */
+    function replaceFile(dir: string, path: string, bytes: Buffer | null): void {
+      const indexPath = join(dir, 'evidence.json')
+      const index = JSON.parse(readFileSync(indexPath, 'utf-8')) as {
+        artifacts: Array<{ path: string; sha256: string; sizeBytes: number }>
+      }
+      index.artifacts = index.artifacts.filter((artifact) => artifact.path !== path)
+      if (bytes === null) rmSync(join(dir, path))
+      else {
+        writeFileSync(join(dir, path), bytes)
+        const sha256 = createHash('sha256').update(bytes).digest('hex')
+        index.artifacts.push({ path, sha256, sizeBytes: bytes.length })
+      }
+      writeFileSync(indexPath, JSON.stringify(index, null, 2))
+    }
+
+    // The one place where the by-hand step is looser than both programs. A
+    // change that closes it should change this test and what the documents say.
+    it("fails both verifiers on another member's token in place of the enclosed one, and passes by hand", async () => {
+      const { exported, theirs, tokenPath } = await bothStamped()
+      replaceFile(exported.dir, tokenPath, theirs.token)
+      const { binary, binaryFailures, script, scriptSteps, scriptOutput } = checkConformance(
+        exported.dir
+      )
+      expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+        binary: 'fail',
+        script: 'fail',
+        scriptSteps: [6]
+      })
+      expect(binaryFailures.map(({ reason }) => reason).join('\n')).toContain('swapped token')
+      expect(scriptOutput).toContain('no enclosed file holds those bytes')
+      expect(handReadings(exported).map(({ verdict }) => verdict)).toEqual(['pass', 'pass'])
+    })
+
+    // The blocks print the tokens, and the rule that reads them is prose, so the
+    // sentence of each document is held beside what following it gives.
+    it('fails by hand only when no enclosed file is any of the tokens two chains print', async () => {
+      const { exported, own, theirs, tokenPath } = await bothStamped()
+      const flat = (text: string): string => text.replace(/\s+/g, ' ')
+      expect(flat(exported.zip.get('VERIFY.md')!.toString('utf-8'))).toContain(
+        'it is a failure only when no enclosed file has any of the printed SHA-256 values.'
+      )
+      expect(
+        flat(readFileSync(join(process.cwd(), 'website/content/docs/threat-model.mdx'), 'utf-8'))
+      ).toContain('if no enclosed file has the token SHA-256 of any line you took')
+
+      const taken = [own.tokenSha, theirs.tokenSha]
+      const inBoth = (verdict: HandReading['verdict']) => [
+        { verdict, taken },
+        { verdict, taken }
+      ]
+      replaceFile(exported.dir, tokenPath, theirs.token)
+      expect(handReadings(exported)).toMatchObject(inBoth('pass'))
+      replaceFile(exported.dir, tokenPath, null)
+      expect(handReadings(exported)).toMatchObject(inBoth('fail'))
+    })
+
+    it("finds a member's tokens in the lineage chain of a forked Case", async () => {
+      let owners = { index: 0, tokenSha: '' }
+      let members = { index: 0, tokenSha: '' }
+      let membersOnly = { index: 0, tokenSha: '' }
+      memberReplica(
+        (owner) => {
+          const author = { installationId: PEER_ID, memberCode: 'CO' }
+          owners = stamped(owner, PEER, author, 7, SHARED)
+        },
+        (local) => {
+          members = stamped(local, LOCAL(), null, 7, SHARED)
+          membersOnly = stamped(local, LOCAL(), null, 8, MEMBER_ONLY)
+        }
+      )
+      const lineagePath = lineageChainPath(caseId, localId)
+      const out = join(tempDir, 'fork.birdbrain')
+      await exportCaseArchive(caseId, out)
+      deleteCase(caseId)
+      const { newCaseId } = await importCaseArchive(out)
+      const exported = await exportPackage(newCaseId)
+      expectBothPass(exported.dir)
+      expectByHand(exported, digest(SHARED), [
+        { path: 'manifest.jsonl', ...owners },
+        { path: lineagePath, ...members }
+      ])
+      expectByHand(exported, digest(MEMBER_ONLY), [{ path: lineagePath, ...membersOnly }])
+    })
   })
 
   // Receipt stamps (#1515, design decision 15): verify.sh and VERIFY.md check

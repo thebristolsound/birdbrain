@@ -16,7 +16,7 @@ import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { generateReport, UnconfirmedSelection } from '@main/services/export'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
-import { signEntryHash } from '@main/services/signingKey'
+import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import type { PackageCheck, PackageVerifyResult } from '@shared/verify/evidencePackage'
 import { canonicalStringify } from '@shared/verify'
@@ -26,6 +26,7 @@ import {
   EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION,
   EvidencePackageSchema
 } from '@shared/schemas'
+import { importedChainWithUnknownKey, importedNewerChain } from '../../helpers/futureManifestEntry'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import {
   chainText,
@@ -2478,5 +2479,35 @@ describe('verifyEvidencePackage — receipt stamps on merge entries (#1515)', ()
       `(at index ${receiptIndex})`
     )
     expect(receiptRows(result)).toEqual([])
+  })
+})
+
+// #1199: a newer entry inside imported history, whose key only the import after
+// it carries, or whose import carries no key this build can use. Builds up to
+// v1.0.1-beta.27 failed the "manifest chain" row on both.
+describe('verifyEvidencePackage on a newer entry inside imported history', () => {
+  let dir: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'birdbrain-imported-newer-'))
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['carries its key', importedNewerChain],
+    ['carries no key this build can use', importedChainWithUnknownKey]
+  ])('is unsupported with no failed check when its import %s', (_label, chain) => {
+    writeFileSync(join(dir, 'manifest.jsonl'), chain('case-dst').join('\n') + '\n')
+    writeFileSync(join(dir, 'signing-public-key.pem'), getPublicKeyPem())
+    const result = verifyEvidencePackage(dir)
+    expect(result.pass).toBe(false)
+    expect(result.unsupported?.reason).toContain('verifier too old')
+    expect(result.unsupported?.reason).toContain(
+      `supports up to schema version ${MANIFEST_SCHEMA_VERSION}`
+    )
+    expect(result.checks.filter((check) => check.status === 'fail')).toEqual([])
   })
 })

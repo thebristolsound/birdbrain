@@ -1,5 +1,5 @@
 import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
-import { verifyManifestChainText } from '@shared/verify'
+import { verifyManifestChainText, type ChainVerifyResult } from '@shared/verify'
 import type { CaseMember } from '@shared/types'
 import { appendMemberChainLines, readEntries, readMemberChainText } from '@main/services/manifest'
 
@@ -12,11 +12,17 @@ import { appendMemberChainLines, readEntries, readMemberChainText } from '@main/
 // decides, line by line, and a segment that fails is dropped whole.
 //
 // An entry from a newer Birdbrain is not a forgery (X25). verifyManifestChainText
-// reports it as `unsupported` once every entry before it has verified and the
-// entry itself sits where the chain says, hashes to what it claims and is
-// signed by the member's key. The lines before it are appended, the chain
-// stops there, and the session records `newer-version`; after an upgrade the
-// next session asks for that index again and the chain resumes.
+// reports it as `unsupported` once the entry and every one before it sit where
+// the chain says and hash to what they claim, and the member's key vouches for
+// it: by its signature, or through a later `import` when the entry sits in
+// history the member imported (#1199). The lines before it are appended when
+// they stand on their own: they verify under the member's key, and this replica
+// stores them (unstorableEntry). Imported history does not without its
+// `import`, which is the unreadable entry or comes after it: signed lines fail
+// the first test, and unsigned ones, which carry no key, fail the second by
+// naming the source Case. Then nothing is appended. The chain stops there, and
+// the session records `newer-version`; after an upgrade the next session asks
+// again from the stored head and the chain resumes.
 
 export interface ChainHeadRef {
   index: number
@@ -33,8 +39,9 @@ export type EntryAcceptance =
   // The chain plus the segment failed verification at `index`. Nothing is
   // appended.
   | { outcome: 'rejected'; index: number; reason: string }
-  // Every line before `index` was appended; the entry at `index` is from a
-  // newer schema than this build reads. `head` is the last line stored.
+  // The entry at `index` is from a newer schema than this build reads. The
+  // lines before it were appended if they stand without it, and none was
+  // otherwise. `head` is the last line stored.
   | {
       outcome: 'newer-version'
       appended: number
@@ -46,6 +53,7 @@ export type EntryAcceptance =
 
 export interface AcceptEntrySegmentParams {
   caseDir: string
+  caseId: string
   member: CaseMember
   fromIndex: number
   lines: string[]
@@ -110,10 +118,11 @@ export interface UnstorableEntry {
 // applies (sharedCase.ts), or a `capture` or `exhibit` entry whose id is not
 // one this app writes (isExhibitId). Entries before the last `import` are a
 // source Case's history: they carry its id by design, and neither the file
-// step nor the apply step reads them. Judged over a chain held whole
-// (session.ts), never over one page: the `import` that makes a source Case's
-// history legitimate may arrive on a later page, and a page judged alone
-// would refuse that history at its first line.
+// step nor the apply step reads them. A chain is refused on this only when
+// held whole (session.ts), never over one page: the `import` that makes a
+// source Case's history legitimate may arrive on a later page, and a page
+// judged alone would refuse that history at its first line. acceptEntrySegment
+// also asks it, to leave lines unstored rather than to refuse them.
 export function unstorableEntry(
   entries: ManifestEntry[],
   caseId: string
@@ -136,7 +145,7 @@ export function unstorableEntry(
 }
 
 export function acceptEntrySegment(params: AcceptEntrySegmentParams): EntryAcceptance {
-  const { caseDir, member, fromIndex, lines } = params
+  const { caseDir, caseId, member, fromIndex, lines } = params
   const stored = nonEmptyLines(readMemberChainText(caseDir, member.installationId))
   if (fromIndex !== stored.length) return { outcome: 'not-contiguous', storedCount: stored.length }
   // What the peer sent is split into chain lines first: the verifier reads
@@ -149,17 +158,21 @@ export function acceptEntrySegment(params: AcceptEntrySegmentParams): EntryAccep
   }
 
   const candidate = [...stored, ...segment]
-  const result = verifyManifestChainText(candidate.join('\n') + '\n', {
-    publicKeyPem: member.publicKeyPem
-  })
+  const verify = (chain: string[]): ChainVerifyResult =>
+    verifyManifestChainText(chain.join('\n') + '\n', { publicKeyPem: member.publicKeyPem })
+  const result = verify(candidate)
 
-  // How much of the candidate verified: all of it, or everything before the
-  // entry this build cannot read.
-  let verifiedCount: number
+  // The chain to store: all of the candidate, or everything before the entry
+  // this build cannot read when that stands on its own. Every later walk over
+  // the stored chain has only these lines and the member's key to go by.
+  let verified: string[]
   if (result.valid) {
-    verifiedCount = candidate.length
+    verified = candidate
   } else if (result.unsupported) {
-    verifiedCount = result.unsupported.index
+    const before = candidate.slice(0, result.unsupported.index)
+    const entries = storedEntries(Buffer.from(before.join('\n')))
+    const standsAlone = verify(before).valid && !unstorableEntry(entries, caseId)
+    verified = standsAlone ? before : stored
   } else {
     return {
       outcome: 'rejected',
@@ -168,7 +181,6 @@ export function acceptEntrySegment(params: AcceptEntrySegmentParams): EntryAccep
     }
   }
 
-  const verified = candidate.slice(0, verifiedCount)
   const toAppend = verified.slice(stored.length)
   appendMemberChainLines(caseDir, member.installationId, toAppend)
   const head = headOf(verified)

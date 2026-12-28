@@ -125,10 +125,12 @@ function printReport(dir: string, result: PackageVerifyResult): void {
     process.stdout.write(
       '\nThis is NOT a tamper verdict, and it is NOT a clean bill of health: this\n' +
         'build cannot read part of the manifest, so it makes no integrity claim\n' +
-        'about the package either way. What it does say is narrower: the entries\n' +
-        'preceding the unreadable one verified, that entry sits where the chain\n' +
-        'says it does with a hash and a signature under the package signing key\n' +
-        'that hold, and nothing at or after it was read. Obtain the verifier\n' +
+        'about the package either way. What it does say is narrower: every entry\n' +
+        'up to and including the unreadable one sits where the chain says it does,\n' +
+        'with a hash that holds, and the key that chain is checked against\n' +
+        'vouches for the unreadable entry, by its own signature or through a later\n' +
+        'import entry. Some signatures before it may not have been checked, and\n' +
+        'nothing is said about the entries after it. Obtain the verifier\n' +
         'from the Birdbrain release named in the package README (or later) and\n' +
         're-run.\n'
     )

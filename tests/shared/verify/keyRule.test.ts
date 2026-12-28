@@ -10,10 +10,9 @@ import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 // `anchored` boundaries on a chain that ends at an entry from a newer schema.
 // Each case here passes on the unextracted walk and must pass unchanged after.
 //
-// The #1199 cases pin two genuine chain shapes the walk still reports as
-// broken. They are not the right answers; they are today's answers, and
-// extracting the rule must not change them. Fixing #1199 changes them on
-// purpose, with its own known answers.
+// The #1199 cases pin the two genuine chain shapes the walk used to report as
+// broken, now read as too old, and beside them the forgeries that must not
+// reach that verdict.
 
 type Keys = { publicKey: string; privateKey: string }
 
@@ -103,6 +102,7 @@ function verdict(jsonl: string): { valid: boolean; brokenAt?: number; reason?: s
 }
 
 const PASS = { valid: true }
+const tooOldAt = (index: number) => ({ valid: false, reason: `too old at ${index}` })
 const accused = (brokenAt: number) => ({ valid: false, brokenAt, reason: 'Invalid signature' })
 
 describe('key rule on a chain this build reads in full', () => {
@@ -220,7 +220,7 @@ describe('key rule on a chain that ends at an entry from a newer schema (phase C
     expect(verdict(localSigned)).toEqual({ valid: false, reason: 'too old at 1' })
   })
 
-  it('verifies the unreadable entry itself under the local key only', () => {
+  it('takes no key for the unreadable entry from the entry itself', () => {
     const jsonl = chain([
       { body: capture(0), signer: SOURCE },
       { body: { ...carrying(SOURCE), schemaVersion: NEWER_SCHEMA }, signer: SOURCE }
@@ -229,49 +229,206 @@ describe('key rule on a chain that ends at an entry from a newer schema (phase C
   })
 })
 
-describe('#1199: genuine chains the walk still reports as broken', () => {
-  it('shape 1: a newer writer inside an imported segment is accused under the local key', () => {
-    // The source installation ran a newer build; its entry's key is the one
-    // the import after it carries, which the walk never reaches.
-    const jsonl = chain([
-      { body: capture(0), signer: SOURCE },
-      { body: newerWriter, signer: SOURCE },
-      { body: carrying(SOURCE), signer: LOCAL }
-    ])
-    expect(verdict(jsonl)).toEqual(accused(1))
+const NEWER_IMPORT = { schemaVersion: NEWER_SCHEMA }
+
+type Step = { body: Record<string, unknown>; signer: Keys }
+
+const sourceCapture: Step = { body: capture(0), signer: SOURCE }
+const sourceNewer: Step = { body: newerWriter, signer: SOURCE }
+const localImport: Step = { body: carrying(SOURCE), signer: LOCAL }
+
+// The chain with line `at` changed after signing.
+function edited(steps: Step[], at: number, change: (entry: Record<string, unknown>) => void) {
+  const lines = chain(steps).trim().split('\n')
+  const entry = JSON.parse(lines[at]) as Record<string, unknown>
+  change(entry)
+  lines[at] = JSON.stringify(entry)
+  return lines.join('\n') + '\n'
+}
+
+describe('#1199, shape 1: a newer writer inside an imported segment', () => {
+  it('is too old at that entry, not accused under the local key', () => {
+    expect(verdict(chain([sourceCapture, sourceNewer, localImport]))).toEqual(tooOldAt(1))
   })
 
-  it('shape 2: an unreadable import whose key field was renamed resolves to the local key', () => {
-    const renamed = importOf({ sourcePublicKey: SOURCE.publicKey })
-    const jsonl = chain([
-      { body: capture(0), signer: SOURCE },
-      { body: { ...renamed, schemaVersion: NEWER_SCHEMA }, signer: LOCAL }
-    ])
-    expect(verdict(jsonl)).toEqual(accused(0))
-
-    // The segment verifies only when the local key signed it, so the walk
-    // fell back to the local key.
-    const localOnly = chain([
-      { body: capture(0), signer: LOCAL },
-      { body: { ...renamed, schemaVersion: NEWER_SCHEMA }, signer: LOCAL }
-    ])
-    expect(verdict(localOnly)).toEqual({ valid: false, reason: 'too old at 1' })
+  it('is too old at the first of several unreadable entries', () => {
+    const steps = [sourceCapture, sourceNewer, sourceCapture, sourceNewer, localImport]
+    expect(verdict(chain(steps))).toEqual(tooOldAt(1))
   })
 
-  it('shape 2: an unreadable import carrying a key this build cannot use accuses under it', () => {
-    const unusable = importOf({ sourcePublicKeyPem: 'a key in an encoding from a later schema' })
-    const jsonl = chain([
-      { body: capture(0), signer: SOURCE },
-      { body: { ...unusable, schemaVersion: NEWER_SCHEMA }, signer: LOCAL }
-    ])
-    expect(verdict(jsonl)).toEqual(accused(0))
+  it('is too old when the import that carries the key is from a newer schema too', () => {
+    const newerImport = { body: { ...carrying(SOURCE), ...NEWER_IMPORT }, signer: LOCAL }
+    expect(verdict(chain([sourceCapture, sourceNewer, newerImport]))).toEqual(tooOldAt(1))
+  })
 
-    // The same chain signed by the local key throughout is still accused,
-    // so the walk used the unusable key, not the local one.
-    const localOnly = chain([
-      { body: capture(0), signer: LOCAL },
-      { body: { ...unusable, schemaVersion: NEWER_SCHEMA }, signer: LOCAL }
-    ])
-    expect(verdict(localOnly)).toEqual(accused(0))
+  it('is too old across two import hops, and with lines after the last import', () => {
+    const steps = [
+      sourceCapture,
+      sourceNewer,
+      { body: carrying(SOURCE), signer: MIDDLE },
+      { body: capture(3), signer: MIDDLE },
+      { body: carrying(MIDDLE), signer: LOCAL }
+    ]
+    expect(verdict(chain(steps))).toEqual(tooOldAt(1))
+    expect(verdict(chain([...steps, { body: capture(5), signer: LOCAL }]))).toEqual(tooOldAt(1))
+    expect(verdict(chain(steps) + 'not json at all\n')).toEqual(tooOldAt(1))
+  })
+
+  it('is too old when the unreadable entry is itself an import, one hop in', () => {
+    const steps = [
+      sourceCapture,
+      { body: { ...carrying(SOURCE), ...NEWER_IMPORT }, signer: MIDDLE },
+      { body: carrying(MIDDLE), signer: LOCAL }
+    ]
+    expect(verdict(chain(steps))).toEqual(tooOldAt(1))
+    // Its key is verified now, so the entry before it is held to it.
+    const wrongSource = [{ ...sourceCapture, signer: STRANGER }, ...steps.slice(1)]
+    expect(verdict(chain(wrongSource))).toEqual(accused(0))
+  })
+
+  it('still accuses an entry before the unreadable one that its key did not sign', () => {
+    const steps = [{ ...sourceCapture, signer: STRANGER }, sourceNewer, localImport]
+    expect(verdict(chain(steps))).toEqual(accused(0))
+  })
+})
+
+describe('#1199: what must not reach the too-old verdict', () => {
+  it('a later import signed by a stranger', () => {
+    const steps = [sourceCapture, sourceNewer, { ...localImport, signer: STRANGER }]
+    expect(verdict(chain(steps))).toEqual(accused(1))
+  })
+
+  it('a later import a stranger signed, whose key a second planted import carries', () => {
+    const steps = [
+      sourceCapture,
+      sourceNewer,
+      { body: carrying(SOURCE), signer: STRANGER },
+      { body: carrying(STRANGER), signer: STRANGER }
+    ]
+    expect(verdict(chain(steps))).toEqual(accused(1))
+  })
+
+  it('an import between that the import after it does not vouch for', () => {
+    const steps = [
+      sourceCapture,
+      sourceNewer,
+      { body: carrying(SOURCE), signer: STRANGER },
+      { body: carrying(MIDDLE), signer: LOCAL }
+    ]
+    expect(verdict(chain(steps))).toEqual(accused(1))
+  })
+
+  it('an unreadable entry signed by a key other than the one its import carries', () => {
+    const steps = [sourceCapture, { ...sourceNewer, signer: STRANGER }, localImport]
+    expect(verdict(chain(steps))).toEqual(accused(1))
+  })
+
+  it('an unreadable entry with no import after it', () => {
+    expect(verdict(chain([sourceCapture, sourceNewer]))).toEqual(accused(1))
+    const unclosed = [sourceCapture, sourceNewer, { body: capture(2), signer: LOCAL }]
+    expect(verdict(chain(unclosed))).toEqual(accused(1))
+  })
+
+  it('an edited unreadable entry', () => {
+    const jsonl = edited([sourceCapture, sourceNewer, localImport], 1, (entry) => {
+      entry.operatorName = 'Mallory'
+    })
+    expect(verdict(jsonl)).toEqual({
+      valid: false,
+      brokenAt: 1,
+      reason: 'Entry hash mismatch'
+    })
+  })
+
+  it('a line between the unreadable entry and its import that fails a keyless check', () => {
+    const steps = [sourceCapture, sourceNewer, sourceCapture, localImport]
+    expect(verdict(chain(steps))).toEqual(tooOldAt(1))
+    const changes: Array<[string, (entry: Record<string, unknown>) => void]> = [
+      ['its hash', (entry) => (entry.url = 'https://evil.example/')],
+      ['its link', (entry) => (entry.prevHash = '0'.repeat(64))],
+      ['its position', (entry) => (entry.index = 7)]
+    ]
+    for (const [label, change] of changes) {
+      expect(verdict(edited(steps, 2, change)), label).toEqual(accused(1))
+    }
+    const lines = chain(steps).trim().split('\n')
+    for (const line of ['not json at all', 'null', '[]']) {
+      const jsonl = [...lines.slice(0, 2), line, ...lines.slice(3)].join('\n') + '\n'
+      expect(verdict(jsonl), line).toEqual(accused(1))
+    }
+  })
+})
+
+describe('#1199, shape 2: an import that carries no key this build can use', () => {
+  const ed25519 = generateKeyPairSync('ed25519', {
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  })
+  const unusable: Array<[string, Record<string, unknown>]> = [
+    ['under a renamed field', importOf({ sourcePublicKey: SOURCE.publicKey })],
+    ['in an unknown encoding', importOf({ sourcePublicKeyPem: 'a key from a later schema' })],
+    ['as an object', importOf({ sourcePublicKeyPem: { pem: SOURCE.publicKey } })],
+    ['of a type this build does not check', importOf({ sourcePublicKeyPem: ed25519.publicKey })]
+  ]
+  const newerImport = (body: Record<string, unknown>): Step => ({
+    body: { ...body, ...NEWER_IMPORT },
+    signer: LOCAL
+  })
+
+  it.each(unusable)('is too old at the import, its key %s', (_label, body) => {
+    expect(verdict(chain([sourceCapture, newerImport(body)]))).toEqual(tooOldAt(1))
+    // Which key signed the segment is not known, so neither answer accuses.
+    const localOnly = [{ ...sourceCapture, signer: LOCAL }, newerImport(body)]
+    expect(verdict(chain(localOnly))).toEqual(tooOldAt(1))
+  })
+
+  it.each(unusable)('is too old at an unreadable entry before it, its key %s', (_label, body) => {
+    expect(verdict(chain([sourceCapture, sourceNewer, newerImport(body)]))).toEqual(tooOldAt(1))
+    // Two hops: the import between is not verified, so its key decides nothing.
+    const twoHops = [
+      sourceCapture,
+      sourceNewer,
+      { body: carrying(SOURCE), signer: MIDDLE },
+      newerImport(body)
+    ]
+    expect(verdict(chain(twoHops))).toEqual(tooOldAt(1))
+  })
+
+  it.each(unusable)('uses no key of an import before it either, its key %s', (_label, body) => {
+    const steps = [
+      sourceCapture,
+      { body: carrying(SOURCE), signer: MIDDLE },
+      { body: capture(2), signer: MIDDLE },
+      newerImport(body)
+    ]
+    expect(verdict(chain(steps))).toEqual(tooOldAt(3))
+  })
+
+  it('still enforces the keyless checks and a signature being there', () => {
+    const steps = [sourceCapture, sourceCapture, sourceNewer, newerImport(unusable[0][1])]
+    expect(verdict(chain(steps))).toEqual(tooOldAt(2))
+    const hash = (entry: Record<string, unknown>): void => {
+      entry.contentHash = 'e'.repeat(64)
+    }
+    expect(verdict(edited(steps, 0, hash))).toMatchObject({ brokenAt: 0 })
+    expect(verdict(edited(steps, 1, (e) => (e.prevHash = '0'.repeat(64))))).toMatchObject({
+      brokenAt: 1
+    })
+    const unsigned = (entry: Record<string, unknown>): void => {
+      delete entry.signature
+    }
+    expect(verdict(edited(steps, 0, unsigned))).toMatchObject({ valid: false, brokenAt: 0 })
+    expect(verdict(edited(steps, 2, unsigned))).toEqual(accused(2))
+  })
+
+  it('accuses an entry before an import whose key this build can load', () => {
+    const steps = [{ ...sourceCapture, signer: STRANGER }, newerImport(carrying(SOURCE))]
+    expect(verdict(chain(steps))).toEqual(accused(0))
+  })
+
+  it('buys nothing when the import is not signed by the local key', () => {
+    const planted = { ...newerImport(unusable[0][1]), signer: STRANGER }
+    expect(verdict(chain([sourceCapture, planted]))).toEqual(accused(1))
+    expect(verdict(chain([sourceCapture, sourceNewer, planted]))).toEqual(accused(1))
   })
 })

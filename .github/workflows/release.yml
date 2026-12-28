@@ -220,6 +220,11 @@ jobs:
           **The installers are unsigned.** When Windows SmartScreen warns,
           click **More info**, then **Run anyway**.
 
+          **Upgrade together.** If you share a Case, every member should move to this version at
+          the same time. If you send an Evidence Package, everyone who receives it should upgrade
+          Birdbrain too. Version 1.0.1-beta.27 and earlier can report a genuine record from a newer
+          version as a broken chain or an "Invalid signature".
+
           If a capture turns out wrong, the advisory is a pinned issue on
           [thebristolsound/birdbrain](https://github.com/thebristolsound/birdbrain/issues), plus a
           patched release through the updater. A \`.deb\` install updates only on **Restart to update**.

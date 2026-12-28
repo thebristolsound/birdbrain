@@ -109,12 +109,13 @@ describe('a schema-7 verifier against entries carrying the companion values', ()
     expect(result.reason).toBe('Invalid signature')
   })
 
-  // #1199, shape 1. A schema-7 build reads this chain as tampering, so Case Archive
-  // version 17 keeps that build from importing an archive that holds it.
-  it('reports a companion entry another member signed, before an import, as tampering', () => {
+  // #1199, shape 1. The released schema-7 builds, up to v1.0.1-beta.27, read this
+  // chain as tampering, so Case Archive version 17 keeps them from importing an
+  // archive that holds it. This walk reads it as too old at any ceiling.
+  it('reports a companion entry another member signed, before an import, as too old', () => {
     const result = verify(reExportedCompanionChain())
-    expect(result.unsupported).toBeUndefined()
-    expect(result.brokenAt).toBe(1)
-    expect(result.reason).toBe('Invalid signature')
+    expect(result.valid).toBe(false)
+    expect(result.brokenAt).toBeUndefined()
+    expect(result.unsupported).toMatchObject({ index: 1, schemaVersionSeen: 8 })
   })
 })

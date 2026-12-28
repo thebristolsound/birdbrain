@@ -9,7 +9,7 @@ import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
-import { signEntryHash } from '@main/services/signingKey'
+import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { ingestMhtmlCapture, createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { generateReport } from '@main/services/export'
@@ -30,6 +30,7 @@ import {
   engineFields,
   writeEnginePackage
 } from '../helpers/captureEnginePackage'
+import { importedChainWithUnknownKey, importedNewerChain } from '../helpers/futureManifestEntry'
 import { seedEngineCapture } from '../helpers/captureEngineCapture'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { LINK_FIELDS } from '../helpers/linkProvenance'
@@ -734,6 +735,31 @@ describe.skipIf(!haveBinary)('built verifier binary', () => {
       'prints `RESULT: VERIFIER TOO OLD` and exits 3'
     )
     rmSync(futureDir, { recursive: true, force: true })
+  })
+
+  // #1199 through the BUILT binary: a newer entry inside imported history, whose
+  // key the import after it carries or this build cannot use. Both released as a
+  // tamper verdict up to v1.0.1-beta.27.
+  it.each([
+    ['carries its key', importedNewerChain],
+    ['carries no key this build can use', importedChainWithUnknownKey]
+  ])('exits 3 on a newer entry inside imported history whose import %s', (_label, chain) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bb-binimported-'))
+    writeFileSync(join(dir, 'manifest.jsonl'), chain('case-dst').join('\n') + '\n')
+    writeFileSync(join(dir, 'signing-public-key.pem'), getPublicKeyPem())
+    const proc = spawnSync(binaryPath, [dir], { encoding: 'utf-8' })
+    expect(proc.status, proc.stdout + proc.stderr).toBe(3)
+    expect(proc.stdout).toContain('RESULT: VERIFIER TOO OLD')
+    expect(proc.stdout).not.toContain('[FAIL]')
+    const explanation = proc.stdout.replace(/\s+/g, ' ')
+    expect(explanation).toContain(
+      'vouches for the unreadable entry, by its own signature or through a later import entry'
+    )
+    expect(explanation).toContain('Some signatures before it may not have been checked')
+    // What the text said before, and what is false for these chains.
+    expect(explanation).not.toContain('a signature under the package signing key')
+    expect(explanation).not.toContain('nothing at or after it was read')
+    rmSync(dir, { recursive: true, force: true })
   })
 
   // #1197 through the BUILT binary: a selection package's own export entry from

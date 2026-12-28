@@ -81,6 +81,7 @@ interface JsonRpcResponse {
 // exercised through the protocol without a client package.
 async function connect(tempDir: string): Promise<{
   request: (method: string, params: Record<string, unknown>) => Promise<JsonRpcResponse>
+  instructions: unknown
   close: () => Promise<void>
 }> {
   const [client, serverSide] = InMemoryTransport.createLinkedPair()
@@ -100,13 +101,17 @@ async function connect(tempDir: string): Promise<{
       pending.set(id, resolve)
       void client.send({ jsonrpc: '2.0', id, method, params })
     })
-  await request('initialize', {
+  const initialized = await request('initialize', {
     protocolVersion: '2025-06-18',
     capabilities: {},
     clientInfo: { name: 'test', version: '0' }
   })
   await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
-  return { request, close: () => client.close() }
+  return {
+    request,
+    instructions: initialized.result?.instructions,
+    close: () => client.close()
+  }
 }
 
 // Every byte this server could change: the database file and the storage root.
@@ -205,6 +210,37 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
     )
   })
 
+  // An agent repeats these texts as findings, so each says what its result leaves out.
+  it('tells the agent what the lists and the checks leave out', async () => {
+    const { result } = await rpc.request('tools/list', {})
+    const tools = (result?.tools ?? []) as Array<{ name: string; description: string }>
+    const description = (name: string) => tools.find((t) => t.name === name)?.description
+
+    expect(description('list_cases')).toBe(
+      'List the Cases that are not archived, each with its Capture count.'
+    )
+    expect(description('get_capture')).toBe(
+      "One Capture's acquisition record (headers, TLS chain, operator, tool versions, " +
+        'manifest position), Tags, matching selectors, favourite, annotations and pinned ' +
+        'Wayback snapshots. Notes and extracted data have their own tools. Page content is ' +
+        'read with get_capture_text, get_capture_html and get_capture_screenshot.'
+    )
+    expect(description('get_manifest')).toContain(
+      'its entries, the chain verdict and the key that applies to each segment. Entries older ' +
+        'than per-entry signing carry no signature.'
+    )
+    expect(description('verify_capture')).toContain(
+      'Re-hash a Capture and check it against the signed manifest. A "verified" result with ' +
+        'no manifestIndex means that no Manifest Entry covers the Capture: only the stored ' +
+        'page was checked, against the hash in the database. The page text and the screenshot ' +
+        'are checked only when the Manifest Entry holds their hashes.'
+    )
+    expect(rpc.instructions).toContain(
+      '"verified" with trustedTime "none" means the stored page matches the hash recorded ' +
+        'for it, with no independent timestamp. It does not show the page was genuine.'
+    )
+  })
+
   it('reads Cases and their overview counts', async () => {
     const cases = await data<Array<{ id: string; captureCount: number }>>('list_cases')
     expect(cases).toEqual([expect.objectContaining({ id: fixture.caseId, captureCount: 2 })])
@@ -255,7 +291,7 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
     ])
   })
 
-  it('reads one Capture with everything the app shows beside it', async () => {
+  it('reads one Capture with its Tags, selectors, annotations and Wayback snapshots', async () => {
     const capture = await data<Record<string, unknown>>('get_capture', {
       captureId: fixture.captureId
     })

@@ -17,7 +17,8 @@ when.
 
 To support a claim from a Case, cite the Capture's exhibitCitation and id, quote its page \
 text, and run verify_capture. Integrity and trusted time are separate: "verified" with \
-trustedTime "none" is intact bytes without an independent timestamp, not a failure.`
+trustedTime "none" means the stored page matches the hash recorded for it, with no independent \
+timestamp. It does not show the page was genuine.`
 
 export function createBirdbrainServer(
   version: string,

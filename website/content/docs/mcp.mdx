@@ -67,14 +67,18 @@ configuration format.
   its other reads to tell whether those records changed in between. Tag, favorite, and Case name
   edits do not change it.
 
-The agent cannot create, edit, tag, delete, export, or recapture anything.
+The server gives the agent no way to create, edit, tag, delete, export, or recapture anything. An
+agent with its own file tools can still change files in the data folder.
 
 ## What verification shows
 
-A `verified` result means the Capture's bytes match the hash in a Manifest whose chain checks
-out. It does not show that the page was genuine, and it does not constrain the Operator, who
-holds the signing key. Trusted time is a separate result: `verified` with trusted time `none`
-means intact bytes with no independent timestamp, not a failure. The
+A `verified` result for a Capture means that the stored page matches the hash recorded for it and
+that the check found no break in the Manifest chain. If the result has no `manifestIndex`, no
+Manifest Entry covers the Capture, and the hash is the one in the database. The page text and the
+screenshot are checked only when the Manifest Entry holds their hashes. The result does not show
+that the page was genuine, and it does not constrain the Operator, who holds the signing key.
+Trusted time is a separate result: `verified` with trusted time `none` means that the stored page
+matches the hash recorded for it, with no independent timestamp. That is not a failure. The
 [threat model](/docs/threat-model) covers what the Manifest does and does not prove.
 
 ## If the server does not start

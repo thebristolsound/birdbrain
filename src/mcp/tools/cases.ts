@@ -14,7 +14,7 @@ export function registerCaseTools(server: McpServer): void {
   server.registerTool(
     'list_cases',
     {
-      description: 'List every Case with its Capture count.',
+      description: 'List the Cases that are not archived, each with its Capture count.',
       annotations: READ_ONLY
     },
     () => {

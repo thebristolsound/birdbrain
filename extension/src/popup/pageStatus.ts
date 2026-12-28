@@ -33,7 +33,7 @@ export function derivePageStatus(status: PopupPageStatus | null, now: number): P
     }
   }
   if (!status.url) {
-    return { tone: 'idle', text: 'No page to capture', sub: 'Open a page in this tab first.' }
+    return { tone: 'idle', text: 'No page to capture', sub: '' }
   }
   // The rules have not reached this worker yet, so `blocked` is answered from an
   // empty list and means nothing. Reporting "not captured yet" here would offer
@@ -42,7 +42,7 @@ export function derivePageStatus(status: PopupPageStatus | null, now: number): P
     return {
       tone: 'unknown',
       text: 'Checking this page…',
-      sub: 'Waiting for your ignore rules from Birdbrain.'
+      sub: 'Loading your ignore rules.'
     }
   }
   if (status.blocked) {
@@ -51,12 +51,12 @@ export function derivePageStatus(status: PopupPageStatus | null, now: number): P
       text: "This page can't be captured",
       sub:
         status.blocked.reason === 'user' && status.blocked.pattern
-          ? `Ignored by your rule: ${status.blocked.pattern}`
-          : 'Browser, extension and local pages are always ignored.'
+          ? `Ignored by your rule ${status.blocked.pattern}`
+          : 'Browser pages, extension pages and local files are never captured.'
     }
   }
   if (status.capturing) {
-    return { tone: 'capturing', text: 'Capturing…', sub: 'Serializing page and assets' }
+    return { tone: 'capturing', text: 'Capturing…', sub: '' }
   }
   if (status.lastCapture) {
     const { at, manifestIndex, format = 'mhtml' } = status.lastCapture
@@ -76,9 +76,9 @@ export function derivePageStatus(status: PopupPageStatus | null, now: number): P
     ? {
         tone: 'unknown',
         text: 'Capture status unavailable',
-        sub: 'Could not check earlier captures. Reopen the popup to retry.'
+        sub: 'Reopen the popup to retry.'
       }
-    : { tone: 'idle', text: 'Not captured yet', sub: 'Right-click to capture this page.' }
+    : { tone: 'idle', text: 'Not captured yet', sub: '' }
 }
 
 /**

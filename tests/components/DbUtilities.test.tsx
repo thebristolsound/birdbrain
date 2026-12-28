@@ -4,7 +4,7 @@ import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { DbUtilities } from '@renderer/components/settings/db/DbUtilities'
-import { dbSnapshotsQueryOptions } from '@renderer/lib/api/db'
+import { dbIsOpenQueryOptions, dbSnapshotsQueryOptions } from '@renderer/lib/api/db'
 import { copyDate } from '@renderer/lib/databaseCopies'
 import type { DbRestoreResult, DbSnapshot } from '@shared/ipc'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -179,13 +179,19 @@ describe('DbUtilities — database copies (#1740)', () => {
   })
 
   it('confirms a copy restore by saying the current database is copied first', async () => {
-    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]) } })
+    fakeBridge({
+      db: {
+        isOpen: vi.fn().mockResolvedValue(true),
+        snapshots: vi.fn().mockResolvedValue([snapshot])
+      }
+    })
 
     renderUtilities()
     await screen.findByText('Before an update')
     fireEvent.click(restoreButtonFor(snapshot.fileName))
 
     const dialog = confirmDialog()
+    await within(dialog).findByText(/^Birdbrain saves a copy/)
     expect(
       within(dialog).getByText(`Restore the copy from ${copyDate(snapshot.createdAt, 'date')}?`)
     ).toBeDefined()
@@ -201,12 +207,19 @@ describe('DbUtilities — database copies (#1740)', () => {
 
   it('confirms Restore from File before the file picker opens', async () => {
     const restore = vi.fn().mockResolvedValue({ restored: false })
-    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), restore } })
+    fakeBridge({
+      db: {
+        isOpen: vi.fn().mockResolvedValue(true),
+        snapshots: vi.fn().mockResolvedValue([]),
+        restore
+      }
+    })
 
     renderUtilities()
     fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
 
     const dialog = confirmDialog()
+    await within(dialog).findByText(/^Birdbrain saves a copy/)
     expect(within(dialog).getByText('Restore the database from a file?')).toBeDefined()
     expect(dialog.textContent).toContain(
       'Birdbrain saves a copy of the current database first, so you can undo this. Anything ' +
@@ -311,6 +324,117 @@ describe('DbUtilities — database copies (#1740)', () => {
     expect(
       screen.queryByText('The database you replaced is saved under Database copies.')
     ).toBeNull()
+    // #2430: a restore with no database open says that it saved nothing.
+    expect(
+      within(screen.getByRole('status')).getByText(
+        'No copy was saved, because Birdbrain had no database open.'
+      )
+    ).toBeDefined()
+  })
+
+  it('reports a copy restore that saved no copy, with no Undo restore', async () => {
+    const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true, savedCopy: null })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restoreSnapshot } })
+
+    renderUtilities()
+    await screen.findByText('Before an update')
+    fireEvent.click(restoreButtonFor(snapshot.fileName))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+
+    const result = await within(copiesCard()).findByRole('status')
+    expect(
+      within(result).getByText('No copy was saved, because Birdbrain had no database open.')
+    ).toBeDefined()
+    expect(within(result).queryByRole('button')).toBeNull()
+  })
+
+  // #2430: both confirmations promise a copy only when main says a database is open.
+  describe.each([
+    {
+      confirmation: 'Restore from File',
+      open: () => fireEvent.click(screen.getByRole('button', { name: 'Restore from File' })),
+      rest: 'Anything not in the file will not be in the app. Capture files on disk are not changed.'
+    },
+    {
+      confirmation: 'a listed copy',
+      open: () => fireEvent.click(restoreButtonFor(snapshot.fileName)),
+      rest:
+        `Anything added after ${copyDate(snapshot.createdAt, 'time')} will not be in the app. ` +
+        'Capture files on disk are not changed.'
+    }
+  ])('the confirmation of $confirmation', ({ open, rest }) => {
+    const PROMISED = 'Birdbrain saves a copy of the current database first, so you can undo this.'
+    const NO_COPY =
+      'Birdbrain has no database open, so it saves no copy of the current file and you cannot ' +
+      'undo this.'
+    const UNKNOWN =
+      'Birdbrain cannot tell whether a database is open, so it may save no copy of the current ' +
+      'file and you may not be able to undo this.'
+
+    async function confirmWith(isOpen: () => Promise<boolean>) {
+      fakeBridge({ db: { isOpen, snapshots: vi.fn().mockResolvedValue([snapshot]) } })
+      const { client } = renderUtilities()
+      await screen.findByText('Before an update')
+      open()
+      return { client, dialog: confirmDialog() }
+    }
+
+    it('says that no copy is saved with no database open', async () => {
+      const { dialog } = await confirmWith(async () => false)
+      expect(await within(dialog).findByText(`${NO_COPY} ${rest}`)).toBeDefined()
+      expect(dialog.textContent).not.toContain(PROMISED)
+    })
+
+    it('promises no copy when the answer cannot be read', async () => {
+      const { client, dialog } = await confirmWith(async () => {
+        throw new Error('no answer')
+      })
+      await waitFor(() =>
+        expect(client.getQueryState(dbIsOpenQueryOptions.queryKey)?.status).toBe('error')
+      )
+      expect(within(dialog).getByText(`${UNKNOWN} ${rest}`)).toBeDefined()
+    })
+
+    it('promises no copy before the answer arrives, then follows it', async () => {
+      let answer: (open: boolean) => void = () => {}
+      const { dialog } = await confirmWith(
+        () =>
+          new Promise<boolean>((resolve) => {
+            answer = resolve
+          })
+      )
+      expect(within(dialog).getByText(`${UNKNOWN} ${rest}`)).toBeDefined()
+      answer(true)
+      expect(await within(dialog).findByText(`${PROMISED} ${rest}`)).toBeDefined()
+    })
+
+    // React Query keeps the earlier answer through a refetch, and after one that fails.
+    it('drops an earlier promise while the state is read again and when that read fails', async () => {
+      let fail: (err: Error) => void = () => {}
+      const isOpen = vi
+        .fn<() => Promise<boolean>>()
+        .mockResolvedValueOnce(true)
+        .mockImplementation(
+          () =>
+            new Promise<boolean>((_, reject) => {
+              fail = reject
+            })
+        )
+      const { client, dialog } = await confirmWith(isOpen)
+      await within(dialog).findByText(`${PROMISED} ${rest}`)
+
+      act(() => {
+        void client.invalidateQueries({ queryKey: dbIsOpenQueryOptions.queryKey })
+      })
+      expect(await within(dialog).findByText(`${UNKNOWN} ${rest}`)).toBeDefined()
+
+      fail(new Error('no answer'))
+      await waitFor(() =>
+        expect(client.getQueryState(dbIsOpenQueryOptions.queryKey)?.status).toBe('error')
+      )
+      expect(client.getQueryData(dbIsOpenQueryOptions.queryKey)).toBe(true)
+      expect(within(dialog).getByText(`${UNKNOWN} ${rest}`)).toBeDefined()
+    })
   })
 
   // Frame 10 of the design: each refusal or failure the handlers send, as it reads.
@@ -349,6 +473,104 @@ describe('DbUtilities — database copies (#1740)', () => {
     expect(within(result).queryByRole('button')).toBeNull()
     // And the card is usable again rather than stuck on the row that failed.
     expect(restoreButtonFor(snapshot.fileName).textContent).toBe('Restore')
+  })
+
+  // #2431: both restores, when the file was replaced and could not be opened, and when nothing was
+  // replaced and the earlier database could not be opened either.
+  describe.each([
+    {
+      source: 'a chosen file',
+      channel: 'restore',
+      card: restoreCard,
+      start: () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+        fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+      }
+    },
+    {
+      source: 'a listed copy',
+      channel: 'restoreSnapshot',
+      card: copiesCard,
+      start: () => {
+        fireEvent.click(restoreButtonFor(snapshot.fileName))
+        fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+      }
+    }
+  ])('a restore of $source that ends with no database open', ({ channel, card, start }) => {
+    const TITLE = 'The database was restored but could not be opened'
+
+    it('says that the database was restored, and Undo restore restores the saved copy', async () => {
+      const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true, savedCopy: null })
+      const first = channel === 'restore' ? vi.fn() : restoreSnapshot
+      first.mockResolvedValueOnce({ restored: true, openFailed: true, savedCopy: SAVED })
+      fakeBridge({
+        db: {
+          snapshots: vi.fn().mockResolvedValue([snapshot]),
+          restoreSnapshot,
+          [channel]: first
+        }
+      })
+
+      renderUtilities()
+      await screen.findByText('Before an update')
+      start()
+
+      const result = await within(card()).findByRole('alert')
+      expect(within(result).getByText(TITLE)).toBeDefined()
+      expect(
+        within(result).getByText(
+          'Birdbrain has no database open. The database you replaced is saved under Database ' +
+            'copies.'
+        )
+      ).toBeDefined()
+      expect(screen.queryByText('The restore failed')).toBeNull()
+
+      fireEvent.click(within(result).getByRole('button', { name: 'Undo restore' }))
+      await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
+      expect(await within(card()).findByRole('status')).toBeDefined()
+      expect(screen.queryByText(TITLE)).toBeNull()
+    })
+
+    it('offers no Undo restore when it saved no copy, though an earlier one is listed', async () => {
+      const restore = vi
+        .fn()
+        .mockResolvedValue({ restored: true, openFailed: true, savedCopy: null })
+      fakeBridge({
+        db: { snapshots: vi.fn().mockResolvedValue([restoreCopy, snapshot]), [channel]: restore }
+      })
+
+      renderUtilities()
+      await screen.findByText('Before an update')
+      start()
+
+      const result = await within(card()).findByRole('alert')
+      expect(within(result).getByText(TITLE)).toBeDefined()
+      expect(
+        within(result).getByText('Birdbrain has no database open. No copy was saved.')
+      ).toBeDefined()
+      expect(within(result).queryByRole('button')).toBeNull()
+    })
+
+    it('does not say that a restore happened when nothing was replaced', async () => {
+      const message =
+        'The current database was not replaced, but it could not be opened. Restart Birdbrain.'
+      fakeBridge({
+        db: {
+          snapshots: vi.fn().mockResolvedValue([snapshot]),
+          [channel]: vi.fn().mockRejectedValue(ipcError(message, 'DB_REOPEN_FAILED'))
+        }
+      })
+
+      renderUtilities()
+      await screen.findByText('Before an update')
+      start()
+
+      const result = await within(card()).findByRole('alert')
+      expect(within(result).getByText('The restore failed')).toBeDefined()
+      expect(within(result).getByText(message)).toBeDefined()
+      expect(within(result).queryByRole('button')).toBeNull()
+      expect(screen.queryByText(TITLE)).toBeNull()
+    })
   })
 
   it('reports a Restore from File refusal in its own card', async () => {

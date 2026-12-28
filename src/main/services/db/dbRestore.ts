@@ -60,13 +60,16 @@ export type RestoreRejection =
 
 // `savedCopy` is the before-restore copy's file name (#1740), or null when no
 // database was open to copy. A failure that left the database intact discards
-// the copy, so it reports null there too.
+// the copy, so it reports null there too. `reopen_failed` says whether the file was
+// replaced (#2431): the database that will not open is then the restored one, and
+// otherwise the one that was there before.
 export type RestoreOutcome =
   | { status: 'restored'; savedCopy: string | null }
   | { status: 'rejected'; reason: RestoreRejection }
   | { status: 'copy_not_saved'; failure: DbRecoveryCopyFailure }
   | { status: 'replace_failed'; databaseIntact: boolean; savedCopy: string | null }
-  | { status: 'reopen_failed' }
+  | { status: 'reopen_failed'; replaced: true; savedCopy: string | null }
+  | { status: 'reopen_failed'; replaced: false }
 
 export type BeforeRestoreCopy =
   | { status: 'saved'; fileName: string | null }
@@ -194,14 +197,16 @@ async function restore(
       return { status: 'replace_failed', databaseIntact: false, savedCopy: copy.fileName }
     }
     discardBeforeRestoreCopy(dbPath, copy.fileName)
-    return (
-      (await reopen(dbPath)) ?? { status: 'replace_failed', databaseIntact: true, savedCopy: null }
-    )
+    return (await reopen(dbPath))
+      ? { status: 'replace_failed', databaseIntact: true, savedCopy: null }
+      : { status: 'reopen_failed', replaced: false }
   }
 
   adoptSnapshots(scratch, dbPath, copy.fileName)
   clearStaging(staging)
-  return (await reopen(dbPath)) ?? { status: 'restored', savedCopy: copy.fileName }
+  return (await reopen(dbPath))
+    ? { status: 'restored', savedCopy: copy.fileName }
+    : { status: 'reopen_failed', replaced: true, savedCopy: copy.fileName }
 }
 
 /**
@@ -401,14 +406,14 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
   }
 }
 
-// Null once the database is open again.
-async function reopen(dbPath: string): Promise<RestoreOutcome | null> {
+// Whether the database is open again.
+async function reopen(dbPath: string): Promise<boolean> {
   try {
     await initDatabase(dbPath)
-    return null
+    return true
   } catch (err) {
     logger.error('db', 'db.reopen_failed', undefined, err)
-    return { status: 'reopen_failed' }
+    return false
   }
 }
 

@@ -73,12 +73,12 @@ function connectionLabel(phase: Phase): { text: string; dot: string; tone: strin
 
 function connectionNote(phase: Phase): string {
   if (phase === 'offline') {
-    return 'Birdbrain is not running. Open the desktop app and this page reconnects on its own.'
+    return 'Open the desktop app. This page checks again every 30 seconds.'
   }
   if (phase === 'unpaired') {
     return 'Birdbrain is running. This browser can send it nothing until the two are paired.'
   }
-  return 'The desktop app must be running. Status refreshes every 30 seconds.'
+  return 'Status refreshes every 30 seconds.'
 }
 
 function screenshotPill(phase: Phase, captureScreenshots: boolean): { text: string; dot: string } {
@@ -90,17 +90,7 @@ function screenshotPill(phase: Phase, captureScreenshots: boolean): { text: stri
 
 const SCREENSHOT_COPY =
   'Set in the app under Settings → Capture. MHTML and page text are captured either way. ' +
-  'Very tall pages may have their screenshots cut short. Full-page and scrolling captures scroll ' +
-  'the page while frames are taken — Birdbrain hides its own toast, highlights and overlays ' +
-  'during the shot so they never appear in the evidence image.'
-
-function screenshotNote(phase: Phase): string | null {
-  if (phase === 'unpaired') {
-    return 'Pair this browser to see the setting that is actually in force.'
-  }
-  if (phase !== 'offline') return null
-  return 'Open the desktop app to see the setting that is actually in force.'
-}
+  'Very tall pages may have their screenshots cut short.'
 
 // ---------- Page ----------
 
@@ -136,7 +126,6 @@ export function OptionsPage() {
 
   const connection = connectionLabel(phase)
   const pill = screenshotPill(phase, captureScreenshots)
-  const screenshotHint = screenshotNote(phase)
 
   return (
     <main className="mx-auto max-w-[520px] px-[26px] pt-10 pb-12 font-body">
@@ -177,11 +166,6 @@ export function OptionsPage() {
             </span>
           </div>
           <p className="mt-[5px] text-[10.5px] leading-[1.55] text-text-faint">{SCREENSHOT_COPY}</p>
-          {screenshotHint && (
-            <p className="mt-[5px] text-[10.5px] leading-[1.55] text-text-faint">
-              {screenshotHint}
-            </p>
-          )}
         </section>
       </div>
 

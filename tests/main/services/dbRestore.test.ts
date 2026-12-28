@@ -822,8 +822,40 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'reopen_failed' })
+    // #2431: the copy saved first is named, since the file was replaced.
+    const [saved] = restoreCopies()
+    expect(saved).toBeDefined()
+    expect(outcome).toEqual({ status: 'reopen_failed', replaced: true, savedCopy: saved })
     expect(() => getDb()).toThrow('Database not initialized')
+  })
+
+  it('names no copy for a failed re-open when no database was open to copy', async () => {
+    const backup = await backupTo('backup.db')
+    closeDatabase()
+    coreHooks.failInit = true
+
+    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toEqual({
+      status: 'reopen_failed',
+      replaced: true,
+      savedCopy: null
+    })
+  })
+
+  it('says that nothing was replaced when the rename and then the re-open fail', async () => {
+    const backup = await backupTo('backup.db')
+    createCase({ name: 'Still in the database' })
+    fsHooks.renameFault = (to) => (to === dbPath ? errno('EIO') : null)
+    coreHooks.failInit = true
+
+    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toEqual({
+      status: 'reopen_failed',
+      replaced: false
+    })
+    expect(() => getDb()).toThrow('Database not initialized')
+    await initDatabase(dbPath)
+    expect(
+      getDb().prepare('SELECT 1 FROM cases WHERE name = ?').get('Still in the database')
+    ).toBeDefined()
   })
 })
 

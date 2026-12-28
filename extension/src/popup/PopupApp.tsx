@@ -57,6 +57,8 @@ const NOT_SENT = 'Not captured. Nothing was sent.'
 const CHECK_UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
 const CLOSED_UNANSWERED = 'Not captured. The popup closed before you chose, so nothing was sent.'
 
+const CASE_MENU_NOTE = "Also sets the app's Active Case, except while a launched browser is open."
+
 // How long the popup waits for the app to answer the check or record the choice, token refresh
 // included: past the app's slowest network reading, four commands that each stop at 5 s
 // (vpnDetection.ts).
@@ -187,7 +189,7 @@ const DOT: Record<ConnectionState, { label: string; className: string }> = {
   offline: { label: 'Offline', className: 'bg-text-faint' },
   unpaired: { label: 'Not paired', className: 'bg-text-faint' },
   nocase: { label: 'No case', className: 'bg-amber-500' },
-  recording: { label: 'Recording', className: 'bg-red-500 status-recording' },
+  recording: { label: 'Session running', className: 'bg-red-500 status-recording' },
   connected: { label: 'Connected', className: 'bg-emerald-500' }
 }
 
@@ -578,7 +580,8 @@ export function Popup(): React.JSX.Element {
   // Stops this tab's Capture and leaves the Capture Session, and the browser it launched, open.
   // A click whose count is past one ends a double click begun on a control that was over this
   // spot until the first click, a Case menu row or Retry connection, so it stops nothing (#2556).
-  // A first click counts one and a key press zero.
+  // A first click counts one and a key press zero. Stop session and Capture now have the same
+  // guard, because the open Case menu can reach over them too.
   async function handleStopCapture({ detail }: React.MouseEvent): Promise<void> {
     if (detail > 1) return
     const tab = await currentTab()
@@ -589,7 +592,8 @@ export function Popup(): React.JSX.Element {
     setBlockedNotice(reply?.message ?? 'Could not stop the capture. Try again.')
   }
 
-  async function handleStopSession(): Promise<void> {
+  async function handleStopSession({ detail }: React.MouseEvent): Promise<void> {
+    if (detail > 1) return
     setSessionNotice(null)
     try {
       await stopSession()
@@ -612,7 +616,8 @@ export function Popup(): React.JSX.Element {
     if (notice) setBlockedNotice(notice)
   }
 
-  async function handleCaptureNow(): Promise<void> {
+  async function handleCaptureNow({ detail }: React.MouseEvent): Promise<void> {
+    if (detail > 1) return
     if (!activeCase || capturing || pressRef.current || switchingRef.current) return
     const press: Press = { step: 'checking' }
     pressRef.current = press
@@ -684,19 +689,19 @@ export function Popup(): React.JSX.Element {
       caseId
     })
     if (!response) {
-      setBlockedNotice('Not captured — Birdbrain did not answer. Try again.')
+      setBlockedNotice('Not captured: the extension did not answer. Try again.')
     } else if (response.notReady) {
-      setBlockedNotice('Not captured — still loading your ignore rules. Try again in a moment.')
+      setBlockedNotice('Not captured: your ignore rules are still loading. Try again.')
     } else if (response.blocked) {
       setBlockedNotice(
         response.blocked.reason === 'user' && response.blocked.pattern
-          ? `Not captured — ignored by your rule: ${response.blocked.pattern}`
-          : "Not captured — this page can't be captured."
+          ? `Not captured: ignored by your rule ${response.blocked.pattern}`
+          : "This page can't be captured."
       )
     } else if (response.alreadyRunning) {
-      setBlockedNotice('Not captured — a capture of this page is already running.')
+      setBlockedNotice('Not captured: a capture of this page is already running.')
     } else if (!response.started) {
-      setBlockedNotice('Not captured — this tab has no page to capture.')
+      setBlockedNotice('Not captured: this tab has no page.')
     }
     await refreshPageStatus()
     endPress(null)
@@ -720,12 +725,11 @@ export function Popup(): React.JSX.Element {
           <div className="flex items-center gap-[7px]">
             <ShieldAlert className="shrink-0 text-red-400" />
             <span className="text-xs font-semibold text-text-primary">
-              Birdbrain isn&apos;t running
+              Can&apos;t reach the Birdbrain app
             </span>
           </div>
           <p className="mt-1 text-[11px] leading-[1.5] text-text-muted">
-            Nothing on this page is being captured. Open the desktop app and this reconnects on its
-            own.
+            Open the desktop app, then retry.
           </p>
           <button
             type="button"
@@ -771,12 +775,9 @@ export function Popup(): React.JSX.Element {
       <Shell state="nocase">
         <div className="min-h-0 flex-1 px-[13px] py-[15px]">
           <div className="text-xs font-semibold text-text-primary">No case selected</div>
-          <p className="mt-[3px] text-[11px] leading-[1.5] text-text-muted">
-            Nothing on this page is being logged until you pick a case.
-          </p>
           {cases.length === 0 ? (
             <p className="mt-[11px] text-[11px] leading-[1.5] text-text-faint">
-              No cases yet — create one in the Birdbrain app.
+              No cases yet. Create one in the Birdbrain app.
             </p>
           ) : (
             <div className="relative mt-[11px]" ref={menuRef}>
@@ -799,7 +800,7 @@ export function Popup(): React.JSX.Element {
                   cases={cases}
                   activeCaseId={null}
                   role="listbox"
-                  footnote="One active case — picking here switches the Birdbrain app too."
+                  footnote={CASE_MENU_NOTE}
                   onPick={handlePickCase}
                   className="left-0 right-0"
                 />
@@ -810,8 +811,8 @@ export function Popup(): React.JSX.Element {
           <div className="mt-[9px] flex items-start gap-[7px] rounded-md border border-border bg-canvas px-[10px] py-2">
             <Lock className="mt-px shrink-0 text-text-faint" />
             <span className="text-[11px] leading-[1.5] text-text-faint">
-              Nothing you capture or select leaves Birdbrain. The extension reads your case list so
-              you can pick one here, and sends captures only to the app on this machine.
+              The extension sends what you capture or select only to the Birdbrain app on this
+              computer.
             </span>
           </div>
         </div>
@@ -841,7 +842,7 @@ export function Popup(): React.JSX.Element {
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-[13px] py-[9px]">
         <div className="relative min-w-0" ref={menuRef}>
           <div className="text-[10px] font-semibold uppercase tracking-[0.05em] text-text-faint">
-            Logging to
+            Active Case
           </div>
           <button
             type="button"
@@ -862,7 +863,7 @@ export function Popup(): React.JSX.Element {
               cases={cases}
               activeCaseId={activeCase.id}
               role="menu"
-              footnote="One active case — switching here switches the Birdbrain app too."
+              footnote={CASE_MENU_NOTE}
               onPick={handlePickCase}
               className="left-0 w-[228px]"
             />
@@ -896,7 +897,9 @@ export function Popup(): React.JSX.Element {
             </button>
           )}
         </div>
-        <div className="mt-[3px] break-words pl-5 text-[11px] text-text-muted">{status.sub}</div>
+        {status.sub && (
+          <div className="mt-[3px] break-words pl-5 text-[11px] text-text-muted">{status.sub}</div>
+        )}
         {matchSummary && (
           <div className="mt-3 border-t border-border pt-[9px] text-[11px] text-text-muted">
             {matchSummary}
@@ -904,8 +907,7 @@ export function Popup(): React.JSX.Element {
         )}
         {!vpnPrompt && (
           <p className="mt-2 text-[11px] leading-[1.6] text-text-faint">
-            Right-click the page to capture — full page or scrolling — or right-click selected text
-            to create a selector.
+            For a scrolling screenshot, right-click the page.
           </p>
         )}
         {switchNotice && <Notice>{switchNotice}</Notice>}

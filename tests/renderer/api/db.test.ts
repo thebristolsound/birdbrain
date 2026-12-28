@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query'
 import type { DbTableRowsResult } from '@shared/ipc'
 import { fakeBridge } from '../fakeBridge'
 import {
+  dbIsOpenQueryOptions,
   dbStatsQueryOptions,
   dbTableRowsQueryOptions,
   dbAdminMutationOptions
@@ -26,7 +27,8 @@ function installDbBridge() {
     restore: fn(),
     snapshots: fn(),
     restoreSnapshot: fn(),
-    exportTable: fn()
+    exportTable: fn(),
+    isOpen: fn()
   }
   fakeBridge({ db: api })
   return api
@@ -48,6 +50,14 @@ describe('queryKeys db', () => {
   it('produces stable keys', () => {
     expect(queryKeys.dbStats).toEqual(['db', 'stats'])
     expect(queryKeys.dbTableRows('cases', 0, 50)).toEqual(['db', 'tableRows', 'cases', 0, 50])
+  })
+})
+
+describe('dbIsOpenQueryOptions', () => {
+  it('reads db.isOpen under the db keys', async () => {
+    expect(dbIsOpenQueryOptions.queryKey).toEqual(['db', 'isOpen'])
+    await dbIsOpenQueryOptions.queryFn?.({} as never)
+    expect(api.isOpen).toHaveBeenCalledOnce()
   })
 })
 

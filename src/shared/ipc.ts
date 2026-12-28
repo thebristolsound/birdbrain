@@ -445,6 +445,7 @@ export const IPC_CHANNELS = {
   DB_RESTORE: 'db:restore',
   DB_SNAPSHOTS: 'db:snapshots',
   DB_RESTORE_SNAPSHOT: 'db:restoreSnapshot',
+  DB_IS_OPEN: 'db:isOpen',
   DB_QUIT: 'db:quit',
   // The startup recovery window (#1739). Live only while that window is open:
   // once the app has started, every one of them refuses.
@@ -992,8 +993,14 @@ export interface DbRestoreSnapshotParams {
 // `savedCopy` names the before-restore copy the restore saved, which Undo
 // restore passes back to `db:restoreSnapshot`. Null when no database was open
 // to copy.
-export interface DbRestoreResult {
+export type DbRestoreResult =
+  { restored: true; savedCopy: string | null } | DbRestoreNotOpenedResult
+
+// The file was replaced and could not be opened, so the app has no database open (#2431). A
+// result, not a refusal: an `IpcRefusal` cannot carry the name of the copy that undoes it.
+export interface DbRestoreNotOpenedResult {
   restored: true
+  openFailed: true
   savedCopy: string | null
 }
 
@@ -1608,6 +1615,8 @@ export interface IpcInvokeContract {
     args: [params: DbRestoreSnapshotParams]
     result: DbRestoreResult
   }
+  // False when a restore left the app running with no database open.
+  'db:isOpen': { args: []; result: boolean }
   'db:quit': { args: []; result: void }
   'dbRecovery:state': { args: []; result: DbRecoveryState }
   'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }

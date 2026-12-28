@@ -1067,7 +1067,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
           batchId,
           accepted: 0,
           jobIds: [],
-          rejected: requests.map(({ url }) => ({ url, reason }))
+          rejected: requests.map(({ url }) => ({ url, reason })),
+          personaDeleted: reason
         }
       }
       const rejected: Array<{ url: string; reason: string }> = []

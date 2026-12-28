@@ -189,6 +189,140 @@ describe('RecaptureWithPersonaDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  describe('when the chosen Persona was deleted before the send', () => {
+    const THREE = ['cap-1', 'cap-2', 'cap-3']
+    const refusal =
+      'Harbor Desk was deleted, so nothing was queued. Choose another Persona or none, then capture again.'
+
+    // Main's answer once Harbor Desk is gone, and the list as main then gives it.
+    function deleteHarborBeforeSend(rejectedIds = THREE) {
+      enqueueCaptures.mockImplementationOnce(async () => {
+        personas = personas.filter(({ id }) => id !== harbor.id)
+        return {
+          ...accepted(0),
+          rejected: CAPTURES.filter(({ id }) => rejectedIds.includes(id)).map(({ url }) => ({
+            url,
+            reason: refusal
+          })),
+          personaDeleted: refusal
+        }
+      })
+    }
+
+    const labels = () =>
+      screen
+        .getAllByRole('radio')
+        .map((radio) => radio.closest('label')?.querySelector('span')?.textContent)
+    const noPersona = () => screen.getByRole<HTMLInputElement>('radio', { name: 'No Persona' })
+
+    it('shows the refusal once and returns to the Persona choice at No Persona', async () => {
+      deleteHarborBeforeSend()
+      renderDialog(THREE)
+      await choose('Harbor Desk')
+      fireEvent.click(sendButton())
+
+      expect((await screen.findByRole('alert')).textContent).toBe(refusal)
+      expect(screen.getAllByText(refusal)).toHaveLength(1)
+      expect(screen.queryByTestId('recapture-persona-result')).toBeNull()
+      expect(labels()).toEqual(['No Persona', 'Quay Watch', 'Pier Office', 'Dock Gate'])
+      expect(noPersona().checked).toBe(true)
+      expect(screen.getAllByRole<HTMLInputElement>('radio').some((r) => r.disabled)).toBe(false)
+      expect(sendButton().textContent).toBe('Recapture')
+      expect(sendButton().disabled).toBe(true)
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    })
+
+    it('clears the refusal on another choice and sends the same Captures once', async () => {
+      deleteHarborBeforeSend()
+      enqueueCaptures.mockResolvedValue(accepted(3))
+      renderDialog(THREE)
+      await choose('Harbor Desk')
+      fireEvent.click(sendButton())
+      await screen.findByRole('alert')
+
+      await choose('Pier Office')
+      expect(screen.queryByRole('alert')).toBeNull()
+      fireEvent.click(sendButton())
+      expect((await screen.findByTestId('recapture-persona-result')).textContent).toBe(
+        '3 queued as Pier Office'
+      )
+      expect(enqueueCaptures.mock.calls.map(([payload]) => payload)).toEqual([
+        { caseId: 'case1', captureIds: THREE, personaId: 'p-harbor' },
+        { caseId: 'case1', captureIds: THREE, personaId: 'p-pier' }
+      ])
+    })
+
+    it('drops the deleted Persona when the list cannot be read again', async () => {
+      const list = vi
+        .fn<() => Promise<Persona[]>>()
+        .mockRejectedValue(new Error('persona list unreadable'))
+        .mockResolvedValueOnce(personas)
+      const describePersona = vi.fn(async (id: string) => ({
+        count: COOKIES[id],
+        earliestExpiry: null
+      }))
+      fakeBridge({
+        persona: { list, describe: describePersona },
+        captures: { list: vi.fn(async () => CAPTURES) },
+        recapture: { enqueueCaptures },
+        egress: quietVpnWarning()
+      })
+      deleteHarborBeforeSend()
+      renderDialog(THREE)
+      await within(await rowOf('Harbor Desk')).findByText('14 cookies')
+      await choose('Harbor Desk')
+      fireEvent.click(sendButton())
+
+      await screen.findByRole('alert')
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+      expect(labels()).toEqual(['No Persona', 'Quay Watch', 'Pier Office', 'Dock Gate'])
+      // Main refuses to describe a deleted Persona, so its cookies are not asked for again.
+      expect(describePersona.mock.calls.filter(([id]) => id === 'p-harbor')).toHaveLength(1)
+    })
+
+    it('leaves only No Persona, with no send, when it was the only Persona', async () => {
+      personas = [harbor]
+      deleteHarborBeforeSend()
+      renderDialog(THREE)
+      await choose('Harbor Desk')
+      fireEvent.click(sendButton())
+
+      expect((await screen.findByRole('alert')).textContent).toBe(refusal)
+      expect(labels()).toEqual(['No Persona'])
+      expect(noPersona().checked).toBe(true)
+      expect(sendButton().disabled).toBe(true)
+    })
+
+    it('shows the refusal when none of the Captures exist any more', async () => {
+      deleteHarborBeforeSend([])
+      renderDialog(THREE)
+      await choose('Harbor Desk')
+      fireEvent.click(sendButton())
+
+      expect((await screen.findByRole('alert')).textContent).toBe(refusal)
+      expect(screen.queryByTestId('recapture-persona-result')).toBeNull()
+    })
+  })
+
+  it('lists each of three Captures refused for one shared reason that is not the Persona', async () => {
+    const reason = 'Operator name required'
+    enqueueCaptures.mockResolvedValue({
+      ...accepted(0),
+      rejected: CAPTURES.slice(0, 3).map(({ url }) => ({ url, reason }))
+    })
+    renderDialog(['cap-1', 'cap-2', 'cap-3'])
+    await choose('Harbor Desk')
+    fireEvent.click(sendButton())
+
+    const list = await screen.findByTestId('recapture-persona-rejections')
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent)
+    ).toEqual(CAPTURES.slice(0, 3).map(({ url }) => `${url} · ${reason}`))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('names one Capture by its address, keeping both ends of a long one', async () => {
     renderDialog(['cap-1'])
     const subtitle = await screen.findByTestId('recapture-persona-subtitle')

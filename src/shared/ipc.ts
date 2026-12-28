@@ -1229,6 +1229,9 @@ export interface EnqueueResult {
   accepted: number
   jobIds: string[]
   rejected: Array<{ url: string; reason: string }>
+  // Set only when the whole call was refused because its Persona was deleted: the sentence the
+  // Operator reads, which is also every rejection's reason. Absent on every other answer.
+  personaDeleted?: string
 }
 
 // What Capture link names (ADR-0040): the viewed Capture and the link's address, exactly as

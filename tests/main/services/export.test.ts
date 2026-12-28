@@ -436,6 +436,72 @@ describe('export', () => {
     expect(evidence.captures.map((c) => c.id)).toEqual([capture.id])
   })
 
+  it('attributes an unreconciled entry to the self-test cleanup, not to a version (#1185)', async () => {
+    await ingest(
+      caseId,
+      '<html><body>Packaged evidence</body></html>',
+      'https://example.com/packaged',
+      'Packaged Page'
+    )
+    appendManifestEntry(join(tempDir, 'captures', caseId), {
+      type: 'capture',
+      captureId: 'orphan-capture-id',
+      caseId,
+      url: 'birdbrain://pipeline-test',
+      timestamp: '2026-04-05T12:00:00.000Z',
+      contentHash: createHash('sha256').update('orphan').digest('hex'),
+      sizeBytes: 0,
+      operatorId: 'op',
+      operatorName: 'Test Operator',
+      toolVersion: '0.1.0'
+    })
+
+    // Folded, because the source wraps its sentences: a phrase looked for in the raw
+    // document can be missed across a line break.
+    const fold = (html: string): string =>
+      html
+        .replace(/<[^>]+>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+
+    for (const format of ['zip', 'html'] as const) {
+      const outputPath = join(tempDir, `self-test-cause.${format}`)
+      await generateReport(
+        caseId,
+        {
+          format,
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: true,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        captureLifecycle
+      )
+      const report =
+        format === 'zip'
+          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
+          : readFileSync(outputPath, 'utf-8')
+
+      const causes = [...report.matchAll(/<p>([\s\S]*?)<\/p>/g)]
+        .map((match) => fold(match[1]))
+        .filter((text) => text.startsWith('The known cause'))
+      expect(causes, format).toEqual([
+        "The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in " +
+          'earlier versions could leave a capture entry with no matching deletion entry. The ' +
+          "self-test no longer writes to an investigator's case. The entries it left carry the URL " +
+          'birdbrain://pipeline-test. An entry with any other URL is not accounted for by that ' +
+          'explanation and should be treated as a gap.'
+      ])
+      expect(fold(report), format).not.toContain('versions before')
+      expect(fold(report), format).not.toContain('this fix')
+    }
+  })
+
   it('does not report a chain capture that carries a matching deletion entry', async () => {
     const { capture } = await ingest(
       caseId,

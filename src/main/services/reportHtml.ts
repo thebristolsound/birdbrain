@@ -1392,10 +1392,11 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
         : 'the case does not hold, so none is listed as an exhibit below. The chain and the case therefore disagree'
     } by that number. It is disclosed rather than omitted: a reader
     reconciling the two would otherwise find the shortfall unexplained.</p>
-    <p>The known cause is Birdbrain's own capture-pipeline self-test, which in versions before
-    this fix wrote a capture entry into a real case's chain and removed it without recording a
-    deletion. Such entries carry the URL <code>birdbrain://pipeline-test</code>. An entry with any
-    other URL is not accounted for by that explanation and should be treated as a gap.</p>
+    <p>The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in earlier
+    versions could leave a <code>capture</code> entry with no matching <code>deletion</code> entry.
+    The self-test no longer writes to an investigator's case. The entries it left carry the URL
+    <code>birdbrain://pipeline-test</code>. An entry with any other URL is not accounted for by that
+    explanation and should be treated as a gap.</p>
     ${field(
       'Capture identifiers',
       mono(data.unreconciledChainCaptureIds.map((id) => esc(id)).join('<br>')),

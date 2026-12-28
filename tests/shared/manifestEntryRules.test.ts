@@ -47,6 +47,7 @@ const REFUSALS: Record<string, string> = {
   'capture.launchedBrowser':
     'the launched browser values on a capture entry require schemaVersion 7',
   'capture.browserConnection': 'the browser connection on a capture entry requires schemaVersion 8',
+  'capture.claimedTime': 'the claimed capture time on a capture entry requires schemaVersion 8',
   'capture.companion': 'the companion values on a capture entry require schemaVersion 8',
   'capture.persona': 'the Persona fields require schemaVersion 7',
   'timestamp.subject': '`subject` requires schemaVersion 4',
@@ -98,6 +99,7 @@ const CARRYING: Record<string, Record<string, unknown>> = {
     passiveRule: 'every-page'
   },
   'capture.browserConnection': { browserConnection: 'port' },
+  'capture.claimedTime': { claimedTimestamp: '2026-06-01T11:59:58.000Z' },
   // The rule names no field: each of its three values, on one entry.
   'capture.companion': {
     method: 'companion',

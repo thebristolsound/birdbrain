@@ -807,6 +807,40 @@
         ] }
       ]
     },
+    "capture: claimedTimestamp": {
+      "stamp": 8,
+      "entryHash": "3d5b352e33f9856a1706651555dd1c98f146f79531fd8a372eddd8f9c1efb94a",
+      "admittedAt": [8],
+      "refused": [
+        { "at": [0], "with": [
+          "schemaVersion: too_small",
+          "schemaVersion: the claimed capture time on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [1, 2, 3, 4, 5, 6, 7], "with": [
+          "schemaVersion: the claimed capture time on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [9], "with": [
+          "schemaVersion: too_big"
+        ] }
+      ]
+    },
+    "capture: claimedTimestamp that is no time": {
+      "stamp": 8,
+      "entryHash": "00e1dba650534d36a65bd405bb8fdea9238b5744bdc043c94150a023c194d24a",
+      "admittedAt": [8],
+      "refused": [
+        { "at": [0], "with": [
+          "schemaVersion: too_small",
+          "schemaVersion: the claimed capture time on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [1, 2, 3, 4, 5, 6, 7], "with": [
+          "schemaVersion: the claimed capture time on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [9], "with": [
+          "schemaVersion: too_big"
+        ] }
+      ]
+    },
     "capture: exhibitNumber and Egress": {
       "stamp": 5,
       "entryHash": "cb10d15431119c230aec2527d06db22613bc953f693799f08c6b8b1a42ea24af",
@@ -1266,6 +1300,16 @@
       "name": "capture: a launched Capture in port mode",
       "keys": ["contentHash", "screenshotHash", "textHash", "inventory", "scrollToLoad", "transactionRecordHash", "boundTls", "pdfHash", "browserProduct", "browserVersion", "browserFamily", "personaId", "personaLabel"],
       "digest": "83163c6d90235fd994da12a42df57d716203c949726bc56103839b756d0c7685"
+    },
+    {
+      "name": "capture: claimedTimestamp",
+      "keys": ["contentHash", "screenshotHash", "textHash"],
+      "digest": "7e6d25f143a9ca3e5cf408521d07d25e94b906b8631a43e41429b187eed069d3"
+    },
+    {
+      "name": "capture: claimedTimestamp that is no time",
+      "keys": ["contentHash", "screenshotHash", "textHash"],
+      "digest": "7e6d25f143a9ca3e5cf408521d07d25e94b906b8631a43e41429b187eed069d3"
     },
     {
       "name": "capture: exhibitNumber and Egress",

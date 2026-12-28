@@ -209,6 +209,12 @@ export const FIELD_RULES = {
       fields: ['browserConnection'],
       refusal: 'the browser connection on a capture entry requires'
     }),
+    // #931: the time the extension claims, read before any build writes it (#2704).
+    claimedTime: rule({
+      minReader: 8,
+      fields: ['claimedTimestamp'],
+      refusal: 'the claimed capture time on a capture entry requires'
+    }),
     // The Companion design, D17.
     companion: rule({
       minReader: 8,

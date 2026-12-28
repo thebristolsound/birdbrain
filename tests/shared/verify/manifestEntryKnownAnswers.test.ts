@@ -391,6 +391,8 @@ const KNOWN_ANSWERS: KnownAnswer[] = [
   capture('browserConnection pipe', { browserConnection: 'pipe' }, 8),
   capture('browserConnection port', { browserConnection: 'port' }, 8),
   capture('a launched Capture in port mode', launchedFields({ browserConnection: 'port' }), 8),
+  capture('claimedTimestamp', { claimedTimestamp: '2026-06-01T11:59:58.000Z' }, 8),
+  capture('claimedTimestamp that is no time', { claimedTimestamp: 'banana' }, 8),
   // Fields of several schemas on one entry: the highest decides.
   capture('exhibitNumber and Egress', { exhibitNumber: 7, egressKind: 'proxy' }, 5),
   capture('exhibitNumber and link provenance', { exhibitNumber: 7, ...LINK_FIELDS }, 6),

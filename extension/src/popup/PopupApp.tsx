@@ -574,7 +574,8 @@ export function Popup(): React.JSX.Element {
   // Stops this tab's Capture and leaves the Capture Session, and the browser it launched, open.
   // A click whose count is past one ends a double click begun on a control that was over this
   // spot until the first click, a Case menu row or Retry connection, so it stops nothing (#2556).
-  // A first click counts one and a key press zero.
+  // A first click counts one and a key press zero. Stop session and Capture now have the same
+  // guard, because the open Case menu can reach over them too.
   async function handleStopCapture({ detail }: React.MouseEvent): Promise<void> {
     if (detail > 1) return
     const tab = await currentTab()
@@ -585,7 +586,8 @@ export function Popup(): React.JSX.Element {
     setBlockedNotice(reply?.message ?? 'Could not stop the capture. Try again.')
   }
 
-  async function handleStopSession(): Promise<void> {
+  async function handleStopSession({ detail }: React.MouseEvent): Promise<void> {
+    if (detail > 1) return
     setSessionNotice(null)
     try {
       await stopSession()
@@ -608,7 +610,8 @@ export function Popup(): React.JSX.Element {
     if (notice) setBlockedNotice(notice)
   }
 
-  async function handleCaptureNow(): Promise<void> {
+  async function handleCaptureNow({ detail }: React.MouseEvent): Promise<void> {
+    if (detail > 1) return
     if (!activeCase || capturing || pressRef.current || switchingRef.current) return
     const press: Press = { step: 'checking' }
     pressRef.current = press

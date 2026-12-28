@@ -939,6 +939,59 @@ describe('Stop capture and Stop session', () => {
       expect(sent('STOP_CAPTURE')).toEqual([{ type: 'STOP_CAPTURE', tabId: 7 }])
       expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
     })
+
+    // The menu lies over the action row too. The refusal it leaves on screen would be cleared by
+    // either button, so a click that got past the guard shows there as well.
+    it.each(['Stop session', 'Capture now'])(
+      'picks the Case from a menu row and does nothing on %s',
+      async (name) => {
+        const REFUSED =
+          'Not switched to Kestrel. Birdbrain stays in Operation Nightjar while a browser it launched is open.'
+        vi.mocked(activateCase).mockResolvedValue({
+          status: 'refused',
+          case: { id: 'case-a', name: 'Operation Nightjar' }
+        })
+        await openPopup({ session: true, capture: false })
+        fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+        await press(screen.getByRole('menuitem', { name: /Kestrel/ }), 1)
+        expect(alerts()).toEqual([REFUSED])
+        const before = [...sentMessages]
+        await press(screen.getByRole('button', { name }), 2)
+
+        expect(sentMessages).toEqual(before)
+        expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
+        expect(vi.mocked(checkVpnWarning)).not.toHaveBeenCalled()
+        expect(alerts()).toEqual([REFUSED])
+        expect(dot()).toBe('Session running')
+        expect((button(name) as HTMLButtonElement).disabled).toBe(false)
+      }
+    )
+  })
+
+  it.each([
+    ['a pointer', 1],
+    ['a key', 0]
+  ])('stops the session once on one press from %s', async (_from, detail) => {
+    await openPopup({ session: true, capture: false })
+    await act(async () => void fireEvent.click(button('Stop session')!, { detail }))
+
+    expect(vi.mocked(stopSession)).toHaveBeenCalledTimes(1)
+    expect(sent('SESSION_STOPPED')).toHaveLength(1)
+    expect(dot()).toBe('Connected')
+    expect(button('Stop session')).toBeNull()
+  })
+
+  it.each([
+    ['a pointer', 1],
+    ['a key', 0]
+  ])('captures the page once on one press of Capture now from %s', async (_from, detail) => {
+    await openPopup({ session: true, capture: false })
+    backgroundReplies.MANUAL_CAPTURE = { started: true, blocked: null, notReady: false }
+    await act(async () => void fireEvent.click(button('Capture now')!, { detail }))
+
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(1)
+    expect(sent('MANUAL_CAPTURE')).toEqual([{ type: 'MANUAL_CAPTURE', tabId: 7, caseId: 'case-a' }])
+    expect(alerts()).toEqual([])
   })
 
   it.each([

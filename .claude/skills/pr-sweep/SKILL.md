@@ -68,11 +68,11 @@ the last round's agent sends its whole transcript again.
   **review** as a delta round against the previous reviewed sha.
 - **merge**: section 4.
 
-**Parking.** The review fleet reads every push to a non-draft PR that the maintainer or the
-machine account opened from this repository, and skips drafts, so a parked PR gets one fleet
-review per batch of fixes. Park only a PR the fleet reads, that is not held, and whose head you
-just re-read: add its number to `~/.local/state/birdbrain/pr-sweep-parked`, then run
-`gh pr ready <n> --undo`. Leave a PR that was already a draft as it is. Mark each PR you parked
+**Parking.** The review fleet reads a PR only while it carries `review:fleet` and
+`REVIEW_FLEET_ENABLED` is not `false` (ADR-0057). Every push to one that is not a draft starts a
+review, so a parked PR gets one fleet review per batch of fixes. Park only a PR the fleet reads,
+that is not held, and whose head you just re-read: add its number to
+`~/.local/state/birdbrain/pr-sweep-parked`, then run `gh pr ready <n> --undo`. Leave a PR that was already a draft as it is. Mark each PR you parked
 ready again (`gh pr ready <n>`, then drop its line) at the first of these:
 
 - **`agent-authored` or `agent-pr`**: after the delta review approves. CI runs on its drafts.
@@ -80,8 +80,9 @@ ready again (`gh pr ready <n>`, then drop its line) at the first of these:
   the delta review has no required checks to read until then.
 - **Any PR you hold after parking it**: at once, so the other writer's pushes are read again.
 
-The fleet reads the new head once the PR is ready. A `review/fleet` failure there sends the PR
-back to **fix**, whatever the delta review said.
+The fleet reads the new head once the PR is ready. A `review/fleet` failure there holds the PR for
+the maintainer, whatever the delta review said: its report is advice, and the maintainer takes the
+label off before any fix push.
 
 A PR the sweep parked is ready again, or named as a draft in the report, before the sweep ends.
 
@@ -124,8 +125,9 @@ red until then. Run this as a background command and refill agent slots while it
 timeout 5400 bash -c 'until s=$(gh api "repos/thebristolsound/birdbrain/commits/$1/status?per_page=100" --jq "[.statuses[]|select(.context==\"review/fleet\")][0].state") && [[ $s =~ ^(success|failure|error)$ ]]; do sleep 60; done; echo "$s"' -- <head sha>
 ```
 
-`success` goes on; `failure` or `error` sends the PR back to **fix**. Exit 124 means the fleet
-never reported, so put the status description (the daily cap can hold a head) to the maintainer.
+`success` goes on; `failure` or `error` holds the PR for the maintainer, as "Parking" states. Exit
+124 means the fleet never reported, so put the status description (the daily cap can hold a head)
+to the maintainer.
 
 Every PR also needs the second-family review (ADR-0067). `merge-gate` stays pending, never red,
 while Codex has not read the head or has a P0 or P1 thread open, so read its reason before you

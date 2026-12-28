@@ -105,7 +105,7 @@ reason names are the `post-pr-body` skill's.
 
 | Finding | What it gets |
 | --- | --- |
-| Must-fix: a blocking finding the other model family confirmed (the one that fails `review/fleet`), a required check that fails, a `blocking` or `gate` finding in a `request changes` pre-pass, an evidence-gate finding, a Codex P0 or P1 finding you confirmed in the code, or a request the maintainer wrote | A fix and a new head. |
+| Must-fix: a blocking finding the other model family confirmed (the one that fails `review/fleet`), a required check that fails, a `blocking` or `gate` finding in a `request changes` pre-pass, an evidence-gate finding, a Codex P0 or P1 finding you confirmed in the code, or a request the maintainer wrote | A fix and a new head. On a pull request that carries `review:fleet`, ask the maintainer to take the label off first, because each push under it starts another fleet review (ADR-0057). |
 | Non-blocking, a behaviour bug you reproduced or traced, in a file the change already edits and inside its scope, or a missing test for a branch the change adds | A fix in a push that a must-fix finding already forces. With no such push, a `needs its own push` row. |
 | Non-blocking, about wording, style or the strength of a test | A `test or style only` row. Never a push. |
 | Must-fix, left unfixed when the PR is parked for the maintainer | A `needs its own push` row. The maintainer decides the next push. |

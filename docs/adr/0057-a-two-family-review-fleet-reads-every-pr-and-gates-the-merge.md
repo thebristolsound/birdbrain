@@ -85,7 +85,8 @@ every pull request. It reviewed each push, and of its 297 reviews from 2026-11-1
 91 failed only because a check did not finish. Defect fixes get no fleet review. This replaces the
 2026-12-06 amendment's rule that the fleet is off. The one-reviewer pre-pass and the `sol-loop`
 round for a blocking-tier file stand as that amendment set them. `REVIEW_FLEET_ENABLED` stays the
-switch: while it is `false`, the label starts nothing.
+switch: while it is `false`, the label starts no review. The label is not for a pull request that
+Dispatch owns, because a red report starts a fix push there whether or not the label is still on.
 
 **Implementation checkpoint, 2026-12-02:** generation handling is behind
 `REVIEW_FLEET_GENERATIONS=true`, which remains inactive. Each finder claim gets a distinct

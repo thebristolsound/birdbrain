@@ -748,6 +748,21 @@ function isPackagedExport(options: ExportOptions): boolean {
   return options.format === 'zip'
 }
 
+/**
+ * Whether this is the report of an Evidence Package whose Case held no evidence, the one package
+ * for which VERIFY.md and verify.sh recompute the Package Hash. A null head is not enough: both
+ * stop before that check in a Shared Case package, and in one whose index lists an exhibit.
+ */
+function heldNoEvidence(options: ExportOptions, data: ReportData): boolean {
+  return (
+    isPackagedExport(options) &&
+    data.manifestHead === null &&
+    !data.sharedCase &&
+    data.captures.length === 0 &&
+    data.fileExhibits.length === 0
+  )
+}
+
 const NO_ARTIFACTS: PackagedArtifacts = {
   pageArchive: null,
   screenshot: null,
@@ -1661,9 +1676,18 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     }.</li>
   </ol>
   <p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further
-  check that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs: it hashes the
+  check${
+    heldNoEvidence(options, data)
+      ? ''
+      : ' that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs'
+  }: it hashes the
   canonical, path-sorted artefact list in <code>evidence.json</code> and compares it to the
-  package hash in that entry. A package built before export entries existed has none, and its
+  package hash in that entry.${
+    heldNoEvidence(options, data)
+      ? ` This package is of a Case that held no evidence, so
+  <code>VERIFY.md</code> and <code>verify.sh</code> make this check too.`
+      : ''
+  } A package built before export entries existed has none, and its
   index is bound to no signed statement.</p>
   ${
     isPackagedExport(options)

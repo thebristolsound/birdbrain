@@ -51,6 +51,8 @@ const SCROLLING_FRAME = 'data:image/png;base64,SSSS'
 const VIEWPORT_FRAME = 'data:image/png;base64,BBBB'
 let fullPageResponse: Record<string, unknown> = { screenshot: FULL_PAGE_FRAME }
 let scrollingResponse: Record<string, unknown> | 'throw' = { screenshot: SCROLLING_FRAME }
+// How many archives come back unreadable, from the next one on
+let archivesGone = 0
 let viewportFails = false
 let prepareResponse: Record<string, unknown> | 'throw' = { ok: true }
 let executeScriptFails = false
@@ -195,7 +197,9 @@ beforeAll(async () => {
     pageCapture: {
       saveAsMHTML: (_details: unknown, callback: (blob: Blob) => void) => {
         events.push('saveAsMHTML')
-        callback(new Blob(['mhtml']))
+        const gone = { arrayBuffer: () => Promise.reject(new Error('gone')) }
+        const archive = new Blob(['mhtml'])
+        callback(archivesGone-- > 0 ? Object.assign(archive, { slice: () => gone }) : archive)
       }
     },
     scripting: {
@@ -242,6 +246,7 @@ beforeEach(() => {
   fullPageResponse = { screenshot: FULL_PAGE_FRAME }
   scrollingResponse = { screenshot: SCROLLING_FRAME }
   viewportFails = false
+  archivesGone = 0
   prepareResponse = { ok: true }
   executeScriptFails = false
   manifest = UNSTAMPED_MANIFEST
@@ -302,6 +307,23 @@ describe('background screenshot paths under suppression (#386)', () => {
     expect(events).not.toContain('captureVisibleTab')
     expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
     expect(toasts.at(-1)?.status).toBe('error')
+  })
+
+  // The screenshot moves fixed elements, so an archive taken during it would store them moved
+  it.each([
+    ['birdbrain-capture-full-page', 'CAPTURE_FULL_PAGE'],
+    ['birdbrain-capture-scrolling', 'CAPTURE_FULL_PAGE_SCROLLING']
+  ])('takes both archives before the screenshot starts (%s)', async (menuItemId, screenshot) => {
+    archivesGone = 1
+    await contextMenuListener?.({ menuItemId }, TAB)
+    await flush()
+
+    expect(events.filter((e) => e === 'saveAsMHTML' || e === screenshot)).toEqual([
+      'saveAsMHTML',
+      'saveAsMHTML',
+      screenshot
+    ])
+    expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(1)
   })
 
   it('strips directly when the content script reports it could not clear itself', async () => {

@@ -1394,7 +1394,8 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
   # An emptied package can hold the genuine first export entry of its Case, so
   # the index must list no Exhibit either, and no file in a subfolder, where the
   # export puts every file of an Exhibit. It can also hold the first export
-  # entry of another Case, so both files must name the same one.
+  # entry of another Case, so both files must name the same one. An entry that
+  # declares a selection says that the Case held exhibits.
   if [ "$entry_decides" -eq 1 ] && [ -n "$scope_kind" ]; then
     if ! indexed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' "$EVIDENCE_INDEX_FILE" 2>/dev/null); then
       fail "$MANIFEST_FILE holds no entries, and the exhibits $EVIDENCE_INDEX_FILE lists could not be read"
@@ -1411,6 +1412,9 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
       case "$case_stated" in
       '${VERIFY_RECIPES.emptyCaseStated}'*)
         note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated"
+        ;;
+      '${VERIFY_RECIPES.emptyCaseSelection}')
+        fail "$MANIFEST_FILE holds no entries, but $case_stated, so entries were removed from the chain"
         ;;
       *) fail "$case_stated, so nothing signed says that this Case held no evidence" ;;
       esac

@@ -1095,6 +1095,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     editedNoEvidence(name, (dir) =>
       editIndex(dir, (index) => delete (index.case as { id?: string }).id)
     )
+  /** The package of an empty Case whose signed export entry declares a selection. */
+  const selectionOfNothing = (name: string): Promise<string> =>
+    editedNoEvidence(name, (dir) =>
+      resignExportEntry(dir, { scope: 'selection', captureIds: ['c9'] })
+    )
 
   /** The good package with its manifest emptied, and nothing else wrong with it. */
   const emptiedCopy = (name: string, indexVersion?: number): string => {
@@ -2377,6 +2382,20 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binaryFails: { name: 'export entry', reason: 'evidence.json names no Case' }
     },
     {
+      // The export refuses a selection of nothing, so no empty Case signs such an entry.
+      name: 'an empty manifest beside an export entry that declares a selection',
+      build: () => selectionOfNothing('empty-selection'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: [
+        'FAIL [step 5] manifest.jsonl holds no entries, but export-entry.json declares a ' +
+          'selection of exhibits, so entries were removed from the chain\n'
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export scope', reason: 'selection names exhibit c9' }
+    },
+    {
       // The index is unsigned, so the line states the signed Case and time for a reader to judge.
       name: "that emptied package, its index edited to name the other entry's Case",
       build: async () => {
@@ -2853,6 +2872,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         name: 'an index with no case.id',
         build: () => withoutIndexedCase('entry-no-index-case'),
         says: 'CASE NOT NAMED: evidence.json names no Case\n'
+      },
+      {
+        name: 'an empty manifest beside an export entry that declares a selection',
+        build: () => selectionOfNothing('entry-empty-selection'),
+        says: 'CHAIN EMPTY: manifest.jsonl, but export-entry.json declares a selection of exhibits\n'
       },
       {
         name: 'an empty manifest beside a member chain',

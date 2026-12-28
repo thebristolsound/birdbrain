@@ -290,7 +290,8 @@ elif [ -n "$faults" ]; then
 elif [ "$held" != 0 ]; then
   echo "export entry follows the last line of ${ROOT.manifest}"
 # The rest is for an empty manifest: no member chain, nothing but plain files under
-# ${LINEAGE_DIRECTORY}/, no exhibit and no file of one in the index, and one Case named in both files.
+# ${LINEAGE_DIRECTORY}/, no exhibit and no file of one in the index, no signed selection, and one
+# Case named in both files.
 elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}' \\
     -o -path './${LINEAGE_DIRECTORY}/*' ! -type f); then
   echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1
@@ -311,6 +312,8 @@ else
   case "$stated" in
     '${VERIFY_RECIPES.emptyCaseStated}'*)
       echo "export entry is the first entry of the chain: the Case held no evidence at export. $stated" ;;
+    '${VERIFY_RECIPES.emptyCaseSelection}')
+      echo "CHAIN EMPTY: ${ROOT.manifest}, but $stated"; failed=1 ;;
     *) echo "CASE NOT NAMED: $stated"; failed=1 ;;
   esac
 fi
@@ -344,9 +347,11 @@ An empty \`${ROOT.manifest}\` also fails the package when \`${ROOT.exportEntry}\
 absent, whatever version the index states, when the block above finds a member
 chain, a lineage chain or an empty folder for one, and when \`${ROOT.evidenceIndex}\`
 lists an exhibit, or a file in a subfolder, where Birdbrain puts every file of
-an exhibit: entries were then removed from the chain. It fails as well when the
-\`caseId\` of the entry is absent or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`,
-because nothing signed then says what this Case held.
+an exhibit: entries were then removed from the chain. An export entry that
+declares \`scope: "selection"\` shows the same, because Birdbrain exports no
+selection of nothing. It fails as well when the \`caseId\` of the entry is absent
+or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`, because nothing
+signed then says what this Case held.
 
 A package with **no** \`${ROOT.exportEntry}\` is not automatically an old one. The
 only thing dating it is \`${ROOT.evidenceIndex}\`'s \`schemaVersion\`, which names the era

@@ -351,6 +351,10 @@ describe('what the verification documents say a check proves', () => {
       'An empty `manifest.jsonl` also fails the package when `export-entry.json` is absent, ' +
         'whatever version the index states'
     )
+    expect(runbook).toContain(
+      'An export entry that declares `scope: "selection"` shows the same, because Birdbrain ' +
+        'exports no selection of nothing.'
+    )
   })
 
   // #2604: the token a second exhibit with the same bytes was stamped with is never read.

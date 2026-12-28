@@ -67,7 +67,8 @@ describe('StopSessionDialog (1i)', () => {
     await waitFor(() =>
       expect(within(dialog).getByRole('img').getAttribute('aria-label')).toBe(
         'The extension records into the same Capture Session in Ferry Line, so stopping ends ' +
-          'it there too. Birdbrain deletes the throwaway browser profile.'
+          'it there too. Birdbrain then deletes the throwaway browser profile. If it cannot, it ' +
+          'tries again at its next start.'
       )
     )
   })

@@ -136,8 +136,7 @@ export async function checkProxyAccepts(
   const port = portText === '' ? 80 : Number(portText)
   const notFound = (reason: string): Error =>
     codedError(
-      `Birdbrain could not find the address of the Egress proxy ${url} (${reason}), ` +
-        'so the browser was not started.',
+      `Birdbrain could not find the address of the Egress proxy ${url} (${reason}).`,
       'EGRESS_PROXY_UNREACHABLE'
     )
 
@@ -163,8 +162,7 @@ export async function checkProxyAccepts(
       ? `no answer within ${Math.round(proxyConnectMs / 1000)} seconds`
       : messageOf(error)
     throw codedError(
-      `The Egress proxy ${url} did not accept a connection (${reason}), ` +
-        'so the browser was not started.',
+      `The Egress proxy ${url} did not accept a connection (${reason}).`,
       'EGRESS_PROXY_UNREACHABLE'
     )
   } finally {
@@ -211,7 +209,7 @@ export async function checkWebRtc(
 ): Promise<void> {
   const unchecked = (reason: string): Error =>
     codedError(
-      `Birdbrain could not check WebRTC in ${label} (${reason}), so it closed the browser.`,
+      `Birdbrain could not check WebRTC in ${label} (${reason}).`,
       'EGRESS_WEBRTC_UNCHECKED'
     )
   let count: unknown
@@ -240,7 +238,7 @@ export async function checkWebRtc(
     const found = `${count} WebRTC ${count === 1 ? 'candidate' : 'candidates'}`
     throw codedError(
       `${label} is not keeping WebRTC on the Egress proxy: a check on its first tab found ` +
-        `${found} outside the proxy. Birdbrain closed the browser.`,
+        `${found} outside the proxy.`,
       'EGRESS_WEBRTC_CANDIDATE'
     )
   }
@@ -270,11 +268,7 @@ export async function prepareEgressChecks(
   const onResponse = ({ response }: CdpEventMap['Network.responseReceived']): void => {
     if (!bypassedProxy(response, proxy)) return
     reportBypass(
-      codedError(
-        `A response in ${label} did not come through the Egress proxy, ` +
-          'so Birdbrain closed the browser.',
-        'EGRESS_BYPASS'
-      )
+      codedError(`A response in ${label} did not come through the Egress proxy.`, 'EGRESS_BYPASS')
     )
   }
 
@@ -292,7 +286,7 @@ export async function prepareEgressChecks(
         reportBypass(
           codedError(
             `Birdbrain could not watch the responses of a tab in ${label} ` +
-              `(${messageOf(error)}), so it closed the browser.`,
+              `(${messageOf(error)}).`,
             'EGRESS_UNWATCHED'
           )
         )

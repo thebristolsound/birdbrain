@@ -75,7 +75,10 @@ export function StopSessionDialog() {
                 `The extension records into the same Capture Session in ${caseName}, so ` +
                 'stopping ends it there too.' +
                 // A Persona's browser profile stays for its next launch.
-                (browser?.persona ? '' : ' Birdbrain deletes the throwaway browser profile.')
+                (browser?.persona
+                  ? ''
+                  : ' Birdbrain then deletes the throwaway browser profile. If it cannot, it ' +
+                    'tries again at its next start.')
               }
             />
           </div>

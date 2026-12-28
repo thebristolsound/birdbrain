@@ -1338,8 +1338,7 @@ describe('seeding Persona profiles from an import', () => {
     })
     const EDGE = { family: 'edge' as const, label: 'Microsoft Edge', executablePath: '/opt/edge' }
     const refused =
-      'The Egress proxy socks5://10.0.0.2:1080 did not accept a connection (ECONNREFUSED), so ' +
-      'the browser was not started.'
+      'The Egress proxy socks5://10.0.0.2:1080 did not accept a connection (ECONNREFUSED).'
     expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME, BRAVE, EDGE], COOKIES)).toEqual({
       state: 'seeded',
       stores: [

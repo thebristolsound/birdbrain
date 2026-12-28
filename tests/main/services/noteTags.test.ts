@@ -107,18 +107,20 @@ describe('getNoteTagsForCase (#859)', () => {
     const first = createNote({ caseId, title: 'A', body: 'text' })
     const second = createNote({ caseId, title: 'B', body: 'text' })
     createNote({ caseId, title: 'Untagged', body: 'text' })
-    const wire = createTag({ name: 'wire-transfer', color: '#336699' })
-    const evidence = createTag({ name: 'evidence', color: '#996633' })
+    // Ids and insertion both run against the names, so only the sort puts evidence first.
+    const wire = { id: 'tag-1', name: 'wire-transfer', color: '#336699' }
+    const evidence = { id: 'tag-2', name: 'evidence', color: '#996633' }
+    const insert = getDb().prepare(
+      "INSERT INTO tags (id, name, color, created_at) VALUES (?, ?, ?, '2026-01-01T00:00:00Z')"
+    )
+    for (const tag of [wire, evidence]) insert.run(tag.id, tag.name, tag.color)
     addTagToNote({ noteId: first.id, tagId: wire.id })
     addTagToNote({ noteId: first.id, tagId: evidence.id })
     addTagToNote({ noteId: second.id, tagId: wire.id })
 
     expect(getNoteTagsForCase(caseId)).toEqual({
-      [first.id]: [
-        { id: evidence.id, name: 'evidence', color: '#996633' },
-        { id: wire.id, name: 'wire-transfer', color: '#336699' }
-      ],
-      [second.id]: [{ id: wire.id, name: 'wire-transfer', color: '#336699' }]
+      [first.id]: [evidence, wire],
+      [second.id]: [wire]
     })
   })
 

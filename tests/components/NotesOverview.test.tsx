@@ -17,7 +17,6 @@ import { NotesOverview } from '@renderer/components/notes/NotesOverview'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { NOTE_COMPOSER_EVENT, openNoteComposer } from '@renderer/components/onboarding/tourEffects'
 import { queryKeys } from '@renderer/lib/api/keys'
-import { queryClient } from '@renderer/lib/queryClient'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubResizeObserver } from './resizeObserverStub'
 
@@ -817,6 +816,7 @@ describe('the tags of the open note', () => {
   it('shows them in its header, and not in the list rows', async () => {
     notes = [makeNote('a', 'First'), makeNote('b', 'Second')]
     noteTags = { a: [EVIDENCE, WIRE], b: [WIRE] }
+    useAppStore.getState().setSelectedNoteId('a')
     renderNotes()
     await screen.findByTestId('note-tags')
     expect(shownTags()).toEqual(['evidence', 'wire-transfer'])
@@ -831,6 +831,7 @@ describe('the tags of the open note', () => {
   it('shows no tag row over a note that carries none', async () => {
     notes = [makeNote('a', 'First'), makeNote('b', 'Second')]
     noteTags = { b: [WIRE] }
+    useAppStore.getState().setSelectedNoteId('a')
     renderNotes()
     await screen.findByLabelText('Note title')
     await waitFor(() => expect(noteTagsForCase).toHaveBeenCalled())
@@ -839,14 +840,13 @@ describe('the tags of the open note', () => {
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
-  // The app's own query client, whose stale time is what keeps the read when another note opens.
   it('reads them once for the case, however many notes it holds and are opened', async () => {
-    queryClient.clear()
     notes = Array.from({ length: 25 }, (_, i) => makeNote(`n${i}`, `Note ${i}`))
     noteTags = Object.fromEntries(notes.map((n) => [n.id, [{ ...EVIDENCE, name: `tag-${n.id}` }]]))
     const getForNote = vi.fn(async () => [])
     window.birdbrain.tags.getForNote = getForNote
-    renderNotes(queryClient)
+    useAppStore.getState().setSelectedNoteId('n0')
+    renderNotes()
     await waitFor(() => expect(shownTags()).toEqual(['tag-n0']))
     for (const id of ['n7', 'n24']) {
       fireEvent.click(screen.getByTestId(`note-row-${id}`))
@@ -854,7 +854,6 @@ describe('the tags of the open note', () => {
     }
     expect(noteTagsForCase).toHaveBeenCalledExactlyOnceWith('case-1')
     expect(getForNote).not.toHaveBeenCalled()
-    queryClient.clear()
   })
 
   it('shows a tag applied from the selection bar while the same editor stays open', async () => {
@@ -914,7 +913,11 @@ describe('the tags of the open note', () => {
       readOnly: true,
       copy: true
     }
-    notes = [makeNote('same', 'Their note'), makeNote('same', '', { body: 'Pin text', pin })]
+    // The list shows the newest first, so the Note opens and the copy is the second row.
+    notes = [
+      makeNote('same', 'Their note', { createdAt: '2026-12-18T10:00:00.000Z' }),
+      makeNote('same', '', { body: 'Pin text', pin, createdAt: '2026-12-18T09:00:00.000Z' })
+    ]
     noteTags = { same: [EVIDENCE] }
     renderNotes()
     const rows = await screen.findAllByTestId('note-row-same')

@@ -203,14 +203,21 @@ describe('exported zips in .gitignore (#640)', () => {
     'Testing_evidence.zip',
     'any name the operator types.zip',
     'birdbrain-report-20260817-2001.zip',
-    'birdbrain-logs.zip'
+    'birdbrain-logs.zip',
+    'EVIDENCE.ZIP'
   ]
   // The report-named fixture fails if the birdbrain-report rule moves below the negation.
   const fixtures = [
     'tests/fixtures/package.zip',
     'tests/fixtures/export-known-answer/v1/package.zip',
-    'tests/fixtures/birdbrain-report-20260817-2001.zip'
+    'tests/fixtures/birdbrain-report-20260817-2001.zip',
+    'tests/fixtures/PACKAGE.ZIP'
   ]
+  const ignoredZips = (tracked: string[]): string[] => {
+    const zips = tracked.filter((path) => path.toLowerCase().endsWith('.zip'))
+    const deciding = decidingRules(GITIGNORE, zips)
+    return zips.filter((path) => isIgnored(deciding.get(path)))
+  }
   const rules = decidingRules(GITIGNORE, [...ignored, ...fixtures])
 
   it.each(ignored)('ignores %s in the repository root', (path) => {
@@ -218,11 +225,17 @@ describe('exported zips in .gitignore (#640)', () => {
   })
 
   it.each(fixtures)('re-includes %s', (path) => {
-    expect(rules.get(path)?.pattern).toBe('!tests/fixtures/**/*.zip')
+    expect(rules.get(path)?.pattern).toBe('!tests/fixtures/**/*.[zZ][iI][pP]')
   })
 
-  it('finds no tracked zip', () => {
+  it('finds no tracked zip outside the test fixtures', () => {
     expect(TRACKED).toContain('.gitignore')
-    expect(TRACKED.filter((path) => path.endsWith('.zip'))).toEqual([])
+    expect(ignoredZips(TRACKED)).toEqual([])
+  })
+
+  it('reports a force-added export and accepts a committed fixture', () => {
+    expect(ignoredZips([...TRACKED, ...fixtures, 'Testing_evidence.zip'])).toEqual([
+      'Testing_evidence.zip'
+    ])
   })
 })

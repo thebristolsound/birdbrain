@@ -159,11 +159,11 @@ docs/reference/
 
 # Exported evidence packages, problem-report bundles and log bundles. They carry captured page
 # content, operator identity and diagnostics, and must never enter history. The operator picks the
-# file name in the save dialog, so every zip is ignored.
-*.zip
+# file name in the save dialog, so every zip is ignored, in any letter case.
+*.[zZ][iI][pP]
 birdbrain-report-*.zip
 # A zip added as a test fixture is meant to be committed, so git still reports it.
-!tests/fixtures/**/*.zip
+!tests/fixtures/**/*.[zZ][iI][pP]
 
 # Claude Code usage insights reports
 report-*.html

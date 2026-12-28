@@ -181,7 +181,17 @@ export function dbAdminHandlers({
         filters: [{ name: 'SQLite Database', extensions: ['db'] }]
       })
       if (canceled || !filePath) return null
-      dbAdmin.backupDatabase(resolveDbPath(), filePath)
+      try {
+        await dbAdmin.backupDatabase(resolveDbPath(), filePath)
+      } catch (err) {
+        if (err instanceof dbAdmin.BackupOverDatabaseError) {
+          throw new IpcFailure(
+            RESTORE_REJECTED_MESSAGES.same_file + ' Nothing was changed.',
+            'DB_BACKUP_SAME_FILE'
+          )
+        }
+        throw err
+      }
       return { path: filePath }
     },
     'db:restore': async () => {

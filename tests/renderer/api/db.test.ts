@@ -123,22 +123,24 @@ describe('dbAdminMutationOptions', () => {
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('backup invalidates only dbStats', async () => {
+  // The online backup reads the database and leaves the write-ahead log as it is.
+  it('backup invalidates nothing', async () => {
     api.backup.mockResolvedValue({ path: '/tmp/backup.sqlite' })
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries')
 
     const opts = dbAdminMutationOptions(qc).backup
-    const data = await opts.mutationFn()
-    opts.onSuccess?.(data)
+    await opts.mutationFn()
 
-    expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.dbStats })
-    expect(spy).toHaveBeenCalledTimes(1)
+    expect(api.backup).toHaveBeenCalledOnce()
+    expect('onSuccess' in opts).toBe(false)
+    expect('onSettled' in opts).toBe(false)
+    expect(spy).not.toHaveBeenCalled()
   })
 
   // The handler SELECTs the table and writes the file outside the database, so
-  // none of the figures db.stats() reports can move — not even on the committed
-  // path, which is why this needs no cancellation guard the way backup does.
+  // none of the figures db.stats() reports can move, not even on the committed
+  // path, which is why this needs no cancellation guard the way restore does.
   it('exportTable invalidates nothing', async () => {
     api.exportTable.mockResolvedValue({ path: '/tmp/cases.csv' })
     const qc = new QueryClient()
@@ -271,18 +273,6 @@ describe('dbAdminMutationOptions', () => {
 // particular used to fire an unfiltered invalidateQueries() — an app-wide
 // refetch for an operation that changed nothing.
 describe('dbAdminMutationOptions cancellation', () => {
-  it('backup does not invalidate when the save dialog is cancelled', async () => {
-    api.backup.mockResolvedValue(null)
-    const qc = new QueryClient()
-    const spy = vi.spyOn(qc, 'invalidateQueries')
-
-    const opts = dbAdminMutationOptions(qc).backup
-    const data = await opts.mutationFn()
-    opts.onSuccess?.(data)
-
-    expect(spy).not.toHaveBeenCalled()
-  })
-
   it('restore does not invalidate when the open dialog is cancelled', async () => {
     api.restore.mockResolvedValue({ restored: false })
     const qc = new QueryClient()

@@ -1,5 +1,6 @@
 import { getDb } from '@main/services/db/core'
-import { statSync, existsSync, readdirSync, unlinkSync, copyFileSync } from 'fs'
+import { randomUUID } from 'crypto'
+import { statSync, existsSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import { getStorageRoot } from '@main/services/storage'
 import {
@@ -8,6 +9,9 @@ import {
   parseArtifactFilename,
   type CaptureStore
 } from '@main/services/captureStore'
+import { isLiveDatabaseFile, renameWithRetry } from '@main/services/db/dbRestore'
+import { assertReadable } from '@main/services/db/dbSnapshots'
+import { isFileThere } from '@main/services/db/dbStartupRecovery'
 import { deleteExhibit } from '@main/services/db/exhibitRepo'
 import {
   assertLiveReference,
@@ -841,8 +845,47 @@ export function exportTableData(table: string, format: 'csv' | 'json'): string {
   return buildCsv(header, csvRows)
 }
 
-export function backupDatabase(dbPath: string, destPath: string): void {
+/** Thrown when the file chosen for a backup is the open database or one of its log files. */
+export class BackupOverDatabaseError extends Error {
+  constructor() {
+    super('The backup would replace the open database')
+    this.name = 'BackupOverDatabaseError'
+  }
+}
+
+/**
+ * Write a copy of the open database to `destPath`.
+ *
+ * SQLite's online backup reads the write-ahead log as well as the main file, so the copy holds
+ * every commit made before it started, whoever else is reading. A checkpoint and a file copy do
+ * not: another reader keeps the newest commits in the log (#90).
+ *
+ * The copy is written beside the chosen file, read back and renamed, so a failure leaves an
+ * earlier backup as it was, and a chosen file that is no database is replaced too. The read back
+ * is needed: the backup can resolve with nothing copied when its first step finds the database busy.
+ */
+export async function backupDatabase(dbPath: string, destPath: string): Promise<void> {
+  // The rename would put the copy in place of the open database, and every later write would go
+  // to a file with no name.
+  if (isLiveDatabaseFile(destPath, dbPath)) throw new BackupOverDatabaseError()
+
   const db = getDb()
-  db.pragma('wal_checkpoint(TRUNCATE)')
-  copyFileSync(dbPath, destPath)
+  const version = db.pragma('user_version', { simple: true }) as number
+  // The file a link names is replaced, not the link.
+  const target = isFileThere(destPath) ? realpathSync.native(destPath) : destPath
+  const partial = `${target}.${randomUUID()}.partial`
+  try {
+    await db.backup(partial)
+    assertReadable(partial, version)
+    await renameWithRetry(partial, target)
+  } catch (err) {
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      try {
+        rmSync(`${partial}${suffix}`, { force: true })
+      } catch {
+        // The error thrown below is the one that stopped the backup.
+      }
+    }
+    throw err
+  }
 }

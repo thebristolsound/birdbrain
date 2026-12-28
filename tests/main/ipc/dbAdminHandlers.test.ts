@@ -36,8 +36,10 @@ const SharedCaseRowError = vi.hoisted(
       }
     }
 )
+const BackupOverDatabaseError = vi.hoisted(() => class extends Error {})
 const dbAdmin = vi.hoisted(() => ({
   SharedCaseRowError,
+  BackupOverDatabaseError,
   getDbStats: vi.fn(),
   getTableRows: vi.fn(),
   createRow: vi.fn(),
@@ -157,6 +159,44 @@ describe('dbAdminHandlers', () => {
     const saved = await handlers['db:exportTable'](caller, { table: 'cases', format: 'csv' })
     expect(saved).toEqual({ path: join(outDir, 'export.csv') })
     expect(readFileSync(join(outDir, 'export.csv'), 'utf-8')).toBe('id,name\n1,Case\n')
+  })
+
+  it('answers db:backup only once the backup is written', async () => {
+    const { handlers, showSaveDialog } = setup()
+    const filePath = join(outDir, 'backup.db')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+    let finish = () => {}
+    dbAdmin.backupDatabase.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    )
+    const answered = vi.fn()
+
+    const call = Promise.resolve(handlers['db:backup'](caller)).then(answered)
+    await vi.waitFor(() =>
+      expect(dbAdmin.backupDatabase).toHaveBeenCalledWith('/user-data/birdbrain.db', filePath)
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(answered).not.toHaveBeenCalled()
+
+    finish()
+    await call
+    expect(answered).toHaveBeenCalledWith({ path: filePath })
+  })
+
+  it('fails db:backup when the backup fails, and names a backup over the database', async () => {
+    const { handlers } = setup()
+    dbAdmin.backupDatabase.mockRejectedValueOnce(new Error('disk full'))
+    await expect(handlers['db:backup'](caller)).rejects.toThrow('disk full')
+
+    dbAdmin.backupDatabase.mockRejectedValueOnce(new BackupOverDatabaseError())
+    const refused = Promise.resolve(handlers['db:backup'](caller))
+    await expect(refused).rejects.toBeInstanceOf(IpcFailure)
+    await expect(refused).rejects.toMatchObject({
+      code: 'DB_BACKUP_SAME_FILE',
+      message: 'The chosen file is the database Birdbrain is already using. Nothing was changed.'
+    })
   })
 
   it('maps restoreDatabase rejection and in_use outcomes on db:restore', async () => {

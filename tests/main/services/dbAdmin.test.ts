@@ -1,7 +1,18 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import Database from 'better-sqlite3'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
@@ -28,6 +39,8 @@ import {
   findOrphans,
   cleanOrphans,
   exportTableData,
+  backupDatabase,
+  BackupOverDatabaseError,
   SharedCaseRowError
 } from '@main/services/db/dbAdmin'
 
@@ -968,6 +981,110 @@ describe('dbAdmin', () => {
 
   // exhibit_tags has no declared primary key since migration 39 (#1512); its
   // row is named by the unique index's columns, author included.
+  describe('backupDatabase (#90)', () => {
+    let dir: string
+    let dbPath: string
+
+    beforeEach(async () => {
+      dir = mkdtempSync(join(tmpdir(), 'bb-db-backup-'))
+      dbPath = join(dir, 'birdbrain.db')
+      closeDatabase()
+      await initDatabase(dbPath)
+      createCase({ name: 'Current' })
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      closeDatabase()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    function caseNamesIn(path: string): unknown[] {
+      const conn = new Database(path, { readonly: true, fileMustExist: true })
+      try {
+        return conn.prepare('SELECT name FROM cases ORDER BY name').pluck().all()
+      } finally {
+        conn.close()
+      }
+    }
+
+    const partials = () => readdirSync(dir).filter((name) => name.includes('.partial'))
+
+    it('replaces a file that is no database, and then an older backup', async () => {
+      const dest = join(dir, 'backup.db')
+      writeFileSync(dest, 'not a database')
+
+      await backupDatabase(dbPath, dest)
+      expect(caseNamesIn(dest)).toEqual(['Current'])
+
+      createCase({ name: 'Later' })
+      await backupDatabase(dbPath, dest)
+      expect(caseNamesIn(dest)).toEqual(['Current', 'Later'])
+      expect(partials()).toEqual([])
+    })
+
+    it('leaves nothing behind when the copy cannot take its name', async () => {
+      const dest = join(dir, 'folder')
+      mkdirSync(dest)
+      writeFileSync(join(dest, 'kept.txt'), 'kept')
+
+      await expect(backupDatabase(dbPath, dest)).rejects.toThrow()
+
+      expect(readFileSync(join(dest, 'kept.txt'), 'utf-8')).toBe('kept')
+      expect(partials()).toEqual([])
+    })
+
+    // The online backup can resolve with nothing copied when its first step finds the source busy.
+    it('keeps the earlier backup when the new copy does not read back', async () => {
+      const dest = join(dir, 'backup.db')
+      await backupDatabase(dbPath, dest)
+      const earlier = readFileSync(dest)
+      const backup = vi.spyOn(getDb(), 'backup').mockImplementation(async (partial) => {
+        new Database(partial).close()
+        return { totalPages: 0, remainingPages: 0 }
+      })
+
+      await expect(backupDatabase(dbPath, dest)).rejects.toThrow('reports schema v0')
+
+      expect(backup).toHaveBeenCalledOnce()
+      expect(readFileSync(dest).equals(earlier)).toBe(true)
+      expect(partials()).toEqual([])
+    })
+
+    it('refuses the open database, a link to it and its log files, and stays whole', async () => {
+      const link = join(dir, 'link.db')
+      symlinkSync(dbPath, link)
+
+      for (const dest of [dbPath, link, `${dbPath}-wal`, `${dbPath}-shm`]) {
+        await expect(backupDatabase(dbPath, dest)).rejects.toBeInstanceOf(BackupOverDatabaseError)
+      }
+      // Had the copy taken the database's name, this would go to a file with no name.
+      createCase({ name: 'After the refusal' })
+      closeDatabase()
+      await initDatabase(dbPath)
+
+      expect(
+        listCases()
+          .map(({ name }) => name)
+          .sort()
+      ).toEqual(['After the refusal', 'Current'])
+      expect(partials()).toEqual([])
+    })
+
+    it('replaces the file a link names, and keeps the link', async () => {
+      const named = join(dir, 'named.db')
+      const link = join(dir, 'link.db')
+      writeFileSync(named, 'an older file')
+      symlinkSync(named, link)
+
+      await backupDatabase(dbPath, link)
+
+      expect(lstatSync(link).isSymbolicLink()).toBe(true)
+      expect(caseNamesIn(named)).toEqual(['Current'])
+      expect(partials()).toEqual([])
+    })
+  })
+
   describe('exhibit_tags row key', () => {
     let captureId: string
     let tagId: string

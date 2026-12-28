@@ -928,7 +928,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # verifies as the first entry of the chain, declares no scope, names the Case
 # the index names and signed the Package Hash of the index's list of files, and an
 # index that lists no exhibit and no file in a subfolder. This does not prove that
-# the folder holds no other file: no step reports a file the index does not list.
+# the folder holds no other file. Apart from a member chain, a lineage chain or a
+# token file, no verifier reports a file that the index does not list.
 # Nor does it show which package this is: an earlier one of the same Case, sent
 # later, is still genuine. A line that begins with a byte-order mark, that holds a
 # NUL byte, or that holds a value spelled outside the JSON grammar or more than

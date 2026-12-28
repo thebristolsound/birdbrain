@@ -251,14 +251,14 @@ describe('what the verification documents say a check proves', () => {
 
   // The enclosed script and the written block recompute the Package Hash for that package alone.
   it('says where a step recomputes the Package Hash, and what that leaves open', () => {
+    const unlisted =
+      'Apart from a member chain, a lineage chain or a token file, no verifier reports a file that ' +
+      'the index does not list.'
     expect(runbook).toContain(
       "which Birdbrain's verifier checks. The steps here recompute it only for the package of a " +
         'Case that held no evidence (see Trust model) |'
     )
-    expect(runbook).toContain(
-      'It does not show that the folder holds no other file: no verifier reports a file that the ' +
-        'index does not list.'
-    )
+    expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
     expect(runbook).toContain(
       'a genuine package of another Case, or an earlier one of this Case, passes too.'
     )
@@ -267,7 +267,9 @@ describe('what the verification documents say a check proves', () => {
       'Case. The package fails as well when the `caseId` of the entry is absent or is not'
     )
     const comment = VERIFY_SCRIPT.replace(/\n# /g, ' ')
-    expect(comment).toContain('no step reports a file the index does not list')
+    expect(comment).toContain(
+      `This does not prove that the folder holds no other file. ${unlisted}`
+    )
     expect(comment).toContain(
       'beside a manifest.jsonl that holds entries it does not recompute the Package Hash'
     )

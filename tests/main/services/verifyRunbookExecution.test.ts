@@ -2459,6 +2459,46 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       saysNot: ['FAIL', 'c1.mhtml'],
       block: 'pass'
     },
+    // The files that VERIFY.md and verify.sh name as reported although the index lists none of them.
+    ...(
+      [
+        ['a member chain', memberChainPath('other'), 'unknown-member: chain for installation'],
+        [
+          'a lineage chain',
+          lineageChainPath('source-case', 'other'),
+          'roster-invalid: lineage chains'
+        ]
+      ] as const
+    ).map(([what, path, reason]): ConformanceRow => ({
+      name: `the package of a Case that held no evidence beside ${what} the index does not list`,
+      build: () =>
+        editedNoEvidence(`unlisted-${what.replace(/\W/g, '-')}`, (dir) => {
+          mkdirSync(dirname(join(dir, path)), { recursive: true })
+          writeFileSync(join(dir, path), '')
+        }),
+      binary: 'fail',
+      script: 'fail',
+      steps: [4, '4a'],
+      says: ['FAIL [step 4] manifest.jsonl holds no entries'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'shared case', reason },
+      block: 'fail',
+      blockSays: 'CHAIN EMPTY: manifest.jsonl, in a Shared Case package\n'
+    })),
+    {
+      name: 'the package of a Case that held no evidence beside a token file the index does not list',
+      build: () =>
+        editedNoEvidence('unlisted-token', (dir) => {
+          mkdirSync(join(dir, 'timestamps'))
+          writeFileSync(join(dir, 'timestamps', 'c1.tst'), 'a token left behind')
+        }),
+      binary: 'pass',
+      script: 'fail',
+      steps: [6],
+      says: ['FAIL [step 6] timestamps/c1.tst: these bytes are not the token of any signed'],
+      block: 'pass',
+      divergence: 'only verify.sh reads the token files that no signed entry accounts for'
+    },
     {
       name: 'the first emptied package, its exhibit rows removed and its page listed at the root',
       build: async () => {

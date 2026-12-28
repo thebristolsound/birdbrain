@@ -83,11 +83,28 @@ export function createTimestampWorker(deps: TimestampWorkerDeps = {}): Timestamp
     const tsaUrl = settings.tsaUrl || DEFAULT_TSA_URL
     const caseDir = join(getStorageRoot(), capture.caseId)
 
+    // Whether a failure came after the stamp was in the chain (#2610): the notice then says
+    // that the status update failed, not that no timestamp was obtained.
+    let recorded = false
+    const reconcile = (): boolean => {
+      try {
+        return reconcileCaptureTrustedTime(capture).trustedTime === 'rfc3161'
+      } catch (err) {
+        try {
+          const author = getExhibit(captureId)?.authorInstallationId
+          recorded = resolveTrustedTime(caseDir, capture.hash, author).trustedTime === 'rfc3161'
+        } catch {
+          // The chain cannot be read either, so nothing shows a stamp. The first error is logged.
+        }
+        throw err
+      }
+    }
+
     try {
       // A stamp may already anchor these bytes, one the mirror has not caught up
       // with or, for a Capture this installation did not record, one in another
       // member's chain of a Shared Case: no TSA request.
-      if (reconcileCaptureTrustedTime(capture).trustedTime === 'rfc3161') return true
+      if (reconcile()) return true
       // Another member's Capture is stamped by its author alone (#1811).
       if (typeof getExhibit(captureId)?.authorInstallationId === 'string') return false
       if (!trimmedOperatorName()) return false
@@ -105,9 +122,7 @@ export function createTimestampWorker(deps: TimestampWorkerDeps = {}): Timestamp
         // same capture: if it was anchored while our request was in flight, don't
         // append a duplicate timestamp entry (or burn a second TSA hit). Reconcile
         // refreshes the mirror from the manifest as it checks.
-        if (reconcileCaptureTrustedTime(capture).trustedTime === 'rfc3161') {
-          return true
-        }
+        if (reconcile()) return true
         // Read again after the request: a name cleared while it was in flight holds the stamp.
         const operatorName = trimmedOperatorName()
         if (!operatorName) return false
@@ -122,13 +137,14 @@ export function createTimestampWorker(deps: TimestampWorkerDeps = {}): Timestamp
           operatorName,
           toolVersion: resolveToolVersion()
         })
+        recorded = true
         captureRepo.setCaptureTrustedTime(captureId, 'rfc3161')
         return true
       })
     } catch (err) {
       logger.error(
         'timestampWorker',
-        'timestampWorker.stamp_failed',
+        recorded ? 'timestampWorker.status_refresh_failed' : 'timestampWorker.stamp_failed',
         { captureId: ident(captureId) },
         err
       )

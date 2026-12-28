@@ -2414,11 +2414,12 @@ describe('ipcHandlers — settings', () => {
       await vi.waitFor(() =>
         expect(logged).toHaveBeenCalledWith(
           'timestampWorker',
-          'timestampWorker.stamp_failed',
+          'timestampWorker.queue_failed',
           undefined,
           error
         )
       )
+      expect(logged.mock.calls.map((call) => call[1])).not.toContain('timestampWorker.stamp_failed')
       logged.mockRestore()
     })
 

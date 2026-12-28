@@ -1266,6 +1266,14 @@ export const LOG_CODES = [
   'settings.schema_invalid',
   'thumbnails.generate_failed',
   'timestampWorker.stamp_failed',
+  // The retry of every pending stamp that a first operator name starts stopped as a whole
+  // (#2610), before or after it stamped some. The retry loop runs the queue again on its
+  // next tick.
+  'timestampWorker.queue_failed',
+  // A Capture's stamp is in the chain, but the update of its `trusted_time_status` threw
+  // (#2610). The Capture stays pending, and the next retry repairs the status from the
+  // chain with no second TSA request.
+  'timestampWorker.status_refresh_failed',
   // A receipt stamp over a `merge` entry could not be written (#1515): the
   // TSA was unreachable or returned a token over another digest. The retry
   // loop tries the newest unstamped `merge` again on its next tick.

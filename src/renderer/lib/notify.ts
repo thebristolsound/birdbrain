@@ -209,6 +209,9 @@ const CODE_LABELS: Record<LogCode, string> = {
     'Saved settings were invalid. Using defaults, except the Egress and timestamping choice.',
   'thumbnails.generate_failed': "Couldn't generate a thumbnail",
   'timestampWorker.stamp_failed': "Couldn't get a trusted timestamp for an Exhibit",
+  'timestampWorker.queue_failed': "Couldn't finish the queue of pending trusted timestamps",
+  'timestampWorker.status_refresh_failed':
+    "The trusted timestamp was recorded, but the Capture's trusted-time status couldn't be refreshed",
   'timestampWorker.receipt_stamp_failed':
     "Couldn't get a trusted timestamp for a sync receipt in a shared case",
   'trustedTime.shared_case_walk_failed':

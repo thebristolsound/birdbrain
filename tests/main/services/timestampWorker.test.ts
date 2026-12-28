@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
@@ -17,6 +17,8 @@ import {
   resetInstallationId
 } from '@main/services/installationId'
 import { getPublicKeyPem } from '@main/services/signingKey'
+import { logger } from '@main/services/logger'
+import { ident } from '@main/services/logSafe'
 import {
   buildTrustedTimeIndexFromEntries,
   parseTimestampToken,
@@ -183,6 +185,157 @@ describe('timestampWorker', () => {
     // Reconstructed purely from the manifest: stamped → rfc3161, other → pending.
     expect(getCapture(stamped.id)?.trustedTimeStatus).toBe('rfc3161')
     expect(getCapture(pending.id)?.trustedTimeStatus).toBe('pending')
+  })
+
+  // #2610. "Couldn't get a trusted timestamp" is untrue once the stamp is in the chain, so a
+  // failure of the status update alone has its own code.
+  describe('when the status update fails', () => {
+    function refuseStatus(status: 'rfc3161' | 'pending'): void {
+      getDb().exec(
+        `CREATE TRIGGER refuse_status BEFORE UPDATE OF trusted_time_status ON captures
+         WHEN NEW.trusted_time_status = '${status}'
+         BEGIN SELECT RAISE(ABORT, 'refused'); END`
+      )
+    }
+
+    function spyOnErrors() {
+      return vi.spyOn(logger, 'error').mockImplementation(() => 'log-id')
+    }
+
+    function timestampEntries(hash: string): unknown[] {
+      return readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8')
+        .split('\n')
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line) as { type: string; captureContentHash?: string })
+        .filter((entry) => entry.type === 'timestamp' && entry.captureContentHash === hash)
+    }
+
+    function expectRefusedRefresh(call: unknown[], id: string): void {
+      expect(call).toEqual([
+        'timestampWorker',
+        'timestampWorker.status_refresh_failed',
+        { captureId: ident(id) },
+        expect.objectContaining({ message: expect.stringContaining('refused') })
+      ])
+    }
+
+    it('logs a recorded stamp whose status update failed as its own failure', async () => {
+      const { id, hash } = seedCapture('refused-after-append')
+      refuseStatus('rfc3161')
+      const logged = spyOnErrors()
+      const worker = createTimestampWorker({ requestToken: grantingRequester() })
+
+      expect(await worker.stampCapture(id)).toBe(false)
+
+      expect(resolveTrustedTime(caseDir, hash).trustedTime).toBe('rfc3161')
+      expect(timestampEntries(hash)).toHaveLength(1)
+      expect(getCapture(id)?.trustedTimeStatus).toBe('pending')
+      expect(logged.mock.calls.map((call) => call[1])).toEqual([
+        'timestampWorker.status_refresh_failed'
+      ])
+      expectRefusedRefresh(logged.mock.calls[0], id)
+    })
+
+    it('logs the same failure when a retry finds the stamp already in the chain, and then repairs the status', async () => {
+      const { id, hash } = seedCapture('refused-on-retry')
+      refuseStatus('rfc3161')
+      const logged = spyOnErrors()
+      const requestToken = grantingRequester()
+      const worker = createTimestampWorker({ requestToken })
+
+      expect(await worker.stampCapture(id)).toBe(false)
+      expect(await worker.stampCapture(id)).toBe(false)
+
+      expect(logged).toHaveBeenCalledTimes(2)
+      expectRefusedRefresh(logged.mock.calls[0], id)
+      expectRefusedRefresh(logged.mock.calls[1], id)
+      expect(getCapture(id)?.trustedTimeStatus).toBe('pending')
+
+      getDb().exec('DROP TRIGGER refuse_status')
+      expect(await worker.stampCapture(id)).toBe(true)
+
+      expect(getCapture(id)?.trustedTimeStatus).toBe('rfc3161')
+      expect(logged).toHaveBeenCalledTimes(2)
+      expect(requestToken).toHaveBeenCalledTimes(1)
+      expect(timestampEntries(hash)).toHaveLength(1)
+    })
+
+    it('logs the same failure when another attempt stamped the Capture during the request', async () => {
+      const { id, hash } = seedCapture('refused-after-race')
+      refuseStatus('rfc3161')
+      const logged = spyOnErrors()
+      const grant = grantingRequester()
+      const requestToken = vi.fn(async (contentHash: string) => {
+        const token = await grant(contentHash)
+        appendManifestEntry(caseDir, {
+          type: 'timestamp',
+          caseId,
+          captureContentHash: contentHash,
+          timestamp: '2026-05-30T09:05:00.000Z',
+          tsaToken: token.toString('base64'),
+          operatorId: getInstallationId(),
+          operatorName: 'Op',
+          toolVersion: '0.1.0'
+        })
+        return token
+      })
+      const worker = createTimestampWorker({ requestToken })
+
+      expect(await worker.stampCapture(id)).toBe(false)
+
+      expect(requestToken).toHaveBeenCalledTimes(1)
+      expect(logged).toHaveBeenCalledTimes(1)
+      expectRefusedRefresh(logged.mock.calls[0], id)
+      expect(timestampEntries(hash)).toHaveLength(1)
+      expect(getCapture(id)?.trustedTimeStatus).toBe('pending')
+    })
+
+    it.each<[string, () => void, () => Promise<Buffer>]>([
+      [
+        'the TSA request fails',
+        () => {},
+        async () => {
+          throw new Error('ENOTFOUND tsa.example.com')
+        }
+      ],
+      [
+        'the status update of an unstamped Capture fails',
+        () => refuseStatus('pending'),
+        async () => {
+          throw new Error('no request is expected')
+        }
+      ],
+      [
+        'the manifest cannot be read',
+        () => {
+          rmSync(join(caseDir, 'manifest.jsonl'))
+          mkdirSync(join(caseDir, 'manifest.jsonl'))
+        },
+        async () => {
+          throw new Error('no request is expected')
+        }
+      ]
+    ])(
+      'still says that no timestamp was obtained when the chain holds none: %s',
+      async (_, breakIt, request) => {
+        const { id } = seedCapture('no-stamp')
+        breakIt()
+        const logged = spyOnErrors()
+        const worker = createTimestampWorker({ requestToken: request })
+
+        expect(await worker.stampCapture(id)).toBe(false)
+
+        expect(logged.mock.calls).toEqual([
+          [
+            'timestampWorker',
+            'timestampWorker.stamp_failed',
+            { captureId: ident(id) },
+            expect.any(Error)
+          ]
+        ])
+        expect(logged.mock.calls[0][3]).not.toMatchObject({ message: 'no request is expected' })
+      }
+    )
   })
 
   // #1169. The privacy property the opt-out exists for is negative — that

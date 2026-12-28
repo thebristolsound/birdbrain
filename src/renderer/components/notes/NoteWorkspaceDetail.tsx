@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { ArrowRight, Camera, PanelRight, Trash2, TriangleAlert } from 'lucide-react'
-import type { Note } from '@shared/types'
+import type { Note, Tag } from '@shared/types'
 import type { MentionTargetType } from '@shared/noteDoc'
 import { captureDeletionsQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
-import { noteTagsForCaseQueryOptions } from '@renderer/lib/api/tags'
 import { choosePin } from '@renderer/components/captures/annotation/openPin'
 import { useAppStore } from '@renderer/stores/appStore'
 import { ReadFailed, failedRead } from '@renderer/components/ui'
@@ -34,6 +33,7 @@ export interface NoteWorkspaceDetailProps {
   clearDeleteRequest?: () => void
   note: Note
   notes: Note[]
+  noteTagsRead: UseQueryResult<Record<string, Tag[]>>
   flushRef: MutableRefObject<(() => Promise<boolean>) | null>
   onDelete: (id: string) => Promise<void>
 }
@@ -41,6 +41,7 @@ export interface NoteWorkspaceDetailProps {
 export function NoteWorkspaceDetail({
   note,
   notes,
+  noteTagsRead,
   flushRef,
   onDelete,
   requestDelete,
@@ -66,7 +67,6 @@ export function NoteWorkspaceDetail({
   const deletions = deletionsRead.data
   // The notice stays, in its form for a deletion nobody recorded, so the failure shows under it.
   const deletionsFailure = failedRead(['who deleted the Capture and when', deletionsRead])
-  const noteTagsRead = useQuery(noteTagsForCaseQueryOptions(note.caseId))
   const noteTagsFailure = failedRead(["the note's tags", noteTagsRead])
   // A pin's own copy is no Note, and a Note of another author can hold its id.
   const tags = note.pin?.copy ? [] : (noteTagsRead.data?.[note.id] ?? [])

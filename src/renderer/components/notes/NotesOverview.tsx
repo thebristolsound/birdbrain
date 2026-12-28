@@ -12,6 +12,7 @@ import {
   notesSearchQueryOptions,
   useNotesMutations
 } from '@renderer/lib/api/notes'
+import { noteTagsForCaseQueryOptions } from '@renderer/lib/api/tags'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
@@ -100,6 +101,11 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const notesRead = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
   const { data: allNotes = [], isLoading, refetch } = notesRead
   const notesFailure = failedRead(['notes', notesRead])
+  // Here and not in the open note, so that opening another note does not read them again (#859).
+  const noteTagsRead = useQuery({
+    ...noteTagsForCaseQueryOptions(caseId),
+    refetchOnMount: 'always'
+  })
   const search = useQuery(notesSearchQueryOptions(caseId, debouncedQuery))
   const all =
     createdNote && !allNotes.some((n) => n.id === createdNote.id)
@@ -228,6 +234,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
       key={rowKey(selected)}
       note={selected}
       notes={all}
+      noteTagsRead={noteTagsRead}
       flushRef={flushRef}
       onDelete={deleteNote}
       requestDelete={deleteRequest === rowKey(selected)}

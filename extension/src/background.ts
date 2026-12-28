@@ -35,7 +35,7 @@ import type {
   SelectionActionResponse
 } from '@extension/messages'
 
-function captureMhtml(tabId: number): Promise<Blob> {
+function saveAsMhtml(tabId: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
     chrome.pageCapture.saveAsMHTML({ tabId }, (blob) => {
       if (chrome.runtime.lastError || !blob) {
@@ -45,6 +45,18 @@ function captureMhtml(tabId: number): Promise<Blob> {
       resolve(blob)
     })
   })
+}
+
+// The first archive after the browser starts can come back with its file already gone, and the
+// upload would then fail before it sends anything. A second archive reads, so one is taken, once.
+async function captureMhtml(tabId: number): Promise<Blob> {
+  const archive = await saveAsMhtml(tabId)
+  try {
+    await archive.slice(0, 1).arrayBuffer()
+    return archive
+  } catch {
+    return saveAsMhtml(tabId)
+  }
 }
 
 function getExtensionVersion(): string {

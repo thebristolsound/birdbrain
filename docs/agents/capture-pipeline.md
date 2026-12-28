@@ -153,7 +153,8 @@ On any ingest exception the server logs, emits a `failed` event, and answers 500
 Inside the suppression boundary (below), a manual capture collects in parallel:
 
 - **MHTML** via `chrome.pageCapture.saveAsMHTML` — the browser-rendered page with its
-  subresources in one file.
+  subresources in one file. The first archive after the browser starts can come back unreadable,
+  so the extension reads one byte of it and, if that fails, archives the page once more.
 - **Tab metadata** (title) via `chrome.tabs.get`.
 - **Plain text** — `document.body.innerText`, executed in the page via `chrome.scripting`.
 - **A screenshot**, when the `captureScreenshots` setting allows: the full-page path stitches

@@ -696,3 +696,73 @@ describe('capture card acquisition boundary', () => {
     expect(sentMessages.at(-1)).toMatchObject({ type: 'UPDATE_CAPTURE_TOAST', status: 'skipped' })
   })
 })
+
+// Chrome can hand over the first archive after a start with its file already gone
+describe('a page archive that cannot be read', () => {
+  function goneArchive(): Blob {
+    const gone = (): Promise<never> => Promise.reject(new DOMException('gone', 'NotFoundError'))
+    return Object.assign(new Blob(['gone']), { slice: () => ({ arrayBuffer: gone }) })
+  }
+
+  async function startCapture(): Promise<{ archives: number; uploads: number; sent: number }> {
+    const before = {
+      archives: mhtmlCallbacks.length,
+      uploads: uploadResolvers.length,
+      sent: sentMessages.length
+    }
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
+    await flush()
+    return before
+  }
+
+  it('is taken once more, before anything is injected again, and the second is uploaded', async () => {
+    const { archives, uploads, sent } = await startCapture()
+    mhtmlCallbacks[archives](goneArchive())
+    await flush()
+    expect(mhtmlCallbacks).toHaveLength(archives + 2)
+    expect(uploadResolvers).toHaveLength(uploads)
+    // The page is still being archived, so no Birdbrain element may return to it
+    expect(sentMessages.slice(sent).map((m) => m.type)).toEqual(['PREPARE_FOR_CAPTURE'])
+
+    const second = new Blob(['second archive'])
+    mhtmlCallbacks[archives + 1](second)
+    await flush()
+    expect(uploadResolvers).toHaveLength(uploads + 1)
+    expect(vi.mocked(sendMhtmlCapture).mock.lastCall?.[0].mhtml).toBe(second)
+    uploadResolvers[uploads](UPLOAD_RESULT)
+    await flush()
+  })
+
+  it('is not taken a third time, and the capture fails when the upload cannot read it', async () => {
+    const { archives, uploads } = await startCapture()
+    mhtmlCallbacks[archives](goneArchive())
+    await flush()
+    mhtmlCallbacks[archives + 1](goneArchive())
+    await flush()
+    // fetch rejects with a TypeError, before it sends anything, when a part cannot be read
+    uploadRejecters[uploads](new TypeError('Failed to fetch'))
+    await flush()
+    expect(mhtmlCallbacks).toHaveLength(archives + 2)
+    expect(uploadResolvers).toHaveLength(uploads + 1)
+    expect(sentMessages.at(-1)).toMatchObject({ type: 'UPDATE_CAPTURE_TOAST', status: 'error' })
+  })
+
+  it('is the only reason for a second archive', async () => {
+    const readable = await startCapture()
+    const only = new Blob(['only archive'])
+    mhtmlCallbacks[readable.archives](only)
+    await flush()
+    expect(mhtmlCallbacks).toHaveLength(readable.archives + 1)
+    expect(vi.mocked(sendMhtmlCapture).mock.lastCall?.[0].mhtml).toBe(only)
+    uploadResolvers[readable.uploads](UPLOAD_RESULT)
+    await flush()
+
+    // Chrome refusing to archive the page at all still fails the capture at once
+    const refused = await startCapture()
+    mhtmlCallbacks[refused.archives](undefined as unknown as Blob)
+    await flush()
+    expect(mhtmlCallbacks).toHaveLength(refused.archives + 1)
+    expect(uploadResolvers).toHaveLength(refused.uploads)
+    expect(sentMessages.at(-1)).toMatchObject({ type: 'UPDATE_CAPTURE_TOAST', status: 'error' })
+  })
+})

@@ -367,6 +367,19 @@ shared=0
 [ -s "$tmp/lineage-cases.txt" ] && shared=1
 [ "$(jq -n '${JQ_SHARED_SIGNAL}' "$manifest_entries" 2>/dev/null)" = true ] && shared=1
 
+# The end of ${stepRef(4)}, which waits for the signal above. A Case that held no
+# evidence has an empty manifest, and its export entry is the first entry of the
+# chain, so ${stepRef(5)} decides on that entry. An empty chain is a failure anywhere else.
+entry_decides=0
+if [ "$expect" -eq 0 ]; then
+  if [ "$shared" -eq 0 ] && [ -f "$EXPORT_ENTRY_FILE" ] && [ ! -s "$MANIFEST_FILE" ]; then
+    entry_decides=1
+    note "$MANIFEST_FILE holds no entries, so ${stepRef(5)} checks that $EXPORT_ENTRY_FILE is the first entry of the chain"
+  else
+    fail "$MANIFEST_FILE holds no entries"
+  fi
+fi
+
 newer_entry_filter='${JQ_NEWER_ENTRY}'
 roster_filter='${JQ_ROSTER}'
 foreign_case_filter='${JQ_FOREIGN_CASE}'
@@ -610,6 +623,12 @@ walk_case() {
       continue
       ;;
     esac
+    # Writing an unsigned entry needs no key, so a chain in which no entry is
+    # signed is not this member's word, and nothing in it is accepted.
+    if [ "$cc_count" -gt 0 ] && [ "$cc_signed" -eq 0 ]; then
+      fail "\${wk_prefix}$wk_path (member $wk_code): chain of $wk_id: no entry in it is signed, so anyone could have written it"
+      continue
+    fi
     note "\${wk_prefix}$wk_path: member $wk_code ($wk_id), $cc_count entr(ies) verified under the key the Owner's member-add for it carries (SHA-256 $(sha256_of "$wk_key"))"
     if [ -n "$wk_case_id" ]; then
       wk_foreign=$(jq -rs --arg caseId "$wk_case_id" "$foreign_case_filter" "$wk_lines") ||
@@ -901,12 +920,20 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # Record and PDF wherever that entry carries their hashes. In a Shared Case package
 # it also means that every other member's chain the package carries verifies,
 # to its last line and by that same rule, under the key the member-add for that
-# member in its Case Owner's chain carries; that every merge entry names an
+# member in its Case Owner's chain carries, and is empty or holds a signed
+# entry; that the package has its export entry; that every merge entry names an
 # entry of the chain it names with that entry's entryHash; and that each
 # member's exhibits that are active and in scope match the chain their author
-# signed. A line that begins with a byte-order mark, that holds a NUL byte, or
-# that holds a value spelled outside the JSON grammar or more than one value,
-# fails as Invalid JSON, as it does in the Birdbrain verifier, in ${ROOT.manifest}
+# signed. An empty ${ROOT.manifest} passes only beside an export entry that
+# verifies as the first entry of the chain, declares no scope, names the Case
+# the index names and signed the Package Hash of the index's list of files, and an
+# index that lists no exhibit and no file in a subfolder. This does not prove that
+# the folder holds no other file. Apart from a member chain, a lineage chain or a
+# token file, no verifier reports a file that the index does not list.
+# Nor does it show which package this is: an earlier one of the same Case, sent
+# later, is still genuine. A line that begins with a byte-order mark, that holds a
+# NUL byte, or that holds a value spelled outside the JSON grammar or more than
+# one value, fails as Invalid JSON, as it does in the Birdbrain verifier, in ${ROOT.manifest}
 # and in every member chain. Every read of a member chain after its check takes
 # the lines that check verified, every whole-file read of ${ROOT.manifest} after
 # ${stepRef(4)} takes a copy jq wrote, and a copy of either that jq does not finish is
@@ -917,8 +944,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # silence, and so is an exhibit whose signed tokens all attest something else. A
 # token passed over on the way is expected absent, and so is a deleted or
 # out-of-selection capture's token, exactly like its page and screenshot. What
-# exit 0 does NOT mean: it does not recompute a package-wide hash the way the binary verifier
-# does, so no check here binds a document with no signed entry of its own
+# exit 0 does NOT mean: beside a ${ROOT.manifest} that holds entries it does not
+# recompute the Package Hash the way the binary verifier does, so no check here
+# binds a document with no signed entry of its own
 # (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}) beyond the unsigned
 # index, and evidence.json, which that index does not list, is not hashed by
 # any step. Nor does it mean the
@@ -1319,9 +1347,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   head_hash=$(field "$line" '.entryHash')
   expect=$((expect + 1))
 done <"$MANIFEST_FILE"
-if [ "$expect" -eq 0 ]; then
-  fail "$MANIFEST_FILE holds no entries"
-else
+if [ "$expect" -gt 0 ]; then
   note "$expect entr(ies) linked from index 0"
   note "index 0 prevHash is not compared: a chain continued from an imported case carries the source head there"
 fi
@@ -1352,6 +1378,15 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
     fail "$EXPORT_ENTRY_FILE is not valid JSON: jq cannot parse it, so its declared scope cannot be trusted"
   elif [ "$entry_ok" -eq 0 ]; then
     fail "$EXPORT_ENTRY_FILE does not verify against the enclosed key and the chain head, so its declared scope cannot be trusted"
+  # Any signed entry of the chain passes the checks above once the entries from
+  # it on are cut off, so the entry must also be the export entry of this very
+  # package, as the Birdbrain verifier requires.
+  elif [ "$(field "$export_entry" '.type == "export"')" != true ]; then
+    fail "$EXPORT_ENTRY_FILE is a $(field "$export_entry" '.type') entry, not an export entry, so it declares no scope and entries may have been removed from the end of the chain"
+  elif [ "$(field "$export_entry" ".index == $expect")" != true ]; then
+    fail "$EXPORT_ENTRY_FILE declares index $(field "$export_entry" '.index'), but the entry after the last line of $MANIFEST_FILE has position $expect, so it does not continue the chain"
+  elif [ "$(field "$export_entry" '.exportClass == "working-copy"')" != false ]; then
+    fail "$EXPORT_ENTRY_FILE records the export of a working copy, not of an evidence package"
   elif [ "$(field "$export_entry" '.scope // empty')" = 'selection' ]; then
     selection=$(field "$export_entry" '.captureIds[]')
     have_selection=1
@@ -1360,6 +1395,46 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
   else
     scope_kind=whole
     note "$EXPORT_ENTRY_FILE verifies and declares a whole-case package"
+  fi
+  # An emptied package can hold the genuine first export entry of its Case, so
+  # the index must list no Exhibit either, and no file in a subfolder, where the
+  # export puts every file of an Exhibit. It can also hold the first export
+  # entry of another Case, so both files must name the same one. An entry that
+  # declares a selection says that the Case held exhibits. The index is unsigned,
+  # so its list of files must also be the one whose Package Hash the entry signed.
+  # This is the one place the script recomputes that hash.
+  if [ "$entry_decides" -eq 1 ] && [ -n "$scope_kind" ]; then
+    if ! indexed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' "$EVIDENCE_INDEX_FILE" 2>/dev/null); then
+      fail "$MANIFEST_FILE holds no entries, and the exhibits $EVIDENCE_INDEX_FILE lists could not be read"
+    elif [ -n "$indexed" ]; then
+      fail "$MANIFEST_FILE holds no entries, but $EVIDENCE_INDEX_FILE lists $indexed, so entries were removed from the chain"
+    elif ! enclosed=$(jq -rn '${VERIFY_RECIPES.indexedSubfolderFilter}' "$EVIDENCE_INDEX_FILE" 2>/dev/null); then
+      fail "$MANIFEST_FILE holds no entries, and the files $EVIDENCE_INDEX_FILE lists could not be read"
+    elif [ -n "$enclosed" ]; then
+      fail "$MANIFEST_FILE holds no entries, but $EVIDENCE_INDEX_FILE lists files in a subfolder: $enclosed, so entries were removed from the chain"
+    elif ! case_stated=$(jq -rn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
+      '${VERIFY_RECIPES.emptyCaseFilter}' 2>/dev/null); then
+      fail "$MANIFEST_FILE holds no entries, and the Case $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE name could not be read"
+    else
+      case "$case_stated" in
+      '${VERIFY_RECIPES.emptyCaseStated}'*)
+        if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
+          '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then
+          fail "the list of files in $EVIDENCE_INDEX_FILE could not be read, so the signed Package Hash cannot be compared"
+        elif [ "\${listed_files#\\[}" = "$listed_files" ]; then
+          fail "$listed_files, so the signed Package Hash cannot be compared"
+        elif [ "$(printf '%s' "$listed_files" | sha256_stdin)" != "$(field "$export_entry" '.packageHash')" ]; then
+          fail "the list of files in $EVIDENCE_INDEX_FILE does not match the Package Hash that $EXPORT_ENTRY_FILE signed, so this is not the package that entry was signed for"
+        else
+          note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated. Compare both with what you were told about the Case: $EVIDENCE_INDEX_FILE is unsigned."
+        fi
+        ;;
+      '${VERIFY_RECIPES.emptyCaseSelection}')
+        fail "$MANIFEST_FILE holds no entries, but $case_stated, so entries were removed from the chain"
+        ;;
+      *) fail "$case_stated, so nothing signed says that this Case held no evidence" ;;
+      esac
+    fi
   fi
 else
   # #853: absent is not automatically old, and it must not be silent either.
@@ -1388,7 +1463,13 @@ else
     fail "$EXPORT_ENTRY_FILE is missing: $EVIDENCE_INDEX_FILE states schema version \${era#sealed }, and Birdbrain seals every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} with a signed export entry, so either the file was removed or the index was changed"
     ;;
   'pre '*)
-    note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed, and entries may have been removed from the end of the chain"
+    # Birdbrain wrote export entries before it wrote Shared Cases, so the index
+    # version excuses no Shared Case package.
+    if [ "$shared" -eq 1 ]; then
+      fail "$EXPORT_ENTRY_FILE is missing from a Shared Case package: Birdbrain seals every one with a signed export entry, so the file was removed, and entries may have been removed from the end of the chain"
+    else
+      note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed, and entries may have been removed from the end of the chain"
+    fi
     ;;
   *)
     fail "$EXPORT_ENTRY_FILE is missing and $EVIDENCE_INDEX_FILE states no readable schema version - absent, not a number, or not a positive whole number - so the era that would excuse the absence cannot be read, and the Birdbrain verifier rejects such an index outright"
@@ -1790,8 +1871,10 @@ if [ "$required_tokens" -eq 0 ] && [ "$receipt_tokens" -eq 0 ]; then
     note 'the signed manifest carries no RFC 3161 token, so it makes no trusted-time claim'
   fi
 elif [ ! -f "$TSA_ROOT" ]; then
-  note "$TSA_ROOT is absent: this case was configured with a non-default timestamp authority"
-  note "obtain that authority's own root and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile"
+  # The export encloses the root by the setting at export, whichever authority
+  # signed the token, so nothing here says who that was.
+  note "$TSA_ROOT is absent: Birdbrain was set to a non-default authority at export, and no anchor is bundled"
+  note "obtain the root of the authority that signed the token yourself and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile"
   incomplete "$((required_tokens + receipt_tokens)) signed token(s) were not verified: no anchor is enclosed for this script to name"
 elif openssl x509 -in "$TSA_ROOT" -noout -subject -issuer -fingerprint -sha256 \\
   >"$tmp/anchor.txt" 2>&1; then
@@ -1948,7 +2031,13 @@ else
   printf 'RFC 3161 token, so this package makes no trusted-time claim for you to check.\\n'
 fi
 printf 'The signatures show which key signed each signed entry, not who held the key.\\n'
-printf 'No check here binds ${ROOT.report}, ${ROOT.certification} or any ${ROOT.notes} beyond\\n'
-printf 'the unsigned index.\\n'
+if [ "$entry_decides" -eq 1 ]; then
+  # ${sentenceStart(stepRef(5))} matched the Package Hash, which covers every file of the index's list.
+  printf 'The Package Hash that ${ROOT.exportEntry} signed binds the files that ${ROOT.evidenceIndex} lists.\\n'
+  printf 'The folder may hold a file that the index does not list.\\n'
+else
+  printf 'No check here binds ${ROOT.report}, ${ROOT.certification} or any ${ROOT.notes} beyond\\n'
+  printf 'the unsigned index.\\n'
+fi
 exit 0
 `

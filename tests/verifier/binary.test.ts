@@ -994,6 +994,43 @@ describe.skipIf(!haveBinary)('built verifier binary', () => {
     rmSync(launderDir, { recursive: true, force: true })
   })
 
+  // #2475: the export entry's row says why an empty manifest passes.
+  it('exits 0 on the package of a Case that held no evidence, and says so', async () => {
+    const { id } = createCase({ name: 'No evidence', description: '' })
+    const outputPath = join(tempDir, 'no-evidence.zip')
+    await generateReport(
+      id,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: true,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath
+      },
+      createCaptureLifecycle({
+        selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
+      })
+    )
+    const dir = join(tempDir, 'no-evidence')
+    unzipToDir(outputPath, dir)
+
+    const proc = spawnSync(binaryPath, [dir], { encoding: 'utf-8' })
+    expect(proc.status, proc.stdout + proc.stderr).toBe(0)
+    expect(proc.stdout).toContain('RESULT: PASS')
+    const { timestamp } = JSON.parse(readFileSync(join(dir, 'export-entry.json'), 'utf-8')) as {
+      timestamp: string
+    }
+    expect(proc.stdout).toContain(
+      '[PASS] export entry — the Case held no evidence at export. The signed entry names Case ' +
+        `${id} and the time ${timestamp}\n`
+    )
+  })
+
   it('exits 1 with a FAIL report on a tampered package', () => {
     const tamperDir = mkdtempSync(join(tmpdir(), 'bb-bintamper-'))
     // Copy the good package then mutate one MHTML byte.

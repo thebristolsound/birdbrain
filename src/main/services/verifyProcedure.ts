@@ -107,6 +107,80 @@ export const VERIFY_RECIPES = {
   // The entry schema rejects it, null included, so has() and not a null test.
   malformedTokenFilter:
     'select(.type == "timestamp" and has("tsaToken") and (.tsaToken | type) != "string")',
+  // Run with `jq -rn`: the ids of the Exhibits the unsigned index lists, on one
+  // line, which is empty when it lists none (#2475). A row whose id is absent or
+  // holds nothing a shell would keep is named in words, so a row always prints.
+  // A file that is empty, has no list of captures, or has `exhibits` that is no
+  // list is an error, never an index that lists none. Version 1 of the index has
+  // no `exhibits`.
+  indexedExhibitsFilter: String.raw`[inputs]
+  | if length != 1 or (.[0].captures | type) != "array" then error("no list of captures")
+    elif (.[0] | has("exhibits")) and (.[0].exhibits | type) != "array" then
+      error("exhibits is not a list")
+    else [.[0] | .captures[], (.exhibits // [])[]
+      | if .id == null then "" else .id | tostring end
+      | if any(explode[]; . > 32) then . else "an exhibit with no id" end]
+      | unique | join(", ") end`,
+  // Run the same way: the enclosed files the unsigned index lists in a subfolder.
+  // The export puts every file of an exhibit in one, and none of the documents a
+  // Case that held no evidence has. A list that cannot be read is an error.
+  indexedSubfolderFilter: String.raw`[inputs]
+  | if length != 1 or (.[0].artifacts | type) != "array" then error("no list of files")
+    else [.[0].artifacts[].path | if type != "string" then error("a file with no path")
+      else select(contains("/")) end] | unique | join(", ") end`,
+  // Run with `jq -rn`, the unsigned index slurped as $index and the export entry
+  // as $entry. An empty chain has no hash that ties the entry to it, so the Case
+  // both files name must do that. Prints the signed Case and time, or what is
+  // wrong, which never begins with emptyCaseStated. Both are printed because a
+  // genuine package of another Case, or an earlier one of this Case, passes every
+  // check, and only the reader can tell. The export refuses
+  // a selection of nothing, so an entry that declares one never came from a Case
+  // that held no evidence: that prints emptyCaseSelection. An export of a whole
+  // Case writes neither `scope` nor `captureIds`, so either key with any other
+  // value prints emptyCaseScope.
+  emptyCaseFilter: String.raw`def stated: type == "string" and . != "";
+    if ($index | length) != 1 or ($entry | length) != 1 then error("not one JSON value")
+    else $index[0].case.id as $case | $entry[0].caseId as $signed | $entry[0].timestamp as $time
+      | if $entry[0].scope == "selection" then
+          "${PACKAGE_ROOT_FILES.exportEntry} declares a selection of exhibits"
+        elif ($entry[0] | has("scope") or has("captureIds")) then
+          "${PACKAGE_ROOT_FILES.exportEntry} holds a scope or captureIds that no export of a whole Case writes"
+        elif ($signed | stated | not) then "${PACKAGE_ROOT_FILES.exportEntry} names no Case"
+        elif ($case | stated | not) then "${PACKAGE_ROOT_FILES.evidenceIndex} names no Case"
+        elif $signed != $case then
+          "${PACKAGE_ROOT_FILES.exportEntry} names Case \($signed), but ${PACKAGE_ROOT_FILES.evidenceIndex} names Case \($case)"
+        elif ($time | stated | not) then "${PACKAGE_ROOT_FILES.exportEntry} states no time"
+        else "The signed entry names Case \($signed) and the time \($time)" end
+    end`,
+  emptyCaseStated: 'The signed entry names Case ',
+  emptyCaseSelection: `${PACKAGE_ROOT_FILES.exportEntry} declares a selection of exhibits`,
+  emptyCaseScope: `${PACKAGE_ROOT_FILES.exportEntry} holds a scope or captureIds that no export of a whole Case writes`,
+  // Run with `jq -cSrn` and the same two files (#2657). Prints the list of files the
+  // index states as canonicalStringify writes it in packageHash(), or, in words,
+  // why it cannot, which never begins with `[`. The SHA-256 of the list is the
+  // Package Hash. A row is cut to the three fields the package verifier reads.
+  // canonicalJson.ts says what makes `jq -cS` write the same bytes. A path is not
+  // held to it: jq escapes U+007F and replaces a lone surrogate, and it sorts by
+  // code point, not by UTF-16 unit. Nor is a size that is no whole number. The
+  // documents of an empty Case have neither, so both are refused, not hashed.
+  // `+ 0` prints 1.0e3 as 1000, which jq 1.7 keeps as it is spelled.
+  packagedFilesFilter: String.raw`def plain: all(explode[]; . > 31 and . < 127);
+    if ($index | length) != 1 or ($entry | length) != 1 then error("not one JSON value")
+    else $entry[0].packageHash as $signed | $index[0].artifacts as $files
+      | if $signed == null then "${PACKAGE_ROOT_FILES.exportEntry} holds no packageHash"
+        elif ($signed | type) != "string" or ($signed | length) != 64
+          or ($signed | all(explode[]; (. > 47 and . < 58) or (. > 96 and . < 103)) | not) then
+          "the packageHash of ${PACKAGE_ROOT_FILES.exportEntry} is not 64 lower-case hexadecimal characters"
+        elif ($files | type) != "array" then "${PACKAGE_ROOT_FILES.evidenceIndex} holds no list of files"
+        elif any($files[]; type != "object" or (.path | type) != "string"
+          or (.sha256 | type) != "string" or (.sizeBytes | type) != "number") then
+          "${PACKAGE_ROOT_FILES.evidenceIndex} lists a file without its path, sha256 or sizeBytes"
+        else [$files[] | {path, sha256, sizeBytes: (.sizeBytes + 0)}]
+          | if all(.[]; (.path | plain) and (.sha256 | plain)
+              and (.sizeBytes | . >= 0 and . <= 9007199254740991 and . == floor)) then sort_by(.path)
+            else "${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose path, sha256 or sizeBytes Birdbrain does not write" end
+        end
+    end`,
   // Prints the message imprint of the token file $1, in lower case, with $2 as
   // scratch, and fails on a file that yields none (#1517). The first OCTET
   // STRING of a token is its TSTInfo, and the first one of that is the imprint.

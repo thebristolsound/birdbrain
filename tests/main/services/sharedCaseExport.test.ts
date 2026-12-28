@@ -70,6 +70,7 @@ import { HAS_OPENSSL } from '../../helpers/openssl'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
+import { chainText } from '../../helpers/unsignedChain'
 import { checkConformance } from '../../helpers/verifyConformance'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
@@ -2283,6 +2284,72 @@ describe('Shared Case export, import and fork (#1511)', () => {
         `chain-broken: chain of ${PEER_ID} (RP): Invalid signature`,
         `merge-head-mismatch: ${merge}`
       ])
+    })
+
+    // #2658: writing an unsigned entry needs no key, so a chain with no signed one is refused.
+    // Each chain keeps its merge, which names the entries that were replaced, so the findings
+    // hold more than the one asserted here.
+    const unsignedChain = (id: string, by: ReturnType<typeof operator>): string =>
+      chainText([
+        {
+          type: 'capture',
+          captureId: 'forged-capture',
+          caseId: id,
+          url: 'https://forged.example/',
+          timestamp: TIME,
+          contentHash: 'e'.repeat(64),
+          sizeBytes: 10,
+          ...by,
+          schemaVersion: 1
+        }
+      ])
+    const NONE_SIGNED = 'no entry in it is signed, so anyone could have written it'
+
+    it("fails a fork's lineage chain rewritten with no signed entry", async () => {
+      memberReplica()
+      const out = join(tempDir, 'fork.birdbrain')
+      await exportCaseArchive(caseId, out)
+      deleteCase(caseId)
+      const { newCaseId } = await importCaseArchive(out)
+      const { dir } = await exportPackage(newCaseId)
+      const lineage = lineageChainPath(caseId, localId)
+      writeFileSync(join(dir, lineage), unsignedChain(caseId, LOCAL()))
+      reindex(dir, lineage)
+
+      const run = runVerifyScript(dir)
+      expect(run.status, run.output).toBe(1)
+      expect(findings(run.output, 'FAIL')).toContain(
+        `FAIL [step 4a] lineage Case ${caseId}: ${lineage} (member RP): chain of ${localId}: ` +
+          NONE_SIGNED
+      )
+      expect(sharedCaseFailures(dir)).toContain(
+        `chain-broken: lineage Case ${caseId}: chain of ${localId} (RP): ${NONE_SIGNED}`
+      )
+    })
+
+    it("fails a revoked member's chain rewritten with no signed entry", async () => {
+      ownerReplica((owner) => {
+        owner.append({
+          type: 'member-revoke',
+          caseId,
+          memberInstallationId: PEER_ID,
+          timestamp: TIME,
+          ...LOCAL(),
+          schemaVersion: 4
+        })
+      })
+      const { dir } = await exportPackage()
+      writeFileSync(join(dir, peerChain), unsignedChain(caseId, PEER))
+      reindex(dir, peerChain)
+
+      const run = runVerifyScript(dir)
+      expect(run.status, run.output).toBe(1)
+      expect(findings(run.output, 'FAIL')).toContain(
+        `FAIL [step 4a] ${peerChain} (member RP): chain of ${PEER_ID}: ${NONE_SIGNED}`
+      )
+      expect(sharedCaseFailures(dir)).toContain(
+        `chain-broken: chain of ${PEER_ID} (RP): ${NONE_SIGNED}`
+      )
     })
 
     // A shell `read` loop skips a last line with no newline after it, and jq

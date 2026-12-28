@@ -7,6 +7,7 @@ import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
+import { extractRunbookBlocks } from '../../helpers/runbookBlocks'
 
 // ADR-0023: the package names the manifest schema version it needs and where a
 // current verifier is, so a recipient holding an old verifier learns it from
@@ -128,6 +129,43 @@ describe('buildVerifyRunbook', () => {
     )
   })
 
+  // Some shells stop at a file pattern that matches nothing, and most packages hold no member
+  // or lineage chain. In each block the patterns stand in quotes, for `find`.
+  it('names no chain by an unquoted file pattern in the receipt and merge-head blocks', () => {
+    const blocks = extractRunbookBlocks(render(3)).filter(
+      ({ code }) => code.includes('receipt=$(mktemp)') || code.includes('echo "head OK')
+    )
+    expect(blocks).toHaveLength(2)
+    for (const { code } of blocks) {
+      expect(code).toContain(
+        "find . -path './manifest.*.jsonl' -o -path './lineage/*/manifest.*.jsonl'"
+      )
+      // A comment, or a `case` pattern, which is matched against text and never against files.
+      const unquoted = code
+        .split('\n')
+        .filter((line) => !/^ *#|\bcase\b|;;$/.test(line))
+        .join('\n')
+        .replace(/'[^']*'/g, '')
+        .replace(/\$\{[^}]*\}/g, '')
+      expect(unquoted).not.toContain('*')
+    }
+  })
+
+  it('says below the receipt and merge-head blocks what CHAINS NOT LISTED means', () => {
+    const text = prose(render(3))
+    expect(text).toContain(
+      'On `CHAINS NOT LISTED` it exits non-zero as well: `find` did not read the whole package ' +
+        'or the list could not be written, so a chain can be missing from the result.'
+    )
+    expect(belowBlock(render(3), 'echo "head OK')).toBe(
+      'The block exits non-zero on any `head MISMATCH`, and on `CHAIN UNREADABLE`, for a chain ' +
+        '`jq` fails on, even when every head it could read matches. It also exits non-zero on ' +
+        '`CHAIN MISSING OR EMPTY`, when `manifest.jsonl` is missing or holds no JSON object, and ' +
+        'on `CHAINS NOT LISTED`, when `find` did not read the whole package or the list could ' +
+        'not be written, so a chain can be missing from the result.'
+    )
+  })
+
   // #2203: verifyRunbookExecution.test.ts runs both blocks on each such manifest.
   it('states below the derived-file block that both exhibit blocks fail on an unread manifest', () => {
     expect(belowBlock(render(3), `select(.type == "derivation")'`)).toBe(
@@ -194,7 +232,8 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain(
       'The checks do not show that a page was genuine, and they do not constrain the Operator, who ' +
         "holds this installation's signing key (see Trust model). No step here binds " +
-        '`report.html`, `certification.html` or `notes.md` beyond the unsigned index.'
+        '`report.html`, `certification.html` or `notes.md` beyond the unsigned index, ' +
+        'except in the package of a Case that held no evidence (see Trust model).'
     )
     expect(runbook).toContain(
       'The Operator holds that key and can write a new chain that passes every step here.'
@@ -205,7 +244,40 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain('It dates that hash only, not the Manifest Entry')
     expect(runbook).toContain(
       "no step here can re-derive the index's rows for `report.html`, `certification.html` or " +
-        '`notes.md`.'
+        '`notes.md`. Only in the package of a Case that held no evidence does a step check those ' +
+        'rows against a signed hash (see below).'
+    )
+  })
+
+  // The enclosed script and the written block recompute the Package Hash for that package alone.
+  it('says where a step recomputes the Package Hash, and what that leaves open', () => {
+    const unlisted =
+      'Apart from a member chain, a lineage chain or a token file, no verifier reports a file that ' +
+      'the index does not list.'
+    expect(runbook).toContain(
+      "which Birdbrain's verifier checks. The steps here recompute it only for the package of a " +
+        'Case that held no evidence (see Trust model) |'
+    )
+    expect(runbook).toContain(
+      '`PACKAGE HASH NOT COMPARED` when the `packageHash` is missing or malformed, or a row of the ' +
+        'list is malformed. A list that is absent, or a row with no `path`, prints ' +
+        '`INDEX UNREADABLE` from an earlier check. When `sha256sum` is missing or prints nothing, ' +
+        'the block prints `PACKAGE HASH NOT COMPARED` too.'
+    )
+    expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
+    expect(runbook).toContain(
+      'a genuine package of another Case, or an earlier one of this Case, passes too.'
+    )
+    // The sentences before it are about the export entry.
+    expect(runbook).toContain(
+      'Case. The package fails as well when the `caseId` of the entry is absent or is not'
+    )
+    const comment = VERIFY_SCRIPT.replace(/\n# /g, ' ')
+    expect(comment).toContain(
+      `This does not prove that the folder holds no other file. ${unlisted}`
+    )
+    expect(comment).toContain(
+      'beside a manifest.jsonl that holds entries it does not recompute the Package Hash'
     )
   })
 
@@ -260,10 +332,66 @@ describe('what the verification documents say a check proves', () => {
     )
   })
 
+  // #2657: the requirements verify.sh and the package verifier apply to export-entry.json.
+  it('states what an export entry needs beside its signature, entryHash and prevHash', () => {
+    expect(runbook).toContain(
+      'and its `prevHash` must equal the `entryHash` of the **last line** of `manifest.jsonl`. ' +
+        'Its `type` must be `export`, its `index` must equal the number of entries in ' +
+        '`manifest.jsonl`, and its `exportClass` must not be `working-copy`.'
+    )
+    expect(runbook).toContain(
+      'When `export-entry.json` is missing, the paragraphs on `schemaVersion` below say what ' +
+        'its absence means.'
+    )
+  })
+
   it('says that entries may be gone from the end of a chain with no export entry', () => {
     expect(runbook).toContain(
       'Entries may also have been removed from the end of the chain: with no export entry, a ' +
         'chain cut short with its signatures kept can pass every step here.'
+    )
+  })
+
+  // #2658: the two rules both verifiers apply to a Shared Case package.
+  it('states what a Shared Case package needs beside its signatures', () => {
+    expect(runbook).toContain(
+      '**A Shared Case package always has an export entry**, whatever version its index states, ' +
+        'because Birdbrain wrote export entries before it wrote Shared Cases. A Shared Case ' +
+        "package with no `export-entry.json` fails in Birdbrain's verifier and in `verify.sh`"
+    )
+    expect(runbook).toContain(
+      "**Another member's chain that holds entries must hold a signed one**, and so must a " +
+        'lineage chain and the chain of a revoked member.'
+    )
+    expect(runbook).toContain('Such a chain fails the package, and nothing in it is accepted.')
+    expect(runbook).toContain('An empty chain passes, because its member has written nothing.')
+  })
+
+  // #2475: when an empty manifest is the chain of a Case that held no evidence.
+  it('states the one case in which a manifest may hold no entries, and what to run on it', () => {
+    expect(runbook).toContain(
+      'The one exception is an empty `manifest.jsonl` beside an `export-entry.json` that is an ' +
+        '`export` entry with `index` 0 and an empty `prevHash`'
+    )
+    expect(runbook).toContain(
+      'The later blocks have no entry to read. Five of them print `CHAIN MISSING OR EMPTY` and ' +
+        'exit non-zero on an empty `manifest.jsonl`, which is a failure for every other ' +
+        'package: the two in step 5 on exhibits of other kinds and on derived files, the one in ' +
+        'step 6 that reads token imprints, the one on receipt stamps and the one on `merge` ' +
+        'heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
+        'prints nothing and exits 0.'
+    )
+    // verify.sh prints the same advice; verifyRunbookExecution.test.ts pins its line.
+    expect(runbook).toContain(
+      'Compare both with what you were told about the Case: `evidence.json` is unsigned'
+    )
+    expect(runbook).toContain(
+      'An empty `manifest.jsonl` also fails the package when `export-entry.json` is absent, ' +
+        'whatever version the index states'
+    )
+    expect(runbook).toContain(
+      'An export entry that declares `scope: "selection"` shows the same, because Birdbrain ' +
+        'exports no selection of nothing.'
     )
   })
 

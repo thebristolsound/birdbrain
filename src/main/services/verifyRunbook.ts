@@ -105,7 +105,8 @@ timestamped exhibit that is active and in scope, and of each receipt stamp on a
 \`merge\` entry. The checks do not show that a page was genuine, and they do not
 constrain the Operator, who holds this installation's signing key (see Trust
 model). No step here binds \`${ROOT.report}\`, \`${ROOT.certification}\` or
-\`${ROOT.notes}\` beyond the unsigned index.
+\`${ROOT.notes}\` beyond the unsigned index, except in the package of a Case that
+held no evidence (see Trust model).
 
 ## One command — \`${ROOT.verifyScript}\`
 
@@ -171,7 +172,11 @@ any other type unsigned. List the entries that carry no signature, and those of
 them that fail, with:
 
 \`\`\`sh
-jq -rn 'def unsigned: (.signature // "") == "";
+if [ -e ${ROOT.manifest} ] && [ ! -s ${ROOT.manifest} ] &&
+  jq -e '.type == "export" and .index == 0 and .prevHash == ""' ${ROOT.exportEntry} >/dev/null; then
+  echo "${ROOT.manifest} holds no entries, so ${ROOT.exportEntry} decides"
+else
+  jq -rn 'def unsigned: (.signature // "") == "";
   [inputs] as $all
   | [$all[] | select(unsigned)] as $unsigned
   | [$unsigned[] | .index as $n | select(.schemaVersion != 1
@@ -183,10 +188,14 @@ jq -rn 'def unsigned: (.signature // "") == "";
     (if ($all | length) == 0 then error("the manifest holds no entries")
      elif ($bad | length) > 0 then error("an unsigned entry fails the package")
      else empty end)' ${ROOT.manifest}
+fi
 \`\`\`
 
 The command exits non-zero when an unsigned entry fails the package, and when
-\`${ROOT.manifest}\` holds no entries.
+\`${ROOT.manifest}\` holds no entries. The one exception is an empty
+\`${ROOT.manifest}\` beside an \`${ROOT.exportEntry}\` that is an \`export\` entry
+with \`index\` 0 and an empty \`prevHash\`: the command then prints that the
+export entry decides (see **A Case that held no evidence** below).
 
 **A chain in which no entry is signed.** Writing an unsigned entry needs no key.
 So when the command above prints \`0 of\` a number of entries, anyone could have
@@ -207,7 +216,8 @@ verifier rejects that; a hand check should too.
 \`${ROOT.evidenceIndex}\` is an **unsigned convenience index**. Do not trust it on its
 own. ${sentenceStart(stepRef(5))} checks the exhibit files against hashes in the chain, not in this
 index, and no step here can re-derive the index's rows for \`${ROOT.report}\`,
-\`${ROOT.certification}\` or \`${ROOT.notes}\`.
+\`${ROOT.certification}\` or \`${ROOT.notes}\`. Only in the package of a Case that held no
+evidence does a step check those rows against a signed hash (see below).
 
 The signing key belongs to the installation that wrote this package, and
 \`${ROOT.signingPublicKey}\` is its public half. A signature shows that whoever held
@@ -242,11 +252,137 @@ the manifest copy is sealed just before the entry is appended to the live case
 manifest. Verify it exactly like a manifest line before using anything in it:
 its \`signature\` with the ${stepRef(2)} recipe, its \`entryHash\` with the ${stepRef(3)}
 recipe, and its \`prevHash\` must equal the \`entryHash\` of the **last line** of
-\`${ROOT.manifest}\`. Once verified, its \`scope\` / \`captureIds\` fields are the
+\`${ROOT.manifest}\`. Its \`type\` must be \`export\`, its \`index\` must equal the
+number of entries in \`${ROOT.manifest}\`, and its \`exportClass\` must not be
+\`working-copy\`. A signed entry of another type passes the other checks when the
+chain is cut off just before it. Once verified, its \`scope\` / \`captureIds\` fields are the
 authoritative statement of what this package encloses: \`scope: "selection"\`
 means the operator deliberately exported a subset, and \`captureIds\` lists
 exactly the captures whose files are enclosed. The manifest still covers the
 whole case — the chain is never sliced.
+
+This block checks the \`type\`, \`exportClass\`, \`index\` and \`prevHash\`:
+
+\`\`\`sh
+failed=0
+if [ ! -e ${ROOT.manifest} ]; then
+  echo "CHAIN MISSING: ${ROOT.manifest}"; failed=1
+elif ! held=$(jq -n '[inputs | objects] | length' ${ROOT.manifest}); then
+  echo "CHAIN UNREADABLE: ${ROOT.manifest}"; failed=1
+# White space gives the file a size and no entry. Only a file of no size can be an empty chain.
+elif [ "$held" = 0 ] && [ -s ${ROOT.manifest} ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest} holds no entry"; failed=1
+elif [ ! -s ${ROOT.exportEntry} ]; then
+  echo "EXPORT ENTRY MISSING OR EMPTY: ${ROOT.exportEntry}"; failed=1
+elif ! faults=$(jq -rn --slurpfile chain ${ROOT.manifest} '[inputs] as $read | $read[0] as $entry
+    | if ($read | length) != 1 or ($entry | type) != "object" then "it is not one JSON object"
+      else
+        (if $entry.type != "export" then "its type is \\($entry.type), not export" else empty end),
+        (if $entry.exportClass == "working-copy" then "it records a working copy" else empty end),
+        (if $entry.index != ($chain | length)
+          then "its index is \\($entry.index), and the manifest holds \\($chain | length) entries"
+          else empty end),
+        (if $entry.prevHash != (if ($chain | length) == 0 then "" else $chain[-1].entryHash end)
+          then "its prevHash is not the entryHash of the last line of the manifest"
+          else empty end)
+      end' ${ROOT.exportEntry}); then
+  echo "EXPORT ENTRY NOT CHECKED: jq failed on ${ROOT.exportEntry} or ${ROOT.manifest}"; failed=1
+elif [ -n "$faults" ]; then
+  echo "EXPORT ENTRY FAILS: $faults"; failed=1
+elif [ "$held" != 0 ]; then
+  echo "export entry follows the last line of ${ROOT.manifest}"
+# The rest is for an empty manifest: no member chain, nothing but plain files under
+# ${LINEAGE_DIRECTORY}/, no exhibit and no file of one in the index, no signed scope, one Case
+# named in both files, and the list of files whose Package Hash the entry signed.
+elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}' \\
+    -o -path './${LINEAGE_DIRECTORY}/*' ! -type f); then
+  echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1
+elif [ -n "$others" ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest}, in a Shared Case package"; failed=1
+elif ! listed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' ${ROOT.evidenceIndex}); then
+  echo "INDEX UNREADABLE: ${ROOT.evidenceIndex}"; failed=1
+elif [ -n "$listed" ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest}, but ${ROOT.evidenceIndex} lists $listed"; failed=1
+elif ! enclosed=$(jq -rn '${VERIFY_RECIPES.indexedSubfolderFilter}' ${ROOT.evidenceIndex}); then
+  echo "INDEX UNREADABLE: ${ROOT.evidenceIndex}"; failed=1
+elif [ -n "$enclosed" ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest}, but ${ROOT.evidenceIndex} lists files in a subfolder: $enclosed"; failed=1
+elif ! stated=$(jq -rn --slurpfile index ${ROOT.evidenceIndex} --slurpfile entry ${ROOT.exportEntry} \\
+    '${VERIFY_RECIPES.emptyCaseFilter}'); then
+  echo "CASE NOT COMPARED: jq failed on ${ROOT.exportEntry} or ${ROOT.evidenceIndex}"; failed=1
+else
+  case "$stated" in
+    '${VERIFY_RECIPES.emptyCaseStated}'*)
+      if ! files=$(jq -cSrn --slurpfile index ${ROOT.evidenceIndex} --slurpfile entry ${ROOT.exportEntry} \\
+          '${VERIFY_RECIPES.packagedFilesFilter}'); then
+        echo "PACKAGE HASH NOT COMPARED: jq failed on ${ROOT.exportEntry} or ${ROOT.evidenceIndex}"; failed=1
+      elif [ "\${files#\\[}" = "$files" ]; then
+        echo "PACKAGE HASH NOT COMPARED: $files"; failed=1
+      # A missing tool leaves this empty, which is no hash to compare.
+      elif ! hashed=$(printf '%s' "$files" | sha256sum | cut -d' ' -f1) || [ -z "$hashed" ]; then
+        echo "PACKAGE HASH NOT COMPARED: sha256sum printed no hash"; failed=1
+      elif [ "$hashed" != "$(jq -r '.packageHash' ${ROOT.exportEntry})" ]; then
+        echo "PACKAGE HASH MISMATCH: the list of files in ${ROOT.evidenceIndex} is not the one ${ROOT.exportEntry} signed"; failed=1
+      else
+        echo "export entry is the first entry of the chain: the Case held no evidence at export. $stated"
+      fi ;;
+    '${VERIFY_RECIPES.emptyCaseSelection}')
+      echo "CHAIN EMPTY: ${ROOT.manifest}, but $stated"; failed=1 ;;
+    '${VERIFY_RECIPES.emptyCaseScope}')
+      echo "EXPORT ENTRY FAILS: $stated"; failed=1 ;;
+    *) echo "CASE NOT NAMED: $stated"; failed=1 ;;
+  esac
+fi
+[ "$failed" = 0 ]
+\`\`\`
+
+The block exits non-zero with a line that names each requirement the entry
+fails, and when either file is missing. It prints \`CHAIN UNREADABLE\` for a
+\`${ROOT.manifest}\` that \`jq\` fails on, and \`CHAIN EMPTY\` for one that has a size and
+holds no JSON object. It does not check the \`signature\` or the
+\`entryHash\`: run the recipes of ${stepRef(2, 3)} for those. When \`${ROOT.exportEntry}\`
+is missing, the paragraphs on \`schemaVersion\` below say what its absence means.
+
+**A Case that held no evidence.** Its package holds an empty \`${ROOT.manifest}\`,
+and its export entry is the first entry of the chain, with \`index\` 0 and an
+empty \`prevHash\`. The block above then prints that the Case held no evidence at
+export, with the \`caseId\` and the \`timestamp\` of the signed entry. Compare both
+with what you were told about the Case: \`${ROOT.evidenceIndex}\` is unsigned, and a
+genuine package of another Case, or an earlier one of this Case, passes too.
+
+For such a package only, the block also recomputes the Package Hash: the SHA-256
+of the \`artifacts\` list of \`${ROOT.evidenceIndex}\`, sorted by \`path\` and written as
+canonical JSON. It prints \`PACKAGE HASH MISMATCH\` when that is not the
+\`packageHash\` the entry signed, and \`PACKAGE HASH NOT COMPARED\` when the
+\`packageHash\` is missing or malformed, or a row of the list is malformed. A list
+that is absent, or a row with no \`path\`, prints \`INDEX UNREADABLE\` from an
+earlier check. When \`sha256sum\` is missing or prints nothing, the block prints
+\`PACKAGE HASH NOT COMPARED\` too. With ${stepRef(1)}, a match binds every file the index
+lists to the signed entry. It does not show that the folder holds no other file.
+Apart from a member chain, a lineage chain or a token file, no verifier reports a
+file that the index does not list.
+
+For such a package, run ${stepRef(1)}, the block above, and the recipes of
+${stepRef(2, 3)} with \`line=$(cat ${ROOT.exportEntry})\`, and stop there. The later
+blocks have no entry to read. Five of them print \`CHAIN MISSING OR EMPTY\` and
+exit non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
+package: the two in ${stepRef(5)} on exhibits of other kinds and on derived
+files, the one in ${stepRef(6)} that reads token imprints, the one on receipt
+stamps and the one on \`merge\` heads. The block in "Shared Case packages" that
+looks for chains with no signed entry prints nothing and exits 0.
+
+An empty \`${ROOT.manifest}\` also fails the package when \`${ROOT.exportEntry}\` is
+absent, whatever version the index states, when the block above finds a member
+chain, a lineage chain or an empty folder for one, and when \`${ROOT.evidenceIndex}\`
+lists an exhibit, or a file in a subfolder, where Birdbrain puts every file of
+an exhibit: entries were then removed from the chain. An export entry that
+declares \`scope: "selection"\` shows the same, because Birdbrain exports no
+selection of nothing. An entry that holds a \`scope\` of any other value, or
+\`captureIds\` with no \`scope\`, fails too: Birdbrain writes neither for a whole
+Case. The package fails as well when the \`caseId\` of the entry is absent
+or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`, because nothing
+signed then says what this Case held, and when the Package Hash does not match,
+because the entry was then signed for another package.
 
 A package with **no** \`${ROOT.exportEntry}\` is not automatically an old one. The
 only thing dating it is \`${ROOT.evidenceIndex}\`'s \`schemaVersion\`, which names the era
@@ -277,6 +413,11 @@ the version as dating it. The unsigned index cannot prove an era in either
 direction: a version edited downward from ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} reaches this same lenient
 reading and looks exactly like a genuinely old package, so a version below ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION}
 is a claim, not a date. What settles it is knowing which build sealed this one.
+
+**A Shared Case package always has an export entry**, whatever version its index
+states, because Birdbrain wrote export entries before it wrote Shared Cases. A
+Shared Case package with no \`${ROOT.exportEntry}\` fails in Birdbrain's verifier
+and in \`${ROOT.verifyScript}\`, and a block in Shared Case packages checks for it.
 
 This threshold is fixed at ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION}. Later index versions raise
 \`schemaVersion\` as the index gains fields, and they stay above it, so a
@@ -309,7 +450,7 @@ internal consistency*, **not** timestamp authenticity — this runbook's
 | \`${TIMESTAMP_PACKAGE_DIRECTORY}/*.tst\` | RFC 3161 tokens, when present (see ${stepRef('6c')} on their encoding) |
 | \`${ROOT.evidenceIndex}\` | Unsigned index (reconcile, do not trust) |
 | \`${ROOT.exportEntry}\` | Signed export entry for this package — scope of the enclosed captures (absent only from packages whose \`${ROOT.evidenceIndex}\` states a \`schemaVersion\` below ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION}; see Trust model) |
-| \`${ROOT.report}\`, \`${ROOT.certification}\`, \`${ROOT.notes}\` (when present), \`${ROOT.verifyRunbook}\` | Documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks only those the unsigned index lists, and only against that index. Only the Package Hash in \`${ROOT.exportEntry}\` binds them, which Birdbrain's verifier checks and no step here recomputes |
+| \`${ROOT.report}\`, \`${ROOT.certification}\`, \`${ROOT.notes}\` (when present), \`${ROOT.verifyRunbook}\` | Documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks only those the unsigned index lists, and only against that index. Only the Package Hash in \`${ROOT.exportEntry}\` binds them, which Birdbrain's verifier checks. The steps here recompute it only for the package of a Case that held no evidence (see Trust model) |
 | \`${memberChainPath('{installationId}')}\` | Another member's signed chain, present only in a Shared Case package (see Shared Case packages) |
 | \`${lineageChainPath('{sourceCaseId}', '{installationId}')}\` | A member chain of the Case this one was forked from, present only in a fork's package |
 
@@ -583,9 +724,9 @@ named=0
 attested=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
 # find lists the chains, because some shells stop at a file pattern that matches nothing.
-{ echo ${ROOT.manifest}
+{ echo ${ROOT.manifest} &&
   find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
-  { echo "CHAINS NOT LISTED: find failed"; failed=1; }
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
 while IFS= read -r chain; do
   chain=\${chain#./}
   [ -e "$chain" ] || continue
@@ -633,8 +774,9 @@ A content hash with signed tokens of which none has that hash as its imprint is
 a failure too, and the block prints \`NO TOKEN ATTESTS\`. When it prints \`no signed
 token names\`, the package makes no trusted-time claim for that exhibit, which is
 not a failure of the package, although the block still exits non-zero.
-When it prints \`CHAINS NOT LISTED\`, \`find\` did not read the whole package, so a
-chain can be missing from the result: correct that and run the block again.
+When it prints \`CHAINS NOT LISTED\`, \`find\` did not read the whole package or the
+list could not be written, so a chain can be missing from the result: correct
+that and run the block again.
 When two exhibits share a Content Hash, this step checks only the first signed
 token whose imprint is that hash, by hand and in \`${ROOT.verifyScript}\`: a later one
 is not verified. In a Shared Case that one is the enclosed token, and another
@@ -673,11 +815,17 @@ for \`${ROOT.manifest}\` and for every member and lineage chain alike:
 
 \`\`\`sh
 receipt=$(mktemp)
+chains=$(mktemp)
 list=$(mktemp)
 owners=$(mktemp)
 failed=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
-for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*')}; do
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r chain; do
+  chain=\${chain#./}
   [ -e "$chain" ] || continue
   # A member who has written nothing holds an empty chain, which passes; the package's own
   # chain must hold an entry.
@@ -707,7 +855,7 @@ for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*
       failed=1
     fi
   done <"$list"
-done
+done <"$chains"
 # The chain that holds the roster: ${ROOT.manifest}, unless its entries since its last import
 # hold no member-add. Then it is the member chain whose first such entry names its own member
 # the Owner, once a merge in ${ROOT.manifest} names that chain at or past that entry.
@@ -720,7 +868,9 @@ segment=$(jq -rs 'map(objects) | (map(select(.type == "import") | .index) | max 
 claims=0
 unread=0
 if [ "$segment" = member ] || [ "$segment" = none ]; then
-  for chain in ${memberChainPath('*')}; do
+  while IFS= read -r chain; do
+    chain=\${chain#./}
+    case "$chain" in ${ROOT.manifest} | ${LINEAGE_DIRECTORY}/*) continue ;; esac
     [ -e "$chain" ] || continue
     claim=$(jq -rs --arg chain "$chain" 'map(objects)
       | (map(select(.type == "import") | .index) | max // 0) as $cut
@@ -738,7 +888,7 @@ if [ "$segment" = member ] || [ "$segment" = none ]; then
     else
       echo "OWNER CHAIN NOT ANCHORED: $chain"; failed=1
     fi
-  done
+  done <"$chains"
   [ "$claims" -le 1 ] || { echo "OWNER CLAIMED BY $claims CHAINS"; failed=1; }
   # A member's chain names no roster, so one it can read must claim the Owner.
   if [ "$segment" = member ] && [ "$claims" = 0 ] && [ "$unread" = 0 ]; then
@@ -781,7 +931,7 @@ while IFS= read -r owner; do
     failed=1
   fi
 done <"$owners"
-rm -f "$receipt" "$list" "$owners"
+rm -f "$receipt" "$chains" "$list" "$owners"
 [ "$failed" = 0 ]
 \`\`\`
 
@@ -789,6 +939,10 @@ The block exits non-zero on any \`RECEIPT FAIL\` or \`RECEIPT NAMES NO MERGE\`, 
 chain it reads. It also exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\`
 fails on, and on \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or
 holds no JSON object.
+
+On \`CHAINS NOT LISTED\` it exits non-zero as well: \`find\` did not read the whole
+package or the list could not be written, so a chain can be missing from the
+result.
 
 It also exits non-zero on \`MEMBER CHAIN MISSING\`, naming a member chain the roster
 requires and the package does not hold, whether or not any chain holds a receipt.
@@ -862,7 +1016,9 @@ old", which is not a verdict about the package. \`${ROOT.manifest}\` is the chai
 the member who exported the package, signed by \`${ROOT.signingPublicKey}\`. Every other
 member's chain sits beside it as \`${memberChainPath('{installationId}')}\`. A package
 of a Case nobody shared has none of these files, and the blocks below print
-nothing for it.
+nothing for it. The one exception is the package of a Case that held no evidence
+(see Trust model): the block on \`merge\` heads prints \`CHAIN MISSING OR EMPTY\` for
+its empty \`${ROOT.manifest}\`.
 
 \`${ROOT.verifyScript}\` runs this section as ${stepRef(MEMBER_CHAINS_STEP.id)}, *${MEMBER_CHAINS_STEP.scriptTitle}*,
 between ${stepRef(4)} and ${stepRef(5)}, and prints it only for a package that carries a member
@@ -899,6 +1055,62 @@ carries, as ${stepRef(2)} resolves it. The source Case's other member chains sit
 \`${LINEAGE_DIRECTORY}/{sourceCaseId}/\`, and they verify as above with the roster
 read from the entries before the \`import\`.
 
+**Another member's chain that holds entries must hold a signed one**, and so must
+a lineage chain and the chain of a revoked member. Writing an unsigned entry
+needs no key, so without a signed entry anyone could have written the chain. Such
+a chain fails the package, and nothing in it is accepted. Birdbrain signed
+entries before it wrote Shared Cases, so it never wrote one. An entry counts as
+signed when its \`schemaVersion\` is 2 or above in a chain that passed
+${stepRange(2, 4)}: a \`signature\` field on a \`schemaVersion\` 1 entry shows nothing,
+because no step checks it. An empty chain passes, because its member has written
+nothing. The Owner's chain can begin with unsigned entries, because the signed
+\`member-add\` entries follow them.
+
+This block names each such chain, and an \`${ROOT.exportEntry}\` that is absent from
+a Shared Case package:
+
+\`\`\`sh
+chains=$(mktemp)
+failed=0
+shared=0
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r chain; do
+  chain=\${chain#./}
+  if [ ! -e "$chain" ]; then
+    echo "CHAIN MISSING: $chain"; failed=1
+  elif [ "$chain" = ${ROOT.manifest} ]; then
+    # An entry only a Shared Case writes.
+    if ! signal=$(jq -n '[inputs] | any(.[] | objects; ${SHARED_CASE_TYPE_TEST}
+        or (.type == "exhibit" and .memberCode != null))' "$chain"); then
+      echo "CHAIN UNREADABLE: $chain"; failed=1
+    elif [ "$signal" = true ]; then
+      shared=1
+    fi
+  else
+    shared=1
+    if ! signed=$(jq -n '[inputs] | length == 0 or any(.[] | objects;
+        (.schemaVersion | type) == "number" and .schemaVersion >= 2)' "$chain"); then
+      echo "CHAIN UNREADABLE: $chain"; failed=1
+    elif [ "$signed" != true ]; then
+      echo "NO SIGNED ENTRY: $chain"; failed=1
+    fi
+  fi
+done <"$chains"
+if [ "$shared" = 1 ] && [ ! -e ${ROOT.exportEntry} ]; then
+  echo "EXPORT ENTRY MISSING: ${ROOT.exportEntry}"; failed=1
+fi
+rm -f "$chains"
+[ "$failed" = 0 ]
+\`\`\`
+
+The block also exits non-zero on \`CHAIN MISSING\`, for a \`${ROOT.manifest}\` that is
+absent, on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on \`CHAINS NOT
+LISTED\`, when \`find\` did not read the whole package or the list could not be
+written.
+
 Every \`merge\` names the head of another member's chain it received, and each
 head must be an entry in that member's chain, in the Case the \`merge\` belongs
 to, with the same \`entryHash\`. A \`merge\` in a lineage chain belongs to that
@@ -909,9 +1121,16 @@ installation can hold a chain in both Cases, so the Case decides which file to
 read:
 
 \`\`\`sh
+chains=$(mktemp)
 heads=$(mktemp)
 failed=0
-for f in manifest*.jsonl ${LINEAGE_DIRECTORY}/*/manifest.*.jsonl; do
+[ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r f; do
+  f=\${f#./}
   [ -e "$f" ] || continue
   case "$f" in
     ${LINEAGE_DIRECTORY}/*) chain_case=$(basename "$(dirname "$f")") ;;
@@ -924,8 +1143,11 @@ for f in manifest*.jsonl ${LINEAGE_DIRECTORY}/*/manifest.*.jsonl; do
        end) as $merge_case
     | .heads[] | "\\($merge_case) \\(.installationId) \\(.index) \\(.entryHash)"' "$f" >>"$heads"; then
     echo "CHAIN UNREADABLE: $f"; failed=1
+  elif [ "$f" = ${ROOT.manifest} ] &&
+    ! jq -en 'any(inputs; type == "object")' "$f" >/dev/null; then
+    echo "CHAIN MISSING OR EMPTY: $f"; failed=1
   fi
-done
+done <"$chains"
 # Read from a file, not a pipe: a pipeline's status is its last command's, which drops
 # jq's, and sh and bash run a piped loop in a subshell, which drops the loop's flag.
 while read -r merge_case id index hash; do
@@ -936,23 +1158,29 @@ while read -r merge_case id index hash; do
     chain="${LINEAGE_DIRECTORY}/$merge_case/manifest.$id.jsonl"
     if [ ! -e "$chain" ]; then
       chain=${ROOT.manifest}
-      for c in manifest*.jsonl; do
+      while IFS= read -r c; do
+        c=\${c#./}
+        case "$c" in ${LINEAGE_DIRECTORY}/*) continue ;; esac
         if jq -e --arg merge_case "$merge_case" 'select(.type == "import" and .sourceCaseId == $merge_case)' "$c" > /dev/null; then
           chain=$c
           break
         fi
-      done
+      done <"$chains"
     fi
   fi
   actual=$(sed -n "$((index + 1))p" "$chain" | jq -r '.entryHash')
   if [ "$actual" = "$hash" ]; then echo "head OK: $id #$index"; else echo "head MISMATCH: $id #$index"; failed=1; fi
 done <"$heads"
-rm -f "$heads"
+rm -f "$chains" "$heads"
 [ "$failed" = 0 ]
 \`\`\`
 
 The block exits non-zero on any \`head MISMATCH\`, and on \`CHAIN UNREADABLE\`, for a
-chain \`jq\` fails on, even when every head it could read matches.
+chain \`jq\` fails on, even when every head it could read matches. It also exits
+non-zero on \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or holds
+no JSON object, and on \`CHAINS NOT LISTED\`, when \`find\` did not read the whole
+package or the list could not be written, so a chain can be missing from the
+result.
 
 An \`exclude\` in the Owner's chain records that the Owner excluded an Exhibit.
 The Exhibit stays in the package, its entry stays in its author's chain, and

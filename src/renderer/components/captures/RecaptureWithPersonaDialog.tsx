@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Info, Loader2 } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Info, Loader2, TriangleAlert } from 'lucide-react'
 import type { EnqueueResult } from '@shared/ipc'
 import type { Persona } from '@shared/types'
 import {
@@ -120,6 +120,7 @@ function RecaptureWithPersonaContent({
   onClose: () => void
 }) {
   const group = useId()
+  const queryClient = useQueryClient()
   // An unread or failed list offers no Persona, so nothing can be sent under one.
   const { data: personas = [] } = useQuery(personasQueryOptions)
   const { data: captures = [] } = useQuery(capturesQueryOptions(caseId))
@@ -127,6 +128,8 @@ function RecaptureWithPersonaContent({
   const [choice, setChoice] = useState<string | null>(null)
   const [sent, setSent] = useState<Sent | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Main's sentence for a send it refused because the chosen Persona was deleted.
+  const [refusal, setRefusal] = useState<string | null>(null)
 
   const persona = personas.find(({ id }) => id === choice)
   const urls = captureIds.flatMap((id) => captures.find((c) => c.id === id)?.url ?? [])
@@ -135,6 +138,22 @@ function RecaptureWithPersonaContent({
   const pending = enqueueCaptures.isPending
   const settled = sent !== null
 
+  function choose(id: string | null) {
+    setChoice(id)
+    setRefusal(null)
+  }
+
+  // Nothing was queued, so the Operator is back at the choice, without the deleted Persona. Its
+  // row is dropped here because a list that cannot be read again keeps the old rows, and only the
+  // list is read again: main refuses to describe a Persona that is gone.
+  function returnToChoice(deletedId: string, sentence: string) {
+    const { queryKey } = personasQueryOptions
+    queryClient.setQueryData(queryKey, (rows) => rows?.filter(({ id }) => id !== deletedId))
+    void queryClient.invalidateQueries({ queryKey, exact: true })
+    setChoice(null)
+    setRefusal(sentence)
+  }
+
   function send() {
     if (!persona || pending || settled) return
     const { id, label } = persona
@@ -142,7 +161,10 @@ function RecaptureWithPersonaContent({
     enqueueCaptures.mutate(
       { captureIds, personaId: id },
       {
-        onSuccess: (result) => setSent({ label, result }),
+        onSuccess: (result) => {
+          if (result.personaDeleted !== undefined) returnToChoice(id, result.personaDeleted)
+          else setSent({ label, result })
+        },
         onError: (err) => {
           // Stopped at the VPN warning: nothing was sent, and nothing failed.
           if (err instanceof ContactStoppedError) return
@@ -170,7 +192,7 @@ function RecaptureWithPersonaContent({
           label="No Persona"
           checked={choice === null}
           disabled={pending || settled}
-          onChoose={() => setChoice(null)}
+          onChoose={() => choose(null)}
         />
         {personas.map((option) => (
           <PersonaOption
@@ -180,7 +202,7 @@ function RecaptureWithPersonaContent({
             persona={option}
             checked={choice === option.id}
             disabled={pending || settled}
-            onChoose={() => setChoice(option.id)}
+            onChoose={() => choose(option.id)}
           />
         ))}
       </div>
@@ -195,6 +217,12 @@ function RecaptureWithPersonaContent({
       ) : (
         <p data-testid="recapture-persona-none" className="mt-3 text-xs text-text-muted">
           Choose a Persona. Recapture already captures with none.
+        </p>
+      )}
+      {refusal && (
+        <p role="alert" className="mt-3 flex items-start gap-2 text-xs text-danger-fg">
+          <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{refusal}</span>
         </p>
       )}
       {sent && <SentSummary sent={sent} />}

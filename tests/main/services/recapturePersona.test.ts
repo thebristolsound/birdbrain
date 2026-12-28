@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto'
 import { MANIFEST_FILENAME } from '@shared/constants'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
-import { createCase } from '@main/services/db/caseRepo'
+import { createCase, setAutoCapturePolicy } from '@main/services/db/caseRepo'
 import { getCapture, listCaptures } from '@main/services/db/captureRepo'
 import * as backgroundJobRepo from '@main/services/db/backgroundJobRepo'
 import {
@@ -311,7 +311,8 @@ describe('a Background Job under a Persona', () => {
         rejected: [
           { url: A, reason },
           { url: B, reason }
-        ]
+        ],
+        personaDeleted: reason
       })
       expect(svc.listJobs({ caseId })).toEqual([])
       expect(calls).toEqual([])
@@ -320,8 +321,11 @@ describe('a Background Job under a Persona', () => {
 
     it('rejects every address when the id names no Persona at all', () => {
       const svc = makeService(renders().renderPage)
-      const { accepted, rejected } = svc.enqueue([{ url: A, caseId }], { personaId: randomUUID() })
+      const { accepted, rejected, personaDeleted } = svc.enqueue([{ url: A, caseId }], {
+        personaId: randomUUID()
+      })
       expect(accepted).toBe(0)
+      expect(personaDeleted).toBe(rejected[0].reason)
       expect(rejected).toEqual([
         {
           url: A,
@@ -330,6 +334,51 @@ describe('a Background Job under a Persona', () => {
         }
       ])
       expect(svc.listJobs({ caseId })).toEqual([])
+    })
+
+    it('marks the deleted-Persona refusal of a call that has no address left', () => {
+      softDeletePersona(personaId)
+      const svc = makeService(renders().renderPage)
+      expect(svc.enqueue([], { personaId })).toEqual({
+        batchId: expect.any(String),
+        accepted: 0,
+        jobIds: [],
+        rejected: [],
+        personaDeleted:
+          'Harbor Desk was deleted, so nothing was queued. Choose another Persona or none, then capture again.'
+      })
+    })
+
+    it('leaves the mark off every other answer, the operator-name refusal included', async () => {
+      const svc = makeService(renders().renderPage)
+      const stored = svc.enqueue([{ url: A, caseId }], { personaId })
+      expect(stored.accepted).toBe(1)
+      expect(stored).not.toHaveProperty('personaDeleted')
+      await svc.idle()
+
+      setAutoCapturePolicy(caseId, { exclusions: ['example.org'], mode: 'stack' })
+      const excluded = svc.enqueue([{ url: B, caseId }], { personaId })
+      expect(excluded).toMatchObject({ accepted: 0, rejected: [{ url: B }] })
+      expect(excluded).not.toHaveProperty('personaDeleted')
+
+      // The operator gate answers first, so a deleted Persona is not what refused this call.
+      softDeletePersona(personaId)
+      updateSettings({ operatorName: '' })
+      const unnamed = svc.enqueue(
+        [
+          { url: A, caseId },
+          { url: B, caseId }
+        ],
+        { personaId }
+      )
+      expect(unnamed).toMatchObject({
+        accepted: 0,
+        rejected: [
+          { url: A, reason: 'Operator name required' },
+          { url: B, reason: 'Operator name required' }
+        ]
+      })
+      expect(unnamed).not.toHaveProperty('personaDeleted')
     })
 
     it('refuses a Persona on a Capture link call', async () => {

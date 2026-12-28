@@ -49,9 +49,7 @@ describe('egressName', () => {
 // States 1 to 4 (`1j`), with the message main sent where it names what was reported.
 describe('refusalFor', () => {
   it('names the browser that did not answer on its pipe, with the message main sent', () => {
-    const message =
-      'Google Chrome did not open its debugging connection within 20 seconds, so Birdbrain ' +
-      'closed it.'
+    const message = 'Google Chrome did not answer within 20 seconds, so Birdbrain closed it.'
     expect(refusalFor(coded(message, 'BROWSER_NO_CONNECTION'), 'Google Chrome', PROXY)).toEqual({
       state: 2,
       title: "Google Chrome didn't respond",
@@ -64,11 +62,11 @@ describe('refusalFor', () => {
     (code) => {
       const message =
         'The Egress proxy socks5://127.0.0.1:1080 did not accept a connection (connect ' +
-        'ECONNREFUSED), so the browser was not started.'
+        'ECONNREFUSED).'
       expect(refusalFor(coded(message, code), 'Google Chrome', PROXY)).toEqual({
         state: 3,
         title: "Can't reach Proxy · Harbor relay",
-        detail: `${message} Check the proxy in Settings → Operator.`
+        detail: `${message} Check the proxy in Settings → Network.`
       })
     }
   )

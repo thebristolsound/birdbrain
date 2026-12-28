@@ -320,8 +320,7 @@ describe('launchBrowser: refusing a browser', () => {
     expect(browser.signals).toEqual(['SIGKILL'])
     expect(codeOf(error)).toBe('BROWSER_NO_CONNECTION')
     expect((error as Error).message).toBe(
-      'Google Chrome did not open its debugging connection within 20 seconds, ' +
-        'so Birdbrain closed it.'
+      'Google Chrome did not answer within 20 seconds, so Birdbrain closed it.'
     )
     const { diagnostic } = error as { diagnostic: string }
     expect(diagnostic).toContain('disabled by policy')
@@ -340,9 +339,7 @@ describe('launchBrowser: refusing a browser', () => {
     browser.exit(21)
     const error = await launching.catch((err: unknown) => err)
     expect(codeOf(error)).toBe('BROWSER_NO_CONNECTION')
-    expect((error as Error).message).toBe(
-      'Google Chrome did not open its debugging connection: it exited before answering.'
-    )
+    expect((error as Error).message).toBe('Google Chrome quit before it answered Birdbrain.')
     expect((error as { diagnostic: string }).diagnostic).toContain('exit code 21')
     expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
   })
@@ -1126,8 +1123,8 @@ describe('launchBrowser: port mode', () => {
     const error = await launching.catch((err: unknown) => err)
     expect(codeOf(error)).toBe('BROWSER_NO_CONNECTION')
     expect((error as Error).message).toBe(
-      `Google Chrome did not open its debugging port ${PORT} within 0 seconds, so Birdbrain ` +
-        'closed it. Another program on this computer may be using that port.'
+      `Google Chrome did not answer on port ${PORT} within 0 seconds, so Birdbrain closed it. ` +
+        'Another program on this computer may be using that port.'
     )
     expect((error as { diagnostic: string }).diagnostic).toContain('Address already in use')
     expect(sockets).toEqual([])
@@ -1146,9 +1143,7 @@ describe('launchBrowser: port mode', () => {
     browser.exit(21)
     const error = await launching.catch((err: unknown) => err)
     expect(codeOf(error)).toBe('BROWSER_NO_CONNECTION')
-    expect((error as Error).message).toBe(
-      `Google Chrome did not open its debugging port ${PORT}: it exited before answering.`
-    )
+    expect((error as Error).message).toBe('Google Chrome quit before it answered Birdbrain.')
     expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
   })
 

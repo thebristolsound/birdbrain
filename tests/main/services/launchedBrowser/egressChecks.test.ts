@@ -211,7 +211,7 @@ describe('checkProxyAccepts', () => {
     expect(codeOf(error)).toBe('EGRESS_PROXY_UNREACHABLE')
     expect((error as Error).message).toBe(
       `The Egress proxy ${proxyUrl} did not accept a connection ` +
-        `(connect ECONNREFUSED 127.0.0.1:${port}), so the browser was not started.`
+        `(connect ECONNREFUSED 127.0.0.1:${port}).`
     )
   })
 
@@ -238,7 +238,7 @@ describe('checkProxyAccepts', () => {
     expect(codeOf(error)).toBe('EGRESS_PROXY_UNREACHABLE')
     expect((error as Error).message).toBe(
       'The Egress proxy socks5://10.0.0.2:1080 did not accept a connection ' +
-        '(no answer within 10 seconds), so the browser was not started.'
+        '(no answer within 10 seconds).'
     )
     expect(connect).toHaveBeenCalledWith('10.0.0.2', 1080, signal)
   })
@@ -264,7 +264,7 @@ describe('checkProxyAccepts', () => {
     expect(codeOf(error)).toBe('EGRESS_PROXY_UNREACHABLE')
     expect((error as Error).message).toBe(
       'Birdbrain could not find the address of the Egress proxy socks5://proxy.example:1080 ' +
-        '(getaddrinfo ENOTFOUND proxy.example), so the browser was not started.'
+        '(getaddrinfo ENOTFOUND proxy.example).'
     )
     expect(connect).not.toHaveBeenCalled()
   })
@@ -423,8 +423,7 @@ describe('checkWebRtc', () => {
     const error = await checkWebRtc(tab, CHROME.label).catch((err: unknown) => err)
     expect(codeOf(error)).toBe('EGRESS_WEBRTC_CANDIDATE')
     expect((error as Error).message).toBe(
-      `Google Chrome is not keeping WebRTC on the Egress proxy: a check on its first tab ${wording}. ` +
-        'Birdbrain closed the browser.'
+      `Google Chrome is not keeping WebRTC on the Egress proxy: a check on its first tab ${wording}.`
     )
   })
 
@@ -448,8 +447,7 @@ describe('checkWebRtc', () => {
     const error = await checkWebRtc(tab, CHROME.label).catch((err: unknown) => err)
     expect(codeOf(error)).toBe('EGRESS_WEBRTC_UNCHECKED')
     expect((error as Error).message).toBe(
-      'Birdbrain could not check WebRTC in Google Chrome (TypeError: no RTCPeerConnection), ' +
-        'so it closed the browser.'
+      'Birdbrain could not check WebRTC in Google Chrome (TypeError: no RTCPeerConnection).'
     )
   })
 
@@ -482,8 +480,7 @@ describe('checkWebRtc', () => {
     const error = await checkWebRtc(tab, CHROME.label).catch((err: unknown) => err)
     expect(codeOf(error)).toBe('EGRESS_WEBRTC_UNCHECKED')
     expect((error as Error).message).toBe(
-      'Birdbrain could not check WebRTC in Google Chrome (the check returned no count), ' +
-        'so it closed the browser.'
+      'Birdbrain could not check WebRTC in Google Chrome (the check returned no count).'
     )
   })
 
@@ -562,10 +559,7 @@ describe('the Egress checks in a launch', () => {
     expect(onBypass).toHaveBeenCalledTimes(1)
     const [error, closing] = onBypass.mock.calls[0] as [Error, Promise<unknown>]
     expect(codeOf(error)).toBe('EGRESS_BYPASS')
-    expect(error.message).toBe(
-      'A response in Google Chrome did not come through the Egress proxy, ' +
-        'so Birdbrain closed the browser.'
-    )
+    expect(error.message).toBe('A response in Google Chrome did not come through the Egress proxy.')
     expect(browser.methods()).toContain('Browser.close')
     await expect(closing).resolves.toMatchObject({ code: 0 })
   })
@@ -667,7 +661,7 @@ describe('the Egress checks in a launch', () => {
     expect(codeOf(error)).toBe('EGRESS_UNWATCHED')
     expect(error.message).toBe(
       'Birdbrain could not watch the responses of a tab in Google Chrome ' +
-        '(Network.enable failed: Not allowed), so it closed the browser.'
+        '(Network.enable failed: Not allowed).'
     )
     await expect(closing).resolves.toMatchObject({ code: 0 })
   })

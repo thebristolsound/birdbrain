@@ -465,7 +465,7 @@ describe('StartDialog: the Persona picker', () => {
         .map((o) => o.textContent)
     ).toEqual(['None', 'Pier Clerk', 'Dock Watch'])
     expect(select.value).toBe('')
-    expect(noteOf(select).textContent).toBe('New profile, deleted on close')
+    expect(noteOf(select).textContent).toBe('New profile, deleted on close or at a later start')
     expect(within(body).queryByRole('img', { name: LIMITS })).toBeNull()
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
@@ -610,7 +610,7 @@ describe('StartDialog (S2)', () => {
     expect(body.textContent).toBe(
       'Launch a browser for Ferry Linei' +
         'BrowserGoogle ChromeBraveVersion at its last launch: 149.0.7827.55' +
-        'PersonaNoneNew profile, deleted on close' +
+        'PersonaNoneNew profile, deleted on close or at a later start' +
         egressRow +
         // What the Capture Session captures without a click, nothing by default (#600).
         'Capture without a click' +
@@ -733,7 +733,7 @@ describe('StartDialog (S2)', () => {
       const body = await ready()
       expect(field.value).toBe('')
       expect(field.placeholder).toBe('e.g. Alex Smith')
-      expect(body.textContent).toContain('Every Capture carries an operator name.')
+      expect(body.textContent).toContain('Recorded with every Capture, and exports carry it.')
       expect(within(body).queryByRole('button', { name: 'Set operator name' })).toBeNull()
       expect(launchButton('Launch').disabled).toBe(true)
       fireEvent.change(field, { target: { value: '   ' } })
@@ -890,7 +890,7 @@ describe('StartDialog (S2)', () => {
     await within(body).findByRole('option', { name: 'Brave' })
     await waitFor(() => expect(body.textContent).toContain('A. Marsh'))
     expect(within(body).queryByRole('textbox')).toBeNull()
-    expect(body.textContent).not.toContain('Every Capture carries an operator name.')
+    expect(body.textContent).not.toContain('Recorded with every Capture, and exports carry it.')
     fireEvent.click(launchButton('Launch'))
     await waitFor(() => expect(launch).toHaveBeenCalled())
     expect(saveSettings).not.toHaveBeenCalled()
@@ -1628,7 +1628,7 @@ describe('StartDialog (S2)', () => {
   it('shows a refusal from main as a card, and can launch again', async () => {
     const message =
       'The Egress proxy socks5://127.0.0.1:1080 did not accept a connection (connect ' +
-      'ECONNREFUSED), so the browser was not started.'
+      'ECONNREFUSED).'
     const launch = vi
       .fn<(path: string) => Promise<LaunchedBrowserStatus>>()
       .mockRejectedValueOnce({ message, code: 'EGRESS_PROXY_UNREACHABLE' })
@@ -1649,9 +1649,7 @@ describe('StartDialog (S2)', () => {
   })
 
   it('names a browser that did not answer on its debugging connection', async () => {
-    const message =
-      'Google Chrome did not open its debugging connection within 20 seconds, so Birdbrain ' +
-      'closed it.'
+    const message = 'Google Chrome did not answer within 20 seconds, so Birdbrain closed it.'
     mount({ launch: async () => Promise.reject({ message, code: 'BROWSER_NO_CONNECTION' }) })
     open()
     const body = await dialog()

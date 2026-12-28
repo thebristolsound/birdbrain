@@ -186,15 +186,11 @@ export async function seedPersonaProfile(
       switch (codeOf(error)) {
         case 'CDP_TIMEOUT':
           throw codedError(
-            `${label} did not open its debugging connection within ` +
-              `${seconds(timeouts.connectMs)}, so Birdbrain closed it.`,
+            `${label} did not answer within ${seconds(timeouts.connectMs)}, so Birdbrain closed it.`,
             'BROWSER_NO_CONNECTION'
           )
         case 'CDP_DISCONNECTED':
-          throw codedError(
-            `${label} did not open its debugging connection: it exited before answering.`,
-            'BROWSER_NO_CONNECTION'
-          )
+          throw codedError(`${label} quit before it answered Birdbrain.`, 'BROWSER_NO_CONNECTION')
         default:
           throw error
       }

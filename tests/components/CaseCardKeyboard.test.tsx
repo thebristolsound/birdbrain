@@ -130,8 +130,9 @@ describe('the Recent Cases grid layout', () => {
     expect(screen.getByRole('heading', { name: LONG_NAME }).contains(button)).toBe(true)
   })
 
-  it('fills the row with the card and the tile, with no height of their own', () => {
-    renderGrid()
+  it('fills equal rows with the card and the tile, with no height of their own', () => {
+    const { container } = renderGrid()
+    expect(container.querySelector('.grid')?.className.split(' ')).toContain('auto-rows-fr')
     const tile = screen.getByRole('button', { name: /^New Case/ })
     for (const element of [screen.getByTestId('case-card'), tile]) {
       expect(element.className.split(' ')).toContain('h-full')

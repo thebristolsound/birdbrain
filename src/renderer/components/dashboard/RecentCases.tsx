@@ -50,8 +50,10 @@ export function RecentCases({
           <ReadFailed {...countsFailure} compact className="mb-4" />
         )}
 
+        {/* Equal rows, so the tile keeps a card's height in the two-column layout, where two Cases
+            leave it a row of its own. */}
         <div
-          className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 ${entering ? 'screen-stagger' : ''}`}
+          className={`grid auto-rows-fr grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 ${entering ? 'screen-stagger' : ''}`}
         >
           {casesFailure && (
             <div className="flex items-center justify-center rounded-2xl border border-border bg-card lg:col-span-3">

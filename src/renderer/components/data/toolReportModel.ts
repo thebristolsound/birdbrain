@@ -5,6 +5,7 @@ import type {
   StagingToolReportResult
 } from '@shared/types'
 import { canonicalizeUrl, resolveCaptureForUrl } from '@shared/urlCanonicalize'
+import type { WaitingJobs } from '@renderer/lib/api/recapture'
 import {
   MAX_REPORT_BYTES,
   type AdapterDescription,
@@ -99,7 +100,7 @@ export function toolReportOutcome(
 
 export const NOT_READ = 'Not read as a tool report.'
 
-export type RecordFilter = 'all' | 'new' | 'held' | 'no-address'
+export type RecordFilter = 'all' | 'new' | 'queued' | 'held' | 'no-address'
 
 export interface RecordRow {
   // The record's place in the reading, which stays the same however the list sorts.
@@ -109,31 +110,45 @@ export interface RecordRow {
   filter: Exclude<RecordFilter, 'all'>
 }
 
-// Sorted by site, then by source line. Captures are grouped by canonical address first, so a
-// reading of 25,000 records does not compare each one with every Capture.
+// The app's shared comparison drops the fragment. Here a fragment that starts with `#/` or `#!`
+// is kept as written, because a site that routes by it shows another page (#2449).
+function addressKey(url: string): string {
+  const canonical = canonicalizeUrl(url)
+  if (!URL.canParse(url)) return canonical
+  const { hash } = new URL(url)
+  return /^#[/!]/.test(hash) ? canonical + hash : canonical
+}
+
+// Sorted by site, then by source line. Captures are grouped by address key first, so a
+// reading of 25,000 records does not compare each one with every Capture. A record the Case
+// holds stays held while a recapture of it waits. The held mark compares stored addresses, so a
+// Capture that a redirect stored under another address leaves its record neither held nor queued.
 export function recordRows(
   records: readonly ToolReportRecord[],
-  captures: readonly Capture[]
+  captures: readonly Capture[],
+  waiting: WaitingJobs = new Map()
 ): RecordRow[] {
   const byAddress = new Map<string, Capture[]>()
   for (const capture of captures) {
-    const key = canonicalizeUrl(capture.url)
+    const key = addressKey(capture.url)
     const group = byAddress.get(key)
     if (group) group.push(capture)
     else byAddress.set(key, [capture])
   }
+  const queued = new Set([...waiting.values()].map(addressKey))
   return records
     .map((record, key): RecordRow => {
       const { address } = record
       if (address === null) return { key, record, held: null, filter: 'no-address' }
-      const held = resolveCaptureForUrl(address, byAddress.get(canonicalizeUrl(address)) ?? [])
-      return { key, record, held, filter: held ? 'held' : 'new' }
+      const same = addressKey(address)
+      const held = resolveCaptureForUrl(address, byAddress.get(same) ?? [])
+      return { key, record, held, filter: held ? 'held' : queued.has(same) ? 'queued' : 'new' }
     })
     .sort((a, b) => a.record.site.localeCompare(b.record.site) || a.record.line - b.record.line)
 }
 
 export function filterCounts(rows: readonly RecordRow[]): Record<RecordFilter, number> {
-  const counts = { all: rows.length, new: 0, held: 0, 'no-address': 0 }
+  const counts = { all: rows.length, new: 0, queued: 0, held: 0, 'no-address': 0 }
   for (const { filter } of rows) counts[filter] += 1
   return counts
 }

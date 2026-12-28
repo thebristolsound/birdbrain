@@ -1252,6 +1252,9 @@ export interface EnqueueResult {
   accepted: number
   jobIds: string[]
   rejected: Array<{ url: string; reason: string }>
+  // Set only when the whole call was refused because its Persona was deleted: the sentence the
+  // Operator reads, which is also every rejection's reason. Absent on every other answer.
+  personaDeleted?: string
 }
 
 // What Capture link names (ADR-0040): the viewed Capture and the link's address, exactly as
@@ -1744,7 +1747,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 // their own sharingErrorCode.
 export const IPC_REFUSALS = {
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED', 'PERSONA_BROWSER_OPEN'],
-  'persona:delete': ['PERSONA_BROWSER_OPEN'],
+  'persona:delete': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'launchedBrowser:launch': [
     'BROWSER_NOT_FOUND',
     'BROWSER_UNRECOGNIZED',

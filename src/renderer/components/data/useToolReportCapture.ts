@@ -1,6 +1,11 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import type { EnqueueResult } from '@shared/ipc'
-import { useRecaptureMutations } from '@renderer/lib/api/recapture'
+import {
+  useRecaptureMutations,
+  waitingJobsQueryOptions,
+  type WaitingJobs
+} from '@renderer/lib/api/recapture'
 
 export interface ToolReportCapture {
   // The queue's answer to the row's last Capture, with main's reason for each rejection.
@@ -8,7 +13,14 @@ export interface ToolReportCapture {
   // The row's own Capture is waiting on the VPN warning or on main.
   sending: boolean
   send: (urls: string[], onQueued: () => void) => void
+  // The Case's jobs that have not ended, whichever screen queued them (#2448). None while the
+  // list is unread, so an unread list leaves every record selectable.
+  waiting: WaitingJobs
+  // Set when the last read of that list failed: reads it again.
+  retryWaiting: (() => void) | null
 }
+
+const NONE_WAITING: WaitingJobs = new Map()
 
 type RowId = string | null
 
@@ -19,6 +31,7 @@ type RowId = string | null
 // Capture from another row neither disables this row's nor drops its answer.
 export function useToolReportCapture(caseId: string, rowId: RowId): ToolReportCapture {
   const { enqueue } = useRecaptureMutations(caseId)
+  const jobs = useQuery({ ...waitingJobsQueryOptions(caseId), enabled: rowId !== null })
   const [answers, setAnswers] = useState<ReadonlyMap<RowId, EnqueueResult>>(() => new Map())
   const [pending, setPending] = useState<ReadonlySet<RowId>>(() => new Set())
   const [answerRow, setAnswerRow] = useState(rowId)
@@ -29,6 +42,9 @@ export function useToolReportCapture(caseId: string, rowId: RowId): ToolReportCa
   return {
     sent: answers.get(rowId) ?? null,
     sending: pending.has(rowId),
+    // After a failed read the jobs of an earlier one may have ended, so none of them counts.
+    waiting: jobs.isError ? NONE_WAITING : (jobs.data ?? NONE_WAITING),
+    retryWaiting: jobs.isError ? () => void jobs.refetch() : null,
     send: (urls, onQueued) => {
       const sender = rowId
       const settle = () =>

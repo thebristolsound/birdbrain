@@ -227,7 +227,7 @@ describe('seedPersonaProfile', () => {
     })
     await expect(seeding).rejects.toMatchObject({
       code: 'BROWSER_NO_CONNECTION',
-      message: 'Google Chrome did not open its debugging connection: it exited before answering.'
+      message: 'Google Chrome quit before it answered Birdbrain.'
     })
     expect(browser.methods()).toEqual(['Browser.getVersion'])
   })
@@ -239,9 +239,7 @@ describe('seedPersonaProfile', () => {
     )
     await expect(seeding).rejects.toMatchObject({
       code: 'BROWSER_NO_CONNECTION',
-      message:
-        'Google Chrome did not open its debugging connection within 0 seconds, so ' +
-        'Birdbrain closed it.'
+      message: 'Google Chrome did not answer within 0 seconds, so Birdbrain closed it.'
     })
     expect(browser.signals).toEqual(['SIGKILL'])
   })

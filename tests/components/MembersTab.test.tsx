@@ -12,8 +12,10 @@ import type {
 import { MembersTab } from '@renderer/components/sharing/MembersTab'
 import { fakeBridge } from '../renderer/fakeBridge'
 import {
+  AR,
   CASE_ID,
   JO,
+  TV,
   exhibitRow,
   members,
   peer,
@@ -114,14 +116,14 @@ describe('the Members tab whole-tab states', () => {
     expect(within(card).getByText('This Case is on this machine only')).toBeTruthy()
     expect(
       within(card).getByText(
-        'Share it with up to four peers who run Birdbrain. Each keeps a full copy. Every ' +
-          'Capture, note, and tag stays signed by the installation that made it, and Exhibit ' +
-          'Numbers gain your Member Code (AR-7) so citations stay unique.'
+        'Each member keeps its own copy and signs what it adds, and Exhibit Numbers gain your ' +
+          'Member Code (AR-7). Captures from an imported Case Archive and legacy HTML Captures ' +
+          'stay on this computer. Your first invite makes this a Shared Case, which cannot be ' +
+          'undone, and connects this computer to a relay, n0’s public relays by default.'
       )
     ).toBeTruthy()
-    expect(
-      within(card).getByText('Peers connect to each other; no server holds the Case.')
-    ).toBeTruthy()
+    expect(within(card).getByText('No server stores the Case.')).toBeTruthy()
+    expect(within(card).getByText('A revoked member keeps the copy it holds.')).toBeTruthy()
     expect(within(card).getByText(/Your Member Code will be/).textContent).toBe(
       'Your Member Code will be AR'
     )
@@ -140,20 +142,21 @@ describe('the Members tab whole-tab states', () => {
     bridge.createInvite.mockRejectedValue(refusal('operator-name-required'))
     fireEvent.click(within(card).getByRole('button', { name: 'Invite' }))
     expect((await screen.findByTestId('invite-error')).textContent).toBe(
-      'Set an Operator name in Settings first; invites carry it.'
+      'No Operator name. Set one in Settings → Operator. Invites carry it.'
     )
   })
 
   it('shows the unavailable card with an archive export and no Invite', async () => {
     setup({ available: false })
     const card = await screen.findByTestId('unavailable-card')
-    expect(within(card).getByText('Sharing is not available on this Mac')).toBeTruthy()
+    expect(within(card).getByText('Sharing is not available on this computer')).toBeTruthy()
     expect(
       within(card).getByText(
-        'To work with a peer today, export a Case Archive and import it on their machine. That ' +
-          'is a one-time copy, not a sync.'
+        'Birdbrain’s peer-to-peer library did not load here. It has no build for Intel Macs yet. ' +
+          'Everything else in this Case works.'
       )
     ).toBeTruthy()
+    expect(within(card).getByText('A Case Archive is a one-time copy, not a sync.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Export Case Archive…' }))
     await waitFor(() => expect(bridge.exportArchive).toHaveBeenCalledWith(CASE_ID))
@@ -181,15 +184,16 @@ describe('the identity card', () => {
     expect(within(card).getByText('A. Renner')).toBeTruthy()
     expect(within(card).getByText('Owner · Member Code AR')).toBeTruthy()
     const toggle = within(card).getByTestId('fingerprint-toggle')
-    expect(toggle.title).toBe('Show full fingerprint')
+    expect(toggle.title).toBe('Show more of the fingerprint')
     expect(toggle.textContent).toBe('9f3a 1c7e …')
     fireEvent.click(toggle)
     expect(toggle.textContent).toBe('9f3a 1c7e 44b2 08d1 e6a0 5b93 7c2f d418')
     expect(
-      within(card).getByText(
-        'A fingerprint identifies this installation’s signing key, not a person. Read it aloud to ' +
-          'a peer over a channel you already trust if you want them to confirm it is you.'
-      )
+      within(card).getByRole('img', {
+        name:
+          'Identifies this installation’s signing key, not a person. To show it is you, read it ' +
+          'to a member over a channel you already trust.'
+      })
     ).toBeTruthy()
   })
 })
@@ -200,14 +204,13 @@ describe('the members list', () => {
     expect((await screen.findByTestId('members-count')).textContent).toBe('Members · 4')
     expect(
       screen.getByText(
-        'A member is an installation. One person on two machines appears twice, with two Member ' +
-          'Codes. Staging Pool, Selectors, to-do items, and timestamp settings stay on each ' +
-          'machine and are not synced.'
+        'One person on two computers is two members, with two Member Codes. Selectors, the ' +
+          'Staging Pool and TSA settings are not synced.'
       )
     ).toBeTruthy()
   })
 
-  it('draws self, connected, offline and revoked rows from the roster and the sync state', async () => {
+  it('draws self, connected, not reached and revoked rows from the roster and the sync state', async () => {
     setup({
       state: sync({
         peers: [
@@ -231,12 +234,12 @@ describe('the members list', () => {
 
     const mb = await row('inst-mb')
     expect(connection(mb)).toEqual({
-      text: 'Offline · last seen 5 minutes ago',
+      text: 'Not reached · last session 5 minutes ago',
       tone: 'muted',
       dot: 'offline'
     })
     expect(connection(await row('inst-si'))).toEqual({
-      text: 'Offline',
+      text: 'Not reached',
       tone: 'muted',
       dot: 'offline'
     })
@@ -248,7 +251,8 @@ describe('the members list', () => {
       tone: 'faint',
       dot: 'transparent'
     })
-    expect(within(tv).getByText('2026-09-02 08:11')).toBeTruthy()
+    expect(within(tv).getByText('—')).toBeTruthy()
+    expect(within(tv).queryByText('2026-09-02 08:11')).toBeNull()
     expect(within(tv).queryByRole('button')).toBeNull()
   })
 
@@ -268,7 +272,7 @@ describe('the members list', () => {
     const jo = await row('pending:req-1')
     expect(within(jo).getByText('JO?')).toBeTruthy()
     expect(within(jo).getByText('J. Okafor')).toBeTruthy()
-    // Role and Last synced both read "—" for a join not yet approved.
+    // Role and Last session both read "—" for a join not yet approved.
     expect(within(jo).getAllByText('—')).toHaveLength(2)
     expect(connection(jo)).toEqual({
       text: 'Pending your approval',
@@ -303,10 +307,9 @@ describe('the members list', () => {
     expect(within(si).getByText(/^today \d\d:\d\d · up to SI·0003$/)).toBeTruthy()
     const strip = within(si).getByTestId('newer-version-strip')
     expect(strip.querySelector('p')?.textContent).toBe(
-      'Sync with S. Idris is paused. Their Birdbrain is newer than this one and wrote an entry ' +
-        'this version cannot read. Received up to SI·0003; SI·0004 and later wait on their ' +
-        'machine. Sync with them resumes after this computer updates. Other members are not ' +
-        'affected.'
+      'Sync with S. Idris is paused. Their Birdbrain wrote an entry this version cannot read. ' +
+        'Received up to SI·0003; SI·0004 and later wait on their machine. Updating Birdbrain on ' +
+        'this computer resumes it.'
     )
     expect(strip.className).toContain('border-danger-line')
     fireEvent.click(within(strip).getByRole('button', { name: 'Check for updates' }))
@@ -373,8 +376,9 @@ describe('the members list', () => {
     bridge.createInvite.mockRejectedValueOnce(refusal('relay-unreachable'))
     fireEvent.click(screen.getByTestId('invite-button'))
     expect((await screen.findByTestId('relay-unreachable-banner')).textContent).toContain(
-      'Relay unreachable since'
+      'The relay did not answer at'
     )
+    expect(screen.getByTestId('invite-error').textContent).toBe('Cannot reach the relay.')
   })
 
   it('opens the join request from a pending row’s Review', async () => {
@@ -407,16 +411,26 @@ describe('the relay-unreachable banner', () => {
     bridge.syncNow.mockRejectedValueOnce(refusal('relay-unreachable'))
     fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
     const banner = await screen.findByTestId('relay-unreachable-banner')
-    expect(within(banner).getByText(/^Relay unreachable since \d\d:\d\d$/)).toBeTruthy()
-    expect(
-      within(banner).getByText(
-        'Last reached: NK. Not reached: MB and SI. Try syncing again after the relay answers.'
-      )
-    ).toBeTruthy()
+    expect(within(banner).getByText(/^The relay did not answer at \d\d:\d\d$/)).toBeTruthy()
+    expect(within(banner).getByText('Last reached: NK. Not reached: MB and SI.')).toBeTruthy()
+    expect(screen.getByTestId('sync-headline').textContent).toBe('Cannot reach the relay.')
     expect(banner.className).toContain('border-warning-line')
     fireEvent.click(within(banner).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(bridge.syncNow).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByTestId('relay-unreachable-banner')).toBeNull())
+  })
+
+  it('draws no empty paragraph when nobody else is on the roster', async () => {
+    setup({
+      roster: members({ members: [AR, TV] }),
+      state: sync({ peersReachable: 0, peersTotal: 0, peers: [] })
+    })
+    await screen.findByTestId('members-list')
+    bridge.syncNow.mockRejectedValueOnce(refusal('relay-unreachable'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
+    const banner = await screen.findByTestId('relay-unreachable-banner')
+    expect(banner.querySelector('p')).toBeNull()
+    expect(within(banner).getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
   it.each<SharingSyncOutcome[]>([
@@ -465,7 +479,7 @@ describe('the relay-unreachable banner', () => {
       { installationId: 'inst-mb', outcome: 'unreachable' }
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
-    await screen.findByText('Sync incomplete · 1 of 2 peers completed without errors')
+    await screen.findByText('Sync incomplete · 1 of 2 members synced without errors')
   })
 
   it('does not call an empty sync attempt recovery', async () => {
@@ -473,8 +487,17 @@ describe('the relay-unreachable banner', () => {
     await screen.findByTestId('members-list')
     bridge.syncNow.mockResolvedValueOnce([])
     fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
-    await screen.findByText('No peers were available for this sync attempt.')
+    await screen.findByText('No other member to sync with.')
     expect(screen.getByTestId('sync-headline').textContent).not.toContain('Synced')
+  })
+
+  it('says why an attempt had no outcomes when this installation was revoked', async () => {
+    setup({ roster: members({ installationId: 'inst-tv', isOwner: false }) })
+    await screen.findByTestId('members-list')
+    bridge.syncNow.mockResolvedValueOnce([])
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
+    await screen.findByText('This installation was revoked from this Case.')
+    expect(screen.queryByText('No other member to sync with.')).toBeNull()
   })
 
   it('moves focus to the relay field from Change relay', async () => {

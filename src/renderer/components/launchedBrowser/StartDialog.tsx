@@ -502,7 +502,9 @@ export function StartDialog() {
                     id="launch-profile-note"
                     className="mt-0.5 flex items-center gap-1.5 text-[11px] text-text-muted"
                   >
-                    {persona ? 'Profile kept on close' : 'New profile, deleted on close'}
+                    {persona
+                      ? 'Profile kept on close'
+                      : 'New profile, deleted on close or at a later start'}
                     {/* After the picker, so the next Tab from a pick reaches it. */}
                     {persona && <InfoTip text={PERSONA_LAUNCHED_LIMITS.join(' ')} />}
                   </p>
@@ -591,7 +593,7 @@ export function StartDialog() {
                           id="launch-operator-name-note"
                           className="mt-0.5 text-[11px] text-text-muted"
                         >
-                          Every Capture carries an operator name.
+                          Recorded with every Capture, and exports carry it.
                         </p>
                       )}
                     </dd>

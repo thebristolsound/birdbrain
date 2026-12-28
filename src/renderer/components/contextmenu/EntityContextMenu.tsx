@@ -223,7 +223,7 @@ export function EntityContextMenu({
           }}
         >
           <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />
-          {editing ? 'Done — hidden actions can be restored here' : 'Customise this menu…'}
+          {editing ? 'Done' : 'Customize this menu…'}
         </ContextMenuFooter>
       </ContextMenuContent>
     </ContextMenu>

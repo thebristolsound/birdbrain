@@ -426,13 +426,14 @@ export async function launchBrowser(
     const exitText = exit
       ? `exit code ${exit.code ?? 'none'}, signal ${exit.signal ?? 'none'}`
       : 'no exit'
-    const where = port === null ? 'its debugging connection' : `its debugging port ${port}`
+    const waited = seconds(timeouts.connectMs)
+    const late =
+      port === null
+        ? `${label} did not answer within ${waited}, so Birdbrain closed it.`
+        : `${label} did not answer on port ${port} within ${waited}, so Birdbrain closed it. ` +
+          'Another program on this computer may be using that port.'
     return codedError(
-      code === 'CDP_TIMEOUT'
-        ? `${label} did not open ${where} within ${seconds(timeouts.connectMs)}, so Birdbrain ` +
-            'closed it.' +
-            (port === null ? '' : ' Another program on this computer may be using that port.')
-        : `${label} did not open ${where}: it exited before answering.`,
+      code === 'CDP_TIMEOUT' ? late : `${label} quit before it answered Birdbrain.`,
       'BROWSER_NO_CONNECTION',
       { diagnostic: `${exitText}; stderr: ${(stderrTail ?? Buffer.alloc(0)).toString('utf8')}` }
     )

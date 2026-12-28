@@ -12,7 +12,10 @@ import * as personaSessions from '@main/services/persona/personaSessions'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import { applyTagToNote, NoteNotFoundError } from '@main/services/noteTags'
 import type { LaunchedBrowserService } from '@main/services/launchedBrowser/service'
-import { refuseHeldPersonaProfiles } from '@main/services/launchedBrowser/profiles'
+import {
+  PERSONA_PROFILE_IN_USE,
+  refuseHeldPersonaProfiles
+} from '@main/services/launchedBrowser/profiles'
 import { listLaunchableBrowsers } from '@main/services/launchedBrowser/discovery'
 import type { RecaptureService } from '@main/services/recapture'
 import { IpcFailure } from '@main/ipcWrap'
@@ -72,6 +75,19 @@ export function tagHandlers({
       `${persona.label}'s browser is open. End the Capture Session before deleting this Persona.`,
       'PERSONA_BROWSER_OPEN'
     )
+  }
+
+  // For the delete's check before anything changes, and only there: `clearPersona` can refuse with
+  // the same code after it cleared the cookies, and that failure must not read as this refusal.
+  const refuseWhileHeld = (personaId: string): void => {
+    try {
+      refuseHeldPersonaProfiles(sessionDataPath, personaId)
+    } catch (err) {
+      if (err instanceof Error && (err as { code?: unknown }).code === PERSONA_PROFILE_IN_USE) {
+        throw new IpcFailure(err.message, PERSONA_PROFILE_IN_USE)
+      }
+      throw err
+    }
   }
 
   return {
@@ -199,7 +215,7 @@ export function tagHandlers({
     // the Persona's session and starts none until the session is cleared and the row is deleted.
     'persona:delete': async (_, id) => {
       refuseWhileLaunched(id)
-      refuseHeldPersonaProfiles(sessionDataPath, id)
+      refuseWhileHeld(id)
       const release = launchedBrowser.holdForDeletion(id)
       try {
         return await recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))

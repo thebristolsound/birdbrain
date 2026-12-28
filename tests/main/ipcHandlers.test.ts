@@ -2979,8 +2979,13 @@ describe('ipcHandlers — Case search fields', () => {
       const res = (await invoke(IPC_CHANNELS.CASES_LIST_UNREVIEWED, caseId, 2)) as {
         ok: boolean
         code?: string
+        error?: string
       }
-      expect(res).toMatchObject({ ok: false, code: 'UNREVIEWED_FAILED' })
+      expect(res).toMatchObject({
+        ok: false,
+        code: 'UNREVIEWED_FAILED',
+        error: 'The database read failed.'
+      })
       flushLogger()
       expect(
         readRecentEntries(20).some(
@@ -4759,9 +4764,11 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     symlinkSync(`${hostname()}-${process.pid}`, join(profileDir, 'SingletonLock'))
     partition.settle()
 
-    await expect(invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).rejects.toThrow(
-      "A browser still holds the Persona's browser profile (chrome)"
-    )
+    expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).toEqual({
+      ok: false,
+      error: "A browser still holds the Persona's browser profile (chrome)",
+      code: 'PERSONA_PROFILE_IN_USE'
+    })
     await nothingChanged(job)
   })
 

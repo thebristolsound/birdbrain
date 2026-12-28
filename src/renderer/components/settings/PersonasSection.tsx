@@ -769,21 +769,24 @@ interface DeletePersonaDialogProps {
 }
 
 const BROWSER_OPEN = 'PERSONA_BROWSER_OPEN'
+const PROFILE_IN_USE = 'PERSONA_PROFILE_IN_USE'
 
-// The delete, as `usePersonasMutations().remove` makes it, except that main's refusal while the
-// Persona's browser holds the slot resolves: state 15 answers it, so the app's failure toast is
-// left to every other error.
+// The delete, as `usePersonasMutations().remove` makes it, except that main's two refusals for a
+// running browser resolve, so the app's failure toast is left to every other error. State 15
+// answers the one while the Persona's browser holds the slot, and a line in the confirmation the
+// one while a browser left from an earlier run holds its profile (#2450).
 function useDeletePersona() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) =>
       birdbrain.persona.delete(id).catch((err: unknown) => {
-        if (refusalCode(err, 'persona:delete') === BROWSER_OPEN) return BROWSER_OPEN
+        const code = refusalCode(err, 'persona:delete')
+        if (code === BROWSER_OPEN || code === PROFILE_IN_USE) return code
         throw err
       }),
     // The list alone, for the reason `usePersonasMutations` gives.
     onSuccess: (result) => {
-      if (result !== BROWSER_OPEN) {
+      if (result !== BROWSER_OPEN && result !== PROFILE_IN_USE) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.personas, exact: true })
       }
     },
@@ -801,10 +804,13 @@ export function DeletePersonaDialog({ open, onOpenChange, persona }: DeletePerso
   // Main refuses the delete while it holds this Persona's launched browser; a status read before
   // main's next push can still miss it.
   const [refused, setRefused] = useState(false)
+  // The last attempt was refused for a leftover browser; nothing about the Persona changed.
+  const [profileInUse, setProfileInUse] = useState(false)
   const launched =
     status && status.state !== 'none' && status.state !== 'closed' ? status : undefined
 
   async function handleDelete() {
+    setProfileInUse(false)
     let result: Awaited<ReturnType<typeof remove.mutateAsync>>
     try {
       result = await remove.mutateAsync(persona.id)
@@ -812,6 +818,7 @@ export function DeletePersonaDialog({ open, onOpenChange, persona }: DeletePerso
       return
     }
     if (result === BROWSER_OPEN) setRefused(true)
+    else if (result === PROFILE_IN_USE) setProfileInUse(true)
     else onOpenChange(false)
   }
 
@@ -857,6 +864,11 @@ export function DeletePersonaDialog({ open, onOpenChange, persona }: DeletePerso
             with it keep its name. This cannot be undone.
           </DialogDescription>
         </DialogHeader>
+        {profileInUse && (
+          <p role="alert" className="text-[11px] text-danger-fg">
+            A browser is still using this Persona. Close it and try again.
+          </p>
+        )}
         <DialogFooter>
           <Button
             variant="outline"

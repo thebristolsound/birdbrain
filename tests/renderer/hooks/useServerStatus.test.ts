@@ -27,6 +27,7 @@ import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
 import type { Capture, LaunchedBrowserStatus } from '@shared/types'
 import type {
+  BackgroundJobView,
   DeepLinkTarget,
   ExtensionAttachEvent,
   ExtensionConnectionEvent,
@@ -46,6 +47,7 @@ type Handlers = {
   deepLink?: (t: DeepLinkTarget) => void
   launchedBrowser?: (s: LaunchedBrowserStatus) => void
   popOut?: (e: { poppedOut: boolean }) => void
+  recaptureJob?: (job: BackgroundJobView) => void
 }
 
 // What main holds when the hook mounts. The default is no Capture Session.
@@ -73,7 +75,8 @@ function installBirdbrain(
     onSharingChanged: register('sharingChanged', 'sharingChanged'),
     onDeepLinkNavigate: register('deepLink', 'deepLink'),
     onLaunchedBrowserStatus: register('launchedBrowser', 'launchedBrowser'),
-    onLaunchedBrowserPopOut: register('popOut', 'popOut')
+    onLaunchedBrowserPopOut: register('popOut', 'popOut'),
+    onRecaptureJob: register('recaptureJob', 'recaptureJob')
   })
 }
 
@@ -497,6 +500,27 @@ describe('useServerStatus', () => {
     expect(queryClient.getQueryData(queryKeys.launchedBrowserPopOut)).toBe(false)
   })
 
+  // #2448: the Tool report tab reads which addresses wait from this query.
+  it('adds a queued job to the waiting jobs that were read for its Case', async () => {
+    const key = queryKeys.waitingJobs('case-1')
+    queryClient.setQueryData(key, new Map())
+    renderHook(() => useServerStatus())
+    act(() =>
+      handlers.recaptureJob?.({
+        jobId: 'j1',
+        batchId: 'b1',
+        caseId: 'case-1',
+        url: 'https://a.example/',
+        state: 'queued',
+        attempts: 0,
+        queuedAt: '2026-12-28T09:00:00.000Z'
+      })
+    )
+    await waitFor(() =>
+      expect(queryClient.getQueryData(key)).toEqual(new Map([['j1', 'https://a.example/']]))
+    )
+  })
+
   it('routes deep links to settings or dashboard', () => {
     renderHook(() => useServerStatus())
     act(() => handlers.deepLink?.('settings'))
@@ -511,6 +535,6 @@ describe('useServerStatus', () => {
     for (const fn of Object.values(unsubs)) {
       expect(fn).toHaveBeenCalledTimes(1)
     }
-    expect(Object.keys(unsubs)).toHaveLength(10)
+    expect(Object.keys(unsubs)).toHaveLength(11)
   })
 })

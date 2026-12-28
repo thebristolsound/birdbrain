@@ -123,6 +123,8 @@ export const queryKeys = {
   exportPreflight: (caseId: string, captureIds?: string[]) =>
     ['export', 'preflight', caseId, captureIds ?? null] as const,
   recaptureQueue: ['recaptureQueue'] as const,
+  // Under recaptureQueue's prefix, so a cancel, retry or resume reads this list again too.
+  waitingJobs: (caseId: string) => ['recaptureQueue', 'waiting', caseId] as const,
   vpnStatus: ['egress', 'vpnStatus'] as const,
   pairing: ['pairing'] as const,
   diagnostics: ['diagnostics'] as const,

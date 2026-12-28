@@ -74,7 +74,10 @@ vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/personaRepo', () => personaRepo)
 vi.mock('@main/services/persona/personaSessions', () => personaSessions)
 vi.mock('@main/services/noteTags', () => ({ applyTagToNote, NoteNotFoundError }))
-vi.mock('@main/services/launchedBrowser/profiles', () => ({ refuseHeldPersonaProfiles }))
+vi.mock('@main/services/launchedBrowser/profiles', () => ({
+  PERSONA_PROFILE_IN_USE: 'PERSONA_PROFILE_IN_USE',
+  refuseHeldPersonaProfiles
+}))
 vi.mock('@main/services/launchedBrowser/discovery', () => ({ listLaunchableBrowsers }))
 vi.mock('@main/services/settings', () => ({ getSettings }))
 
@@ -242,6 +245,43 @@ describe('tagHandlers', () => {
     expect(refuseHeldPersonaProfiles).toHaveBeenCalledWith('/session-data', 'p1')
     expect(launchedBrowser.holdForDeletion).toHaveBeenCalledWith('p1')
     expect(recaptureService.withPersonaStopped).toHaveBeenCalledWith('p1', expect.any(Function))
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses persona:delete with a code while a browser holds the profile, and takes no hold', async () => {
+    const { launchedBrowser, recaptureService, handlers } = setup()
+    const message = "A browser still holds the Persona's browser profile (chrome)"
+    refuseHeldPersonaProfiles.mockImplementationOnce(() => {
+      throw Object.assign(new Error(message), { code: 'PERSONA_PROFILE_IN_USE' })
+    })
+
+    const refusal = await Promise.resolve(handlers['persona:delete'](caller, 'p1')).catch(
+      (err: unknown) => err
+    )
+    expect(refusal).toBeInstanceOf(IpcFailure)
+    expect(refusal).toMatchObject({ code: 'PERSONA_PROFILE_IN_USE', message })
+    expect(launchedBrowser.holdForDeletion).not.toHaveBeenCalled()
+    expect(recaptureService.withPersonaStopped).not.toHaveBeenCalled()
+    expect(personaSessions.clearPersona).not.toHaveBeenCalled()
+  })
+
+  // Neither is the refusal that says nothing changed, so neither may carry its code.
+  it('leaves any other failure of persona:delete as it was thrown', async () => {
+    const { release, handlers } = setup()
+    const unreadable = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    refuseHeldPersonaProfiles.mockImplementationOnce(() => {
+      throw unreadable
+    })
+    await expect(handlers['persona:delete'](caller, 'p1')).rejects.toBe(unreadable)
+
+    // A browser that took the lock after the check, found once the cookies were cleared.
+    const late = Object.assign(new Error('held'), { code: 'PERSONA_PROFILE_IN_USE' })
+    personaSessions.clearPersona.mockRejectedValueOnce(late)
+    const failure = await Promise.resolve(handlers['persona:delete'](caller, 'p1')).catch(
+      (err: unknown) => err
+    )
+    expect(failure).toBe(late)
+    expect(failure).not.toBeInstanceOf(IpcFailure)
     expect(release).toHaveBeenCalledTimes(1)
   })
 

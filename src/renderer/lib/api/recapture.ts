@@ -1,5 +1,11 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { EnqueueResult, HeldBatch, LinkedFrom, RecaptureJobTarget } from '@shared/ipc'
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import type {
+  BackgroundJobState,
+  EnqueueResult,
+  HeldBatch,
+  LinkedFrom,
+  RecaptureJobTarget
+} from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { requireContact } from '@renderer/lib/vpnWarning'
@@ -11,6 +17,74 @@ export const recaptureQueueQueryOptions = queryOptions({
   queryKey: queryKeys.recaptureQueue,
   queryFn: () => birdbrain.recapture.queueStatus()
 })
+
+// The requested address of each of a Case's jobs that has not ended, by job id (#2448).
+export type WaitingJobs = ReadonlyMap<string, string>
+
+// `held` is a job a restart left waiting for its Batch to resume.
+const WAITING: ReadonlySet<BackgroundJobState> = new Set(['queued', 'held', 'running'])
+
+// followWaitingJobs keeps the list from main's events, so the query fetches only to start from.
+export const waitingJobsQueryOptions = (caseId: string) =>
+  queryOptions({
+    queryKey: queryKeys.waitingJobs(caseId),
+    queryFn: async (): Promise<WaitingJobs> => {
+      const jobs = await birdbrain.recapture.listJobs({ caseId })
+      return new Map(
+        jobs.filter(({ state }) => WAITING.has(state)).map(({ jobId, url }) => [jobId, url])
+      )
+    }
+  })
+
+const JOB_EVENTS_SETTLE_MS = 50
+
+// Main sends one event per job in a burst, for up to 25,000 jobs, so the changes are kept until
+// the events pause and are then applied together. A `running` event changes nothing: its job was
+// waiting already.
+export function followWaitingJobs(client: QueryClient): () => void {
+  // By Case, then job: the address of a job that waits, or null for one that has ended.
+  const changes = new Map<string, Map<string, string | null>>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  function schedule() {
+    clearTimeout(timer)
+    timer = setTimeout(apply, JOB_EVENTS_SETTLE_MS)
+  }
+
+  function apply() {
+    for (const [caseId, jobs] of changes) {
+      const queryKey = queryKeys.waitingJobs(caseId)
+      const state = client.getQueryState<WaitingJobs>(queryKey)
+      // A read under way may predate these changes, so they wait for its answer.
+      if (state?.fetchStatus === 'fetching') continue
+      changes.delete(caseId)
+      if (!state) continue
+      // Changes alone are not the list, and writing them would clear a failed read (#683).
+      if (state.status !== 'success' || !state.data) {
+        void client.invalidateQueries({ queryKey })
+        continue
+      }
+      const next = new Map(state.data)
+      for (const [jobId, url] of jobs) {
+        if (url === null) next.delete(jobId)
+        else next.set(jobId, url)
+      }
+      client.setQueryData<WaitingJobs>(queryKey, next)
+    }
+    if (changes.size > 0) schedule()
+  }
+
+  const unsubscribe = window.birdbrain.onRecaptureJob(({ jobId, caseId, url, state }) => {
+    if (state === 'running') return
+    const jobs = changes.get(caseId) ?? new Map<string, string | null>()
+    changes.set(caseId, jobs.set(jobId, WAITING.has(state) ? url : null))
+    schedule()
+  })
+  return () => {
+    clearTimeout(timer)
+    unsubscribe()
+  }
+}
 
 // Two top-level bridge commands rather than members of the recapture
 // namespace, but they exercise the recapture path end to end and CaptureHealth

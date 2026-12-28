@@ -585,7 +585,7 @@ describe.skipIf(skipReason !== null)(
     it('refuses the start tab, which is not an http page, and stores nothing', async () => {
       const progress = await capture()
       expect(progress).toMatchObject({ state: 'refused' })
-      expect((progress as { message: string }).message).toMatch(/http and https pages only/)
+      expect((progress as { message: string }).message).toBe('http and https pages only')
       expect(admitted).toHaveLength(0)
     })
 
@@ -640,6 +640,11 @@ describe.skipIf(skipReason !== null)(
       const info = records[0].block.toString('utf8')
       expect(info).toMatch(/^transport: .*--remote-debugging-pipe/m)
       expect(info).toMatch(/^http-cache: .*Network\.setCacheDisabled/m)
+      expect(info.split('\r\n')).toContain(
+        "http-cache: The browser's HTTP cache was disabled with Network.setCacheDisabled on every " +
+          'recorded target for the whole Capture Session. A service worker can still answer from ' +
+          'its own storage.'
+      )
       expect(info).toMatch(/^request-bodies: .*ADR-0051/m)
     }, 60_000)
 

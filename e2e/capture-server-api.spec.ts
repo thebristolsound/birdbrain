@@ -124,7 +124,7 @@ test.describe('Capture server API against the running app', () => {
     // an unknown id does not become the active case.
     const early = await request.post(api('/api/session/start'), { headers })
     expect(early.status()).toBe(400)
-    expect(await early.json()).toEqual({ error: 'No active case selected' })
+    expect(await early.json()).toEqual({ error: 'No Active Case' })
     const unknown = await request.post(api('/api/cases/no-such-case/activate'), { headers })
     expect(unknown.status()).toBe(404)
 

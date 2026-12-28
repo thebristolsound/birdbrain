@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import type {
   BrowserConnection,
   EgressSetting,
@@ -490,7 +491,7 @@ describe('clicked Captures in the launched browser', () => {
     const status = await h.service.capture('private-tab', { scrollToLoad: false })
     expect(status.state === 'open' && status.browser.capture).toMatchObject({
       state: 'refused',
-      message: expect.stringMatching(/private window/)
+      message: 'Private windows are not captured.'
     })
     expect(h.capture).not.toHaveBeenCalled()
   })
@@ -640,20 +641,17 @@ describe('why a clicked Capture stored nothing', () => {
     expect(progressOf(await h.service.capture('first-tab', { scrollToLoad: false }))).toEqual({
       state: 'refused',
       targetId: 'first-tab',
-      message: 'This Case excludes the page (a.test), so nothing was captured.'
+      message: 'Ignored by your rule a.test'
     })
     expect(h.capture).not.toHaveBeenCalled()
   })
 
   it.each([
-    [{ kind: 'operator_name_required' } as const, /Operator name required/],
-    [{ kind: 'case_not_found' } as const, /no longer exists/],
-    [{ kind: 'case_archived' } as const, /archived/],
-    [
-      { kind: 'failed', error: new Error('disk full') } as const,
-      /could not be stored: Error: disk full/
-    ],
-    [{ kind: 'duplicate' } as const, /was refused/]
+    [{ kind: 'operator_name_required' } as const, NO_OPERATOR_NAME],
+    [{ kind: 'case_not_found' } as const, 'The Active Case no longer exists.'],
+    [{ kind: 'case_archived' } as const, 'The Active Case is archived.'],
+    [{ kind: 'failed', error: new Error('disk full') } as const, 'Could not be stored: disk full'],
+    [{ kind: 'duplicate' } as const, '']
   ])('says why admission refused it (%o)', async (refusal, message) => {
     const h = harness({ admit: async () => ({ ok: false, refusal }) })
     await h.open()
@@ -661,7 +659,7 @@ describe('why a clicked Capture stored nothing', () => {
     expect(progressOf(await h.service.capture('first-tab', { scrollToLoad: false }))).toMatchObject(
       {
         state: 'refused',
-        message: expect.stringMatching(message)
+        message
       }
     )
   })

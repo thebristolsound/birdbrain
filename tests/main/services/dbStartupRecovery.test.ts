@@ -10,6 +10,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync
 } from 'node:fs'
@@ -638,6 +639,13 @@ describe('startup recovery of an unreadable database', () => {
           writeUnfinishedDb(dbPath)
           appendFileSync(dbPath, Buffer.alloc(readFileSync(dbPath).length, 'a record '))
         }
+      ],
+      [
+        'a file with no table and less than one page',
+        () => {
+          writeUnfinishedDb(dbPath)
+          truncateSync(dbPath, 2048)
+        }
       ]
     ])('is not read into %s, with no saved copy and no Case folder', (_what, write) => {
       write()
@@ -725,8 +733,9 @@ describe('startup recovery of an unreadable database', () => {
       it('refuses when the log changes once it is copied', async () => {
         onceIndexIsCopied(() => writeFileSync(`${dbPath}-wal`, 'written since'))
 
-        expect(await keepLogBeforeBuild(dbPath, onError)).toBe('unreadable')
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
 
+        expect(onKept).toHaveBeenCalledTimes(1)
         expect(onError).toHaveBeenCalledTimes(1)
         expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('written since')
       })
@@ -789,6 +798,15 @@ describe('startup recovery of an unreadable database', () => {
       mark()
 
       expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+    })
+
+    it('throws for a database that reads when the marker cannot be examined', () => {
+      writeDb(dbPath, 'reads', 47)
+      expect(startupDatabaseState(dbPath)).toBe('intact')
+      const marker = restoreEndedMarkerPath(dbPath)
+      symlinkSync(basename(marker), marker)
+
+      expect(() => startupDatabaseState(dbPath)).toThrow(expect.objectContaining({ code: 'ELOOP' }))
     })
 
     it('asks for the window on an unreadable file, and with no file at all', () => {

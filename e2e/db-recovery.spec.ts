@@ -24,7 +24,8 @@ const present = (path: string): Promise<boolean> =>
     () => false
   )
 
-// What startup logged about the database so far, oldest first. The log holds one entry a line.
+// What startup logged about the database, oldest first. The log holds one entry a line, and is
+// written on a timer: quit the app first, which writes it out.
 const startupCodes = async (userData: string): Promise<string[]> =>
   (await readFile(join(userData, 'logs', 'birdbrain.log'), 'utf8'))
     .split('\n')
@@ -169,11 +170,12 @@ test.describe('Startup on an unreadable database', () => {
         }
       }, dbPath)
       expect(cases).toEqual([])
-      expect(await startupCodes(profile)).toEqual(['db.startup_first_launch_finished'])
       await app.close()
+      expect(await startupCodes(profile)).toEqual(['db.startup_first_launch_finished'])
 
       app = await launchBirdbrain(profile)
       expect((await readyPage(app)).url()).not.toContain('recovery.html')
+      await app.close()
       expect(await startupCodes(profile)).toEqual(['db.startup_first_launch_finished'])
     } finally {
       await app?.close().catch(() => {})
@@ -217,6 +219,7 @@ test.describe('Startup on an unfinished first launch', () => {
       : []
     expect(logs).toHaveLength(1)
     expect((await readFile(join(copies, logs[0]))).equals(LOST_LOG)).toBe(true)
+    await app.close()
     expect(await startupCodes(userData)).toEqual([
       'db.startup_log_kept',
       'db.startup_first_launch_finished'
@@ -271,6 +274,7 @@ test.describe('Startup on an unfinished first launch', () => {
 
     expect(page.url()).not.toContain('recovery.html')
     await expect(page.locator('[data-testid="tour-screen"]')).toContainText('demo case')
+    await app.close()
     expect(await startupCodes(userData)).toEqual(['db.startup_first_launch_finished'])
   })
 })

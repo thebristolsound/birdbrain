@@ -53,7 +53,9 @@ Fixed:
    schema version 0, only when the file is exactly one page long, and only while `db-snapshots`
    holds no snapshot and no Case folder is on disk. A file with no table at version 1 or later stays
    refused. So do a longer file, whose other pages can hold records, a file of zero bytes, and any
-   file for which Birdbrain cannot tell.
+   file for which Birdbrain cannot tell. A database log that holds bytes is first copied to the
+   saved-copies folder, `db-snapshots`, and the file stays refused if the log cannot be copied or
+   changes while it is copied.
 3. The dialog lists the snapshots and restores the one chosen.
 4. Before that restore, Birdbrain copies the damaged file, byte for byte, into the snapshot folder.
    That copy is kept and is never offered for restore.

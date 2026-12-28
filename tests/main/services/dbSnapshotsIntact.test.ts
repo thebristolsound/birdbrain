@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -456,7 +457,8 @@ describe('databaseContents', () => {
   let dbPath: string
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'bb-contents-'))
+    // The check resolves links, and the temporary folder is behind one on macOS.
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'bb-contents-')))
     dbPath = join(dir, 'birdbrain.db')
   })
 
@@ -487,6 +489,13 @@ describe('databaseContents', () => {
     writeTablelessDb(dbPath, 0)
     expect(databaseContents(dbPath)).toBe('blank')
     appendFileSync(dbPath, Buffer.alloc(bytes, 'a record '))
+
+    expect(databaseContents(dbPath)).toBe('unreadable')
+  })
+
+  it('is unreadable for no table at version 0 with less than one page', () => {
+    writeTablelessDb(dbPath, 0)
+    truncateSync(dbPath, 2048)
 
     expect(databaseContents(dbPath)).toBe('unreadable')
   })

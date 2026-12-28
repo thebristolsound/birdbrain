@@ -262,6 +262,10 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain(
       'a genuine package of another Case, or an earlier one of this Case, passes too.'
     )
+    // The sentences before it are about the export entry.
+    expect(runbook).toContain(
+      'Case. The package fails as well when the `caseId` of the entry is absent or is not'
+    )
     const comment = VERIFY_SCRIPT.replace(/\n# /g, ' ')
     expect(comment).toContain('no step reports a file the index does not list')
     expect(comment).toContain(

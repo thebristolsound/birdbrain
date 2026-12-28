@@ -372,7 +372,7 @@ an exhibit: entries were then removed from the chain. An export entry that
 declares \`scope: "selection"\` shows the same, because Birdbrain exports no
 selection of nothing. An entry that holds a \`scope\` of any other value, or
 \`captureIds\` with no \`scope\`, fails too: Birdbrain writes neither for a whole
-Case. It fails as well when the \`caseId\` of the entry is absent
+Case. The package fails as well when the \`caseId\` of the entry is absent
 or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`, because nothing
 signed then says what this Case held, and when the Package Hash does not match,
 because the entry was then signed for another package.

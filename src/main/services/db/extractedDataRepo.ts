@@ -166,6 +166,13 @@ export function getExtractedDataCountForCase(caseId: string): number {
   return row.count
 }
 
+export function hasExtractedDataForCapture(captureId: string): boolean {
+  return (
+    getDb().prepare('SELECT 1 FROM extracted_data WHERE capture_id = ? LIMIT 1').get(captureId) !==
+    undefined
+  )
+}
+
 export function deleteExtractedDataForCapture(captureId: string): void {
   getDb().prepare('DELETE FROM extracted_data WHERE capture_id = ?').run(captureId)
 }

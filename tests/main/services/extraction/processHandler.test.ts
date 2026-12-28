@@ -214,6 +214,31 @@ describe('handleExtractionMessage', () => {
     expect(extract).not.toHaveBeenCalled()
   })
 
+  it('tells a page file with no HTML in it from a page with HTML and from no file', () => {
+    const mhtmlPath = join(dir, 'page.mhtml')
+    const request = { id: 6, mhtmlPath, htmlPath: join(dir, 'none.html') }
+    expect(handleExtractionMessage(request)).toMatchObject({ ok: true, noHtml: 'no-file' })
+    for (const mhtml of [
+      '',
+      'MIME-Version: 1.0\r\nContent-Ty',
+      'MIME-Version: 1.0\r\nContent-Type: multipart/related\r\n\r\n',
+      'Content-Type: multipart/related; boundary="B"\r\n\r\n--B\r\nContent-Type: image/svg+xml\r\n\r\n<svg/>\r\n--B--\r\n'
+    ]) {
+      writeFileSync(mhtmlPath, mhtml)
+      expect(handleExtractionMessage(request)).toMatchObject({
+        ok: true,
+        rows: [],
+        noHtml: 'empty-page'
+      })
+    }
+    const page = handleExtractionMessage({
+      ...request,
+      mhtmlPath: join(FIXTURE_DIR, 'cnn-pope-synthetic.mhtml')
+    })
+    expect(page.ok).toBe(true)
+    expect(page).not.toHaveProperty('noHtml')
+  })
+
   it('answers a read failure with the error name and errno code', () => {
     const htmlPath = join(dir, 'a-directory.html')
     mkdirSync(htmlPath)

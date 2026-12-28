@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { mkdtempSync, rmSync, mkdirSync, unlinkSync, writeFileSync } from 'fs'
+import { basename, join } from 'path'
 import { tmpdir } from 'os'
 
-import { initDatabase, closeDatabase } from '@main/services/db/core'
+import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
-import { insertCapture } from '@main/services/db/captureRepo'
+import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
 import {
+  collectExtractedDataForCase,
   getExtractedDataCountForCase,
   insertExtractedData
 } from '@main/services/db/extractedDataRepo'
@@ -21,6 +22,31 @@ function writeHtml(root: string, caseId: string, captureId: string, html: string
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, `${captureId}.html`), html, 'utf-8')
 }
+
+function writeMhtml(root: string, caseId: string, captureId: string, mhtml: string): void {
+  const dir = join(root, caseId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${captureId}.mhtml`), mhtml, 'utf-8')
+}
+
+function storedValues(caseId: string): unknown[] {
+  return collectExtractedDataForCase(caseId).map(({ value }) => value)
+}
+
+// What Chromium saves for an address that serves an image: a valid MHTML with no text/html part.
+const IMAGE_MHTML = [
+  'MIME-Version: 1.0',
+  'Content-Type: multipart/related; type="image/png"; boundary="B"',
+  '',
+  '--B',
+  'Content-Type: image/png',
+  'Content-Transfer-Encoding: base64',
+  'Content-Location: https://a/photo.png',
+  '',
+  'iVBORw0KGgo=',
+  '--B--',
+  ''
+].join('\r\n')
 
 describe('captureLifecycle.reprocessCase', () => {
   let tempDir: string
@@ -111,8 +137,134 @@ describe('captureLifecycle.reprocessCase', () => {
 
     const result = await captureLifecycle.reprocessCase(c.id)
 
-    expect(getExtractedDataCountForCase(c.id)).toBeGreaterThan(0)
+    expect(storedValues(c.id)).toEqual(['kept@example.com'])
     expect(result.failed).toEqual([cap.id])
+  })
+
+  for (const [name, mhtml] of [
+    ['is empty', ''],
+    ['has headers and no HTML part', IMAGE_MHTML]
+  ]) {
+    it(`keeps the extracted rows of a stored page that ${name}, and reports it`, async () => {
+      const c = createCase({ name: 'C' })
+      const cap = insertCapture({
+        caseId: c.id,
+        url: 'https://a',
+        title: 'A',
+        hash: 'h1',
+        timestamp: new Date().toISOString()
+      })
+      insertExtractedData(cap.id, c.id, 'https://a', [
+        { category: 'ioc', subcategory: 'email', value: 'kept@example.com' }
+      ])
+      writeMhtml(tempDir, c.id, cap.id, mhtml)
+
+      const result = await captureLifecycle.reprocessCase(c.id)
+
+      expect(storedValues(c.id)).toEqual(['kept@example.com'])
+      expect(result).toEqual({ processed: 1, failed: [cap.id] })
+    })
+  }
+
+  it('does not report a Capture of an image, which never had extracted rows', async () => {
+    const c = createCase({ name: 'C' })
+    const cap = insertCapture({
+      caseId: c.id,
+      url: 'https://a/photo.png',
+      title: 'A',
+      hash: 'h1',
+      timestamp: new Date().toISOString()
+    })
+    writeMhtml(tempDir, c.id, cap.id, IMAGE_MHTML)
+
+    expect(await captureLifecycle.reprocessCase(c.id)).toEqual({ processed: 1, failed: [] })
+    expect(storedValues(c.id)).toEqual([])
+  })
+
+  it('reports a Capture whose page disappears before the process reads it', async () => {
+    const c = createCase({ name: 'C' })
+    const cap = insertCapture({
+      caseId: c.id,
+      url: 'https://a',
+      title: 'A',
+      hash: 'h1',
+      timestamp: new Date().toISOString()
+    })
+    writeHtml(tempDir, c.id, cap.id, '<html><body>foo@example.com</body></html>')
+    const client = inProcessExtraction()
+    const extract = vi.fn<typeof client.extract>((request) => {
+      unlinkSync(request.htmlPath)
+      return client.extract(request)
+    })
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} }),
+      extraction: { ...client, extract }
+    })
+
+    expect(await lifecycle.reprocessCase(c.id)).toEqual({ processed: 1, failed: [cap.id] })
+    expect(extract).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a Capture deleted while the reprocess runs out of both counts', async () => {
+    const c = createCase({ name: 'C' })
+    // Listed newest first, so `first` is read before the other two. `first` is deleted
+    // while its own page is being read, `waiting` before its turn comes.
+    const [first, waiting, kept] = ['03', '02', '01'].map((day) =>
+      insertCapture({
+        caseId: c.id,
+        url: `https://a/${day}`,
+        title: day,
+        hash: `h${day}`,
+        timestamp: `2026-12-${day}T00:00:00.000Z`
+      })
+    )
+    writeHtml(tempDir, c.id, first.id, '<html><body>first@example.com</body></html>')
+    writeHtml(tempDir, c.id, waiting.id, '<html><body>waiting@example.com</body></html>')
+    writeHtml(tempDir, c.id, kept.id, '<html><body>kept@desk.example.net</body></html>')
+    const client = inProcessExtraction()
+    const read: string[] = []
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} }),
+      extraction: {
+        ...client,
+        extract: (request) => {
+          read.push(request.htmlPath)
+          if (request.htmlPath.includes(first.id)) {
+            unlinkSync(request.htmlPath)
+            deleteCapture(first.id)
+            deleteCapture(waiting.id)
+          }
+          return client.extract(request)
+        }
+      }
+    })
+
+    expect(await lifecycle.reprocessCase(c.id)).toEqual({ processed: 1, failed: [] })
+    expect(read.map((path) => basename(path, '.html'))).toEqual([first.id, kept.id])
+    expect(storedValues(c.id)).toContain('kept@desk.example.net')
+  })
+
+  it('keeps the old rows when writing the new ones fails after the delete', async () => {
+    const c = createCase({ name: 'C' })
+    const cap = insertCapture({
+      caseId: c.id,
+      url: 'https://a',
+      title: 'A',
+      hash: 'h1',
+      timestamp: new Date().toISOString()
+    })
+    insertExtractedData(cap.id, c.id, 'https://a', [
+      { category: 'ioc', subcategory: 'email', value: 'kept@example.com' }
+    ])
+    writeHtml(tempDir, c.id, cap.id, '<html><body>new@desk.example.net</body></html>')
+    getDb().exec(`
+      CREATE TRIGGER refuse_extracted_insert BEFORE INSERT ON extracted_data
+      BEGIN SELECT RAISE(ABORT, 'insert refused'); END`)
+
+    const result = await captureLifecycle.reprocessCase(c.id)
+
+    expect(storedValues(c.id)).toEqual(['kept@example.com'])
+    expect(result).toEqual({ processed: 1, failed: [cap.id] })
   })
 
   it('re-extracts from the source HTML when present', async () => {
@@ -207,18 +359,19 @@ describe('captureLifecycle.reprocessCase', () => {
   it('yields to the event loop between captures', async () => {
     const c = createCase({ name: 'C' })
     for (let i = 0; i < 5; i++) {
-      insertCapture({
+      const cap = insertCapture({
         caseId: c.id,
         url: `https://a${i}`,
         title: `A${i}`,
         hash: `h${i}`,
         timestamp: new Date().toISOString()
       })
+      writeHtml(tempDir, c.id, cap.id, `<html><body>a${i}@example.com</body></html>`)
     }
 
     const spy = vi.spyOn(global, 'setImmediate')
 
-    await captureLifecycle.reprocessCase(c.id)
+    expect(await captureLifecycle.reprocessCase(c.id)).toEqual({ processed: 5, failed: [] })
 
     // reprocessCase awaits setImmediate once per capture: 5 captures -> 5 calls.
     // The field build arrives with each capture's extraction reply, so there is

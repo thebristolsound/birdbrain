@@ -33,11 +33,17 @@ export interface ExtractionErrorInfo {
   message: string
 }
 
+// Why an answer with no rows had no HTML to extract from: neither page file was there, or one was
+// read and held none. A Capture of an image, an SVG or an XHTML page is a sound MHTML with no
+// text/html part, so `empty-page` alone does not mean a damaged file.
+export type NoHtmlReason = 'no-file' | 'empty-page'
+
 export type ExtractionReplyMessage =
   | {
       id: number
       ok: true
       rows: ExtractedDatum[]
+      noHtml?: NoHtmlReason
       durationMs: number
       fieldBuild?: FieldBuildReply
     }
@@ -100,6 +106,7 @@ export function handleExtractionMessage({
   let mhtml: Buffer | null = null
   let legacyHtml: Buffer | null = null
   let rows: ExtractedDatum[] = []
+  let noHtml: NoHtmlReason | undefined
   let extractionError: ExtractionErrorInfo | null = null
   let artifactReadError: ExtractionErrorInfo | null = null
   try {
@@ -113,6 +120,7 @@ export function handleExtractionMessage({
     try {
       const html = htmlFromStoredPage((type) => (type === 'mhtml' ? mhtml : legacyHtml))
       rows = html ? extractData(html) : []
+      if (!html) noHtml = mhtml || legacyHtml ? 'empty-page' : 'no-file'
     } catch (err) {
       extractionError = errorInfo(err)
     }
@@ -127,7 +135,7 @@ export function handleExtractionMessage({
         : buildFields(fieldUrl, mhtml, legacyHtml, textPath)
   return extractionError
     ? { id, ok: false, error: extractionError, durationMs, fieldBuild }
-    : { id, ok: true, rows, durationMs, fieldBuild }
+    : { id, ok: true, rows, ...(noHtml ? { noHtml } : {}), durationMs, fieldBuild }
 }
 
 function buildFields(

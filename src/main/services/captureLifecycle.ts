@@ -1275,11 +1275,15 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   // this side names the stored files and writes the rows. Diagnostics records
   // the process-measured duration for each operation, not main-process blocking time.
   // Resolves true when the extraction succeeded (or there is no extractor to run),
-  // false when it failed; the error is logged here, not thrown.
+  // false when it failed; the error is logged here, not thrown. A reprocess also resolves
+  // false when the page file is gone by the time it is read, and when a page that yields
+  // no HTML would clear rows an earlier read found: those rows stay. A page with no HTML
+  // and no rows is no failure, because a Capture of an image or an XHTML page is one.
   async function runCaptureProcessing(
     captureId: string,
     caseId: string,
-    url: string
+    url: string,
+    { reprocess = false } = {}
   ): Promise<boolean> {
     const { extraction } = deps
     if (!extraction) return true
@@ -1296,11 +1300,18 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       if (captureRepo.getCapture(captureId)) {
         saveFieldBuild(captureId, url, outcome.fieldBuild)
         if (outcome.ok) {
+          if (
+            reprocess &&
+            outcome.noHtml === 'empty-page' &&
+            extractedDataRepo.hasExtractedDataForCapture(captureId)
+          ) {
+            return false
+          }
           extractedDataRepo.replaceExtractedDataForCapture(captureId, caseId, url, outcome.rows)
         }
       }
       if (!outcome.ok) throw outcome.error
-      return true
+      return !(reprocess && outcome.noHtml === 'no-file')
     } catch (err) {
       logger.error(
         'captureLifecycle',
@@ -2358,6 +2369,8 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         await new Promise<void>((resolve) => setImmediate(resolve))
         // Swallow per-capture errors so one bad capture doesn't poison the batch.
         try {
+          // Deleted since the list was read: there is nothing left to reprocess.
+          if (!captureRepo.getCapture(cap.id)) continue
           // A Capture with no stored page has nothing to re-read: clear its stale rows
           // and report it. Otherwise runCaptureProcessing replaces the rows only when
           // extraction succeeds, so the old data stays if the page cannot be read.
@@ -2370,7 +2383,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
             extractedDataRepo.deleteExtractedDataForCapture(cap.id)
             runFieldBuild(cap.id, cap.url)
             failed.push(cap.id)
-          } else if (!(await runCaptureProcessing(cap.id, caseId, cap.url))) {
+          } else if (!(await runCaptureProcessing(cap.id, caseId, cap.url, { reprocess: true }))) {
             failed.push(cap.id)
           }
         } catch (err) {
@@ -2395,7 +2408,12 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           )
         }
       }
-      return { processed: captures.length, failed }
+      // A Capture deleted at any point while the batch ran is in neither count.
+      const remaining = new Set(captureRepo.listCaptures(caseId).map(({ id }) => id))
+      return {
+        processed: captures.filter(({ id }) => remaining.has(id)).length,
+        failed: failed.filter((id) => remaining.has(id))
+      }
     }
   }
   return lifecycle

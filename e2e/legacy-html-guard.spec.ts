@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -45,39 +46,40 @@ async function createCase(page: Page, name: string): Promise<string> {
 }
 
 async function seedMhtmlCapture(page: Page, caseId: string) {
-  const result = await page.evaluate(async (caseId) => {
-    const status = await fetch('http://127.0.0.1:19845/api/status')
-    const token = (await status.json()).serverToken ?? ''
-    const body = [
-      'MIME-Version: 1.0',
-      'Content-Type: multipart/related; type="text/html"; boundary="B"',
-      '',
-      '--B',
-      'Content-Type: text/html',
-      'Content-Location: https://legacy.example/page',
-      '',
-      '<html><body>placeholder</body></html>',
-      '--B--',
-      ''
-    ].join('\r\n')
-    const form = new FormData()
-    form.append('source', 'manual')
-    form.append('caseId', caseId)
-    form.append('url', 'https://legacy.example/page')
-    form.append('title', 'Legacy page')
-    form.append('timestamp', new Date().toISOString())
-    form.append('textContent', 'legacy')
-    form.append('extensionVersion', '0.1.0')
-    form.append('browserVersion', 'Chrome/120')
-    form.append('userAgent', 'Mozilla/5.0')
-    form.append('mhtml', new Blob([body], { type: 'multipart/related' }), 'capture.mhtml')
-    const r = await fetch('http://127.0.0.1:19845/api/captures', {
-      method: 'POST',
-      body: form,
-      headers: { 'X-Birdbrain-Token': token }
-    })
-    return r.json()
-  }, caseId)
+  const result = await page.evaluate(
+    async ({ caseId, token }) => {
+      const body = [
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/related; type="text/html"; boundary="B"',
+        '',
+        '--B',
+        'Content-Type: text/html',
+        'Content-Location: https://legacy.example/page',
+        '',
+        '<html><body>placeholder</body></html>',
+        '--B--',
+        ''
+      ].join('\r\n')
+      const form = new FormData()
+      form.append('source', 'manual')
+      form.append('caseId', caseId)
+      form.append('url', 'https://legacy.example/page')
+      form.append('title', 'Legacy page')
+      form.append('timestamp', new Date().toISOString())
+      form.append('textContent', 'legacy')
+      form.append('extensionVersion', '0.1.0')
+      form.append('browserVersion', 'Chrome/120')
+      form.append('userAgent', 'Mozilla/5.0')
+      form.append('mhtml', new Blob([body], { type: 'multipart/related' }), 'capture.mhtml')
+      const r = await fetch('http://127.0.0.1:19845/api/captures', {
+        method: 'POST',
+        body: form,
+        headers: { 'X-Birdbrain-Token': token }
+      })
+      return r.json()
+    },
+    { caseId, token: await serverToken(page) }
+  )
   expect(result.status).toBe('ok')
 }
 

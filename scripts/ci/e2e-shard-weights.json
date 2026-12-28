@@ -37,7 +37,6 @@
   "e2e/empty-captures-state.spec.ts": 1.6,
   "e2e/export-annotations.spec.ts": 11.3,
   "e2e/export.spec.ts": 11.8,
-  "e2e/extension-version-advice.spec.ts": 1.4,
   "e2e/extraction-burst.spec.ts": 10.5,
   "e2e/forensics-tab.spec.ts": 14.8,
   "e2e/image-exhibit.spec.ts": 13.3,

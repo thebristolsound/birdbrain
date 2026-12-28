@@ -39,6 +39,8 @@ const PAGE_STATUS: PopupPageStatus = {
 function status(theme: CaptureServerStatus['theme']): CaptureServerStatus {
   return {
     running: true,
+    paired: true,
+    protocol: 1,
     activeCase: { id: 'case-a', name: 'Operation Nightjar' },
     sessionActive: false,
     captureCount: 12,

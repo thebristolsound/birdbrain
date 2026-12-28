@@ -58,13 +58,25 @@ export async function launchBirdbrain(
   }
 
   const launch = profileLaunch(userData)
-  return _electron.launch({
+  const app = await _electron.launch({
     args: ['.', ...launch.args, ...chromiumArgs],
     cwd: join(__dirname, '../..'),
     // The VPN check reads 'seen' unless a spec sets the switch itself, so a runner's own
     // network never raises the VPN warning in a spec that is not about it.
     env: { BIRDBRAIN_E2E_VPN: 'seen', ...process.env, ...launch.env, ...env }
   })
+  profiles.set(app, userData)
+  return app
+}
+
+// The profile folder of each launch, for a spec that has only the app or its page.
+const profiles = new WeakMap<ElectronApplication | Page, string>()
+
+/** The profile folder behind a launch, or behind the page `readyPage` returned for it. */
+export function profileOf(source: ElectronApplication | Page): string {
+  const userData = profiles.get(source)
+  if (!userData) throw new Error('Not launched by launchBirdbrain, or not a page from readyPage')
+  return userData
 }
 
 /** The app's first window once its renderer reports ready. */
@@ -72,6 +84,7 @@ export async function readyPage(app: ElectronApplication): Promise<Page> {
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await page.waitForSelector('[data-testid="app-ready"]', { timeout: 15000 })
+  profiles.set(page, profileOf(app))
   return page
 }
 

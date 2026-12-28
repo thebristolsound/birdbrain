@@ -7,11 +7,12 @@ import {
   withdrawVpnAnswer,
   checkVpnWarning,
   answerVpnWarning,
+  type StatusAnswer,
   type StatusOptions
 } from '@extension/utils/api'
 import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
-import type { CaptureServerCase, CaptureServerCaseRef, CaptureServerStatus } from '@shared/schemas'
+import type { CaptureServerCase, CaptureServerCaseRef } from '@shared/schemas'
 import type { VpnWarningCheck, VpnWarningChoice } from '@shared/ipc'
 import { extensionVersionOf } from '@shared/extensionVersion'
 import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
@@ -239,10 +240,11 @@ const CASE_COLORS = { crypto: '#f59e0b', malware: '#0ea5e9', fraud: '#ec4899', c
 
 // ---------- Chrome ----------
 
-type ConnectionState = 'offline' | 'nocase' | 'recording' | 'connected'
+type ConnectionState = 'offline' | 'unpaired' | 'nocase' | 'recording' | 'connected'
 
 const DOT: Record<ConnectionState, { label: string; className: string }> = {
   offline: { label: 'Offline', className: 'bg-text-faint' },
+  unpaired: { label: 'Not paired', className: 'bg-text-faint' },
   nocase: { label: 'No case', className: 'bg-amber-500' },
   recording: { label: 'Session running', className: 'bg-red-500 status-recording' },
   connected: { label: 'Connected', className: 'bg-emerald-500' }
@@ -456,6 +458,7 @@ const STOP_BUTTON =
 export function Popup(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [connected, setConnected] = useState(false)
+  const [paired, setPaired] = useState(true)
   const [sessionActive, setSessionActive] = useState(false)
   const [activeCase, setActiveCase] = useState<CaptureServerCaseRef | null>(null)
   const [cases, setCases] = useState<CaptureServerCase[]>([])
@@ -494,10 +497,11 @@ export function Popup(): React.JSX.Element {
   }, [])
 
   // A status asked for before Stop session was confirmed cannot bring the session back.
-  const readStatus = useCallback(async (options?: StatusOptions): Promise<CaptureServerStatus> => {
+  const readStatus = useCallback(async (options?: StatusOptions): Promise<StatusAnswer> => {
     const stops = sessionStopsRef.current
     const status = await getStatus(options)
-    return stops === sessionStopsRef.current ? status : { ...status, sessionActive: false }
+    if (!status.paired || stops === sessionStopsRef.current) return status
+    return { ...status, sessionActive: false }
   }, [])
 
   const checkStatus = useCallback(
@@ -505,7 +509,9 @@ export function Popup(): React.JSX.Element {
       try {
         const status = await readStatus()
         setConnected(status.running)
+        setPaired(status.paired)
         if (status.theme) applyExtensionTheme(status.theme)
+        if (!status.paired) return
         setSessionActive(status.sessionActive)
         setActiveCase(status.activeCase)
         if (status.running) {
@@ -602,19 +608,19 @@ export function Popup(): React.JSX.Element {
     } catch {
       request.abort()
     }
-    let status: CaptureServerStatus | null = null
+    let status: StatusAnswer
     try {
       status = await withinAnswerTime(readStatus({ includeCases: false }), SWITCH_ANSWER_MS)
     } catch {
-      //
-    }
-    switchingRef.current = false
-    setSwitching(false)
-    if (!status) {
       // Nothing says which Case the app holds, so the popup names none until Retry reads it.
       setConnected(false)
       return
+    } finally {
+      switchingRef.current = false
+      setSwitching(false)
     }
+    setPaired(status.paired)
+    if (!status.paired) return
     const held = status.activeCase
     setActiveCase(held)
     setSessionActive(status.sessionActive)
@@ -828,6 +834,31 @@ export function Popup(): React.JSX.Element {
             Retry connection
           </button>
           {notWithdrawn && <Notice>{NOT_WITHDRAWN}</Notice>}
+        </div>
+        <Footer version={version} />
+      </Shell>
+    )
+  }
+
+  if (!paired) {
+    return (
+      <Shell state="unpaired">
+        <div className="min-h-0 flex-1 px-[13px] py-[15px]">
+          <div className="text-xs font-semibold text-text-primary">Pair with Birdbrain</div>
+          <p className="mt-1 text-[11px] leading-[1.5] text-text-muted">
+            This browser is not paired with the Birdbrain app on this computer. In Birdbrain, open
+            Settings, Browser extension, and enter the code it shows in the Companion&apos;s
+            options.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void chrome.runtime.openOptionsPage()
+            }}
+            className="mt-[11px] h-7 w-full cursor-pointer rounded border-none bg-accent font-body text-xs font-semibold text-white hover:bg-accent-hover"
+          >
+            Open options
+          </button>
         </div>
         <Footer version={version} />
       </Shell>

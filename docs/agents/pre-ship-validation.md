@@ -140,8 +140,9 @@ load goes through **Open extension folder** below and is re-checked after the re
 - [ ] Create a case
 - [ ] Sideload the extension the way the app documents: **Open extension folder** in
       Birdbrain, then `chrome://extensions` → Developer mode → Load unpacked on the folder
-      that opened; the dashboard banner flips to **Browser Extension Connected** and the
-      top-bar indicator reads **Connected**
+      that opened, then pair it: **Settings → Browser extension → Show a code** in Birdbrain,
+      and type the code into the extension's options; the dashboard banner flips to **Browser
+      Extension Connected** and the top-bar indicator reads **Connected**
 - [ ] Capture a page (MHTML is the only format the extension produces; there is no
       HTML capture path)
 - [ ] Capture a second, different page
@@ -158,8 +159,9 @@ load goes through **Open extension folder** below and is re-checked after the re
 - [ ] Create a case
 - [ ] Sideload the extension the way the app documents: **Open extension folder** in
       Birdbrain, then `chrome://extensions` → Developer mode → Load unpacked on the folder
-      that opened; the dashboard banner flips to **Browser Extension Connected** and the
-      top-bar indicator reads **Connected**
+      that opened, then pair it: **Settings → Browser extension → Show a code** in Birdbrain,
+      and type the code into the extension's options; the dashboard banner flips to **Browser
+      Extension Connected** and the top-bar indicator reads **Connected**
 - [ ] Capture a page (MHTML is the only format the extension produces; there is no
       HTML capture path)
 - [ ] Capture a second, different page

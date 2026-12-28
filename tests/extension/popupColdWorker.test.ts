@@ -156,6 +156,8 @@ describe('popup capture route before the ignore rules have loaded (#387)', () =>
   it('enforces the operator rule once the first poll lands', async () => {
     releaseStatus({
       running: true,
+      paired: true,
+      protocol: 1,
       activeCase: { id: 'case-a', name: 'Case A' },
       sessionActive: false,
       captureCount: 0,

@@ -3,9 +3,10 @@
 // api.ts's own checkConnection) must keep hitting the unqualified URL, because
 // the server only skips the case list when the query string says so.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { BASE_URL, getStatus, getServerToken } from '@extension/utils/api'
+vi.mock('@extension/utils/pairing', () => ({ sessionToken: vi.fn() }))
 
-const TOKEN = `${'b'.repeat(60)}7a21`
+import { ApiError, BASE_URL, getCases, getStatus } from '@extension/utils/api'
+import { sessionToken } from '@extension/utils/pairing'
 
 let requested: string[] = []
 
@@ -26,6 +27,7 @@ function stubFetch(body: Record<string, unknown>): void {
 }
 
 beforeEach(() => {
+  vi.mocked(sessionToken).mockReset().mockResolvedValue(null)
   stubFetch({ running: true })
 })
 
@@ -55,15 +57,6 @@ describe('getStatus query string', () => {
 
     expect(requested).toEqual([`${BASE_URL}/api/status?includeCases=0`])
   })
-
-  it('caches a serverToken from the response so getServerToken can read it', async () => {
-    expect(getServerToken()).toBeNull()
-
-    stubFetch({ running: true, serverToken: TOKEN })
-    await getStatus({ includeCases: false })
-
-    expect(getServerToken()).toBe(TOKEN)
-  })
 })
 
 // #631: inside the extension the status check carries its version, so the app can flag a copy
@@ -92,5 +85,73 @@ describe('getStatus reports the extension version', () => {
     await getStatus({ includeCases: false })
 
     expect(requested).toEqual([`${BASE_URL}/api/status?includeCases=0&extensionVersion=1.0.1`])
+  })
+})
+
+// #2379: a session ends with the app, so the first request after a restart carries a token the app
+// no longer knows.
+describe('the session token', () => {
+  const sentTokens = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.map(
+        ([, init]) => (init?.headers as Record<string, string>)['X-Birdbrain-Token'] ?? null
+      )
+
+  // Knows one token: status says whether it was sent, and any other route refuses without it.
+  function appKnowing(good: string): void {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const known = new Headers(init?.headers).get('X-Birdbrain-Token') === good
+        if (url.includes('/api/status')) return Response.json({ running: true, paired: known })
+        return known ? Response.json([]) : Response.json({ error: 'Unauthorized' }, { status: 401 })
+      })
+    )
+  }
+
+  it('goes with the status check, which says the browser is paired', async () => {
+    vi.mocked(sessionToken).mockResolvedValue('good')
+    appKnowing('good')
+    expect((await getStatus()).paired).toBe(true)
+    expect(sentTokens()).toEqual(['good'])
+  })
+
+  it('is renewed once when the app does not know it', async () => {
+    vi.mocked(sessionToken).mockImplementation(async (refused) => (refused ? 'good' : 'stale'))
+    appKnowing('good')
+    expect((await getStatus()).paired).toBe(true)
+    expect(await getCases()).toEqual([])
+    expect(sentTokens()).toEqual(['stale', 'good', 'stale', 'good'])
+    expect(sessionToken).toHaveBeenCalledWith('stale')
+  })
+
+  it('leaves the status unpaired when it cannot be renewed', async () => {
+    vi.mocked(sessionToken).mockImplementation(async (refused) => (refused ? null : 'stale'))
+    appKnowing('good')
+    expect((await getStatus()).paired).toBe(false)
+    await expect(getCases()).rejects.toMatchObject({
+      status: 401,
+      detail: 'This browser is not paired with Birdbrain'
+    })
+    expect(sentTokens()).toEqual(['stale', 'stale'])
+  })
+
+  it('reads an app that does not speak of pairing as unpaired', async () => {
+    vi.mocked(sessionToken).mockResolvedValue('good')
+    stubFetch({ running: true, serverToken: 'from-an-older-app' })
+    expect((await getStatus()).paired).toBe(false)
+  })
+
+  it('does not take the word of a program that opened no session', async () => {
+    stubFetch({ running: true, paired: true, sessionActive: true })
+    expect((await getStatus()).paired).toBe(false)
+  })
+
+  it('sends no request but the status check without one', async () => {
+    await expect(getCases()).rejects.toBeInstanceOf(ApiError)
+    expect(requested).toEqual([])
+    await getStatus()
+    expect(requested).toHaveLength(1)
   })
 })

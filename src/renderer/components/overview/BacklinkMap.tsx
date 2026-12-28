@@ -208,7 +208,7 @@ export function BacklinkMap({ notes, edges, labels, onOpenNote, onAllNotes }: Ba
               </button>
             )
           })}
-          <span className="truncate">click to focus · double-click to open</span>
+          <span className="truncate">Double-click a note to open it.</span>
         </div>
       </div>
     </div>

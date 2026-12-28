@@ -176,7 +176,9 @@ export function SearchBar({ caseId }: SearchBarProps) {
             noteResults.length === 0 &&
             fieldHits.length === 0 &&
             unavailable.length === 0 && (
-              <div className="px-3 py-2 text-xs text-text-muted">No matches in this case</div>
+              <div className="px-3 py-2 text-xs text-text-muted">
+                No matches in this case's capture text, links or notes
+              </div>
             )}
           {results.map((cap) => (
             <button

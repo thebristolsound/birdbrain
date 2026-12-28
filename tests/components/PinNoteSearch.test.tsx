@@ -400,7 +400,9 @@ describe('with nothing to show', () => {
       expect(useAppStore.getState().pinSearch).toBeNull()
       expect(caseField().value).toBe('tern refit')
       expect(document.activeElement).toBe(caseField())
-      expect(await screen.findByText('No matches in this case')).toBeTruthy()
+      expect(
+        await screen.findByText("No matches in this case's capture text, links or notes")
+      ).toBeTruthy()
       fireEvent.click(screen.getByLabelText('Clear search'))
     }
     expect(useAppStore.getState().caseSearchRequest).toBeNull()

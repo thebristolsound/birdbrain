@@ -131,9 +131,12 @@ describe('exclusionFooter', () => {
     }
   })
 
-  it('names every capture route, not only selectors', () => {
+  it('states what the list refuses and the two limits', () => {
+    const scope =
+      ' Birdbrain refuses to capture a matching page on this computer, unless the check fails ' +
+      "or runs too long. In a Shared Case, other members' Captures still arrive."
     for (const mode of ['stack', 'override'] as const) {
-      expect(exclusionFooter(mode, 4)).toContain('by any route, including manual capture')
+      expect(exclusionFooter(mode, 4).slice(-scope.length)).toBe(scope)
       expect(exclusionFooter(mode, 4)).not.toContain('even by selectors')
     }
   })

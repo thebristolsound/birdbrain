@@ -95,6 +95,9 @@ export function createBlockedRequestCounter(): BlockedRequestCounter {
     watchGuest(guest) {
       const watched: WatchedGuest = { guest, count: 0, push: null }
       guests.set(guest.id, watched)
+      // A new page's request can be refused just before the event that calls this. That refusal is
+      // in the old page's count and is dropped with it. The undercount is accepted, and the pane
+      // says "at least": https://github.com/thebristolsound/birdbrain/issues/2453
       const startAgain = (): void => {
         if (watched.push) clearTimeout(watched.push)
         watched.count = 0

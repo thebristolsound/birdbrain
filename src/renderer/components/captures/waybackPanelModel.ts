@@ -40,17 +40,19 @@ export const WAYBACK_NONEVIDENCE_HINT =
 export const WAYBACK_BLOCKED_HINT =
   'Birdbrain blocks requests from this snapshot to any host but web.archive.org. ' +
   "Some are the archive's own banner and analytics. " +
+  'A few blocked requests from the start of a page can be missing from the count. ' +
   'A count does not show that the archived page is missing anything.'
 
 /**
  * The compare line's count of the requests Birdbrain refused for the snapshot on screen (#898).
  * It names what Birdbrain did and nothing about the page, and says "so far" while the page loads.
+ * It says "at least" because the count can leave out a page's first refusals (#2453).
  */
 export function blockedRequestsLabel(count: number, loading: boolean): string {
   const requests = count === 1 ? 'request' : 'requests'
   return loading
-    ? `Birdbrain has blocked ${count} ${requests} so far`
-    : `Birdbrain blocked ${count} ${requests}`
+    ? `Birdbrain has blocked at least ${count} ${requests} so far`
+    : `Birdbrain blocked at least ${count} ${requests}`
 }
 
 /** The compare pane's words for a guest that has left the selected snapshot (#912). */

@@ -490,16 +490,16 @@ describe('replayTimestamp', () => {
   })
 })
 
-// #898, in the words of the accepted drawing.
+// #898, with the "at least" of the ruling on #2453.
 describe('blockedRequestsLabel', () => {
-  it('names what Birdbrain blocked, with the real number', () => {
-    expect(blockedRequestsLabel(1, false)).toBe('Birdbrain blocked 1 request')
-    expect(blockedRequestsLabel(3, false)).toBe('Birdbrain blocked 3 requests')
-    expect(blockedRequestsLabel(412, false)).toBe('Birdbrain blocked 412 requests')
+  it('names what Birdbrain blocked, with the number as "at least"', () => {
+    expect(blockedRequestsLabel(1, false)).toBe('Birdbrain blocked at least 1 request')
+    expect(blockedRequestsLabel(3, false)).toBe('Birdbrain blocked at least 3 requests')
+    expect(blockedRequestsLabel(412, false)).toBe('Birdbrain blocked at least 412 requests')
   })
 
   it('says "so far" while the page is still loading', () => {
-    expect(blockedRequestsLabel(1, true)).toBe('Birdbrain has blocked 1 request so far')
-    expect(blockedRequestsLabel(9, true)).toBe('Birdbrain has blocked 9 requests so far')
+    expect(blockedRequestsLabel(1, true)).toBe('Birdbrain has blocked at least 1 request so far')
+    expect(blockedRequestsLabel(3, true)).toBe('Birdbrain has blocked at least 3 requests so far')
   })
 })

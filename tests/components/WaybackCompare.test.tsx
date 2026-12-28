@@ -352,10 +352,11 @@ describe('WaybackCompare', () => {
 
       act(() => push({ guestWebContentsId: 7, count: 1 }))
       const count = screen.getByTestId('wayback-blocked-count')
-      expect(count.textContent).toContain('Birdbrain has blocked 1 request so far')
+      expect(count.textContent).toContain('Birdbrain has blocked at least 1 request so far')
       expect(count.getAttribute('title')).toBe(
         'Birdbrain blocks requests from this snapshot to any host but web.archive.org. ' +
           "Some are the archive's own banner and analytics. " +
+          'A few blocked requests from the start of a page can be missing from the count. ' +
           'A count does not show that the archived page is missing anything.'
       )
       expect(count.className).not.toContain('amber')
@@ -363,7 +364,7 @@ describe('WaybackCompare', () => {
       act(() => push({ guestWebContentsId: 7, count: 412 }))
       fireEvent(guest, new Event('did-stop-loading'))
       expect(screen.getByTestId('wayback-blocked-count').textContent).toContain(
-        'Birdbrain blocked 412 requests'
+        'Birdbrain blocked at least 412 requests'
       )
       expect(screen.getByTestId('wayback-blocked-count').textContent).not.toContain('so far')
     })

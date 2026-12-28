@@ -150,9 +150,9 @@ reviewer checks this decision against the diff. A disappearing bar, a new error 
 a changed confirmation value are visual changes even when layout stays the same.
 
 A PR whose change shows on screen carries before and after screenshots. That covers the
-desktop app's renderer, the extension's popup and pages, and docs site pages, including copy,
-layout, theme and state changes. The implementer captures them before opening the draft or
-handing its body to the dispatcher. A change with no visual effect carries none.
+desktop app's renderer, the extension's popup, pages and in-page messages, and docs site pages,
+including copy, layout, theme and state changes. The implementer captures them before opening the
+draft or handing its body to the dispatcher. A change with no visual effect carries none.
 
 1. **Capture.** Take the before shot from a build of `origin/main`, ideally before editing,
    and the after shot at the head under review. Use the same route, window size, theme and
@@ -165,8 +165,11 @@ handing its body to the dispatcher. A change with no visual effect carries none.
      `chromium --headless --window-size=1440,900 --screenshot=<png> <url>`, against
      `https://docs.birdbrain.cc` for the before shot (Mintlify deploys `main`) and against
      the local preview `pnpm dlx mint dev` serves for the after shot.
-   - The extension's popup and pages: use the browser screenshot tools available in the
-     session. If capture tooling is unavailable, follow step 4.
+   - The extension's popup, options page, in-page messages and menu results: run
+     `pnpm build:extension` in each tree, then
+     `node scripts/agent-pipeline/extension-worker.mjs --repo <tree> --output <dir> --label before <scenario>...`,
+     and again with `--label after`. "Extension screenshots" in the `run-birdbrain` skill lists
+     the scenarios and how to change what the app answers.
    Seed error paths and unusual states with test data or existing test helpers, then capture
    the running UI. A state that needs a forced error still needs its screenshot pair.
 2. **Reference.** In the body file, reference each PNG by its absolute path under
@@ -224,8 +227,8 @@ handing its body to the dispatcher. A change with no visual effect carries none.
    description changes during the upload; retain the attachment comment and reconcile manually.
    Append `extension` to the command for the real extension's disconnected popup and options
    pages. That adapter also requires system Chromium. It builds both extension targets and
-   records a 480 by 700 viewport. Other extension states and unsupported app screens retain
-   the manual capture and draft fallback.
+   records a 480 by 700 viewport. Other extension states use the command in step 1, which needs
+   no bubblewrap. Unsupported app screens retain the manual capture and draft fallback.
 
    For docs, provision `mint@4.2.952` outside the workspace with
    `pnpm --dir <temporary-tools-dir> --ignore-workspace dlx --package mint@4.2.952 --shell-mode 'command -v mint && mint dev --help'`.

@@ -245,7 +245,9 @@ export function capturePair(repository, base, head, output, kind = 'app', mintMo
           '-screen 0 1440x900x24 -extension GLX',
           '/runtime/node',
           `/input/${adapter.driver}`,
-          side
+          ...(kind === 'extension'
+            ? ['--repo', '/work', '--output', '/output', '--label', side, ...adapter.scenarios]
+            : [side])
         ],
         timeout: 120_000
       })

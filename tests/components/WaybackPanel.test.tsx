@@ -383,8 +383,8 @@ describe('WaybackPanel', () => {
 
     await waitFor(() => expect(notifyError).toHaveBeenCalledOnce())
     const [message, opts] = notifyError.mock.calls[0]
-    // Exact match, not a substring: a message that grew the URL would put the
-    // captured URL into the durable log.
+    // Exact match, not a substring: notify keys its toast id off the message, so
+    // a message that grew the URL would stack a separate toast per snapshot.
     expect(message).toBe("Couldn't open the link in your browser")
     expect(opts.cause).toBe(cause)
     expect(openExternal).toHaveBeenCalledWith(SNAPSHOTS[0].snapshotUrl)

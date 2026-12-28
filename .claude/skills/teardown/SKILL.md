@@ -89,8 +89,9 @@ git worktree lock ~/worktrees/birdbrain/scratch/<purpose>-<n> \
   --reason "birdbrain <purpose> pid=${CLAUDE_PID:-$PPID} created=$(date -u +%FT%TZ)"
 ```
 
-When the work is pushed, `teardown.sh close <path>` removes it, detached or not: a clean
-tree your session locked loses nothing. Trees under `/tmp/birdbrain-wt/` from before this
+When the work is pushed, `teardown.sh close <path>` removes a clean detached tree your
+session locked, and a tree on a branch once its PR has merged or closed: neither loses
+anything. Trees under `/tmp/birdbrain-wt/` from before this
 rule are still swept. t3code and Agent-tool trees keep their own roots and locks.
 
 A new tree has no `node_modules`. Run `scripts/setup-worktree.sh` in it before the first test,

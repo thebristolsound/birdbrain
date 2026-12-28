@@ -835,10 +835,9 @@ describe('the relay suite in a real browser', () => {
 
   it('fetches the pinned browser, builds the Companion and then runs the suite', () => {
     const runs = relay.steps.map(({ run }) => run?.trim()).filter(Boolean)
-    expect(runs.slice(-4)).toEqual([
+    expect(runs.slice(-3)).toEqual([
       'node scripts/fetch-chrome-for-testing.mjs',
       'pnpm build:extension',
-      'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
       'node scripts/test-real-browser.mjs tests/main/services/companionRelay/relayBrowser.test.ts'
     ])
   })

@@ -320,11 +320,6 @@ jobs:
       - name: Build the Companion
         run: pnpm build:extension
 
-      # Ubuntu 24.04 denies unprivileged user namespaces to a program with no AppArmor profile, and
-      # Chrome's sandbox needs one. The setting ends with the runner.
-      - name: Let Chrome's sandbox start
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
       - name: Run the relay suite
         run: >-
           node scripts/test-real-browser.mjs

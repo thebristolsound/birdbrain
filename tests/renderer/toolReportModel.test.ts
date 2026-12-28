@@ -197,9 +197,57 @@ describe('recordRows', () => {
     expect(filterCounts(recordRows(RECORDS, CAPTURES))).toEqual({
       all: 4,
       new: 2,
+      queued: 0,
       held: 1,
       'no-address': 1
     })
+  })
+
+  // #2448. A waiting job is named by its id, and gives the address it was asked for.
+  const states = (...args: Parameters<typeof recordRows>) =>
+    recordRows(...args).map(({ key, filter, held }) => [key, filter, held?.id ?? null])
+
+  it('marks every record that shares a waiting job’s address as queued', () => {
+    const shared = {
+      ...RECORDS[0],
+      site: 'mirror.example',
+      address: 'https://HARBORBOARD.example/members/quayside_dana/',
+      line: 5
+    }
+    const waiting = new Map([['j1', 'https://harborboard.example/members/quayside_dana']])
+    expect(states([...RECORDS, shared], CAPTURES, waiting)).toEqual([
+      [1, 'held', 'cap-new'],
+      [3, 'new', null],
+      [0, 'queued', null],
+      [4, 'queued', null],
+      [2, 'no-address', null]
+    ])
+  })
+
+  it('keeps a held record held while a recapture of it waits', () => {
+    const waiting = new Map([['j1', 'https://ferrylog.example/u/quayside_dana']])
+    expect(states(RECORDS, CAPTURES, waiting)[0]).toEqual([1, 'held', 'cap-new'])
+  })
+
+  // The planner's decision on #2448: the mark compares stored addresses, so a Capture that a
+  // redirect stored under another address does not hold the address that was asked for.
+  it('reads a record as new again when its Capture was stored under another address', () => {
+    const asked = 'https://ferrylog.example/u/quayside.dana'
+    expect(states(RECORDS, CAPTURES, new Map([['j1', asked]]))[1]).toEqual([3, 'queued', null])
+    const redirected = capture('cap-login', 'https://ferrylog.example/login', 't', '14')
+    expect(states(RECORDS, [...CAPTURES, redirected], new Map())[1]).toEqual([3, 'new', null])
+  })
+
+  it('counts a queued record under its own filter, so the filters add up to all', () => {
+    const waiting = new Map([['j1', RECORDS[0].address!]])
+    const counts = filterCounts(recordRows(RECORDS, CAPTURES, waiting))
+    expect(counts).toEqual({ all: 4, new: 1, queued: 1, held: 1, 'no-address': 1 })
+  })
+
+  it('never sends a queued address again, selected or not', () => {
+    const waiting = new Map([['j1', RECORDS[0].address!]])
+    const rows = recordRows(RECORDS, CAPTURES, waiting)
+    expect(selectedAddresses(rows, new Set([0, 1, 2, 3]))).toEqual([RECORDS[3].address])
   })
 
   it('sends each selected new address once, and never a held or absent one', () => {

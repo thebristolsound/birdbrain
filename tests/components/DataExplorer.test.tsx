@@ -1410,6 +1410,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
   beforeEach(() => {
     readToolReport = vi.fn(async () => READING)
     Object.assign(window.birdbrain.staging, { readToolReport })
+    Object.assign(window.birdbrain.recapture, { listJobs: vi.fn(async () => []) })
     vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
       caseId: 'case1',
       rows: [...INVENTORY, STAGED_REPORT]

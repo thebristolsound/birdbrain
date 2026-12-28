@@ -5640,9 +5640,11 @@ describe('export', () => {
       const assertTrustWording = (report: string, label: string): void => {
         expect(report, label).toContain(
           'Some things still rest on the people who made the records: who each Operator is, the ' +
-            "capture time of any exhibit with no trusted timestamp, and each installation's " +
-            'signing key, which its Operator holds.'
+            "capture time of every exhibit, and each installation's signing key, which its " +
+            "Operator holds. A trusted timestamp shows only that an exhibit's content existed no " +
+            'later than the time it names, not when the exhibit was captured.'
         )
+        expect(report, label).not.toContain('any exhibit with no trusted timestamp')
         expect(report, label).not.toContain('taken on trust')
         expect(report, label).not.toContain('every integrity claim')
       }

@@ -1580,8 +1580,9 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       : `an Evidence Package exported from this Case can repeat the checks below with standard
   tools; that package's <code>VERIFY.md</code> gives the commands.`
   } Some things still rest on the people who made the records: who each Operator is, the capture
-  time of any exhibit with no trusted timestamp, and each installation's signing key, which its
-  Operator holds.</p>
+  time of every exhibit, and each installation's signing key, which its Operator holds. A trusted
+  timestamp shows only that an exhibit's content existed no later than the time it names, not when
+  the exhibit was captured.</p>
   ${
     isPackagedExport(options)
       ? ''

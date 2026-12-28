@@ -15,9 +15,10 @@ import type {
 
 // The startup recovery window (#1739): what opens in place of the main window when the
 // database file is present and cannot be read, or is gone while a copy of it is stored (#429).
-// It knows nothing about Cases, offers the stored copies only, and has no way to start with an
-// empty database. It also opens on the launch after a restore that ended a recovery, where the
-// file may read: only there does it offer to start on the file as it is.
+// It knows nothing about Cases and offers the stored copies only. With the file gone it also
+// offers to start with an empty database, and never while a file is there. It also opens on the
+// launch after a restore that ended a recovery, where the file may read: only there does it
+// offer to start on the file as it is.
 
 const COPY_FAILURE: Record<DbRecoveryCopyFailure, string> = {
   'disk-full': ': the disk is full.',
@@ -35,11 +36,15 @@ type Phase =
   | 'ended'
   | 'confirmStart'
   | 'started'
+  | 'confirmEmpty'
+  | 'startedEmpty'
 
 type Notice =
   | { kind: 'refused'; snapshot: DbSnapshot }
   | { kind: 'copy_failed'; cause: DbRecoveryCopyFailure }
   | { kind: 'restore_failed' }
+  | { kind: 'restore_failed_file_present' }
+  | { kind: 'file_present' }
   | { kind: 'folder' }
   | { kind: 'start_failed' }
 
@@ -74,6 +79,9 @@ const FOOT = 'flex items-center justify-between gap-2'
 
 // The path of a kept write-ahead log or its index, kept where no database file was left.
 const KEPT_LOG = /-(wal|shm)$/
+
+// Whether the window shows its missing-file texts and offers the empty start.
+const isMissing = ({ databaseMissing }: DbRecoveryState): boolean => databaseMissing === true
 
 const EARLIER_LEAD = 'A restore failed on an earlier start and may have changed the database file.'
 
@@ -113,6 +121,10 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   const [keptCopyPath, setKeptCopyPath] = useState<string | null>(null)
   // The start on the file as it is answered that the file cannot be read now.
   const [startRefused, setStartRefused] = useState(false)
+  // A call for an empty start is out, and its confirmation takes no second one.
+  const [startingEmpty, setStartingEmpty] = useState(false)
+  // A restore call failed or was rejected, whatever the window made of it since.
+  const [restoreTried, setRestoreTried] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -138,7 +150,10 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     return (
       <Frame>
         <h1 className={HEADING}>Birdbrain could not open its database</h1>
-        <p>Nothing has been changed. Birdbrain could not list the saved copies, so it will quit.</p>
+        <p>
+          {!restoreTried && 'Nothing has been changed. '}Birdbrain could not list the saved copies,
+          so it will quit.
+        </p>
         <div className={FOOT}>
           <span />
           <button type="button" className={PRIMARY} onClick={quit}>
@@ -151,7 +166,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   if (!state) return null
 
   const { snapshots, databasePath, copiesFolderExists, earlierFailure } = state
-  const missing = state.databaseMissing === true
+  const missing = isMissing(state)
   const canStartAsIs = earlierFailure?.database === 'reads' && !startRefused
   const canRestore = earlierFailure?.database !== 'missing' && snapshots.length > 0
   // After an earlier failed restore the file that gets copied first may be one that reads.
@@ -170,11 +185,28 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     </button>
   )
 
-  const backToList = (next: Notice, nowRefused: readonly string[] = refused): void => {
+  const backToList = (
+    next: Notice,
+    nowRefused: readonly string[] = refused,
+    copies: readonly DbSnapshot[] = snapshots
+  ): void => {
     setRefused(nowRefused)
-    setSelected(snapshots.find(({ fileName }) => !nowRefused.includes(fileName))?.fileName ?? null)
+    setSelected(copies.find(({ fileName }) => !nowRefused.includes(fileName))?.fileName ?? null)
     setNotice(next)
+    setStartingEmpty(false)
     setPhase('choose')
+  }
+
+  // Back to the list of a missing file, which may not be missing any more: the state is read
+  // again, and the list follows what is there now.
+  const backToFreshList = async (noticeFor: (fileThere: boolean) => Notice): Promise<void> => {
+    const fresh = await birdbrain.dbRecovery.state().catch(() => null)
+    if (!fresh) return setLoadFailed(true)
+    const fileThere = !isMissing(fresh)
+    setState(fresh)
+    // What failed until now found no file and replaced none, so it changed nothing of this one.
+    if (fileThere) setRestoreFailed(false)
+    backToList(noticeFor(fileThere), refused, fresh.snapshots)
   }
 
   const ended = (path: string | null): void => {
@@ -187,10 +219,17 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     snapshot: DbSnapshot
   ): void => {
     if (result.status === 'copy_failed') {
-      return backToList({ kind: 'copy_failed', cause: result.cause })
+      const failure = { kind: 'copy_failed', cause: result.cause } as const
+      return missing ? void backToFreshList(() => failure) : backToList(failure)
     }
     if (result.status === 'restore_failed') {
+      setRestoreTried(true)
       setRestoreFailed(true)
+      if (missing) {
+        return void backToFreshList((fileThere) => ({
+          kind: fileThere ? 'restore_failed_file_present' : 'restore_failed'
+        }))
+      }
       return backToList({ kind: 'restore_failed' })
     }
     backToList({ kind: 'refused', snapshot }, [...refused, snapshot.fileName])
@@ -229,6 +268,22 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     setPhase('choose')
   }
 
+  const startEmpty = async (): Promise<void> => {
+    setNotice(null)
+    setStartingEmpty(true)
+    const result = await birdbrain.dbRecovery.startEmpty().catch(() => null)
+    if (result?.status === 'started') return setPhase('startedEmpty')
+    if (result?.status === 'readable') return setPhase('readable')
+    if (result?.status === 'ended') return ended(result.keptCopyPath)
+    if (result?.status === 'copy_failed') {
+      const failure = { kind: 'copy_failed', cause: result.cause } as const
+      return backToFreshList(() => failure)
+    }
+    return backToFreshList(() => ({
+      kind: result?.status === 'file_present' ? 'file_present' : 'start_failed'
+    }))
+  }
+
   const noticeLine = notice && (
     <Alert>
       {notice.kind === 'refused' &&
@@ -242,10 +297,16 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
             `folder${COPY_FAILURE[notice.cause]}`)}
       {notice.kind === 'restore_failed' &&
         (missing
-          ? 'The restore failed. Choose another copy, or quit.'
+          ? 'The restore failed. Choose another copy, start with an empty database, or quit.'
           : `The restore failed. ${
               earlierFailure ? 'A copy of the file as it was before it' : 'The unreadable file'
             } is kept in the copies folder. Choose another copy, or quit.`)}
+      {notice.kind === 'restore_failed_file_present' &&
+        'The restore failed. A database file is there now, and Birdbrain did not change it. ' +
+          'Choose a copy, or quit.'}
+      {notice.kind === 'file_present' &&
+        'A database file is there now, so Birdbrain did not start with an empty one. Nothing ' +
+          'was changed.'}
       {notice.kind === 'folder' && 'Birdbrain could not open the folder.'}
       {notice.kind === 'start_failed' &&
         (startRefused
@@ -324,6 +385,19 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     </button>
   )
 
+  const startEmptyButton = (
+    <button
+      type="button"
+      className={canRestore ? QUIET : PRIMARY}
+      onClick={() => {
+        setNotice(null)
+        setPhase('confirmEmpty')
+      }}
+    >
+      Start with an empty database
+    </button>
+  )
+
   let body: ReactNode
   if (phase === 'ended' && (keptCopyPath === null || KEPT_LOG.test(keptCopyPath))) {
     body = (
@@ -383,6 +457,44 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
         <Done />
         <span>Nothing was replaced. Starting Birdbrain on the file as it is...</span>
       </div>
+    )
+  } else if (phase === 'startedEmpty') {
+    body = (
+      <div role="status" className="flex items-center gap-2.5 text-text-primary">
+        <Done />
+        <span>Starting Birdbrain with an empty database...</span>
+      </div>
+    )
+  } else if (phase === 'confirmEmpty' && missing) {
+    body = (
+      <>
+        <h1 className={HEADING}>Start with an empty database?</h1>
+        <p>
+          Birdbrain creates a new database that holds none of your earlier Cases. The saved copies
+          and the capture files stay on disk.
+        </p>
+        <div className={FOOT}>
+          <span />
+          <span className="flex gap-2">
+            <button
+              type="button"
+              className={QUIET}
+              disabled={startingEmpty}
+              onClick={() => setPhase('choose')}
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              className={PRIMARY}
+              disabled={startingEmpty}
+              onClick={() => void startEmpty()}
+            >
+              Start
+            </button>
+          </span>
+        </div>
+      </>
     )
   } else if (phase === 'confirmStart' && canStartAsIs) {
     body = (
@@ -562,11 +674,17 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       </>
     )
   } else if (missing) {
-    let next = 'The database file is not there. Nothing has been changed. Restore a copy, or quit.'
+    let next =
+      'The database file is not there. Nothing has been changed. Restore a copy, start with an ' +
+      'empty database, or quit.'
     if (!canRestore) {
-      next = 'The database file is not there, and there is no saved copy now. Quit Birdbrain.'
+      next =
+        'The database file is not there, and there is no saved copy now. Start with an empty ' +
+        'database, or quit.'
     } else if (restoreFailed) {
-      next = 'The database file is not there, and a restore failed. Restore a copy, or quit.'
+      next =
+        'The database file is not there, and a restore failed. Restore a copy, start with an ' +
+        'empty database, or quit.'
     }
     body = (
       <>
@@ -581,9 +699,10 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
         <div className={FOOT}>
           <span />
           <span className="flex gap-2">
-            <button type="button" className={canRestore ? QUIET : PRIMARY} onClick={quit}>
+            <button type="button" className={QUIET} onClick={quit}>
               Quit
             </button>
+            {startEmptyButton}
             {canRestore && restoreButton}
           </span>
         </div>

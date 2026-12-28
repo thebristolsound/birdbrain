@@ -447,6 +447,7 @@ export const IPC_CHANNELS = {
   DB_RECOVERY_KEEP_UNREADABLE: 'dbRecovery:keepUnreadable',
   DB_RECOVERY_RESTORE: 'dbRecovery:restore',
   DB_RECOVERY_START_AS_IS: 'dbRecovery:startAsIs',
+  DB_RECOVERY_START_EMPTY: 'dbRecovery:startEmpty',
   DB_RECOVERY_OPEN_COPIES_FOLDER: 'dbRecovery:openCopiesFolder',
   DB_RECOVERY_OPEN_DATA_FOLDER: 'dbRecovery:openDataFolder',
   DB_RECOVERY_QUIT: 'dbRecovery:quit',
@@ -1048,6 +1049,16 @@ export type DbRecoveryStartResult =
   | { status: 'unreadable' }
   | Extract<DbRecoveryKeepResult, { status: 'ended' }>
 
+// The answer to starting with an empty database, which exists only where the database file
+// is gone and a snapshot is stored (`not_offered` otherwise). `started`: the app creates a
+// new database next. `file_present`: a file is there now, and nothing was changed.
+// `copy_failed`: a leftover log could not be kept, and none was removed.
+export type DbRecoveryEmptyStartResult =
+  | { status: 'started' }
+  | { status: 'file_present' }
+  | { status: 'not_offered' }
+  | Extract<DbRecoveryKeepResult, { status: 'readable' | 'copy_failed' | 'ended' }>
+
 export interface OrphanReport {
   dbOrphans: Array<{
     table: string
@@ -1600,6 +1611,7 @@ export interface IpcInvokeContract {
   'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }
   'dbRecovery:restore': { args: [fileName: string]; result: DbRecoveryRestoreResult }
   'dbRecovery:startAsIs': { args: []; result: DbRecoveryStartResult }
+  'dbRecovery:startEmpty': { args: []; result: DbRecoveryEmptyStartResult }
   'dbRecovery:openCopiesFolder': { args: []; result: void }
   'dbRecovery:openDataFolder': { args: []; result: void }
   'dbRecovery:quit': { args: []; result: void }

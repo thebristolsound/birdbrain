@@ -20,11 +20,13 @@ import {
   holdsSnapshot,
   isIntactDatabase,
   isRestorableSnapshot,
+  listSnapshots,
   restoreSnapshotFileAsync,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
 import type {
   DbRecoveryCopyFailure,
+  DbRecoveryEmptyStartResult,
   DbRecoveryKeepResult,
   DbRecoveryRestoreResult,
   DbRecoveryStartResult
@@ -371,6 +373,11 @@ export interface UnreadableDatabaseRecovery {
    * startup opens the file as it is. Replaces nothing.
    */
   startAsIs(): DbRecoveryStartResult
+  /**
+   * With no database file and a stored snapshot: keeps leftover sidecars, removes them, and
+   * lets startup create an empty database (#429). It never creates or replaces the file.
+   */
+  startEmpty(): Promise<DbRecoveryEmptyStartResult>
 }
 
 /**
@@ -394,7 +401,7 @@ export interface UnreadableDatabaseRecovery {
  * is there before the replace. One that fails after its last check ends the
  * recovery and leaves no marker, because the marker names a copy of a database.
  *
- * `keep` and `restore` wait on the disk, so the window can call again before one
+ * `keep`, `restore` and `startEmpty` wait on the disk, so the window can call again before one
  * answers. Until it does, every call is refused with `RecoveryBusyError` and
  * touches no file: a call that queued instead could run after a restore that
  * let startup open the database.
@@ -537,9 +544,52 @@ export function createUnreadableDatabaseRecovery(
     return { status: 'started' }
   }
 
+  // The answer to an empty start when a file is there, or null when none is.
+  const answerForFile = (): Extract<
+    DbRecoveryEmptyStartResult,
+    { status: 'readable' | 'file_present' }
+  > | null => {
+    if (!isFileThere(dbPath)) return null
+    const reads = launch === 'missing' && isIntactDatabase(dbPath)
+    return { status: reads ? 'readable' : 'file_present' }
+  }
+
+  const startEmpty = async (): Promise<DbRecoveryEmptyStartResult> => {
+    if (ended) return ended
+    if (launch === 'unreadable') return { status: 'not_offered' }
+    const found = answerForFile()
+    if (found) return found
+    if (launch === 'restore_ended' && listSnapshots(dbPath).length === 0) {
+      return { status: 'not_offered' }
+    }
+    let kept: Kept
+    try {
+      kept = await keepLogs()
+    } catch (err) {
+      return copyFailed(err)
+    }
+    const logsMatch = (await compareWithLive(kept.path, dbPath, false)) === 'same'
+    // Nothing is awaited from here on. A file that came back is answered first, because a log
+    // that no longer matches is then most likely its own.
+    const appeared = answerForFile()
+    if (appeared) return appeared
+    if (!logsMatch || isUnkeptFileThere(kept)) {
+      return copyFailed(new Error('a leftover log no longer matches the copy kept of it'))
+    }
+    try {
+      for (const suffix of SIDECAR_SUFFIXES) rmSync(`${dbPath}${suffix}`, { force: true })
+    } catch (err) {
+      onError('copy', err)
+      throw err
+    }
+    if (launch === 'restore_ended') removeMarker()
+    return { status: 'started' }
+  }
+
   return {
     keep: (fileName) => alone(() => keep(fileName)),
     restore: (fileName) => alone(() => restore(fileName)),
-    startAsIs
+    startAsIs,
+    startEmpty: () => alone(startEmpty)
   }
 }

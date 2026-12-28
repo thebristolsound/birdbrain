@@ -546,7 +546,8 @@ function dockPopOut(): void {
 
 // The window startup opens in place of the main window when the database file is present and
 // unreadable (#1739), or gone while a copy of it is stored (#429). Resolves, with the window
-// still open, once the operator has restored a copy; quitting or closing it ends the app, so
+// still open, once the operator has restored a copy or, with the file gone, has chosen to start
+// with an empty database, which the caller then creates; quitting or closing it ends the app, so
 // this never rejects. The file is then as it was unless a restore failed, which can leave it
 // changed with the original in the kept copy (tests/main/services/dbStartupRecovery.test.ts).
 // It follows the operating system's theme: this runs before startup reads the saved theme.
@@ -573,7 +574,11 @@ function recoverUnreadableDatabase(dbPath: string, launch: RecoveryLaunch): Prom
 
     let restored = false
     const start = (
-      logCode: 'db.startup_restored' | 'db.startup_readable' | 'db.startup_started_as_is'
+      logCode:
+        | 'db.startup_restored'
+        | 'db.startup_readable'
+        | 'db.startup_started_as_is'
+        | 'db.startup_started_empty'
     ): void => {
       restored = true
       logger.info('db', logCode)
@@ -596,6 +601,7 @@ function recoverUnreadableDatabase(dbPath: string, launch: RecoveryLaunch): Prom
       onRestored: () => start('db.startup_restored'),
       onReadable: () => start('db.startup_readable'),
       onStartedAsIs: () => start('db.startup_started_as_is'),
+      onStartedEmpty: () => start('db.startup_started_empty'),
       quit: () => app.quit()
     })
     registerHandlers(handlers)

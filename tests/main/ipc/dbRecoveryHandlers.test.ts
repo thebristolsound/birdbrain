@@ -7,6 +7,7 @@ import type { IpcCaller } from '@main/ipc/handlers'
 import { closedDbRecoveryHandlers, dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { RecoveryBusyError, type RecoveryLaunch } from '@main/services/db/dbStartupRecovery'
 import type {
+  DbRecoveryEmptyStartResult,
   DbRecoveryKeepResult,
   DbRecoveryRestoreResult,
   DbRecoveryStartResult
@@ -47,12 +48,14 @@ describe('dbRecoveryHandlers', () => {
     const recovery = {
       keep: vi.fn(async (): Promise<DbRecoveryKeepResult> => ({ status: 'kept' })),
       restore: vi.fn(async () => restoreResult),
-      startAsIs: vi.fn((): DbRecoveryStartResult => ({ status: 'started' }))
+      startAsIs: vi.fn((): DbRecoveryStartResult => ({ status: 'started' })),
+      startEmpty: vi.fn(async (): Promise<DbRecoveryEmptyStartResult> => ({ status: 'started' }))
     }
     const ports = {
       recovery,
       launch: 'unreadable' as RecoveryLaunch,
       onStartedAsIs: vi.fn(),
+      onStartedEmpty: vi.fn(),
       openPath: vi.fn(async () => ''),
       homeDir: home,
       onRestored: vi.fn(),
@@ -133,6 +136,7 @@ describe('dbRecoveryHandlers', () => {
     recovery.startAsIs.mockImplementation(() => {
       throw new RecoveryBusyError()
     })
+    recovery.startEmpty.mockRejectedValue(new RecoveryBusyError())
     const busy = {
       message: 'Another step of the database recovery is running',
       code: 'RECOVERY_BUSY'
@@ -143,6 +147,8 @@ describe('dbRecoveryHandlers', () => {
     )
     expect(await refusal(() => handlers['dbRecovery:restore'](caller, SNAPSHOT))).toEqual(busy)
     expect(await refusal(() => handlers['dbRecovery:startAsIs'](caller))).toEqual(busy)
+    expect(await refusal(() => handlers['dbRecovery:startEmpty'](caller))).toEqual(busy)
+    expect(ports.onStartedEmpty).not.toHaveBeenCalled()
     expect(ports.onRestored).not.toHaveBeenCalled()
     expect(ports.onReadable).not.toHaveBeenCalled()
     expect(ports.onStartedAsIs).not.toHaveBeenCalled()
@@ -231,6 +237,38 @@ describe('dbRecoveryHandlers', () => {
       symlinkSync('birdbrain.db', dbPath)
 
       expect(() => databaseMissing('missing')).toThrow('ELOOP')
+    })
+
+    it('lets startup go on, once and as an empty start, when the operator chooses it', async () => {
+      const { handlers, ports } = setup()
+
+      expect(await handlers['dbRecovery:startEmpty'](caller)).toEqual({ status: 'started' })
+      expect(ports.onStartedEmpty).toHaveBeenCalledOnce()
+      expect(ports.onStartedAsIs).not.toHaveBeenCalled()
+      expect(ports.onRestored).not.toHaveBeenCalled()
+      expect(ports.onReadable).not.toHaveBeenCalled()
+    })
+
+    it.each<DbRecoveryEmptyStartResult>([
+      { status: 'file_present' },
+      { status: 'not_offered' },
+      { status: 'copy_failed', cause: 'disk-full' }
+    ])('holds startup back when the empty start answers $status', async (result) => {
+      const { handlers, recovery, ports } = setup()
+      recovery.startEmpty.mockResolvedValue(result)
+
+      expect(await handlers['dbRecovery:startEmpty'](caller)).toEqual(result)
+      expect(ports.onStartedEmpty).not.toHaveBeenCalled()
+      expect(ports.onReadable).not.toHaveBeenCalled()
+    })
+
+    it('goes on as a file that reads when the empty start finds one', async () => {
+      const { handlers, recovery, ports } = setup()
+      recovery.startEmpty.mockResolvedValue({ status: 'readable' })
+
+      expect(await handlers['dbRecovery:startEmpty'](caller)).toEqual({ status: 'readable' })
+      expect(ports.onReadable).toHaveBeenCalledOnce()
+      expect(ports.onStartedEmpty).not.toHaveBeenCalled()
     })
 
     it('holds startup back when the recovery ended with nothing kept', async () => {
@@ -369,6 +407,7 @@ describe('closedDbRecoveryHandlers', () => {
       () => handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT),
       () => handlers['dbRecovery:restore'](caller, SNAPSHOT),
       () => handlers['dbRecovery:startAsIs'](caller),
+      () => handlers['dbRecovery:startEmpty'](caller),
       () => handlers['dbRecovery:openCopiesFolder'](caller),
       () => handlers['dbRecovery:openDataFolder'](caller),
       () => handlers['dbRecovery:quit'](caller)

@@ -11,6 +11,7 @@ import {
   type UnreadableDatabaseRecovery
 } from '@main/services/db/dbStartupRecovery'
 import type {
+  DbRecoveryEmptyStartResult,
   DbRecoveryKeepResult,
   DbRecoveryRestoreResult,
   DbRecoveryStartResult,
@@ -26,6 +27,7 @@ type DbRecoveryChannel =
   | 'dbRecovery:keepUnreadable'
   | 'dbRecovery:restore'
   | 'dbRecovery:startAsIs'
+  | 'dbRecovery:startEmpty'
   | 'dbRecovery:openCopiesFolder'
   | 'dbRecovery:openDataFolder'
   | 'dbRecovery:quit'
@@ -43,6 +45,9 @@ export interface DbRecoveryPorts {
   onReadable(): void
   // The operator chose the file as it is, and startup may open it.
   onStartedAsIs?(): void
+  // The operator chose an empty database, and startup may create it. Required: with no port
+  // the window would say that the app starts, and nothing would happen.
+  onStartedEmpty(): void
   quit(): void
 }
 
@@ -80,17 +85,23 @@ export function dbRecoveryHandlers(
     onRestored,
     onReadable,
     onStartedAsIs = () => {},
+    onStartedEmpty,
     quit
   }: DbRecoveryPorts
 ): IpcHandlers<DbRecoveryChannel> {
   const started = <
-    T extends DbRecoveryKeepResult | DbRecoveryRestoreResult | DbRecoveryStartResult
+    T extends
+      | DbRecoveryKeepResult
+      | DbRecoveryRestoreResult
+      | DbRecoveryStartResult
+      | DbRecoveryEmptyStartResult
   >(
-    result: T
+    result: T,
+    onStarted: () => void = onStartedAsIs
   ): T => {
     if (result.status === 'restored') onRestored()
     if (result.status === 'readable') onReadable()
-    if (result.status === 'started') onStartedAsIs()
+    if (result.status === 'started') onStarted()
     // The window shows this path, so it is shortened as the database path is.
     if (result.status === 'ended' && result.keptCopyPath !== null) {
       return { ...result, keptCopyPath: displayPath(result.keptCopyPath, homeDir) }
@@ -128,6 +139,8 @@ export function dbRecoveryHandlers(
         return refuseBusy(err)
       }
     },
+    'dbRecovery:startEmpty': async () =>
+      started(await recovery.startEmpty().catch(refuseBusy), onStartedEmpty),
     'dbRecovery:openCopiesFolder': () => open(snapshotDirFor(dbPath)),
     'dbRecovery:openDataFolder': () => open(dirname(dbPath)),
     'dbRecovery:quit': () => quit()
@@ -145,6 +158,7 @@ export function closedDbRecoveryHandlers(): IpcHandlers<DbRecoveryChannel> {
     'dbRecovery:keepUnreadable': refuse,
     'dbRecovery:restore': refuse,
     'dbRecovery:startAsIs': refuse,
+    'dbRecovery:startEmpty': refuse,
     'dbRecovery:openCopiesFolder': refuse,
     'dbRecovery:openDataFolder': refuse,
     'dbRecovery:quit': refuse

@@ -19,7 +19,7 @@ import Database from 'better-sqlite3'
 // files do not produce on demand. The calls are wrapped as
 // dbSnapshotsRestore.test.ts wraps them: they pass through unless a test names
 // the file a call must fail on.
-type FailingOp = 'copyFileSync' | 'copyFile' | 'renameSync' | 'linkSync'
+type FailingOp = 'copyFileSync' | 'copyFile' | 'renameSync' | 'linkSync' | 'rmSync'
 
 const fsHooks = vi.hoisted(() => ({
   failOn: null as null | ((op: FailingOp, target: string) => string | null),
@@ -67,6 +67,11 @@ vi.mock('node:fs', async (importOriginal) => {
       fsHooks.calls?.push('linkSync')
       fail('linkSync', path)
       return actual.linkSync(existing, path)
+    },
+    rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
+      fsHooks.calls?.push('rmSync')
+      fail('rmSync', path)
+      return actual.rmSync(path, options)
     },
     createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
       fsHooks.calls?.push('createReadStream')
@@ -1754,6 +1759,135 @@ describe('startup recovery of an unreadable database', () => {
 
         expect(existsSync(restoreEndedMarkerPath(dbPath))).toBe(false)
         expect(startupDatabaseState(dbPath)).toBe('unreadable')
+      })
+
+      describe('the empty start', () => {
+        it('creates no file itself, and the new database leaves every copy as it was', async () => {
+          writeFileSync(join(snapshotDir, KEPT), UNREADABLE)
+          const before = copyDigests()
+
+          expect(await missing().startEmpty()).toEqual({ status: 'started' })
+
+          expect(readdirSync(dir)).toEqual([basename(snapshotDir)])
+          await initDatabase(dbPath)
+          closeDatabase()
+          expect(copyDigests()).toEqual(before)
+          expect(startupDatabaseState(dbPath)).toBe('intact')
+          expect(errors).toEqual([])
+        })
+
+        it('keeps leftover logs byte for byte before it removes them', async () => {
+          leaveLogs()
+
+          expect(await missing().startEmpty()).toEqual({ status: 'started' })
+
+          expect(readFileSync(join(snapshotDir, `${KEPT}-wal`))).toEqual(LOG)
+          expect(readFileSync(join(snapshotDir, `${KEPT}-shm`))).toEqual(INDEX)
+          expect(readdirSync(dir)).toEqual([basename(snapshotDir)])
+        })
+
+        it('starts nothing when the leftover logs cannot be kept', async () => {
+          leaveLogs()
+          refuseCopies()
+
+          expect(await missing().startEmpty()).toEqual({
+            status: 'copy_failed',
+            cause: 'disk-full'
+          })
+
+          expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
+          expect(readFileSync(`${dbPath}-shm`)).toEqual(INDEX)
+          expect(existsSync(dbPath)).toBe(false)
+          expect(errors).toEqual(['copy'])
+        })
+
+        it.each([
+          ['a log that changed', '-shm', 'changed since'],
+          ['a log that was not there', '-wal', 'new']
+        ])('starts nothing on %s after the copy was made', async (_what, suffix, bytes) => {
+          writeFileSync(`${dbPath}-shm`, INDEX)
+          // Two reads prove the copy, and the third is the first of the comparison after it.
+          let reads = 0
+          fsHooks.onRead = () => {
+            if (++reads === 3) writeFileSync(`${dbPath}${suffix}`, bytes)
+          }
+
+          expect(await missing().startEmpty()).toEqual({ status: 'copy_failed', cause: 'unknown' })
+
+          expect(readFileSync(`${dbPath}${suffix}`, 'utf8')).toBe(bytes)
+          expect(existsSync(`${dbPath}-shm`)).toBe(true)
+          expect(errors).toEqual(['copy'])
+        })
+
+        it('refuses an unreadable file that appeared, and leaves its bytes', async () => {
+          writeFileSync(dbPath, UNREADABLE)
+
+          expect(await missing().startEmpty()).toEqual({ status: 'file_present' })
+
+          expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+          expect(keptCopies()).toEqual([])
+        })
+
+        it('starts on a database that came back, and leaves its bytes', async () => {
+          writeDb(dbPath, 'came back', 47)
+          const found = digest(dbPath)
+
+          expect(await missing().startEmpty()).toEqual({ status: 'readable' })
+
+          expect(digest(dbPath)).toBe(found)
+        })
+
+        it.each<[string, () => void, string]>([
+          ['an unreadable file', () => writeFileSync(dbPath, UNREADABLE), 'file_present'],
+          ['a database', () => writeDb(dbPath, 'came back', 47), 'readable']
+        ])('looks again after the logs are kept, and finds %s', async (_what, arrive, status) => {
+          writeFileSync(`${dbPath}-shm`, INDEX)
+          fsHooks.afterCopy = (dest) => {
+            if (dest.endsWith('-shm.partial')) arrive()
+          }
+
+          expect(await missing().startEmpty()).toEqual({ status })
+
+          expect(readFileSync(`${dbPath}-shm`)).toEqual(INDEX)
+          expect(existsSync(dbPath)).toBe(true)
+        })
+
+        it('throws when it cannot tell whether a file is there', async () => {
+          symlinkSync(basename(dbPath), dbPath)
+
+          await expect(missing().startEmpty()).rejects.toThrow('ELOOP')
+        })
+
+        it('reports a log it cannot remove, and does not start', async () => {
+          leaveLogs()
+          fsHooks.failOn = (op, target) =>
+            op === 'rmSync' && target === `${dbPath}-wal` ? 'EPERM' : null
+
+          await expect(missing().startEmpty()).rejects.toThrow('injected rmSync failure')
+
+          expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
+          expect(errors).toEqual(['copy'])
+        })
+
+        it('is not offered on a launch that found an unreadable file', async () => {
+          writeFileSync(dbPath, UNREADABLE)
+          const recovery = createUnreadableDatabaseRecovery(dbPath)
+          expect(await recovery.startEmpty()).toEqual({ status: 'not_offered' })
+
+          rmSync(dbPath)
+          expect(await recovery.startEmpty()).toEqual({ status: 'not_offered' })
+        })
+
+        it('is refused while another step runs, and once the recovery has ended', async () => {
+          const recovery = missing()
+          const running = recovery.keep(NEWER)
+          await expect(recovery.startEmpty()).rejects.toThrow(RecoveryBusyError)
+          expect(await running).toEqual({ status: 'kept' })
+
+          fsHooks.failOn = failRename
+          const ended = await recovery.restore(NEWER)
+          expect(await recovery.startEmpty()).toEqual(ended)
+        })
       })
     })
 

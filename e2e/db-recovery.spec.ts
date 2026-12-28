@@ -190,4 +190,20 @@ test.describe('Startup with the database file gone', () => {
     expect(await present(dbPath)).toBe(true)
     expect(await copyDigests()).toEqual(before)
   })
+
+  test('starts with an empty database once the operator confirms it', async () => {
+    const before = await copyDigests()
+    const page = await openRecovery()
+    const mainWindow = app!.waitForEvent('window')
+    await page.getByRole('button', { name: 'Start with an empty database' }).click()
+    await page.getByRole('button', { name: 'Start', exact: true }).click()
+    await (await mainWindow).waitForSelector('[data-testid="app-ready"]', { timeout: 30_000 })
+    expect(await present(dbPath)).toBe(true)
+    expect(await copyDigests()).toEqual(before)
+    await app!.close()
+
+    app = await launchBirdbrain(userData)
+    expect((await readyPage(app)).url()).not.toContain('recovery.html')
+    expect(await copyDigests()).toEqual(before)
+  })
 })

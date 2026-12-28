@@ -1117,6 +1117,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
   const selectionOfNothing = (name: string, captureIds = ['c9']): Promise<string> =>
     editedNoEvidence(name, (dir) => resignExportEntry(dir, { scope: 'selection', captureIds }))
 
+  /** The package of an empty Case whose signed export entry has `change` in its scope. */
+  const noEvidenceScope = (name: string, change: Record<string, unknown>): Promise<string> =>
+    editedNoEvidence(name, (dir) => resignExportEntry(dir, change))
+
   /** The good package with its manifest emptied, and nothing else wrong with it. */
   const emptiedCopy = (name: string, indexVersion?: number): string => {
     const dir = corruptedCopy(name)
@@ -1154,6 +1158,21 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     block: 'fail',
     blockSays:
       'CHAIN EMPTY: manifest.jsonl, but export-entry.json declares a selection of exhibits\n'
+  } satisfies Partial<ConformanceRow>
+
+  const SCOPE_FAILS = {
+    binary: 'fail',
+    script: 'fail',
+    steps: [5],
+    says: [
+      'FAIL [step 5] export-entry.json holds a scope or captureIds that no export of a whole ' +
+        'Case writes, so nothing signed says that this Case held no evidence\n'
+    ],
+    saysNot: [NO_EVIDENCE],
+    block: 'fail',
+    blockSays:
+      'EXPORT ENTRY FAILS: export-entry.json holds a scope or captureIds that no export of a ' +
+      'whole Case writes\n'
   } satisfies Partial<ConformanceRow>
 
   const CONFORMANCE: ConformanceRow[] = [
@@ -2481,6 +2500,25 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binaryFails: { ...SELECTION_FAILS.binaryFails, only: true }
     },
     {
+      name: 'an empty manifest beside an export entry that declares a selection and names none',
+      build: () => noEvidenceScope('scope-no-ids', { scope: 'selection' }),
+      ...SELECTION_FAILS,
+      binaryFails: { name: 'export entry', reason: 'scope and captureIds are inconsistent' }
+    },
+    // A whole-case export writes neither key, whatever the value.
+    {
+      name: 'an empty manifest beside an export entry with captureIds and no scope',
+      build: () => noEvidenceScope('ids-no-scope', { captureIds: ['c9'] }),
+      ...SCOPE_FAILS,
+      binaryFails: { name: 'export entry', reason: 'scope and captureIds are inconsistent' }
+    },
+    {
+      name: 'an empty manifest beside an export entry whose scope is "Selection"',
+      build: () => noEvidenceScope('scope-capital', { scope: 'Selection' }),
+      ...SCOPE_FAILS,
+      binaryFails: { name: 'export entry', reason: 'export-entry.json is not a valid manifest' }
+    },
+    {
       // The index is unsigned, so the Case both files name says nothing about the files.
       name: "that emptied package, its index edited to name the other entry's Case",
       build: async () => {
@@ -2830,6 +2868,27 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
       }
     })
+  })
+
+  it.skipIf(!RUNS)('no scope of another value passes beside an empty manifest', async () => {
+    const dir = await newCasePackage('no-evidence-scopes')
+    const entry = JSON.parse(readFileSync(join(dir, 'export-entry.json'), 'utf-8')) as object
+    expect(Object.keys(entry)).not.toContain('scope')
+    expect(Object.keys(entry)).not.toContain('captureIds')
+    for (const scope of [null, 'whole', 'selection\n', '', 5, false, ['selection'], {}]) {
+      resignExportEntry(dir, { scope })
+      const { binary, script, scriptSteps, scriptOutput } = checkConformance(dir)
+      expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+        binary: 'fail',
+        script: 'fail',
+        scriptSteps: [5]
+      })
+      expect(scriptOutput).toContain(SCOPE_FAILS.says[0])
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({
+        status: 1,
+        stdout: SCOPE_FAILS.blockSays
+      })
+    }
   })
 
   // Every value that is no Case id fails, in the entry and in the index, and so does no time.

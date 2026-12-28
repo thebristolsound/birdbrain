@@ -925,7 +925,7 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # entry of the chain it names with that entry's entryHash; and that each
 # member's exhibits that are active and in scope match the chain their author
 # signed. An empty ${ROOT.manifest} passes only beside an export entry that
-# verifies as the first entry of the chain, declares no selection, names the Case
+# verifies as the first entry of the chain, declares no scope, names the Case
 # the index names and signed the Package Hash of the index's list of files, and an
 # index that lists no exhibit and no file in a subfolder. This does not prove that
 # the folder holds no other file: no step reports a file the index does not list.

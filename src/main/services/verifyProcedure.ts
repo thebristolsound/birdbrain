@@ -135,12 +135,16 @@ export const VERIFY_RECIPES = {
   // genuine package of another Case, or an earlier one of this Case, passes every
   // check, and only the reader can tell. The export refuses
   // a selection of nothing, so an entry that declares one never came from a Case
-  // that held no evidence: that prints emptyCaseSelection.
+  // that held no evidence: that prints emptyCaseSelection. An export of a whole
+  // Case writes neither `scope` nor `captureIds`, so either key with any other
+  // value prints emptyCaseScope.
   emptyCaseFilter: String.raw`def stated: type == "string" and . != "";
     if ($index | length) != 1 or ($entry | length) != 1 then error("not one JSON value")
     else $index[0].case.id as $case | $entry[0].caseId as $signed | $entry[0].timestamp as $time
       | if $entry[0].scope == "selection" then
           "${PACKAGE_ROOT_FILES.exportEntry} declares a selection of exhibits"
+        elif ($entry[0] | has("scope") or has("captureIds")) then
+          "${PACKAGE_ROOT_FILES.exportEntry} holds a scope or captureIds that no export of a whole Case writes"
         elif ($signed | stated | not) then "${PACKAGE_ROOT_FILES.exportEntry} names no Case"
         elif ($case | stated | not) then "${PACKAGE_ROOT_FILES.evidenceIndex} names no Case"
         elif $signed != $case then
@@ -150,6 +154,7 @@ export const VERIFY_RECIPES = {
     end`,
   emptyCaseStated: 'The signed entry names Case ',
   emptyCaseSelection: `${PACKAGE_ROOT_FILES.exportEntry} declares a selection of exhibits`,
+  emptyCaseScope: `${PACKAGE_ROOT_FILES.exportEntry} holds a scope or captureIds that no export of a whole Case writes`,
   // Run with `jq -cSrn` and the same two files (#2657). Prints the list of files the
   // index states as canonicalStringify writes it in packageHash(), or, in words,
   // why it cannot, which never begins with `[`. The SHA-256 of the list is the

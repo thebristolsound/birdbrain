@@ -284,7 +284,8 @@ elif [ -n "$faults" ]; then
   echo "EXPORT ENTRY FAILS: $faults"; failed=1
 elif [ -s ${ROOT.manifest} ]; then
   echo "export entry follows the last line of ${ROOT.manifest}"
-# The rest is for an empty manifest: no member or lineage chain, and no exhibit in the index.
+# The rest is for an empty manifest: no member or lineage chain, no exhibit in the index, and
+# one Case named in the entry and in the index.
 elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'); then
   echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1
 elif [ -n "$others" ]; then
@@ -293,8 +294,15 @@ elif ! listed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' ${ROOT.evidence
   echo "INDEX UNREADABLE: ${ROOT.evidenceIndex}"; failed=1
 elif [ -n "$listed" ]; then
   echo "CHAIN EMPTY: ${ROOT.manifest}, but ${ROOT.evidenceIndex} lists $listed"; failed=1
+elif ! stated=$(jq -rn --slurpfile index ${ROOT.evidenceIndex} --slurpfile entry ${ROOT.exportEntry} \\
+    '${VERIFY_RECIPES.emptyCaseFilter}'); then
+  echo "CASE NOT COMPARED: jq failed on ${ROOT.exportEntry} or ${ROOT.evidenceIndex}"; failed=1
 else
-  echo "export entry is the first entry of the chain: the Case held no evidence at export"
+  case "$stated" in
+    '${VERIFY_RECIPES.emptyCaseStated}'*)
+      echo "export entry is the first entry of the chain: the Case held no evidence at export. $stated" ;;
+    *) echo "CASE NOT NAMED: $stated"; failed=1 ;;
+  esac
 fi
 [ "$failed" = 0 ]
 \`\`\`
@@ -306,7 +314,10 @@ is missing, the paragraphs on \`schemaVersion\` below say what its absence means
 
 **A Case that held no evidence.** Its package holds an empty \`${ROOT.manifest}\`,
 and its export entry is the first entry of the chain, with \`index\` 0 and an empty
-\`prevHash\`. The block above then prints that the Case held no evidence at export.
+\`prevHash\`. The block above then prints that the Case held no evidence at export,
+with the \`caseId\` and the \`timestamp\` of the signed entry. Compare both with what
+you were told about the Case: \`${ROOT.evidenceIndex}\` is unsigned, so its \`case.id\`
+can be edited to match the entry of another Case.
 For such a package, run ${stepRef(1)}, the block above, and the recipes of
 ${stepRef(2, 3)} with \`line=$(cat ${ROOT.exportEntry})\`, and stop there. The later
 blocks have no entry to read: they print \`CHAIN MISSING OR EMPTY\` and exit
@@ -314,7 +325,9 @@ non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
 package. An empty \`${ROOT.manifest}\` also fails the package when
 \`${ROOT.exportEntry}\` is absent, whatever version the index states, when the block
 above finds a member or lineage chain, and when \`${ROOT.evidenceIndex}\` lists an
-exhibit: entries were then removed from the chain.
+exhibit: entries were then removed from the chain. It fails as well when the
+\`caseId\` of the entry is absent or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`,
+because nothing signed then says what this Case held.
 
 A package with **no** \`${ROOT.exportEntry}\` is not automatically an old one. The
 only thing dating it is \`${ROOT.evidenceIndex}\`'s \`schemaVersion\`, which names the era

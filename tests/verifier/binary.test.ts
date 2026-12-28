@@ -1022,7 +1022,13 @@ describe.skipIf(!haveBinary)('built verifier binary', () => {
     const proc = spawnSync(binaryPath, [dir], { encoding: 'utf-8' })
     expect(proc.status, proc.stdout + proc.stderr).toBe(0)
     expect(proc.stdout).toContain('RESULT: PASS')
-    expect(proc.stdout).toContain('[PASS] export entry — the Case held no evidence at export\n')
+    const { timestamp } = JSON.parse(readFileSync(join(dir, 'export-entry.json'), 'utf-8')) as {
+      timestamp: string
+    }
+    expect(proc.stdout).toContain(
+      '[PASS] export entry — the Case held no evidence at export. The signed entry names Case ' +
+        `${id} and the time ${timestamp}\n`
+    )
   })
 
   it('exits 1 with a FAIL report on a tampered package', () => {

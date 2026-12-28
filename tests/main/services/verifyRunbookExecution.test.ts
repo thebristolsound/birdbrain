@@ -987,12 +987,74 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     cpSync(join(first, 'export-entry.json'), join(dir, 'export-entry.json'))
     return dir
   }
+  /** What each checker adds to that line: the Case and the time the signed entry names. */
+  const signedFor = (dir: string): string => {
+    const { caseId: signedCase, timestamp } = JSON.parse(
+      readFileSync(join(dir, 'export-entry.json'), 'utf-8')
+    ) as { caseId: string; timestamp: string }
+    expect(signedCase).toMatch(/^[0-9a-f-]{36}$/)
+    expect(new Date(timestamp).toISOString()).toBe(timestamp)
+    return `${NO_EVIDENCE}. The signed entry names Case ${signedCase} and the time ${timestamp}`
+  }
+  const editIndex = (dir: string, edit: (index: Record<string, unknown>) => void): void => {
+    const path = join(dir, 'evidence.json')
+    const index = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+    edit(index)
+    writeFileSync(path, JSON.stringify(index, null, 2))
+  }
+  const indexedCase = (dir: string): string =>
+    (JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as { case: { id: string } }).case
+      .id
+  /**
+   * The good package with its manifest emptied, every exhibit, page and token gone from the
+   * folder and the index, and `from`'s genuine first export entry in place of its own.
+   */
+  const emptiedWithEntryOf = (name: string, from: string): string => {
+    const dir = corruptedCopy(name)
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      if (file.isDirectory()) rmSync(join(dir, file.name), { recursive: true })
+    }
+    writeManifest(dir, '')
+    cpSync(join(from, 'export-entry.json'), join(dir, 'export-entry.json'))
+    return dir
+  }
+  /** That package with the first export entry of another Case of this installation. */
+  const emptiedToOtherCase = async (name: string): Promise<string> =>
+    emptiedWithEntryOf(name, await newCasePackage(`${name}-other`))
+  const caseMismatch = (name: string): string => {
+    const signed = indexedCase(join(tempDir, `${name}-other`))
+    expect(signed).not.toBe(caseId)
+    return `export-entry.json names Case ${signed}, but evidence.json names Case ${caseId}`
+  }
+  /** The package of an empty Case whose export entry, signed again, or index has `edit`. */
+  const editedNoEvidence = async (name: string, edit: (dir: string) => void): Promise<string> => {
+    const dir = await newCasePackage(name)
+    edit(dir)
+    return dir
+  }
+  const withoutCaseId = (name: string): Promise<string> =>
+    editedNoEvidence(name, (dir) => resignExportEntry(dir, { caseId: undefined }))
+  const withoutIndexedCase = (name: string): Promise<string> =>
+    editedNoEvidence(name, (dir) =>
+      editIndex(dir, (index) => delete (index.case as { id?: string }).id)
+    )
+
   /** The good package with its manifest emptied, and nothing else wrong with it. */
   const emptiedCopy = (name: string, indexVersion?: number): string => {
     const dir = corruptedCopy(name)
     dropTimestamps(dir)
     writeManifest(dir, '', indexVersion)
     return dir
+  }
+
+  /** The block of the package's runbook that checks the export entry. */
+  const exportEntryBlock = (): RunbookBlock => {
+    const runbook = readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+    const blocks = extractRunbookBlocks(runbook).filter(({ code }) =>
+      code.includes('EXPORT ENTRY FAILS')
+    )
+    expect(blocks).toHaveLength(1)
+    return blocks[0]
   }
 
   const CONFORMANCE: ConformanceRow[] = [
@@ -2111,7 +2173,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: [`   export-entry.json is the first entry of the chain: ${NO_EVIDENCE}\n`],
+      says: () => [
+        `   export-entry.json is the first entry of the chain: ${signedFor(join(tempDir, 'no-evidence'))}\n`
+      ],
       saysNot: ['FAIL']
     },
     {
@@ -2120,7 +2184,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: [`   export-entry.json is the first entry of the chain: ${NO_EVIDENCE}\n`],
+      says: () => [
+        `   export-entry.json is the first entry of the chain: ${signedFor(join(tempDir, 'staging-only'))}\n`
+      ],
       saysNot: ['FAIL']
     },
     {
@@ -2158,6 +2224,56 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       ],
       saysNot: [NO_EVIDENCE],
       binaryFails: { name: 'evidence.json coverage', reason: 'absent from the verified manifest' }
+    },
+    {
+      // An empty chain has no hash to tie the entry to it, so the Case both name must do it.
+      name: "an emptied package that holds another Case's genuine first export entry",
+      build: () => emptiedToOtherCase('emptied-other-case'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => [
+        `FAIL [step 5] ${caseMismatch('emptied-other-case')}, so nothing signed says that this Case held no evidence\n`
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'but evidence.json names Case' }
+    },
+    {
+      name: 'the package of a Case that held no evidence, its export entry with no caseId',
+      build: () => withoutCaseId('no-case-id'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] export-entry.json names no Case, so nothing signed says'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'export-entry.json is not a valid manifest' }
+    },
+    {
+      name: 'the package of a Case that held no evidence, its index with no case.id',
+      build: () => withoutIndexedCase('no-index-case'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] evidence.json names no Case, so nothing signed says'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'evidence.json names no Case' }
+    },
+    {
+      // The index is unsigned, so the line states the signed Case and time for a reader to judge.
+      name: "that emptied package, its index edited to name the other entry's Case",
+      build: async () => {
+        const dir = await emptiedToOtherCase('emptied-relabelled')
+        const signed = indexedCase(join(tempDir, 'emptied-relabelled-other'))
+        editIndex(dir, (index) => Object.assign(index.case as object, { id: signed }))
+        return dir
+      },
+      binary: 'fail',
+      script: 'pass',
+      steps: [],
+      says: () => [signedFor(join(tempDir, 'emptied-relabelled-other'))],
+      saysNot: ['FAIL'],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash' },
+      divergence: 'verify.sh does not recompute the Package Hash'
     },
     {
       // The maintainer's ruling of 2026-12-28. Nothing signed says what the Case held.
@@ -2224,7 +2340,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       for (const dir of [await newCasePackage('no-evidence-binary'), await stagingOnlyPackage()]) {
         expect(readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')).toBe('')
         expect(exportEntryOf(dir)).toEqual([
-          { name: 'export entry', status: 'pass', reason: NO_EVIDENCE }
+          { name: 'export entry', status: 'pass', reason: signedFor(dir) }
         ])
       }
       expect(exportEntryOf(packageDir)).toEqual([{ name: 'export entry', status: 'pass' }])
@@ -2246,6 +2362,38 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           'could not be read'
       )
       expect(output).not.toContain(NO_EVIDENCE)
+    }
+  })
+
+  // Every value that is no Case id fails, in the entry and in the index, and so does no time.
+  it.skipIf(!RUNS)('verify.sh and the runbook need a Case and a time in words', async () => {
+    const dir = await newCasePackage('no-evidence-names')
+    const block = exportEntryBlock()
+    const both = (reason: string): void => {
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(`FAIL [step 5] ${reason}, so nothing signed says`)
+      expect(output).not.toContain(NO_EVIDENCE)
+      expect(runPlain([block], dir)).toEqual({ status: 1, stdout: `CASE NOT NAMED: ${reason}\n` })
+      const row = verifyEvidencePackage(dir).checks.find(({ name }) => name === 'export entry')
+      expect(row?.status).toBe('fail')
+    }
+    const id = indexedCase(dir)
+    for (const other of [null, '', 5, [id]]) {
+      editIndex(dir, (index) => Object.assign(index.case as object, { id: other }))
+      both('evidence.json names no Case')
+    }
+    editIndex(dir, (index) => delete index.case)
+    both('evidence.json names no Case')
+    editIndex(dir, (index) => Object.assign(index, { case: { id } }))
+    expect(runPlain([block], dir).status).toBe(0)
+    for (const other of ['', null, 5]) {
+      resignExportEntry(dir, { caseId: other })
+      both('export-entry.json names no Case')
+    }
+    for (const timestamp of ['', undefined]) {
+      resignExportEntry(dir, { caseId: id, timestamp })
+      both('export-entry.json states no time')
     }
   })
 
@@ -2344,14 +2492,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 
   // #2657: what verify.sh requires of the export entry beside its signature and entryHash.
   describe("the runbook's command for the export entry", () => {
-    const checkExportEntry = (dir: string, shell: 'sh' | 'bash') => {
-      const runbook = readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
-      const blocks = extractRunbookBlocks(runbook).filter(({ code }) =>
-        code.includes('EXPORT ENTRY FAILS')
-      )
-      expect(blocks).toHaveLength(1)
-      return runPlain(blocks, dir, shell)
-    }
+    const checkExportEntry = (dir: string, shell: 'sh' | 'bash') =>
+      runPlain([exportEntryBlock()], dir, shell)
 
     const FAILING = [
       {
@@ -2432,6 +2574,21 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists [0-9a-f-]+\n$/
       },
       {
+        name: "an emptied package that holds another Case's first export entry",
+        build: () => emptiedToOtherCase('entry-other-case'),
+        says: /^CASE NOT NAMED: export-entry\.json names Case [0-9a-f-]+, but evidence\.json names Case [0-9a-f-]+\n$/
+      },
+      {
+        name: 'an export entry with no caseId',
+        build: () => withoutCaseId('entry-no-case-id'),
+        says: 'CASE NOT NAMED: export-entry.json names no Case\n'
+      },
+      {
+        name: 'an index with no case.id',
+        build: () => withoutIndexedCase('entry-no-index-case'),
+        says: 'CASE NOT NAMED: evidence.json names no Case\n'
+      },
+      {
         name: 'an empty manifest beside a member chain',
         build: async () => {
           const dir = await newCasePackage('entry-empty-shared')
@@ -2452,9 +2609,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     ]
     for (const shell of ['sh', 'bash'] as const) {
       it.skipIf(!RUNS)(`says under ${shell} that a Case held no evidence at export`, async () => {
-        expect(checkExportEntry(await newCasePackage('entry-no-evidence'), shell)).toEqual({
+        const dir = await newCasePackage('entry-no-evidence')
+        expect(checkExportEntry(dir, shell)).toEqual({
           status: 0,
-          stdout: `export entry is the first entry of the chain: ${NO_EVIDENCE}\n`
+          stdout: `export entry is the first entry of the chain: ${signedFor(dir)}\n`
         })
       })
       it.skipIf(!RUNS)(`passes the good package under ${shell}`, () => {

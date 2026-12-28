@@ -37,6 +37,7 @@ import {
   makePreSigningPackage,
   readEntries,
   relinkExportEntry,
+  resignExportEntry,
   writeManifest
 } from '../../helpers/unsignedChain'
 import { seedMixedKindCase, type MixedKindCase } from '../../helpers/mixedKindCase'
@@ -1072,10 +1073,15 @@ describe('verifyEvidencePackage', () => {
       )
       const dir = join(tempDir, 'no-evidence')
       unzipToDir(outputPath, dir)
+      const entry = JSON.parse(readFileSync(join(dir, 'export-entry.json'), 'utf-8')) as {
+        timestamp: string
+      }
       const said = {
         name: 'export entry',
         status: 'pass',
-        reason: 'the Case held no evidence at export'
+        reason:
+          'the Case held no evidence at export. The signed entry names Case ' +
+          `${id} and the time ${entry.timestamp}`
       }
 
       expect(readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')).toBe('')
@@ -1091,6 +1097,34 @@ describe('verifyEvidencePackage', () => {
       writeFileSync(path, JSON.stringify({ ...index, artifacts: index.artifacts.slice(1) }))
       expect(verifyEvidencePackage(dir).pass).toBe(false)
       expect(rowsOf(dir)).toEqual([{ name: 'export entry', status: 'pass' }])
+
+      // With no chain, only the Case both files name ties the entry to this package.
+      const failing = (index: unknown, reason: string): void => {
+        writeFileSync(path, JSON.stringify(index))
+        expect(rowsOf(dir)).toEqual([{ name: 'export entry', status: 'fail', reason }])
+      }
+      failing(
+        { ...index, case: { id: 'another-case' } },
+        `export-entry.json names Case ${id}, but evidence.json names Case another-case`
+      )
+      for (const named of [undefined, null, {}, { id: '' }, { id: 5 }, id]) {
+        failing({ ...index, case: named }, 'evidence.json names no Case')
+      }
+      failing(null, 'evidence.json names no Case')
+      rmSync(path)
+      expect(rowsOf(dir)).toEqual([
+        { name: 'export entry', status: 'fail', reason: 'evidence.json names no Case' }
+      ])
+      writeFileSync(path, JSON.stringify(index))
+      expect(rowsOf(dir)).toEqual([said])
+      resignExportEntry(dir, { caseId: '' })
+      expect(rowsOf(dir)).toEqual([
+        { name: 'export entry', status: 'fail', reason: 'export-entry.json names no Case' }
+      ])
+      resignExportEntry(dir, { caseId: id, timestamp: '' })
+      expect(rowsOf(dir)).toEqual([
+        { name: 'export entry', status: 'fail', reason: 'export-entry.json states no time' }
+      ])
     })
 
     it('fails with no export entry at index version 1, instead of reporting no signed entry', () => {

@@ -114,6 +114,22 @@ export const VERIFY_RECIPES = {
   indexedExhibitsFilter: String.raw`[inputs]
   | if length != 1 or (.[0].captures | type) != "array" then error("no list of captures")
     else [.[0] | .captures[], (.exhibits // [])[] | .id | tostring] | unique | join(", ") end`,
+  // Run with `jq -rn`, the unsigned index slurped as $index and the export entry
+  // as $entry. An empty chain has no hash that ties the entry to it, so the Case
+  // both files name must do that. Prints the signed Case and time, or what is
+  // wrong, which never begins with emptyCaseStated. The time is printed because
+  // whoever edits case.id in the index defeats the comparison.
+  emptyCaseFilter: String.raw`def stated: type == "string" and . != "";
+    if ($index | length) != 1 or ($entry | length) != 1 then error("not one JSON value")
+    else $index[0].case.id as $case | $entry[0].caseId as $signed | $entry[0].timestamp as $time
+      | if ($signed | stated | not) then "${PACKAGE_ROOT_FILES.exportEntry} names no Case"
+        elif ($case | stated | not) then "${PACKAGE_ROOT_FILES.evidenceIndex} names no Case"
+        elif $signed != $case then
+          "${PACKAGE_ROOT_FILES.exportEntry} names Case \($signed), but ${PACKAGE_ROOT_FILES.evidenceIndex} names Case \($case)"
+        elif ($time | stated | not) then "${PACKAGE_ROOT_FILES.exportEntry} states no time"
+        else "The signed entry names Case \($signed) and the time \($time)" end
+    end`,
+  emptyCaseStated: 'The signed entry names Case ',
   // Prints the message imprint of the token file $1, in lower case, with $2 as
   // scratch, and fails on a file that yields none (#1517). The first OCTET
   // STRING of a token is its TSTInfo, and the first one of that is the imprint.

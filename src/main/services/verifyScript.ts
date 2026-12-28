@@ -925,8 +925,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # entry of the chain it names with that entry's entryHash; and that each
 # member's exhibits that are active and in scope match the chain their author
 # signed. An empty ${ROOT.manifest} passes only in a package whose export entry
-# verifies as the first entry of the chain and whose index lists no exhibit: the
-# Case held no evidence at export. A line that begins with a byte-order mark, that holds a NUL byte, or
+# verifies as the first entry of the chain and names the Case the index names, and
+# whose index lists no exhibit: the Case held no evidence at export. A line that begins with a byte-order mark, that holds a NUL byte, or
 # that holds a value spelled outside the JSON grammar or more than one value,
 # fails as Invalid JSON, as it does in the Birdbrain verifier, in ${ROOT.manifest}
 # and in every member chain. Every read of a member chain after its check takes
@@ -1391,14 +1391,23 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
     note "$EXPORT_ENTRY_FILE verifies and declares a whole-case package"
   fi
   # An emptied package can hold the genuine first export entry of its Case, so
-  # the index must list no Exhibit either.
+  # the index must list no Exhibit either. It can also hold the first export
+  # entry of another Case, so both files must name the same one.
   if [ "$entry_decides" -eq 1 ] && [ -n "$scope_kind" ]; then
     if ! indexed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' "$EVIDENCE_INDEX_FILE" 2>/dev/null); then
       fail "$MANIFEST_FILE holds no entries, and the exhibits $EVIDENCE_INDEX_FILE lists could not be read"
     elif [ -n "$indexed" ]; then
       fail "$MANIFEST_FILE holds no entries, but $EVIDENCE_INDEX_FILE lists $indexed, so entries were removed from the chain"
+    elif ! case_stated=$(jq -rn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
+      '${VERIFY_RECIPES.emptyCaseFilter}' 2>/dev/null); then
+      fail "$MANIFEST_FILE holds no entries, and the Case $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE name could not be read"
     else
-      note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export"
+      case "$case_stated" in
+      '${VERIFY_RECIPES.emptyCaseStated}'*)
+        note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated"
+        ;;
+      *) fail "$case_stated, so nothing signed says that this Case held no evidence" ;;
+      esac
     fi
   fi
 else

@@ -1148,8 +1148,9 @@ measurement that the capture step (#2380) has to use.
   `includeCommandLineAPI` is refused as an unlisted command is. The artifact commands join it with
   the capture step.
 - **Signatures (Q1).** A proof covers the side, the kind of message, the session, the turn's number
-  and the SHA-256 of the body. The app refuses a proof made for another turn, so no message is
-  taken twice.
+  and the SHA-256 of the body. The app refuses a proof made for another turn, so no step or close
+  is taken twice. It also refuses a copy of an opening while it runs. After a restart a copy needs
+  a live token of its own, and its sender cannot sign the next message.
 - **Protocol (D4).** The request that opens a pairing session states the version too, so an app
   refuses a mismatched Companion before it gives it a token. Every capture route is closed to that
   Companion as a result.

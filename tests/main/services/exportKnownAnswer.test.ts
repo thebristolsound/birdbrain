@@ -188,6 +188,8 @@ const pinned: Record<string, Answer> = existsSync(ANSWERS_PATH)
   ? (JSON.parse(readFileSync(ANSWERS_PATH, 'utf-8')) as Record<string, Answer>)
   : {}
 const produced: Record<string, Answer> = {}
+/** The index and the export entry of every Evidence Package this run exported. */
+const signedLists: Array<{ index: Buffer; entry: Buffer; packageHash: string }> = []
 
 /** Compares one output with its pinned answer, or records it when updating. */
 function expectKnownAnswer(name: string, answer: Answer): void {
@@ -627,19 +629,12 @@ describe.skipIf(sep !== '/')('export known answers', () => {
       mkdirSync(dirname(join(dir, name)), { recursive: true })
       writeFileSync(join(dir, name), bytes)
     }
-    // The jq recipe of verify.sh and VERIFY.md writes the bytes the Package Hash is taken over.
-    if (options.exportClass === 'evidence' && HAS_JQ) {
-      const listed = execFileSync(
-        'jq',
-        [
-          ...['-cSrn', '--slurpfile', 'index', PACKAGE_ROOT_FILES.evidenceIndex],
-          ...['--slurpfile', 'entry', PACKAGE_ROOT_FILES.exportEntry],
-          VERIFY_RECIPES.packagedFilesFilter
-        ],
-        { cwd: dir, encoding: 'utf-8' }
-      )
-      // The shell drops the line break at the end.
-      expect(sha256(listed.replace(/\n$/, '')), listed).toBe(exportEntry.packageHash)
+    if (options.exportClass === 'evidence') {
+      signedLists.push({
+        index: zip.get(PACKAGE_ROOT_FILES.evidenceIndex)!,
+        entry: zip.get(PACKAGE_ROOT_FILES.exportEntry)!,
+        packageHash: String(exportEntry.packageHash)
+      })
     }
     const verified = verifyEvidencePackage(dir)
     const answer: PackageAnswer = {
@@ -943,6 +938,34 @@ describe.skipIf(sep !== '/')('export known answers', () => {
     )
     expect(answer.verification.outcome).toBe('not-verifiable')
     expectKnownAnswer('working-copy-redacted-page', answer)
+  })
+
+  // The jq recipe of verify.sh and VERIFY.md writes the bytes the Package Hash is taken over. A
+  // test of its own, so that a machine without jq reports it as skipped and not as passed.
+  it.skipIf(!HAS_JQ)('recomputes the Package Hash of every Evidence Package with jq', () => {
+    const answered = Object.values(produced).flatMap((answer) =>
+      'members' in answer &&
+      answer.members.some((member) => member.endsWith(` ${PACKAGE_ROOT_FILES.exportEntry}`))
+        ? [answer.packageHash]
+        : []
+    )
+    expect(answered.length).toBeGreaterThan(0)
+    expect(signedLists.map(({ packageHash }) => packageHash).sort()).toEqual(answered.sort())
+    for (const { index, entry, packageHash } of signedLists) {
+      writeFileSync(join(tempDir, PACKAGE_ROOT_FILES.evidenceIndex), index)
+      writeFileSync(join(tempDir, PACKAGE_ROOT_FILES.exportEntry), entry)
+      const listed = execFileSync(
+        'jq',
+        [
+          ...['-cSrn', '--slurpfile', 'index', PACKAGE_ROOT_FILES.evidenceIndex],
+          ...['--slurpfile', 'entry', PACKAGE_ROOT_FILES.exportEntry],
+          VERIFY_RECIPES.packagedFilesFilter
+        ],
+        { cwd: tempDir, encoding: 'utf-8' }
+      )
+      // The shell drops the line break at the end.
+      expect(sha256(listed.replace(/\n$/, '')), listed).toBe(packageHash)
+    }
   })
 
   // Last on purpose: it reads what the tests above produced. A test that was removed or

@@ -2734,6 +2734,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // Version 1 of the index has no list of exhibits.
     writeFileSync(path, withLists({ schemaVersion: 1, exhibits: undefined }))
     expect(runVerifyScript(dir).status).toBe(0)
+    expect(verifyEvidencePackage(dir).pass).toBe(true)
     expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
   })
 
@@ -2891,6 +2892,61 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         bothFail(dir, unhashable)
         expect(verifyEvidencePackage(dir).pass).toBe(false)
       }
+    })
+
+    it.skipIf(!RUNS)('fails a signed row whose characters Birdbrain does not write', async () => {
+      const reason =
+        'evidence.json lists a file whose path, sha256 or sizeBytes Birdbrain does not write'
+      const bytes = Buffer.from('an enclosed file')
+      for (const [name, row] of [
+        ['hash-row-sha256', { path: 'plain.txt', sha256: `${sha256(bytes).slice(1)}\u00e9` }],
+        ['hash-row-path', { path: 'control\u0001.txt', sha256: sha256(bytes) }]
+      ] as const) {
+        const dir = await newCasePackage(name)
+        writeFileSync(join(dir, row.path), bytes)
+        editIndex(dir, (index) =>
+          (index.artifacts as Row[]).push({ ...row, sizeBytes: bytes.length })
+        )
+        // Signed for, so the Package Hash matches and only the refusal can fail it in step 5.
+        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+        const failed = verifyEvidencePackage(dir).checks.filter(({ status }) => status === 'fail')
+        expect(failed.map((check) => check.name)).not.toContain('package hash')
+        bothFail(dir, reason)
+      }
+    })
+
+    // A jq that stops on the list has compared nothing, which is not a pass.
+    it.skipIf(!RUNS)('fails a genuine package when jq fails on the list', async () => {
+      const dir = await newCasePackage('hash-jq-fails')
+      const bin = mkdtempSync(join(tmpdir(), 'bb-jq-'))
+      try {
+        // Only the read of the list passes these options together.
+        writeFileSync(
+          join(bin, 'jq'),
+          `#!/bin/sh\n[ "$1" != -cSrn ] || exit 5\nPATH=\${PATH#*:}\nexec jq "$@"\n`,
+          { mode: 0o755 }
+        )
+        const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` }
+        const { status, output } = runVerifyScript(dir, { env })
+        expect(status, output).toBe(1)
+        expect(output.match(/FAIL \[step .*/g)).toEqual([
+          'FAIL [step 5] the list of files in evidence.json could not be read, so the signed ' +
+            'Package Hash cannot be compared'
+        ])
+        expect(output).not.toContain(NO_EVIDENCE)
+      } finally {
+        rmSync(bin, { recursive: true, force: true })
+      }
+      const block = exportEntryBlock()
+      const jq = 'jq() { [ "$1" != -cSrn ] || return 5; command jq "$@"; }'
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runPlain([{ ...block, code: `${jq}\n${block.code}` }], dir, shell)).toEqual({
+          status: 1,
+          stdout: 'PACKAGE HASH NOT COMPARED: jq failed on export-entry.json or evidence.json\n'
+        })
+      }
+      expect(runVerifyScript(dir).status).toBe(0)
+      expect(runPlain([block], dir).status).toBe(0)
     })
 
     it.skipIf(!RUNS)('reads the list as Package Verification does', async () => {

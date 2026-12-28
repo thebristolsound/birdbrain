@@ -49,6 +49,8 @@ export function useExtractedDataMutations(caseId: string) {
     queryClient.invalidateQueries({ queryKey: ['extractedData', 'count', caseId] })
     queryClient.invalidateQueries({ queryKey: ['extractedData', 'subcategories', caseId] })
     queryClient.invalidateQueries({ queryKey: ['extractedData', 'items', caseId] })
+    queryClient.invalidateQueries({ queryKey: ['extractedData', 'search', caseId] })
+    queryClient.invalidateQueries({ queryKey: ['search', 'fields', caseId] })
   }
 
   const reprocess = useMutation({

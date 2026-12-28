@@ -2361,11 +2361,14 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           // A Capture with no stored page has nothing to re-read: clear its stale rows
           // and report it. Otherwise runCaptureProcessing replaces the rows only when
           // extraction succeeds, so the old data stays if the page cannot be read.
+          // With no page to decode, the search build runs in the main process and only
+          // records that the page is gone, which takes the Capture's fields out of search.
           const hasSource =
             existsSync(store.artifactPaths(caseId, cap.id, 'mhtml').abs) ||
             existsSync(store.artifactPaths(caseId, cap.id, 'html').abs)
           if (!hasSource) {
             extractedDataRepo.deleteExtractedDataForCapture(cap.id)
+            runFieldBuild(cap.id, cap.url)
             failed.push(cap.id)
           } else if (!(await runCaptureProcessing(cap.id, caseId, cap.url))) {
             failed.push(cap.id)

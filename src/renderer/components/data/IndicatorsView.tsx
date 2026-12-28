@@ -67,7 +67,13 @@ export function IndicatorsView({
   async function handleReprocess() {
     setReprocessing(true)
     try {
-      await reprocess.mutateAsync()
+      const { processed, failed } = await reprocess.mutateAsync()
+      if (failed.length > 0) {
+        notify.warn(
+          `Couldn't reprocess ${failed.length} of ${processed} capture${processed !== 1 ? 's' : ''}: the stored page was not found or couldn't be processed`,
+          { code: 'captureLifecycle.reprocess_failed' }
+        )
+      }
     } catch (err) {
       console.error('Reprocess failed:', err)
     } finally {

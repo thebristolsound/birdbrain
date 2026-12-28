@@ -631,6 +631,8 @@ describe('useExtractedDataMutations', () => {
     expect(keys).toContainEqual(['extractedData', 'count', 'c1'])
     expect(keys).toContainEqual(['extractedData', 'subcategories', 'c1'])
     expect(keys).toContainEqual(['extractedData', 'items', 'c1'])
+    expect(keys).toContainEqual(['extractedData', 'search', 'c1'])
+    expect(keys).toContainEqual(['search', 'fields', 'c1'])
   })
 })
 

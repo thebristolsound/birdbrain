@@ -1,5 +1,6 @@
 import { writeFileSync } from 'fs'
 import { join } from 'path'
+import { isDatabaseOpen } from '@main/services/db/core'
 import * as dbAdmin from '@main/services/db/dbAdmin'
 import * as dbSnapshots from '@main/services/db/dbSnapshots'
 import {
@@ -51,6 +52,11 @@ const COPY_NOT_SAVED_DETAIL: Record<
 // Both restores empty the WAL before they close the database, so a failure that leaves the
 // previous file in place has lost nothing from it.
 const RESTORE_FAILED_INTACT_MESSAGE = 'The current database is unchanged and still open.'
+
+// The replacement failed, and then the database it left in place would not open. After a
+// replacement that worked, both restores return `openFailed` instead (#2431).
+const REOPEN_FAILED_MESSAGE =
+  'The current database was not replaced, but it could not be opened. Restart Birdbrain.'
 
 // Both restores save a copy of the current database before they close it (#1740), and refuse
 // when they cannot.
@@ -115,6 +121,7 @@ type DbAdminChannel =
   | 'db:restore'
   | 'db:snapshots'
   | 'db:restoreSnapshot'
+  | 'db:isOpen'
   | 'db:quit'
   | 'db:exportTable'
 
@@ -224,10 +231,8 @@ export function dbAdminHandlers({
             ? new IpcFailure(RESTORE_FAILED_INTACT_MESSAGE, 'DB_RESTORE_FAILED')
             : restoreUnreadable(outcome.savedCopy)
         case 'reopen_failed':
-          throw new IpcFailure(
-            'The database could not be re-opened after the restore. Restart Birdbrain.',
-            'DB_REOPEN_FAILED'
-          )
+          if (!outcome.replaced) throw new IpcFailure(REOPEN_FAILED_MESSAGE, 'DB_REOPEN_FAILED')
+          return { restored: true, openFailed: true, savedCopy: outcome.savedCopy }
       }
     },
     'db:snapshots': () => dbSnapshots.listSnapshots(resolveDbPath()),
@@ -286,12 +291,11 @@ export function dbAdminHandlers({
       } catch (err) {
         // A failed re-open leaves `db` unset in core.ts, so every later IPC call
         // in this session fails with "Database not initialized". Say that, rather
-        // than reporting it as a problem with the restore.
+        // than reporting it as a problem with the restore. Returned, not thrown, once the file
+        // was replaced: a refusal cannot carry the name of the copy that undoes it.
         logger.error('db', 'db.reopen_failed', undefined, err)
-        throw new IpcFailure(
-          'The database could not be re-opened after the restore. Restart Birdbrain.',
-          'DB_REOPEN_FAILED'
-        )
+        if (restoreErr) throw new IpcFailure(REOPEN_FAILED_MESSAGE, 'DB_REOPEN_FAILED')
+        return { restored: true, openFailed: true, savedCopy: copy.fileName }
       }
 
       // The restored copy is open in this session, so its jobs from an earlier one go through the
@@ -319,6 +323,9 @@ export function dbAdminHandlers({
 
       return { restored: true, savedCopy: copy.fileName }
     },
+    // A restore saves a copy of the open database, so its confirmation promises one only when
+    // this is true (#2430).
+    'db:isOpen': () => isDatabaseOpen(),
     // The Quit in the dialog a restore that left the database unreadable shows.
     'db:quit': () => quit(),
     'db:exportTable': async (_, params) => {

@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@renderer/components/settings/db/ConfirmDialog'
 import {
   DatabaseCopiesCard,
   errorCode,
+  restoreDone,
   RestoreResult,
   restoreFailure,
   RestoreUnreadableDialog,
@@ -13,7 +14,11 @@ import {
 } from '@renderer/components/settings/db/DatabaseCopies'
 import type { OrphanReport } from '@shared/ipc'
 import { Button, failedRead } from '@renderer/components/ui'
-import { dbSnapshotsQueryOptions, useDbAdminMutations } from '@renderer/lib/api/db'
+import {
+  dbIsOpenQueryOptions,
+  dbSnapshotsQueryOptions,
+  useDbAdminMutations
+} from '@renderer/lib/api/db'
 import { birdbrain } from '@renderer/lib/birdbrain'
 import { copyDate } from '@renderer/lib/databaseCopies'
 
@@ -49,6 +54,21 @@ const CONFIRM_LABELS: Record<string, string> = {
   'restore-snapshot': 'Restore',
   purge: 'Purge',
   'orphans-clean': 'Clean'
+}
+
+// How a restore's confirmation starts: a restore copies the open database first, and with none
+// open there is nothing it can copy (#2430).
+function copyNote(databaseOpen: boolean | undefined): string {
+  if (databaseOpen === undefined) {
+    return (
+      'Birdbrain cannot tell whether a database is open, so it may save no copy of the current ' +
+      'file and you may not be able to undo this.'
+    )
+  }
+  return databaseOpen
+    ? 'Birdbrain saves a copy of the current database first, so you can undo this.'
+    : 'Birdbrain has no database open, so it saves no copy of the current file and you cannot ' +
+        'undo this.'
 }
 
 function UtilCard({
@@ -102,6 +122,10 @@ export function DbUtilities() {
   } = useDbAdminMutations()
   const snapshotsRead = useQuery(dbSnapshotsQueryOptions)
   const snapshots = snapshotsRead.data
+  const openRead = useQuery(dbIsOpenQueryOptions)
+  // Undefined until main answers. React Query keeps the last answer through a refetch, and after
+  // one that fails, and a restore may have made that answer wrong.
+  const databaseOpen = openRead.isSuccess && !openRead.isFetching ? openRead.data : undefined
   const [loading, setLoading] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, UtilityResult>>({})
   // One at a time: a later restore can prune the copy an earlier result would undo to.
@@ -117,6 +141,8 @@ export function DbUtilities() {
     key: string
     title: string
     message: string
+    // Starts the message with `copyNote`, read as the dialog renders so a late answer reaches it.
+    restores?: boolean
     action: () => Promise<void>
   }>({ open: false, key: '', title: '', message: '', action: async () => {} })
 
@@ -273,11 +299,7 @@ export function DbUtilities() {
       if (result.restored) {
         setRestoreNotice({
           card: 'restore',
-          notice: {
-            status: 'restored',
-            title: 'Restored the database from the file',
-            savedCopy: result.savedCopy
-          }
+          notice: restoreDone(result, 'Restored the database from the file')
         })
       } else {
         setResult('restore', { message: 'Restore cancelled.', type: 'success' })
@@ -298,16 +320,13 @@ export function DbUtilities() {
     setRestoreNotice(null)
     const createdAt = snapshots?.find((snapshot) => snapshot.fileName === fileName)?.createdAt
     try {
-      const { savedCopy } = await restoreSnapshot.mutateAsync(fileName)
+      const result = await restoreSnapshot.mutateAsync(fileName)
       setRestoreNotice({
         card,
-        notice: {
-          status: 'restored',
-          title: createdAt
-            ? `Restored the copy from ${copyDate(createdAt, 'date')}`
-            : 'Restored the copy',
-          savedCopy
-        }
+        notice: restoreDone(
+          result,
+          createdAt ? `Restored the copy from ${copyDate(createdAt, 'date')}` : 'Restored the copy'
+        )
       })
     } catch (err) {
       restoreFailed(card, err)
@@ -446,9 +465,9 @@ export function DbUtilities() {
               key: 'restore',
               title: 'Restore the database from a file?',
               message:
-                'Birdbrain saves a copy of the current database first, so you can undo this. ' +
                 'Anything not in the file will not be in the app. Capture files on disk are not ' +
                 'changed.',
+              restores: true,
               action: handleRestore
             })
           }
@@ -471,9 +490,9 @@ export function DbUtilities() {
             key: 'restore-snapshot',
             title: `Restore the copy from ${copyDate(createdAt, 'date')}?`,
             message:
-              'Birdbrain saves a copy of the current database first, so you can undo this. ' +
               `Anything added after ${copyDate(createdAt, 'time')} will not be in the app. ` +
               'Capture files on disk are not changed.',
+            restores: true,
             action: () => handleRestoreCopy(fileName, 'snapshots', `copy:${fileName}`)
           })
         }
@@ -515,7 +534,9 @@ export function DbUtilities() {
       <ConfirmDialog
         open={confirm.open}
         title={confirm.title}
-        message={confirm.message}
+        message={
+          confirm.restores ? `${copyNote(databaseOpen)} ${confirm.message}` : confirm.message
+        }
         confirmLabel={CONFIRM_LABELS[confirm.key] ?? 'Delete'}
         confirmVariant={confirm.key.startsWith('restore') ? 'default' : 'destructive'}
         onConfirm={async () => {

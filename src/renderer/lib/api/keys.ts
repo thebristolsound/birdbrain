@@ -131,6 +131,7 @@ export const queryKeys = {
   storageProbe: ['diagnostics', 'storageProbe'] as const,
   dbStats: ['db', 'stats'] as const,
   dbSnapshots: ['db', 'snapshots'] as const,
+  dbIsOpen: ['db', 'isOpen'] as const,
   dbTableRows: (table: string, offset: number, limit: number) =>
     ['db', 'tableRows', table, offset, limit] as const
 }

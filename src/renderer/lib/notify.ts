@@ -228,7 +228,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.restore_replace_failed': "Couldn't replace the database with the restored file",
   'db.restore_snapshot_move_failed':
     "Restored the database, but couldn't add its pre-migration snapshot to the list",
-  'db.reopen_failed': "Couldn't reopen the database. Restart Birdbrain.",
+  'db.reopen_failed': "Couldn't reopen the database.",
   'db.startup_unreadable': 'Birdbrain could not read its database at startup',
   'db.startup_recovery_failed': "Couldn't restore a database copy at startup",
   'db.startup_restored': 'Restored a database copy at startup',

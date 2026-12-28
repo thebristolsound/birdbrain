@@ -22,6 +22,11 @@ export const dbSnapshotsQueryOptions = queryOptions({
   queryFn: () => birdbrain.db.snapshots()
 })
 
+export const dbIsOpenQueryOptions = queryOptions({
+  queryKey: queryKeys.dbIsOpen,
+  queryFn: () => birdbrain.db.isOpen()
+})
+
 export const dbTableRowsQueryOptions = (params: DbTableRowsParams) =>
   queryOptions({
     queryKey: queryKeys.dbTableRows(params.table, params.offset, params.limit),

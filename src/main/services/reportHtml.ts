@@ -609,8 +609,8 @@ interface ReportContext {
  * already follows). Two derivations is what let the cover say 4 / 4, produced by
  * the verification run recorded in that section, over a section that said 1 of
  * 1 — or, on a selection of committed Exhibits alone, "No verification was run
- * for this export." Counted by the stored status, never by the printed label, so
- * rewording a label cannot change a figure.
+ * for this export." Counted by the status of each verification result of this
+ * export, never by the printed label, so rewording a label cannot change a figure.
  */
 function verificationTally(ctx: ReportContext): { verified: number; total: number; ran: boolean } {
   const rows = exhibitRows(ctx)

@@ -17,11 +17,13 @@ import {
   resolveLinkSources,
   type CaptureEngineEntry,
   type ExportFileExhibit,
+  type ExportSharedCase,
   type ReportData
 } from '@main/services/reportHtml'
 import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
 import type { Capture, ExhibitVerification, ExportOptions, HashVerification } from '@shared/types'
 import type { SharedCaseVerifyResult } from '@shared/verify'
+import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSignedChain } from '../../helpers/egressPackage'
 import {
   ENGINE_BOUND_TLS,
@@ -1489,7 +1491,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
   ] as const
   const HASH = 'c'.repeat(64)
 
-  const words = (html: string): string => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
+  const words = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
   const checked = (overrides: Partial<HashVerification> = {}): HashVerification => ({
     captureId: ENGINE_CAPTURE_ID,
@@ -1556,7 +1558,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
   it('names the Manifest Entry a matching Capture was checked against', () => {
     const html = captureReport({})
     expect(words(exhibitSheets(html))).toContain(
-      'Matches the recorded hashThe stored page matches the hash recorded for this capture, and ' +
+      'Matches the recorded hash The stored page matches the hash recorded for this capture, and ' +
         'Manifest Entry #4 records the same hash. Each other file that entry names matches the ' +
         'hash it records for that file. The Manifest chain reconciles.'
     )
@@ -1579,7 +1581,9 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     [null, 'The stored file matches the hash in its Manifest Entry, and the Manifest chain']
   ])('states a matching file recorded at entry %s', (manifestIndex, sentence) => {
     const html = fileReport({ manifestIndex, verification: fileChecked('verified') })
-    expect(words(exhibitSheets(html))).toContain(`Matches the recorded hash${sentence} reconciles.`)
+    expect(words(exhibitSheets(html))).toContain(
+      `Matches the recorded hash ${sentence} reconciles.`
+    )
     expect(html).toContain('1 / 1')
   })
 
@@ -1588,7 +1592,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
       status: 'chain-broken',
       reason: 'Entry 3 does not follow entry 2'
     })
-    expect(words(exhibitSheets(html))).toContain(`Chain broken${CHAIN_BROKEN}`)
+    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
     expect(html).toMatch(/0 \/ 1<\/[^>]+>\s*<[^>]+>Marked “Matches the recorded hash”</)
   })
 
@@ -1596,18 +1600,18 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     const html = fileReport({
       verification: fileChecked('chain-broken', 'Entry 3 does not follow entry 2')
     })
-    expect(words(exhibitSheets(html))).toContain(`Chain broken${CHAIN_BROKEN}`)
+    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
   })
 
   it('says of a changed exhibit only that it no longer matches', () => {
     expect(
       words(exhibitSheets(captureReport({ status: 'tampered', reason: 'Screenshot differs' })))
     ).toContain(
-      'Changed since captureA stored file of this capture no longer matches the hash recorded ' +
+      'Changed since capture A stored file of this capture no longer matches the hash recorded ' +
         'for it. Reported reason: Screenshot differs.'
     )
     expect(words(exhibitSheets(fileReport({ verification: fileChecked('tampered') })))).toContain(
-      'Changed since captureThe stored file no longer matches the hash recorded for this exhibit.'
+      'Changed since capture The stored file no longer matches the hash recorded for this exhibit.'
     )
   })
 
@@ -1622,7 +1626,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
 
     const plain = sheet({})
     expect(plain).toContain(
-      'PresentThe Manifest Entry for this exhibit has a signature field. Birdbrain signs an ' +
+      'Present The Manifest Entry for this exhibit has a signature field. Birdbrain signs an ' +
         'entry with RSA over its Entry Hash. This row says only that the field is present, not ' +
         `that the signature verifies. VERIFY.md${place} gives the check and the key to use.`
     )
@@ -1655,12 +1659,12 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     expect(stamped).toContain('RFC 3161 token retained · recorded 2026-10-18T12:10:00Z')
 
     expect(sheet({ entrySignature: 'unsigned-legacy' })).toContain(
-      "AbsentNo per-entry signature covers this exhibit's Manifest Entry. An entry written " +
+      "Absent No per-entry signature covers this exhibit's Manifest Entry. An entry written " +
         'before per-entry signing has none. An entry whose schema version requires a signature ' +
         'fails the check of the Manifest chain without one.'
     )
     expect(sheet({ entrySignature: 'no-entry' })).toContain(
-      'No Manifest Entry foundThis report found no Manifest Entry for this exhibit, so it has ' +
+      'No Manifest Entry found This report found no Manifest Entry for this exhibit, so it has ' +
         'no signature to report.'
     )
   })
@@ -1678,6 +1682,58 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     const unread = words(captureReport({ status: 'missing' }))
     expect(unread).toContain(UNREAD)
     expect(unread).not.toContain('stored as an HTML page by an older version')
+  })
+
+  it('says on the sheet of an absent Capture why its row is kept', () => {
+    expect(words(exhibitSheets(captureReport({ status: 'missing' })))).toContain(
+      'Absent The stored artifact could not be read at verification time. This row is retained ' +
+        'rather than removed so that the gap is visible.'
+    )
+  })
+
+  describe('of a Shared Case', () => {
+    const OTHER_CHAIN = "The chain of another member is checked under that member's key;"
+    const sharedReport = (chainPaths: string[], options = OPTIONS): string => {
+      const sharedCase: ExportSharedCase = {
+        verified: true,
+        finding: null,
+        members: [
+          {
+            installationId: 'install-1',
+            memberCode: 'CO',
+            operatorName: 'Casey',
+            role: 'owner',
+            revoked: false
+          },
+          {
+            installationId: 'install-2',
+            memberCode: 'RP',
+            operatorName: 'Robin',
+            role: 'member',
+            revoked: false
+          }
+        ],
+        lineage: [],
+        exclusions: [],
+        chainPaths
+      }
+      return words(captureReport({}, options, {}, { sharedCase }))
+    }
+
+    it('names no other chain when the export holds none', () => {
+      const report = sharedReport([])
+      expect(report).not.toContain('The chain of another member')
+      expect(report).toContain(
+        'Shared Case This Case is shared. Each member keeps its own signed chain. The export ' +
+          "entry is signed with the exporting member's installation key. CO"
+      )
+    })
+
+    it.each(FORMATS)('says how to check the chain of another member in a %s', (_kind, options) => {
+      expect(sharedReport([memberChainPath('install-2')], options)).toContain(
+        `${OTHER_CHAIN} VERIFY.md step 4a says how to find it.`
+      )
+    })
   })
 
   it.each(FORMATS)('prints the sections around the exhibits of a %s', (kind, options) => {
@@ -1731,7 +1787,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
         'finds that.',
       'Where an exhibit has an RFC 3161 token, its Content Hash, not its content, was sent to a ' +
         'Time-Stamping Authority and the token it returned was kept' +
-        `${packaged ? ' and bundled under timestamps/' : ''}. A token asserts that the digest ` +
+        `${packaged ? ' and bundled under timestamps/ ' : ''}. A token asserts that the digest ` +
         'existed',
       'Where annotations or Redactions are drawn on an exhibit image, the exhibit says so. ' +
         'Drawing them does not change the stored image.',
@@ -1747,11 +1803,11 @@ describe('what report.html says about a result, the Manifest and a time', () => 
         'its screenshot, Transaction Record and PDF. Those three are named by their own SHA-256.',
       'An entry written before entries were signed carries no signature, so step 2 does not ' +
         'cover it.',
-      'Verify each signed entry of manifest.jsonl against signing-public-key.pem. A pass shows ' +
+      'Verify each signed entry of manifest.jsonl against signing-public-key.pem . A pass shows ' +
         'that the holder of that key signed the entry, not who that was. ' +
         (packaged
           ? KEY_COMPARISON
-          : 'An Evidence Package encloses signing-public-key.pem, and anyone who rewrites that ' +
+          : 'An Evidence Package encloses signing-public-key.pem , and anyone who rewrites that ' +
             'package can enclose a key of their own. Compare its SHA-256 with the SHA-256 of ' +
             'the same file obtained from the Operator outside that package. The Key fingerprint ' +
             'shown in the app is computed differently and will not match it.')
@@ -1760,7 +1816,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
 
     const index =
       'evidence.json lists every other file in this package with its SHA-256, except ' +
-      "export-entry.json. That file is this export's signed Manifest Entry, written after the " +
+      "export-entry.json . That file is this export's signed Manifest Entry, written after the " +
       'index; VERIFY.md says how to check it.'
     if (packaged) expect(report).toContain(index)
     else expect(report).not.toContain('lists every other file')
@@ -1773,7 +1829,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
 
   it('counts no exhibit as matching when no verification ran', () => {
     expect(words(buildHtmlReport(reportData([capture()]), OPTIONS))).toContain(
-      'No verification was run for this export, so no exhibit is counted as matching its ' +
+      'No verification was run for this export , so no exhibit is counted as matching its ' +
         'recorded hash; the figure is not a finding of failure.'
     )
   })

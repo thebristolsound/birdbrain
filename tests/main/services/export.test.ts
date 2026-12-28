@@ -3225,7 +3225,7 @@ describe('export', () => {
         'Not available: the Manifest holds no entry, or this export could not read its last line.'
       )
     ).toHaveLength(3)
-    expect(html).not.toContain('held no entry')
+    expect(html).not.toContain('Head entry hash')
   })
 
   it('qualifies the attestation statement rather than claiming it for every capture', async () => {

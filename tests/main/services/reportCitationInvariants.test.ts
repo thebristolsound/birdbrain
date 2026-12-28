@@ -482,6 +482,7 @@ describe('report citation invariants', () => {
       const report = entries.get('report.html')!.toString('utf-8')
 
       expect(report).toContain('The operator pinned 1 archive.org snapshot of this URL')
+      expect(report).toMatch(/at the\s+time stated below\./)
       const item = '<li><span class="mono">2025-01-01T12:00:00Z</span>'
       expect(report.split(item)).toHaveLength(2)
       expect(

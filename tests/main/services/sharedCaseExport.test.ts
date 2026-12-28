@@ -476,7 +476,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
     zip
       .get('report.html')!
       .toString('utf-8')
-      .replace(/<[^>]+>/g, '')
+      .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
 
   const failures = (dir: string) =>
@@ -692,7 +692,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
     )
     expect(report).toContain(
       "Each member keeps its own signed chain. The other members' chains this installation " +
-        'holds are enclosed beside manifest.jsonl. The export entry is signed with the exporting ' +
+        'holds are enclosed beside manifest.jsonl . The export entry is signed with the exporting ' +
         "member's installation key."
     )
     expect(report).not.toContain('are enclosed under lineage/')
@@ -1539,7 +1539,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
     const report = reportText(zip)
     expect(report).toContain(
       'This Case has one member. The member chains this installation holds of each Case this ' +
-        'one was forked from are enclosed under lineage/. The export entry is signed with the ' +
+        'one was forked from are enclosed under lineage/ . The export entry is signed with the ' +
         "exporting member's installation key."
     )
     expect(report).not.toContain("The other members' chains this installation holds")

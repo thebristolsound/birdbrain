@@ -363,7 +363,7 @@ export interface ExtensionNoteCreateResult {
 // --- Capture server: the VPN warning before a popup Capture (#2060) -------
 
 // POST /api/vpn-warning/check. A POST behind the token guard, like URL lookup: the check holds
-// the network a warning was raised on until the answer arrives.
+// the network a warning was raised on until the next check that warns replaces it.
 export const VpnWarningCheckRequestSchema = z.object({
   caseId: z.string().min(1)
 })

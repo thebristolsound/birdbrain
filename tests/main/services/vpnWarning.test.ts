@@ -287,6 +287,16 @@ describe('withdrawing an answer', () => {
     }
   )
 
+  it("keeps the mute of the app's warning after the popup's Continue", async () => {
+    const { state, service } = harness()
+    const { network } = await service.check('case-a', 'site')
+    await service.check('case-a', 'site')
+    service.answer('case-a', 'site', 'continue', undefined, 'one')
+    service.answer('case-a', 'site', 'mute-network', network)
+    expect(state.muted).toContain(HOME_HASH)
+    expect(await service.check('case-b', 'site')).toMatchObject({ warn: false })
+  })
+
   it('leaves the session answer of the Case', async () => {
     const { service } = harness()
     await answerIn(service, 'case-a', 'continue', 'site-answer')

@@ -2,7 +2,8 @@
 
 **Date:** 2026-10-17
 
-**Status:** Approved on 2026-12-05. Nothing here is implemented. In a T3 Code chat on 2026-12-05
+**Status:** Approved on 2026-12-05. The relay and pairing step is built (#2379); see
+[What the relay step settled](#what-the-relay-step-settled). No Capture goes through it yet. In a T3 Code chat on 2026-12-05
 the maintainer approved decisions D1 to D17 and answered questions Q1 to Q4 with this spec's
 recommendations; the "Design input" section of
 [#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records it. The text below is the spec
@@ -1134,6 +1135,34 @@ Ruled 2026-12-22: accepted.
   not allowed. Chrome for Testing 159 loaded the extension with the switch and
   `--disable-features=DisableLoadExtensionCommandLineSwitch` together, and the probe did not try it
   without that second switch or on the build [Validation](#validation) pins.
+
+## What the relay step settled
+
+**Status of this section:** written on 2026-12-28 with step 4 of the split (#2379). The text above
+is unchanged. These are the choices that step made inside the approved decisions, and one
+measurement that the capture step (#2380) has to use.
+
+- **The list (D3).** It holds the four commands a session needs to read a page's address, title and
+  `devicePixelRatio` (A1): `Page.getFrameTree`, `Page.createIsolatedWorld`, `Runtime.evaluate` and
+  `Page.getNavigationHistory`. Each names the parameters it may carry, so `uniqueContextId` or
+  `includeCommandLineAPI` is refused as an unlisted command is. The artifact commands join it with
+  the capture step.
+- **Signatures (Q1).** A proof covers the side, the kind of message, the session, the turn's number
+  and the SHA-256 of the body. The app refuses a proof made for another turn, so no message is
+  taken twice.
+- **Protocol (D4).** The request that opens a pairing session states the version too, so an app
+  refuses a mismatched Companion before it gives it a token. Every capture route is closed to that
+  Companion as a result.
+- **Time limits.** The Companion gives the browser 20 seconds for the commands of one turn. The app
+  gives up on a session 30 seconds after an answer that nothing followed.
+- **Logs.** The Companion's console names a refused command. The app's log gives the reason a
+  session ended and not the method, because its context keys admit closed vocabularies only.
+- **A navigation does not always give one of A7's errors.** On Chrome for Testing 149, a
+  `Runtime.evaluate` that waited on a busy page failed with `Inspected target navigated or closed`
+  when the tab navigated to another site. A `Page.createIsolatedWorld` that waited in the same way
+  was answered with no error, and the commands after it read the new page. The relay ends the
+  session on the two errors. The capture step cannot rely on them alone, and has to compare the
+  page's identity, such as the frame's `loaderId`, before it admits a Capture.
 
 ## Proposed PR split
 

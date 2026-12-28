@@ -231,6 +231,11 @@ Capture Server. Background message handlers reject messages from other
 extensions. Both the extension and the server apply URL ignore rules, so a
 client-side omission does not remove the server-side control.
 
+The extension also holds Chrome's `debugger` permission. The application will use it to take
+Captures from the everyday browser itself. Today it only lets the application read a tab's address
+and title over a signed relay, which nothing in either interface starts. The extension runs no
+command outside a short fixed list, and none on that list returns a cookie.
+
 #### Capture Server
 
 The Hono server is the extension-facing API and the only entry point for current

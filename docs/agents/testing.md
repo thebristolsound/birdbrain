@@ -31,14 +31,18 @@ A failed coverage run can leave an earlier `coverage/coverage-final.json` in pla
 
 ## Real-browser suites
 
-The suites under `tests/main/services/launchedBrowser/` that launch the pinned Chrome for
-Testing skip unless they run under `xvfb-run`, so `pnpm test` on a desktop opens no browser
+The suites under `tests/main/services/launchedBrowser/` and `companionRelay/` that launch the pinned
+Chrome for Testing skip unless they run under `xvfb-run`, so `pnpm test` on a desktop opens no browser
 window. Run them with `pnpm test:real-browser`. It gives each file an `xvfb-run` of its own,
 puts the Egress suite inside the loopback-only network namespace it requires, refuses to start
 when the pinned build is not on disk, and fails when a suite skipped any test or ran none. Vitest runs files in
 parallel, so two of these files under one `xvfb-run` share one display, where a browser from
 one file can sit in front of the other's while it captures. To run one file, pass it:
 `pnpm test:real-browser <file>`.
+
+The relay suite, `tests/main/services/companionRelay/relayBrowser.test.ts`, also needs the built
+extension (`pnpm build:extension`), `xdotool`, and port 19845, so quit Birdbrain first. It is the one
+real-browser suite CI runs, in the `relay-browser` job.
 
 ## sharp under Electron on Linux
 

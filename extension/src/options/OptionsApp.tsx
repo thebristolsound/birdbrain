@@ -78,9 +78,9 @@ function connectionLabel(phase: Phase): { text: string; dot: string; tone: strin
 
 function connectionNote(phase: Phase): string {
   if (phase === 'offline') {
-    return 'Birdbrain is not running. Open the desktop app and this page reconnects on its own.'
+    return 'Open the desktop app. This page checks again every 30 seconds.'
   }
-  return 'The desktop app must be running. Status refreshes every 30 seconds.'
+  return 'Status refreshes every 30 seconds.'
 }
 
 function tokenValue(phase: Phase, token: string | null): string {
@@ -90,10 +90,8 @@ function tokenValue(phase: Phase, token: string | null): string {
   return 'Not issued yet'
 }
 
-function tokenNote(phase: Phase, token: string | null): string {
-  if (phase === 'offline' && !token) {
-    return 'Open the desktop app; the token is read back the next time this page reaches it.'
-  }
+function tokenNote(phase: Phase, token: string | null): string | null {
+  if (phase === 'offline' && !token) return null
   if (phase === 'connected' && !token) {
     return 'Read from the app when this page connects.'
   }
@@ -109,14 +107,7 @@ function screenshotPill(phase: Phase, captureScreenshots: boolean): { text: stri
 
 const SCREENSHOT_COPY =
   'Set in the app under Settings → Capture. MHTML and page text are captured either way. ' +
-  'Very tall pages may have their screenshots cut short. Full-page and scrolling captures scroll ' +
-  'the page while frames are taken — Birdbrain hides its own toast, highlights and overlays ' +
-  'during the shot so they never appear in the evidence image.'
-
-function screenshotNote(phase: Phase): string | null {
-  if (phase !== 'offline') return null
-  return 'Open the desktop app to see the setting that is actually in force.'
-}
+  'Very tall pages may have their screenshots cut short.'
 
 // ---------- Page ----------
 
@@ -150,7 +141,7 @@ export function OptionsPage() {
 
   const connection = connectionLabel(phase)
   const pill = screenshotPill(phase, captureScreenshots)
-  const screenshotHint = screenshotNote(phase)
+  const accessTokenNote = tokenNote(phase, token)
 
   return (
     <main className="mx-auto max-w-[520px] px-[26px] pt-10 pb-12 font-body">
@@ -184,7 +175,9 @@ export function OptionsPage() {
               {tokenValue(phase, token)}
             </span>
           </div>
-          <p className="mt-1 text-[10.5px] text-text-faint">{tokenNote(phase, token)}</p>
+          {accessTokenNote && (
+            <p className="mt-1 text-[10.5px] text-text-faint">{accessTokenNote}</p>
+          )}
         </section>
 
         <section className="px-4 py-[14px]">
@@ -196,11 +189,6 @@ export function OptionsPage() {
             </span>
           </div>
           <p className="mt-[5px] text-[10.5px] leading-[1.55] text-text-faint">{SCREENSHOT_COPY}</p>
-          {screenshotHint && (
-            <p className="mt-[5px] text-[10.5px] leading-[1.55] text-text-faint">
-              {screenshotHint}
-            </p>
-          )}
         </section>
       </div>
 

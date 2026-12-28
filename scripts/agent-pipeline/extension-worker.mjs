@@ -27,7 +27,7 @@ try {
     const page = await context.newPage()
     await page.goto(`chrome-extension://${id}/${scenario}.html`)
     if (scenario === 'popup')
-      await page.getByText("Birdbrain isn't running", { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Retry connection', exact: true }).waitFor()
     else await page.getByRole('heading', { name: 'Birdbrain', exact: true }).waitFor()
     await page.evaluate(() => document.documentElement.classList.add('dark'))
     await page.screenshot({ path: `/output/${scenario}-${side}.png`, animations: 'disabled' })

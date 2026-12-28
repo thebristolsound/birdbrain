@@ -201,7 +201,7 @@ describe('raising the bar', () => {
     const buttons = barButtons()
     expect(buttons.length).toBe(3)
     expect(buttons.every((b) => b.disabled)).toBe(true)
-    expect(buttons[0].title).toBe('Birdbrain is not running')
+    expect(buttons[0].title).toBe("Can't reach the Birdbrain app")
   })
 
   it('renders disabled actions when no case is active', async () => {

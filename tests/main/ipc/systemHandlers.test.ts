@@ -83,10 +83,14 @@ describe('systemHandlers', () => {
       check: vi.fn(() => ({ show: false as const })),
       answer: vi.fn()
     }
+    const takeDeepLink = vi.fn(() => 'settings' as const)
+    const noteSaves = { reportUnsaved: vi.fn(), answerSave: vi.fn() }
     const handlers = systemHandlers({
       dialog: { showSaveDialog, showOpenDialog },
       shell: { openPath, showItemInFolder },
       getVersion: () => '1.2.3',
+      takeDeepLink,
+      noteSaves,
       updaterService: updaterService as never,
       vpnWarning: vpnWarning as never,
       onOperatorNameSet
@@ -98,6 +102,7 @@ describe('systemHandlers', () => {
       showItemInFolder,
       updaterService,
       vpnWarning,
+      noteSaves,
       handlers
     }
   }
@@ -118,6 +123,19 @@ describe('systemHandlers', () => {
     const { handlers } = setup()
     expect(diagnosticsService.start).toHaveBeenCalledTimes(1)
     expect(handlers['app:getVersion'](caller)).toBe('1.2.3')
+  })
+
+  it('passes on what the page says about its notes', () => {
+    const { handlers, noteSaves } = setup()
+    handlers['app:noteUnsaved'](caller, true)
+    handlers['app:notesSaved'](caller, 3, false)
+    expect(noteSaves.reportUnsaved.mock.calls).toEqual([[true]])
+    expect(noteSaves.answerSave.mock.calls).toEqual([[3, false]])
+  })
+
+  it('gives the waiting deep link to the window that asks for it', () => {
+    const { handlers } = setup()
+    expect(handlers['app:takeDeepLink'](caller)).toBe('settings')
   })
 
   it('updates settings, reconfigures updater, and runs onOperatorNameSet when name becomes set', async () => {

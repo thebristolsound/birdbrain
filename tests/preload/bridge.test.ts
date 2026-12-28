@@ -119,6 +119,7 @@ const ROOT_LEVEL_LEAVES = new Set([
   'onLogEntry',
   'onSelectorRematched',
   'onDeepLinkNavigate',
+  'onSaveNotes',
   'onUpdateStatus',
   'onGuestFrameReplaced',
   'onGuestMouseDown',

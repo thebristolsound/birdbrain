@@ -1,7 +1,9 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useNoteAutosave } from '@renderer/components/notes/useNoteAutosave'
+import { followNoteSaveRequests } from '@renderer/lib/noteSaves'
 import type { Note } from '@shared/types'
+import { fakeBridge } from '../renderer/fakeBridge'
 
 const note: Note = {
   id: 'n1',
@@ -131,5 +133,50 @@ describe('workspace autosave', () => {
     })
     expect(save).toHaveBeenCalledWith({ id: 'n1', title: 'Original', bodyDoc: body })
     expect(result.current.state).toBe('saved')
+  })
+})
+
+// Main asks for this before it quits (#650).
+describe('a quit with the note open', () => {
+  const noteUnsaved = vi.fn<(unsaved: boolean) => Promise<void>>(async () => {})
+  const notesSaved = vi.fn<(requestId: number, saved: boolean) => Promise<void>>(async () => {})
+  let ask: (payload: { requestId: number }) => void
+  let stop: () => void
+
+  beforeEach(() => {
+    noteUnsaved.mockClear()
+    notesSaved.mockClear()
+    fakeBridge({
+      app: { noteUnsaved, notesSaved },
+      onSaveNotes: (listener: typeof ask) => {
+        ask = listener
+        return () => {}
+      }
+    })
+    stop = followNoteSaveRequests()
+  })
+  afterEach(() => stop())
+
+  it('writes the text at once, without the debounce, and says it is stored', async () => {
+    vi.useFakeTimers()
+    const save = vi.fn(async (draft) => ({ ...note, ...draft }))
+    const { result } = renderHook(() => useNoteAutosave(note, save))
+    act(() => result.current.changeTitle('Typed'))
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
+    await act(async () => ask({ requestId: 7 }))
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(notesSaved.mock.calls).toEqual([[7, true]])
+    expect(noteUnsaved).toHaveBeenLastCalledWith(false)
+  })
+
+  it('says the text is not stored when the write fails, and keeps it', async () => {
+    const save = vi.fn(async () => Promise.reject(new Error('Disk full')))
+    const { result } = renderHook(() => useNoteAutosave(note, save))
+    act(() => result.current.changeTitle('Typed'))
+    await act(async () => ask({ requestId: 8 }))
+    expect(notesSaved.mock.calls).toEqual([[8, false]])
+    expect(result.current.title).toBe('Typed')
+    expect(result.current.state).toBe('error')
+    expect(noteUnsaved).toHaveBeenLastCalledWith(true)
   })
 })

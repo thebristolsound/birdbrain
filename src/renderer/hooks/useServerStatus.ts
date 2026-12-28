@@ -11,6 +11,7 @@ import {
   followLaunchedBrowserStatus
 } from '@renderer/lib/api/launchedBrowser'
 import { router } from '@renderer/router'
+import { followDeepLink } from '@renderer/lib/deepLink'
 import type { Capture } from '@shared/types'
 
 export function useServerStatus() {
@@ -131,19 +132,10 @@ export function useServerStatus() {
       // would take the place of one being typed, unsaved (#2540).
     })
 
-    // Deep links (birdbrain://) from the extension popup route the window here.
+    // Deep links (birdbrain://) from the extension popup route the window here. The one the window
+    // opens on is useSessionRestore's.
     const unsubDeepLink = window.birdbrain.onDeepLinkNavigate((target) => {
-      if (typeof target === 'object') {
-        void router
-          .navigate({
-            to: '/cases/$caseId/captures',
-            params: { caseId: target.caseId },
-            search: { captureId: target.captureId }
-          })
-          .then(() => {
-            useAppStore.getState().setSelectedCaptureId(target.captureId)
-          })
-      } else router.navigate({ to: target === 'settings' ? '/settings' : '/' })
+      void followDeepLink(target, router.navigate)
     })
 
     return () => {

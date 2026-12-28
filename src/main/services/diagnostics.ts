@@ -5,6 +5,8 @@ import { getDbDiagnostics } from '@main/services/db/diagnosticsRepo'
 import { getStorageRoot } from '@main/services/storage'
 import { isSigningKeyProtected } from '@main/services/signingKey'
 import { getSettings } from '@main/services/settings'
+import { getLogDir } from '@main/services/logger'
+import { readRefusedLaunches } from '@main/services/sessionLog'
 import type {
   DiagnosticsSlowOp,
   DiagnosticsSnapshot,
@@ -41,6 +43,8 @@ export interface DiagnosticsEnv {
   data: DiagnosticsSnapshot['data']
   keyProtection: DiagnosticsSnapshot['keyProtection']
   trustedTimestamping: DiagnosticsSnapshot['trustedTimestamping']
+  // Oldest first, as readRefusedLaunches returns them.
+  refusedLaunches: DiagnosticsSnapshot['refusedLaunches']
 }
 
 export interface DiagnosticsServiceDeps {
@@ -123,7 +127,8 @@ export function createDiagnosticsService(deps: DiagnosticsServiceDeps = {}): Dia
         data: env.data,
         slowOps: [...slowOps].reverse(),
         keyProtection: env.keyProtection,
-        trustedTimestamping: env.trustedTimestamping
+        trustedTimestamping: env.trustedTimestamping,
+        refusedLaunches: [...env.refusedLaunches].reverse()
       }
     }
   }
@@ -211,7 +216,8 @@ function collectEnv(): DiagnosticsEnv {
     keyProtection: {
       signingKey: isSigningKeyProtected()
     },
-    trustedTimestamping: { enabled: readTimestampingEnabled() }
+    trustedTimestamping: { enabled: readTimestampingEnabled() },
+    refusedLaunches: readRefusedLaunches(getLogDir())
   }
 }
 

@@ -431,6 +431,25 @@ export function DiagnosticsPanel() {
               </p>
             </Section>
 
+            {snap.refusedLaunches.length > 0 && (
+              <Section title="Launches while already open">
+                <p className="mb-2 text-xs text-text-muted">
+                  Birdbrain was already open, so each of these launches handed over to it and
+                  closed.
+                </p>
+                <ul className="space-y-1">
+                  {snap.refusedLaunches.map((launch, i) => (
+                    <li key={`${launch.at}-${i}`} className="flex justify-between gap-2 text-xs">
+                      <span className="text-text-muted">{formatDateTime(launch.at)}</span>
+                      <span className="font-mono text-text-secondary">
+                        Version {launch.version} · {launch.installFormat}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            )}
+
             <Section title="Key protection at rest">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <StatBlock

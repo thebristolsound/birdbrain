@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Note } from '@shared/types'
 import { isEmptyNoteDocString, noteDocString } from '@shared/noteDoc'
+import { useNoteSave } from '@renderer/lib/noteSaves'
 
 const DEBOUNCE_MS = 1500
 
@@ -57,6 +58,9 @@ export function useInlineNoteEditor({
   const lastServerUpdatedRef = useRef<string>(effectiveLatest?.updatedAt ?? '')
   const lastBoundIdRef = useRef<string | null>(boundNoteId)
   const createInFlightRef = useRef<Promise<Note> | null>(null)
+  // The text of the last update that stored nothing: the note is another member's, or is gone. The
+  // refs above take that text as the server's, so only this tells it from stored text.
+  const refusedDocRef = useRef<string | null>(null)
 
   // `revision` lets an Esc revert reload the editor even when the document it
   // reverts to is the one already loaded.
@@ -68,9 +72,38 @@ export function useInlineNoteEditor({
   // Null until the user edits after the last load: the editor still holds
   // `loaded`, which is cheaper to return than to re-serialize.
   const readEditedRef = useRef<(() => string) | null>(null)
+  // Counts edits, so that a finished write can tell a later one without reading the document.
+  const editsRef = useRef(0)
   const debounceRef = useRef<number | null>(null)
 
   const currentDoc = useCallback(() => readEditedRef.current?.() ?? loadedDocRef.current, [])
+
+  // The refs rather than the rendered note: a note just created is bound here a render earlier.
+  const hasUnsavedText = useCallback(
+    () =>
+      lastBoundIdRef.current === null
+        ? !isEmptyNoteDocString(currentDoc())
+        : currentDoc() !== lastServerBodyRef.current,
+    [currentDoc]
+  )
+
+  // The debounce timer and a quit both outlive the render that started them, so they call the
+  // latest flush rather than the one they closed over.
+  const flushRef = useRef<() => Promise<string | null>>(async () => null)
+
+  // What a quit calls (#650). Text typed during the write is written too; a stored copy that
+  // reads differently from the text sent is not sent again.
+  const setUnsaved = useNoteSave(
+    useCallback(async () => {
+      await createInFlightRef.current
+      let written: string | null = null
+      while (hasUnsavedText() && currentDoc() !== written) {
+        written = currentDoc()
+        await flushRef.current()
+      }
+      return currentDoc() !== refusedDocRef.current
+    }, [currentDoc, hasUnsavedText])
+  )
 
   const cancelDebounce = useCallback(() => {
     if (debounceRef.current !== null) {
@@ -82,11 +115,12 @@ export function useInlineNoteEditor({
   const load = useCallback(
     (doc: string) => {
       cancelDebounce()
+      setUnsaved(doc === refusedDocRef.current)
       readEditedRef.current = null
       loadedDocRef.current = doc
       setLoaded((prev) => ({ doc, revision: prev.revision + 1 }))
     },
-    [cancelDebounce]
+    [cancelDebounce, setUnsaved]
   )
 
   useEffect(() => {
@@ -100,6 +134,7 @@ export function useInlineNoteEditor({
   useEffect(() => {
     if (lastBoundIdRef.current !== boundNoteId) {
       lastBoundIdRef.current = boundNoteId
+      refusedDocRef.current = null
       lastServerBodyRef.current = noteDocString(effectiveLatest)
       lastServerUpdatedRef.current = effectiveLatest?.updatedAt ?? ''
       load(noteDocString(effectiveLatest))
@@ -114,9 +149,6 @@ export function useInlineNoteEditor({
     }
   }, [effectiveLatest, boundNoteId, currentDoc, load])
 
-  // The debounce timer outlives the render that started it, so it calls the
-  // latest flush rather than the one it closed over.
-  const flushRef = useRef<() => Promise<string | null>>(async () => null)
   const scheduleFlush = useCallback(() => {
     cancelDebounce()
     debounceRef.current = window.setTimeout(() => {
@@ -134,19 +166,31 @@ export function useInlineNoteEditor({
    */
   const flush = useCallback(async (): Promise<string | null> => {
     cancelDebounce()
+    const edits = editsRef.current
     const current = currentDoc()
     // Existing note: persist whatever the user has, even empty (no silent delete).
-    if (boundNoteId) {
-      if (current === lastServerBodyRef.current) return boundNoteId
-      const updated = await onUpdate({ id: boundNoteId, bodyDoc: current })
+    // A note created since the last render is not in `boundNoteId` yet; creating it again would
+    // leave two.
+    const noteId = boundNoteId ?? lastBoundIdRef.current
+    if (noteId) {
+      if (current === lastServerBodyRef.current) {
+        setUnsaved(current === refusedDocRef.current)
+        return noteId
+      }
+      const updated = await onUpdate({ id: noteId, bodyDoc: current })
+      refusedDocRef.current = updated ? null : current
       lastServerBodyRef.current = updated ? noteDocString(updated) : current
       if (updated?.updatedAt) {
         lastServerUpdatedRef.current = updated.updatedAt
       }
-      return boundNoteId
+      setUnsaved(!updated || editsRef.current !== edits)
+      return noteId
     }
     // No note: blank blur is a no-op.
-    if (isEmptyNoteDocString(current)) return null
+    if (isEmptyNoteDocString(current)) {
+      setUnsaved(false)
+      return null
+    }
     if (createInFlightRef.current) {
       const inFlight = await createInFlightRef.current
       return inFlight.id
@@ -161,12 +205,22 @@ export function useInlineNoteEditor({
       lastServerUpdatedRef.current = created.updatedAt
       // A flush that fired during the create only waited on it, so text typed
       // meanwhile has nothing else to save it.
+      setUnsaved(editsRef.current !== edits)
       if (currentDoc() !== lastServerBodyRef.current) scheduleFlush()
       return created.id
     } finally {
       createInFlightRef.current = null
     }
-  }, [boundNoteId, cancelDebounce, captureTitle, currentDoc, onCreate, onUpdate, scheduleFlush])
+  }, [
+    boundNoteId,
+    cancelDebounce,
+    captureTitle,
+    currentDoc,
+    onCreate,
+    onUpdate,
+    scheduleFlush,
+    setUnsaved
+  ])
 
   useEffect(() => {
     flushRef.current = flush
@@ -176,9 +230,11 @@ export function useInlineNoteEditor({
   const change = useCallback(
     (readDoc: () => string) => {
       readEditedRef.current = readDoc
+      editsRef.current += 1
+      setUnsaved(true)
       scheduleFlush()
     },
-    [scheduleFlush]
+    [scheduleFlush, setUnsaved]
   )
 
   const revert = useCallback(() => {

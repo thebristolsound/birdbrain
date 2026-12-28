@@ -295,6 +295,22 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain('An empty chain passes, because its member has written nothing.')
   })
 
+  // #2475: when an empty manifest is the chain of a Case that held no evidence.
+  it('states the one case in which a manifest may hold no entries, and what to run on it', () => {
+    expect(runbook).toContain(
+      'The one exception is an empty `manifest.jsonl` beside an `export-entry.json` that is an ' +
+        '`export` entry with `index` 0 and an empty `prevHash`'
+    )
+    expect(runbook).toContain(
+      'The later blocks have no entry to read: they print `CHAIN MISSING OR EMPTY` and exit ' +
+        'non-zero on an empty `manifest.jsonl`, which is a failure for every other package.'
+    )
+    expect(runbook).toContain(
+      'An empty `manifest.jsonl` also fails the package when `export-entry.json` is absent, ' +
+        'whatever version the index states'
+    )
+  })
+
   // #2604: the token a second exhibit with the same bytes was stamped with is never read.
   // #1517: the first token whose imprint is the hash, not the first that names it.
   it('says that only the first token whose imprint is a shared Content Hash is checked', () => {

@@ -871,6 +871,15 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           'signed export entry, so the file was removed, and entries may have been removed from ' +
           'the end of the chain'
       )
+    } else if (evidence && chain.valid && shippedEntries.length === 0) {
+      // An empty chain with nothing signed beside it is missing input, not a
+      // Case that held no evidence: only an export entry can say that (#2475).
+      add(
+        'export entry',
+        'fail',
+        'manifest.jsonl holds no entries and the package has no export-entry.json, so nothing ' +
+          'signed states what the Case held at export'
+      )
     } else if (evidence) {
       add(
         'export entry',
@@ -1580,6 +1589,15 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   }
 
   const pass = !checks.some((c) => c.status === 'fail')
+  // The package of a Case that held no evidence (#2475): its export entry is the
+  // first entry of the chain, so it covers an empty manifest and nothing was cut
+  // off. Said only once every check passed, because an emptied package can hold
+  // the genuine first export entry of its Case, and `package hash` or the index
+  // rows are what fail it.
+  if (pass && exportEntryVerified && !isShared && shippedEntries.length === 0) {
+    const row = checks.find((c) => c.name === 'export entry')
+    if (row) row.reason = 'the Case held no evidence at export'
+  }
   // Read from the version, not from the `signature` field: the schema allows
   // that field on a version 1 entry, where the chain walk never checks it, so a
   // forger could add a meaningless one. From version 2 up a chain that verified

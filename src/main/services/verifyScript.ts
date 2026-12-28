@@ -367,6 +367,19 @@ shared=0
 [ -s "$tmp/lineage-cases.txt" ] && shared=1
 [ "$(jq -n '${JQ_SHARED_SIGNAL}' "$manifest_entries" 2>/dev/null)" = true ] && shared=1
 
+# The end of ${stepRef(4)}, which waits for the signal above. A Case that held no
+# evidence has an empty manifest, and its export entry is the first entry of the
+# chain, so ${stepRef(5)} decides on that entry. An empty chain is a failure anywhere else.
+entry_decides=0
+if [ "$expect" -eq 0 ]; then
+  if [ "$shared" -eq 0 ] && [ -f "$EXPORT_ENTRY_FILE" ] && [ ! -s "$MANIFEST_FILE" ]; then
+    entry_decides=1
+    note "$MANIFEST_FILE holds no entries, so ${stepRef(5)} checks that $EXPORT_ENTRY_FILE is the first entry of the chain"
+  else
+    fail "$MANIFEST_FILE holds no entries"
+  fi
+fi
+
 newer_entry_filter='${JQ_NEWER_ENTRY}'
 roster_filter='${JQ_ROSTER}'
 foreign_case_filter='${JQ_FOREIGN_CASE}'
@@ -911,7 +924,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # entry; that the package has its export entry; that every merge entry names an
 # entry of the chain it names with that entry's entryHash; and that each
 # member's exhibits that are active and in scope match the chain their author
-# signed. A line that begins with a byte-order mark, that holds a NUL byte, or
+# signed. An empty ${ROOT.manifest} passes only in a package whose export entry
+# verifies as the first entry of the chain and whose index lists no exhibit: the
+# Case held no evidence at export. A line that begins with a byte-order mark, that holds a NUL byte, or
 # that holds a value spelled outside the JSON grammar or more than one value,
 # fails as Invalid JSON, as it does in the Birdbrain verifier, in ${ROOT.manifest}
 # and in every member chain. Every read of a member chain after its check takes
@@ -1326,9 +1341,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   head_hash=$(field "$line" '.entryHash')
   expect=$((expect + 1))
 done <"$MANIFEST_FILE"
-if [ "$expect" -eq 0 ]; then
-  fail "$MANIFEST_FILE holds no entries"
-else
+if [ "$expect" -gt 0 ]; then
   note "$expect entr(ies) linked from index 0"
   note "index 0 prevHash is not compared: a chain continued from an imported case carries the source head there"
 fi
@@ -1376,6 +1389,17 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
   else
     scope_kind=whole
     note "$EXPORT_ENTRY_FILE verifies and declares a whole-case package"
+  fi
+  # An emptied package can hold the genuine first export entry of its Case, so
+  # the index must list no Exhibit either.
+  if [ "$entry_decides" -eq 1 ] && [ -n "$scope_kind" ]; then
+    if ! indexed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' "$EVIDENCE_INDEX_FILE" 2>/dev/null); then
+      fail "$MANIFEST_FILE holds no entries, and the exhibits $EVIDENCE_INDEX_FILE lists could not be read"
+    elif [ -n "$indexed" ]; then
+      fail "$MANIFEST_FILE holds no entries, but $EVIDENCE_INDEX_FILE lists $indexed, so entries were removed from the chain"
+    else
+      note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export"
+    fi
   fi
 else
   # #853: absent is not automatically old, and it must not be silent either.

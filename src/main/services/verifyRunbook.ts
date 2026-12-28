@@ -171,7 +171,11 @@ any other type unsigned. List the entries that carry no signature, and those of
 them that fail, with:
 
 \`\`\`sh
-jq -rn 'def unsigned: (.signature // "") == "";
+if [ -e ${ROOT.manifest} ] && [ ! -s ${ROOT.manifest} ] &&
+  jq -e '.type == "export" and .index == 0 and .prevHash == ""' ${ROOT.exportEntry} >/dev/null; then
+  echo "${ROOT.manifest} holds no entries, so ${ROOT.exportEntry} decides"
+else
+  jq -rn 'def unsigned: (.signature // "") == "";
   [inputs] as $all
   | [$all[] | select(unsigned)] as $unsigned
   | [$unsigned[] | .index as $n | select(.schemaVersion != 1
@@ -183,10 +187,14 @@ jq -rn 'def unsigned: (.signature // "") == "";
     (if ($all | length) == 0 then error("the manifest holds no entries")
      elif ($bad | length) > 0 then error("an unsigned entry fails the package")
      else empty end)' ${ROOT.manifest}
+fi
 \`\`\`
 
 The command exits non-zero when an unsigned entry fails the package, and when
-\`${ROOT.manifest}\` holds no entries.
+\`${ROOT.manifest}\` holds no entries. The one exception is an empty
+\`${ROOT.manifest}\` beside an \`${ROOT.exportEntry}\` that is an \`export\` entry
+with \`index\` 0 and an empty \`prevHash\`: the command then prints that the
+export entry decides (see **A Case that held no evidence** below).
 
 **A chain in which no entry is signed.** Writing an unsigned entry needs no key.
 So when the command above prints \`0 of\` a number of entries, anyone could have
@@ -274,8 +282,19 @@ elif ! faults=$(jq -rn --slurpfile chain ${ROOT.manifest} '[inputs] as $read | $
   echo "EXPORT ENTRY NOT CHECKED: jq failed on ${ROOT.exportEntry} or ${ROOT.manifest}"; failed=1
 elif [ -n "$faults" ]; then
   echo "EXPORT ENTRY FAILS: $faults"; failed=1
-else
+elif [ -s ${ROOT.manifest} ]; then
   echo "export entry follows the last line of ${ROOT.manifest}"
+# The rest is for an empty manifest: no member or lineage chain, and no exhibit in the index.
+elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'); then
+  echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1
+elif [ -n "$others" ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest}, in a Shared Case package"; failed=1
+elif ! listed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' ${ROOT.evidenceIndex}); then
+  echo "INDEX UNREADABLE: ${ROOT.evidenceIndex}"; failed=1
+elif [ -n "$listed" ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest}, but ${ROOT.evidenceIndex} lists $listed"; failed=1
+else
+  echo "export entry is the first entry of the chain: the Case held no evidence at export"
 fi
 [ "$failed" = 0 ]
 \`\`\`
@@ -284,6 +303,18 @@ The block exits non-zero with a line that names each requirement the entry
 fails, and when either file is missing. It does not check the \`signature\` or the
 \`entryHash\`: run the recipes of ${stepRef(2, 3)} for those. When \`${ROOT.exportEntry}\`
 is missing, the paragraphs on \`schemaVersion\` below say what its absence means.
+
+**A Case that held no evidence.** Its package holds an empty \`${ROOT.manifest}\`,
+and its export entry is the first entry of the chain, with \`index\` 0 and an empty
+\`prevHash\`. The block above then prints that the Case held no evidence at export.
+For such a package, run ${stepRef(1)}, the block above, and the recipes of
+${stepRef(2, 3)} with \`line=$(cat ${ROOT.exportEntry})\`, and stop there. The later
+blocks have no entry to read: they print \`CHAIN MISSING OR EMPTY\` and exit
+non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
+package. An empty \`${ROOT.manifest}\` also fails the package when
+\`${ROOT.exportEntry}\` is absent, whatever version the index states, when the block
+above finds a member or lineage chain, and when \`${ROOT.evidenceIndex}\` lists an
+exhibit: entries were then removed from the chain.
 
 A package with **no** \`${ROOT.exportEntry}\` is not automatically an old one. The
 only thing dating it is \`${ROOT.evidenceIndex}\`'s \`schemaVersion\`, which names the era

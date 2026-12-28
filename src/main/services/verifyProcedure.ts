@@ -107,6 +107,13 @@ export const VERIFY_RECIPES = {
   // The entry schema rejects it, null included, so has() and not a null test.
   malformedTokenFilter:
     'select(.type == "timestamp" and has("tsaToken") and (.tsaToken | type) != "string")',
+  // Run with `jq -rn`: the ids of the Exhibits the unsigned index lists, on one
+  // line, which is empty when it lists none (#2475). A file that is empty or has
+  // no list of captures is an error, never an index that lists none. Version 1
+  // of the index has no list of exhibits.
+  indexedExhibitsFilter: String.raw`[inputs]
+  | if length != 1 or (.[0].captures | type) != "array" then error("no list of captures")
+    else [.[0] | .captures[], (.exhibits // [])[] | .id | tostring] | unique | join(", ") end`,
   // Prints the message imprint of the token file $1, in lower case, with $2 as
   // scratch, and fails on a file that yields none (#1517). The first OCTET
   // STRING of a token is its TSTInfo, and the first one of that is the imprint.

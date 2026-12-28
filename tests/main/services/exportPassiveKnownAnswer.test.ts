@@ -79,7 +79,7 @@ const standInSignature = (entryHash: string): string =>
   createHash('sha256').update(`${PUBLIC_KEY}\n${entryHash}`).digest('base64')
 
 const ANSWERS = {
-  verifyRunbook: '8a1c51f5146a0643238100f90ebb188ade552a2d6c644673a1fbd4ecf070291a',
+  verifyRunbook: '2160b12cbc9f6eb44a29436b60b50479ab99ba4d6b41e45a62c5dcf40168b247',
   report: 'f37aaed03cb0d4a3a5229c3c5b8eb633907428537d4b95afd9e3955100a07b08',
   certification: 'be46d51dd3189f1d547ed027856e8397372801a1078c58dc4ab6e81ac10f49bc'
 }

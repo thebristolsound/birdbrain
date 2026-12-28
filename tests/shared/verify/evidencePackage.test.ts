@@ -30,6 +30,7 @@ import { importedChainWithUnknownKey, importedNewerChain } from '../../helpers/f
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import {
   chainText,
+  dropExportEntry,
   dropTimestamps,
   firstFormCapture,
   forgeUnsignedCapture,
@@ -1039,6 +1040,76 @@ describe('verifyEvidencePackage', () => {
       expect(result.pass).toBe(false)
       expect(eraCheck(result)).toBeUndefined()
       expect(hasReason(result, 'evidence.json missing from package')).toBe(true)
+    })
+  })
+
+  // #2475: an empty manifest is the chain of a Case that held no evidence only when a
+  // verified export entry is its first entry.
+  describe('an empty manifest', () => {
+    const rowsOf = (dir: string) =>
+      verifyEvidencePackage(dir).checks.filter((c) => c.name === 'export entry')
+
+    it('passes beside a first export entry, whose row says the Case held no evidence', async () => {
+      const { id } = createCase({ name: 'No evidence', description: '' })
+      const outputPath = join(tempDir, 'no-evidence.zip')
+      await generateReport(
+        id,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: true,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        createCaptureLifecycle({
+          selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
+        })
+      )
+      const dir = join(tempDir, 'no-evidence')
+      unzipToDir(outputPath, dir)
+      const said = {
+        name: 'export entry',
+        status: 'pass',
+        reason: 'the Case held no evidence at export'
+      }
+
+      expect(readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')).toBe('')
+      const result = verifyEvidencePackage(dir)
+      expect(result.pass).toBe(true)
+      expect(result.noSignedEntry).toBeUndefined()
+      expect(rowsOf(dir)).toEqual([said])
+      expect(rowsOf(pkgDir)).toEqual([{ name: 'export entry', status: 'pass' }])
+
+      // The entry still verifies, but the index row of an enclosed file was edited.
+      const path = join(dir, 'evidence.json')
+      const index = JSON.parse(readFileSync(path, 'utf-8')) as { artifacts: unknown[] }
+      writeFileSync(path, JSON.stringify({ ...index, artifacts: index.artifacts.slice(1) }))
+      expect(verifyEvidencePackage(dir).pass).toBe(false)
+      expect(rowsOf(dir)).toEqual([{ name: 'export entry', status: 'pass' }])
+    })
+
+    it('fails with no export entry at index version 1, instead of reporting no signed entry', () => {
+      dropExportEntry(pkgDir)
+      dropTimestamps(pkgDir)
+      writeManifest(pkgDir, '', 1)
+      const result = verifyEvidencePackage(pkgDir)
+      expect(result.pass).toBe(false)
+      expect(result.noSignedEntry).toBeUndefined()
+      expect(result.checks.filter((c) => c.status === 'fail')).toEqual([
+        {
+          name: 'export entry',
+          status: 'fail',
+          reason:
+            'manifest.jsonl holds no entries and the package has no export-entry.json, so ' +
+            'nothing signed states what the Case held at export'
+        }
+      ])
+      expect(rowsOf(pkgDir)).toHaveLength(1)
     })
   })
 

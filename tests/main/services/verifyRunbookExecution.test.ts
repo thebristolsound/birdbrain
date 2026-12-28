@@ -19,6 +19,7 @@ import { Readable } from 'stream'
 import sharp from 'sharp'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
+import { createNote } from '@main/services/db/noteRepo'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import {
@@ -408,8 +409,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     {
       screenshots = true,
       ofCase = caseId,
+      notes = false,
       ...options
-    }: { captureIds?: string[]; screenshots?: boolean; ofCase?: string } = {}
+    }: { captureIds?: string[]; screenshots?: boolean; ofCase?: string; notes?: boolean } = {}
   ): Promise<string> => {
     const outputPath = join(tempDir, `${name}.zip`)
     await generateReport(
@@ -420,7 +422,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           captures: true,
           screenshots,
           auditTrail: true,
-          notes: false,
+          notes,
           annotations: 'none'
         },
         exportClass: 'evidence',
@@ -985,6 +987,23 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(join(dir, 'manifest.jsonl'), '')
     reindexFile(dir, 'manifest.jsonl')
     cpSync(join(first, 'export-entry.json'), join(dir, 'export-entry.json'))
+    return dir
+  }
+  /** That package with its index rows gone too, and its page left in the folder and in `artifacts`. */
+  const rowsRemoved = async (): Promise<string> => {
+    const dir = await emptiedToFirstExport()
+    writeManifest(dir, '')
+    const index = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      captures: unknown[]
+      exhibits: unknown[]
+      artifacts: Array<{ path: string }>
+    }
+    expect([index.captures, index.exhibits]).toEqual([[], []])
+    const page = `pages/${firstExportCapture}.mhtml`
+    expect(existsSync(join(dir, page))).toBe(true)
+    expect(index.artifacts.map(({ path }) => path).filter((path) => path.includes('/'))).toEqual([
+      page
+    ])
     return dir
   }
   /** That package, its manifest holding `text`, which is no entry, instead of nothing. */
@@ -2242,6 +2261,19 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binaryFails: { name: 'evidence.json coverage', reason: 'absent from the verified manifest' }
     },
     {
+      name: "that package with the index's exhibit rows removed and a page still enclosed",
+      build: rowsRemoved,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => [
+        'FAIL [step 5] manifest.jsonl holds no entries, but evidence.json lists files in a ' +
+          `subfolder: pages/${firstExportCapture}.mhtml, so entries were removed from the chain\n`
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'evidence.json lists files in a subfolder' }
+    },
+    {
       // An empty chain has no hash to tie the entry to it, so the Case both name must do it.
       name: "an emptied package that holds another Case's genuine first export entry",
       build: () => emptiedToOtherCase('emptied-other-case'),
@@ -2435,6 +2467,48 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(path, withLists({ schemaVersion: 1, exhibits: undefined }))
     expect(runVerifyScript(dir).status).toBe(0)
     expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+  })
+
+  // The rule above rests on this: the export puts no file of an empty Case in a subfolder.
+  it.skipIf(!RUNS)('lists only root files in the package of a Case with only a note', async () => {
+    const { id } = createCase({ name: 'Only a note', description: '' })
+    createNote({ caseId: id, title: 'Plan', body: 'Nothing captured yet' })
+    const dir = await exportPackage('only-a-note', { ofCase: id, notes: true })
+    const { artifacts } = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      artifacts: Array<{ path: string }>
+    }
+    expect(artifacts.map(({ path }) => path).sort()).toEqual([
+      'VERIFY.md',
+      'certification.html',
+      'manifest.jsonl',
+      'notes.md',
+      'report.html',
+      'signing-public-key.pem',
+      'tsa-intermediates.pem',
+      'tsa-root.pem',
+      'verify.sh'
+    ])
+    expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
+    expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+  })
+
+  it.skipIf(!RUNS)('needs a list of enclosed files beside an empty manifest', async () => {
+    const dir = await newCasePackage('no-evidence-files')
+    for (const artifacts of [undefined, false, {}, [{ path: 5 }], [{}]]) {
+      editIndex(dir, (index) => Object.assign(index, { artifacts }))
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(
+        'FAIL [step 5] manifest.jsonl holds no entries, and the files evidence.json lists could ' +
+          'not be read'
+      )
+      expect(output).not.toContain(NO_EVIDENCE)
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({
+        status: 1,
+        stdout: 'INDEX UNREADABLE: evidence.json\n'
+      })
+      expect(verifyEvidencePackage(dir).pass).toBe(false)
+    }
   })
 
   // Every value that is no Case id fails, in the entry and in the index, and so does no time.
@@ -2644,6 +2718,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         name: "an emptied manifest beside the Case's first export entry",
         build: emptiedToFirstExport,
         says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists [0-9a-f-]+\n$/
+      },
+      {
+        name: 'a page still enclosed beside an empty manifest and an index with no exhibit',
+        build: rowsRemoved,
+        says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists files in a subfolder: pages\/[0-9a-f-]+\.mhtml\n$/
       },
       // A file with a size is not a file with an entry.
       ...[

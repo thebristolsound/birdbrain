@@ -121,6 +121,13 @@ export const VERIFY_RECIPES = {
       | if .id == null then "" else .id | tostring end
       | if any(explode[]; . > 32) then . else "an exhibit with no id" end]
       | unique | join(", ") end`,
+  // Run the same way: the enclosed files the unsigned index lists in a subfolder.
+  // The export puts every file of an exhibit in one, and none of the documents a
+  // Case that held no evidence has. A list that cannot be read is an error.
+  indexedSubfolderFilter: String.raw`[inputs]
+  | if length != 1 or (.[0].artifacts | type) != "array" then error("no list of files")
+    else [.[0].artifacts[].path | if type != "string" then error("a file with no path")
+      else select(contains("/")) end] | unique | join(", ") end`,
   // Run with `jq -rn`, the unsigned index slurped as $index and the export entry
   // as $entry. An empty chain has no hash that ties the entry to it, so the Case
   // both files name must do that. Prints the signed Case and time, or what is

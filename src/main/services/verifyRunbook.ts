@@ -290,7 +290,7 @@ elif [ -n "$faults" ]; then
 elif [ "$held" != 0 ]; then
   echo "export entry follows the last line of ${ROOT.manifest}"
 # The rest is for an empty manifest: no member chain, nothing but plain files under
-# ${LINEAGE_DIRECTORY}/, no exhibit in the index, and one Case named in the entry and in the index.
+# ${LINEAGE_DIRECTORY}/, no exhibit and no file of one in the index, and one Case named in both files.
 elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}' \\
     -o -path './${LINEAGE_DIRECTORY}/*' ! -type f); then
   echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1
@@ -300,6 +300,10 @@ elif ! listed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' ${ROOT.evidence
   echo "INDEX UNREADABLE: ${ROOT.evidenceIndex}"; failed=1
 elif [ -n "$listed" ]; then
   echo "CHAIN EMPTY: ${ROOT.manifest}, but ${ROOT.evidenceIndex} lists $listed"; failed=1
+elif ! enclosed=$(jq -rn '${VERIFY_RECIPES.indexedSubfolderFilter}' ${ROOT.evidenceIndex}); then
+  echo "INDEX UNREADABLE: ${ROOT.evidenceIndex}"; failed=1
+elif [ -n "$enclosed" ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest}, but ${ROOT.evidenceIndex} lists files in a subfolder: $enclosed"; failed=1
 elif ! stated=$(jq -rn --slurpfile index ${ROOT.evidenceIndex} --slurpfile entry ${ROOT.exportEntry} \\
     '${VERIFY_RECIPES.emptyCaseFilter}'); then
   echo "CASE NOT COMPARED: jq failed on ${ROOT.exportEntry} or ${ROOT.evidenceIndex}"; failed=1
@@ -333,7 +337,8 @@ non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
 package. An empty \`${ROOT.manifest}\` also fails the package when
 \`${ROOT.exportEntry}\` is absent, whatever version the index states, when the block
 above finds a member chain, a lineage chain or an empty folder for one, and when \`${ROOT.evidenceIndex}\` lists an
-exhibit: entries were then removed from the chain. It fails as well when the
+exhibit, or a file in a subfolder, where Birdbrain puts every file of an exhibit:
+entries were then removed from the chain. It fails as well when the
 \`caseId\` of the entry is absent or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`,
 because nothing signed then says what this Case held.
 

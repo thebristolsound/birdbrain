@@ -1111,6 +1111,19 @@ describe('verifyEvidencePackage', () => {
         failing({ ...index, case: named }, 'evidence.json names no Case')
       }
       failing(null, 'evidence.json names no Case')
+      const pages = ['pages/c1.mhtml', 'screenshots/s1.png'].map((path) => ({
+        path,
+        sha256: 'e'.repeat(64),
+        sizeBytes: 1
+      }))
+      const enclosed =
+        'manifest.jsonl holds no entries, but evidence.json lists files in a subfolder: ' +
+        'pages/c1.mhtml, screenshots/s1.png'
+      failing({ ...index, artifacts: [...index.artifacts, ...pages] }, enclosed)
+      failing(
+        { ...index, case: undefined, artifacts: pages },
+        `${enclosed}; evidence.json names no Case`
+      )
       rmSync(path)
       expect(rowsOf(dir)).toEqual([
         { name: 'export entry', status: 'fail', reason: 'evidence.json names no Case' }

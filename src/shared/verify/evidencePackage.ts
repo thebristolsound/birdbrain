@@ -348,9 +348,20 @@ function validateExportEntry(
   return { entry }
 }
 
+// The files an empty manifest leaves unaccounted for. The export puts every file
+// of an Exhibit in a subfolder, and no document of the package.
+function subfolderFault(artifacts: ReadonlyArray<{ path: string }>): string | undefined {
+  const paths = artifacts.map(({ path }) => path).filter((path) => path.includes('/'))
+  if (paths.length === 0) return undefined
+  return (
+    'manifest.jsonl holds no entries, but evidence.json lists files in a subfolder: ' +
+    [...new Set(paths)].sort().join(', ')
+  )
+}
+
 // Why the export entry beside an empty manifest is not a statement about this
 // Case, if it is not. The entry's own fields are signed; `indexedCaseId` is not.
-function emptyChainFault(entry: ExportEntry, indexedCaseId: unknown): string | undefined {
+function caseFault(entry: ExportEntry, indexedCaseId: unknown): string | undefined {
   if (entry.caseId === '') return 'export-entry.json names no Case'
   if (typeof indexedCaseId !== 'string' || indexedCaseId === '') {
     return 'evidence.json names no Case'
@@ -844,11 +855,17 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
 
   // With entries in the manifest, `prevHash` ties the export entry to them. An
   // empty one leaves nothing to tie, so the entry must name the Case the index
-  // names, or the first export entry of any Case would do (#2475).
+  // names, or the first export entry of any Case would do (#2475). An index that
+  // did not parse has its own FAIL above, so its files are not looked at here.
   const firstEntry = !isShared && shippedEntries.length === 0 ? exportEntry : undefined
   if (firstEntry) {
-    const fault = emptyChainFault(firstEntry, indexedCaseId)
-    if (fault !== undefined) Object.assign(exportEntryRow, { status: 'fail', reason: fault })
+    const faults = [
+      subfolderFault(evidence?.artifacts ?? []),
+      caseFault(firstEntry, indexedCaseId)
+    ].filter((fault) => fault !== undefined)
+    if (faults.length > 0) {
+      Object.assign(exportEntryRow, { status: 'fail', reason: faults.join('; ') })
+    }
   }
 
   // §7.2c era gate (#853). §7.2b is presence-gated, and a CASE-scoped package

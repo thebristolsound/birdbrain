@@ -121,6 +121,19 @@ async function compareWithLive(
   }
 }
 
+// The size and modification time of each sidecar at `dbPath`. A look that fails gives its error
+// code: a sidecar that cannot be examined has not changed by that alone.
+function sidecarStamps(dbPath: string): string {
+  return SIDECAR_SUFFIXES.map((suffix) => {
+    try {
+      const found = statSync(`${dbPath}${suffix}`, { bigint: true, throwIfNoEntry: false })
+      return found ? `${found.size}@${found.mtimeNs}` : 'none'
+    } catch (err) {
+      return String((err as NodeJS.ErrnoException).code)
+    }
+  }).join()
+}
+
 /** The marker a recovery that ended leaves beside the database, in the data folder. */
 export function restoreEndedMarkerPath(dbPath: string): string {
   return `${dbPath}.restore-ended`
@@ -374,8 +387,9 @@ export interface UnreadableDatabaseRecovery {
    */
   startAsIs(): DbRecoveryStartResult
   /**
-   * With no database file and a stored snapshot: keeps leftover sidecars, removes them, and
-   * lets startup create an empty database (#429). It never creates or replaces the file.
+   * With no database file, on a `missing` launch or, while a snapshot is stored, on a
+   * `restore_ended` one: keeps leftover sidecars, removes them, and lets startup create an
+   * empty database (#429). It never creates or replaces the file.
    */
   startEmpty(): Promise<DbRecoveryEmptyStartResult>
 }
@@ -468,7 +482,18 @@ export function createUnreadableDatabaseRecovery(
     return (lastKept = { path: await keepUnreadableDatabase(dbPath, reuse), main: true })
   }
 
-  // Whether a file is there that a replace would remove or cover and that no copy holds.
+  // Compares what was kept with the live files. The answer is a last look, for the caller to
+  // take with nothing awaited after it: whether they matched, and no sidecar has changed its
+  // size or modification time since before the comparison. The comparison waits on the disk
+  // for each file in turn, so a log can be rewritten once it has been read.
+  const compareForReplace = async ({ path, main }: Kept): Promise<() => boolean> => {
+    const before = sidecarStamps(dbPath)
+    const matched = (await compareWithLive(path, dbPath, main)) === 'same'
+    return () => matched && sidecarStamps(dbPath) === before
+  }
+
+  // Whether a file is there that a replace would remove or cover and that has no copy. Only
+  // that a log's copy exists is checked: `compareForReplace` answers for what the copy holds.
   const isUnkeptFileThere = ({ path }: Kept): boolean =>
     isFileThere(dbPath) ||
     SIDECAR_SUFFIXES.some(
@@ -513,11 +538,12 @@ export function createUnreadableDatabaseRecovery(
           throw new Error('the database reads again')
         }
         // After the check, so a sidecar written while it ran is not removed uncopied.
-        if ((await compareWithLive(kept.path, dbPath, kept.main)) !== 'same') {
+        const stillMatches = await compareForReplace(kept)
+        // Nothing is awaited from here to the replace. The comparison waits on the disk, so a
+        // log can have changed, or a file appeared, since it looked.
+        if (!stillMatches()) {
           throw new Error('the database no longer matches the copy kept of it')
         }
-        // Nothing is awaited from here to the replace. The comparison waits on the disk, so a
-        // file can have appeared since it looked.
         if (!kept.main && isUnkeptFileThere(kept)) {
           throw new Error('a file with no kept copy appeared where the database was')
         }
@@ -569,12 +595,12 @@ export function createUnreadableDatabaseRecovery(
     } catch (err) {
       return copyFailed(err)
     }
-    const logsMatch = (await compareWithLive(kept.path, dbPath, false)) === 'same'
+    const stillMatches = await compareForReplace(kept)
     // Nothing is awaited from here on. A file that came back is answered first, because a log
     // that no longer matches is then most likely its own.
     const appeared = answerForFile()
     if (appeared) return appeared
-    if (!logsMatch || isUnkeptFileThere(kept)) {
+    if (!stillMatches() || isUnkeptFileThere(kept)) {
       return copyFailed(new Error('a leftover log no longer matches the copy kept of it'))
     }
     try {

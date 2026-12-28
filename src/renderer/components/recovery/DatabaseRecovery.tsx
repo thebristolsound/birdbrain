@@ -130,6 +130,9 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   const [startingEmpty, setStartingEmpty] = useState(false)
   // A restore call failed or was rejected, whatever the window made of it since.
   const [restoreTried, setRestoreTried] = useState(false)
+  // An empty start that throws can have removed one leftover log and not the other, so from
+  // then on no screen says that nothing has been changed.
+  const [emptyStartThrew, setEmptyStartThrew] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -149,6 +152,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   }, [])
 
   const quit = (): void => void birdbrain.dbRecovery.quit()
+  const nothingChanged = emptyStartThrew ? '' : 'Nothing has been changed. '
 
   // The window never stays blank: without the list it still says what happened and quits.
   if (loadFailed) {
@@ -156,8 +160,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       <Frame>
         <h1 className={HEADING}>Birdbrain could not open its database</h1>
         <p>
-          {!restoreTried && 'Nothing has been changed. '}Birdbrain could not list the saved copies,
-          so it will quit.
+          {!restoreTried && nothingChanged}Birdbrain could not list the saved copies, so it will
+          quit.
         </p>
         <div className={FOOT}>
           <span />
@@ -281,6 +285,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     setNotice(null)
     setStartingEmpty(true)
     const result = await birdbrain.dbRecovery.startEmpty().catch(() => null)
+    if (!result) setEmptyStartThrew(true)
     if (result?.status === 'started') return setPhase('startedEmpty')
     if (result?.status === 'readable') return setPhase('readable')
     if (result?.status === 'ended') return ended(result.keptCopyPath)
@@ -687,8 +692,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     )
   } else if (missing) {
     let next =
-      'The database file is not there. Nothing has been changed. Restore a copy, start with an ' +
-      'empty database, or quit.'
+      `The database file is not there. ${nothingChanged}Restore a copy, start with an empty ` +
+      'database, or quit.'
     if (!canRestore) {
       next =
         'The database file is not there, and there is no saved copy now. Start with an empty ' +
@@ -725,8 +730,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       <>
         <h1 className={HEADING}>Birdbrain could not read its database</h1>
         <p>
-          Nothing has been changed. There is no saved copy to restore, so Birdbrain will quit and
-          leave the file as it is.
+          {nothingChanged}There is no saved copy to restore, so Birdbrain will quit and leave the
+          file as it is.
         </p>
         <div className="flex flex-col gap-1 rounded border border-border bg-card p-2.5">
           <span className="text-[11px] text-text-muted">Database file</span>
@@ -753,8 +758,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
           {restoreFailed
             ? 'A restore failed and may have changed the database file. The file as it was is in ' +
               'the copies folder. Restore a copy to start Birdbrain, or quit.'
-            : 'Nothing has been changed. Restore a copy to start Birdbrain, or quit and leave the ' +
-              'file as it is.'}
+            : `${nothingChanged}Restore a copy to start Birdbrain, or quit and leave the file as ` +
+              'it is.'}
         </p>
         {copyList}
         {noticeLine}

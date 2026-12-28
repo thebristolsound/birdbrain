@@ -25,8 +25,8 @@ const fsHooks = vi.hoisted(() => ({
   failOn: null as null | ((op: FailingOp, target: string) => string | null),
   // After either copy has written `dest`.
   afterCopy: null as null | ((dest: string) => void),
-  // Before a read stream starts.
-  onRead: null as null | (() => void),
+  // Before a read stream of the file at `path` starts.
+  onRead: null as null | ((path: string) => void),
   // While this is a list, every synchronous file-system call is added to it by name, and so
   // are the asynchronous copy, the flush of a file handle and the start of a read stream.
   calls: null as null | string[]
@@ -75,7 +75,7 @@ vi.mock('node:fs', async (importOriginal) => {
     },
     createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
       fsHooks.calls?.push('createReadStream')
-      fsHooks.onRead?.()
+      fsHooks.onRead?.(String(args[0]))
       return actual.createReadStream(...args)
     }
   }
@@ -240,6 +240,15 @@ describe('startup recovery of an unreadable database', () => {
 
   const removeSnapshots = (): void => {
     for (const name of [NEWER, OLDER]) rmSync(join(snapshotDir, name))
+  }
+
+  // The first read of the live index proves its copy. The second is in the comparison before
+  // the replace, which has read the log by then.
+  const rewriteLogWhileIndexIsCompared = (bytes: string): void => {
+    let reads = 0
+    fsHooks.onRead = (path) => {
+      if (path === `${dbPath}-shm` && ++reads === 2) writeFileSync(`${dbPath}-wal`, bytes)
+    }
   }
 
   beforeEach(() => {
@@ -1201,6 +1210,21 @@ describe('startup recovery of an unreadable database', () => {
       expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('later log')
     })
 
+    it('stops when the write-ahead log is rewritten while the index is compared', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'first log')
+      writeFileSync(`${dbPath}-shm`, 'index')
+      rewriteLogWhileIndexIsCompared('a later, longer log')
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('a later, longer log')
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+    })
+
     // #2403 review. The comparison runs after the last check, so a log written while that
     // check runs is never removed without a copy.
     it('stops when a write-ahead log appears during the check before the replace', async () => {
@@ -1771,6 +1795,37 @@ describe('startup recovery of an unreadable database', () => {
         }
       )
 
+      it('stops when a kept log changed while the snapshot was staged', async () => {
+        writeFileSync(`${dbPath}-wal`, LOG)
+        fsHooks.afterCopy = (dest) => {
+          if (dest === `${dbPath}.restore.partial`) writeFileSync(`${dbPath}-wal`, UNREADABLE)
+        }
+
+        expect(await missing().restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+        expect(readFileSync(`${dbPath}-wal`)).toEqual(UNREADABLE)
+        expect(existsSync(dbPath)).toBe(false)
+        expect(errors).toEqual(['restore'])
+      })
+
+      it.each([
+        ['restore', { status: 'restore_failed' }, 'restore'],
+        ['startEmpty', { status: 'copy_failed', cause: 'unknown' }, 'copy']
+      ] as const)(
+        'stops %s when the log is rewritten while the index is compared',
+        async (run, answer, step) => {
+          leaveLogs()
+          rewriteLogWhileIndexIsCompared('rewritten once it had been read')
+
+          expect(await missing()[run](NEWER)).toEqual(answer)
+
+          expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('rewritten once it had been read')
+          expect(readFileSync(`${dbPath}-shm`)).toEqual(INDEX)
+          expect(existsSync(dbPath)).toBe(false)
+          expect(errors).toEqual([step])
+        }
+      )
+
       it('starts on a database that comes back before the restore, or while it is staged', async () => {
         writeDb(dbPath, 'came back', 47)
         const found = digest(dbPath)
@@ -1856,6 +1911,16 @@ describe('startup recovery of an unreadable database', () => {
           expect(readFileSync(join(snapshotDir, `${KEPT}-wal`))).toEqual(LOG)
           expect(readFileSync(join(snapshotDir, `${KEPT}-shm`))).toEqual(INDEX)
           expect(readdirSync(dir)).toEqual([basename(snapshotDir)])
+        })
+
+        it('is still there when every saved copy went after the window opened', async () => {
+          const recovery = missing()
+          removeSnapshots()
+
+          expect(await recovery.startEmpty()).toEqual({ status: 'started' })
+
+          expect(readdirSync(snapshotDir)).toEqual([])
+          expect(existsSync(dbPath)).toBe(false)
         })
 
         it('starts nothing when the leftover logs cannot be kept', async () => {

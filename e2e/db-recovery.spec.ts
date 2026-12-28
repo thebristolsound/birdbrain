@@ -3,6 +3,7 @@ import { createHash } from 'crypto'
 import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import type { LogEntry } from '@shared/types'
 import { launchBirdbrain, readyPage } from './fixtures/electronApp'
 // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 import { prepareProfile } from '../scripts/dev-seed/profile.mjs'
@@ -107,6 +108,35 @@ test.describe('Startup with the database file gone', () => {
   let copies: string
   let app: ElectronApplication | undefined
 
+  // Runs `sql` on the database, from the main process, which has the SQLite that Electron loads.
+  const query = (sql: string): Promise<unknown[]> =>
+    app!.evaluate(
+      (_electron, { from, sql }) => {
+        const { createRequire } = process.getBuiltinModule('module')
+        const Database = createRequire(process.execPath)(
+          'better-sqlite3'
+        ) as typeof import('better-sqlite3')
+        const db = new Database(from)
+        try {
+          const statement = db.prepare(sql)
+          if (statement.reader) return statement.all()
+          statement.run()
+          return []
+        } finally {
+          db.close()
+        }
+      },
+      { from: dbPath, sql }
+    )
+
+  // What startup logged about the database so far, oldest first. The log holds one entry a line.
+  const startupCodes = async (): Promise<string[]> =>
+    (await readFile(join(userData, 'logs', 'birdbrain.log'), 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as LogEntry).code as string)
+      .filter((code) => code.startsWith('db.startup_'))
+
   // The bytes of every file in the copies folder, by name.
   const copyDigests = async (): Promise<Record<string, string>> => {
     const digests: Record<string, string> = {}
@@ -147,24 +177,16 @@ test.describe('Startup with the database file gone', () => {
     await prepareProfile(userData, { operatorName: 'E2E Test Operator' })
     app = await launchBirdbrain(userData)
     await readyPage(app)
-    await mkdir(copies)
-    await app.evaluate(
-      (_electron, { from, folder }) => {
-        const { createRequire } = process.getBuiltinModule('module')
-        const Database = createRequire(process.execPath)(
-          'better-sqlite3'
-        ) as typeof import('better-sqlite3')
-        const db = new Database(from)
-        try {
-          const version = db.pragma('user_version', { simple: true }) as number
-          const name = `pre-migration-v${version}-to-v${version + 1}-2026-12-01T10-00-00-000Z.db`
-          db.prepare('VACUUM INTO ?').run(`${folder}/${name}`)
-        } finally {
-          db.close()
-        }
-      },
-      { from: dbPath, folder: copies }
+    await query(
+      `INSERT INTO cases (id, name, created_at, updated_at) VALUES
+       ('in-the-copy', 'In the copy', '2026-12-01T09:00:00.000Z', '2026-12-01T09:00:00.000Z')`
     )
+    await mkdir(copies)
+    const [{ user_version: version }] = (await query('PRAGMA user_version')) as Array<{
+      user_version: number
+    }>
+    const name = `pre-migration-v${version}-to-v${version + 1}-2026-12-01T10-00-00-000Z.db`
+    await query(`VACUUM INTO '${join(copies, name)}'`)
     await app.close()
     for (const suffix of ['', '-wal', '-shm']) await rm(`${dbPath}${suffix}`, { force: true })
   })
@@ -188,7 +210,14 @@ test.describe('Startup with the database file gone', () => {
     await page.getByRole('button', { name: 'Restore' }).click()
     await (await mainWindow).waitForSelector('[data-testid="app-ready"]', { timeout: 30_000 })
     expect(await present(dbPath)).toBe(true)
+    expect(await query('SELECT id FROM cases')).toEqual([{ id: 'in-the-copy' }])
     expect(await copyDigests()).toEqual(before)
+    // One launch that was quit, and the one that restored.
+    expect(await startupCodes()).toEqual([
+      'db.startup_missing',
+      'db.startup_missing',
+      'db.startup_restored'
+    ])
   })
 
   test('starts with an empty database once the operator confirms it', async () => {
@@ -199,7 +228,9 @@ test.describe('Startup with the database file gone', () => {
     await page.getByRole('button', { name: 'Start', exact: true }).click()
     await (await mainWindow).waitForSelector('[data-testid="app-ready"]', { timeout: 30_000 })
     expect(await present(dbPath)).toBe(true)
+    expect(await query('SELECT id FROM cases')).toEqual([])
     expect(await copyDigests()).toEqual(before)
+    expect(await startupCodes()).toEqual(['db.startup_missing', 'db.startup_started_empty'])
     await app!.close()
 
     app = await launchBirdbrain(userData)

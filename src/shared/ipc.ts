@@ -1032,7 +1032,8 @@ export type DbRecoveryKeepResult =
   // next launch goes by what it finds.
   | { status: 'ended'; keptCopyPath: string | null }
 
-// `restore_failed`: what was there was copied first and that copy is kept.
+// `restore_failed`: what was there when the restore began was copied first and that copy is
+// kept. A file that appeared, or bytes that changed, while the snapshot was staged were not.
 // The restore stopped before it removed or replaced a file, so it can be tried again.
 export type DbRecoveryRestoreResult =
   | { status: 'restored' }
@@ -1049,9 +1050,10 @@ export type DbRecoveryStartResult =
   | { status: 'unreadable' }
   | Extract<DbRecoveryKeepResult, { status: 'ended' }>
 
-// The answer to starting with an empty database, which exists only where the database file
-// is gone and a snapshot is stored (`not_offered` otherwise). `started`: the app creates a
-// new database next. `file_present`: a file is there now, and nothing was changed.
+// The answer to starting with an empty database, which exists only on a launch that found the
+// database file gone, or that follows a restore that ended a recovery and still has a stored
+// snapshot (`not_offered` otherwise). `started`: the app creates a new database next.
+// `file_present`: a file is there now, and nothing was changed.
 // `copy_failed`: a leftover log could not be kept, and none was removed.
 export type DbRecoveryEmptyStartResult =
   | { status: 'started' }

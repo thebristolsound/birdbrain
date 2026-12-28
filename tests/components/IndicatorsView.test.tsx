@@ -321,6 +321,20 @@ describe('IndicatorsView', () => {
     expect(screen.queryByText('0 values extracted')).toBeNull()
     expect(document.querySelectorAll('svg.lucide-database')).toHaveLength(1)
   })
+
+  it('shows its icon beside a count above 0', async () => {
+    renderExplorer()
+
+    const count = await screen.findByText('1 value extracted')
+    expect(count.parentElement?.querySelectorAll('svg.lucide-database')).toHaveLength(1)
+  })
+
+  it('gives a count above 1 in the plural', async () => {
+    vi.mocked(window.birdbrain.extractedData.count).mockResolvedValue(3)
+    renderExplorer()
+
+    expect(await screen.findByText('3 values extracted')).toBeTruthy()
+  })
 })
 
 describe('IndicatorsView when a read fails (#683)', () => {
@@ -366,6 +380,15 @@ describe('IndicatorsView when a read fails (#683)', () => {
 
     await failureThenRetry('the Extracted Data count')
     expect(await screen.findByText('1 value extracted')).toBeTruthy()
+  })
+
+  it('shows the header icon beside a count that failed to read', async () => {
+    failOnce('count')
+    renderExplorer()
+
+    const failure = await screen.findByTestId('read-failed')
+    expect(failure.textContent).toContain('Failed to load the Extracted Data count')
+    expect(failure.parentElement?.querySelectorAll('svg.lucide-database')).toHaveLength(1)
   })
 
   it('shows a failed subcategories read, and its rows after a Retry', async () => {

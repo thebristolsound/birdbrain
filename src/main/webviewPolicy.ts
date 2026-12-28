@@ -11,6 +11,7 @@
 // refuses anything it does not recognise rather than falling through to a default.
 // The request decision also takes one per-guest input, the URL the guest was attached
 // with, because that one file is all an evidence viewer may read (#896).
+// ADR-0068 is the rule both evidence viewers' policies apply.
 
 // The partition names and the replay prefix live in @shared/constants so the
 // renderer's <webview> attributes and this policy read the same strings. Replay
@@ -82,11 +83,11 @@ const MHTML_POLICY: WebviewPartitionPolicy = {
   allowSubsequentNavigation: false,
   javascript: false,
   allowedPermissions: [],
-  // Empty, and that is the whole point (#810): rendering stored evidence must not
-  // reach the network. An MHTML carries its subresources inline, so a request that
-  // leaves the machine is a resource the archive did not contain — and fetching it
-  // would both show the reader something that is not in the artefact and tell its
-  // origin that the operator is looking at this page, now.
+  // Empty, and that is the whole point (#810, ADR-0068). An MHTML carries its
+  // subresources inline, so a request that leaves the machine is a resource the
+  // archive did not contain — and fetching it would both show the reader something
+  // that is not in the artefact and tell its origin that the operator is looking at
+  // this page, now.
   allowedRequestHosts: []
 }
 

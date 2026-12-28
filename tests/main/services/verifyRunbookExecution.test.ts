@@ -1053,6 +1053,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     expect(new Date(timestamp).toISOString()).toBe(timestamp)
     return `${NO_EVIDENCE}. The signed entry names Case ${signedCase} and the time ${timestamp}`
   }
+  /** What verify.sh prints for such a package, with what VERIFY.md says to do with both. */
+  const scriptSays = (name: string): string =>
+    `   export-entry.json is the first entry of the chain: ${signedFor(join(tempDir, name))}. ` +
+    'Compare both with what you were told about the Case: evidence.json is unsigned.\n'
   const editIndex = (dir: string, edit: (index: Record<string, unknown>) => void): void => {
     const path = join(dir, 'evidence.json')
     const index = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
@@ -2249,9 +2253,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: () => [
-        `   export-entry.json is the first entry of the chain: ${signedFor(join(tempDir, 'no-evidence'))}\n`
-      ],
+      says: () => [scriptSays('no-evidence')],
       saysNot: ['FAIL']
     },
     {
@@ -2260,9 +2262,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: () => [
-        `   export-entry.json is the first entry of the chain: ${signedFor(join(tempDir, 'staging-only'))}\n`
-      ],
+      says: () => [scriptSays('staging-only')],
       saysNot: ['FAIL']
     },
     {
@@ -2330,7 +2330,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'fail',
       script: 'pass',
       steps: [],
-      says: () => [signedFor(join(tempDir, 'emptied-first'))],
+      says: () => [scriptSays('emptied-first')],
       saysNot: ['FAIL'],
       binaryFails: { name: 'package hash', reason: 'does not match the packageHash' },
       divergence: 'verify.sh does not recompute the Package Hash'
@@ -2407,7 +2407,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'fail',
       script: 'pass',
       steps: [],
-      says: () => [signedFor(join(tempDir, 'emptied-relabelled-other'))],
+      says: () => [scriptSays('emptied-relabelled-other')],
       saysNot: ['FAIL'],
       binaryFails: { name: 'package hash', reason: 'does not match the packageHash' },
       divergence: 'verify.sh does not recompute the Package Hash'

@@ -1411,7 +1411,7 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
     else
       case "$case_stated" in
       '${VERIFY_RECIPES.emptyCaseStated}'*)
-        note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated"
+        note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated. Compare both with what you were told about the Case: $EVIDENCE_INDEX_FILE is unsigned."
         ;;
       '${VERIFY_RECIPES.emptyCaseSelection}')
         fail "$MANIFEST_FILE holds no entries, but $case_stated, so entries were removed from the chain"

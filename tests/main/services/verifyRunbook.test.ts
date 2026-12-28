@@ -347,6 +347,10 @@ describe('what the verification documents say a check proves', () => {
         'heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
         'prints nothing and exits 0.'
     )
+    // verify.sh prints the same advice; verifyRunbookExecution.test.ts pins its line.
+    expect(runbook).toContain(
+      'Compare both with what you were told about the Case: `evidence.json` is unsigned'
+    )
     expect(runbook).toContain(
       'An empty `manifest.jsonl` also fails the package when `export-entry.json` is absent, ' +
         'whatever version the index states'

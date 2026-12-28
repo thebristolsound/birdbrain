@@ -471,6 +471,14 @@ describe('Shared Case export, import and fork (#1511)', () => {
     return { dir, zip }
   }
 
+  // The words of report.html a reader sees, markup and line breaks folded.
+  const reportText = (zip: Map<string, Buffer>): string =>
+    zip
+      .get('report.html')!
+      .toString('utf-8')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+
   const failures = (dir: string) =>
     verifyEvidencePackage(dir).checks.filter((check) => check.status === 'fail')
 
@@ -676,6 +684,18 @@ describe('Shared Case export, import and fork (#1511)', () => {
       'RP'
     ])
     expect(evidence.sharedCase.manifestSchemaVersion).toBe(4)
+
+    const report = reportText(zip)
+    expect(report).toContain(
+      "The chain of another member is checked under that member's key; VERIFY.md step 4a says " +
+        'how to find it.'
+    )
+    expect(report).toContain(
+      "Each member keeps its own signed chain. The other members' chains this installation " +
+        'holds are enclosed beside manifest.jsonl. The export entry is signed with the exporting ' +
+        "member's installation key."
+    )
+    expect(report).not.toContain('are enclosed under lineage/')
   })
 
   // #1172: VERIFY.md states the schema every enclosed chain needs, and a member
@@ -1515,6 +1535,15 @@ describe('Shared Case export, import and fork (#1511)', () => {
       `manifest schema 4; 0 member(s); forked from Case ${caseId}, ` +
         `2 member(s): CO=${PEER_ID}, RP=${localId}`
     )
+    // `members` is empty here, and the other chains are all under lineage/.
+    const report = reportText(zip)
+    expect(report).toContain(
+      'This Case has one member. The member chains this installation holds of each Case this ' +
+        'one was forked from are enclosed under lineage/. The export entry is signed with the ' +
+        "exporting member's installation key."
+    )
+    expect(report).not.toContain("The other members' chains this installation holds")
+    expect(report).toContain('VERIFY.md step 4a says how to find it.')
   })
 
   // #1657: the fork's history before its `import` is the source Owner's, signed

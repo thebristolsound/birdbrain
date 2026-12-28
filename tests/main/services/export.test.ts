@@ -116,6 +116,29 @@ const HAS_JQ = (() => {
   }
 })()
 
+// The exhibit sheets alone. The legend, the scope section and the method section print a state's
+// name in every report, so a search of the whole report proves nothing about an exhibit.
+function exhibitSheets(report: string): string {
+  const sheets = report
+    .split('<section class="sheet exhibit">')
+    .slice(1)
+    .map((sheet) => sheet.split('</section>')[0])
+  expect(sheets.length).toBeGreaterThan(0)
+  return sheets.join('\n')
+}
+
+// The value beside `label` on the report's first exhibit, markup kept and whitespace folded.
+function exhibitRow(report: string, label: string): string {
+  const [, value] = exhibitSheets(report).match(
+    new RegExp(
+      `<div class="rail-label">${label}</div>\\s*<div class="rail-value">([\\s\\S]*?)</div>`
+    )
+  )!
+  return value.replace(/\s+/g, ' ')
+}
+
+const MATCHES = '<span class="strong">Matches the recorded hash</span>'
+
 // A pre-signing manifest entry: schemaVersion 1, no `signature` key at all.
 // Written as the genesis entry because a chain may go v1 -> v2 as the tool was
 // upgraded but never back — verifyManifestChain rejects a v1 entry after a
@@ -380,7 +403,7 @@ describe('export', () => {
     expect(content).toContain('example.com')
     expect(content).toContain('Birdbrain')
     expect(content).toContain('Exhibit index and verification results')
-    expect(content).toContain('Verified')
+    expect(exhibitRow(content, 'Integrity at verification')).toContain(MATCHES)
   })
 
   it('reports chain captures the package does not contain rather than omitting them', async () => {
@@ -2125,9 +2148,9 @@ describe('export', () => {
     const content = readFileSync(outputPath, 'utf-8')
 
     // Integrity and trusted time are orthogonal: a freshly-captured (un-stamped)
-    // capture is integrity-Verified AND on a local clock carrying no token.
+    // capture matches its recorded hash AND is on a local clock carrying no token.
     expect(content).toContain('Trusted time')
-    expect(content).toContain('Verified')
+    expect(exhibitRow(content, 'Integrity at verification')).toContain(MATCHES)
     expect(content).toContain('Local clock — no RFC 3161 token')
   })
 
@@ -2198,7 +2221,10 @@ describe('export', () => {
     expect(content).toMatch(/\d+ exhibits? without trusted time/)
     // Whitespace-tolerant: the sentence wraps across source lines in the
     // template literal, so the emitted HTML carries a newline mid-phrase.
-    expect(content).toMatch(/export\s+was\s+not\s+blocked/i)
+    const [banner] = content.match(
+      /<div class="note"><p class="note-title">\d+ exhibits? without trusted time[\s\S]*?<\/div>/
+    )!
+    expect(banner).toMatch(/gives\s+no\s+independent\s+corroboration\s+of\s+that\s+time/)
   })
 
   it('names a package in the trusted-time banner only when the export is one (#1109)', async () => {
@@ -2236,16 +2262,18 @@ describe('export', () => {
 
     const standalone = await bannerOf('html')
     expect(standalone).toBe(
-      '1 exhibit without trusted time 1 exhibit in this report (1 eligible for timestamping, 0 ' +
-        "not) carries no RFC 3161 token. For it, the recorded time is the operator's local " +
-        'system clock only. The export was not blocked; the gap is recorded rather than concealed.'
+      '1 exhibit without trusted time 1 exhibit in this report carries no RFC 3161 token for its ' +
+        'Content Hash. For it, the recorded time is the one in the case record, which Birdbrain ' +
+        'takes from the clock of the computer that records an exhibit. This report gives no ' +
+        'independent corroboration of that time.'
     )
     expect(standalone).not.toMatch(/package/i)
 
     expect(await bannerOf('zip')).toBe(
-      '1 exhibit without trusted time 1 exhibit in this package (1 eligible for timestamping, 0 ' +
-        "not) carries no RFC 3161 token. For it, the recorded time is the operator's local " +
-        'system clock only. The export was not blocked; the gap is recorded rather than concealed.'
+      '1 exhibit without trusted time 1 exhibit in this package carries no RFC 3161 token for its ' +
+        'Content Hash. For it, the recorded time is the one in the case record, which Birdbrain ' +
+        'takes from the clock of the computer that records an exhibit. This report gives no ' +
+        'independent corroboration of that time.'
     )
   })
 
@@ -2289,24 +2317,21 @@ describe('export', () => {
     expect(standalone).toBe(
       'Times are UTC. The digest column shows the first 16 hexadecimal characters of a ' +
         '64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
-        "every exhibit is printed on that exhibit's page. Exhibit numbers are the ones recorded " +
-        'when each exhibit was committed to the case; they are not positions in this table, and ' +
-        'a report covering a selection may carry gaps.'
+        "every exhibit is printed on that exhibit's page. Exhibit numbers are the ones the Case " +
+        'records. They are not positions in this table and can have gaps.'
     )
     expect(standalone).not.toMatch(/package|evidence\.json/i)
     // A PDF export writes the same single HTML file as an HTML export, with nothing beside it.
     expect(text(await indexNoteOf('pdf'))).toBe(standalone)
 
-    // Raw markup, so the package's note stays byte-identical to its wording before #2095.
+    // Raw markup, so the package's note is pinned byte for byte.
     expect(await indexNoteOf('zip')).toBe(
       'Times are UTC. The digest column shows the first 16 hexadecimal characters of a\n' +
         '  64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
         'every exhibit\n' +
         "  is printed on that exhibit's page and in <code>evidence.json</code>. Exhibit " +
         'numbers are the\n' +
-        '  ones recorded when each exhibit was committed to the case; they are not positions ' +
-        'in this\n' +
-        '  table, and a package covering a selection carries gaps.'
+        '  ones the Case records. They are not positions in this table and can have gaps.'
     )
   })
 
@@ -2368,10 +2393,13 @@ describe('export', () => {
 
     const report = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
     expect(report).toContain('Entry signature')
-    expect(report).toContain('Absent (pre-signing tool version)')
+    expect(report).toContain(
+      "No per-entry signature covers this exhibit's Manifest Entry. An entry written before " +
+        'per-entry signing has none.'
+    )
     // Both states in one document: the disclosure is worthless if the unsigned
     // row reads the same as the signed one.
-    expect(report).toContain('carries an RSA signature over its entry')
+    expect(report).toContain('says only that the field is present')
   })
 
   // The runbook is the by-hand proof, so asserting its prose is not enough: run
@@ -2571,7 +2599,7 @@ describe('export', () => {
     )
 
     const report = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-    expect(report).toContain('No manifest entry')
+    expect(report).toContain('No Manifest Entry found')
   })
 
   it('does not record overallValid:true when auditTrail is excluded (no verifications)', async () => {
@@ -2644,10 +2672,11 @@ describe('export', () => {
       missingCount: 0
     })
     const report = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-    expect(report).toContain('Not readable by this build')
-    expect(report).toContain('not a finding of alteration')
-    // The legend always lists 'Chain broken'; this is the capture's own detail.
-    expect(report).not.toContain('Sequence and custody cannot be demonstrated for this entry')
+    // The legend prints both phrases in every report; this is the capture's own row.
+    const integrity = exhibitRow(report, 'Integrity at verification')
+    expect(integrity).toContain('Not readable by this build')
+    expect(integrity).toContain('not a finding of alteration')
+    expect(report).not.toContain("so this result does not show the exhibit's place in the chain")
   })
 
   // #1662: the report names the state "Changed since capture", while every
@@ -2691,7 +2720,9 @@ describe('export', () => {
     // The legend names the state once whatever the case holds; a second
     // occurrence is this capture's own state.
     expect(report.split('Changed since capture').length - 1).toBeGreaterThan(1)
-    expect(report).toContain('The stored bytes no longer recompute to the recorded digest.')
+    expect(report).toContain(
+      'A stored file of this capture no longer matches the hash recorded for it.'
+    )
     expect(report).toMatch(/capture recorded there as changed since capture,\s+chain-broken/)
     expect(report).not.toMatch(/\bAltered\b|\bTampered\b/)
   })
@@ -2753,7 +2784,9 @@ describe('export', () => {
     // With no verification run, the report must decline to make an integrity
     // finding rather than silently reproducing a stale one.
     expect(content).toContain('No verification was run for this export.')
-    expect(content).toContain('Not verified in this export')
+    expect(exhibitRow(content, 'Integrity at verification')).toContain(
+      'Not verified in this export'
+    )
   })
 
   it('escapes HTML in report output', async () => {
@@ -2989,7 +3022,7 @@ describe('export', () => {
     const html = readFileSync(outputPath, 'utf-8')
     expect(html).toContain('This is a standalone report, not an evidence package')
     expect(html).toContain('These steps require an evidence package')
-    expect(html).not.toContain('Companion files in this evidence package')
+    expect(html).not.toContain('lists every other file in this package')
     // The verification steps still name pages/ generically — deliberately, so a
     // reader knows what to request. What must not appear is a per-exhibit
     // citation of a file this export did not write.
@@ -3150,7 +3183,7 @@ describe('export', () => {
     const verified = await statementOf(true)
     expect(verified).toContain(
       'and the integrity results reproduced here are those produced by the tool at the ' +
-        'verification run recorded under “Chain of custody”.'
+        'verification run recorded under “Manifest reference”.'
     )
     expect(verified).not.toMatch(/counts|trusted|digest/i)
 
@@ -3160,6 +3193,39 @@ describe('export', () => {
         'capture rather than values recomputed from the stored bytes at the time of export, and ' +
         'I make no statement about whether the stored bytes still match them.'
     )
+  })
+
+  it('says why it names no head when the last line of the Manifest cannot be read', async () => {
+    await ingest(caseId, '<html>unreadable tail</html>')
+    const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+    writeFileSync(manifestPath, `${readFileSync(manifestPath, 'utf-8')}not json\n`)
+
+    const outputPath = join(tempDir, 'unreadable-tail.html')
+    await generateReport(
+      caseId,
+      {
+        format: 'html',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+
+    const html = readFileSync(outputPath, 'utf-8')
+    // Once on the cover and once under "Manifest reference".
+    expect(
+      html.split(
+        'Not available: the Manifest holds no entry, or this export could not read its last line.'
+      )
+    ).toHaveLength(3)
+    expect(html).not.toContain('held no entry')
   })
 
   it('qualifies the attestation statement rather than claiming it for every capture', async () => {
@@ -3183,7 +3249,7 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('whose exhibit records a verified result')
+    expect(html).toContain('Of each exhibit marked “Matches the recorded hash”')
     expect(html).toMatch(/never for the captures described as a whole/)
     // The unconditional form claimed every capture rehashed, contradicting any
     // exhibit recorded as altered, absent or unverified.
@@ -3219,7 +3285,7 @@ describe('export', () => {
     // that is what the exhibit must state — not the mirror's 'rfc3161'.
     expect(html).toContain('Local clock — no RFC 3161 token')
     expect(html).toContain(TRUSTED_TIME_LABELS.pending)
-    expect(html).not.toContain('RFC 3161 token retained')
+    expect(exhibitSheets(html)).not.toContain('RFC 3161 token retained')
   })
 
   it('labels an exhibit image with the digest of the bytes it reproduces', async () => {
@@ -3314,8 +3380,8 @@ describe('export', () => {
     // The trusted-time index and the token paths come from one manifest
     // snapshot, so a claimed token is always a packaged token.
     expect(packagedTokens).toHaveLength(1)
-    expect(html).toContain('RFC 3161 token retained')
-    expect(html).toContain(TRUSTED_TIME_LABELS.rfc3161)
+    expect(exhibitSheets(html)).toContain('RFC 3161 token retained')
+    expect(exhibitSheets(html)).toContain(TRUSTED_TIME_LABELS.rfc3161)
     expect(html).toContain(packagedTokens[0])
   })
 
@@ -3522,10 +3588,10 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain(TRUSTED_TIME_LABELS.rfc3161)
+    expect(exhibitSheets(html)).toContain(TRUSTED_TIME_LABELS.rfc3161)
     expect(html).toContain(
-      `${TRUSTED_TIME_UNNAMED_TSA} asserts that the capture content digest existed no later ` +
-        'than 2026-04-05T12:01:00Z'
+      `The retained token states, as the assertion of ${TRUSTED_TIME_UNNAMED_TSA}, that this ` +
+        "exhibit's Content Hash existed no later than 2026-04-05T12:01:00Z"
     )
     expect(html).not.toContain('the configured RFC 3161 authority')
   })
@@ -4388,12 +4454,12 @@ describe('export', () => {
       const ONLY_BIRDBRAIN =
         "<p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further\n" +
         '  check that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs: it hashes the\n' +
-        '  canonical, path-sorted artefact list in <code>evidence.json</code> and compares it to the\n' +
+        '  canonical, path-sorted artifact list in <code>evidence.json</code> and compares it to the\n' +
         '  package hash in that entry. A package built before export entries existed has none, and its\n' +
         '  index is bound to no signed statement.</p>'
       const ALL_THREE =
         "<p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further " +
-        'check: it hashes the canonical, path-sorted artefact list in <code>evidence.json</code> and ' +
+        'check: it hashes the canonical, path-sorted artifact list in <code>evidence.json</code> and ' +
         'compares it to the package hash in that entry. This package is of a Case that held no ' +
         'evidence, so <code>VERIFY.md</code> and <code>verify.sh</code> make this check too. A ' +
         'package built before export entries existed has none, and its index is bound to no signed ' +
@@ -5670,15 +5736,14 @@ describe('export', () => {
         'neither listed as exhibits below nor enclosed as stored page archives. The chain and ' +
           'the contents of this package therefore disagree',
         'The original is in the Evidence Package.',
-        'Birdbrain did not retrieve, hash or package the archived content',
-        'this package contains no copy of it',
+        'the signature verifies. VERIFY.md gives the check and the key to use.',
         'A reviewer holding this Evidence Package can repeat the checks below with standard ' +
           'tools; VERIFY.md gives the commands.',
         'report.html, certification.html and VERIFY.md are documents with no signed entry of ' +
           'their own.',
         'An exhibit absent from the package',
         'configured when the package was built',
-        'I have not altered the captures, the manifest or the packaged artefacts'
+        'I have not altered the captures, the manifest or the packaged artifacts'
       ]
       const standaloneSentences = [
         'never for the captures described as a whole',
@@ -5687,8 +5752,8 @@ describe('export', () => {
         'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
           'chain and the case therefore disagree',
         'The original is held by the tool.',
-        'Birdbrain did not retrieve or hash the archived content',
-        'this report contains no copy of it',
+        'the signature verifies. VERIFY.md, in an Evidence Package exported from this Case, ' +
+          'gives the check and the key to use.',
         'A reviewer holding an Evidence Package exported from this Case can repeat the checks ' +
           "below with standard tools; that package's VERIFY.md gives the commands.",
         'These steps require an evidence package',
@@ -5703,6 +5768,10 @@ describe('export', () => {
             "capture time of every exhibit, and each installation's signing key, which its " +
             "Operator holds. A trusted timestamp shows only that an exhibit's content existed no " +
             'later than the time it names, not when the exhibit was captured.'
+        )
+        expect(report, label).toContain(
+          'This exhibit holds no copy of the archived content: what follows is a reference to a ' +
+            "third party's record."
         )
         expect(report, label).not.toContain('any exhibit with no trusted timestamp')
         expect(report, label).not.toContain('taken on trust')
@@ -5755,7 +5824,7 @@ describe('export', () => {
       expect(report).toContain('Changed since capture')
       expect(report).not.toContain('Altered')
       expect(report).toContain(
-        'The stored bytes no longer recompute to the digest recorded for this exhibit'
+        'The stored file no longer matches the hash recorded for this exhibit.'
       )
       // Counted over every kind: three of the four exhibits verify.
       expect(report).toContain('3 / 4')
@@ -5775,16 +5844,18 @@ describe('export', () => {
       expect(existsSync(join(tempDir, 'mixed-missing.zip'))).toBe(false)
     })
 
-    it('states one verification result on the cover and under chain of custody', async () => {
-      // Two derivations of the same run is what let the cover print "4 / 4
-      // integrity verified - produced by the verification run recorded under
-      // Chain of custody" over a section that said "1 of 1 verified".
+    it('states one verification result on the cover and under Manifest reference', async () => {
+      // Two derivations of the same run is what let the cover print 4 / 4,
+      // produced by the verification run recorded in the section it names, over
+      // a section that said 1 of 1.
       const entries = await exportMixed('mixed-tally.zip')
       const report = entries.get('report.html')!.toString('utf-8')
 
       expect(report).toContain('4 / 4')
-      expect(report).toMatch(/Verification run[\s\S]{0,200}?4 of 4 verified/)
-      expect(report).not.toContain('1 of 1 verified')
+      expect(report).toMatch(
+        /Verification run[\s\S]{0,200}?4 of 4 marked “Matches the recorded hash”/
+      )
+      expect(report).not.toContain('1 of 1 marked “Matches the recorded hash”')
     })
 
     it('reports the verification run on a selection holding no capture', async () => {
@@ -5794,7 +5865,9 @@ describe('export', () => {
       const report = entries.get('report.html')!.toString('utf-8')
 
       expect(report).toContain('1 / 1')
-      expect(report).toMatch(/Verification run[\s\S]{0,200}?1 of 1 verified/)
+      expect(report).toMatch(
+        /Verification run[\s\S]{0,200}?1 of 1 marked “Matches the recorded hash”/
+      )
       // The shape this PR made possible, and the one the cover contradicted:
       // an export whose only exhibits are committed files did run a
       // verification, and the custody section has to say so.
@@ -5825,7 +5898,7 @@ describe('export', () => {
       const verified = await statementOf(true)
       expect(verified).toContain(
         'and the integrity results reproduced here are those produced by the tool at the ' +
-          'verification run recorded under “Chain of custody”.'
+          'verification run recorded under “Manifest reference”.'
       )
       expect(verified).not.toContain('No verification was run')
 

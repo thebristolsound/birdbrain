@@ -143,8 +143,8 @@ async function seedUnchainedCapture(caseId: string) {
 // certification's summary counts must reconcile against.
 const REPORT_SIGNATURE_LABELS = {
   signed: 'Present',
-  'unsigned-legacy': 'Absent (pre-signing tool version)',
-  'no-entry': 'No manifest entry'
+  'unsigned-legacy': 'Absent',
+  'no-entry': 'No Manifest Entry found'
 } as const
 
 function countReportSignatureRows(report: string, status: keyof typeof REPORT_SIGNATURE_LABELS) {
@@ -481,7 +481,9 @@ describe('certification', () => {
     expect(cert).toContain('tsa.example.com')
     expect(cert).not.toContain('Local clock — no RFC 3161 token')
 
-    expect(report).toContain('RFC 3161 token retained')
+    // The scope section prints the label in every report, so read the exhibit's sheet.
+    const [, sheet] = report.match(/<section class="sheet exhibit">([\s\S]*?)<\/section>/)!
+    expect(sheet).toContain('RFC 3161 token retained')
     expect(report).not.toContain('Local clock — no RFC 3161 token')
 
     expect(evidence.captures).toHaveLength(1)
@@ -645,7 +647,7 @@ describe('certification', () => {
 
       const report = (await exportZip()).get('report.html')!.toString('utf-8')
 
-      expect(report).toContain("No RFC 3161 token attesting this capture's content digest")
+      expect(report).toContain("No RFC 3161 token attesting this exhibit's Content Hash")
       expect(report).not.toMatch(/timestamp was requested but/i)
     })
 

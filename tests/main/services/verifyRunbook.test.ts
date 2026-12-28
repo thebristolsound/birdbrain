@@ -260,6 +260,19 @@ describe('what the verification documents say a check proves', () => {
     )
   })
 
+  // #2657: the requirements verify.sh and the package verifier apply to export-entry.json.
+  it('states what an export entry needs beside its signature, entryHash and prevHash', () => {
+    expect(runbook).toContain(
+      'and its `prevHash` must equal the `entryHash` of the **last line** of `manifest.jsonl`. ' +
+        'Its `type` must be `export`, its `index` must equal the number of entries in ' +
+        '`manifest.jsonl`, and its `exportClass` must not be `working-copy`.'
+    )
+    expect(runbook).toContain(
+      'When `export-entry.json` is missing, the paragraphs on `schemaVersion` below say what ' +
+        'its absence means.'
+    )
+  })
+
   it('says that entries may be gone from the end of a chain with no export entry', () => {
     expect(runbook).toContain(
       'Entries may also have been removed from the end of the chain: with no export entry, a ' +

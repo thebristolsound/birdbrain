@@ -242,11 +242,48 @@ the manifest copy is sealed just before the entry is appended to the live case
 manifest. Verify it exactly like a manifest line before using anything in it:
 its \`signature\` with the ${stepRef(2)} recipe, its \`entryHash\` with the ${stepRef(3)}
 recipe, and its \`prevHash\` must equal the \`entryHash\` of the **last line** of
-\`${ROOT.manifest}\`. Once verified, its \`scope\` / \`captureIds\` fields are the
+\`${ROOT.manifest}\`. Its \`type\` must be \`export\`, its \`index\` must equal the
+number of entries in \`${ROOT.manifest}\`, and its \`exportClass\` must not be
+\`working-copy\`. A signed entry of another type passes the other checks when the
+chain is cut off just before it. Once verified, its \`scope\` / \`captureIds\` fields are the
 authoritative statement of what this package encloses: \`scope: "selection"\`
 means the operator deliberately exported a subset, and \`captureIds\` lists
 exactly the captures whose files are enclosed. The manifest still covers the
 whole case — the chain is never sliced.
+
+This block checks the \`type\`, \`exportClass\`, \`index\` and \`prevHash\`:
+
+\`\`\`sh
+failed=0
+if [ ! -e ${ROOT.manifest} ]; then
+  echo "CHAIN MISSING: ${ROOT.manifest}"; failed=1
+elif [ ! -s ${ROOT.exportEntry} ]; then
+  echo "EXPORT ENTRY MISSING OR EMPTY: ${ROOT.exportEntry}"; failed=1
+elif ! faults=$(jq -rn --slurpfile chain ${ROOT.manifest} '[inputs] as $read | $read[0] as $entry
+    | if ($read | length) != 1 or ($entry | type) != "object" then "it is not one JSON object"
+      else
+        (if $entry.type != "export" then "its type is \\($entry.type), not export" else empty end),
+        (if $entry.exportClass == "working-copy" then "it records a working copy" else empty end),
+        (if $entry.index != ($chain | length)
+          then "its index is \\($entry.index), and the manifest holds \\($chain | length) entries"
+          else empty end),
+        (if $entry.prevHash != (if ($chain | length) == 0 then "" else $chain[-1].entryHash end)
+          then "its prevHash is not the entryHash of the last line of the manifest"
+          else empty end)
+      end' ${ROOT.exportEntry}); then
+  echo "EXPORT ENTRY NOT CHECKED: jq failed on ${ROOT.exportEntry} or ${ROOT.manifest}"; failed=1
+elif [ -n "$faults" ]; then
+  echo "EXPORT ENTRY FAILS: $faults"; failed=1
+else
+  echo "export entry follows the last line of ${ROOT.manifest}"
+fi
+[ "$failed" = 0 ]
+\`\`\`
+
+The block exits non-zero with a line that names each requirement the entry
+fails, and when either file is missing. It does not check the \`signature\` or the
+\`entryHash\`: run the recipes of ${stepRef(2, 3)} for those. When \`${ROOT.exportEntry}\`
+is missing, the paragraphs on \`schemaVersion\` below say what its absence means.
 
 A package with **no** \`${ROOT.exportEntry}\` is not automatically an old one. The
 only thing dating it is \`${ROOT.evidenceIndex}\`'s \`schemaVersion\`, which names the era

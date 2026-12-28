@@ -89,21 +89,27 @@ export function dropExportEntry(dir: string): void {
   rmSync(join(dir, PACKAGE_ROOT_FILES.exportEntry), { force: true })
 }
 
+/** Rewrites fields of the export entry and signs it again. */
+export function resignExportEntry(dir: string, change: Entry): void {
+  const path = join(dir, PACKAGE_ROOT_FILES.exportEntry)
+  const body: Entry = { ...(JSON.parse(readFileSync(path, 'utf-8')) as Entry), ...change }
+  delete body.entryHash
+  delete body.signature
+  const entryHash = sha256(canonicalStringify(body))
+  writeFileSync(path, JSON.stringify({ ...body, entryHash, signature: signEntryHash(entryHash) }))
+}
+
 /** Links the export entry to the manifest head as it now stands, and signs it again. */
 export function relinkExportEntry(dir: string): void {
-  const path = join(dir, PACKAGE_ROOT_FILES.exportEntry)
-  const body = JSON.parse(readFileSync(path, 'utf-8')) as Entry
   const head = readEntries(dir).at(-1)!
   const { artifacts } = JSON.parse(
     readFileSync(join(dir, PACKAGE_ROOT_FILES.evidenceIndex), 'utf-8')
   ) as { artifacts: Parameters<typeof packageHash>[0] }
-  delete body.entryHash
-  delete body.signature
-  body.index = (head.index as number) + 1
-  body.prevHash = head.entryHash
-  body.packageHash = packageHash(artifacts)
-  const entryHash = sha256(canonicalStringify(body))
-  writeFileSync(path, JSON.stringify({ ...body, entryHash, signature: signEntryHash(entryHash) }))
+  resignExportEntry(dir, {
+    index: (head.index as number) + 1,
+    prevHash: head.entryHash,
+    packageHash: packageHash(artifacts)
+  })
 }
 
 export function dropTimestamps(dir: string): void {

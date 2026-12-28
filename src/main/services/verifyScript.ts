@@ -1352,6 +1352,15 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
     fail "$EXPORT_ENTRY_FILE is not valid JSON: jq cannot parse it, so its declared scope cannot be trusted"
   elif [ "$entry_ok" -eq 0 ]; then
     fail "$EXPORT_ENTRY_FILE does not verify against the enclosed key and the chain head, so its declared scope cannot be trusted"
+  # Any signed entry of the chain passes the checks above once the entries from
+  # it on are cut off, so the entry must also be the export entry of this very
+  # package, as the Birdbrain verifier requires.
+  elif [ "$(field "$export_entry" '.type == "export"')" != true ]; then
+    fail "$EXPORT_ENTRY_FILE is a $(field "$export_entry" '.type') entry, not an export entry, so it declares no scope and entries may have been removed from the end of the chain"
+  elif [ "$(field "$export_entry" ".index == $expect")" != true ]; then
+    fail "$EXPORT_ENTRY_FILE declares index $(field "$export_entry" '.index'), but the entry after the last line of $MANIFEST_FILE has position $expect, so it does not continue the chain"
+  elif [ "$(field "$export_entry" '.exportClass == "working-copy"')" != false ]; then
+    fail "$EXPORT_ENTRY_FILE records the export of a working copy, not of an evidence package"
   elif [ "$(field "$export_entry" '.scope // empty')" = 'selection' ]; then
     selection=$(field "$export_entry" '.captureIds[]')
     have_selection=1

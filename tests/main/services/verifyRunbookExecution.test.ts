@@ -91,6 +91,7 @@ import {
   makePreSigningPackage,
   readEntries,
   relinkExportEntry,
+  resignExportEntry,
   writeManifest
 } from '../../helpers/unsignedChain'
 import { getPublicKeyPem } from '@main/services/signingKey'
@@ -919,6 +920,28 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
   }
   const CUT_SHORT = 'entries may have been removed from the end of the chain'
 
+  /** #2657: the last entry cut off the chain and saved, signed as it was, as the export entry. */
+  const cutShortCopy = (): string => {
+    const dir = corruptedCopy('cut-short')
+    // The entry cut off is a timestamp, whose token file no entry would then account for.
+    dropTimestamps(dir)
+    const lines = readFileSync(join(dir, 'manifest.jsonl'), 'utf-8').split('\n').filter(Boolean)
+    const cut = lines.pop()!
+    writeManifest(dir, `${lines.join('\n')}\n`)
+    writeFileSync(join(dir, PACKAGE_ROOT_FILES.exportEntry), cut)
+    return dir
+  }
+  /** A copy of the good package whose export entry carries `change`, signed again. */
+  const resignedCopy = (name: string, change: Record<string, unknown>): string => {
+    const dir = corruptedCopy(name)
+    resignExportEntry(dir, change)
+    return dir
+  }
+  const skippedIndexCopy = (): string =>
+    resignedCopy('skipped-index', { index: readEntries(packageDir).length + 1 })
+  const workingCopyEntryCopy = (): string =>
+    resignedCopy('working-copy-entry', { exportClass: 'working-copy' })
+
   const CONFORMANCE: ConformanceRow[] = [
     {
       name: 'the good package',
@@ -1310,12 +1333,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     {
       // A line of JSON whitespace holds no value, so step 4 fails it on its
       // index and never names its spelling. Inserting it also changes the
-      // index the signed export entry hashes.
+      // index the signed export entry hashes, and moves the position step 5
+      // expects that entry at.
       name: 'a line of spaces and a tab between two entries',
       build: () => respelledCopy('spaces', (line) => `${line}\n \t `),
       binary: 'fail',
       script: 'fail',
-      steps: [2, 3, 4],
+      steps: [2, 3, 4, 5],
       says: ['FAIL [step 4] entry at position 2 declares index , so the chain is not contiguous'],
       saysNot: ['Invalid JSON'],
       binaryFails: {
@@ -1989,7 +2013,44 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'fail',
       steps: [5],
       says: ['no readable schema version']
-    }))
+    })),
+    // #2657: the entry verifies under the enclosed key and links to the chain's end in each.
+    {
+      name: 'a signed entry in place of the export entry after the chain was cut short',
+      build: cutShortCopy,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] export-entry.json is a timestamp entry, not an export entry'],
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: "is a 'timestamp' entry" }
+    },
+    {
+      name: 'an export entry whose index is not the next one',
+      build: skippedIndexCopy,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => {
+        const count = readEntries(packageDir).length
+        return [
+          `FAIL [step 5] export-entry.json declares index ${count + 1}, but the entry ` +
+            `after the last line of manifest.jsonl has position ${count}`
+        ]
+      },
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: 'index does not continue' }
+    },
+    {
+      name: 'an export entry that records a working copy',
+      build: workingCopyEntryCopy,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] export-entry.json records the export of a working copy'],
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: 'declares a working-copy export' }
+    }
   ]
 
   describe('both shipped verifiers', () => {
@@ -2086,6 +2147,104 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       writeFileSync(join(dir, 'manifest.jsonl'), '')
       expect(listUnsigned(dir).status).not.toBe(0)
     })
+  })
+
+  // #2657: what verify.sh requires of the export entry beside its signature and entryHash.
+  describe("the runbook's command for the export entry", () => {
+    const checkExportEntry = (dir: string, shell: 'sh' | 'bash') => {
+      const runbook = readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const blocks = extractRunbookBlocks(runbook).filter(({ code }) =>
+        code.includes('EXPORT ENTRY FAILS')
+      )
+      expect(blocks).toHaveLength(1)
+      return runPlain(blocks, dir, shell)
+    }
+
+    const FAILING = [
+      {
+        name: 'a signed entry of another type',
+        build: cutShortCopy,
+        says: 'EXPORT ENTRY FAILS: its type is timestamp, not export\n'
+      },
+      {
+        name: 'an index that is not the next one',
+        build: skippedIndexCopy,
+        says: /^EXPORT ENTRY FAILS: its index is \d+, and the manifest holds \d+ entries\n$/
+      },
+      {
+        name: 'an index that is a string',
+        build: () =>
+          resignedCopy('string-index', { index: String(readEntries(packageDir).length) }),
+        says: /^EXPORT ENTRY FAILS: its index is \d+, and the manifest holds \d+ entries\n$/
+      },
+      {
+        name: 'the entry of a working copy',
+        build: workingCopyEntryCopy,
+        says: 'EXPORT ENTRY FAILS: it records a working copy\n'
+      },
+      {
+        name: 'a prevHash that is not the last entryHash',
+        build: () => resignedCopy('other-head', { prevHash: 'f'.repeat(64) }),
+        says: 'EXPORT ENTRY FAILS: its prevHash is not the entryHash of the last line of the manifest\n'
+      },
+      {
+        name: 'an export entry that is missing',
+        build: () => strippedEntryCopy('entry-missing'),
+        says: 'EXPORT ENTRY MISSING OR EMPTY: export-entry.json\n'
+      },
+      {
+        name: 'an export entry that is empty',
+        build: () => {
+          const dir = corruptedCopy('entry-empty')
+          writeFileSync(join(dir, 'export-entry.json'), '')
+          return dir
+        },
+        says: 'EXPORT ENTRY MISSING OR EMPTY: export-entry.json\n'
+      },
+      {
+        name: 'an export entry that holds only a line break',
+        build: () => {
+          const dir = corruptedCopy('entry-blank')
+          writeFileSync(join(dir, 'export-entry.json'), '\n')
+          return dir
+        },
+        says: 'EXPORT ENTRY FAILS: it is not one JSON object\n'
+      },
+      {
+        name: 'an export entry that is not JSON',
+        build: () => {
+          const dir = corruptedCopy('entry-not-json')
+          writeFileSync(join(dir, 'export-entry.json'), 'not json')
+          return dir
+        },
+        says: 'EXPORT ENTRY NOT CHECKED: jq failed on export-entry.json or manifest.jsonl\n'
+      },
+      {
+        name: 'a manifest that is missing',
+        build: () => {
+          const dir = corruptedCopy('entry-no-manifest')
+          rmSync(join(dir, 'manifest.jsonl'))
+          return dir
+        },
+        says: 'CHAIN MISSING: manifest.jsonl\n'
+      }
+    ]
+    for (const shell of ['sh', 'bash'] as const) {
+      it.skipIf(!RUNS)(`passes the good package under ${shell}`, () => {
+        expect(checkExportEntry(packageDir, shell)).toEqual({
+          status: 0,
+          stdout: 'export entry follows the last line of manifest.jsonl\n'
+        })
+      })
+      for (const { name, build, says } of FAILING) {
+        it.skipIf(!RUNS)(`fails ${name} under ${shell}`, () => {
+          const { status, stdout } = checkExportEntry(build(), shell)
+          if (typeof says === 'string') expect(stdout).toBe(says)
+          else expect(stdout).toMatch(says)
+          expect(status).toBe(1)
+        })
+      }
+    }
   })
 
   /** The one block of `text` that reads a token's imprint. */

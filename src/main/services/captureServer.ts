@@ -231,11 +231,11 @@ export function createApp(deps: CaptureServerDeps): Hono {
     })
   )
 
-  // Two tokens are good: the installation's, which the app's own self-test reads from memory and
+  // Two tokens are good: the app's own, which its self-test reads from memory and
   // the end-to-end tests from its file, and the one a paired extension's open session derived.
-  const callerOf = (c: Context): 'installation' | 'companion' | null => {
+  const callerOf = (c: Context): 'app' | 'companion' | null => {
     const token = c.req.header('X-Birdbrain-Token')
-    if (token === requiredToken) return 'installation'
+    if (token === requiredToken) return 'app'
     return pairing.authenticate(token) ? 'companion' : null
   }
 
@@ -247,8 +247,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
     await next()
   })
 
-  // Pairing and sessions (#2379). A refusal is the same 403 whichever check failed, so a caller
-  // cannot learn from it whether a code is on show or a pairing exists.
+  // Pairing and sessions (#2379). A refusal is the same 403 whichever check failed, so it does not
+  // tell a wrong code from a used one, or a removed pairing from a wrong proof.
   const pairingRoute = <T>(
     path: string,
     schema: ZodType<T>,

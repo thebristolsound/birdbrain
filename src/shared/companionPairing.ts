@@ -8,8 +8,9 @@
 // first and the app only answers a proof that was right, so asking the app questions tells a
 // caller nothing it could search the code against. A program that holds the port in the app's
 // place does receive the extension's proof, and has to find the code from it before
-// PAIRING_ANSWER_MS is up; the slow derivation below is what stands in its way. The secret does
-// not depend on the code, so finding the code later gives nothing.
+// PAIRING_ANSWER_MS is up, or before the code runs out when it refuses the proof and the Operator
+// types the same code again. The slow derivation below is what stands in its way. The secret does
+// not depend on the code, so finding the code after that gives nothing.
 //
 // Sessions. The secret never travels. To send a request the extension opens a session: each side
 // proves it holds the secret, and both derive the same token from the two nonces. The token lives

@@ -138,7 +138,13 @@ describe('the session token', () => {
   })
 
   it('reads an app that does not speak of pairing as unpaired', async () => {
+    vi.mocked(sessionToken).mockResolvedValue('good')
     stubFetch({ running: true, serverToken: 'from-an-older-app' })
+    expect((await getStatus()).paired).toBe(false)
+  })
+
+  it('does not take the word of a program that opened no session', async () => {
+    stubFetch({ running: true, paired: true, sessionActive: true })
     expect((await getStatus()).paired).toBe(false)
   })
 

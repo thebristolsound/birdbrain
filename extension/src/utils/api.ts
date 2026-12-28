@@ -119,8 +119,9 @@ async function readStatusAnswer(path: string, token: string | null): Promise<Sta
   const res = await doFetch(path, token)
   await throwIfNotOk(res)
   const status = (await res.json()) as StatusAnswer
-  // An app from before pairing does not say, and it holds no pairing with this browser.
-  return status.paired === true ? status : { ...status, paired: false }
+  // An app from before pairing does not say, and it holds no pairing with this browser. An answer
+  // to a request with no token is from something that has not shown it is the paired app.
+  return token && status.paired === true ? status : { ...status, paired: false }
 }
 
 async function doFetch(

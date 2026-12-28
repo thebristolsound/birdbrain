@@ -582,7 +582,7 @@ describe('captureServer', () => {
 
   // --- Status endpoint ---
 
-  it('GET /api/status gives the installation token the whole answer, and counts it as no extension', async () => {
+  it('GET /api/status gives the app’s own token the whole answer, and counts it as no extension', async () => {
     const data = await readJson(await serverGet('/api/status?extensionVersion=1.0.1'))
     expect(data).toMatchObject({ running: true, paired: true, protocol: 1, cases: [] })
     expect(sessionService.snapshot().extensionLastSeen).toBe(0)

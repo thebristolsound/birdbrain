@@ -198,7 +198,7 @@ const COMMANDS = {
     need()
     if (!caseId) throw new Error('run new-case first')
     slug = slug || `page-${Date.now()}`
-    // No route hands out the installation's token, so it is read from its file.
+    // No route hands out the app's own token, so it is read from its file.
     const token = fs.readFileSync(path.join(userData, 'server-token'), 'utf-8').trim()
     const result = await page.evaluate(
       async ({ base, caseId, slug, token }) => {

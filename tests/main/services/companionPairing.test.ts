@@ -253,14 +253,13 @@ describe('a failed write', () => {
     expect(app.state()).toMatchObject({ code: null, pairings: [] })
   })
 
-  it('reports a removal it could not save, and still ends the sessions', async () => {
+  it('keeps a browser it could not remove in the list, so that it can be removed again', async () => {
     const store = memoryStore()
     const app = service({ store })
     const companion = await paired(app)
-    const token = await openCompanionSession(app, companion)
     failing(store)
     expect(() => app.remove(companion.pairingId)).toThrow('disk full')
-    expect(app.authenticate(token ?? undefined)).toBe(false)
+    expect(app.state().pairings.map(({ id }) => id)).toEqual([companion.pairingId])
   })
 
   it('keeps the session when only the last use could not be saved', async () => {

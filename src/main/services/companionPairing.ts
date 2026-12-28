@@ -69,7 +69,7 @@ export interface PairingStore {
 export const PAIRINGS_FILENAME = 'companion-pairings.json'
 
 /**
- * The pairings on disk, in plain text beside the installation token and for the same reason
+ * The pairings on disk, in plain text beside the app's own token and for the same reason
  * (serverToken.ts, #1368). Not in the settings file, which the renderer reads whole.
  */
 export function pairingFileStore(path: string): PairingStore {
@@ -111,7 +111,7 @@ export interface PairingService {
   state(): PairingState
   /** Puts a new code on show in place of any other. */
   showCode(): PairingState
-  /** Forgets a pairing and ends its sessions. Throws when the file still holds it. */
+  /** Forgets a pairing and ends its sessions. Throws, and changes nothing, when it cannot be saved. */
   remove(id: string): PairingState
   // The three answers to the extension. Null is a refusal, and does not say which check failed.
   start(request: PairingStart): Promise<PairingStartAnswer | null>
@@ -207,11 +207,13 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
     },
 
     remove(id) {
-      // In memory first: whatever the disk does, this browser is refused from here on.
-      pairings = pairings.filter((record) => record.id !== id)
+      // On disk first: one still in the file would be back at the next start, so a removal that
+      // failed leaves the browser in the list to be removed again.
+      const kept = pairings.filter((record) => record.id !== id)
+      store?.write(kept)
+      pairings = kept
       for (const [token, pairingId] of sessions) if (pairingId === id) sessions.delete(token)
       onChange(state())
-      store?.write(pairings)
       return state()
     },
 

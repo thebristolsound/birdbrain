@@ -188,7 +188,7 @@ because each reads, resolves or sends the address Capture link signs (#1728).
 
 On 2026-12-28 three files were added to Acquisition at blocking tier with #2379, in the change that
 creates them: `src/shared/companionPairing.ts`, `src/main/services/companionPairing.ts` and
-`extension/src/utils/pairing.ts`. The extension used to read the installation token from
+`extension/src/utils/pairing.ts`. The extension used to read the app's token from
 `/api/status`, so `serverToken.ts` alone decided who could write a Capture. A paired browser's
 session token now admits an upload as well, and these files issue it. None of the three matched an
 entry before these rows. The two screens that show and take the code, `BrowserExtensionSection.tsx`

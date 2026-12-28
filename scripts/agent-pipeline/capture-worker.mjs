@@ -52,7 +52,7 @@ try {
     ])
     .png()
     .toBuffer()
-  // No route hands out the installation's token, so it is read from its file (#2379).
+  // No route hands out the app's own token, so it is read from its file (#2379).
   const token = (await readFile(`${profile}/server-token`, 'utf-8')).trim()
   await page.evaluate(
     async ({ id, screenshot, token }) => {

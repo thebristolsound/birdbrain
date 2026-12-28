@@ -31,7 +31,7 @@ export async function createCase(page: Page, name: string): Promise<string> {
   return page.url().match(/cases\/([^/]+)/)![1]
 }
 
-/** The installation's own Capture Server token, from its file: no route hands it out (#2379). */
+/** The app's own Capture Server token for this launch, from its file: no route hands it out (#2379). */
 export async function serverToken(page: Page): Promise<string> {
   return (await readFile(join(profileOf(page), 'server-token'), 'utf-8')).trim()
 }

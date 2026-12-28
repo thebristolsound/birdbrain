@@ -1261,8 +1261,6 @@ export const LOG_CODES = [
   'backgroundRenderer.job_view_failed',
   'consentBlocker.filter_engine_failed',
   'selectorLifecycle.retroactive_match_failed',
-  'serverToken.token_invalid',
-  'serverToken.token_read_failed',
   'serverToken.token_persist_failed',
   'companionPairing.read_failed',
   'companionPairing.file_invalid',

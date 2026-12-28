@@ -202,8 +202,6 @@ const CODE_LABELS: Record<LogCode, string> = {
   'consentBlocker.filter_engine_failed': "Couldn't load the cookie-notice filter lists",
   'selectorLifecycle.retroactive_match_failed':
     "Couldn't match a Selector against existing Captures",
-  'serverToken.token_invalid': 'Extension connection token was invalid',
-  'serverToken.token_read_failed': "Couldn't read the extension connection token",
   'serverToken.token_persist_failed': "Couldn't save the extension connection token",
   'companionPairing.read_failed': "Couldn't read the paired browsers. Pair each one again.",
   'companionPairing.file_invalid': 'The list of paired browsers was invalid. Pair each one again.',

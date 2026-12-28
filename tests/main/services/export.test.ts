@@ -457,12 +457,8 @@ describe('export', () => {
     })
 
     // Folded, because the source wraps its sentences: a phrase looked for in the raw
-    // document can be missed across a line break.
-    const fold = (html: string): string =>
-      html
-        .replace(/<[^>]+>/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
+    // document can be missed across a line break. The tags stay, so the markup is pinned too.
+    const fold = (html: string): string => html.replace(/\s+/g, ' ').trim()
 
     for (const format of ['zip', 'html'] as const) {
       const outputPath = join(tempDir, `self-test-cause.${format}`)
@@ -489,13 +485,13 @@ describe('export', () => {
 
       const causes = [...report.matchAll(/<p>([\s\S]*?)<\/p>/g)]
         .map((match) => fold(match[1]))
-        .filter((text) => text.startsWith('The known cause'))
+        .filter((html) => html.startsWith('The known cause'))
       expect(causes, format).toEqual([
         "The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in " +
-          'earlier versions could leave a capture entry with no matching deletion entry. The ' +
-          "self-test no longer writes to an investigator's case. The entries it left carry the URL " +
-          'birdbrain://pipeline-test. An entry with any other URL is not accounted for by that ' +
-          'explanation and should be treated as a gap.'
+          'earlier versions could leave a <code>capture</code> entry with no matching ' +
+          "<code>deletion</code> entry. The self-test no longer writes to an investigator's case. " +
+          'The entries it left carry the URL <code>birdbrain://pipeline-test</code>. An entry with ' +
+          'any other URL is not accounted for by that explanation and should be treated as a gap.'
       ])
       expect(fold(report), format).not.toContain('versions before')
       expect(fold(report), format).not.toContain('this fix')
@@ -4357,35 +4353,28 @@ describe('export', () => {
             .get('report.html')!
             .toString('utf-8')
             .matchAll(/<p>([\s\S]*?)<\/p>/g)
-        ].map((match) => ({
-          html: match[1],
-          text: match[1]
-            .replace(/<[^>]+>/g, '')
-            .replace(/\s+/g, ' ')
-            .trim()
-        }))
+        ].map((match) => match[1].replace(/\s+/g, ' ').trim())
 
-        const found = paragraphs.filter(({ text }) =>
-          text.includes('documents with no signed entry of their own')
+        const found = paragraphs.filter((html) =>
+          html.includes('documents with no signed entry of their own')
         )
-        expect(
-          found.map(({ text }) => text),
-          label
-        ).toEqual([
+        expect(found, label).toEqual([
           (notes
-            ? 'report.html, certification.html, VERIFY.md and notes.md'
-            : 'report.html, certification.html and VERIFY.md') +
+            ? '<code>report.html</code>, <code>certification.html</code>, ' +
+              '<code>VERIFY.md</code> and <code>notes.md</code>'
+            : '<code>report.html</code>, <code>certification.html</code> and ' +
+              '<code>VERIFY.md</code>') +
             ' are documents with no signed entry of their own. Step 1 checks them only against ' +
             'the index, which is not signed. Only the package hash in the signed export entry ' +
             "binds them, which Birdbrain's own verifier checks and no step above recomputes."
         ])
-        const exportEntryParagraph = paragraphs.findIndex(({ text }) =>
-          text.startsWith('Where a package carries a signed export entry')
+        const exportEntryParagraph = paragraphs.findIndex((html) =>
+          html.startsWith('Where a package carries a signed export entry')
         )
         expect(exportEntryParagraph, label).toBeGreaterThan(-1)
         expect(paragraphs.indexOf(found[0]), label).toBe(exportEntryParagraph + 1)
 
-        const named = [...found[0].html.matchAll(/<code>([^<]+)<\/code>/g)].map((m) => m[1])
+        const named = [...found[0].matchAll(/<code>([^<]+)<\/code>/g)].map((m) => m[1])
         expect(named, label).toHaveLength(notes ? 4 : 3)
         const indexed = evidence.artifacts.map((artifact) => artifact.path)
         for (const file of named) {
@@ -5679,6 +5668,14 @@ describe('export', () => {
         for (const sentence of packageSentences) expect(report, label).toContain(sentence)
         for (const sentence of standaloneSentences) expect(report, label).not.toContain(sentence)
         assertTrustWording(report, label)
+        // The unsigned documents are named before the alert on the missing trust anchor.
+        const unsignedDocuments = report.indexOf('documents with no signed entry of their own')
+        const trustAnchorAlert = report.indexOf(
+          'No trust anchor is bundled for the configured authority'
+        )
+        expect(unsignedDocuments, label).toBeGreaterThan(-1)
+        expect(trustAnchorAlert, label).toBeGreaterThan(-1)
+        expect(unsignedDocuments, label).toBeLessThan(trustAnchorAlert)
       }
     })
 

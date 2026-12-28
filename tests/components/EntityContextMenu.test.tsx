@@ -87,7 +87,7 @@ describe('EntityContextMenu semantics', () => {
       'Edit note',
       'Open source URL',
       'Delete note…',
-      'Customise this menu…'
+      'Customize this menu…'
     ])
   })
 
@@ -227,7 +227,7 @@ describe('menu customisation and export drill-in', () => {
     const remove = vi.fn()
     const first = renderMenu(noteTarget({ remove }))
     await openMenu()
-    fireEvent.click(screen.getByText('Customise this menu…'))
+    fireEvent.click(screen.getByText('Customize this menu…'))
     const box = screen.getByRole('menuitemcheckbox', { name: 'Delete note…' }).querySelector('span')
     expect(box?.className.split(/\s+/)).toContain('border-control')
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Delete note…' }))
@@ -240,16 +240,16 @@ describe('menu customisation and export drill-in', () => {
       /(^|\s)opacity-45(\s|$)/
     )
     expect(screen.getByText('Delete note…').className.split(/\s+/)).toContain('opacity-45')
-    fireEvent.click(screen.getByText('Done — hidden actions can be restored here'))
+    fireEvent.click(screen.getByText('Done'))
     expect(screen.queryByTestId('context-menu-item-note-delete')).toBeNull()
     first.unmount()
 
     renderMenu(noteTarget({ remove }))
     await openMenu()
     expect(screen.queryByTestId('context-menu-item-note-delete')).toBeNull()
-    fireEvent.click(screen.getByText('Customise this menu…'))
+    fireEvent.click(screen.getByText('Customize this menu…'))
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Delete note…' }))
-    fireEvent.click(screen.getByText('Done — hidden actions can be restored here'))
+    fireEvent.click(screen.getByText('Done'))
     fireEvent.click(screen.getByTestId('context-menu-item-note-delete'))
     expect(remove).toHaveBeenCalledOnce()
   })
@@ -257,11 +257,11 @@ describe('menu customisation and export drill-in', () => {
   it('keeps the footer reachable after hiding every action', async () => {
     renderMenu()
     await openMenu()
-    fireEvent.click(screen.getByText('Customise this menu…'))
+    fireEvent.click(screen.getByText('Customize this menu…'))
     for (const item of screen.getAllByRole('menuitemcheckbox')) fireEvent.click(item)
-    fireEvent.click(screen.getByText('Done — hidden actions can be restored here'))
+    fireEvent.click(screen.getByText('Done'))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Customise this menu…'
+      'Customize this menu…'
     ])
   })
 

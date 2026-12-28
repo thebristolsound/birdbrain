@@ -276,7 +276,7 @@ describe('ExportDialog', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent)
-    ).toEqual(['Unpin from case', 'Customise this menu…'])
+    ).toEqual(['Unpin from case', 'Customize this menu…'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Unpin from case' }))
     await waitFor(() => expect(unpin).toHaveBeenCalledWith('ref-2'))
     await waitFor(() => expect(screen.getAllByTestId('export-pinned-wayback-row')).toHaveLength(1))

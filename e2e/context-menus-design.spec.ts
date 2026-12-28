@@ -26,7 +26,7 @@ test('tag menu drills into export and persists customisation without executing a
   await expect(page.getByRole('menuitem', { name: 'Evidence Package…', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Copy as markdown', exact: true })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Back', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Customise this menu…', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Customize this menu…', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Duplicate', exact: true }).click()
   await expect(
     page.getByRole('menuitemcheckbox', { name: 'Duplicate', exact: true })
@@ -38,7 +38,7 @@ test('tag menu drills into export and persists customisation without executing a
   await page.reload()
   await row.click({ button: 'right' })
   await expect(page.getByRole('menuitem', { name: 'Duplicate', exact: true })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: 'Customise this menu…', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Customize this menu…', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Duplicate', exact: true }).click()
   await page.getByRole('menuitem', { name: /^Done/ }).click()
   await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click()

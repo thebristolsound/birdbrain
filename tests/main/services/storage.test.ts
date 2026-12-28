@@ -179,3 +179,22 @@ describe('storage', () => {
     })
   })
 })
+
+// `src/main/index.ts` is outside the unit runner, so the order is read from its source (#2610):
+// the notice says that the default folder is in use, so that folder must have opened first.
+describe('the storage folder fallback in index.ts', () => {
+  const boot = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf-8')
+  const fallback = 'initStorage(defaultCapturesDir)'
+  const notice = "'app.storage_init_failed'"
+
+  it('logs the fallback only after the default folder opened', () => {
+    expect(boot.split(fallback)).toHaveLength(2)
+    expect(boot.split(notice)).toHaveLength(2)
+    expect(boot.indexOf(fallback)).toBeLessThan(boot.indexOf(notice))
+    // Both in the one catch block: a log call moved out of it would run on every launch. Only
+    // whole comment lines may stand between the calls, so a commented-out call does not match.
+    expect(boot).toMatch(
+      /try \{\s*initStorage\(capturesDir\)\s*\} catch \(err\) \{\s*(?:\/\/.*\n\s*)*initStorage\(defaultCapturesDir\)\s*(?:\/\/.*\n\s*)*logger\.warn\('app', 'app\.storage_init_failed', undefined, err\)\s*\}/
+    )
+  })
+})

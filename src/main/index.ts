@@ -967,8 +967,9 @@ if (!gotSingleInstanceLock) {
       try {
         initStorage(capturesDir)
       } catch (err) {
-        logger.warn('app', 'app.storage_init_failed', undefined, err)
+        // Logged after the call: the notice says that the default folder is in use (#2610).
         initStorage(defaultCapturesDir)
+        logger.warn('app', 'app.storage_init_failed', undefined, err)
       }
 
       // The temp roots earlier self-tests left (#1183). Before the capture

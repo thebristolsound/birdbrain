@@ -549,6 +549,6 @@ export async function runHeldSigningWork(
     logger.error('exhibits', 'exhibits.backfill_failed', undefined, err)
   }
   void deps.processPendingTimestamps().catch((err) => {
-    logger.error('timestampWorker', 'timestampWorker.stamp_failed', undefined, err)
+    logger.error('timestampWorker', 'timestampWorker.queue_failed', undefined, err)
   })
 }

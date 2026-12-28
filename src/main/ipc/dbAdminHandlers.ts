@@ -34,10 +34,10 @@ const RESTORE_REJECTED_MESSAGES: Record<Exclude<RestoreRejection, 'in_use'>, str
   not_a_database: 'The chosen file is not a Birdbrain database.',
   newer_schema: 'The chosen file comes from a newer version of Birdbrain.',
   source_busy: 'Another program is using the chosen file. Close it, then try again.',
-  copy_failed: 'The chosen file could not be copied. See the log for details.',
+  copy_failed: 'The chosen file could not be copied. See Diagnostics → Log.',
   migration_failed:
     'The chosen file could not be upgraded to this version of Birdbrain. ' +
-    'See the log for details.'
+    'See Diagnostics → Log.'
 }
 
 const COPY_NOT_SAVED_DETAIL: Record<

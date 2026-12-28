@@ -71,11 +71,8 @@ function keyPredicate(pk: Record<string, string>): { where: string; values: stri
  * rows rather than re-signing whatever was typed.
  */
 export class SharedCaseRowError extends Error {
-  constructor(table: string) {
-    super(
-      `This ${table} row belongs to a Shared Case. The Settings > Database table editor ` +
-        'does not create, change or delete rows of a Shared Case.'
-    )
+  constructor() {
+    super('Rows of a Shared Case cannot be created, changed or deleted here.')
     this.name = 'SharedCaseRowError'
   }
 }
@@ -139,7 +136,7 @@ function assertNotSharedCaseRow(table: AllowedTable, ...rows: Array<Record<strin
     shared_at: row.shared_at ?? null
   })
   for (const row of rows) {
-    if (query.get(params(row)) !== undefined) throw new SharedCaseRowError(table)
+    if (query.get(params(row)) !== undefined) throw new SharedCaseRowError()
   }
 }
 

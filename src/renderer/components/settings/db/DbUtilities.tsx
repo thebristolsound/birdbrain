@@ -71,6 +71,10 @@ function copyNote(databaseOpen: boolean | undefined): string {
         'undo this.'
 }
 
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
 function UtilCard({
   title,
   description,
@@ -80,7 +84,7 @@ function UtilCard({
   children
 }: {
   title: string
-  description: string
+  description?: string
   result?: UtilityResult
   // Shown in place of the plain result line, unless `showResult` keeps that line below it.
   notice?: ReactNode
@@ -89,8 +93,10 @@ function UtilCard({
 }) {
   return (
     <div className="rounded-lg border border-border p-4">
-      <div className="mb-1 text-sm font-semibold text-text-primary">{title}</div>
-      <p className="mb-3 text-xs text-text-muted">{description}</p>
+      <div className={`${description ? 'mb-1' : 'mb-3'} text-sm font-semibold text-text-primary`}>
+        {title}
+      </div>
+      {description && <p className="mb-3 text-xs text-text-muted">{description}</p>}
       <div className="flex items-center gap-3">{children}</div>
       {notice && <div className="mt-3">{notice}</div>}
       {(!notice || showResult) && result && (
@@ -382,7 +388,7 @@ export function DbUtilities() {
 
       <UtilCard
         title="Rebuild FTS Indexes"
-        description="Drop and rebuild full-text search indexes for captures and notes."
+        description="Rebuilds search for Captures and Notes."
         result={results.fts}
       >
         <Button variant="outline" size="sm" onClick={handleRebuildFts} disabled={loading !== null}>
@@ -390,11 +396,7 @@ export function DbUtilities() {
         </Button>
       </UtilCard>
 
-      <UtilCard
-        title="Purge Archived Cases"
-        description="Permanently delete all archived cases and their captures from the database."
-        result={results.purge}
-      >
+      <UtilCard title="Purge Archived Cases" result={results.purge}>
         <button
           onClick={() =>
             setConfirm({
@@ -402,7 +404,7 @@ export function DbUtilities() {
               key: 'purge',
               title: 'Purge Archived Cases',
               message:
-                'This will permanently delete ALL archived cases, their captures, tags, selectors, and notes. This cannot be undone.',
+                'Deletes every archived Case from the database with all its records: Captures, Exhibits, Selectors, Notes, pooled files and the rest. Tags and the files on disk stay. This cannot be undone.',
               action: handlePurge
             })
           }
@@ -413,12 +415,14 @@ export function DbUtilities() {
         </button>
       </UtilCard>
 
-      <UtilCard
-        title="Find & Clean Orphans"
-        description="Scan for DB records with missing files and files with no DB record."
-        result={results.orphans}
-      >
-        <Button variant="outline" size="sm" onClick={handleScanOrphans} disabled={loading !== null}>
+      <UtilCard title="Find & Clean Orphans" result={results.orphans}>
+        <Button
+          variant="outline"
+          size="sm"
+          title="Finds Captures whose files are missing, and files no record names."
+          onClick={handleScanOrphans}
+          disabled={loading !== null}
+        >
           {loading === 'orphans' ? 'Scanning...' : 'Scan'}
         </Button>
         {orphanReport &&
@@ -429,7 +433,7 @@ export function DbUtilities() {
                   open: true,
                   key: 'orphans-clean',
                   title: 'Clean Orphans',
-                  message: `This will remove ${orphanReport.dbOrphans.length} orphaned DB record(s) and ${orphanReport.fileOrphans.length} orphaned file(s). This cannot be undone.`,
+                  message: `Removes ${plural(orphanReport.dbOrphans.length, 'Capture record')} and ${plural(orphanReport.fileOrphans.length, 'file')}, and writes no deletion entry to the Manifest. This cannot be undone.`,
                   action: handleCleanOrphans
                 })
               }
@@ -443,7 +447,7 @@ export function DbUtilities() {
 
       <UtilCard
         title="Backup Database"
-        description="Copy the database file to a location of your choice."
+        description="Copies the database file alone, without capture files or Manifests."
         result={results.backup}
       >
         <Button variant="outline" size="sm" onClick={handleBackup} disabled={loading !== null}>
@@ -453,7 +457,7 @@ export function DbUtilities() {
 
       <UtilCard
         title="Restore Database"
-        description="Replace the current database with a backup file. Requires app restart."
+        description="Replace the current database with a backup file. Restart Birdbrain after restoring a copy from an older version."
         result={results.restore}
         notice={restoreResultFor('restore')}
         showResult={restoreNotice?.cancelled}
@@ -500,11 +504,7 @@ export function DbUtilities() {
         {restoreResultFor('snapshots')}
       </DatabaseCopiesCard>
 
-      <UtilCard
-        title="Export Table"
-        description="Export a table's contents to CSV or JSON."
-        result={results.export}
-      >
+      <UtilCard title="Export Table" result={results.export}>
         <select
           aria-label="Table to export"
           value={exportTable}

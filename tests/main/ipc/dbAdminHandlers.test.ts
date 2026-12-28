@@ -177,6 +177,26 @@ describe('dbAdminHandlers', () => {
       code: 'DB_RESTORE_REJECTED'
     })
   })
+
+  it.each([
+    [
+      'copy_failed',
+      'The chosen file could not be copied. See Diagnostics → Log. Nothing was changed.'
+    ],
+    [
+      'migration_failed',
+      'The chosen file could not be upgraded to this version of Birdbrain. See Diagnostics → Log. Nothing was changed.'
+    ]
+  ] as const)('points a %s refusal on db:restore to the log', async (reason, message) => {
+    const { showOpenDialog, handlers } = setup()
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/backup.db'] })
+    restoreDatabase.mockResolvedValueOnce({ status: 'rejected', reason })
+
+    await expect(handlers['db:restore'](caller)).rejects.toMatchObject({
+      code: 'DB_RESTORE_REJECTED',
+      message
+    })
+  })
 })
 
 // Both restores while jobs run (#2409), with the real queue and a real database file. The restored

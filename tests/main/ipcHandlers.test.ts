@@ -3177,8 +3177,7 @@ describe('ipcHandlers — database admin', () => {
       expect(res).toEqual({
         ok: false,
         code: 'SHARED_CASE_ROW',
-        error:
-          'This notes row belongs to a Shared Case. The Settings > Database table editor does not create, change or delete rows of a Shared Case.'
+        error: 'Rows of a Shared Case cannot be created, changed or deleted here.'
       })
     }
   })

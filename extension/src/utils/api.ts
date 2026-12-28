@@ -5,7 +5,8 @@
 // popup sends a Capture.
 import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
 import { extensionVersionOf } from '@shared/extensionVersion'
-import { sessionToken } from '@extension/utils/pairing'
+import { protocolDiffers } from '@shared/companionPairing'
+import { ProtocolMismatchError, sessionToken } from '@extension/utils/pairing'
 import type {
   ActiveSelectorsResult,
   CaptureCardDetails,
@@ -67,6 +68,29 @@ function notPairedError(): ApiError {
   return new ApiError(401, 'Unauthorized', 'This browser is not paired with Birdbrain')
 }
 
+// Not the 409 the app gives, which on the upload route means a duplicate.
+function mismatchError(): ApiError {
+  return new ApiError(
+    426,
+    'Upgrade Required',
+    "The Companion's version does not match Birdbrain. " +
+      'Reload Birdbrain Capture at chrome://extensions'
+  )
+}
+
+// The token for a request that has to have one.
+async function requiredToken(refused?: string): Promise<string> {
+  let token: string | null
+  try {
+    token = await sessionToken(refused)
+  } catch (err) {
+    if (err instanceof ProtocolMismatchError) throw mismatchError()
+    throw err
+  }
+  if (!token) throw notPairedError()
+  return token
+}
+
 async function throwIfNotOk(res: Response): Promise<void> {
   if (res.ok) return
   let detail = res.statusText
@@ -105,7 +129,11 @@ export async function getStatus(options?: StatusOptions): Promise<StatusAnswer> 
   if (version) params.set('extensionVersion', version)
   const query = params.toString()
   const path = `/api/status${query ? `?${query}` : ''}`
-  const token = await sessionToken()
+  // An app that refused this copy's version still says which version it speaks, to no token.
+  const token = await sessionToken().catch((err: unknown) => {
+    if (err instanceof ProtocolMismatchError) return null
+    throw err
+  })
   let status = await readStatusAnswer(path, token)
   if (token && !status.paired) {
     // The app has restarted since this session opened, or the pairing was removed there.
@@ -121,7 +149,9 @@ async function readStatusAnswer(path: string, token: string | null): Promise<Sta
   const status = (await res.json()) as StatusAnswer
   // An app from before pairing does not say, and it holds no pairing with this browser. An answer
   // to a request with no token is from something that has not shown it is the paired app.
-  return token && status.paired === true ? status : { ...status, paired: false }
+  return token && status.paired === true && !protocolDiffers(status)
+    ? status
+    : { ...status, paired: false }
 }
 
 async function doFetch(
@@ -139,16 +169,15 @@ async function doFetch(
   return fetch(`${BASE_URL}${path}`, { ...options, headers })
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = await sessionToken()
-  if (!token) throw notPairedError()
-  let res = await doFetch(path, token, options)
-  if (res.status === 401) {
-    const renewed = await sessionToken(token)
-    if (!renewed) throw notPairedError()
-    res = await doFetch(path, renewed, options)
-  }
+/** A request with this browser's token, sent once more when the app has restarted since. */
+export async function pairedFetch(path: string, options?: RequestInit): Promise<Response> {
+  const token = await requiredToken()
+  const res = await doFetch(path, token, options)
+  return res.status === 401 ? doFetch(path, await requiredToken(token), options) : res
+}
 
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await pairedFetch(path, options)
   await throwIfNotOk(res)
   return res.json() as Promise<T>
 }

@@ -41,6 +41,7 @@ export const PairingFinishSchema = z.object({
   proof: Base64Schema
 })
 export const SessionOpenSchema = z.object({
+  protocol: z.number(),
   pairingId: z.string().max(100),
   nonce: Base64Schema,
   proof: Base64Schema
@@ -129,6 +130,8 @@ export interface PairingService {
   openSession(request: SessionOpen): Promise<SessionOpenAnswer | null>
   /** Whether the token belongs to an open session. Records the use when it does. */
   authenticate(token: string | undefined): boolean
+  /** The key a paired browser signs its relay messages with. Null once the pairing is removed. */
+  relayKey(pairingId: string): Promise<CryptoKey | null>
 }
 
 export interface PairingServiceOptions {
@@ -330,6 +333,11 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
       if (!record) return false
       noteUse(record)
       return true
+    },
+
+    async relayKey(pairingId) {
+      const record = pairings.find(({ id }) => id === pairingId)
+      return record ? importPairingSecret(record.secret) : null
     }
   }
 }

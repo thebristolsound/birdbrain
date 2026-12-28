@@ -9,14 +9,15 @@ import {
   type CdpResult
 } from '@main/services/launchedBrowser/commands'
 
-// The launched browser's debugging connection. The routing below is shared by two transports:
-// `--remote-debugging-pipe` (rulings 37 and 38b), where the browser reads commands on
-// descriptor 3 and writes replies and events on descriptor 4, each a JSON message ended by a NUL
-// byte; and, in port mode (ADR-0034, amended 2026-12-01), a WebSocket to the browser's endpoint
-// on a loopback port, one message per text frame. Both send only the listed commands and refuse
-// the same parameters. Every target's flattened session shares the connection, and its messages
-// carry its `sessionId`. Any end of the connection, or a message the client cannot read, fails
-// every command still waiting and closes the connection.
+// The launched browser's debugging connection. The routing below is shared by three transports.
+// Two are the launched browser's: `--remote-debugging-pipe` (rulings 37 and 38b), where the
+// browser reads commands on descriptor 3 and writes replies and events on descriptor 4, each a
+// JSON message ended by a NUL byte; and, in port mode (ADR-0034, amended 2026-12-01), a WebSocket
+// to the browser's endpoint on a loopback port, one message per text frame. Both send only the
+// listed commands and refuse the same parameters. The third is the Companion relay
+// (companionRelay.ts), which has a list of its own. Every target's flattened session shares the
+// connection, and its messages carry its `sessionId`. Any end of the connection, or a message the
+// client cannot read, fails every command still waiting and closes the connection.
 
 // The stage-2 probe's client waited this long for a reply.
 export const DEFAULT_COMMAND_TIMEOUT_MS = 20_000
@@ -64,16 +65,19 @@ export interface CdpClientOptions {
 
 // What the routing hands a transport: each message's text as it arrived, and the reason the
 // connection ended or became unreadable.
-interface TransportSink {
+export interface TransportSink {
   message: (text: string) => void
   ended: (reason: string) => void
 }
 
 // A transport's two calls. `close` may be called more than once.
-interface Transport {
+export interface Transport {
   write: (text: string) => void
   close: () => void
 }
+
+// Why a command may not be sent, or null when it may.
+export type CommandRefusal = (method: CdpMethod, params: object) => Error | null
 
 interface Pending {
   method: CdpMethod
@@ -102,8 +106,16 @@ const NUL_BYTE = Buffer.from([NUL])
 // Browser-level events are filed under this key, beside each session's.
 const BROWSER = ''
 
-function codedError(message: string, code: string): Error {
+export function codedError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code })
+}
+
+const launchedBrowserRefusal: CommandRefusal = (method, params) => {
+  if (!LISTED.has(method)) {
+    return codedError(`${method} is not on the launched browser's command list`, 'CDP_NOT_LISTED')
+  }
+  const refused = REFUSED_PARAMS[method]?.find((key) => key in params)
+  return refused ? codedError(`${method} may not pass ${refused}`, 'CDP_PARAM_REFUSED') : null
 }
 
 function capitalized(text: string): string {
@@ -113,7 +125,7 @@ function capitalized(text: string): string {
 // The pipe's framing: NUL-terminated UTF-8 frames on descriptor 4, and the same on descriptor 3.
 export function createCdpClient(options: CdpClientOptions): CdpClient {
   const { toBrowser, fromBrowser, timeoutMs } = options
-  return createRoutedClient(timeoutMs, (sink) => {
+  return createRoutedClient(timeoutMs, launchedBrowserRefusal, (sink) => {
     const decoder = new TextDecoder('utf-8', { fatal: true })
     // The bytes of a frame whose NUL has not arrived yet.
     let partial: Buffer[] = []
@@ -186,7 +198,7 @@ const SOCKET_OPEN = 1
 
 // Port mode's connection to a socket that is already open: one CDP message per text frame.
 export function createCdpSocketClient(socket: CdpSocket, timeoutMs?: number): CdpClient {
-  return createRoutedClient(timeoutMs, (sink) => {
+  return createRoutedClient(timeoutMs, launchedBrowserRefusal, (sink) => {
     let closed = false
     socket.addEventListener('message', ({ data }) => {
       if (closed) return
@@ -268,10 +280,11 @@ export function connectCdpSocket(url: string, options: CdpSocketOptions = {}): P
   })
 }
 
-// The routing both transports share: request ids, replies, events by session, timeouts, and the
-// command list.
-function createRoutedClient(
+// The routing every transport shares: request ids, replies, events by session, timeouts, and the
+// refusal of a command that is not listed.
+export function createRoutedClient(
   timeoutMs: number | undefined,
+  refusal: CommandRefusal,
   open: (sink: TransportSink) => Transport
 ): CdpClient {
   const defaultTimeoutMs = timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS
@@ -360,11 +373,8 @@ function createRoutedClient(
     params: CdpParams<M>,
     { timeoutMs = defaultTimeoutMs }: CdpSendOptions = {}
   ): Promise<CdpResult<M>> {
-    if (!LISTED.has(method)) {
-      throw codedError(`${method} is not on the launched browser's command list`, 'CDP_NOT_LISTED')
-    }
-    const refused = REFUSED_PARAMS[method]?.find((key) => key in params)
-    if (refused) throw codedError(`${method} may not pass ${refused}`, 'CDP_PARAM_REFUSED')
+    const refused = refusal(method, params)
+    if (refused) throw refused
     if (endedBecause !== null || transport === null) {
       return Promise.reject(
         codedError(`${method} was not sent: ${endedBecause ?? 'not connected'}`, 'CDP_DISCONNECTED')

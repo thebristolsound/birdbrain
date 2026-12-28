@@ -1,6 +1,7 @@
 // The Companion's side of pairing and of a session, over whatever carries the messages (#2379): the
 // service itself, or a real request to the Capture Server.
 import {
+  COMPANION_PROTOCOL,
   createExchangeKeys,
   deriveCodeKey,
   derivePairingSecret,
@@ -75,6 +76,7 @@ export async function openCompanionSession(
   const key = await importPairingSecret(secret)
   const opening = { pairingId, companionNonce: randomNonce(), appNonce: '' }
   const answer = await app.openSession({
+    protocol: COMPANION_PROTOCOL,
     pairingId,
     nonce: opening.companionNonce,
     proof: await proveSession(key, 'companion', opening)

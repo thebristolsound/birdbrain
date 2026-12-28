@@ -2,6 +2,7 @@ import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
 import {
   checkPairing,
   checkSession,
+  COMPANION_PROTOCOL,
   createExchangeKeys,
   deriveCodeKey,
   derivePairingSecret,
@@ -108,6 +109,9 @@ export async function pairWithApp(code: string): Promise<PairingOutcome> {
   }
 }
 
+/** The app speaks another version than this copy of the Companion, so it answers nothing (D4). */
+export class ProtocolMismatchError extends Error {}
+
 interface Session {
   pairingId: string
   token: string
@@ -120,11 +124,13 @@ async function openSession({ pairingId, secret }: Pairing): Promise<Session | nu
   const key = await importPairingSecret(secret)
   const nonces = { pairingId, companionNonce: randomNonce(), appNonce: '' }
   const request: SessionOpen = {
+    protocol: COMPANION_PROTOCOL,
     pairingId,
     nonce: nonces.companionNonce,
     proof: await proveSession(key, 'companion', nonces)
   }
   const res = await post(PAIRING_ROUTES.session, request)
+  if (res.status === 409) throw new ProtocolMismatchError()
   if (!res.ok) return null
   const answer = (await res.json()) as SessionOpenAnswer
   const agreed = { ...nonces, appNonce: answer.nonce }
@@ -136,7 +142,8 @@ async function openSession({ pairingId, secret }: Pairing): Promise<Session | nu
 /**
  * The token to send with a request. Null when this browser is not paired, or when what answers on
  * the port does not know the pairing. The stored pairing is kept in the second case, because it
- * need not be the app that answered. Rejects when nothing answers.
+ * need not be the app that answered. Rejects when nothing answers, and with a ProtocolMismatchError
+ * when the app and this copy of the Companion do not match.
  *
  * `refused` is a token the app just turned down, so a session with it is not used again.
  */

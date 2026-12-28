@@ -68,7 +68,9 @@ import {
   SessionOpenSchema,
   type PairingService
 } from '@main/services/companionPairing'
+import { createCompanionRelay, parseJson, type CompanionRelay } from '@main/services/companionRelay'
 import { COMPANION_PROTOCOL, PAIRING_ROUTES } from '@shared/companionPairing'
+import { RELAY_PROOF_HEADER, RELAY_ROUTES } from '@shared/companionRelay'
 
 import { CAPTURE_SERVER_PORT, COMPANION_EXTENSION_ID } from '@shared/constants'
 import { effectiveIgnorePatternsForCase } from '@main/services/exclusionPolicy'
@@ -88,6 +90,8 @@ export interface CaptureServerDeps {
   // The browsers paired with the app (#2379). Main passes the instance the IPC handlers use. The
   // default holds no pairing, so it refuses every extension.
   pairing?: PairingService
+  // Drives a tab of a paired browser (#2379). A test passes one that breaks the rules.
+  relay?: CompanionRelay
 }
 
 const OPERATOR_NAME_REQUIRED_MSG =
@@ -181,6 +185,7 @@ export function createApp(deps: CaptureServerDeps): Hono {
   const { selectorLifecycle, captureLifecycle, token } = deps
   const vpnWarning = deps.vpnWarning ?? createVpnWarningService()
   const pairing = deps.pairing ?? createPairingService()
+  const relay = deps.relay ?? createCompanionRelay({ pairing })
   const app = new Hono()
   const requiredToken = token ?? getServerToken()
 
@@ -228,7 +233,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
         return undefined as unknown as string
       },
       allowMethods: ['GET', 'POST'],
-      allowHeaders: ['Content-Type', 'X-Birdbrain-Token']
+      allowHeaders: ['Content-Type', 'X-Birdbrain-Token', RELAY_PROOF_HEADER],
+      exposeHeaders: [RELAY_PROOF_HEADER]
     })
   )
 
@@ -248,6 +254,15 @@ export function createApp(deps: CaptureServerDeps): Hono {
     await next()
   })
 
+  // The version is read before anything else in the message, whose shape can differ with it (D4).
+  // Null when it is the app's own.
+  const otherProtocol = (c: Context, message: unknown): Response | null => {
+    const { protocol } = (message ?? {}) as { protocol?: unknown }
+    if (protocol === COMPANION_PROTOCOL) return null
+    const error = "The Companion's version does not match Birdbrain"
+    return c.json({ error, protocol: COMPANION_PROTOCOL }, 409)
+  }
+
   // Pairing and sessions (#2379). A refusal is the same 403 whichever check failed, so it does not
   // tell a wrong code from a used one, or a removed pairing from a wrong proof.
   const pairingRoute = <T>(
@@ -258,7 +273,10 @@ export function createApp(deps: CaptureServerDeps): Hono {
     app.post(path, bodyLimit({ maxSize: PAIRING_BODY_LIMIT }), async (c) => {
       const refused = (): Response => c.json({ error: 'Pairing refused' }, 403)
       if (c.req.header('Origin') !== COMPANION_ORIGIN) return refused()
-      const body = schema.safeParse(await c.req.json().catch(() => null))
+      const message: unknown = await c.req.json().catch(() => null)
+      const mismatch = path === PAIRING_ROUTES.session ? otherProtocol(c, message) : null
+      if (mismatch) return mismatch
+      const body = schema.safeParse(message)
       if (!body.success) return refused()
       try {
         const given = await answer(body.data)
@@ -272,6 +290,21 @@ export function createApp(deps: CaptureServerDeps): Hono {
   pairingRoute(PAIRING_ROUTES.start, PairingStartSchema, pairing.start)
   pairingRoute(PAIRING_ROUTES.session, SessionOpenSchema, pairing.openSession)
   pairingRoute(PAIRING_ROUTES.finish, PairingFinishSchema, pairing.finish)
+
+  // The relay (#2379). These need a session's token like any other route, and each message a proof
+  // of its own over its exact text. A refusal is unsigned, and the Companion ends the session on it.
+  for (const kind of ['open', 'step', 'close'] as const) {
+    app.post(RELAY_ROUTES[kind], async (c) => {
+      const text = await c.req.text()
+      const mismatch = kind === 'open' ? otherProtocol(c, parseJson(text)) : null
+      if (mismatch) return mismatch
+      const answer = await relay[kind](text, c.req.header(RELAY_PROOF_HEADER) ?? '')
+      if (!answer) return c.json({ error: 'Relay refused' }, 403)
+      c.header('Content-Type', 'application/json')
+      c.header(RELAY_PROOF_HEADER, answer.proof)
+      return c.body(answer.text)
+    })
+  }
 
   // Status endpoint — also tracks extension connection
   app.get('/api/status', (c) => {

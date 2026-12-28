@@ -671,6 +671,7 @@ export async function pullFromPeer(
           if (offered.length === 0) break
           const acceptance = acceptEntrySegment({
             caseDir,
+            caseId,
             member,
             fromIndex: storedCount,
             lines: bound === undefined ? offered : offered.slice(0, bound - storedCount + 1)

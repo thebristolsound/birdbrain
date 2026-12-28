@@ -17,7 +17,9 @@ import {
 import {
   appendFutureEntry,
   importedChainWithUnknownKey,
-  importedNewerChain
+  importedNewerChain,
+  importedNewerChainFromUnsigned,
+  importedUnknownKeyChainFromUnsigned
 } from '../../../helpers/futureManifestEntry'
 import { memberChainPath } from '../../../../src/packages/evidence-package-layout/index'
 
@@ -107,7 +109,7 @@ describe('acceptEntrySegment', () => {
 
   const stored = (): string => readFileSync(join(caseDir, memberChainPath(MEMBER_ID)), 'utf-8')
   const accept = (fromIndex: number, segment: string[]) =>
-    acceptEntrySegment({ caseDir, member, fromIndex, lines: segment })
+    acceptEntrySegment({ caseDir, caseId: CASE_ID, member, fromIndex, lines: segment })
 
   it('appends a verified first segment byte for byte and reports its head', () => {
     const segment = lines([exhibitBody(1), exhibitBody(2)])
@@ -308,9 +310,12 @@ describe('acceptEntrySegment', () => {
   // #1199: the member imported history from an installation on a newer build. The
   // entries before the unreadable one are signed by that installation's key, which
   // only the import after it carries, so stored alone they would read as broken.
+  // Unsigned ones would verify, and then be refused for naming the source Case.
   it.each([
     ['carries the key', importedNewerChain],
-    ['carries no key this build can use', importedChainWithUnknownKey]
+    ['carries no key this build can use', importedChainWithUnknownKey],
+    ['carries the key and it starts unsigned', importedNewerChainFromUnsigned],
+    ['carries no usable key and it starts unsigned', importedUnknownKeyChainFromUnsigned]
   ])(
     'stores nothing of an imported segment holding a newer entry, when its import %s',
     (_label, chain) => {

@@ -127,7 +127,7 @@ function printReport(dir: string, result: PackageVerifyResult): void {
         'build cannot read part of the manifest, so it makes no integrity claim\n' +
         'about the package either way. What it does say is narrower: every entry\n' +
         'up to and including the unreadable one sits where the chain says it does,\n' +
-        'with a hash that holds, and the key this package is checked against\n' +
+        'with a hash that holds, and the key that chain is checked against\n' +
         'vouches for the unreadable entry, by its own signature or through a later\n' +
         'import entry. Some signatures before it may not have been checked, and\n' +
         'nothing is said about the entries after it. Obtain the verifier\n' +

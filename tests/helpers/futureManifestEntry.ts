@@ -39,10 +39,12 @@ const NEWER_WRITER = {
 // (#1199, shape 1): that installation's readable entry and its unreadable one at
 // index 1, both signed by its own key, then the `import` that carries the key,
 // signed by the signing key currently initialised. `importFields` replaces
-// fields of the import; without its key the chain is shape 2.
+// fields of the import; without its key the chain is shape 2. `unsignedStart`
+// makes the readable entry the unsigned schema-1 form v1.0.0-beta.1 wrote.
 export function importedNewerChain(
   caseId: string,
-  importFields: Record<string, unknown> = {}
+  importFields: Record<string, unknown> = {},
+  { unsignedStart = false } = {}
 ): string[] {
   const source = generateKeyPairSync('rsa', {
     modulusLength: 2048,
@@ -51,8 +53,10 @@ export function importedNewerChain(
   })
   const signBySource = (hash: string): string =>
     createSign('sha256').update(hash).sign(source.privateKey, 'base64')
-  const steps: Array<[Record<string, unknown>, (hash: string) => string]> = [
-    [SCHEMA_2_CAPTURE_BODY, signBySource],
+  const steps: Array<[Record<string, unknown>, ((hash: string) => string) | null]> = [
+    unsignedStart
+      ? [{ ...SCHEMA_2_CAPTURE_BODY, schemaVersion: 1 }, null]
+      : [SCHEMA_2_CAPTURE_BODY, signBySource],
     [
       {
         ...SCHEMA_2_CAPTURE_BODY,
@@ -94,15 +98,29 @@ export function importedNewerChain(
     const full = { ...body, index, prevHash }
     const entryHash = createHash('sha256').update(canonicalStringify(full)).digest('hex')
     prevHash = entryHash
-    return JSON.stringify({ ...full, entryHash, signature: sign(entryHash) })
+    return JSON.stringify({ ...full, entryHash, ...(sign && { signature: sign(entryHash) }) })
   })
 }
 
 // The same chain closed by an `import` from a newer schema that names its key
 // in a field this build does not know (#1199, shape 2).
-export const importedChainWithUnknownKey = (caseId: string): string[] =>
-  importedNewerChain(caseId, {
-    sourcePublicKeyPem: undefined,
-    sourceKey: 'a key in a field from a later schema',
-    schemaVersion: MANIFEST_SCHEMA_VERSION + 1
-  })
+export const importedChainWithUnknownKey = (
+  caseId: string,
+  options: { unsignedStart?: boolean } = {}
+): string[] =>
+  importedNewerChain(
+    caseId,
+    {
+      sourcePublicKeyPem: undefined,
+      sourceKey: 'a key in a field from a later schema',
+      schemaVersion: MANIFEST_SCHEMA_VERSION + 1
+    },
+    options
+  )
+
+// Both chains with the unsigned first entry: it carries no signature to fail, so
+// it verifies under any key, though it is still the source Case's history.
+export const importedNewerChainFromUnsigned = (caseId: string): string[] =>
+  importedNewerChain(caseId, {}, { unsignedStart: true })
+export const importedUnknownKeyChainFromUnsigned = (caseId: string): string[] =>
+  importedChainWithUnknownKey(caseId, { unsignedStart: true })

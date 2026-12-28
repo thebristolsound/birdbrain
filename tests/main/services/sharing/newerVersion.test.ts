@@ -149,49 +149,55 @@ describe('an entry from a newer schema (#1512)', () => {
     expect(syncState.getSyncState(CASE_ID).phase).toBe('idle')
   })
 
-  it('stores nothing of imported history holding such an entry, then all of it (#1199)', async () => {
-    root = mkdtempSync(join(tmpdir(), 'bb-newer-imported-'))
-    const A = await peers.createPeer(root, 'alice', 'Alice Owner', 'AL')
-    const B = await peers.createPeer(root, 'bob', 'Bob Member', 'BO')
-    for (const peer of [A, B]) {
-      await peers.activate(peer)
-      peers.seedSharedCase(CASE_ID, A, [B])
+  it.each([
+    ['signed', false],
+    ['unsigned', true]
+  ])(
+    'stores nothing of imported history that starts %s and holds such an entry, then all of it (#1199)',
+    async (_label, unsignedStart) => {
+      root = mkdtempSync(join(tmpdir(), 'bb-newer-imported-'))
+      const A = await peers.createPeer(root, 'alice', 'Alice Owner', 'AL')
+      const B = await peers.createPeer(root, 'bob', 'Bob Member', 'BO')
+      for (const peer of [A, B]) {
+        await peers.activate(peer)
+        peers.seedSharedCase(CASE_ID, A, [B])
+      }
+
+      // Alice's Case began as an archive a newer Birdbrain wrote, so the entry at
+      // index 1 is signed by a key the import after it carries.
+      ceiling.value = ceiling.real
+      await peers.activate(A)
+      const caseDir = peers.caseDirOf(CASE_ID)
+      manifest.initManifest(caseDir)
+      appendFileSync(
+        join(caseDir, 'manifest.jsonl'),
+        future.importedNewerChain(CASE_ID, {}, { unsignedStart }).join('\n') + '\n'
+      )
+      peers.appendOwnChainLine(CASE_ID, peers.memberAddBody(CASE_ID, A, 'owner', A))
+      peers.appendOwnChainLine(CASE_ID, peers.memberAddBody(CASE_ID, B, 'member', A))
+      const ownerChain = peers.ownChainText(CASE_ID)
+      const source = peers.recordSource(CASE_ID, A)
+
+      await peers.activate(B)
+      const stopped = await peers.pull(CASE_ID, source)
+      expect(stopped.errors.map(({ kind, index }) => ({ kind, index }))).toEqual([
+        { kind: 'newer-version', index: 1 }
+      ])
+      expect(stopped.entriesReceived).toBe(0)
+      expect(peers.memberChainText(CASE_ID, A)).toBe('')
+      const walk = () => {
+        const dir = peers.caseDirOf(CASE_ID)
+        return manifest.readSharedCaseSnapshot(dir, manifest.readManifestSnapshot(dir)).verification
+      }
+      const broken = () => walk()?.findings.filter((f) => f.outcome === 'chain-broken') ?? []
+      expect(broken()).toEqual([])
+
+      ceiling.value = ceiling.real + 1
+      const resumed = await peers.pull(CASE_ID, source)
+      expect(resumed.errors).toEqual([])
+      expect(peers.memberChainText(CASE_ID, A)).toBe(ownerChain)
+      expect(walk()?.members.map((m) => m.installationId)).toContain(A.installationId)
+      expect(broken()).toEqual([])
     }
-
-    // Alice's Case began as an archive a newer Birdbrain wrote, so the entry at
-    // index 1 is signed by a key the import after it carries.
-    ceiling.value = ceiling.real
-    await peers.activate(A)
-    const caseDir = peers.caseDirOf(CASE_ID)
-    manifest.initManifest(caseDir)
-    appendFileSync(
-      join(caseDir, 'manifest.jsonl'),
-      future.importedNewerChain(CASE_ID).join('\n') + '\n'
-    )
-    peers.appendOwnChainLine(CASE_ID, peers.memberAddBody(CASE_ID, A, 'owner', A))
-    peers.appendOwnChainLine(CASE_ID, peers.memberAddBody(CASE_ID, B, 'member', A))
-    const ownerChain = peers.ownChainText(CASE_ID)
-    const source = peers.recordSource(CASE_ID, A)
-
-    await peers.activate(B)
-    const stopped = await peers.pull(CASE_ID, source)
-    expect(stopped.errors.map(({ kind, index }) => ({ kind, index }))).toEqual([
-      { kind: 'newer-version', index: 1 }
-    ])
-    expect(stopped.entriesReceived).toBe(0)
-    expect(peers.memberChainText(CASE_ID, A)).toBe('')
-    const walk = () => {
-      const dir = peers.caseDirOf(CASE_ID)
-      return manifest.readSharedCaseSnapshot(dir, manifest.readManifestSnapshot(dir)).verification
-    }
-    const broken = () => walk()?.findings.filter((f) => f.outcome === 'chain-broken') ?? []
-    expect(broken()).toEqual([])
-
-    ceiling.value = ceiling.real + 1
-    const resumed = await peers.pull(CASE_ID, source)
-    expect(resumed.errors).toEqual([])
-    expect(peers.memberChainText(CASE_ID, A)).toBe(ownerChain)
-    expect(walk()?.members.map((m) => m.installationId)).toContain(A.installationId)
-    expect(broken()).toEqual([])
-  })
+  )
 })

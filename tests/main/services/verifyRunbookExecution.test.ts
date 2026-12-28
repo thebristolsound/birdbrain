@@ -2391,6 +2391,52 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
   })
 
+  // A row is an exhibit whatever its id, and a list that is no list is not an empty one.
+  it.skipIf(!RUNS)('verify.sh and the runbook count the rows of the index', async () => {
+    const dir = await newCasePackage('no-evidence-rows')
+    const path = join(dir, 'evidence.json')
+    const good = readFileSync(path, 'utf-8')
+    const both = (text: string, failure: string, printed: string): void => {
+      writeFileSync(path, text)
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(`FAIL [step 5] manifest.jsonl holds no entries, ${failure}`)
+      expect(output).not.toContain(NO_EVIDENCE)
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({ status: 1, stdout: `${printed}\n` })
+      expect(verifyEvidencePackage(dir).pass).toBe(false)
+    }
+    const withLists = (lists: Record<string, unknown>): string =>
+      JSON.stringify({ ...(JSON.parse(good) as object), ...lists })
+    const listing = (lists: Record<string, unknown>, listed: string): void =>
+      both(
+        withLists(lists),
+        `but evidence.json lists ${listed}, so entries were removed from the chain`,
+        `CHAIN EMPTY: manifest.jsonl, but evidence.json lists ${listed}`
+      )
+    const unreadable = (text: string): void =>
+      both(
+        text,
+        'and the exhibits evidence.json lists could not be read',
+        'INDEX UNREADABLE: evidence.json'
+      )
+
+    // The shell drops line breaks at the end of a value and NUL bytes anywhere in it.
+    for (const id of ['', undefined, null, '\n', '\u0000', ' ']) {
+      listing({ captures: [{ id }] }, 'an exhibit with no id')
+      listing({ exhibits: [{ id }, { id }] }, 'an exhibit with no id')
+    }
+    listing({ captures: [{ id: 'b' }], exhibits: [{ id: '' }] }, 'an exhibit with no id, b')
+    listing({ captures: [{ id: 5 }], exhibits: [{ id: 'e' }] }, '5, e')
+    for (const exhibits of [false, null, {}, '', 0]) unreadable(withLists({ exhibits }))
+    for (const captures of [false, null, {}, undefined]) unreadable(withLists({ captures }))
+    unreadable(`${good}\n${good}`)
+
+    // Version 1 of the index has no list of exhibits.
+    writeFileSync(path, withLists({ schemaVersion: 1, exhibits: undefined }))
+    expect(runVerifyScript(dir).status).toBe(0)
+    expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+  })
+
   // Every value that is no Case id fails, in the entry and in the index, and so does no time.
   it.skipIf(!RUNS)('verify.sh and the runbook need a Case and a time in words', async () => {
     const dir = await newCasePackage('no-evidence-names')

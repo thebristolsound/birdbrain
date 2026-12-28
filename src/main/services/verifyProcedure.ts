@@ -108,12 +108,19 @@ export const VERIFY_RECIPES = {
   malformedTokenFilter:
     'select(.type == "timestamp" and has("tsaToken") and (.tsaToken | type) != "string")',
   // Run with `jq -rn`: the ids of the Exhibits the unsigned index lists, on one
-  // line, which is empty when it lists none (#2475). A file that is empty or has
-  // no list of captures is an error, never an index that lists none. Version 1
-  // of the index has no list of exhibits.
+  // line, which is empty when it lists none (#2475). A row whose id is absent or
+  // holds nothing a shell would keep is named in words, so a row always prints.
+  // A file that is empty, has no list of captures, or has `exhibits` that is no
+  // list is an error, never an index that lists none. Version 1 of the index has
+  // no `exhibits`.
   indexedExhibitsFilter: String.raw`[inputs]
   | if length != 1 or (.[0].captures | type) != "array" then error("no list of captures")
-    else [.[0] | .captures[], (.exhibits // [])[] | .id | tostring] | unique | join(", ") end`,
+    elif (.[0] | has("exhibits")) and (.[0].exhibits | type) != "array" then
+      error("exhibits is not a list")
+    else [.[0] | .captures[], (.exhibits // [])[]
+      | if .id == null then "" else .id | tostring end
+      | if any(explode[]; . > 32) then . else "an exhibit with no id" end]
+      | unique | join(", ") end`,
   // Run with `jq -rn`, the unsigned index slurped as $index and the export entry
   // as $entry. An empty chain has no hash that ties the entry to it, so the Case
   // both files name must do that. Prints the signed Case and time, or what is

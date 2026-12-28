@@ -357,6 +357,32 @@ export function getCaptureMatchingSelectors(captureId: string): Selector[] {
   return rows.map(rowToSelector)
 }
 
+/**
+ * Capture id -> the Selectors it matched, for every Capture of a Case in one read (#812).
+ * A Capture gets the Selectors, in the order, `getCaptureMatchingSelectors` gives it. A Capture
+ * with no match is absent, as a Selector with no match is from `getSelectorCaptureMatrix`.
+ */
+export function getMatchingSelectorsForCase(caseId: string): Record<string, Selector[]> {
+  // One bulk import gives its Selectors one created_at. The rowid keeps those in the order they
+  // matched, which is the order the read of one Capture finds them in.
+  const rows = getDb()
+    .prepare(
+      `SELECT s.*, sm.capture_id AS matched_capture_id
+       FROM captures c
+       JOIN selector_matches sm ON sm.capture_id = c.id
+       JOIN selectors s ON s.id = sm.selector_id
+       WHERE c.case_id = ?
+       ORDER BY s.created_at DESC, sm.rowid`
+    )
+    .all(caseId) as Array<Record<string, unknown>>
+
+  const matches: Record<string, Selector[]> = {}
+  for (const row of rows) {
+    ;(matches[row.matched_capture_id as string] ??= []).push(rowToSelector(row))
+  }
+  return matches
+}
+
 function rowToSelector(row: Record<string, unknown>): Selector {
   return {
     id: row.id as string,

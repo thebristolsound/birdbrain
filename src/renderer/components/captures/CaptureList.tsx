@@ -1,10 +1,10 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { ArrowUpDown, Filter, Crosshair, X, Check } from 'lucide-react'
-import { useQuery, useQueries } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'motion/react'
 import {
   capturesQueryOptions,
-  captureMatchingSelectorsQueryOptions
+  captureMatchingSelectorsForCaseQueryOptions
 } from '@renderer/lib/api/captures'
 import { tagsQueryOptions, tagUsageCountsForCaseQueryOptions } from '@renderer/lib/api/tags'
 import { ReadFailed, Skeleton, failedRead } from '@renderer/components/ui'
@@ -36,7 +36,6 @@ import {
 import { useCaptureListFilters } from '@renderer/components/captures/useCaptureListFilters'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import type { CaptureView } from '@renderer/components/captures/useCaptureView'
-import type { Selector } from '@shared/types'
 
 interface CaptureListProps {
   caseId: string
@@ -93,25 +92,12 @@ export function CaptureList({
   const nowTick = useTimeTick(60_000)
   const nowMs = useMemo(() => Date.now(), [nowTick])
 
-  // Batch-fetch matching selectors for all captures (avoids N+1 per CaptureItem)
-  const matchingSelectorsResults = useQueries({
-    queries: captures.map((cap) => captureMatchingSelectorsQueryOptions(cap.id))
-  })
-  const matchingSelectorsMap = useMemo(() => {
-    const map = new Map<string, Selector[]>()
-    // A row missing from the map is one whose read has not answered.
-    captures.forEach((cap, i) => {
-      const read = matchingSelectorsResults[i]
-      if (read && !read.isPending) map.set(cap.id, read.data ?? [])
-    })
-    return map
-  }, [captures, matchingSelectorsResults])
+  // One read for the whole Case, whatever its size and whatever the list is narrowed to (#812).
+  const matchesRead = useQuery(captureMatchingSelectorsForCaseQueryOptions(caseId))
 
   // These cost a row its star or its Selector badge and not the row, so they show above the rows,
   // one notice for each kind: a single one would name only the first that failed.
-  const matchesFailure = failedRead(
-    ...matchingSelectorsResults.map((read) => ['matching selectors', read] as const)
-  )
+  const matchesFailure = failedRead(['matching selectors', matchesRead])
 
   // Sort & filter state
   const {
@@ -505,8 +491,8 @@ export function CaptureList({
                   onToggleMultiSelect={(e) => handleCheckboxClick(cap.id, e)}
                   isFavorite={favorites.has(cap.id)}
                   onToggleFavorite={favoritesUnread ? undefined : () => toggleFavorite(cap.id)}
-                  matchingSelectors={matchingSelectorsMap.get(cap.id)}
-                  selectorsReading={!matchingSelectorsMap.has(cap.id)}
+                  matchingSelectors={matchesRead.data?.[cap.id]}
+                  selectorsReading={matchesRead.isPending}
                   filterSelectorIds={activeSelectorFilters}
                 />
               </EntityContextMenu>

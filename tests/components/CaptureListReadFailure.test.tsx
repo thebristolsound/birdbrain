@@ -41,7 +41,7 @@ const locked = async (): Promise<never> => {
 
 let list: ReturnType<typeof vi.fn>
 let listFavorites: ReturnType<typeof vi.fn>
-let getMatchingSelectors: ReturnType<typeof vi.fn>
+let matchingSelectorsForCase: ReturnType<typeof vi.fn>
 let listTags: ReturnType<typeof vi.fn>
 let toggleFavorite: ReturnType<typeof vi.fn>
 let setFavoriteMany: ReturnType<typeof vi.fn>
@@ -68,7 +68,7 @@ beforeEach(() => {
   stubMatchMedia()
   list = vi.fn(async () => CAPTURES)
   listFavorites = vi.fn(async () => ['cap-a'])
-  getMatchingSelectors = vi.fn(async (id: string) => (id === 'cap-a' ? [ACME] : []))
+  matchingSelectorsForCase = vi.fn(async () => ({ 'cap-a': [ACME] }))
   listTags = vi.fn(async () => TAGS)
   toggleFavorite = vi.fn(async () => true)
   setFavoriteMany = vi.fn(async () => ({ affected: 2 }))
@@ -76,7 +76,7 @@ beforeEach(() => {
     captures: {
       list,
       listFavorites,
-      getMatchingSelectors,
+      matchingSelectorsForCase,
       toggleFavorite,
       setFavoriteMany,
       getThumbnail: vi.fn(async () => null)
@@ -278,15 +278,17 @@ describe('CaptureList when a later read of the favorites fails', () => {
 
 describe('CaptureList when a selector-match read fails', () => {
   it('says so above the rows, and draws the badge after a Retry', async () => {
-    getMatchingSelectors.mockImplementationOnce(locked)
+    matchingSelectorsForCase.mockImplementationOnce(locked)
     renderList()
 
     const notice = await screen.findByTestId('read-failed')
     expect(notice.textContent).toContain('Failed to load matching selectors: database is locked')
     expect(screen.getByText('Acme quarterly')).toBeTruthy()
+    expect(matchingSelectorsForCase).toHaveBeenCalledTimes(1)
 
     fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
     expect((await screen.findByTestId('capture-item-selector-name')).textContent).toBe('acme')
+    expect(matchingSelectorsForCase).toHaveBeenCalledTimes(2)
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 })
@@ -294,7 +296,7 @@ describe('CaptureList when a selector-match read fails', () => {
 describe('CaptureList when the favorites and the selector matches both fail', () => {
   it('names each failure, and each Retry reads only its own', async () => {
     listFavorites.mockImplementationOnce(locked)
-    getMatchingSelectors.mockImplementationOnce(locked)
+    matchingSelectorsForCase.mockImplementationOnce(locked)
     renderList()
 
     await waitFor(() => expect(screen.getAllByTestId('read-failed')).toHaveLength(2))
@@ -314,29 +316,31 @@ describe('CaptureList when the favorites and the selector matches both fail', ()
 })
 
 describe('CaptureList while the selector matches are being read', () => {
-  it('holds a blank chip in each row until its read answers', async () => {
+  it('holds a blank chip in every row until the one read answers', async () => {
     let answer = () => {}
-    getMatchingSelectors.mockImplementation((id: string) =>
-      id === 'cap-a'
-        ? new Promise<Selector[]>((resolve) => (answer = () => resolve([])))
-        : Promise.resolve([])
+    matchingSelectorsForCase.mockImplementation(
+      () => new Promise((resolve) => (answer = () => resolve({})))
     )
     renderList()
     await screen.findByText('Acme quarterly')
+    const titles = ['Acme quarterly', 'Unrelated notice']
     const line = (title: string) =>
       within(
         screen.getByText(title).closest<HTMLElement>('[data-testid="capture-item"]')!
       ).getByTestId('capture-item-chip-line')
+    const strut = (title: string) => within(line(title)).getByTestId('capture-item-chip-strut')
 
-    // The other row has no match, and says nothing of one.
-    await waitFor(() => expect(line('Unrelated notice').getAttribute('aria-busy')).toBe('false'))
-    const strut = () => within(line('Acme quarterly')).getByTestId('capture-item-chip-strut')
-    expect(line('Acme quarterly').getAttribute('aria-busy')).toBe('true')
-    expect(strut().className).not.toContain('invisible')
+    for (const title of titles) {
+      expect(line(title).getAttribute('aria-busy')).toBe('true')
+      expect(strut(title).className).not.toContain('invisible')
+    }
 
     await act(async () => answer())
-    await waitFor(() => expect(line('Acme quarterly').getAttribute('aria-busy')).toBe('false'))
-    expect(strut().className).toContain('invisible')
+    // Neither row has a match, and neither says anything of one.
+    for (const title of titles) {
+      await waitFor(() => expect(line(title).getAttribute('aria-busy')).toBe('false'))
+      expect(strut(title).className).toContain('invisible')
+    }
   })
 })
 

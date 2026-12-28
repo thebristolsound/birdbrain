@@ -16,7 +16,7 @@ import {
   captureContentQueryOptions,
   captureThumbnailQueryOptions,
   captureMhtmlUrlQueryOptions,
-  captureMatchingSelectorsQueryOptions,
+  captureMatchingSelectorsForCaseQueryOptions,
   captureFavoritesQueryOptions,
   searchQueryOptions,
   useCapturesMutations
@@ -86,7 +86,7 @@ function installBirdbrainMock() {
       getContent: fn(),
       getThumbnail: fn(),
       getMhtmlUrl: fn(),
-      getMatchingSelectors: fn(),
+      matchingSelectorsForCase: fn(),
       listFavorites: fn(),
       delete: fn(),
       toggleFavorite: fn(),
@@ -96,7 +96,8 @@ function installBirdbrainMock() {
         failedIds: [],
         manifest: { baseIndex: 0, committedEntries: 1 }
       }),
-      setFavoriteMany: vi.fn().mockResolvedValue({ affected: 2 })
+      setFavoriteMany: vi.fn().mockResolvedValue({ affected: 2 }),
+      duplicate: vi.fn()
     },
     recapture: { enqueue: fn(), queueStatus: fn(), enqueueCaptures: fn() },
     egress: quietVpnWarning(),
@@ -221,8 +222,11 @@ describe('queryOptions queryFns', () => {
     await captureMhtmlUrlQueryOptions('cap1').queryFn?.({} as never)
     expect(api.captures.getMhtmlUrl).toHaveBeenCalledWith('cap1')
 
-    await captureMatchingSelectorsQueryOptions('cap1').queryFn?.({} as never)
-    expect(api.captures.getMatchingSelectors).toHaveBeenCalledWith('cap1')
+    const matchOpts = captureMatchingSelectorsForCaseQueryOptions('c1')
+    expect(matchOpts.enabled).toBe(true)
+    await matchOpts.queryFn?.({} as never)
+    expect(api.captures.matchingSelectorsForCase).toHaveBeenCalledWith('c1')
+    expect(captureMatchingSelectorsForCaseQueryOptions('').enabled).toBe(false)
 
     await captureFavoritesQueryOptions('c1').queryFn?.({} as never)
     expect(api.captures.listFavorites).toHaveBeenCalledWith('c1')
@@ -418,6 +422,26 @@ describe('useCapturesMutations', () => {
     })
     expect(invalidatedKeys(invalidate)).toContainEqual(['captures', 'favorites', 'c1'])
     expect(invalidatedKeys(invalidate)).toContainEqual(['captures', 'c1'])
+  })
+})
+
+// A copy sends no new-Capture event, so its row gets its Selector chip from this alone (#812).
+describe('useCapturesMutations.duplicate', () => {
+  it.each([
+    ['duplicated', 1],
+    ['rejected', 0]
+  ])('marks the selector matches stale %s: %i time(s)', async (status, times) => {
+    api.captures.duplicate.mockResolvedValue({ status })
+    const { invalidate, wrapper } = setup()
+    const { result } = renderHook(() => useCapturesMutations('c1'), { wrapper })
+
+    await act(async () => {
+      await result.current.duplicate.mutateAsync('cap1')
+    })
+    const matchKeys = invalidatedKeys(invalidate).filter(
+      (key) => JSON.stringify(key) === JSON.stringify(['captures', 'matchingSelectors', 'c1'])
+    )
+    expect(matchKeys).toHaveLength(times)
   })
 })
 
@@ -709,6 +733,8 @@ describe('useSelectorsMutations', () => {
       expect(keys).toContainEqual(['selectors', 'coverage', 'c1'])
       // Not a prefix of ['selectors', 'c1'], so it needs its own line (#1203).
       expect(keys).toContainEqual(['selectors', 'matchingCaptures', 'c1'])
+      // The captures list draws its Selector chips from this one (#812).
+      expect(keys).toContainEqual(['captures', 'matchingSelectors', 'c1'])
     }
   })
 })

@@ -96,6 +96,7 @@ export function useSelectorsMutations(caseId: string, { toast }: { toast?: false
     queryClient.invalidateQueries({ queryKey: queryKeys.selectorCoverage(caseId) })
     queryClient.invalidateQueries({ queryKey: queryKeys.selectorCaptureMatrix(caseId) })
     queryClient.invalidateQueries({ queryKey: queryKeys.selectorMatchingCapturesAll(caseId) })
+    queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
   }
 
   const create = useMutation({

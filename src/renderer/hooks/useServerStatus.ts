@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import type { QueryKey } from '@tanstack/react-query'
 import { useAppStore } from '@renderer/stores/appStore'
 import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
@@ -15,20 +16,23 @@ import { router } from '@renderer/router'
 import { followDeepLink } from '@renderer/lib/deepLink'
 import type { Capture } from '@shared/types'
 
-// Only a list that was read gains the row: one Capture cached alone would pass for the whole list
-// and clear a failed read (#683). An unread list is read again instead. That joins a first read
-// already under way, which may have run before this Capture was stored, so a second one follows.
-function addToCapturesRead(capture: Capture) {
-  const queryKey = queryKeys.captures(capture.caseId)
-  const state = queryClient.getQueryState<Capture[]>(queryKey)
-  if (state?.data) {
-    queryClient.setQueryData<Capture[]>(queryKey, [capture, ...state.data])
-    return
-  }
-  const joined = state?.fetchStatus === 'fetching'
+// Marks a read stale after a Capture was stored. An invalidation joins a first read already under
+// way, which may have run before the Capture was stored, so a second one follows that read.
+function readAgain(queryKey: QueryKey) {
+  const state = queryClient.getQueryState(queryKey)
+  const joined = state?.data === undefined && state?.fetchStatus === 'fetching'
   void queryClient.invalidateQueries({ queryKey }).then(() => {
     if (joined) void queryClient.invalidateQueries({ queryKey })
   })
+}
+
+// Only a list that was read gains the row: one Capture cached alone would pass for the whole list
+// and clear a failed read (#683). An unread list is read again instead.
+function addToCapturesRead(capture: Capture) {
+  const queryKey = queryKeys.captures(capture.caseId)
+  const captures = queryClient.getQueryData<Capture[]>(queryKey)
+  if (captures) queryClient.setQueryData<Capture[]>(queryKey, [capture, ...captures])
+  else readAgain(queryKey)
 }
 
 export function useServerStatus() {
@@ -85,6 +89,8 @@ export function useServerStatus() {
 
     const unsubNewCapture = window.birdbrain.onNewCapture((capture: Capture) => {
       addToCapturesRead(capture)
+      // The new row's Selector chip comes from the one read of the Case's matches (#812).
+      readAgain(queryKeys.captureMatchingSelectorsForCase(capture.caseId))
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
       // A capture arriving while the dashboard is open must land in its
       // cross-case feed (#403); nothing else remounts it.
@@ -124,6 +130,7 @@ export function useServerStatus() {
       // (#829). Leaving it out showed pre-rescan membership beside a count the
       // three keys above had already moved.
       queryClient.invalidateQueries({ queryKey: queryKeys.selectorCaptureMatrix(caseId) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
     })
 
     // A Shared Case moved in the main process (#1810, #1881): a join made a
@@ -135,6 +142,7 @@ export function useServerStatus() {
     const unsubSharingChanged = window.birdbrain.onSharingChanged(({ caseId }) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.cases })
       queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
       queryClient.invalidateQueries({ queryKey: queryKeys.exhibitInventory(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.manifestSnapshot(caseId) })

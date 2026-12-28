@@ -84,7 +84,7 @@ function emptyCase() {
     captures: {
       list: vi.fn(async () => []),
       listFavorites: vi.fn(async () => []),
-      getMatchingSelectors: vi.fn(async () => []),
+      matchingSelectorsForCase: vi.fn(async () => ({})),
       getThumbnail: vi.fn(async () => null)
     }
   })
@@ -96,7 +96,7 @@ beforeEach(() => {
     captures: {
       list: vi.fn(async () => CAPTURES),
       listFavorites: vi.fn(async () => []),
-      getMatchingSelectors: vi.fn(async () => []),
+      matchingSelectorsForCase: vi.fn(async () => ({})),
       getThumbnail: vi.fn(async () => null)
     }
   })
@@ -289,9 +289,9 @@ describe('CaptureList narrowing strip', () => {
       captures: {
         list: vi.fn(async () => CAPTURES),
         listFavorites: vi.fn(async () => []),
-        getMatchingSelectors: vi.fn(async (captureId: string) =>
-          captureId === 'cap-b' ? [selector('sel-2', 'newer'), selector('sel-1', 'older')] : []
-        ),
+        matchingSelectorsForCase: vi.fn(async () => ({
+          'cap-b': [selector('sel-2', 'newer'), selector('sel-1', 'older')]
+        })),
         getThumbnail: vi.fn(async () => null)
       }
     })

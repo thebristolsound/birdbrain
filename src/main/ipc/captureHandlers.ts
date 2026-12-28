@@ -75,7 +75,7 @@ type CaptureChannel =
   | 'captures:testHttp'
   | 'captures:getContent'
   | 'captures:getThumbnail'
-  | 'captures:getMatchingSelectors'
+  | 'captures:matchingSelectorsForCase'
   | 'captures:toggleFavorite'
   | 'captures:isFavorite'
   | 'captures:listFavorites'
@@ -300,9 +300,9 @@ export function captureHandlers({
       }
     },
 
-    // Captures - get matching selectors
-    'captures:getMatchingSelectors': (_, captureId) =>
-      selectorRepo.getCaptureMatchingSelectors(captureId),
+    // Captures - matching selectors of every capture in a case
+    'captures:matchingSelectorsForCase': (_, caseId) =>
+      selectorRepo.getMatchingSelectorsForCase(caseId),
 
     // Captures - favorites
     'captures:toggleFavorite': (_, captureId) => captureRepo.toggleFavorite(captureId),

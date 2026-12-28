@@ -7,9 +7,10 @@ import { useState, type ReactNode } from 'react'
 // Hoisted: the factories run while IndicatorsView's import graph is still
 // loading, which is before a plain top-level const would be initialised.
 const notifyError = vi.hoisted(() => vi.fn())
+const notifyWarn = vi.hoisted(() => vi.fn())
 
 vi.mock('@renderer/lib/notify', () => ({
-  notify: { error: notifyError, warn: vi.fn(), success: vi.fn(), info: vi.fn() }
+  notify: { error: notifyError, warn: notifyWarn, success: vi.fn(), info: vi.fn() }
 }))
 
 import { IndicatorsView } from '@renderer/components/data/IndicatorsView'
@@ -88,6 +89,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   notifyError.mockReset()
+  notifyWarn.mockReset()
 })
 
 // The IOC browser that was the whole Data screen before #1149; these tests
@@ -204,7 +206,7 @@ describe('IndicatorsView', () => {
   })
 
   it('runs the whole-case reprocess from its header and refreshes', async () => {
-    const reprocess = vi.fn(async () => ({ processed: 2 }))
+    const reprocess = vi.fn(async () => ({ processed: 2, failed: [] }))
     fakeBridge({
       extractedData: {
         categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
@@ -218,6 +220,56 @@ describe('IndicatorsView', () => {
     renderExplorer()
     fireEvent.click(await screen.findByRole('button', { name: /Reprocess/ }))
     await waitFor(() => expect(reprocess).toHaveBeenCalledWith('case1'))
+  })
+
+  it('warns when a reprocess could not process some Captures', async () => {
+    const reprocess = vi.fn(async () => ({ processed: 5, failed: ['cap-1'] }))
+    fakeBridge({
+      extractedData: {
+        categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
+        subcategories: vi.fn(async () => []),
+        items: vi.fn(async () => []),
+        count: vi.fn(async () => 1),
+        search: vi.fn(async () => []),
+        reprocess
+      }
+    })
+    renderExplorer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }))
+    await waitFor(() => expect(notifyWarn).toHaveBeenCalledOnce())
+    // Exact match: the message holds counts only, never which Capture failed.
+    expect(notifyWarn).toHaveBeenCalledWith(
+      "Couldn't reprocess 1 of 5 captures: the stored page was not found or couldn't be processed",
+      { code: 'captureLifecycle.reprocess_failed' }
+    )
+
+    notifyWarn.mockClear()
+    reprocess.mockResolvedValue({ processed: 1, failed: ['cap-1'] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }))
+    await waitFor(() => expect(notifyWarn).toHaveBeenCalledOnce())
+    expect(notifyWarn).toHaveBeenCalledWith(
+      "Couldn't reprocess 1 of 1 capture: the stored page was not found or couldn't be processed",
+      { code: 'captureLifecycle.reprocess_failed' }
+    )
+  })
+
+  it('says nothing when a reprocess processed every Capture', async () => {
+    const reprocess = vi.fn(async () => ({ processed: 2, failed: [] }))
+    fakeBridge({
+      extractedData: {
+        categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
+        subcategories: vi.fn(async () => []),
+        items: vi.fn(async () => []),
+        count: vi.fn(async () => 1),
+        search: vi.fn(async () => []),
+        reprocess
+      }
+    })
+    renderExplorer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }))
+    await waitFor(() => expect(reprocess).toHaveBeenCalledOnce())
+    expect(await screen.findByRole('button', { name: 'Reprocess' })).toBeTruthy()
+    expect(notifyWarn).not.toHaveBeenCalled()
   })
 
   it('explains the empty state when nothing has been extracted', async () => {

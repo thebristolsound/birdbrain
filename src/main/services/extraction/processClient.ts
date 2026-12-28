@@ -5,6 +5,7 @@ import type {
   ExtractionErrorInfo,
   ExtractionReplyMessage,
   ExtractionRequest,
+  NoHtmlReason,
   ProcessReplyMessage,
   ProcessRequestMessage
 } from '@main/services/extraction/processHandler'
@@ -22,6 +23,7 @@ export type ExtractionOutcome =
   | {
       ok: true
       rows: ExtractedDatum[]
+      noHtml?: NoHtmlReason
       durationMs: number
       fieldBuild?: ExtractionReplyMessage['fieldBuild']
     }
@@ -103,6 +105,7 @@ function extractionOutcome(settlement: Settlement): ExtractionOutcome {
     ? {
         ok: true,
         rows: reply.rows,
+        ...(reply.noHtml ? { noHtml: reply.noHtml } : {}),
         durationMs: reply.durationMs,
         ...(reply.fieldBuild ? { fieldBuild: reply.fieldBuild } : {})
       }

@@ -451,7 +451,7 @@ export interface CaptureLifecycle {
   // are outcomes, not throws; see DuplicateCaptureRefusal.
   duplicate: (captureId: string) => Promise<DuplicateCaptureResult>
   verify: (captureId: string) => Promise<HashVerification>
-  reprocessCase: (caseId: string) => Promise<{ processed: number }>
+  reprocessCase: (caseId: string) => Promise<{ processed: number; failed: string[] }>
 }
 
 // Thrown by deleteMany before any write when an id's row lives in another case.
@@ -1295,13 +1295,20 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   // Page decoding, extraction, and field indexing run in the utility process;
   // this side names the stored files and writes the rows. Diagnostics records
   // the process-measured duration for each operation, not main-process blocking time.
+  // Resolves true when the extraction succeeded (or there is no extractor to run),
+  // false when it failed; the error is logged here, not thrown. A reprocess also resolves
+  // false when the page file is gone by the time it is read, when it is empty or damaged,
+  // and when a page that yields no HTML would clear rows an earlier read found. In the last
+  // two any rows stay. A sound page with no HTML and no rows is no failure, because a
+  // Capture of an image or an XHTML page is one.
   async function runCaptureProcessing(
     captureId: string,
     caseId: string,
-    url: string
-  ): Promise<void> {
+    url: string,
+    { reprocess = false } = {}
+  ): Promise<boolean> {
     const { extraction } = deps
-    if (!extraction) return
+    if (!extraction) return true
     try {
       const outcome = await extraction.extract({
         mhtmlPath: store.artifactPaths(caseId, captureId, 'mhtml').abs,
@@ -1314,9 +1321,27 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       // Capture deleted while its extraction ran gets no rows.
       if (captureRepo.getCapture(captureId)) {
         saveFieldBuild(captureId, url, outcome.fieldBuild)
-        if (outcome.ok) extractedDataRepo.insertExtractedData(captureId, caseId, url, outcome.rows)
+        if (outcome.ok) {
+          // The log keeps an error's code and drops its message, so the code is the reason.
+          if (reprocess && outcome.noHtml === 'unreadable-page') {
+            throw Object.assign(new Error('The stored page is empty or damaged'), {
+              code: 'EXTRACTION_PAGE_UNREADABLE'
+            })
+          }
+          if (
+            reprocess &&
+            outcome.noHtml === 'empty-page' &&
+            extractedDataRepo.hasExtractedDataForCapture(captureId)
+          ) {
+            throw Object.assign(new Error('The stored page holds no HTML'), {
+              code: 'EXTRACTION_PAGE_NO_HTML'
+            })
+          }
+          extractedDataRepo.replaceExtractedDataForCapture(captureId, caseId, url, outcome.rows)
+        }
       }
       if (!outcome.ok) throw outcome.error
+      return !(reprocess && outcome.noHtml === 'no-file')
     } catch (err) {
       logger.error(
         'captureLifecycle',
@@ -1324,6 +1349,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         { captureId: ident(captureId) },
         err
       )
+      return false
     }
   }
 
@@ -2368,15 +2394,30 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
 
     async reprocessCase(caseId) {
       const captures = captureRepo.listCaptures(caseId)
+      const failed: string[] = []
       for (const cap of captures) {
         await new Promise<void>((resolve) => setImmediate(resolve))
         // Swallow per-capture errors so one bad capture doesn't poison the batch.
         try {
-          // Always clear first so legacy rows don't linger when a capture has no
-          // readable source file anymore.
-          extractedDataRepo.deleteExtractedDataForCapture(cap.id)
-          await runCaptureProcessing(cap.id, caseId, cap.url)
+          // Deleted since the list was read: there is nothing left to reprocess.
+          if (!captureRepo.getCapture(cap.id)) continue
+          // A Capture with no stored page has nothing to re-read: clear its stale rows
+          // and report it. Otherwise runCaptureProcessing replaces the rows only when
+          // extraction succeeds, so the old data stays if the page cannot be read.
+          // With no page to decode, the search build runs in the main process and only
+          // records that the page is gone, which takes the Capture's fields out of search.
+          const hasSource =
+            existsSync(store.artifactPaths(caseId, cap.id, 'mhtml').abs) ||
+            existsSync(store.artifactPaths(caseId, cap.id, 'html').abs)
+          if (!hasSource) {
+            extractedDataRepo.deleteExtractedDataForCapture(cap.id)
+            runFieldBuild(cap.id, cap.url)
+            failed.push(cap.id)
+          } else if (!(await runCaptureProcessing(cap.id, caseId, cap.url, { reprocess: true }))) {
+            failed.push(cap.id)
+          }
         } catch (err) {
+          failed.push(cap.id)
           logger.error(
             'captureLifecycle',
             'captureLifecycle.reprocess_failed',
@@ -2397,7 +2438,12 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           )
         }
       }
-      return { processed: captures.length }
+      // A Capture deleted at any point while the batch ran is in neither count.
+      const remaining = new Set(captureRepo.listCaptures(caseId).map(({ id }) => id))
+      return {
+        processed: captures.filter(({ id }) => remaining.has(id)).length,
+        failed: failed.filter((id) => remaining.has(id))
+      }
     }
   }
   return lifecycle

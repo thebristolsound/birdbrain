@@ -12,7 +12,12 @@ import { createCaptureLifecycle, type CaptureLifecycle } from '@main/services/ca
 import type { CaptureLifecycleDeps } from '@main/services/captureLifecycle'
 import { createCaptureStore } from '@main/services/captureStore'
 import { getStorageRoot } from '@main/services/storage'
-import { getExhibitSearchBuild } from '@main/services/db/searchFieldRepo'
+import {
+  getExhibitSearchBuild,
+  listExhibitsNeedingFields,
+  searchCaseFields
+} from '@main/services/db/searchFieldRepo'
+import { FIELD_EXTRACTOR_VERSION } from '@main/services/search/fieldExtractor'
 import { ensureCaseFields } from '@main/services/search/fieldIndex'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import * as dataExtractor from '@main/services/dataExtractor'
@@ -63,6 +68,17 @@ function storedRows(captureId: string): string[] {
       .prepare('SELECT category, subcategory, value FROM extracted_data WHERE capture_id = ?')
       .all(captureId) as { category: string; subcategory: string; value: string }[]
   )
+}
+
+function storedFieldCount(captureId: string): number {
+  const row = getDb()
+    .prepare('SELECT COUNT(*) AS n FROM exhibit_search_fields WHERE exhibit_id = ?')
+    .get(captureId) as { n: number }
+  return row.n
+}
+
+function sourceMissingWarnings(): number {
+  return readRecentEntries(50).filter((e) => e.code === 'searchFields.source_missing').length
 }
 
 function extractionFailures(): number {
@@ -148,6 +164,17 @@ describe('capture extraction through the utility process', () => {
     expect(decode).not.toHaveBeenCalled()
   })
 
+  it('ingest logs no failure for a page the process cannot read', async () => {
+    const { client, requests } = recordingClient()
+    const { capture } = await ingestFixture(lifecycleWith(client), POPE, 'https://a.example.org/1')
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    requests[0].settle({ ok: true, rows: [], noHtml: 'unreadable-page', durationMs: 5 })
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(getCapture(capture.id)?.id).toBe(capture.id)
+    expect(extractionFailures()).toBe(0)
+  })
+
   it('reprocess sends each Capture to the process client and never extracts here', async () => {
     const extract = vi.spyOn(dataExtractor, 'extractData')
     const decode = vi.spyOn(mhtmlDecoder, 'extractHtmlFromMhtml')
@@ -165,7 +192,7 @@ describe('capture extraction through the utility process', () => {
       expect(request.mhtmlPath).toContain(capture.id)
       settle({ ok: true, rows: CANNED_ROWS, durationMs: 1 })
     }
-    expect(await reprocess).toEqual({ processed: 2 })
+    expect(await reprocess).toEqual({ processed: 2, failed: [] })
     expect(storedRows(first.id)).toEqual(rowKeys(CANNED_ROWS))
     expect(storedRows(second.id)).toEqual(rowKeys(CANNED_ROWS))
     expect(extract).not.toHaveBeenCalled()
@@ -184,6 +211,38 @@ describe('capture extraction through the utility process', () => {
       expect(getExhibitSearchBuild(capture.id)?.outcome).toBe('built')
     })
   }
+
+  it('reprocess drops a Capture whose stored page is gone from search and warns once', async () => {
+    const lifecycle = lifecycleWith(inProcessExtraction())
+    const { capture: pope } = await ingestFixture(lifecycle, POPE, 'https://a.example.org/p')
+    const { capture: iran } = await ingestFixture(lifecycle, IRAN, 'https://a.example.org/i')
+    for (const { id } of [pope, iran]) {
+      await vi.waitFor(() => expect(getExhibitSearchBuild(id)?.outcome).toBe('built'))
+    }
+    const hitIds = (query: string) =>
+      searchCaseFields(caseId, query).hits.map((hit) => hit.exhibitId)
+    expect(hitIds('cnn.com/tech/security')).toContain(pope.id)
+
+    const store = createCaptureStore({ getRoot: getStorageRoot })
+    rmSync(store.artifactPaths(caseId, pope.id, 'mhtml').abs)
+
+    // The second pass finds the page still missing: same result, no further warning.
+    for (let pass = 0; pass < 2; pass += 1) {
+      expect(await lifecycle.reprocessCase(caseId)).toEqual({ processed: 2, failed: [pope.id] })
+      expect(getExhibitSearchBuild(pope.id)?.outcome).toBe('no-source')
+      expect(searchCaseFields(caseId, 'cnn.com/tech/security')).toEqual({
+        hits: [],
+        unavailable: [],
+        truncated: false
+      })
+      expect(storedFieldCount(pope.id)).toBe(0)
+      expect(storedRows(pope.id)).toEqual([])
+      expect(listExhibitsNeedingFields(caseId, FIELD_EXTRACTOR_VERSION)).toEqual([pope.id])
+      expect(sourceMissingWarnings()).toBe(1)
+      expect(storedRows(iran.id)).toEqual(FIXTURE_KNOWN_ANSWERS[IRAN])
+      expect(hitIds('cnn.com/world/middleeast')).toContain(iran.id)
+    }
+  })
 
   it('writes no rows for a Capture deleted while its extraction ran', async () => {
     const { client, requests } = recordingClient()

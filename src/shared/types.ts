@@ -1270,7 +1270,7 @@ export const LOG_CODES = [
   // (#2610), before or after it stamped some. The retry loop runs the queue again on its
   // next tick.
   'timestampWorker.queue_failed',
-  // A Capture's stamp is in the chain, but the update of its `trusted_time_status` threw
+  // A Capture's stamp is in the chain, but refreshing its `trusted_time_status` threw
   // (#2610). The Capture stays pending, and the next retry repairs the status from the
   // chain with no second TSA request.
   'timestampWorker.status_refresh_failed',

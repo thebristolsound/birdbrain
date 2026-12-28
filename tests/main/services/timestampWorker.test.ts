@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
@@ -159,7 +159,10 @@ describe('timestampWorker', () => {
     const worker = createTimestampWorker({ requestToken: grantingRequester() })
 
     // Two attempts race (e.g. capture-path enqueue + the retry loop).
-    await Promise.all([worker.stampCapture(id), worker.stampCapture(id)])
+    const results = await Promise.all([worker.stampCapture(id), worker.stampCapture(id)])
+
+    // The attempt that finds the other's stamp inside the manifest slot reports it as stamped.
+    expect(results).toEqual([true, true])
 
     expect(resolveTrustedTime(caseDir, hash).trustedTime).toBe('rfc3161')
     // Exactly one timestamp entry should land in the manifest, not two.
@@ -290,20 +293,74 @@ describe('timestampWorker', () => {
       expect(getCapture(id)?.trustedTimeStatus).toBe('pending')
     })
 
-    it.each<[string, () => void, () => Promise<Buffer>]>([
+    it('still says that the request failed when another attempt stamped the Capture during it', async () => {
+      const { id, hash } = seedCapture('request-failed-after-race')
+      const logged = spyOnErrors()
+      const grant = grantingRequester()
+      const requestToken = vi.fn(async (contentHash: string): Promise<Buffer> => {
+        const token = await grant(contentHash)
+        appendManifestEntry(caseDir, {
+          type: 'timestamp',
+          caseId,
+          captureContentHash: contentHash,
+          timestamp: '2026-05-30T09:05:00.000Z',
+          tsaToken: token.toString('base64'),
+          operatorId: getInstallationId(),
+          operatorName: 'Op',
+          toolVersion: '0.1.0'
+        })
+        throw new Error('ENOTFOUND tsa.example.com')
+      })
+      const worker = createTimestampWorker({ requestToken })
+
+      expect(await worker.stampCapture(id)).toBe(false)
+
+      // The chain holds a stamp, but no status update failed: the request did.
+      expect(resolveTrustedTime(caseDir, hash).trustedTime).toBe('rfc3161')
+      expect(timestampEntries(hash)).toHaveLength(1)
+      expect(logged.mock.calls).toEqual([
+        [
+          'timestampWorker',
+          'timestampWorker.stamp_failed',
+          { captureId: ident(id) },
+          expect.objectContaining({ message: 'ENOTFOUND tsa.example.com' })
+        ]
+      ])
+    })
+
+    it.each<[string, () => void, (contentHash: string) => Promise<Buffer>, string]>([
       [
         'the TSA request fails',
         () => {},
         async () => {
           throw new Error('ENOTFOUND tsa.example.com')
-        }
+        },
+        'ENOTFOUND'
+      ],
+      [
+        'the TSA returns a token over another hash',
+        () => {},
+        async () =>
+          buildSyntheticToken({
+            contentHash: createHash('sha256').update('something-else').digest('hex'),
+            genTime: new Date('2026-05-30T09:05:00.000Z')
+          }),
+        'imprint does not match'
+      ],
+      [
+        // The reads of the chain pass over an entry with no fields; the append refuses to extend it.
+        'the append throws',
+        () => appendFileSync(join(caseDir, 'manifest.jsonl'), '{}\n'),
+        async (contentHash) => grantingRequester()(contentHash),
+        'Invalid manifest tail entry'
       ],
       [
         'the status update of an unstamped Capture fails',
         () => refuseStatus('pending'),
         async () => {
           throw new Error('no request is expected')
-        }
+        },
+        'refused'
       ],
       [
         'the manifest cannot be read',
@@ -313,11 +370,12 @@ describe('timestampWorker', () => {
         },
         async () => {
           throw new Error('no request is expected')
-        }
+        },
+        'EISDIR'
       ]
     ])(
       'still says that no timestamp was obtained when the chain holds none: %s',
-      async (_, breakIt, request) => {
+      async (_, breakIt, request, message) => {
         const { id } = seedCapture('no-stamp')
         breakIt()
         const logged = spyOnErrors()
@@ -330,10 +388,9 @@ describe('timestampWorker', () => {
             'timestampWorker',
             'timestampWorker.stamp_failed',
             { captureId: ident(id) },
-            expect.any(Error)
+            expect.objectContaining({ message: expect.stringContaining(message) })
           ]
         ])
-        expect(logged.mock.calls[0][3]).not.toMatchObject({ message: 'no request is expected' })
       }
     )
   })

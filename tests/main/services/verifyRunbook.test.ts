@@ -258,6 +258,11 @@ describe('what the verification documents say a check proves', () => {
       "which Birdbrain's verifier checks. The steps here recompute it only for the package of a " +
         'Case that held no evidence (see Trust model) |'
     )
+    expect(runbook).toContain(
+      '`PACKAGE HASH NOT COMPARED` when the `packageHash` is missing or malformed, or a row of the ' +
+        'list is malformed. A list that is absent, or a row with no `path`, prints ' +
+        '`INDEX UNREADABLE` from an earlier check.'
+    )
     expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
     expect(runbook).toContain(
       'a genuine package of another Case, or an earlier one of this Case, passes too.'

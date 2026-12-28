@@ -350,8 +350,10 @@ genuine package of another Case, or an earlier one of this Case, passes too.
 For such a package only, the block also recomputes the Package Hash: the SHA-256
 of the \`artifacts\` list of \`${ROOT.evidenceIndex}\`, sorted by \`path\` and written as
 canonical JSON. It prints \`PACKAGE HASH MISMATCH\` when that is not the
-\`packageHash\` the entry signed, and \`PACKAGE HASH NOT COMPARED\` when either is
-missing or malformed. With ${stepRef(1)}, a match binds every file the index
+\`packageHash\` the entry signed, and \`PACKAGE HASH NOT COMPARED\` when the
+\`packageHash\` is missing or malformed, or a row of the list is malformed. A list
+that is absent, or a row with no \`path\`, prints \`INDEX UNREADABLE\` from an
+earlier check. With ${stepRef(1)}, a match binds every file the index
 lists to the signed entry. It does not show that the folder holds no other file.
 Apart from a member chain, a lineage chain or a token file, no verifier reports a
 file that the index does not list.

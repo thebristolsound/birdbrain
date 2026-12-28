@@ -239,8 +239,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
     return pairing.authenticate(token) ? 'companion' : null
   }
 
-  // Require a token on every request not listed above. CORS has answered a preflight by now. Hono runs this only for routes
-  // registered below it, so register every route after this block (#817).
+  // Require a token on every request not listed above. CORS has answered a preflight by now. Hono
+  // runs this only for routes registered below it, so register every route after this block (#817).
   app.use('*', async (c, next) => {
     const tokenless = TOKENLESS_REQUESTS.has(`${c.req.method} ${c.req.path}`)
     if (!tokenless && !callerOf(c)) return c.json({ error: 'Unauthorized' }, 401)

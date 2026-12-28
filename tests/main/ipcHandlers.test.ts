@@ -3377,6 +3377,33 @@ describe('ipcHandlers — database admin', () => {
     }
   })
 
+  it('finds a Note whose stored text drifted, and repairs it', async () => {
+    const { id: caseId } = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Drifted' })
+    )
+    const bodyDoc = JSON.stringify({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'What it says' }] }]
+    })
+    const { id } = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, title: 'Note', bodyDoc })
+    )
+    getDb().prepare("UPDATE notes SET body = 'Old text' WHERE id = ?").run(id)
+
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_FIND_DRIFTED_NOTES))).toEqual({
+      drifted: [{ id, caseId }],
+      unrepairable: [],
+      inSharedCases: 0
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_REPAIR_DRIFTED_NOTES))).toEqual({
+      notesRepaired: 1,
+      casesSkipped: 0
+    })
+    expect(getDb().prepare('SELECT body FROM notes WHERE id = ?').pluck().get(id)).toBe(
+      'What it says'
+    )
+  })
+
   // #2430: what a restore's confirmation asks before it promises a copy.
   it('answers whether a database is open, and does not fail when none is', async () => {
     expect(expectOk(await invoke(IPC_CHANNELS.DB_IS_OPEN))).toBe(true)

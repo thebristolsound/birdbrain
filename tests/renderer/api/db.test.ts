@@ -23,6 +23,8 @@ function installDbBridge() {
     purgeArchived: fn(),
     findOrphans: fn(),
     cleanOrphans: fn(),
+    findDriftedNotes: fn(),
+    repairDriftedNotes: fn(),
     backup: fn(),
     restore: fn(),
     snapshots: fn(),
@@ -185,6 +187,35 @@ describe('dbAdminMutationOptions', () => {
     const qc = new QueryClient()
     const opts = dbAdminMutationOptions(qc).findOrphans
     expect('onSuccess' in opts).toBe(false)
+  })
+
+  it('findDriftedNotes is a read-only report with no invalidation', async () => {
+    const qc = new QueryClient()
+    const opts = dbAdminMutationOptions(qc).findDriftedNotes
+    await opts.mutationFn()
+
+    expect(api.findDriftedNotes).toHaveBeenCalledOnce()
+    expect('onSuccess' in opts).toBe(false)
+    expect('onSettled' in opts).toBe(false)
+  })
+
+  // The repair commits one Case at a time, so one that fails can have changed earlier Cases.
+  it('repairDriftedNotes invalidates every query, on success and on failure', async () => {
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    const repair = () =>
+      qc
+        .getMutationCache()
+        .build(qc, dbAdminMutationOptions(qc).repairDriftedNotes)
+        .execute(undefined)
+
+    await repair()
+    expect(spy).toHaveBeenCalledExactlyOnceWith()
+
+    spy.mockClear()
+    api.repairDriftedNotes.mockRejectedValueOnce(new Error('a later Case failed'))
+    await expect(repair()).rejects.toThrow('a later Case failed')
+    expect(spy).toHaveBeenCalledExactlyOnceWith()
   })
 
   it('restore invalidates every query', async () => {

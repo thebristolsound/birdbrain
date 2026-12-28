@@ -22,14 +22,28 @@ import {
 } from '@main/services/db/workingRowRepo'
 import {
   removeCaptureDependentsSigned,
-  removeCaseDependentsSigned
+  removeCaseDependentsSigned,
+  rewriteLocalRow
 } from '@main/services/sharing/workingRows'
 import { buildCsv } from '@main/services/csvEscape'
 import { parseNoteAnchor } from '@shared/noteAnchor'
 import { assertAnchorInCase, emptyPinOfRemovedNote } from '@main/services/db/noteRepo'
-import { assertMentionsInCase, rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
+import {
+  assertMentionsInCase,
+  MentionCaseMismatchError,
+  rebuildForCase,
+  rewriteReferencesForNote
+} from '@main/services/db/noteReferenceRepo'
+import { ownPinOfNote } from '@main/services/db/pinNoteRepo'
 import { extractNoteMentions, noteDocToText, parseNoteDoc, type NoteMention } from '@shared/noteDoc'
-import type { DbStats, DbTableRowsParams, DbTableRowsResult, OrphanReport } from '@shared/ipc'
+import type {
+  DbStats,
+  DbTableRowsParams,
+  DbTableRowsResult,
+  NoteDriftReport,
+  NoteRepairResult,
+  OrphanReport
+} from '@shared/ipc'
 
 export const ALLOWED_TABLES = [
   'cases',
@@ -823,6 +837,159 @@ export function cleanOrphans(report: OrphanReport): {
   }
 
   return { dbRecordsRemoved, filesRemoved }
+}
+
+// What a Note's document says its stored text and references are, or null for a document that
+// cannot be read. These functions read only the text, so any error of theirs is about the document.
+function derivedFromDoc(bodyDoc: string): { body: string; mentions: NoteMention[] } | null {
+  try {
+    const doc = parseNoteDoc(bodyDoc)
+    return { body: noteDocToText(doc), mentions: extractNoteMentions(doc) }
+  } catch {
+    return null
+  }
+}
+
+interface CheckedNote {
+  id: string | null
+  case_id: string
+  body: string
+  body_doc: string | null
+}
+
+function checkNote(note: CheckedNote): 'agrees' | 'drifted' | 'unrepairable' {
+  if (note.id === null) return 'unrepairable'
+  let mentions: NoteMention[] = []
+  // With no document, `body` is the Note itself.
+  if (note.body_doc) {
+    const derived = derivedFromDoc(note.body_doc)
+    if (!derived) return 'unrepairable'
+    try {
+      assertMentionsInCase(derived.mentions, note.case_id)
+    } catch (err) {
+      if (err instanceof MentionCaseMismatchError) return 'unrepairable'
+      throw err
+    }
+    if (derived.body !== note.body) return 'drifted'
+    mentions = derived.mentions
+  }
+  const stored = getDb()
+    .prepare('SELECT target_type, target_id FROM note_references WHERE note_id = ? ORDER BY ord')
+    .all(note.id) as Array<{ target_type: string; target_id: string }>
+  const agrees =
+    stored.length === mentions.length &&
+    stored.every(
+      (ref, i) =>
+        ref.target_type === mentions[i].targetType && ref.target_id === mentions[i].targetId
+    )
+  return agrees ? 'agrees' : 'drifted'
+}
+
+/**
+ * This installation's Notes whose stored plain text or references are not the ones their document
+ * gives (#662). It writes nothing. A Note of a Shared Case is only counted, because nothing here
+ * changes such a row (`SharedCaseRowError`).
+ */
+export function findDriftedNotes(): NoteDriftReport {
+  const db = getDb()
+  const report: NoteDriftReport = { drifted: [], unrepairable: [], inSharedCases: 0 }
+  // One Note at a time: a document can hold embedded images of up to 3 MB each.
+  const rowids = db
+    .prepare(
+      `SELECT rowid FROM notes
+        WHERE author_installation_id IS NULL AND deleted_at IS NULL ORDER BY rowid`
+    )
+    .pluck()
+    .all() as number[]
+  const read = db.prepare(
+    `SELECT n.id, n.case_id, n.body, n.body_doc, c.shared_at IS NOT NULL AS shared
+       FROM notes n LEFT JOIN cases c ON c.id = n.case_id WHERE n.rowid = ?`
+  )
+  for (const rowid of rowids) {
+    const note = read.get(rowid) as CheckedNote & { shared: number }
+    const state = checkNote(note)
+    if (state === 'agrees') continue
+    if (note.shared) report.inSharedCases++
+    else if (state === 'unrepairable') {
+      report.unrepairable.push({ id: note.id, caseId: note.case_id })
+    } else report.drifted.push({ id: note.id as string, caseId: note.case_id })
+  }
+  return report
+}
+
+// Whether `rebuildForCase` can read every document of the Case. It reads deleted Notes and other
+// authors' too, which `findDriftedNotes` does not list.
+function everyDocumentReads(caseId: string): boolean {
+  const db = getDb()
+  const rowids = db
+    .prepare('SELECT rowid FROM notes WHERE case_id = ? AND id IS NOT NULL')
+    .pluck()
+    .all(caseId) as number[]
+  const read = db.prepare('SELECT body_doc FROM notes WHERE rowid = ?').pluck()
+  return rowids.every((rowid) => {
+    const bodyDoc = read.get(rowid) as string | null
+    return !bodyDoc || derivedFromDoc(bodyDoc) !== null
+  })
+}
+
+// Writes the text a Note's document gives to `body`; `notes_au` keeps the search index with it.
+function repairNoteText(id: string): void {
+  const db = getDb()
+  const note = db.prepare('SELECT body, body_doc FROM notes WHERE id = ?').get(id) as Pick<
+    CheckedNote,
+    'body' | 'body_doc'
+  >
+  if (!note.body_doc) return
+  const body = noteDocToText(parseNoteDoc(note.body_doc))
+  if (body === note.body) return
+  rewriteLocalRow('notes', { id }, () =>
+    db
+      .prepare('UPDATE notes SET body = ? WHERE id = ? AND author_installation_id IS NULL')
+      .run(body, id)
+  )
+  // A pin's copy with other text can be an edit an older release made, which the app does not
+  // settle (docs/specs/2026-12-17-annotation-storage-design.md, "Limit: opening an upgraded
+  // database in an older release").
+  const pin = ownPinOfNote(id)
+  if (!pin || pin.deleted) return
+  const copy = db.prepare(`SELECT body FROM ${pin.table} WHERE id = ?`).pluck().get(id)
+  if (copy !== note.body) return
+  rewriteLocalRow(pin.table, { id }, () =>
+    db
+      .prepare(`UPDATE ${pin.table} SET body = ? WHERE id = ? AND author_installation_id IS NULL`)
+      .run(body, id)
+  )
+}
+
+/**
+ * Rewrite what `findDriftedNotes` lists from the documents, one transaction per Case. It scans
+ * again, so nothing the renderer sends decides what is written. A Case is repaired whole or not
+ * at all, as `rebuildForCase` requires: one with a Note that cannot be read is left and counted.
+ */
+export function repairDriftedNotes(): NoteRepairResult {
+  const { drifted, unrepairable } = findDriftedNotes()
+  // A Note with no id can own no reference, so it does not stop its Case.
+  const blocked = new Set(unrepairable.filter(({ id }) => id !== null).map(({ caseId }) => caseId))
+  const byCase = new Map<string, string[]>()
+  for (const { id, caseId } of drifted) {
+    const ids = byCase.get(caseId)
+    if (ids) ids.push(id)
+    else byCase.set(caseId, [id])
+  }
+
+  const result: NoteRepairResult = { notesRepaired: 0, casesSkipped: 0 }
+  for (const [caseId, ids] of byCase) {
+    if (blocked.has(caseId) || !everyDocumentReads(caseId)) {
+      result.casesSkipped++
+      continue
+    }
+    getDb().transaction(() => {
+      for (const id of ids) repairNoteText(id)
+      rebuildForCase(caseId)
+    })()
+    result.notesRepaired += ids.length
+  }
+  return result
 }
 
 export function exportTableData(table: string, format: 'csv' | 'json'): string {

@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { DbUtilities } from '@renderer/components/settings/db/DbUtilities'
 import { dbIsOpenQueryOptions, dbSnapshotsQueryOptions } from '@renderer/lib/api/db'
 import { copyDate } from '@renderer/lib/databaseCopies'
-import type { DbRestoreResult, DbSnapshot } from '@shared/ipc'
+import type { DbRestoreResult, DbSnapshot, NoteDriftReport, NoteRepairResult } from '@shared/ipc'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const snapshot: DbSnapshot = {
@@ -153,6 +153,157 @@ describe('DbUtilities confirm labels (#1538)', () => {
         'Removes 1 Capture record and 2 files, and writes no deletion entry to the Manifest. This cannot be undone.'
       )
     ).toBeDefined()
+  })
+})
+
+describe('DbUtilities — Repair Notes (#662)', () => {
+  const NOTHING: NoteDriftReport = { drifted: [], unrepairable: [], inSharedCases: 0 }
+  const notes = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `note-${i + 1}`, caseId: 'case-1' }))
+
+  function setup(
+    report: NoteDriftReport | Error,
+    repaired: NoteRepairResult | Error = { notesRepaired: 0, casesSkipped: 0 }
+  ) {
+    const answer = <T,>(value: T | Error) =>
+      value instanceof Error ? vi.fn().mockRejectedValue(value) : vi.fn().mockResolvedValue(value)
+    const findDriftedNotes = answer(report)
+    const repairDriftedNotes = answer(repaired)
+    fakeBridge({
+      db: { snapshots: vi.fn().mockResolvedValue([]), findDriftedNotes, repairDriftedNotes }
+    })
+    renderUtilities()
+    const card = screen
+      .getByRole('button', { name: 'Check Notes' })
+      .closest('.rounded-lg.border.p-4') as HTMLElement
+    return { findDriftedNotes, repairDriftedNotes, card }
+  }
+  const check = () => fireEvent.click(screen.getByRole('button', { name: 'Check Notes' }))
+
+  it.each<[string, NoteDriftReport, string, 'success' | 'danger', boolean]>([
+    ['nothing', NOTHING, 'No Notes need repair.', 'success', false],
+    ['one', { ...NOTHING, drifted: notes(1) }, 'Found 1 Note to repair.', 'danger', true],
+    ['two', { ...NOTHING, drifted: notes(2) }, 'Found 2 Notes to repair.', 'danger', true],
+    [
+      'one that cannot be repaired',
+      { ...NOTHING, unrepairable: notes(1) },
+      '1 Note cannot be repaired: note-1.',
+      'danger',
+      false
+    ],
+    [
+      'two that cannot be repaired, one with no id',
+      { ...NOTHING, unrepairable: [...notes(1), { id: null, caseId: 'case-1' }] },
+      '2 Notes cannot be repaired: note-1, a row with no id.',
+      'danger',
+      false
+    ],
+    [
+      'one in a Shared Case',
+      { ...NOTHING, inSharedCases: 1 },
+      '1 Note in a Shared Case differs and is left as it is.',
+      'danger',
+      false
+    ],
+    [
+      'two in Shared Cases',
+      { ...NOTHING, inSharedCases: 2 },
+      '2 Notes in Shared Cases differ and are left as they are.',
+      'danger',
+      false
+    ],
+    [
+      'all three',
+      { drifted: notes(1), unrepairable: notes(1), inSharedCases: 1 },
+      'Found 1 Note to repair. 1 Note cannot be repaired: note-1. ' +
+        '1 Note in a Shared Case differs and is left as it is.',
+      'danger',
+      true
+    ]
+  ])('reports a check that found %s', async (_name, report, message, color, repairs) => {
+    const { card } = setup(report)
+    expect(within(card).queryByRole('button', { name: 'Repair' })).toBeNull()
+    check()
+
+    const line = await within(card).findByText(message)
+    expect(line.className).toContain(`text-${color}-fg`)
+    expect(within(card).queryByRole('button', { name: 'Repair' }) !== null).toBe(repairs)
+  })
+
+  it.each<[number, NoteRepairResult, string, 'success' | 'danger']>([
+    [1, { notesRepaired: 1, casesSkipped: 0 }, 'Repaired 1 Note.', 'success'],
+    [2, { notesRepaired: 2, casesSkipped: 0 }, 'Repaired 2 Notes.', 'success'],
+    [
+      2,
+      { notesRepaired: 1, casesSkipped: 1 },
+      'Repaired 1 Note. ' +
+        '1 Case was left unchanged, because it holds a Note that cannot be repaired.',
+      'danger'
+    ],
+    [
+      2,
+      { notesRepaired: 0, casesSkipped: 2 },
+      'Repaired 0 Notes. ' +
+        '2 Cases were left unchanged, because each holds a Note that cannot be repaired.',
+      'danger'
+    ]
+  ])('confirms a repair of %i, then reports %o', async (found, result, message, color) => {
+    const { card, repairDriftedNotes } = setup({ ...NOTHING, drifted: notes(found) }, result)
+    check()
+    fireEvent.click(await within(card).findByRole('button', { name: 'Repair' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Repair Notes' })
+    expect(
+      within(dialog).getByText(
+        `Rewrites the stored plain text and Mentions of ${found} Note${found === 1 ? '' : 's'} ` +
+          `from the ${found === 1 ? 'Note itself' : 'Notes themselves'}. ` +
+          'Words that are only in the stored plain text are lost. This cannot be undone.'
+      )
+    ).toBeDefined()
+    const confirm = within(dialog).getByRole('button', { name: 'Repair' })
+    expect(confirm.className).toContain('bg-red-600')
+    expect(repairDriftedNotes).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
+
+    const line = await within(card).findByText(message)
+    expect(line.className).toContain(`text-${color}-fg`)
+    expect(repairDriftedNotes).toHaveBeenCalledExactlyOnceWith()
+    // The report is used up: another repair needs another check.
+    expect(within(card).queryByRole('button', { name: 'Repair' })).toBeNull()
+  })
+
+  it('shows why a check failed, and offers no repair from an earlier one', async () => {
+    const { card, findDriftedNotes } = setup({ ...NOTHING, drifted: notes(1) })
+    check()
+    await within(card).findByRole('button', { name: 'Repair' })
+
+    findDriftedNotes.mockRejectedValueOnce(new Error('database is locked'))
+    check()
+    expect((await within(card).findByText('database is locked')).className).toContain('danger')
+    expect(within(card).queryByRole('button', { name: 'Repair' })).toBeNull()
+
+    findDriftedNotes.mockRejectedValueOnce('no message')
+    check()
+    expect(await within(card).findByText('Check failed')).toBeDefined()
+  })
+
+  it('shows why a repair failed', async () => {
+    const { card, repairDriftedNotes } = setup(
+      { ...NOTHING, drifted: notes(1) },
+      new Error('disk full')
+    )
+    const repair = async () => {
+      fireEvent.click(await within(card).findByRole('button', { name: 'Repair' }))
+      fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Repair' }))
+    }
+    check()
+    await repair()
+    expect((await within(card).findByText('disk full')).className).toContain('danger')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    repairDriftedNotes.mockRejectedValueOnce('no message')
+    await repair()
+    expect(await within(card).findByText('Repair failed')).toBeDefined()
   })
 })
 
@@ -820,6 +971,7 @@ describe('DbUtilities — Vacuum card', () => {
 describe('DbUtilities — card descriptions', () => {
   it.each([
     ['Rebuild FTS Indexes', 'Rebuilds search for Captures and Notes.'],
+    ['Repair Notes', 'Finds Notes whose stored plain text or Mentions no longer match the Note.'],
     ['Backup Database', 'Copies the database file alone, without capture files or Manifests.'],
     [
       'Restore Database',

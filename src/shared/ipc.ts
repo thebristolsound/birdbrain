@@ -435,6 +435,8 @@ export const IPC_CHANNELS = {
   DB_PURGE_ARCHIVED: 'db:purgeArchived',
   DB_FIND_ORPHANS: 'db:findOrphans',
   DB_CLEAN_ORPHANS: 'db:cleanOrphans',
+  DB_FIND_DRIFTED_NOTES: 'db:findDriftedNotes',
+  DB_REPAIR_DRIFTED_NOTES: 'db:repairDriftedNotes',
   DB_BACKUP: 'db:backup',
   DB_RESTORE: 'db:restore',
   DB_SNAPSHOTS: 'db:snapshots',
@@ -1072,6 +1074,22 @@ export interface OrphanReport {
   fileOrphans: string[]
 }
 
+// Notes whose stored plain text or references no longer match their document (#662).
+export interface NoteDriftReport {
+  // Notes the repair would change.
+  drifted: Array<{ id: string; caseId: string }>
+  // Notes the repair cannot change. `id` is null for a row stored with no id (#689).
+  unrepairable: Array<{ id: string | null; caseId: string }>
+  // Notes of Shared Cases that differ, which are left as they are.
+  inSharedCases: number
+}
+
+export interface NoteRepairResult {
+  notesRepaired: number
+  // Cases left unchanged because one of their Notes cannot be read.
+  casesSkipped: number
+}
+
 export interface SaveCaptureParams {
   caseId: string
   url: string
@@ -1606,6 +1624,8 @@ export interface IpcInvokeContract {
     args: [report: OrphanReport]
     result: { dbRecordsRemoved: number; filesRemoved: number }
   }
+  'db:findDriftedNotes': { args: []; result: NoteDriftReport }
+  'db:repairDriftedNotes': { args: []; result: NoteRepairResult }
   'db:backup': { args: []; result: { path: string } | null }
   'db:restore': { args: []; result: DbRestoreResult | { restored: false } }
   'db:snapshots': { args: []; result: DbSnapshot[] }

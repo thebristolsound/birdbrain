@@ -117,6 +117,8 @@ type DbAdminChannel =
   | 'db:purgeArchived'
   | 'db:findOrphans'
   | 'db:cleanOrphans'
+  | 'db:findDriftedNotes'
+  | 'db:repairDriftedNotes'
   | 'db:backup'
   | 'db:restore'
   | 'db:snapshots'
@@ -175,6 +177,8 @@ export function dbAdminHandlers({
     'db:purgeArchived': () => dbAdmin.purgeArchived(),
     'db:findOrphans': () => dbAdmin.findOrphans(),
     'db:cleanOrphans': (_, report) => dbAdmin.cleanOrphans(report),
+    'db:findDriftedNotes': () => dbAdmin.findDriftedNotes(),
+    'db:repairDriftedNotes': () => dbAdmin.repairDriftedNotes(),
     'db:backup': async () => {
       const { canceled, filePath } = await dialog.showSaveDialog({
         defaultPath: 'birdbrain-backup.db',

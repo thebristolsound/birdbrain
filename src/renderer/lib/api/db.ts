@@ -99,6 +99,17 @@ export function dbAdminMutationOptions(queryClient: QueryClient) {
       onSuccess: invalidateAll,
       meta: { action: 'clean up orphaned records' }
     },
+    findDriftedNotes: {
+      mutationFn: () => birdbrain.db.findDriftedNotes(),
+      meta: { action: 'check the notes' }
+    },
+    // onSettled, as for restoreSnapshot below: the repair commits one Case at a
+    // time, so a failure in a later Case leaves earlier Cases changed.
+    repairDriftedNotes: {
+      mutationFn: () => birdbrain.db.repairDriftedNotes(),
+      onSettled: invalidateAll,
+      meta: { action: 'repair the notes' }
+    },
     // onSettled for the reason given at restoreSnapshot below. Only a cancelled
     // dialog skips it: that resolves with `restored: false` and changed nothing,
     // and would otherwise fire an unfiltered, app-wide refetch.
@@ -150,6 +161,8 @@ export function useDbAdminMutations() {
     purgeArchived: useMutation(opts.purgeArchived),
     findOrphans: useMutation(opts.findOrphans),
     cleanOrphans: useMutation(opts.cleanOrphans),
+    findDriftedNotes: useMutation(opts.findDriftedNotes),
+    repairDriftedNotes: useMutation(opts.repairDriftedNotes),
     backup: useMutation(opts.backup),
     restore: useMutation(opts.restore),
     restoreSnapshot: useMutation(opts.restoreSnapshot),

@@ -579,11 +579,10 @@ export function runMigrations(db: Database.Database): void {
       // open. The backfill would break on exactly the drifted rows it exists
       // to repair.
       //
-      // A hand-written mention-shaped node therefore stays unindexed, and
-      // there is no repair surface for it yet: rebuildForCase exists but has
-      // no production caller, and note_references is not in dbAdmin's
-      // ALLOWED_TABLES, so it cannot be read or fixed from the interface.
-      // Tracked in #662.
+      // A hand-written mention-shaped node therefore stays unindexed until
+      // Repair Notes in Settings > Database repairs it through rebuildForCase
+      // (#662). note_references is still not in dbAdmin's ALLOWED_TABLES, so
+      // the table itself cannot be read or edited from the interface.
       db.exec(`
         CREATE TABLE note_references (
           note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,

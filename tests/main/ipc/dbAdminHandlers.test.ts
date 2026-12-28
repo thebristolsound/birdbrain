@@ -51,6 +51,8 @@ const dbAdmin = vi.hoisted(() => ({
   purgeArchived: vi.fn(),
   findOrphans: vi.fn(),
   cleanOrphans: vi.fn(),
+  findDriftedNotes: vi.fn(),
+  repairDriftedNotes: vi.fn(),
   backupDatabase: vi.fn(),
   exportTableData: vi.fn()
 }))

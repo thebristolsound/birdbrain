@@ -33,6 +33,7 @@ import {
   type LauncherDeps
 } from '@main/services/launchedBrowser/launcher'
 import {
+  createSessionProfile,
   removeSessionProfile,
   type PersonaProfile,
   type SessionProfile
@@ -74,14 +75,24 @@ interface Setup {
   deps?: Omit<LauncherDeps, 'spawn'>
   signal?: AbortSignal
   personaId?: string
+  sessionProfile?: SessionProfile
 }
 
-function start({ options, egress = DIRECT, hooks, deps, signal, personaId }: Setup = {}) {
+function start(setup: Setup = {}) {
+  const { options, egress = DIRECT, hooks, deps, signal, personaId, sessionProfile } = setup
   const fake = fakeBrowser(options)
   // The tab refresh is a timer; a test that wants it asks for it, so no other test's command
   // list depends on how long it ran.
   const launching = launchBrowser(
-    { browser: CHROME, egress, sessionDataPath: sessionData, signal, hooks, personaId },
+    {
+      browser: CHROME,
+      egress,
+      sessionDataPath: sessionData,
+      signal,
+      hooks,
+      personaId,
+      sessionProfile
+    },
     { spawn: fake.spawn, ...deps, timeouts: { tabRefreshMs: 3_600_000, ...deps?.timeouts } }
   )
   // Asserted later; marked handled so an early rejection is not reported before then.
@@ -1013,6 +1024,40 @@ describe('launchBrowser: stopping', () => {
       }
     })
     expect(await handle.stop()).toEqual({ code: 0, signal: null, profileError: locked })
+  })
+
+  it('runs on a throwaway profile the caller made, and never removes it', async () => {
+    const sessionProfile = createSessionProfile(sessionData, 'chrome')
+    const kept = () => expect(existsSync(sessionProfile.profileDir)).toBe(true)
+
+    const stopped = await launched({ sessionProfile })
+    expect(profileDirOf(stopped.calls[0].args)).toBe(sessionProfile.profileDir)
+    expect(stopped.launched.profile).toEqual(sessionProfile)
+    expect(await stopped.launched.stop()).toEqual({ code: 0, signal: null })
+    kept()
+
+    const closed = await launched({ sessionProfile })
+    closed.browser.exit(0)
+    expect(await closed.launched.exited).toEqual({ code: 0, signal: null })
+    kept()
+
+    const unspawned = start({ sessionProfile, options: { spawnError: new Error('ENOENT') } })
+    expect(codeOf(await unspawned.launching.catch((err: unknown) => err))).toBe(
+      'BROWSER_SPAWN_FAILED'
+    )
+    kept()
+
+    const invalid = new Error('The Egress proxy address is not usable')
+    const unbuilt = start({
+      sessionProfile,
+      deps: {
+        buildArgs: () => {
+          throw invalid
+        }
+      }
+    })
+    await expect(unbuilt.launching).rejects.toBe(invalid)
+    kept()
   })
 
   it('kills the process at once for quitting, where nothing can be awaited', async () => {

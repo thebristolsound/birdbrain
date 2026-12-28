@@ -465,7 +465,9 @@ describe('StartDialog: the Persona picker', () => {
         .map((o) => o.textContent)
     ).toEqual(['None', 'Pier Clerk', 'Dock Watch'])
     expect(select.value).toBe('')
-    expect(noteOf(select).textContent).toBe('New profile, deleted on close or at a later start')
+    expect(noteOf(select).textContent).toBe(
+      'Throwaway profile, deleted when the Capture Session ends or at a later start'
+    )
     expect(within(body).queryByRole('img', { name: LIMITS })).toBeNull()
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
@@ -480,7 +482,7 @@ describe('StartDialog: the Persona picker', () => {
     const select = await personaSelect(body)
     fireEvent.change(select, { target: { value: DOCK.id } })
     expect(noteOf(select).textContent).toBe('Profile kept on closei')
-    expect(body.textContent).not.toContain('deleted on close')
+    expect(body.textContent).not.toContain('deleted when')
     // #1833, accepted answer 3: the Personas screen's two limits, where signing in by hand begins.
     // They are behind the "i" in the picker's note, the next Tab stop after the picker, and not in
     // the form's text.
@@ -610,7 +612,7 @@ describe('StartDialog (S2)', () => {
     expect(body.textContent).toBe(
       'Launch a browser for Ferry Linei' +
         'BrowserGoogle ChromeBraveVersion at its last launch: 149.0.7827.55' +
-        'PersonaNoneNew profile, deleted on close or at a later start' +
+        'PersonaNoneThrowaway profile, deleted when the Capture Session ends or at a later start' +
         egressRow +
         // What the Capture Session captures without a click, nothing by default (#600).
         'Capture without a click' +

@@ -23,7 +23,6 @@ import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
 import { prepareEgressChecks, type EgressGuard } from '@main/services/launchedBrowser/egressChecks'
 import {
   launchBrowser,
-  type BrowserExit,
   type LaunchedBrowser,
   type LaunchHooks,
   type LaunchRequest
@@ -34,7 +33,13 @@ import {
   type LaunchedCaptures,
   type LaunchedCapturesDeps
 } from '@main/services/launchedBrowser/captures'
-import { personaProfileDir, profileInUse } from '@main/services/launchedBrowser/profiles'
+import {
+  createSessionProfile,
+  personaProfileDir,
+  profileInUse,
+  removeSessionProfile,
+  type SessionProfile
+} from '@main/services/launchedBrowser/profiles'
 import {
   seedPersonaProfile,
   type SeedingRequest,
@@ -54,9 +59,10 @@ import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 // Capture Session running. While the browser runs, opening another Case does not move the
 // Capture Session (the session service's pin). The first launch in a Capture Session sets its
 // connection, the pipe or port mode (ADR-0034, amended 2026-12-01), and its passive rule (#600),
-// until the session ends; a launch that joins it must ask for the same. A Persona's cookie import
-// seeds its profiles through windowless seeding launches (#1833), which hold the same slot and
-// start no Capture Session.
+// until the session ends; a launch that joins it must ask for the same. Without a Persona, each
+// browser's throwaway profile lasts until the Capture Session ends, so launching it again keeps
+// its sign-ins (decision D9, #2349). A Persona's cookie import seeds its profiles through
+// windowless seeding launches (#1833), which hold the same slot and start no Capture Session.
 
 export type LaunchableBrowser = Pick<FoundBrowser, 'family' | 'label' | 'executablePath'>
 
@@ -81,6 +87,8 @@ export interface LaunchedBrowserServiceDeps {
   readPersona?: (personaId: string) => LaunchedPersona | undefined
   // Whether a browser holds the profile folder (`profileInUse`).
   profileHeld?: (profileDir: string) => boolean
+  // Removes a throwaway profile (`removeSessionProfile`).
+  removeProfile?: (sessionDataPath: string, profile: SessionProfile) => void
   // One seeding launch (`seedPersonaProfile`).
   seed?: (request: SeedingRequest) => Promise<SeedingResult>
   log?: Pick<Logger, 'info' | 'warn' | 'error'>
@@ -180,6 +188,14 @@ interface Attempt {
   shortcutRegistered: boolean
   // The rule the launch takes passive Captures by, or undefined when passive capture is off.
   passive: PassiveCaptureRule | undefined
+  // The throwaway profile the launch runs on, or undefined under a Persona.
+  profile?: SessionProfile
+}
+
+// A throwaway profile the running Capture Session keeps, and the browser it was made for.
+interface KeptProfile {
+  executablePath: string
+  profile: SessionProfile
 }
 
 const BUSY: Readonly<Record<'starting' | 'open' | 'closing', string>> = {
@@ -244,6 +260,7 @@ export function createLaunchedBrowserService(
     emitStatus,
     readPersona = livePersona,
     profileHeld = (profileDir: string) => profileInUse(profileDir),
+    removeProfile = removeSessionProfile,
     seed = (request: SeedingRequest) => seedPersonaProfile(request),
     log = logger,
     platform = process.platform,
@@ -262,6 +279,9 @@ export function createLaunchedBrowserService(
   // none.
   let sessionConnection: BrowserConnection | null = null
   let sessionPassive: PassiveCaptureRule | undefined
+  // The throwaway profiles of the running Capture Session, one per executable unless a browser
+  // still held the last one. A launch adds its own once its browser has opened.
+  let keptProfiles: KeptProfile[] = []
   // The latest route change passive capture reported in the Capture Session, and the Case it was
   // reported in; cleared when the session ends or moves to another Case.
   let routeChange: LaunchedRouteChange | undefined
@@ -281,12 +301,45 @@ export function createLaunchedBrowserService(
     emitStatus?.(current)
   }
 
-  // A fresh Capture Session holds nothing of an earlier one.
+  // Never throws. A profile that stays, because a browser holds it or its removal failed, is left
+  // to the startup sweep.
+  function discardProfile(profile: SessionProfile): void {
+    try {
+      if (profileHeld(profile.profileDir)) {
+        throw new Error('A browser still holds the throwaway profile.')
+      }
+      removeProfile(sessionDataPath, profile)
+    } catch (error) {
+      log.warn('launchedBrowser', 'launchedBrowser.profile_remove_failed', undefined, error)
+    }
+  }
+
+  // Once the attempt's browser is gone: a profile the running Capture Session keeps stays.
+  function discardUnkept({ profile }: Attempt): void {
+    if (profile && !keptProfiles.some((kept) => kept.profile === profile)) discardProfile(profile)
+  }
+
+  // A fresh Capture Session holds nothing of an earlier one. The profile of the launch that holds
+  // the slot goes later, once its browser has exited or its launch has failed.
   function forgetSession(): void {
     sessionConnection = null
     sessionPassive = undefined
     routeChange = undefined
     routeChangeCaseId = null
+    const ended = keptProfiles
+    keptProfiles = []
+    for (const { profile } of ended) {
+      if (profile !== active?.profile) discardProfile(profile)
+    }
+  }
+
+  // The first profile this browser ran on in the Capture Session that no browser still holds, or
+  // else a new one.
+  function throwawayProfile({ executablePath, family }: LaunchableBrowser): SessionProfile {
+    const free = keptProfiles.find(
+      (kept) => kept.executablePath === executablePath && !profileHeld(kept.profile.profileDir)
+    )
+    return free?.profile ?? createSessionProfile(sessionDataPath, family)
   }
 
   function runningCaseId(): string | null {
@@ -365,10 +418,8 @@ export function createLaunchedBrowserService(
     )
   }
 
-  function onExit(attempt: Attempt, { profileError }: BrowserExit): void {
-    if (profileError !== undefined) {
-      log.warn('launchedBrowser', 'launchedBrowser.profile_remove_failed', undefined, profileError)
-    }
+  function onExit(attempt: Attempt): void {
+    discardUnkept(attempt)
     attempt.browser = null
     // Closed by the Operator, or gone on its own: its Capture Session runs on, and so does its
     // route change line (ruling 2 of 2026-12-13).
@@ -565,20 +616,23 @@ export function createLaunchedBrowserService(
             }
           }
         : {}
+      if (!persona) attempt.profile = throwawayProfile(found)
       launched = await launch({
         browser: found,
         egress: guard.egress,
         connection: attempt.summary.connection,
         sessionDataPath,
         ...(persona ? { personaId: persona.id } : {}),
+        ...(attempt.profile ? { sessionProfile: attempt.profile } : {}),
         signal: attempt.controller.signal,
         hooks: { ...guard.hooks, ...hooks, ...firstTab }
       })
     } catch (error) {
+      discardUnkept(attempt)
       throw failed(attempt, error)
     }
     attempt.browser = launched
-    void launched.exited.then((exit) => onExit(attempt, exit))
+    void launched.exited.then(() => onExit(attempt))
 
     // The pin holds the Case against everything but its deletion. A cancel can also land after
     // the launcher's last look at its signal.
@@ -601,6 +655,10 @@ export function createLaunchedBrowserService(
     if (!session.snapshot().sessionActive) session.start()
     sessionConnection = launched.connection
     sessionPassive = attempt.passive
+    const { profile } = attempt
+    if (profile && !keptProfiles.some((kept) => kept.profile === profile)) {
+      keptProfiles.push({ executablePath: found.executablePath, profile })
+    }
     const { version } = launched.identity
     attempt.summary = {
       ...attempt.summary,

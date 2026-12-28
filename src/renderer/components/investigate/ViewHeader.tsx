@@ -2,7 +2,6 @@ import { useId, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { InvestigationView, NotReadCount, RunSummary } from '@shared/investigation'
 import { Button, SectionLabel } from '@renderer/components/ui'
-import { InfoTip } from '@renderer/components/launchedBrowser/InfoTip'
 import {
   counted,
   formatBasis,
@@ -15,8 +14,7 @@ import {
 
 // Launched-browser mock, piece 1y. "Show them" waits for the designer's revision (maintainer
 // ruling, 2026-10-17), so the breakdown links to nothing.
-const NOT_READ_INFO =
-  "What they hold is unknown to this run. They can still hold a Subject's identifiers."
+const NOT_READ_INFO = "They may still hold a Subject's identifiers."
 
 function NotReadBreakdown({ notRead }: { notRead: NotReadCount[] }) {
   const [open, setOpen] = useState(false)
@@ -30,8 +28,7 @@ function NotReadBreakdown({ notRead }: { notRead: NotReadCount[] }) {
     <span
       className="relative"
       onKeyDown={(e) => {
-        // The Escape that closes an open tooltip in here is already defaultPrevented.
-        if (e.key === 'Escape' && open && !e.defaultPrevented) {
+        if (e.key === 'Escape' && open) {
           setOpen(false)
           buttonRef.current?.focus()
         }
@@ -55,12 +52,10 @@ function NotReadBreakdown({ notRead }: { notRead: NotReadCount[] }) {
           aria-label="Exhibits this run did not read"
           className="absolute left-0 top-full z-20 mt-1 w-[340px] rounded-lg border border-border bg-card px-3 py-2.5 text-[11px] text-text-secondary shadow-[var(--shadow-overlay)]"
         >
-          <div className="flex items-center gap-1.5">
-            <span className="font-semibold text-text-primary">
-              This run did not read these Exhibits
-            </span>
-            <InfoTip text={NOT_READ_INFO} />
+          <div className="font-semibold text-text-primary">
+            This run did not read these Exhibits
           </div>
+          <p className="mt-0.5">{NOT_READ_INFO}</p>
           <ul className="mt-1.5 flex flex-col gap-0.5">
             {notReadRows(notRead).map(({ key, text }) => (
               <li key={key}>{text}</li>

@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { Readable } from 'stream'
 import { createHash } from 'crypto'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
-import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
+import { ingestMhtmlCapture, type IngestParams } from '@main/services/captureLifecycle'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
@@ -17,6 +17,9 @@ import { buildExhibitFields } from '@main/services/search/fieldIndex'
 import { FIELD_EXTRACTOR_VERSION } from '@main/services/search/fieldExtractor'
 import { CAPTURE_LINK_BUDGETS } from '@main/services/htmlParts'
 import { checkFieldHit } from '@main/services/investigation/claimCheck'
+import { ENGINE_ENTRY_FIELDS } from '../../helpers/captureEngineCapture'
+import { ENGINE_FILES } from '../../helpers/captureEnginePackage'
+import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 
 // The exact check of a Case search field record (docs/plans/2026-10-09-case-retrieval-
 // first-slice.md, D7): known answers over invented pages, a signed manifest and an
@@ -83,7 +86,11 @@ afterEach(() => {
   rmSync(tempDir, { recursive: true, force: true })
 })
 
-async function ingest(textContent = TEXT, screenshot?: Buffer): Promise<string> {
+async function ingest(
+  textContent = TEXT,
+  screenshot?: Buffer,
+  extra: Partial<IngestParams> = {}
+): Promise<string> {
   const { capture } = await ingestMhtmlCapture({
     caseId,
     url: PAGE_URL,
@@ -99,7 +106,8 @@ async function ingest(textContent = TEXT, screenshot?: Buffer): Promise<string> 
     extensionVersion: '0.1.0',
     operatorId: 'op-1',
     operatorName: 'Operator',
-    toolVersion: '0.1.0'
+    toolVersion: '0.1.0',
+    ...extra
   })
   expect(buildExhibitFields(capture.id)).toBe('built')
   return capture.id
@@ -218,9 +226,7 @@ describe('checkFieldHit: cannot-check', () => {
     const { check } = await checkFieldHit(fieldId(id, 'link.href'))
     expect(check.text).toBe('cannot-check')
     expect(check.basis).toBeNull()
-    expect(check.reason).toBe(
-      'The stored page does not match the hash recorded for it, so the capture does not verify.'
-    )
+    expect(check.reason).toBe('The stored page has changed since capture.')
   })
 
   it('names a stored page that is missing', async () => {
@@ -229,9 +235,7 @@ describe('checkFieldHit: cannot-check', () => {
     const { check } = await checkFieldHit(fieldId(id, 'link.href'))
     expect(check.text).toBe('cannot-check')
     // The verification's own reason holds the file's absolute path; the answer does not.
-    expect(check.reason).toBe(
-      'The stored page could not be read, so the capture cannot be verified.'
-    )
+    expect(check.reason).toBe('The stored page could not be read.')
   })
 
   it('refuses every record of a capture whose screenshot is missing', async () => {
@@ -240,10 +244,46 @@ describe('checkFieldHit: cannot-check', () => {
     for (const field of ['link.href', 'header.from']) {
       const { check } = await checkFieldHit(fieldId(id, field))
       expect(check.text).toBe('cannot-check')
-      expect(check.reason).toBe(
-        'The screenshot could not be read, so the capture cannot be verified.'
-      )
+      expect(check.reason).toBe('The screenshot could not be read.')
     }
+  })
+
+  // The reason names the file that failed, never the stored page in its place.
+  describe('a background capture with a PDF and a Transaction Record', () => {
+    const { inventory, scrollToLoad, boundTls } = ENGINE_ENTRY_FIELDS
+    const ingestWithFiles = () =>
+      ingest(TEXT, ENGINE_FILES.screenshot, {
+        method: 'background',
+        inventory,
+        scrollToLoad,
+        boundTls,
+        transactionRecord: ENGINE_FILES.transactionRecord,
+        pdf: ENGINE_FILES.pdf
+      })
+
+    it.each([
+      ['PDF', 'pdf', 'The PDF has changed since capture.'],
+      ['Transaction Record', 'warc.gz', 'The Transaction Record has changed since capture.']
+    ])('names a %s that changed', async (_name, extension, reason) => {
+      const id = await ingestWithFiles()
+      const field = fieldId(id, 'link.href')
+      expect((await checkFieldHit(field)).check.text).toBe('present')
+      writeFileSync(join(root, caseId, `${id}.${extension}`), 'other bytes')
+      const { check } = await checkFieldHit(field)
+      expect(check).toEqual({ text: 'cannot-check', basis: null, reason })
+    })
+
+    it.each([
+      ['PDF', 'pdf', 'The PDF could not be read.'],
+      ['Transaction Record', 'warc.gz', 'The Transaction Record could not be read.']
+    ])('names a %s that is missing', async (_name, extension, reason) => {
+      const id = await ingestWithFiles()
+      const field = fieldId(id, 'link.href')
+      expect((await checkFieldHit(field)).check.text).toBe('present')
+      unlinkSync(join(root, caseId, `${id}.${extension}`))
+      const { check } = await checkFieldHit(field)
+      expect(check).toEqual({ text: 'cannot-check', basis: null, reason })
+    })
   })
 
   it('names a legacy capture, whose page the verification does not hash', async () => {
@@ -277,12 +317,10 @@ describe('checkFieldHit: cannot-check', () => {
     expect(getExhibitSearchBuild(id)?.textHash).toBe(sha256(edited))
     const { check } = await checkFieldHit(fieldId(id, 'header.from'))
     expect(check.text).toBe('cannot-check')
-    expect(check.reason).toBe(
-      'The Extracted Text file does not match the hash recorded for it, so the capture does not verify.'
-    )
+    expect(check.reason).toBe('The Extracted Text file has changed since capture.')
   })
 
-  it('names a Case whose signed record does not verify', async () => {
+  it('names a Case whose Manifest chain does not verify', async () => {
     const id = await ingest()
     const manifestPath = join(root, caseId, 'manifest.jsonl')
     writeFileSync(
@@ -293,7 +331,20 @@ describe('checkFieldHit: cannot-check', () => {
     expect(check).toEqual({
       text: 'cannot-check',
       basis: null,
-      reason: "The Case's signed record does not verify for this capture."
+      reason: 'The Manifest chain does not verify for this Capture.'
+    })
+  })
+
+  it('names a Manifest with an entry from a newer version', async () => {
+    const id = await ingest()
+    const field = fieldId(id, 'link.href')
+    const manifestPath = join(root, caseId, 'manifest.jsonl')
+    writeFileSync(manifestPath, appendFutureEntry(readFileSync(manifestPath, 'utf8'), caseId))
+    const { check } = await checkFieldHit(field)
+    expect(check).toEqual({
+      text: 'cannot-check',
+      basis: null,
+      reason: 'The Manifest holds entries from a newer version of Birdbrain.'
     })
   })
 
@@ -307,7 +358,7 @@ describe('checkFieldHit: cannot-check', () => {
 
   // A row with no index into the signed record verifies against the database's hash
   // alone (captureLifecycle.ts), so nothing signed covers what the check would read.
-  describe('a capture no signed capture record covers', () => {
+  describe('a capture no Manifest Entry covers', () => {
     async function unsigned(): Promise<{ id: string; edited: string }> {
       const id = await ingest()
       const edited = mhtml().toString('utf8').replace('Tollgate-Ledger', 'Tollgate-Lodger')
@@ -330,7 +381,7 @@ describe('checkFieldHit: cannot-check', () => {
       expect(check).toEqual({
         text: 'cannot-check',
         basis: null,
-        reason: 'No signed capture record covers this capture.'
+        reason: 'No Manifest Entry covers this Capture.'
       })
     })
 
@@ -340,7 +391,7 @@ describe('checkFieldHit: cannot-check', () => {
       expect(check).toEqual({
         text: 'cannot-check',
         basis: null,
-        reason: 'No signed capture record covers this capture.'
+        reason: 'No Manifest Entry covers this Capture.'
       })
     })
   })

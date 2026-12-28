@@ -15,13 +15,12 @@ import {
 
 // The decision 22 line: with AI off, an empty result is never read as "no connection".
 const AI_OFF_LIMIT =
-  'Without it, this run matches shared identifiers and identical text only. It cannot find a ' +
-  'paraphrased retelling or a relation stated only in prose; an empty result never means there ' +
-  'is no connection.'
+  'This run matches shared identifiers and identical text only. A paraphrased retelling needs ' +
+  'AI analysis, so an empty result does not mean there is no connection.'
 
 const RUN_RECORDS =
-  'The inquiry, the starting Subjects, the withheld list, the Note passages it uses as they ' +
-  'read now, and the Case state as of now.'
+  'The inquiry, starting Subjects, withheld list, the Note passages used as they read now, and ' +
+  'the Case revision.'
 
 interface RunSetupProps {
   caseId: string
@@ -66,12 +65,7 @@ export function RunSetup({ caseId, caseName, view, running, onRun, onCancel }: R
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-baseline gap-2">
-            <SectionLabel>Starting Subjects</SectionLabel>
-            <span className="text-[10px] text-text-faint">
-              Two Subjects with one name are listed separately
-            </span>
-          </div>
+          <SectionLabel>Starting Subjects</SectionLabel>
           <div className="flex flex-wrap gap-1.5" data-testid="investigate-starting-subjects">
             {pickedSubjects.map((s) => (
               <span

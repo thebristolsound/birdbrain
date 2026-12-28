@@ -2030,7 +2030,13 @@ else
   printf 'RFC 3161 token, so this package makes no trusted-time claim for you to check.\\n'
 fi
 printf 'The signatures show which key signed each signed entry, not who held the key.\\n'
-printf 'No check here binds ${ROOT.report}, ${ROOT.certification} or any ${ROOT.notes} beyond\\n'
-printf 'the unsigned index.\\n'
+if [ "$entry_decides" -eq 1 ]; then
+  # ${sentenceStart(stepRef(5))} matched the Package Hash, which covers every file of the index's list.
+  printf 'The Package Hash that ${ROOT.exportEntry} signed binds the files that ${ROOT.evidenceIndex} lists.\\n'
+  printf 'The folder may hold a file that the index does not list.\\n'
+else
+  printf 'No check here binds ${ROOT.report}, ${ROOT.certification} or any ${ROOT.notes} beyond\\n'
+  printf 'the unsigned index.\\n'
+fi
 exit 0
 `

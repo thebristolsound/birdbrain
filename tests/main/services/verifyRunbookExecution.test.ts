@@ -144,11 +144,16 @@ const RUNS = HAS_OPENSSL && HAS_JQ
 
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
-// What verify.sh prints under every PASS.
+// What verify.sh prints under every PASS of a package whose manifest holds entries.
 const PASS_LIMITS =
   'The signatures show which key signed each signed entry, not who held the key.\n' +
   'No check here binds report.html, certification.html or any notes.md beyond\n' +
   'the unsigned index.\n'
+// What it prints there when step 5 matched the signed Package Hash instead.
+const PASS_LIMITS_NO_EVIDENCE =
+  'The signatures show which key signed each signed entry, not who held the key.\n' +
+  'The Package Hash that export-entry.json signed binds the files that evidence.json lists.\n' +
+  'The folder may hold a file that the index does not list.\n'
 
 /** Stored (uncompressed) ZIP local-file entries — the reader the export tests use. */
 function readStoredZipEntries(path: string): Map<string, Buffer> {
@@ -499,6 +504,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // #2599: what a PASS leaves the recipient to check, each stated once.
     expect(run.output.split(KEY_COMPARISON)).toHaveLength(2)
     expect(run.output.split(PASS_LIMITS)).toHaveLength(2)
+    expect(run.output).not.toContain('The Package Hash that')
     expect(entries.get(PACKAGE_ROOT_FILES.certification)!.toString('utf-8')).toContain(
       'Signing key (SHA-256 of signing-public-key.pem)'
     )
@@ -2208,7 +2214,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'pass',
       steps: [],
       says: ['cannot tell which', PASS_LIMITS],
-      saysNot: ['FAIL']
+      saysNot: ['FAIL', 'The Package Hash that']
     },
     {
       name: 'no export entry and an index that is not JSON',
@@ -2305,8 +2311,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: () => [scriptSays('no-evidence')],
-      saysNot: ['FAIL'],
+      says: () => [scriptSays('no-evidence'), PASS_LIMITS_NO_EVIDENCE],
+      saysNot: ['FAIL', 'No check here binds'],
       block: 'pass'
     },
     {
@@ -2315,8 +2321,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: () => [scriptSays('staging-only')],
-      saysNot: ['FAIL'],
+      says: () => [scriptSays('staging-only'), PASS_LIMITS_NO_EVIDENCE],
+      saysNot: ['FAIL', 'No check here binds'],
       block: 'pass'
     },
     {
@@ -2330,7 +2336,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      saysNot: ['FAIL', NO_EVIDENCE]
+      says: [PASS_LIMITS],
+      saysNot: ['FAIL', NO_EVIDENCE, 'The Package Hash that']
     },
     {
       name: 'an emptied manifest beside an export entry that is not the first',

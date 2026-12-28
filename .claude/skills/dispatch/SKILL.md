@@ -796,6 +796,9 @@ the sha is not left without a status, and move on.
 and the `pending` status below is not a substitute: it is a signal to humans, not a lock between
 sessions.
 
+Ask the reviewer for no file except the verdict comment: its full report is that comment's
+collapsed block.
+
 ### The verdict is a commit status, not just a comment
 
 **`agent/pre-pass` is a commit status on the head sha.** The comment is the detail; the status
@@ -975,8 +978,9 @@ the previous round's test findings.
 
 Brief it with the PR number, the pinned sha and the head branch, and tell it to post nothing,
 to read the `Test reliability` check's report from CI when the `probe` job on the pinned sha
-succeeded and to run the probe itself otherwise (pending, failed, cancelled or absent), and to
-leave the tree clean. Then merge the two reports into the one verdict: `request changes` when
+succeeded and to run the probe itself otherwise (pending, failed, cancelled or absent), to
+leave the tree clean, and to return its report as its final message. Ask it for no report file.
+Then merge the two reports into the one verdict: `request changes` when
 either has a blocking finding, the five top-layer findings chosen from both by severity, and its
 full report after the reviewer's inside the same collapsed block, under a `Test pass` line. Its
 friction notes join the reviewer's.

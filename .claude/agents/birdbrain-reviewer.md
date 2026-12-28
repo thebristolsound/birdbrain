@@ -92,6 +92,26 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    checks changed-line coverage; under 90% is a blocking finding. Inspect uncovered lines, especially error and
    rollback paths, before reporting the finding.
 
+   **When one unrelated test fails that run.** The failed run gives no coverage result, and an
+   older `coverage/coverage-final.json` can still be there, so do not run `pnpm coverage:diff`
+   after it. CI's `test` job can stand in for a second full run, but only when all of these hold;
+   otherwise run the whole suite again:
+
+   - The log names one failed test file and no unhandled error.
+   - The diff does not change that file, anything it imports or reads (directly or through
+     another file), the test setup or configuration, or the dependencies.
+   - That file passes alone, with the prefix above.
+   - `gh pr checks <n> --json name,state,link` gives `test` the state `SUCCESS` while the head is
+     still the sha you are reviewing, and the command below prints a report that ends in `PASS`
+     or `NOT SCORED`. A pending, skipped, cancelled or absent check, or an empty report, is
+     missing data and never a pass.
+
+   The check's link ends in the job id:
+   `gh run view --job <id> --log | cut -f3- | cut -d' ' -f2- | sed -nE '/^Diff coverage vs/,/^(PASS|FAIL|NOT SCORED)/p'`.
+   Report the failed test by name, say that the local full run did not pass, and give the
+   changed-line figure as CI's, with any files the report lists as `NOT SCORED`. A run excused
+   this way is not a result you could not reproduce.
+
    **Read the `Test reliability` check.** Diff coverage shows a changed line ran; this job
    shows whether a test depends on it. Its `probe` job writes up to three tables to the step
    summary: tests the PR touched that still pass with the PR's source changes reverted, changed

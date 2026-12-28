@@ -167,6 +167,21 @@ describe('main', () => {
     expect(appended[0][1]).toContain('## Test reliability probe')
   })
 
+  it('carries each mutant with its edit and outcome in the JSON', async () => {
+    const { out, deps: d } = deps()
+    expect(await main(['--json', '--no-revert'], d)).toBe(0)
+    expect(JSON.parse(out[0]).mutation.results).toEqual([
+      expect.objectContaining({
+        path: 'src/a.ts',
+        line: 1,
+        column: 30,
+        original: '===',
+        replacement: '!==',
+        outcome: 'survived'
+      })
+    ])
+  })
+
   it('reads --budget in seconds', async () => {
     let clock = 0
     const { out, deps: d } = deps({ now: () => (clock += 100) })

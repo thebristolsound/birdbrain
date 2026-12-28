@@ -13,6 +13,18 @@ const count = (results, outcome) => results.filter((result) => result.outcome ==
 export const survivors = (mutation) =>
   mutation?.results?.filter((result) => result.outcome === 'survived') ?? []
 
+// What became of a mutant that did not survive, in the words the counts line uses.
+const OUTCOMES = {
+  killed: 'caught',
+  timeout: 'caught, the tests timed out',
+  'not-run': 'not run for time',
+  skipped: 'skipped, the tests fail before any mutation',
+  'no-tests': 'skipped, no unit test imports the file'
+}
+
+const mutantCells = (mutant) =>
+  `| \`${mutant.path}:${mutant.line}:${mutant.column}\` | ${cell(describeMutant(mutant))} |`
+
 const revertSection = (revert) => {
   if (!revert) return ['### Revert probe', '', 'Not run (`--no-revert`).']
   if (revert.skipped) return ['### Revert probe', '', `Skipped: ${revert.skipped}.`]
@@ -54,10 +66,22 @@ const mutationSection = (mutation) => {
   if (live.length > 0) {
     lines.push('', '| Location | Mutation | Test files run |', '| --- | --- | --- |')
     for (const mutant of live) {
-      lines.push(
-        `| \`${mutant.path}:${mutant.line}\` | ${cell(describeMutant(mutant))} | ${mutant.tests} |`
-      )
+      lines.push(`${mutantCells(mutant)} ${mutant.tests} |`)
     }
+  }
+  const others = results.filter(({ outcome }) => outcome !== 'survived')
+  if (others.length > 0) {
+    lines.push(
+      '',
+      '<details>',
+      `<summary>The other ${others.length} mutant(s) and what became of each</summary>`,
+      '',
+      '| Location | Mutation | Outcome |',
+      '| --- | --- | --- |',
+      ...others.map((mutant) => `${mutantCells(mutant)} ${OUTCOMES[mutant.outcome]} |`),
+      '',
+      '</details>'
+    )
   }
   const untested = files.filter(({ outcome }) => outcome === 'no-tests')
   if (untested.length > 0) {

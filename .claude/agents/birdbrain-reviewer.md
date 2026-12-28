@@ -93,9 +93,10 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    rollback paths, before reporting the finding.
 
    **Read the `Test reliability` check.** Diff coverage shows a changed line ran; this job
-   shows whether a test depends on it. Its `probe` job writes two tables to the step summary:
-   tests the PR touched that still pass with the PR's source changes reverted, and changed
-   lines where a mutant left every related test green. The check run's `output` is empty, so
+   shows whether a test depends on it. Its `probe` job writes up to three tables to the step
+   summary: tests the PR touched that still pass with the PR's source changes reverted, changed
+   lines where a mutant left every related test green, and every other mutant it selected with
+   its outcome (caught, not run for time or skipped). The check run's `output` is empty, so
    do not read it through the check-runs API. Find the run with
    `gh run list --workflow test-reliability.yml --commit <sha> --json databaseId,conclusion`
    and read the tables with `gh run view <run id> --log`; the `gh api .../jobs/<id>/logs`

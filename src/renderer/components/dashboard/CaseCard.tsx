@@ -67,7 +67,13 @@ export const CaseCard = memo(function CaseCard({
   }
 
   return (
-    <Card data-testid="case-card" className="p-5 cursor-pointer group relative" onClick={onClick}>
+    <Card
+      data-testid="case-card"
+      hover
+      interactive
+      className="group relative flex h-full cursor-pointer flex-col p-5"
+      onClick={onClick}
+    >
       {/* Top row */}
       <div className="flex justify-between mb-4">
         {/* Case icon */}
@@ -114,7 +120,15 @@ export const CaseCard = memo(function CaseCard({
         />
       ) : (
         <h3 className="font-display font-bold text-sm text-text-primary mb-1 group-hover:text-accent transition-colors">
-          {caseData.name}
+          {/* The keyboard's way into the Case. Its click bubbles to the card, which opens it. The
+              clamp is on the inner span because it hides overflow, the focus ring included. */}
+          <button
+            type="button"
+            title={caseData.name}
+            className="block w-full cursor-pointer rounded-sm text-left"
+          >
+            <span className="line-clamp-2 break-words">{caseData.name}</span>
+          </button>
         </h3>
       )}
 
@@ -125,7 +139,7 @@ export const CaseCard = memo(function CaseCard({
 
       {/* Role line, then the stats row */}
       <CaseRoleLine shared={shared} members={members} nowMs={nowMs} className="mb-2.5" />
-      <div className="flex items-center gap-4 mb-3">
+      <div className="flex items-center gap-4 mb-4">
         <div className="flex items-center gap-1.5">
           <Camera className="h-3 w-3 text-text-faint" />
           <span className="text-[11px] font-bold text-text-secondary">
@@ -134,8 +148,8 @@ export const CaseCard = memo(function CaseCard({
         </div>
       </div>
 
-      {/* Footer */}
-      <div className="mt-4 pt-3 border-t border-border-strong flex justify-between items-center">
+      {/* Footer, at the bottom of the card so the row's footers line up */}
+      <div className="mt-auto pt-3 border-t border-border-strong flex justify-between items-center">
         <span className="text-[10px] text-text-faint">
           Updated {timeAgo(caseData.updatedAt, nowMs)}
         </span>

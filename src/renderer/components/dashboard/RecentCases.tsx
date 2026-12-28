@@ -1,6 +1,8 @@
 import { Plus } from 'lucide-react'
+import { motion } from 'motion/react'
 import type { Case } from '@shared/types'
 import { ReadFailed, type ReadFailure } from '@renderer/components/ui'
+import { presets } from '@renderer/lib/motion'
 import { useScreenEntrance } from '@renderer/lib/motion/entrance'
 import { CaseCard } from '@renderer/components/dashboard/CaseCard'
 import { OlderCases, RECENT_CASE_COUNT } from '@renderer/components/dashboard/OlderCases'
@@ -70,19 +72,27 @@ export function RecentCases({
             </div>
           ))}
 
-          <div
-            onClick={onNewCase}
-            className="new-case-card cursor-pointer rounded-2xl border-2 border-dashed p-5 transition-colors flex flex-col items-center justify-center text-center min-h-[260px] group"
-          >
-            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/20 bg-accent-subtle transition-colors group-hover:bg-accent-subtle">
-              <Plus className="h-6 w-6 text-accent transition-transform duration-300 group-hover:rotate-90" />
-            </div>
-            <h3 className="font-display font-bold text-sm text-accent mb-1">New Case</h3>
-            <p className="text-[11px] text-accent leading-relaxed">
-              Start a fresh case with
-              <br />
-              guided setup
-            </p>
+          {/* The grid's entrance animates the transform of its direct children, which the hover lift
+              also sets, so the tile sits in a wrapper as the cards do. */}
+          <div>
+            <motion.button
+              type="button"
+              onClick={onNewCase}
+              {...presets.cardHover}
+              className="new-case-card group flex h-full w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center transition-[background-color,border-color,box-shadow]"
+            >
+              <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/20 bg-accent-subtle">
+                <Plus className="h-6 w-6 text-accent transition-transform duration-300 group-hover:rotate-90" />
+              </span>
+              <span className="mb-1 block font-display text-sm font-bold text-accent">
+                New Case
+              </span>
+              <span className="block text-[11px] leading-relaxed text-accent">
+                Start a fresh case with
+                <br />
+                guided setup
+              </span>
+            </motion.button>
           </div>
         </div>
 

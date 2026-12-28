@@ -9,9 +9,9 @@ const DAY = 24 * HOUR
 
 // The ladder behind the card's "Updated 3 days ago" and the Older Cases age.
 describe('timeAgo', () => {
-  it('reads Just now under a minute', () => {
-    expect(timeAgo(before(0), NOW)).toBe('Just now')
-    expect(timeAgo(before(MIN - 1), NOW)).toBe('Just now')
+  it('reads just now, in lower case, under a minute', () => {
+    expect(timeAgo(before(0), NOW)).toBe('just now')
+    expect(timeAgo(before(MIN - 1), NOW)).toBe('just now')
   })
 
   it('counts minutes under an hour', () => {

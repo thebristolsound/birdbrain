@@ -909,30 +909,55 @@ describe('CaptureDetailsPanel note for the Tag action', () => {
     editorArgs.mockClear()
     editorSelectionActions.mockClear()
     const create = vi.fn(async (params: Partial<Note>) => ({ ...ownNote, ...params, id: 'new' }))
+    const update = vi.fn(async (params: Partial<Note>) => ({ ...ownNote, ...params }))
     fakeBridge({
-      notes: { list: vi.fn(async () => notes), create },
+      notes: { list: vi.fn(async () => notes), create, update },
       tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
       captures: { listFavorites: vi.fn(async () => []), toggleFavorite },
       settings: { get: settingsGet, update: settingsUpdate }
     })
     renderPanel()
     await screen.findByTestId('note-editor-stub')
-    return create
+    return { create, update }
+  }
+
+  const typeDraft = (text: string): string => {
+    const bodyDoc = JSON.stringify(plainTextToNoteDoc(text))
+    act(() => editorArgs.mock.lastCall![0].onChange!(() => bodyDoc))
+    return bodyDoc
   }
 
   const resolveNoteId = () => editorSelectionActions.mock.lastCall![0]!.resolveNoteId()
 
   it("is the Capture's own note where it has one, and creates none", async () => {
-    const create = await openEditor([ownNote])
+    const { create } = await openEditor([ownNote])
 
     expect(await act(resolveNoteId)).toBe('own-note')
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('is the own note, with an unsaved edit saved to it', async () => {
+    const { create, update } = await openEditor([ownNote])
+    const bodyDoc = typeDraft('second wire transfer')
+    expect(update).not.toHaveBeenCalled()
+
+    expect(await act(resolveNoteId)).toBe('own-note')
+    expect(update).toHaveBeenCalledExactlyOnceWith({ id: 'own-note', bodyDoc })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('is refused when the unsaved edit cannot be saved', async () => {
+    const { create, update } = await openEditor([ownNote])
+    update.mockRejectedValue(new Error('disk full'))
+    typeDraft('second wire transfer')
+
+    await expect(act(resolveNoteId)).rejects.toThrow('disk full')
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('is a new note on the Capture, written from the draft', async () => {
-    const create = await openEditor([])
-    const bodyDoc = JSON.stringify(plainTextToNoteDoc('wire transfer'))
-    act(() => editorArgs.mock.lastCall![0].onChange!(() => bodyDoc))
+    const { create } = await openEditor([])
+    const bodyDoc = typeDraft('wire transfer')
     expect(create).not.toHaveBeenCalled()
 
     expect(await act(resolveNoteId)).toBe('new')
@@ -942,7 +967,7 @@ describe('CaptureDetailsPanel note for the Tag action', () => {
   })
 
   it('is refused while the editor is blank', async () => {
-    const create = await openEditor([])
+    const { create } = await openEditor([])
 
     await expect(act(resolveNoteId)).rejects.toThrow('Write the note before tagging it')
     expect(create).not.toHaveBeenCalled()

@@ -18,6 +18,7 @@ import { CaptureMenu } from '@renderer/components/captures/CaptureMenu'
 import { CaptureSelectionBar } from '@renderer/components/captures/CaptureSelectionBar'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
 import { useCaptureSelection } from '@renderer/components/captures/useCaptureSelection'
+import { useRowWindow } from '@renderer/components/captures/useRowWindow'
 import { useCaptureContextMenu } from '@renderer/components/captures/useCaptureContextMenu'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import {
@@ -178,6 +179,29 @@ export function CaptureList({
     toggleSelectAll,
     clearSelection
   } = useCaptureSelection(displayedIds)
+
+  // The rows a long list keeps drawn wherever it is scrolled to: the one that last had keyboard
+  // focus, and the one whose menu is open.
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null)
+  const [menuRowId, setMenuRowId] = useState<string | null>(null)
+  const { containerRef, windowed, segments } = useRowWindow({
+    ids: displayedIds,
+    view,
+    focusedId: focusedRowId,
+    menuId: menuRowId
+  })
+  function handleRowsFocus(e: React.FocusEvent<HTMLElement>) {
+    // A row menu's focus reaches the list through React, and its content is outside the list.
+    if (!e.currentTarget.contains(e.target)) return
+    const row = e.target.closest('[data-row-id]')
+    if (row) setFocusedRowId(row.getAttribute('data-row-id'))
+  }
+  // The list as last drawn. In a long list a row that scrolls in was already in it and plays no
+  // entrance, and a new Capture's row was not and does.
+  const listedIdsRef = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    listedIdsRef.current = new Set(displayedIds)
+  }, [displayedIds])
 
   // The row menu's "Recapture with Persona…" opens the dialog mounted below: the hook only
   // builds the menu's target. The ids outlive the close, so the closing dialog keeps its text.
@@ -461,43 +485,77 @@ export function CaptureList({
       {matchesFailure && <ReadFailed {...matchesFailure} compact className="px-3 py-1.5" />}
 
       {/* Scrollable capture list */}
-      <div className="flex flex-1 flex-col gap-[var(--d-listgap)] overflow-y-auto px-2 pb-[18px] pt-[var(--d-listgap)]">
+      {/* Positioned when windowed, so a row that leaves is placed inside this box and clipped by it
+          until it is removed. */}
+      <div
+        ref={containerRef}
+        data-testid="capture-list-rows"
+        onFocus={handleRowsFocus}
+        className={`flex flex-1 flex-col gap-[var(--d-listgap)] overflow-y-auto px-2 pb-[18px] pt-[var(--d-listgap)] ${
+          windowed ? 'relative' : ''
+        }`}
+      >
         <AnimatePresence mode="popLayout" initial={firstPaintRef.current}>
-          {displayedCaptures.map((cap, i) => (
-            <motion.div
-              key={cap.id}
-              layout
-              initial={presets.listItem.initial}
-              animate={presets.listItem.animate}
-              exit={presets.listItem.exit}
-              transition={{
-                ...presets.listItem.transition,
-                delay: firstPaintRef.current && i < STAGGER_VISIBLE_CAP ? i * STAGGER_INTERVAL : 0
-              }}
-            >
-              {/* Inside the animated element, not around it: AnimatePresence
-                  reads its direct children for the exit animation, and a menu
-                  wrapper between them would take the row's place. */}
-              <EntityContextMenu target={buildMenuTarget(cap)}>
-                <CaptureItem
-                  capture={cap}
-                  sharing={sharing}
-                  view={view}
-                  nowMs={nowMs}
-                  isSelected={cap.id === selectedCaptureId}
-                  isMultiSelected={selectedCaptureIds.has(cap.id)}
-                  showCheckbox={selectionActive}
-                  onClick={(e) => handleRowClick(cap.id, e)}
-                  onToggleMultiSelect={(e) => handleCheckboxClick(cap.id, e)}
-                  isFavorite={favorites.has(cap.id)}
-                  onToggleFavorite={favoritesUnread ? undefined : () => toggleFavorite(cap.id)}
-                  matchingSelectors={matchesRead.data?.[cap.id]}
-                  selectorsReading={matchesRead.isPending}
-                  filterSelectorIds={activeSelectorFilters}
+          {segments.map((segment) => {
+            if (segment.kind === 'gap') {
+              return (
+                <div
+                  key={segment.key}
+                  aria-hidden="true"
+                  className="shrink-0"
+                  style={{ height: segment.height }}
                 />
-              </EntityContextMenu>
-            </motion.div>
-          ))}
+              )
+            }
+            const i = segment.index
+            const cap = displayedCaptures[i]
+            return (
+              // Without `layout` and `exit` in a long list: both measure or keep rows that the
+              // window has already taken out, so there a row leaves at once and jumps to a new
+              // place.
+              <motion.div
+                key={cap.id}
+                data-row-id={cap.id}
+                layout={!windowed}
+                initial={
+                  windowed && listedIdsRef.current.has(cap.id) ? false : presets.listItem.initial
+                }
+                animate={presets.listItem.animate}
+                exit={windowed ? undefined : presets.listItem.exit}
+                transition={{
+                  ...presets.listItem.transition,
+                  delay: firstPaintRef.current && i < STAGGER_VISIBLE_CAP ? i * STAGGER_INTERVAL : 0
+                }}
+              >
+                {/* Inside the animated element, not around it: AnimatePresence
+                    reads its direct children for the exit animation, and a menu
+                    wrapper between them would take the row's place. */}
+                <EntityContextMenu
+                  target={buildMenuTarget(cap)}
+                  onOpenChange={(open) =>
+                    setMenuRowId((current) => (open ? cap.id : current === cap.id ? null : current))
+                  }
+                >
+                  <CaptureItem
+                    capture={cap}
+                    sharing={sharing}
+                    view={view}
+                    nowMs={nowMs}
+                    isSelected={cap.id === selectedCaptureId}
+                    isMultiSelected={selectedCaptureIds.has(cap.id)}
+                    showCheckbox={selectionActive}
+                    onClick={(e) => handleRowClick(cap.id, e)}
+                    onToggleMultiSelect={(e) => handleCheckboxClick(cap.id, e)}
+                    isFavorite={favorites.has(cap.id)}
+                    onToggleFavorite={favoritesUnread ? undefined : () => toggleFavorite(cap.id)}
+                    matchingSelectors={matchesRead.data?.[cap.id]}
+                    selectorsReading={matchesRead.isPending}
+                    filterSelectorIds={activeSelectorFilters}
+                  />
+                </EntityContextMenu>
+              </motion.div>
+            )
+          })}
         </AnimatePresence>
         {/* A case with no captures at all gets the first-run guidance whatever is
             typed in the list search: nothing is being hidden, and the narrowed

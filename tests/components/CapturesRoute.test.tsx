@@ -62,7 +62,10 @@ vi.mock('react-resizable-panels', async (importOriginal) => {
 // the callback seam the real list's selection bar invokes.
 vi.mock('@renderer/components/captures/CaptureList', () => ({
   CaptureList: ({ onDeleteSelection }: { onDeleteSelection: (ids: string[]) => void }) => (
-    <button onClick={() => onDeleteSelection(['cap1', 'cap2'])}>list: delete selection</button>
+    <>
+      <button onClick={() => onDeleteSelection(['cap1', 'cap2'])}>list: delete selection</button>
+      <button onClick={() => onDeleteSelection(['cap1'])}>list: delete one selected</button>
+    </>
   )
 }))
 vi.mock('@renderer/components/captures/CaptureViewer', () => ({
@@ -163,6 +166,25 @@ let writeText: ReturnType<typeof vi.fn>
 let cause: Error
 
 const BATCH_CONTROL = 'list: delete selection'
+const BATCH_OF_ONE_CONTROL = 'list: delete one selected'
+
+// The two paragraphs of the delete dialogs, written out here and not read from the route.
+const DELETE_ONE_TEXT =
+  'This deletes the Capture and its files from this Case and cannot be undone. Database copies ' +
+  'and backups saved earlier can still hold its address, title and text. Earlier exports, and ' +
+  "other members' copies of a Shared Case, can still hold the Capture itself."
+const MANIFEST_ONE_TEXT =
+  "If the Capture has a Manifest Entry, its URL, capture time and hashes stay in the Case's " +
+  'Manifest permanently and ship in every Evidence Package and Case Archive, and a deletion ' +
+  'entry records that you deleted it.'
+const DELETE_BATCH_TEXT =
+  'This deletes these Captures and their files from this Case and cannot be undone. Database ' +
+  'copies and backups saved earlier can still hold their addresses, titles and text. Earlier ' +
+  "exports, and other members' copies of a Shared Case, can still hold the Captures themselves."
+const MANIFEST_BATCH_TEXT =
+  'For each Capture that has a Manifest Entry, its URL, capture time and hashes stay in the ' +
+  "Case's Manifest permanently and ship in every Evidence Package and Case Archive, and a " +
+  'deletion entry records that you deleted it.'
 const SESSION_PANEL = 'session panel: rail, tabbed'
 const SESSION_OVERLAY = 'session panel: overlay, tabbed'
 
@@ -370,8 +392,9 @@ describe('CapturesRoute', () => {
 
   // #582. The old copy said deletion "will permanently remove the capture and its
   // files", which an operator reads as redaction. It is not: the append-only
-  // manifest keeps the URL, and every audit-trail export ships it. The disclosure
-  // has to be at the point of decision, so assert on the dialog rather than a doc.
+  // manifest keeps the URL, and every Evidence Package and Case Archive ships it. The
+  // disclosure has to be at the point of decision, so assert on the dialog rather than
+  // a doc.
   it('discloses that deleting a capture does not redact it from the manifest', async () => {
     renderRoute()
 
@@ -380,12 +403,8 @@ describe('CapturesRoute', () => {
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Deleting is not redacting.')).toBeDefined()
-    expect(
-      within(dialog).getByText(/URL, capture time and hashes stay in it permanently/)
-    ).toBeDefined()
-    expect(
-      within(dialog).getByText(/ship in every export that includes the audit trail/)
-    ).toBeDefined()
+    expect(dialog.textContent).toContain(DELETE_ONE_TEXT)
+    expect(dialog.textContent).toContain(MANIFEST_ONE_TEXT)
   })
 
   // X47 (#1332): main refuses to sign a `deletion` entry with no operator name.
@@ -445,6 +464,8 @@ describe('CapturesRoute', () => {
       const confirm = await screen.findByTestId('batch-delete-confirm')
       expect(within(confirm).getByText('Delete 2 captures?')).toBeDefined()
       expect(within(confirm).getByText('Deleting is not redacting.')).toBeDefined()
+      expect(confirm.textContent).toContain(DELETE_BATCH_TEXT)
+      expect(confirm.textContent).toContain(MANIFEST_BATCH_TEXT)
       // Nothing is written until the operator confirms.
       expect(deleteMany).not.toHaveBeenCalled()
 
@@ -453,13 +474,25 @@ describe('CapturesRoute', () => {
       expect(deleteMany).not.toHaveBeenCalled()
     })
 
+    it('reads as the single dialog does for a batch of one', async () => {
+      renderRoute()
+
+      fireEvent.click(await screen.findByText(BATCH_OF_ONE_CONTROL))
+
+      const confirm = await screen.findByTestId('batch-delete-confirm')
+      expect(within(confirm).getByText('Delete 1 capture?')).toBeDefined()
+      expect(within(confirm).getByText('Deleting is not redacting.')).toBeDefined()
+      expect(confirm.textContent).toContain(DELETE_ONE_TEXT)
+      expect(confirm.textContent).toContain(MANIFEST_ONE_TEXT)
+    })
+
     it('reports a clean batch as deleted N of N with the committed entry count', async () => {
       const result = await runBatchDelete()
 
       expect(deleteMany).toHaveBeenCalledWith({ caseId: 'case1', captureIds: ['cap1', 'cap2'] })
       expect(within(result).getByText('Deleted 2 of 2')).toBeDefined()
       expect(
-        within(result).getByText(/All selected captures were removed from this machine/)
+        within(result).getByText(/All selected Captures were deleted from this Case\./)
       ).toBeDefined()
       expect(within(result).getByText(/2 deletion entries were appended/)).toBeDefined()
       // Nothing failed, so there is nothing to retry.
@@ -495,7 +528,7 @@ describe('CapturesRoute', () => {
       expect(within(result).getByText(/1 was already gone/)).toBeDefined()
       expect(within(result).getByText(/1 duplicate id was ignored/)).toBeDefined()
       // The clean line must not appear alongside the failures.
-      expect(within(result).queryByText(/All selected captures were removed/)).toBeNull()
+      expect(within(result).queryByText(/All selected Captures were deleted/)).toBeNull()
     })
 
     it("says a teammate's capture was kept rather than claiming every capture was removed", async () => {
@@ -514,7 +547,7 @@ describe('CapturesRoute', () => {
       expect(
         within(result).getByText(/1 was kept: only the member who captured it can delete it/)
       ).toBeDefined()
-      expect(within(result).queryByText(/All selected captures were removed/)).toBeNull()
+      expect(within(result).queryByText(/All selected Captures were deleted/)).toBeNull()
     })
 
     it('says the captures were kept for want of an operator name (X47)', async () => {
@@ -534,7 +567,7 @@ describe('CapturesRoute', () => {
       expect(
         within(result).getByText('2 were kept: no Operator name. Set one in Settings → Operator.')
       ).toBeDefined()
-      expect(within(result).queryByText(/All selected captures were removed/)).toBeNull()
+      expect(within(result).queryByText(/All selected Captures were deleted/)).toBeNull()
       expect(within(result).queryByText(/Retry/)).toBeNull()
     })
 
@@ -561,7 +594,7 @@ describe('CapturesRoute', () => {
         '"Example", "Example" (Exhibit 2) were kept: the case\'s signed records do not confirm ' +
           'which entries they are, so their deletions cannot be signed.'
       )
-      expect(within(result).queryByText(/All selected captures were removed/)).toBeNull()
+      expect(within(result).queryByText(/All selected Captures were deleted/)).toBeNull()
       expect(within(result).queryByText(/Retry/)).toBeNull()
     })
 

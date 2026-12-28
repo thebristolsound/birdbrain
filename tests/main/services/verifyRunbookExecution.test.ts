@@ -2851,8 +2851,14 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       expect(hashed.stdout.trim().split('\n').at(-1)).toBe(`${entryHash}  -`)
 
       for (const shell of ['sh', 'bash'] as const) {
-        for (const marker of ['receipt=$(mktemp)', 'echo "head OK']) {
-          const { status, stdout } = runPlain([block(marker)], dir, shell)
+        for (const marker of [
+          EXHIBIT_BLOCK,
+          DERIVED_BLOCK,
+          'asn1parse',
+          'receipt=$(mktemp)',
+          'echo "head OK'
+        ]) {
+          const { status, stdout } = runOver(block(marker), dir, contentHash, shell)
           expect(stdout, marker).toBe('CHAIN MISSING OR EMPTY: manifest.jsonl\n')
           expect(status, marker).not.toBe(0)
         }

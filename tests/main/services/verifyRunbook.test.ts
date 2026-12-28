@@ -340,8 +340,12 @@ describe('what the verification documents say a check proves', () => {
         '`export` entry with `index` 0 and an empty `prevHash`'
     )
     expect(runbook).toContain(
-      'The later blocks have no entry to read: they print `CHAIN MISSING OR EMPTY` and exit ' +
-        'non-zero on an empty `manifest.jsonl`, which is a failure for every other package.'
+      'The later blocks have no entry to read. Five of them print `CHAIN MISSING OR EMPTY` and ' +
+        'exit non-zero on an empty `manifest.jsonl`, which is a failure for every other ' +
+        'package: the two in step 5 on exhibits of other kinds and on derived files, the one in ' +
+        'step 6 that reads token imprints, the one on receipt stamps and the one on `merge` ' +
+        'heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
+        'prints nothing and exits 0.'
     )
     expect(runbook).toContain(
       'An empty `manifest.jsonl` also fails the package when `export-entry.json` is absent, ' +

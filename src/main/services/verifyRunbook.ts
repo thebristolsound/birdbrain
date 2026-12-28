@@ -325,20 +325,26 @@ holds no JSON object. It does not check the \`signature\` or the
 is missing, the paragraphs on \`schemaVersion\` below say what its absence means.
 
 **A Case that held no evidence.** Its package holds an empty \`${ROOT.manifest}\`,
-and its export entry is the first entry of the chain, with \`index\` 0 and an empty
-\`prevHash\`. The block above then prints that the Case held no evidence at export,
-with the \`caseId\` and the \`timestamp\` of the signed entry. Compare both with what
-you were told about the Case: \`${ROOT.evidenceIndex}\` is unsigned, so its \`case.id\`
-can be edited to match the entry of another Case.
+and its export entry is the first entry of the chain, with \`index\` 0 and an
+empty \`prevHash\`. The block above then prints that the Case held no evidence at
+export, with the \`caseId\` and the \`timestamp\` of the signed entry. Compare both
+with what you were told about the Case: \`${ROOT.evidenceIndex}\` is unsigned, so its
+\`case.id\` can be edited to match the entry of another Case.
+
 For such a package, run ${stepRef(1)}, the block above, and the recipes of
 ${stepRef(2, 3)} with \`line=$(cat ${ROOT.exportEntry})\`, and stop there. The later
-blocks have no entry to read: they print \`CHAIN MISSING OR EMPTY\` and exit
-non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
-package. An empty \`${ROOT.manifest}\` also fails the package when
-\`${ROOT.exportEntry}\` is absent, whatever version the index states, when the block
-above finds a member chain, a lineage chain or an empty folder for one, and when \`${ROOT.evidenceIndex}\` lists an
-exhibit, or a file in a subfolder, where Birdbrain puts every file of an exhibit:
-entries were then removed from the chain. It fails as well when the
+blocks have no entry to read. Five of them print \`CHAIN MISSING OR EMPTY\` and
+exit non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
+package: the two in ${stepRef(5)} on exhibits of other kinds and on derived
+files, the one in ${stepRef(6)} that reads token imprints, the one on receipt
+stamps and the one on \`merge\` heads. The block in "Shared Case packages" that
+looks for chains with no signed entry prints nothing and exits 0.
+
+An empty \`${ROOT.manifest}\` also fails the package when \`${ROOT.exportEntry}\` is
+absent, whatever version the index states, when the block above finds a member
+chain, a lineage chain or an empty folder for one, and when \`${ROOT.evidenceIndex}\`
+lists an exhibit, or a file in a subfolder, where Birdbrain puts every file of
+an exhibit: entries were then removed from the chain. It fails as well when the
 \`caseId\` of the entry is absent or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`,
 because nothing signed then says what this Case held.
 

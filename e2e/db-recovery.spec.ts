@@ -1,10 +1,17 @@
-import { test, expect, type ElectronApplication } from '@playwright/test'
-import { access, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'fs/promises'
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { createHash } from 'crypto'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { launchBirdbrain, readyPage } from './fixtures/electronApp'
 // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 import { prepareProfile } from '../scripts/dev-seed/profile.mjs'
+
+const present = (path: string): Promise<boolean> =>
+  access(path).then(
+    () => true,
+    () => false
+  )
 
 // The check startup runs before it opens the database (#1739). A file that is present and
 // is not a database must reach the recovery window and never the migration, which would
@@ -55,11 +62,6 @@ test.describe('Startup on an unreadable database', () => {
   test('opens the recovery window on a database that reads when a restore ended earlier', async () => {
     const dbPath = join(userData, 'birdbrain.db')
     const marker = `${dbPath}.restore-ended`
-    const present = (path: string): Promise<boolean> =>
-      access(path).then(
-        () => true,
-        () => false
-      )
     // A first launch makes the database this launch would otherwise open.
     app = await launchBirdbrain(userData)
     await readyPage(app)
@@ -93,5 +95,99 @@ test.describe('Startup on an unreadable database', () => {
     await again.getByRole('button', { name: 'Start', exact: true }).click()
     await (await mainWindow).waitForSelector('[data-testid="app-ready"]', { timeout: 30_000 })
     expect(await present(marker)).toBe(false)
+  })
+})
+
+// #429. The database file goes missing while the app is closed and a copy of it is stored.
+test.describe('Startup with the database file gone', () => {
+  test.setTimeout(120_000)
+
+  let userData: string
+  let dbPath: string
+  let copies: string
+  let app: ElectronApplication | undefined
+
+  // The bytes of every file in the copies folder, by name.
+  const copyDigests = async (): Promise<Record<string, string>> => {
+    const digests: Record<string, string> = {}
+    for (const name of await readdir(copies)) {
+      digests[name] = createHash('sha256')
+        .update(await readFile(join(copies, name)))
+        .digest('hex')
+    }
+    return digests
+  }
+
+  // Quits from the recovery window. The app can be gone before the click reports back.
+  const quit = async (page: Page): Promise<void> => {
+    const closed = app!.waitForEvent('close')
+    await page
+      .getByRole('button', { name: 'Quit' })
+      .click()
+      .catch(() => {})
+    await closed
+  }
+
+  const openRecovery = async (): Promise<Page> => {
+    app = await launchBirdbrain(userData)
+    const page = await app.firstWindow()
+    await expect(
+      page.getByRole('heading', { name: 'Birdbrain could not find its database' })
+    ).toBeVisible()
+    expect(page.url()).toContain('recovery.html')
+    expect(app.windows()).toHaveLength(1)
+    expect(await present(dbPath)).toBe(false)
+    return page
+  }
+
+  test.beforeEach(async () => {
+    userData = await mkdtemp(join(tmpdir(), 'birdbrain-missing-'))
+    dbPath = join(userData, 'birdbrain.db')
+    copies = join(userData, 'db-snapshots')
+    await prepareProfile(userData, { operatorName: 'E2E Test Operator' })
+    app = await launchBirdbrain(userData)
+    await readyPage(app)
+    await mkdir(copies)
+    await app.evaluate(
+      (_electron, { from, folder }) => {
+        const { createRequire } = process.getBuiltinModule('module')
+        const Database = createRequire(process.execPath)(
+          'better-sqlite3'
+        ) as typeof import('better-sqlite3')
+        const db = new Database(from)
+        try {
+          const version = db.pragma('user_version', { simple: true }) as number
+          const name = `pre-migration-v${version}-to-v${version + 1}-2026-12-01T10-00-00-000Z.db`
+          db.prepare('VACUUM INTO ?').run(`${folder}/${name}`)
+        } finally {
+          db.close()
+        }
+      },
+      { from: dbPath, folder: copies }
+    )
+    await app.close()
+    for (const suffix of ['', '-wal', '-shm']) await rm(`${dbPath}${suffix}`, { force: true })
+  })
+
+  test.afterEach(async () => {
+    await app?.close().catch(() => {})
+    await rm(userData, { recursive: true, force: true })
+  })
+
+  test('creates no database until a copy is restored', async () => {
+    const before = await copyDigests()
+    expect(Object.keys(before)).toHaveLength(1)
+
+    await quit(await openRecovery())
+    expect((await readdir(userData)).filter((name) => name.startsWith('birdbrain.db'))).toEqual([])
+    expect(await copyDigests()).toEqual(before)
+
+    const page = await openRecovery()
+    const mainWindow = app!.waitForEvent('window')
+    await page.getByRole('button', { name: 'Restore' }).click()
+    await page.getByRole('button', { name: 'Restore' }).click()
+    await (await mainWindow).waitForSelector('[data-testid="app-ready"]', { timeout: 30_000 })
+    expect(await present(dbPath)).toBe(true)
+    expect(await copyDigests()).toEqual(before)
   })
 })

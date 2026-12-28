@@ -5,6 +5,7 @@ import {
   existsSync,
   fsyncSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -168,6 +169,37 @@ export function listStoredSnapshots(dbPath: string): StoredSnapshot[] {
   // Sort on the timestamp, not the whole filename: the version segment leads
   // the name and `v9` sorts after `v10` as text.
   return snapshots.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+/**
+ * Whether the snapshot folder holds a snapshot `listStoredSnapshots` lists: what tells a
+ * database file that is gone from a first launch (#429). It throws when it cannot tell, for a
+ * folder that is there and cannot be listed and for snapshots none of which can be examined,
+ * so that startup never takes either for "no snapshot". The listing reads both as none.
+ */
+export function holdsSnapshot(dbPath: string): boolean {
+  const dir = snapshotDirFor(dbPath)
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch (err) {
+    // A link whose folder is gone gives the same error as no folder, and is not one.
+    const absent = (err as NodeJS.ErrnoException).code === 'ENOENT'
+    if (absent && !lstatSync(dir, { throwIfNoEntry: false })) return false
+    throw err
+  }
+  const failures: unknown[] = []
+  for (const name of names) {
+    if (!SNAPSHOT_FILE_RE.test(name)) continue
+    try {
+      statSync(join(dir, name))
+      return true
+    } catch (err) {
+      failures.push(err)
+    }
+  }
+  if (failures.length > 0) throw failures[0]
+  return false
 }
 
 /**

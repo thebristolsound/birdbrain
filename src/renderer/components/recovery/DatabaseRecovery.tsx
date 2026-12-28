@@ -14,10 +14,10 @@ import type {
 } from '@shared/ipc'
 
 // The startup recovery window (#1739): what opens in place of the main window when the
-// database file is present and cannot be read. It knows nothing about Cases, offers the
-// stored copies only, and has no way to start with an empty database. It also opens on the
-// launch after a restore that ended a recovery, where the file may read: only there does it
-// offer to start on the file as it is.
+// database file is present and cannot be read, or is gone while a copy of it is stored (#429).
+// It knows nothing about Cases, offers the stored copies only, and has no way to start with an
+// empty database. It also opens on the launch after a restore that ended a recovery, where the
+// file may read: only there does it offer to start on the file as it is.
 
 const COPY_FAILURE: Record<DbRecoveryCopyFailure, string> = {
   'disk-full': ': the disk is full.',
@@ -72,6 +72,9 @@ const LINK = 'text-accent underline underline-offset-2 hover:text-accent-hover'
 const HEADING = 'text-sm leading-5 font-semibold text-text-primary'
 const FOOT = 'flex items-center justify-between gap-2'
 
+// The path of a kept write-ahead log or its index, kept where no database file was left.
+const KEPT_LOG = /-(wal|shm)$/
+
 const EARLIER_LEAD = 'A restore failed on an earlier start and may have changed the database file.'
 
 function Frame({ children }: { children: ReactNode }) {
@@ -106,7 +109,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   // same way and says nothing about the file, so from then on the window stops saying that
   // nothing has changed.
   const [restoreFailed, setRestoreFailed] = useState(false)
-  // Set when a restore got as far as replacing files and failed: no other restore is offered.
+  // What a restore that got as far as replacing files kept: null when nothing was there.
   const [keptCopyPath, setKeptCopyPath] = useState<string | null>(null)
   // The start on the file as it is answered that the file cannot be read now.
   const [startRefused, setStartRefused] = useState(false)
@@ -134,11 +137,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   if (loadFailed) {
     return (
       <Frame>
-        <h1 className={HEADING}>Birdbrain could not read its database</h1>
-        <p>
-          Nothing has been changed. Birdbrain could not list the saved copies, so it will quit and
-          leave the file as it is.
-        </p>
+        <h1 className={HEADING}>Birdbrain could not open its database</h1>
+        <p>Nothing has been changed. Birdbrain could not list the saved copies, so it will quit.</p>
         <div className={FOOT}>
           <span />
           <button type="button" className={PRIMARY} onClick={quit}>
@@ -151,6 +151,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   if (!state) return null
 
   const { snapshots, databasePath, copiesFolderExists, earlierFailure } = state
+  const missing = state.databaseMissing === true
   const canStartAsIs = earlierFailure?.database === 'reads' && !startRefused
   const canRestore = earlierFailure?.database !== 'missing' && snapshots.length > 0
   // After an earlier failed restore the file that gets copied first may be one that reads.
@@ -176,7 +177,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     setPhase('choose')
   }
 
-  const ended = (path: string): void => {
+  const ended = (path: string | null): void => {
     setKeptCopyPath(path)
     setPhase('ended')
   }
@@ -234,12 +235,17 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
         `The copy from ${copyDate(notice.snapshot.createdAt, 'day')} could not be read. ` +
           `Nothing was replaced.${selected ? ' Choose another copy.' : ''}`}
       {notice.kind === 'copy_failed' &&
-        `Nothing was replaced. Birdbrain could not copy ${fileToCopy} to the copies ` +
-          `folder${COPY_FAILURE[notice.cause]}`}
+        (missing
+          ? 'Nothing was changed. Birdbrain could not copy what is left of the database to the ' +
+            `copies folder${COPY_FAILURE[notice.cause]}`
+          : `Nothing was replaced. Birdbrain could not copy ${fileToCopy} to the copies ` +
+            `folder${COPY_FAILURE[notice.cause]}`)}
       {notice.kind === 'restore_failed' &&
-        `The restore failed. ${
-          earlierFailure ? 'A copy of the file as it was before it' : 'The unreadable file'
-        } is kept in the copies folder. Choose another copy, or quit.`}
+        (missing
+          ? 'The restore failed. Choose another copy, or quit.'
+          : `The restore failed. ${
+              earlierFailure ? 'A copy of the file as it was before it' : 'The unreadable file'
+            } is kept in the copies folder. Choose another copy, or quit.`)}
       {notice.kind === 'folder' && 'Birdbrain could not open the folder.'}
       {notice.kind === 'start_failed' &&
         (startRefused
@@ -263,7 +269,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       role="radiogroup"
       aria-label="Copies"
       className={`overflow-y-auto rounded border border-border bg-card ${
-        earlierFailure ? 'max-h-[108px]' : 'max-h-[216px]'
+        earlierFailure || missing ? 'max-h-[108px]' : 'max-h-[216px]'
       }`}
     >
       {snapshots.map((snapshot) => {
@@ -304,8 +310,50 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     </div>
   )
 
+  const restoreButton = (
+    <button
+      type="button"
+      className={PRIMARY}
+      disabled={!chosen}
+      onClick={() => {
+        setNotice(null)
+        setPhase('confirm')
+      }}
+    >
+      Restore
+    </button>
+  )
+
   let body: ReactNode
-  if (phase === 'ended' && keptCopyPath) {
+  if (phase === 'ended' && (keptCopyPath === null || KEPT_LOG.test(keptCopyPath))) {
+    body = (
+      <>
+        <h1 className={HEADING}>Birdbrain could not restore its database</h1>
+        <p>
+          A restore failed, and Birdbrain will not try another one now. Quit, and start Birdbrain
+          again to choose a copy.
+        </p>
+        {keptCopyPath && (
+          <p>
+            Copy kept before the restore:{' '}
+            <span className="font-mono text-[11px] break-all text-text-primary">
+              {keptCopyPath}
+            </span>
+          </p>
+        )}
+        {noticeLine}
+        <div className={FOOT}>
+          <span className="flex gap-3">
+            {dataFolderLink}
+            {copiesFolderLink}
+          </span>
+          <button type="button" className={PRIMARY} onClick={quit}>
+            Quit
+          </button>
+        </div>
+      </>
+    )
+  } else if (phase === 'ended') {
     body = (
       <>
         <h1 className={HEADING}>Birdbrain could not restore its database</h1>
@@ -386,7 +434,12 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       <>
         <h1 className={HEADING}>Restoring the copy from {copyDate(chosen.createdAt, 'date')}</h1>
         <div role="status" className="flex flex-col gap-1.5">
-          {phase === 'copying' ? (
+          {missing ? (
+            <span className="flex items-center gap-2 text-text-primary">
+              <Busy />
+              Restoring the copy
+            </span>
+          ) : phase === 'copying' ? (
             <span className="flex items-center gap-2 text-text-primary">
               <Busy />
               Copying {fileToCopy} to the copies folder
@@ -417,8 +470,11 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       <>
         <h1 className={HEADING}>Restore the copy from {copyDate(chosen.createdAt, 'date')}?</h1>
         <p>
-          Birdbrain first copies {fileToCopy} to the copies folder and keeps it. Then it replaces
-          the database with the copy from {copyDate(chosen.createdAt, 'time')}.
+          {missing
+            ? 'The database file is not there. Birdbrain puts the copy from ' +
+              `${copyDate(chosen.createdAt, 'time')} in its place.`
+            : `Birdbrain first copies ${fileToCopy} to the copies folder and keeps it. Then it ` +
+              `replaces the database with the copy from ${copyDate(chosen.createdAt, 'time')}.`}
         </p>
         <p className="text-text-muted">
           Anything recorded after that time is not in the copy. Capture files on disk are not
@@ -500,19 +556,35 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
                 Start on the file as it is
               </button>
             )}
-            {canRestore && (
-              <button
-                type="button"
-                className={PRIMARY}
-                disabled={!chosen}
-                onClick={() => {
-                  setNotice(null)
-                  setPhase('confirm')
-                }}
-              >
-                Restore
-              </button>
-            )}
+            {canRestore && restoreButton}
+          </span>
+        </div>
+      </>
+    )
+  } else if (missing) {
+    let next = 'The database file is not there. Nothing has been changed. Restore a copy, or quit.'
+    if (!canRestore) {
+      next = 'The database file is not there, and there is no saved copy now. Quit Birdbrain.'
+    } else if (restoreFailed) {
+      next = 'The database file is not there, and a restore failed. Restore a copy, or quit.'
+    }
+    body = (
+      <>
+        <h1 className={HEADING}>Birdbrain could not find its database</h1>
+        <p>{next}</p>
+        {canRestore && copyList}
+        {noticeLine}
+        <span className="flex gap-3">
+          {dataFolderLink}
+          {copiesFolderExists && copiesFolderLink}
+        </span>
+        <div className={FOOT}>
+          <span />
+          <span className="flex gap-2">
+            <button type="button" className={canRestore ? QUIET : PRIMARY} onClick={quit}>
+              Quit
+            </button>
+            {canRestore && restoreButton}
           </span>
         </div>
       </>
@@ -565,17 +637,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
             <button type="button" className={QUIET} onClick={quit}>
               Quit
             </button>
-            <button
-              type="button"
-              className={PRIMARY}
-              disabled={!chosen}
-              onClick={() => {
-                setNotice(null)
-                setPhase('confirm')
-              }}
-            >
-              Restore
-            </button>
+            {restoreButton}
           </span>
         </div>
       </>

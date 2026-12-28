@@ -5,7 +5,9 @@ import type { IpcHandlers } from '@main/ipc/handlers'
 import { isIntactDatabase, listSnapshots, snapshotDirFor } from '@main/services/db/dbSnapshots'
 import {
   RecoveryBusyError,
+  isFileThere,
   readRestoreEndedMarker,
+  type RecoveryLaunch,
   type UnreadableDatabaseRecovery
 } from '@main/services/db/dbStartupRecovery'
 import type {
@@ -16,7 +18,7 @@ import type {
 } from '@shared/ipc'
 
 // The startup recovery window's handlers (#1739). They are registered before
-// the database opens and removed once a copy is restored; from then on
+// the database opens and removed once startup may go on; from then on
 // `closedDbRecoveryHandlers` answers in their place.
 
 type DbRecoveryChannel =
@@ -30,8 +32,8 @@ type DbRecoveryChannel =
 
 export interface DbRecoveryPorts {
   recovery: UnreadableDatabaseRecovery
-  // The window opened for a restore that ended a recovery on an earlier launch.
-  afterEndedRestore?: boolean
+  // Why the window opened.
+  launch?: RecoveryLaunch
   // Resolves with an error message, or an empty string when the folder opened.
   openPath(path: string): Promise<string>
   homeDir: string
@@ -60,7 +62,7 @@ function canOpen(path: string): boolean {
 function earlierFailureAt(dbPath: string, homeDir: string): DbRecoveryState['earlierFailure'] {
   const keptCopy = readRestoreEndedMarker(dbPath)?.keptCopy ?? null
   let database: 'reads' | 'unreadable' | 'missing' = 'missing'
-  if (existsSync(dbPath)) database = isIntactDatabase(dbPath) ? 'reads' : 'unreadable'
+  if (isFileThere(dbPath)) database = isIntactDatabase(dbPath) ? 'reads' : 'unreadable'
   return {
     keptCopyPath: keptCopy && displayPath(keptCopy, homeDir),
     keptCopyFound: keptCopy !== null && canOpen(keptCopy),
@@ -72,7 +74,7 @@ export function dbRecoveryHandlers(
   dbPath: string,
   {
     recovery,
-    afterEndedRestore = false,
+    launch = 'unreadable',
     openPath,
     homeDir,
     onRestored,
@@ -90,7 +92,7 @@ export function dbRecoveryHandlers(
     if (result.status === 'readable') onReadable()
     if (result.status === 'started') onStartedAsIs()
     // The window shows this path, so it is shortened as the database path is.
-    if (result.status === 'ended') {
+    if (result.status === 'ended' && result.keptCopyPath !== null) {
       return { ...result, keptCopyPath: displayPath(result.keptCopyPath, homeDir) }
     }
     return result
@@ -112,7 +114,8 @@ export function dbRecoveryHandlers(
       databasePath: displayPath(dbPath, homeDir),
       snapshots: listSnapshots(dbPath),
       copiesFolderExists: existsSync(snapshotDirFor(dbPath)),
-      ...(afterEndedRestore ? { earlierFailure: earlierFailureAt(dbPath, homeDir) } : {})
+      ...(launch === 'missing' && !isFileThere(dbPath) ? { databaseMissing: true } : {}),
+      ...(launch === 'restore_ended' ? { earlierFailure: earlierFailureAt(dbPath, homeDir) } : {})
     }),
     'dbRecovery:keepUnreadable': async (_caller, fileName) =>
       started(await recovery.keep(fileName).catch(refuseBusy)),

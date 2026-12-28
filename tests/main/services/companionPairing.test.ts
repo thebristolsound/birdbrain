@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -310,7 +320,7 @@ describe('the pairings file', () => {
     const { secret } = await paired(service({ store: pairingFileStore(path) }))
     writeFileSync(path, damage(readFileSync(path, 'utf-8')))
     const warn = vi.spyOn(logger, 'warn')
-    expect(pairingFileStore(path).read()).toEqual([])
+    expect(pairingFileStore(path).read()).toBeNull()
     expect(warn.mock.calls).toEqual([['companionPairing', 'companionPairing.file_invalid']])
     expect(JSON.stringify(warn.mock.calls)).not.toContain(secret)
   })
@@ -318,7 +328,61 @@ describe('the pairings file', () => {
   it('warns when the file cannot be read', () => {
     mkdirSync(path)
     const warn = vi.spyOn(logger, 'warn')
-    expect(pairingFileStore(path).read()).toEqual([])
+    expect(pairingFileStore(path).read()).toBeNull()
     expect(warn.mock.calls.map(([, code]) => code)).toEqual(['companionPairing.read_failed'])
+  })
+
+  // A directory in the file's place fails the read, as a lock or a permission would.
+  const block = (): void => {
+    renameSync(path, `${path}.away`)
+    mkdirSync(path)
+  }
+  const unblock = (): void => {
+    rmdirSync(path)
+    renameSync(`${path}.away`, path)
+  }
+  const besideTheFile = (): string[] =>
+    readdirSync(dir).filter((name) => name.startsWith('companion-pairings.json.unread-'))
+
+  it('keeps the earlier pairings when the file reads again before the next pairing', async () => {
+    const earlier = await paired(service({ store: pairingFileStore(path) }), 'Brave')
+    block()
+    const app = service({ store: pairingFileStore(path) })
+    expect(app.state().pairings).toEqual([])
+    unblock()
+    const later = await paired(app, 'Chrome')
+
+    for (const running of [app, service({ store: pairingFileStore(path) })]) {
+      expect(running.state().pairings.map(({ browser }) => browser)).toEqual(['Brave', 'Chrome'])
+      expect(await openCompanionSession(running, earlier)).not.toBeNull()
+      expect(await openCompanionSession(running, later)).not.toBeNull()
+    }
+    expect(besideTheFile()).toEqual([])
+  })
+
+  it('moves a damaged file aside, whole, and writes the next pairings in a new one', async () => {
+    await paired(service({ store: pairingFileStore(path) }), 'Brave')
+    const damaged = readFileSync(path, 'utf-8').slice(0, -10)
+    writeFileSync(path, damaged)
+
+    const app = service({ store: pairingFileStore(path) })
+    await paired(app, 'Chrome')
+    await paired(app, 'Edge')
+
+    expect(besideTheFile().map((name) => readFileSync(join(dir, name), 'utf-8'))).toEqual([damaged])
+    const after = service({ store: pairingFileStore(path) })
+    expect(after.state().pairings.map(({ browser }) => browser)).toEqual(['Chrome', 'Edge'])
+  })
+
+  it('keeps the earlier pairings when a removal is the next write', async () => {
+    const first = service({ store: pairingFileStore(path) })
+    const removed = await paired(first, 'Brave')
+    await paired(first, 'Chrome')
+    block()
+    const app = service({ store: pairingFileStore(path) })
+    unblock()
+    app.remove(removed.pairingId)
+    const after = service({ store: pairingFileStore(path) })
+    expect(after.state().pairings.map(({ browser }) => browser)).toEqual(['Chrome'])
   })
 })

@@ -61,8 +61,12 @@ const PairingFileSchema = z.object({
 })
 
 export interface PairingStore {
-  read(): PairingRecord[]
-  /** Throws when the records did not reach the disk. */
+  /** Null when there are records that could not be read, which is not the same as none. */
+  read(): PairingRecord[] | null
+  /**
+   * Throws when the records did not reach the disk. Records the last read could not read are kept
+   * aside, never written over.
+   */
   write(records: PairingRecord[]): void
 }
 
@@ -73,23 +77,26 @@ export const PAIRINGS_FILENAME = 'companion-pairings.json'
  * (serverToken.ts, #1368). Not in the settings file, which the renderer reads whole.
  */
 export function pairingFileStore(path: string): PairingStore {
+  let unread = false
   return {
     read() {
+      unread = false
       let text: string
       try {
         text = readFileSync(path, 'utf-8')
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-          logger.warn('companionPairing', 'companionPairing.read_failed', undefined, err)
-        }
-        return []
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+        logger.warn('companionPairing', 'companionPairing.read_failed', undefined, err)
+        unread = true
+        return null
       }
       try {
         return PairingFileSchema.parse(JSON.parse(text)).pairings
       } catch {
         // No error detail: a parse error can quote the text it failed on, and this text is secret.
         logger.warn('companionPairing', 'companionPairing.file_invalid')
-        return []
+        unread = true
+        return null
       }
     },
     write(pairings) {
@@ -101,7 +108,9 @@ export function pairingFileStore(path: string): PairingStore {
       } finally {
         closeSync(fd)
       }
+      if (unread) renameSync(path, `${path}.unread-${randomUUID()}`)
       renameSync(partial, path)
+      unread = false
     }
   }
 }
@@ -149,12 +158,20 @@ interface Exchange {
 
 export function createPairingService(options: PairingServiceOptions = {}): PairingService {
   const { store, now = Date.now, onChange = () => {} } = options
-  let pairings: PairingRecord[] = store?.read() ?? []
+  let pairings: PairingRecord[] = []
+  let unread = false
+  load()
   let codeOnShow: CodeOnShow | null = null
   let lastCode: PairingState['lastCode'] = null
   const exchanges = new Map<string, Exchange>()
   const sessions = new Map<string, string>()
   const lastUsedWrites = new Map<string, number>()
+
+  function load(): void {
+    const stored = store ? store.read() : []
+    unread = stored === null
+    if (stored) pairings = stored
+  }
 
   const isoNow = (): string => new Date(now()).toISOString()
 
@@ -207,6 +224,7 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
     },
 
     remove(id) {
+      if (unread) load()
       // On disk first: one still in the file would be back at the next start, so a removal that
       // failed leaves the browser in the list to be removed again.
       const kept = pairings.filter((record) => record.id !== id)
@@ -266,6 +284,9 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
       // From here to the end nothing awaits, so two right answers cannot both use the code.
       if (currentCode() !== code) return null
       codeOnShow = null
+      // What kept the file from being read at the start may have passed, and the write below would
+      // leave out the pairings in it.
+      if (unread) load()
       const at = isoNow()
       const record = { id, browser, pairedAt: at, lastUsedAt: at, secret: exchange.secret }
       try {

@@ -184,12 +184,30 @@ vi.mock('@main/services/db/dbSnapshots', async (importActual) => {
   }
 })
 
+// Opening the database runs for real too; a test that needs the open after a restore to fail sets
+// this, which fails the next one only.
+const databaseOpenHook = vi.hoisted(() => ({ failNext: false }))
+vi.mock('@main/services/db/core', async (importActual) => {
+  const actual = await importActual<typeof import('@main/services/db/core')>()
+  return {
+    ...actual,
+    initDatabase: async (path: string) => {
+      if (databaseOpenHook.failNext) {
+        databaseOpenHook.failNext = false
+        throw new Error('injected initDatabase failure')
+      }
+      return actual.initDatabase(path)
+    }
+  }
+})
+
 // --- Real services ----------------------------------------------------------
 import { IPC_CHANNELS } from '@shared/ipc'
 import { MANIFEST_FILENAME, MAX_BATCH_CAPTURE_IDS } from '@shared/constants'
 import type {
   BatchCountResult,
   BatchDeleteResult,
+  DbRestoreNotOpenedResult,
   DbRestoreResult,
   DbSnapshot,
   SelfTestResult
@@ -427,6 +445,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   snapshotRestoreHook.replace = null
+  databaseOpenHook.failNext = false
   closeDatabase()
   rmSync(userDataPath, { recursive: true, force: true })
   delete process.env.BIRDBRAIN_USER_DATA
@@ -3728,9 +3747,10 @@ describe('ipcHandlers — database admin', () => {
       restarts: 0
     },
     {
-      outcome: { status: 'reopen_failed' },
+      // #2431: only for a restore that replaced nothing, so the text claims no restore.
+      outcome: { status: 'reopen_failed', replaced: false },
       code: 'DB_REOPEN_FAILED',
-      says: 'The database could not be re-opened after the restore. Restart Birdbrain.',
+      says: 'The current database was not replaced, but it could not be opened. Restart Birdbrain.',
       restarts: 0
     }
   ] satisfies Array<{ outcome: RestoreOutcome; code: string; says: string; restarts: number }>)(
@@ -4064,16 +4084,132 @@ describe('ipcHandlers — database admin', () => {
       broken.close()
     }
 
+    const replaced = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Replaced by the restore' })
+    )
+
+    const res = expectOk<DbRestoreNotOpenedResult>(
+      await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName })
+    )
+
+    // Named as a failed open, not a failed restore: the restore worked, and every later read in
+    // this session fails until another restore opens a database.
+    expect(res).toMatchObject({ restored: true, openFailed: true })
+    await expect(invoke(IPC_CHANNELS.DB_STATS)).rejects.toThrow('Database not initialized')
+
+    // Undo restore, from the copy the result names (#2431).
+    expect(
+      expectOk(await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: res.savedCopy }))
+    ).toEqual({ restored: true, savedCopy: null })
+    expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, replaced.id))).toMatchObject({
+      name: 'Replaced by the restore'
+    })
+  })
+
+  // #2431: the file was replaced and the open that follows fails, for a chosen file and a listed
+  // copy. Each `prepare` saves a copy of the database as it is and returns the restore of it.
+  describe.each([
+    {
+      source: 'a chosen file',
+      prepare: async () => {
+        const backupPath = join(userDataPath, 'chosen-backup.db')
+        showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: backupPath })
+        expectOk(await invoke(IPC_CHANNELS.DB_BACKUP))
+        return () => {
+          showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPath] })
+          return invoke<{ ok: boolean; data?: unknown; error?: string }>(IPC_CHANNELS.DB_RESTORE)
+        }
+      }
+    },
+    {
+      source: 'a listed copy',
+      prepare: async () => {
+        const conn = new Database(dbPath)
+        try {
+          await createPreMigrationSnapshot(
+            conn,
+            dbPath,
+            LATEST_SCHEMA_VERSION,
+            LATEST_SCHEMA_VERSION
+          )
+        } finally {
+          conn.close()
+        }
+        const [{ fileName }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+        return () =>
+          invoke<{ ok: boolean; data?: unknown; error?: string }>(
+            IPC_CHANNELS.DB_RESTORE_SNAPSHOT,
+            { fileName }
+          )
+      }
+    }
+  ])('a restore of $source whose database cannot be opened', ({ prepare }) => {
+    it('names the copy it saved, and restoring that copy opens the database again', async () => {
+      const restore = await prepare()
+      const replaced = expectOk<{ id: string }>(
+        await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Replaced by the restore' })
+      )
+      databaseOpenHook.failNext = true
+
+      const res = expectOk(await restore()) as DbRestoreNotOpenedResult
+
+      const saved = listSnapshots(dbPath).find(({ kind }) => kind === 'before-restore')
+      expect(saved).toBeDefined()
+      expect(res).toEqual({ restored: true, openFailed: true, savedCopy: saved!.fileName })
+      expect(expectOk(await invoke(IPC_CHANNELS.DB_IS_OPEN))).toBe(false)
+      // There is no database to read jobs or Personas from.
+      expect(recaptureService.finishRestore).not.toHaveBeenCalled()
+      expect(recaptureService.restartQueue).not.toHaveBeenCalled()
+      expect(stopJobsOfMissingPersonas).not.toHaveBeenCalled()
+
+      expect(
+        expectOk(await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: res.savedCopy }))
+      ).toEqual({ restored: true, savedCopy: null })
+      expect(expectOk(await invoke(IPC_CHANNELS.DB_IS_OPEN))).toBe(true)
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, replaced.id))).toMatchObject({
+        name: 'Replaced by the restore'
+      })
+    })
+
+    it('names no copy when it saved none, though an earlier restore left one', async () => {
+      const restore = await prepare()
+      expectOk(await restore())
+      const before = listSnapshots(dbPath).filter(({ kind }) => kind === 'before-restore')
+      expect(before).toHaveLength(1)
+      closeDatabase()
+      databaseOpenHook.failNext = true
+
+      expect(expectOk(await restore())).toEqual({
+        restored: true,
+        openFailed: true,
+        savedCopy: null
+      })
+      expect(listSnapshots(dbPath).filter(({ kind }) => kind === 'before-restore')).toEqual(before)
+    })
+  })
+
+  it('reports no restore when a listed copy replaced nothing and the database will not open', async () => {
+    const conn = new Database(dbPath)
+    try {
+      await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+    } finally {
+      conn.close()
+    }
+    const [{ fileName }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    snapshotRestoreHook.replace = () => {
+      throw new Error('the copy could not be staged')
+    }
+    databaseOpenHook.failNext = true
+
     const res = await invoke<{ ok: boolean; error?: string; code?: string }>(
       IPC_CHANNELS.DB_RESTORE_SNAPSHOT,
       { fileName }
     )
 
-    expect(res.ok).toBe(false)
-    expect(res.code).toBe('DB_REOPEN_FAILED')
-    // Named as a re-open failure, not a restore failure: the restore worked,
-    // and every later call in this session fails until the app is restarted.
-    await expect(invoke(IPC_CHANNELS.DB_STATS)).rejects.toThrow('Database not initialized')
+    expect(res).toMatchObject({ ok: false, code: 'DB_REOPEN_FAILED' })
+    expect(res.error).toBe(
+      'The current database was not replaced, but it could not be opened. Restart Birdbrain.'
+    )
   })
 
   it('rejects a snapshot restore for a filename that is not a snapshot', async () => {

@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@renderer/components/settings/db/ConfirmDialog'
 import {
   DatabaseCopiesCard,
   errorCode,
+  restoreDone,
   RestoreResult,
   restoreFailure,
   RestoreUnreadableDialog,
@@ -298,11 +299,7 @@ export function DbUtilities() {
       if (result.restored) {
         setRestoreNotice({
           card: 'restore',
-          notice: {
-            status: 'restored',
-            title: 'Restored the database from the file',
-            savedCopy: result.savedCopy
-          }
+          notice: restoreDone(result, 'Restored the database from the file')
         })
       } else {
         setResult('restore', { message: 'Restore cancelled.', type: 'success' })
@@ -323,16 +320,13 @@ export function DbUtilities() {
     setRestoreNotice(null)
     const createdAt = snapshots?.find((snapshot) => snapshot.fileName === fileName)?.createdAt
     try {
-      const { savedCopy } = await restoreSnapshot.mutateAsync(fileName)
+      const result = await restoreSnapshot.mutateAsync(fileName)
       setRestoreNotice({
         card,
-        notice: {
-          status: 'restored',
-          title: createdAt
-            ? `Restored the copy from ${copyDate(createdAt, 'date')}`
-            : 'Restored the copy',
-          savedCopy
-        }
+        notice: restoreDone(
+          result,
+          createdAt ? `Restored the copy from ${copyDate(createdAt, 'date')}` : 'Restored the copy'
+        )
       })
     } catch (err) {
       restoreFailed(card, err)

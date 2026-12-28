@@ -12,7 +12,7 @@ import {
   type ReadFailure
 } from '@renderer/components/ui'
 import { copyAge, copyDate, copySize, copyTooltip } from '@renderer/lib/databaseCopies'
-import type { DbSnapshot } from '@shared/ipc'
+import type { DbRestoreResult, DbSnapshot } from '@shared/ipc'
 
 // The Settings half of #1740: the card that lists both kinds of database copy,
 // the result a restore leaves behind, and the dialog for the one result that
@@ -20,6 +20,7 @@ import type { DbSnapshot } from '@shared/ipc'
 
 export type RestoreNotice =
   | { status: 'restored'; title: string; savedCopy: string | null }
+  | { status: 'not_opened'; title: string; savedCopy: string | null }
   | { status: 'failed'; title: string; detail: string }
 
 // The codes for a restore that replaced nothing.
@@ -40,6 +41,27 @@ export function restoreFailure(err: unknown): RestoreNotice {
   }
 }
 
+// `title` is for a restore whose database opened.
+export function restoreDone(result: DbRestoreResult, title: string): RestoreNotice {
+  const { savedCopy } = result
+  return 'openFailed' in result
+    ? {
+        status: 'not_opened',
+        title: 'The database was restored but could not be opened',
+        savedCopy
+      }
+    : { status: 'restored', title, savedCopy }
+}
+
+function noticeDetail(notice: RestoreNotice): string {
+  if (notice.status === 'failed') return notice.detail
+  const saved =
+    notice.savedCopy !== null && 'The database you replaced is saved under Database copies.'
+  return notice.status === 'not_opened'
+    ? `Birdbrain has no database open. ${saved || 'No copy was saved.'}`
+    : saved || 'No copy was saved, because Birdbrain had no database open.'
+}
+
 export function RestoreResult({
   notice,
   undoing,
@@ -52,12 +74,8 @@ export function RestoreResult({
   onUndo: (fileName: string) => void
 }) {
   const restored = notice.status === 'restored'
-  const savedCopy = notice.status === 'restored' ? notice.savedCopy : null
-  const detail = restored
-    ? savedCopy !== null
-      ? 'The database you replaced is saved under Database copies.'
-      : 'No copy was saved, because Birdbrain had no database open.'
-    : notice.detail
+  const savedCopy = notice.status === 'failed' ? null : notice.savedCopy
+  const detail = noticeDetail(notice)
   return (
     <div
       role={restored ? 'status' : 'alert'}

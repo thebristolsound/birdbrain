@@ -475,6 +475,104 @@ describe('DbUtilities — database copies (#1740)', () => {
     expect(restoreButtonFor(snapshot.fileName).textContent).toBe('Restore')
   })
 
+  // #2431: both restores, when the file was replaced and could not be opened, and when nothing was
+  // replaced and the earlier database could not be opened either.
+  describe.each([
+    {
+      source: 'a chosen file',
+      channel: 'restore',
+      card: restoreCard,
+      start: () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+        fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+      }
+    },
+    {
+      source: 'a listed copy',
+      channel: 'restoreSnapshot',
+      card: copiesCard,
+      start: () => {
+        fireEvent.click(restoreButtonFor(snapshot.fileName))
+        fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+      }
+    }
+  ])('a restore of $source that ends with no database open', ({ channel, card, start }) => {
+    const TITLE = 'The database was restored but could not be opened'
+
+    it('says that the database was restored, and Undo restore restores the saved copy', async () => {
+      const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true, savedCopy: null })
+      const first = channel === 'restore' ? vi.fn() : restoreSnapshot
+      first.mockResolvedValueOnce({ restored: true, openFailed: true, savedCopy: SAVED })
+      fakeBridge({
+        db: {
+          snapshots: vi.fn().mockResolvedValue([snapshot]),
+          restoreSnapshot,
+          [channel]: first
+        }
+      })
+
+      renderUtilities()
+      await screen.findByText('Before an update')
+      start()
+
+      const result = await within(card()).findByRole('alert')
+      expect(within(result).getByText(TITLE)).toBeDefined()
+      expect(
+        within(result).getByText(
+          'Birdbrain has no database open. The database you replaced is saved under Database ' +
+            'copies.'
+        )
+      ).toBeDefined()
+      expect(screen.queryByText('The restore failed')).toBeNull()
+
+      fireEvent.click(within(result).getByRole('button', { name: 'Undo restore' }))
+      await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
+      expect(await within(card()).findByRole('status')).toBeDefined()
+      expect(screen.queryByText(TITLE)).toBeNull()
+    })
+
+    it('offers no Undo restore when it saved no copy, though an earlier one is listed', async () => {
+      const restore = vi
+        .fn()
+        .mockResolvedValue({ restored: true, openFailed: true, savedCopy: null })
+      fakeBridge({
+        db: { snapshots: vi.fn().mockResolvedValue([restoreCopy, snapshot]), [channel]: restore }
+      })
+
+      renderUtilities()
+      await screen.findByText('Before an update')
+      start()
+
+      const result = await within(card()).findByRole('alert')
+      expect(within(result).getByText(TITLE)).toBeDefined()
+      expect(
+        within(result).getByText('Birdbrain has no database open. No copy was saved.')
+      ).toBeDefined()
+      expect(within(result).queryByRole('button')).toBeNull()
+    })
+
+    it('does not say that a restore happened when nothing was replaced', async () => {
+      const message =
+        'The current database was not replaced, but it could not be opened. Restart Birdbrain.'
+      fakeBridge({
+        db: {
+          snapshots: vi.fn().mockResolvedValue([snapshot]),
+          [channel]: vi.fn().mockRejectedValue(ipcError(message, 'DB_REOPEN_FAILED'))
+        }
+      })
+
+      renderUtilities()
+      await screen.findByText('Before an update')
+      start()
+
+      const result = await within(card()).findByRole('alert')
+      expect(within(result).getByText('The restore failed')).toBeDefined()
+      expect(within(result).getByText(message)).toBeDefined()
+      expect(within(result).queryByRole('button')).toBeNull()
+      expect(screen.queryByText(TITLE)).toBeNull()
+    })
+  })
+
   it('reports a Restore from File refusal in its own card', async () => {
     const restore = vi
       .fn()

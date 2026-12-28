@@ -970,8 +970,14 @@ export interface DbRestoreSnapshotParams {
 // `savedCopy` names the before-restore copy the restore saved, which Undo
 // restore passes back to `db:restoreSnapshot`. Null when no database was open
 // to copy.
-export interface DbRestoreResult {
+export type DbRestoreResult =
+  { restored: true; savedCopy: string | null } | DbRestoreNotOpenedResult
+
+// The file was replaced and could not be opened, so the app has no database open (#2431). A
+// result, not a refusal: an `IpcRefusal` cannot carry the name of the copy that undoes it.
+export interface DbRestoreNotOpenedResult {
   restored: true
+  openFailed: true
   savedCopy: string | null
 }
 

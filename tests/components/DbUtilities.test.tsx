@@ -75,6 +75,10 @@ function restoreCard(): HTMLElement {
   return screen.getByText('Restore Database').closest('.rounded-lg') as HTMLElement
 }
 
+function cardFor(title: string): HTMLElement {
+  return screen.getByText(title).closest('.rounded-lg') as HTMLElement
+}
+
 function confirmDialog(): HTMLElement {
   return screen.getByRole('dialog')
 }
@@ -99,6 +103,11 @@ describe('DbUtilities confirm labels (#1538)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Purge' }))
 
     const dialog = screen.getByRole('dialog', { name: 'Purge Archived Cases' })
+    expect(
+      within(dialog).getByText(
+        'Deletes every archived Case from the database with all its records: Captures, Exhibits, Selectors, Notes, pooled files and the rest. Tags and the files on disk stay. This cannot be undone.'
+      )
+    ).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Purge' })).toBeDefined()
     expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull()
   })
@@ -113,8 +122,37 @@ describe('DbUtilities confirm labels (#1538)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Clean' }))
 
     const dialog = screen.getByRole('dialog', { name: 'Clean Orphans' })
+    expect(
+      within(dialog).getByText(
+        'Removes 0 Capture records and 1 file, and writes no deletion entry to the Manifest. This cannot be undone.'
+      )
+    ).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Clean' })).toBeDefined()
     expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+
+  it('counts one Capture record and several files before a clean', async () => {
+    const findOrphans = vi.fn().mockResolvedValue({
+      dbOrphans: [
+        {
+          table: 'captures',
+          id: 'capture-1',
+          caseId: 'case-1',
+          missingPaths: ['case-1/page.mhtml']
+        }
+      ],
+      fileOrphans: ['case-1/orphan.html', 'case-1/orphan.png']
+    })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Scan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Clean' }))
+
+    expect(
+      within(confirmDialog()).getByText(
+        'Removes 1 Capture record and 2 files, and writes no deletion entry to the Manifest. This cannot be undone.'
+      )
+    ).toBeDefined()
   })
 })
 
@@ -777,6 +815,41 @@ describe('DbUtilities — Vacuum card', () => {
     expect(screen.getByText('Reclaim unused space.')).toBeDefined()
     expect(screen.queryByText(/optimi/i)).toBeNull()
   })
+})
+
+describe('DbUtilities — card descriptions', () => {
+  it.each([
+    ['Rebuild FTS Indexes', 'Rebuilds search for Captures and Notes.'],
+    ['Backup Database', 'Copies the database file alone, without capture files or Manifests.'],
+    [
+      'Restore Database',
+      'Replace the current database with a backup file. Restart Birdbrain after restoring a copy from an older version.'
+    ]
+  ])('describes what the %s card does', (title, description) => {
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]) } })
+    renderUtilities()
+
+    expect(cardFor(title).querySelector('p')?.textContent).toBe(description)
+  })
+
+  it('explains the orphan scan in the tooltip of Scan', () => {
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]) } })
+    renderUtilities()
+
+    expect(screen.getByRole('button', { name: 'Scan' }).getAttribute('title')).toBe(
+      'Finds Captures whose files are missing, and files no record names.'
+    )
+  })
+
+  it.each(['Purge Archived Cases', 'Find & Clean Orphans', 'Export Table'])(
+    'gives the %s card no description',
+    (title) => {
+      fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]) } })
+      renderUtilities()
+
+      expect(cardFor(title).querySelector('p')).toBeNull()
+    }
+  )
 })
 
 describe('DbUtilities — ages of database copies', () => {

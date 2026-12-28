@@ -1068,7 +1068,7 @@ describe('dbAdmin', () => {
       ]
       for (const write of refused) expect(write).toThrow(SharedCaseRowError)
       expect(() => deleteRow('notes', { id: shared.noteId })).toThrow(
-        'This notes row belongs to a Shared Case. The Settings > Database table editor does not create, change or delete rows of a Shared Case.'
+        'Rows of a Shared Case cannot be created, changed or deleted here.'
       )
       expect(getTableRows({ table: 'tags', offset: 0, limit: 10 }).total).toBe(3)
       expect(getTableRows({ table: 'exhibit_tags', offset: 0, limit: 10 }).total).toBe(2)

@@ -96,7 +96,7 @@ export function OperatorConfig() {
                 if (e.target.value.trim()) setNameError('')
               }}
               onBlur={save}
-              placeholder="e.g. Alex Smith"
+              placeholder="Alex Smith"
               aria-invalid={nameError ? true : undefined}
               aria-describedby={nameError ? 'operator-name-error' : undefined}
               className={`bg-surface${nameError ? ' border-red-500' : ''}`}
@@ -107,7 +107,7 @@ export function OperatorConfig() {
               </p>
             ) : (
               <p className="mt-1 text-[11px] text-text-muted">
-                Required. Recorded in every capture's audit manifest and export report.
+                Written into every Manifest Entry, so exports and Shared Cases carry it.
               </p>
             )}
             {update.isPending && <p className="text-[11px] text-text-faint">Saving...</p>}
@@ -122,12 +122,10 @@ export function OperatorConfig() {
               value={operatorRole}
               onChange={(e) => setOperatorRole(e.target.value)}
               onBlur={save}
-              placeholder="e.g. Researcher, Analyst"
+              placeholder="Researcher, Analyst"
               className="bg-surface"
             />
-            <p className="mt-1 text-[11px] text-text-muted">
-              Optional. Included in the export report.
-            </p>
+            <p className="mt-1 text-[11px] text-text-muted">Goes into exports and Case Archives.</p>
           </div>
           <div>
             <Label
@@ -142,12 +140,10 @@ export function OperatorConfig() {
               value={operatorOrganization}
               onChange={(e) => setOperatorOrganization(e.target.value)}
               onBlur={save}
-              placeholder="e.g. Independent Research Group"
+              placeholder="Independent Research Group"
               className="bg-surface"
             />
-            <p className="mt-1 text-[11px] text-text-muted">
-              Optional. Included in the export report.
-            </p>
+            <p className="mt-1 text-[11px] text-text-muted">Goes into exports and Case Archives.</p>
           </div>
           <div>
             <div className="flex items-start justify-between gap-4">
@@ -159,9 +155,9 @@ export function OperatorConfig() {
                     flat "no trusted time is asserted" would misdescribe evidence
                     the operator already holds. */}
                 <p className="mt-1 text-[11px] text-text-muted">
-                  With this off, nothing is sent to a timestamp authority and captures made while it
-                  is off assert no trusted time; they are timestamped if you turn it back on.
-                  Timestamps already obtained are kept.
+                  With this off, nothing is sent to the timestamp authority. Captures made meanwhile
+                  are stamped once it is back on, with that later time. Existing trusted timestamps
+                  are kept.
                 </p>
               </div>
               <button
@@ -212,8 +208,8 @@ export function OperatorConfig() {
             )}
             <p className="mt-1 text-[11px] text-text-muted">
               {tsaEnabled
-                ? 'RFC 3161 timestamp server. Defaults to DigiCert. Each request discloses the capture content hash, this device’s IP address and the time of the request to that authority.'
-                : 'Not in use while trusted timestamping is off. Nothing is sent to this endpoint.'}
+                ? 'Each request sends this authority a hash, never content, and it sees the address your Egress sends from. Defaults to DigiCert.'
+                : 'Not in use while trusted timestamping is off.'}
             </p>
           </div>
           <div>
@@ -231,7 +227,8 @@ export function OperatorConfig() {
               className="font-mono text-[11px] text-text-muted"
             />
             <p className="mt-1 text-[11px] text-text-muted">
-              Stable device identifier - stamped on every capture and export. Cannot be changed.
+              Written into every Manifest Entry, so exports and Shared Cases carry it. Cannot be
+              changed.
             </p>
           </div>
         </div>

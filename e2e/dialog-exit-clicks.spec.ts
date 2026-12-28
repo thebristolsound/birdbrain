@@ -55,7 +55,8 @@ test.describe('Clicks around a closing dialog', () => {
     await page.getByRole('button', { name: 'Utilities', exact: true }).click()
     // Found through its card: the open dialog has a button named Purge too.
     const purge = page
-      .getByText('Permanently delete all archived cases and their captures from the database.')
+      .getByText('Purge Archived Cases', { exact: true })
+      .first()
       .locator('..')
       .getByRole('button', { name: 'Purge', exact: true })
     await expect(purge).toBeVisible()

@@ -553,7 +553,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     says?: string[] | (() => string[])
     saysNot?: string[]
     /** A Package Verification check, by name prefix, that must fail with this reason. */
-    binaryFails?: { name: string; reason: string }
+    binaryFails?: { name: string; reason: string; only?: true }
+    /** Whether VERIFY.md's export-entry block passes the package. Not run when absent. */
+    block?: 'pass' | 'fail'
     divergence?: string
   }
 
@@ -2381,6 +2383,56 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       saysNot: [NO_EVIDENCE],
       binaryFails: { name: 'export entry', reason: 'evidence.json names no Case' }
     },
+    // Three records of what remains, not rules: a change that makes a checker notice one fails here.
+    {
+      // Every checker reads the files the index lists, and none compares the folder with it.
+      name: 'the package of a Case that held no evidence beside a page the index does not list',
+      build: () =>
+        editedNoEvidence('unlisted-page', (dir) => {
+          mkdirSync(join(dir, 'pages'))
+          writeFileSync(join(dir, 'pages', 'c1.mhtml'), 'a page left behind')
+        }),
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: () => [scriptSays('unlisted-page')],
+      saysNot: ['FAIL', 'c1.mhtml'],
+      block: 'pass'
+    },
+    {
+      name: 'the first emptied package, its exhibit rows removed and its page listed at the root',
+      build: async () => {
+        const dir = await rowsRemoved()
+        const page = `pages/${firstExportCapture}.mhtml`
+        cpSync(join(dir, page), join(dir, 'c1.mhtml'))
+        rmSync(join(dir, 'pages'), { recursive: true })
+        reindexFile(dir, page)
+        reindexFile(dir, 'c1.mhtml')
+        return dir
+      },
+      binary: 'fail',
+      script: 'pass',
+      steps: [],
+      says: () => [scriptSays('emptied-first')],
+      saysNot: ['FAIL'],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
+      block: 'pass',
+      divergence: 'verify.sh looks for a page only in a subfolder, and recomputes no Package Hash'
+    },
+    {
+      name: 'the package of a Case that held no evidence beside a plain file under lineage',
+      build: () =>
+        editedNoEvidence('lineage-file', (dir) => {
+          mkdirSync(join(dir, LINEAGE_DIRECTORY))
+          writeFileSync(join(dir, LINEAGE_DIRECTORY, 'readme.txt'), 'not a chain')
+        }),
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: () => [scriptSays('lineage-file')],
+      saysNot: ['FAIL', 'readme.txt'],
+      block: 'pass'
+    },
     {
       // The export refuses a selection of nothing, so no empty Case signs such an entry.
       name: 'an empty manifest beside an export entry that declares a selection',
@@ -2393,7 +2445,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           'selection of exhibits, so entries were removed from the chain\n'
       ],
       saysNot: [NO_EVIDENCE],
-      binaryFails: { name: 'export scope', reason: 'selection names exhibit c9' }
+      binaryFails: { name: 'export scope', reason: 'selection names exhibit c9', only: true },
+      block: 'fail'
     },
     {
       // The index is unsigned, so the line states the signed Case and time for a reader to judge.
@@ -2457,7 +2510,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
   describe('both shipped verifiers', () => {
     for (const row of CONFORMANCE) {
       it.skipIf(!RUNS)(`agree on ${row.name}`, async () => {
-        const result = checkConformance(await row.build())
+        const dir = await row.build()
+        const result = checkConformance(dir)
         const output = result.scriptOutput
         expect(
           { binary: result.binary, script: result.script, steps: result.scriptSteps },
@@ -2473,6 +2527,12 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           const { name, reason } = row.binaryFails
           const failure = result.binaryFailures.find((f) => f.name.startsWith(name))
           expect(failure?.reason).toContain(reason)
+          if (row.binaryFails.only) expect(result.binaryFailures).toHaveLength(1)
+        }
+        if (row.block) {
+          const { status, stdout } = runPlain([exportEntryBlock()], dir)
+          expect(status === 0 ? 'pass' : 'fail', stdout).toBe(row.block)
+          expect(stdout.includes(NO_EVIDENCE), stdout).toBe(row.block === 'pass')
         }
       })
     }
@@ -2620,6 +2680,20 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
     editIndex(dir, (index) => delete index.case)
     both('evidence.json names no Case')
+    // A `case` that is no object cannot be compared at all, which is not a pass either.
+    editIndex(dir, (index) => Object.assign(index, { case: id }))
+    const { status, output } = runVerifyScript(dir)
+    expect(status, output).toBe(1)
+    expect(output).toContain(
+      'FAIL [step 5] manifest.jsonl holds no entries, and the Case export-entry.json and ' +
+        'evidence.json name could not be read\n'
+    )
+    expect(output).not.toContain(NO_EVIDENCE)
+    expect(runPlain([block], dir)).toEqual({
+      status: 1,
+      stdout: 'CASE NOT COMPARED: jq failed on export-entry.json or evidence.json\n'
+    })
+    expect(verifyEvidencePackage(dir).pass).toBe(false)
     editIndex(dir, (index) => Object.assign(index, { case: { id } }))
     expect(runPlain([block], dir).status).toBe(0)
     for (const other of ['', null, 5]) {

@@ -1154,7 +1154,10 @@ measurement that the capture step (#2380) has to use.
   refuses a mismatched Companion before it gives it a token. Every capture route is closed to that
   Companion as a result.
 - **Time limits.** The Companion gives the browser 20 seconds for the commands of one turn. The app
-  gives up on a session 30 seconds after an answer that nothing followed.
+  gives up on a session, or on a command, 30 seconds after an answer that nothing followed.
+- **What crosses.** `Page.getNavigationHistory` answers with every page in the tab's back and
+  forward list. The Companion passes the answer on whole, and the app keeps the current page's
+  address and title.
 - **Logs.** The Companion's console names a refused command. The app's log gives the reason a
   session ended and not the method, because its context keys admit closed vocabularies only.
 - **A navigation does not always give one of A7's errors.** On Chrome for Testing 149, a
@@ -1163,6 +1166,12 @@ measurement that the capture step (#2380) has to use.
   was answered with no error, and the commands after it read the new page. The relay ends the
   session on the two errors. The capture step cannot rely on them alone, and has to compare the
   page's identity, such as the frame's `loaderId`, before it admits a Capture.
+- **A navigation also ends the isolation (D3).** The Companion knows an isolated world by its
+  context number, and a new page can give that number to another world. On Chrome for Testing 149,
+  a tab with 12 isolated worlds moved to another site, and the Companion then accepted the listed
+  script for each of the 12 numbers. Six ran in the new page's own frames and returned a value that
+  the page had chosen. This step's session runs no script. The capture step has to check the page's
+  identity before it trusts a script's answer too.
 
 ## Proposed PR split
 

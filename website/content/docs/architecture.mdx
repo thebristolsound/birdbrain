@@ -232,9 +232,10 @@ extensions. Both the extension and the server apply URL ignore rules, so a
 client-side omission does not remove the server-side control.
 
 The extension also holds Chrome's `debugger` permission. The application will use it to take
-Captures from the everyday browser itself. Today it only lets the application read a tab's address
-and title over a signed relay, which nothing in either interface starts. The extension runs no
-command outside a short fixed list, and none on that list returns a cookie.
+Captures from the everyday browser itself. Today it only lets the application read a tab's back and
+forward history over a signed relay and keep the current page's address and title. Nothing in
+either interface starts that relay. The extension runs no command outside a short fixed list, and none
+on that list returns a cookie.
 
 #### Capture Server
 

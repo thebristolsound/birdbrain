@@ -122,10 +122,11 @@ The relay routes (`/api/relay/open`, `step` and `close`) sit behind the same sta
 also carries a proof in `X-Birdbrain-Proof`. The Companion opens a session, and each answer carries
 the app's next commands or the outcome. Both sides hold every command to the list in
 `src/shared/companionRelay.ts`, so a new command, parameter or script has to be added there. A
-session reads the tab's address and title and stores nothing. To run one, call `relayCheck()` in
-the console of the extension's service worker. The app and the extension each state
-`COMPANION_PROTOCOL`. Raise it with any change to these messages, or to the pairing's, that an
-older copy cannot read: a mismatch refuses every session, and the popup asks for a reload.
+session asks for the tab's back and forward history, keeps the current page's address and title, and
+stores nothing. To run one, call `relayCheck()` in the console of the extension's service worker.
+The app and the extension each state `COMPANION_PROTOCOL`. Raise it with any change to these
+messages, or to the pairing's, that an older copy cannot read: a mismatch refuses every session, and
+the popup asks for a reload.
 
 ### Validation order inside the handler
 

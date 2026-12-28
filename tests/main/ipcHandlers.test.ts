@@ -250,6 +250,7 @@ import * as tagRepo from '@main/services/db/tagRepo'
 import * as unreviewedRepo from '@main/services/db/unreviewedRepo'
 import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture } from '@main/services/db/captureRepo'
+import { createSelector, matchSelectorAgainstCaptures } from '@main/services/db/selectorRepo'
 import * as storage from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import * as settings from '@main/services/settings'
@@ -607,8 +608,12 @@ describe('ipcHandlers — captures', () => {
     const thumb = expectOk<string>(await invoke(IPC_CHANNELS.CAPTURES_GET_THUMBNAIL, captureId))
     expect(typeof thumb).toBe('string')
     expect(expectOk(await invoke(IPC_CHANNELS.CAPTURES_GET_THUMBNAIL, 'missing'))).toBeNull()
-    const sel = expectOk(await invoke(IPC_CHANNELS.CAPTURES_GET_MATCHING_SELECTORS, captureId))
-    expect(Array.isArray(sel)).toBe(true)
+    const selector = createSelector({ caseId, pattern: 'hello' })
+    matchSelectorAgainstCaptures(selector.id, [{ captureId, text: 'hello world' }], 'create')
+    const matches = expectOk(
+      await invoke(IPC_CHANNELS.CAPTURES_MATCHING_SELECTORS_FOR_CASE, caseId)
+    )
+    expect(matches).toEqual({ [captureId]: [selector] })
   })
 
   it("renders another member's thumbnail without writing it, and caches a local one", async () => {

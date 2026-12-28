@@ -278,12 +278,16 @@ describe('SignalsOverview', () => {
   it('switches a selector off through the row toggle', async () => {
     const update = vi.fn(async () => selectors[0])
     install({ selectors: { update } })
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     renderScreen()
     const row = await screen.findByTestId('signal-row-s1')
 
     fireEvent.click(within(row).getByRole('switch'))
 
     await waitFor(() => expect(update).toHaveBeenCalledWith({ id: 's1', enabled: false }))
+    // The captures list draws its Selector chips from this read (#812).
+    const matches = { queryKey: ['captures', 'matchingSelectors', 'case-1'] }
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith(matches))
   })
 
   it('flips a selector between exact text and regex', async () => {

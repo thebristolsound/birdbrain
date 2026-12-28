@@ -39,6 +39,8 @@ interface EntityContextMenuProps {
    * Operator cannot right-click a second link directly.
    */
   modal?: boolean
+  /** Told when the menu opens and closes, for a list that must keep the row of an open menu. */
+  onOpenChange?: (open: boolean) => void
 }
 
 type Defer = (run: () => void) => void
@@ -120,7 +122,8 @@ export function EntityContextMenu({
   target,
   children,
   className,
-  modal = true
+  modal = true,
+  onOpenChange
 }: EntityContextMenuProps) {
   const [editing, setEditing] = useState(false)
   const [drilled, setDrilled] = useState<string | null>(null)
@@ -154,6 +157,7 @@ export function EntityContextMenu({
         if (open) setHidden(readHiddenActions())
         setEditing(false)
         setDrilled(null)
+        onOpenChange?.(open)
       }}
     >
       {/* A plain block wrapper, which every adopting surface's row already

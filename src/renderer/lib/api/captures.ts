@@ -99,11 +99,13 @@ export const captureHtmlUrlQueryOptions = (captureId: string) =>
     enabled: !!captureId
   })
 
-export const captureMatchingSelectorsQueryOptions = (captureId: string) =>
+// One read for the whole Case, so a list of any length makes one call (#812). A Capture with no
+// match has no key.
+export const captureMatchingSelectorsForCaseQueryOptions = (caseId: string) =>
   queryOptions({
-    queryKey: queryKeys.captureMatchingSelectors(captureId),
-    queryFn: () => birdbrain.captures.getMatchingSelectors(captureId),
-    enabled: !!captureId
+    queryKey: queryKeys.captureMatchingSelectorsForCase(caseId),
+    queryFn: () => birdbrain.captures.matchingSelectorsForCase(caseId),
+    enabled: !!caseId
   })
 
 export const captureFavoritesQueryOptions = (caseId: string) =>
@@ -204,6 +206,8 @@ export function useCapturesMutations(caseId: string) {
       if (result.status !== 'duplicated') return
       queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
+      // A copy sends no new-Capture event, so nothing else reads its matches.
+      queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
     },
     meta: { action: 'duplicate the capture' }
   })

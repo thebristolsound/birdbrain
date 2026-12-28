@@ -126,7 +126,7 @@ export const IPC_CHANNELS = {
   CAPTURES_DELETE: 'captures:delete',
   CAPTURES_GET_CONTENT: 'captures:getContent',
   CAPTURES_GET_THUMBNAIL: 'captures:getThumbnail',
-  CAPTURES_GET_MATCHING_SELECTORS: 'captures:getMatchingSelectors',
+  CAPTURES_MATCHING_SELECTORS_FOR_CASE: 'captures:matchingSelectorsForCase',
   CAPTURES_DOWNLOAD: 'captures:download',
   CAPTURES_DOWNLOAD_PDF: 'captures:downloadPdf',
   CAPTURES_DOWNLOAD_SCREENSHOT: 'captures:downloadScreenshot',
@@ -1338,7 +1338,10 @@ export interface IpcInvokeContract {
     result: string | null
   }
   'captures:getThumbnail': { args: [captureId: string]; result: string | null }
-  'captures:getMatchingSelectors': { args: [captureId: string]; result: Selector[] }
+  'captures:matchingSelectorsForCase': {
+    args: [caseId: string]
+    result: Record<string, Selector[]>
+  }
   'captures:download': { args: [captureId: string]; result: string | null }
   'captures:downloadPdf': { args: [captureId: string]; result: string | null }
   'captures:downloadScreenshot': { args: [captureId: string]; result: string | null }

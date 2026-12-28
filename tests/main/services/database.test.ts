@@ -60,7 +60,9 @@ import {
   listSelectors,
   bulkCreateSelectors,
   getSelectorMatchesForExport,
-  getSelectorCaptureMatrix
+  getSelectorCaptureMatrix,
+  getCaptureMatchingSelectors,
+  getMatchingSelectorsForCase
 } from '@main/services/db/selectorRepo'
 import {
   createNote,
@@ -1318,6 +1320,55 @@ describe('database', () => {
       matchSelectorAgainstCaptures(foreign.id, [{ captureId: cap, text: 'x' }], 'create')
 
       expect(getSelectorCaptureMatrix(c.id, 24)).toEqual({})
+    })
+
+    // The reference is the read of one Capture, which the captures list used before (#812).
+    it('gives every Capture of a Case the Selectors, in the order, its own read gives', () => {
+      const c = createCase({ name: 'Matches In One Read' })
+      const other = createCase({ name: 'Matches Elsewhere' })
+      const caps = seedCaptures(c.id, 5)
+      const [foreignCap] = seedCaptures(other.id, 1)
+      const match = (selectorId: string, captureIds: string[]) =>
+        matchSelectorAgainstCaptures(
+          selectorId,
+          captureIds.map((captureId) => ({ captureId, text: 'zulu' })),
+          'create'
+        )
+      const selector = (caseId: string, label: string, createdAt: string) => {
+        const { id } = createSelector({ caseId, pattern: 'zulu', label })
+        getDb().prepare('UPDATE selectors SET created_at = ? WHERE id = ?').run(createdAt, id)
+        return id
+      }
+      // Matched oldest last, so the order of the match rows is not the order asked for.
+      const newest = selector(c.id, 'newest', '2026-03-01T00:00:00.000Z')
+      const oldest = selector(c.id, 'oldest', '2026-01-01T00:00:00.000Z')
+      const middle = selector(c.id, 'middle', '2026-02-01T00:00:00.000Z')
+      // One import gives all of its Selectors one creation time.
+      const [first, second, third] = bulkCreateSelectors(
+        ['first', 'second', 'third'].map((label) => ({ caseId: c.id, pattern: 'zulu', label }))
+      )
+      const foreign = selector(other.id, 'foreign', '2026-04-01T00:00:00.000Z')
+      match(middle, [caps[0], caps[3]])
+      match(second.id, [caps[0], caps[1]])
+      match(newest, [caps[0], caps[3]])
+      match(third.id, [caps[1], caps[0]])
+      match(oldest, [caps[3], caps[0], caps[2]])
+      match(first.id, [caps[1], caps[0]])
+      match(foreign, [foreignCap])
+
+      const matches = getMatchingSelectorsForCase(c.id)
+
+      for (const id of caps) expect(matches[id] ?? []).toEqual(getCaptureMatchingSelectors(id))
+      // The comparison is not one of empty lists, and the newest Selector comes first.
+      expect(matches[caps[3]].map((s) => s.label)).toEqual(['newest', 'middle', 'oldest'])
+      expect(matches[caps[0]]).toHaveLength(6)
+      expect(matches[caps[1]]).toHaveLength(3)
+      // No key for a Capture without a match, nor for another Case's Capture.
+      expect(Object.keys(matches).sort()).toEqual([caps[0], caps[1], caps[2], caps[3]].sort())
+      expect(getMatchingSelectorsForCase(other.id)).toEqual({
+        [foreignCap]: getCaptureMatchingSelectors(foreignCap)
+      })
+      expect(getMatchingSelectorsForCase('no-such-case')).toEqual({})
     })
 
     it('maps each tag to the recent captures carrying it', () => {

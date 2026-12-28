@@ -302,6 +302,10 @@ describe('useServerStatus', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.selectorMatchingCapturesAll('case-1')
     })
+    // The new row's Selector chip comes from the read of the whole Case (#812).
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.captureMatchingSelectorsForCase('case-1')
+    })
   })
 
   // #683: one row is not the list. Cached as if it were, it cleared a failed read and showed a
@@ -362,6 +366,31 @@ describe('useServerStatus', () => {
       await waitFor(() => expect(cachedIds()).toEqual(['first', 'older']))
       expect(list).toHaveBeenCalledTimes(2)
     })
+  })
+
+  // #812: the matches are one read for the Case, so a Capture stored after it began needs another.
+  it('reads the selector matches again when a first read was under way', async () => {
+    const key = queryKeys.captureMatchingSelectorsForCase('case-2')
+    let answer: (matches: object) => void = () => {}
+    const read = vi
+      .fn<() => Promise<object>>()
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue({ first: ['acme'] })
+    renderHook(
+      () => {
+        useServerStatus()
+        useQuery({ queryKey: key, queryFn: read })
+      },
+      {
+        wrapper: ({ children }) =>
+          createElement(QueryClientProvider, { client: queryClient }, children)
+      }
+    )
+    await act(async () => handlers.newCapture?.(makeCapture('case-2', 'first')))
+
+    await act(async () => answer({}))
+    await waitFor(() => expect(queryClient.getQueryData(key)).toEqual({ first: ['acme'] }))
+    expect(read).toHaveBeenCalledTimes(2)
   })
 
   // #852: the extension attach routes bypass the mutation hooks, so this
@@ -432,6 +461,9 @@ describe('useServerStatus', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.selectorCaptureMatrix('case-3')
     })
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.captureMatchingSelectorsForCase('case-3')
+    })
   })
 
   // A join or a sync round moved a Shared Case in the main process with no
@@ -452,6 +484,9 @@ describe('useServerStatus', () => {
     // The Members tab and the sync pill (#1514) read these two.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.sharingMembers('case-7') })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.sharingSyncState('case-7') })
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.captureMatchingSelectorsForCase('case-7')
+    })
   })
 
   // #2546: a sync round can bring a member's annotations to the Capture that is open.

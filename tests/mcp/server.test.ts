@@ -219,6 +219,10 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
     expect(description('list_cases')).toBe(
       'List the Cases that are not archived, each with its Capture count.'
     )
+    expect(description('recent_activity')).toBe(
+      'The most recent Captures and Note edits across the Cases that are not archived, ' +
+        'newest first.'
+    )
     expect(description('get_capture')).toBe(
       "One Capture's acquisition record (headers, TLS chain, operator, tool versions, " +
         'manifest position), Tags, matching selectors, favourite, annotations and pinned ' +
@@ -226,18 +230,25 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
         'read with get_capture_text, get_capture_html and get_capture_screenshot.'
     )
     expect(description('get_manifest')).toContain(
-      'its entries, the chain verdict and the key that applies to each segment. Entries older ' +
-        'than per-entry signing carry no signature.'
+      'its entries, the chain verdict and the key that applies to each segment. No ' +
+        'segments are listed when the chain does not verify. Entries older than per-entry ' +
+        'signing carry no signature.'
     )
     expect(description('verify_capture')).toContain(
       'Re-hash a Capture and check it against the signed manifest. A "verified" result with ' +
-        'no manifestIndex means that no Manifest Entry covers the Capture: only the stored ' +
-        'page was checked, against the hash in the database. The page text and the screenshot ' +
-        'are checked only when the Manifest Entry holds their hashes.'
+        'no manifestIndex means that the database records no Manifest Entry for the Capture, ' +
+        'and the integrity check did not look for one: only the stored page was checked, ' +
+        'against the hash in the database. The page text and the screenshot are checked only ' +
+        'when the Manifest Entry holds their hashes.'
+    )
+    expect(rpc.instructions).toContain(
+      'Signed, hash-chained manifests, one per Case or one per member of a Shared Case, ' +
+        'record who acquired what and when.'
     )
     expect(rpc.instructions).toContain(
       '"verified" with trustedTime "none" means the stored page matches the hash recorded ' +
-        'for it, with no independent timestamp. It does not show the page was genuine.'
+        'for it, with no independent timestamp. That is not a failure. No result shows that ' +
+        'the page was genuine.'
     )
   })
 

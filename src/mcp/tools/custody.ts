@@ -79,8 +79,9 @@ export function registerCustodyTools(server: McpServer, userDataPath: string): v
     {
       description:
         "This installation's own signed, hash-chained custody manifest for a Case: its " +
-        'entries, the chain verdict and the key that applies to each segment. Entries older ' +
-        'than per-entry signing carry no signature. In a Shared Case other ' +
+        'entries, the chain verdict and the key that applies to each segment. No ' +
+        'segments are listed when the chain does not verify. Entries older than per-entry ' +
+        'signing carry no signature. In a Shared Case other ' +
         "members' manifests are not read here and the verdict does not cover them; " +
         "verify_exhibit checks each Exhibit against its author's manifest. The verdict " +
         '"unsupported" means this build cannot read a newer entry, never tampering.',
@@ -100,9 +101,10 @@ export function registerCustodyTools(server: McpServer, userDataPath: string): v
     {
       description:
         'Re-hash a Capture and check it against the signed manifest. A "verified" result with ' +
-        'no manifestIndex means that no Manifest Entry covers the Capture: only the stored ' +
-        'page was checked, against the hash in the database. The page text and the screenshot ' +
-        'are checked only when the Manifest Entry holds their hashes. Reports integrity ' +
+        'no manifestIndex means that the database records no Manifest Entry for the Capture, ' +
+        'and the integrity check did not look for one: only the stored page was checked, ' +
+        'against the hash in the database. The page text and the screenshot are checked only ' +
+        'when the Manifest Entry holds their hashes. Reports integrity ' +
         '(verified, tampered, missing, chain-broken, legacy, verifier-too-old) and trusted ' +
         'time (rfc3161, pending, none) as separate axes. Records nothing.',
       inputSchema: z.object({ captureId: z.string() }),

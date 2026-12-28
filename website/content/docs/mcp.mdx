@@ -1,6 +1,6 @@
 ---
 title: 'Read a Case from an AI agent'
-description: 'Connect an MCP client such as Claude Code to Birdbrain, so an agent can read a Case and check claims against its Captures without changing it.'
+description: 'Connect an MCP client such as Claude Code to Birdbrain, so an agent can read a Case and check claims against its Captures through a server that cannot change it.'
 ---
 
 This page is for investigators who want an AI agent to read their Birdbrain Cases, for example to
@@ -49,7 +49,7 @@ configuration format.
 
 ## What the agent can read
 
-- **Cases**, with the counts their overview shows.
+- **Cases**, with the counts their overview shows. The list leaves out archived Cases.
 - **Captures**: the acquisition record, page text, HTML decoded from the MHTML archive, the
   screenshot, Tags, matching selectors, annotations, and pinned Wayback Machine snapshots. Text
   and HTML come back in pages.
@@ -68,18 +68,19 @@ configuration format.
   edits do not change it.
 
 The server gives the agent no way to create, edit, tag, delete, export, or recapture anything. An
-agent with its own file tools can still change files in the data folder.
+agent with its own file tools can still change files in the data folder and the storage folder.
 
 ## What verification shows
 
 A `verified` result for a Capture means that the stored page matches the hash recorded for it and
-that the check found no break in the Manifest chain. If the result has no `manifestIndex`, no
-Manifest Entry covers the Capture, and the hash is the one in the database. The page text and the
-screenshot are checked only when the Manifest Entry holds their hashes. The result does not show
-that the page was genuine, and it does not constrain the Operator, who holds the signing key.
-Trusted time is a separate result: `verified` with trusted time `none` means that the stored page
-matches the hash recorded for it, with no independent timestamp. That is not a failure. The
-[threat model](/docs/threat-model) covers what the Manifest does and does not prove.
+that the check found no break in the Manifest chain. If the result has no `manifestIndex`, the
+database records no Manifest Entry for the Capture, the integrity check did not look for one, and
+the hash is the one in the database. The page text and the screenshot are checked only when the
+Manifest Entry holds their hashes. The result does not show that the page was genuine, and it does
+not constrain the Operator, who holds the signing key. Trusted time is a separate result:
+`verified` with trusted time `none` means that the stored page matches the hash recorded for it,
+with no independent timestamp. That is not a failure. The [threat model](/docs/threat-model) covers
+what the Manifest does and does not prove.
 
 ## If the server does not start
 

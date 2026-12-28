@@ -1114,10 +1114,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       editIndex(dir, (index) => delete (index.case as { id?: string }).id)
     )
   /** The package of an empty Case whose signed export entry declares a selection. */
-  const selectionOfNothing = (name: string): Promise<string> =>
-    editedNoEvidence(name, (dir) =>
-      resignExportEntry(dir, { scope: 'selection', captureIds: ['c9'] })
-    )
+  const selectionOfNothing = (name: string, captureIds = ['c9']): Promise<string> =>
+    editedNoEvidence(name, (dir) => resignExportEntry(dir, { scope: 'selection', captureIds }))
 
   /** The good package with its manifest emptied, and nothing else wrong with it. */
   const emptiedCopy = (name: string, indexVersion?: number): string => {
@@ -1136,6 +1134,27 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     expect(blocks).toHaveLength(1)
     return blocks[0]
   }
+
+  /** What every checker says of an empty manifest beside a signed selection. */
+  const SELECTION_FAILS = {
+    binary: 'fail',
+    script: 'fail',
+    steps: [5],
+    says: [
+      'FAIL [step 5] manifest.jsonl holds no entries, but export-entry.json declares a ' +
+        'selection of exhibits, so entries were removed from the chain\n'
+    ],
+    saysNot: [NO_EVIDENCE],
+    binaryFails: {
+      name: 'export entry',
+      reason:
+        'manifest.jsonl holds no entries, but export-entry.json declares a selection of ' +
+        'exhibits, so entries were removed from the chain'
+    },
+    block: 'fail',
+    blockSays:
+      'CHAIN EMPTY: manifest.jsonl, but export-entry.json declares a selection of exhibits\n'
+  } satisfies Partial<ConformanceRow>
 
   const CONFORMANCE: ConformanceRow[] = [
     {
@@ -2453,16 +2472,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       // The export refuses a selection of nothing, so no empty Case signs such an entry.
       name: 'an empty manifest beside an export entry that declares a selection',
       build: () => selectionOfNothing('empty-selection'),
-      binary: 'fail',
-      script: 'fail',
-      steps: [5],
-      says: [
-        'FAIL [step 5] manifest.jsonl holds no entries, but export-entry.json declares a ' +
-          'selection of exhibits, so entries were removed from the chain\n'
-      ],
-      saysNot: [NO_EVIDENCE],
-      binaryFails: { name: 'export scope', reason: 'selection names exhibit c9', only: true },
-      block: 'fail'
+      ...SELECTION_FAILS
+    },
+    {
+      name: 'an empty manifest beside an export entry that declares a selection of nothing',
+      build: () => selectionOfNothing('empty-selection-of-nothing', []),
+      ...SELECTION_FAILS,
+      binaryFails: { ...SELECTION_FAILS.binaryFails, only: true }
     },
     {
       // The index is unsigned, so the Case both files name says nothing about the files.

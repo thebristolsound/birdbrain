@@ -361,7 +361,15 @@ function subfolderFault(artifacts: ReadonlyArray<{ path: string }>): string | un
 
 // Why the export entry beside an empty manifest is not a statement about this
 // Case, if it is not. The entry's own fields are signed; `indexedCaseId` is not.
+// The export refuses a selection of nothing, so an entry that declares one was
+// never signed for a Case that held no evidence, whatever `captureIds` holds.
 function caseFault(entry: ExportEntry, indexedCaseId: unknown): string | undefined {
+  if (entry.scope === 'selection') {
+    return (
+      'manifest.jsonl holds no entries, but export-entry.json declares a selection of ' +
+      'exhibits, so entries were removed from the chain'
+    )
+  }
   if (entry.caseId === '') return 'export-entry.json names no Case'
   if (typeof indexedCaseId !== 'string' || indexedCaseId === '') {
     return 'evidence.json names no Case'

@@ -957,6 +957,129 @@ describe('verifySharedCase — what a roster member owes', () => {
   })
 })
 
+// #2658: writing an unsigned entry needs no key, so another member's chain with none signed
+// is not that member's word.
+describe('verifySharedCase — a chain with no signed entry', () => {
+  const unsignedCapture = (caseId = CASE_ID, operator = MEMBER_OPERATOR) => ({
+    type: 'capture',
+    captureId: 'forged-capture',
+    caseId,
+    url: 'https://forged.example/',
+    timestamp: '2026-09-19T12:31:00.000Z',
+    contentHash: 'e'.repeat(64),
+    sizeBytes: 10,
+    ...operator,
+    schemaVersion: 1
+  })
+  // JSON leaves out a signature that is undefined, as an entry from before signing did.
+  const unsigned = (bodies: Record<string, unknown>[]): BuiltChain =>
+    buildChain(bodies, () => undefined as unknown as string)
+  const REASON = `chain of ${MEMBER_ID} (RM): no entry in it is signed, so anyone could have written it`
+
+  const verifyWith = (member: string, ownerBodies = [OWNER_ADD(), MEMBER_ADD()]) =>
+    verifySharedCase({
+      owner: { jsonl: buildChain(ownerBodies).jsonl, publicKeyPem: getPublicKeyPem() },
+      members: [{ installationId: MEMBER_ID, jsonl: member }]
+    })
+
+  it('refuses a member chain that holds entries and none signed, and accepts nothing in it', () => {
+    const forged = unsigned([unsignedCapture()])
+    expect(forged.jsonl).not.toContain('signature')
+    const result = verifyWith(forged.jsonl)
+    expect(result.findings).toEqual([
+      { outcome: 'chain-broken', installationId: MEMBER_ID, index: 0, reason: REASON }
+    ])
+    expect(result.entries.has(MEMBER_ID)).toBe(false)
+    expect(result.memberChains.get(MEMBER_ID)?.valid).toBe(false)
+  })
+
+  it('reads the version, not a signature field the walk never checks', () => {
+    const forged = buildChain([unsignedCapture()], () => 'bm90IGEgc2lnbmF0dXJl')
+    expect(
+      verifyManifestChainText(forged.jsonl, { publicKeyPem: MEMBER_KEY.publicKey }).valid
+    ).toBe(true)
+    expect(verifyWith(forged.jsonl).findings.map((f) => f.reason)).toEqual([REASON])
+  })
+
+  it('refuses such a chain of a revoked member, merged before the revocation or not', () => {
+    const forged = unsigned([unsignedCapture()])
+    const head = { installationId: MEMBER_ID, index: 0, entryHash: forged.hashes[0] }
+    for (const merges of [[], [merge([head], 40)]]) {
+      const bodies = [OWNER_ADD(), MEMBER_ADD(), ...merges, memberRevoke(MEMBER_ID, 41)]
+      const { findings } = verifyWith(forged.jsonl, bodies)
+      expect(findings[0]).toMatchObject({ outcome: 'chain-broken', reason: REASON })
+      // The merge names a chain nothing was accepted from, so it fails too.
+      expect(findings.slice(1).map((f) => f.outcome)).toEqual(
+        merges.length === 0 ? [] : ['merge-head-mismatch']
+      )
+    }
+  })
+
+  it('refuses such a lineage chain, naming its Case', () => {
+    const forged = unsigned([unsignedCapture()])
+    const source = buildChain([OWNER_ADD(), MEMBER_ADD()])
+    const body = {
+      type: 'import',
+      caseId: 'fork-case',
+      sourceCaseId: CASE_ID,
+      sourceInstallationId: OWNER_ID,
+      sourcePublicKeyPem: getPublicKeyPem(),
+      packageHash: 'c'.repeat(64),
+      idMapSha256: 'd'.repeat(64),
+      verificationResult: {
+        overallValid: true,
+        chainValid: true,
+        artifactCount: 0,
+        artifactFailureCount: 0,
+        captureCount: 0,
+        captureHashFailureCount: 0
+      },
+      timestamp: '2026-09-27T09:00:00.000Z',
+      ...MEMBER_OPERATOR,
+      schemaVersion: 2,
+      index: 2,
+      prevHash: source.hashes[1]
+    }
+    const entryHash = entryHashOf(body)
+    const line = JSON.stringify({ ...body, entryHash, signature: signWith(MEMBER_KEY)(entryHash) })
+    const { findings } = verifySharedCase({
+      owner: { jsonl: `${source.jsonl}${line}\n`, publicKeyPem: MEMBER_KEY.publicKey },
+      members: [],
+      lineage: [
+        { sourceCaseId: CASE_ID, members: [{ installationId: MEMBER_ID, jsonl: forged.jsonl }] }
+      ]
+    })
+    expect(findings.map((f) => [f.outcome, f.reason])).toEqual([
+      ['chain-broken', `lineage Case ${CASE_ID}: ${REASON}`]
+    ])
+  })
+
+  it('accepts an empty member chain, and one that turns signed', () => {
+    expect(verifyWith('').findings).toEqual([])
+    const started = unsigned([unsignedCapture()])
+    const body = { ...exhibit(1, MEMBER_OPERATOR), index: 1, prevHash: started.hashes[0] }
+    const entryHash = entryHashOf(body)
+    const line = JSON.stringify({ ...body, entryHash, signature: signWith(MEMBER_KEY)(entryHash) })
+    expect(verifyWith(`${started.jsonl}${line}\n`).findings).toEqual([])
+  })
+
+  it('accepts an Owner chain that begins unsigned', () => {
+    const own = unsigned([unsignedCapture(CASE_ID, OPERATOR)])
+    let prevHash = own.hashes[0]
+    const lines = [OWNER_ADD(), MEMBER_ADD()].map((add, i) => {
+      const body = { ...add, index: i + 1, prevHash }
+      prevHash = entryHashOf(body)
+      return JSON.stringify({ ...body, entryHash: prevHash, signature: signEntryHash(prevHash) })
+    })
+    const result = verifySharedCase({
+      owner: { jsonl: `${own.jsonl}${lines.join('\n')}\n`, publicKeyPem: getPublicKeyPem() },
+      members: [{ installationId: MEMBER_ID, jsonl: '' }]
+    })
+    expect(result.findings).toEqual([])
+    expect(result.entries.get(OWNER_ID)).toHaveLength(3)
+  })
+})
+
 describe('verifySharedCase — the roster', () => {
   const verifyOwner = (bodies: Record<string, unknown>[], members: BuiltChain[] = []) =>
     verifySharedCase({
@@ -1258,6 +1381,40 @@ describe('verifyEvidencePackage — an enclosed Shared Case', () => {
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }
+    }
+  })
+
+  // #2658: every Shared Case package was sealed with an export entry, so its index's
+  // version, which nobody signed, excuses no absence.
+  it('fails a package with no export entry at any index version, in one row of its own', () => {
+    const member = memberChain()
+    const owner = buildChain([
+      OWNER_ADD(),
+      MEMBER_ADD(),
+      merge([{ installationId: MEMBER_ID, index: 1, entryHash: member.hashes[1] }], 40)
+    ])
+    const dir = writePackage(owner, member)
+    const path = join(dir, 'evidence.json')
+    const index = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+    const SHARED = 'every Shared Case package was sealed with a signed export entry'
+    try {
+      for (const [text, reason] of [
+        [JSON.stringify({ ...index, schemaVersion: 1 }), SHARED],
+        [JSON.stringify({ ...index, schemaVersion: 2 }), 'evidence.json states schema version 2'],
+        ['{ not json', SHARED]
+      ]) {
+        writeFileSync(path, text)
+        const { pass, checks } = verifyEvidencePackage(dir)
+        expect(pass).toBe(false)
+        expect(checks.filter((c) => c.name === 'export entry')).toEqual([
+          { name: 'export entry', status: 'fail', reason: expect.stringContaining(reason) }
+        ])
+        expect(checks.filter((c) => c.name === 'shared case').map((c) => c.status)).toEqual([
+          'pass'
+        ])
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
@@ -1808,17 +1965,24 @@ describe('verifySharedCase — a Case forked from a replica', () => {
       const blocks = extractRunbookBlocks(VERIFY_RUNBOOK).filter((b) =>
         b.section.startsWith('Shared Case packages')
       )
-      expect(blocks).toHaveLength(2)
-      const run = runRunbookBlocks(blocks, { cwd: dir })
+      // The section's other block needs an export entry, which these chains come without.
+      const pick = (text: string) => {
+        const picked = blocks.filter((b) => b.code.includes(text))
+        expect(picked, text).toHaveLength(1)
+        return picked[0]
+      }
+      const headBlock = pick('echo "head OK')
+      const picked = [pick('select(.type == "member-add") |'), headBlock]
+      const run = runRunbookBlocks(picked, { cwd: dir })
       // One plain shell per block, so each status is that block's own.
-      const [roster, heads] = blocks.map((b) =>
+      const [roster, heads] = picked.map((b) =>
         spawnSync('sh', ['-c', b.code], { cwd: dir, encoding: 'utf-8' })
       )
       for (const plain of [roster, heads]) expect(plain.error).toBeUndefined()
       expect(roster.status, roster.stderr).toBe(0)
       if (fails) {
         // The second block is the head check; the roster above it still passes.
-        expect(run.failedBlock).toBe(`block ${blocks[1].ordinal} (${blocks[1].section})`)
+        expect(run.failedBlock).toBe(`block ${headBlock.ordinal} (${headBlock.section})`)
         expect(heads.status).toBeGreaterThan(0)
         expect(heads.stdout).toContain('head MISMATCH')
       } else {

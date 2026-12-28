@@ -280,6 +280,21 @@ describe('what the verification documents say a check proves', () => {
     )
   })
 
+  // #2658: the two rules both verifiers apply to a Shared Case package.
+  it('states what a Shared Case package needs beside its signatures', () => {
+    expect(runbook).toContain(
+      '**A Shared Case package always has an export entry**, whatever version its index states, ' +
+        'because Birdbrain wrote export entries before it wrote Shared Cases. A Shared Case ' +
+        "package with no `export-entry.json` fails in Birdbrain's verifier and in `verify.sh`"
+    )
+    expect(runbook).toContain(
+      "**Another member's chain that holds entries must hold a signed one**, and so must a " +
+        'lineage chain and the chain of a revoked member.'
+    )
+    expect(runbook).toContain('Such a chain fails the package, and nothing in it is accepted.')
+    expect(runbook).toContain('An empty chain passes, because its member has written nothing.')
+  })
+
   // #2604: the token a second exhibit with the same bytes was stamped with is never read.
   // #1517: the first token whose imprint is the hash, not the first that names it.
   it('says that only the first token whose imprint is a shared Content Hash is checked', () => {

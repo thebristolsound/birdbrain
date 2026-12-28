@@ -610,6 +610,12 @@ walk_case() {
       continue
       ;;
     esac
+    # Writing an unsigned entry needs no key, so a chain in which no entry is
+    # signed is not this member's word, and nothing in it is accepted.
+    if [ "$cc_count" -gt 0 ] && [ "$cc_signed" -eq 0 ]; then
+      fail "\${wk_prefix}$wk_path (member $wk_code): chain of $wk_id: no entry in it is signed, so anyone could have written it"
+      continue
+    fi
     note "\${wk_prefix}$wk_path: member $wk_code ($wk_id), $cc_count entr(ies) verified under the key the Owner's member-add for it carries (SHA-256 $(sha256_of "$wk_key"))"
     if [ -n "$wk_case_id" ]; then
       wk_foreign=$(jq -rs --arg caseId "$wk_case_id" "$foreign_case_filter" "$wk_lines") ||
@@ -901,7 +907,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # Record and PDF wherever that entry carries their hashes. In a Shared Case package
 # it also means that every other member's chain the package carries verifies,
 # to its last line and by that same rule, under the key the member-add for that
-# member in its Case Owner's chain carries; that every merge entry names an
+# member in its Case Owner's chain carries, and is empty or holds a signed
+# entry; that the package has its export entry; that every merge entry names an
 # entry of the chain it names with that entry's entryHash; and that each
 # member's exhibits that are active and in scope match the chain their author
 # signed. A line that begins with a byte-order mark, that holds a NUL byte, or
@@ -1397,7 +1404,13 @@ else
     fail "$EXPORT_ENTRY_FILE is missing: $EVIDENCE_INDEX_FILE states schema version \${era#sealed }, and Birdbrain seals every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} with a signed export entry, so either the file was removed or the index was changed"
     ;;
   'pre '*)
-    note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed, and entries may have been removed from the end of the chain"
+    # Birdbrain wrote export entries before it wrote Shared Cases, so the index
+    # version excuses no Shared Case package.
+    if [ "$shared" -eq 1 ]; then
+      fail "$EXPORT_ENTRY_FILE is missing from a Shared Case package: Birdbrain seals every one with a signed export entry, so the file was removed, and entries may have been removed from the end of the chain"
+    else
+      note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed, and entries may have been removed from the end of the chain"
+    fi
     ;;
   *)
     fail "$EXPORT_ENTRY_FILE is missing and $EVIDENCE_INDEX_FILE states no readable schema version - absent, not a number, or not a positive whole number - so the era that would excuse the absence cannot be read, and the Birdbrain verifier rejects such an index outright"

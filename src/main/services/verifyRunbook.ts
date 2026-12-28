@@ -315,6 +315,11 @@ direction: a version edited downward from ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION
 reading and looks exactly like a genuinely old package, so a version below ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION}
 is a claim, not a date. What settles it is knowing which build sealed this one.
 
+**A Shared Case package always has an export entry**, whatever version its index
+states, because Birdbrain wrote export entries before it wrote Shared Cases. A
+Shared Case package with no \`${ROOT.exportEntry}\` fails in Birdbrain's verifier
+and in \`${ROOT.verifyScript}\`, and a block in Shared Case packages checks for it.
+
 This threshold is fixed at ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION}. Later index versions raise
 \`schemaVersion\` as the index gains fields, and they stay above it, so a
 package sealed at ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} is never re-admitted to the lenient reading by a
@@ -935,6 +940,61 @@ entry are the source Case's, and they verify under the key that \`import\`
 carries, as ${stepRef(2)} resolves it. The source Case's other member chains sit under
 \`${LINEAGE_DIRECTORY}/{sourceCaseId}/\`, and they verify as above with the roster
 read from the entries before the \`import\`.
+
+**Another member's chain that holds entries must hold a signed one**, and so must
+a lineage chain and the chain of a revoked member. Writing an unsigned entry
+needs no key, so without a signed entry anyone could have written the chain. Such
+a chain fails the package, and nothing in it is accepted. Birdbrain signed
+entries before it wrote Shared Cases, so it never wrote one. An entry counts as
+signed when its \`schemaVersion\` is 2 or above in a chain that passed
+${stepRange(2, 4)}: a \`signature\` field on a \`schemaVersion\` 1 entry shows nothing,
+because no step checks it. An empty chain passes, because its member has written
+nothing. The Owner's chain can begin with unsigned entries, because the signed
+\`member-add\` entries follow them.
+
+This block names each such chain, and an \`${ROOT.exportEntry}\` that is absent from
+a Shared Case package:
+
+\`\`\`sh
+chains=$(mktemp)
+failed=0
+shared=0
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r chain; do
+  chain=\${chain#./}
+  if [ ! -e "$chain" ]; then
+    echo "CHAIN MISSING: $chain"; failed=1
+  elif [ "$chain" = ${ROOT.manifest} ]; then
+    # An entry only a Shared Case writes.
+    if ! signal=$(jq -n '[inputs] | any(.[] | objects; ${SHARED_CASE_TYPE_TEST}
+        or (.type == "exhibit" and .memberCode != null))' "$chain"); then
+      echo "CHAIN UNREADABLE: $chain"; failed=1
+    elif [ "$signal" = true ]; then
+      shared=1
+    fi
+  else
+    shared=1
+    if ! signed=$(jq -n '[inputs] | length == 0 or any(.[] | objects;
+        (.schemaVersion | type) == "number" and .schemaVersion >= 2)' "$chain"); then
+      echo "CHAIN UNREADABLE: $chain"; failed=1
+    elif [ "$signed" != true ]; then
+      echo "NO SIGNED ENTRY: $chain"; failed=1
+    fi
+  fi
+done <"$chains"
+if [ "$shared" = 1 ] && [ ! -e ${ROOT.exportEntry} ]; then
+  echo "EXPORT ENTRY MISSING: ${ROOT.exportEntry}"; failed=1
+fi
+rm -f "$chains"
+[ "$failed" = 0 ]
+\`\`\`
+
+The block also exits non-zero on \`CHAIN MISSING\`, for a \`${ROOT.manifest}\` that is
+absent, on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on \`CHAINS NOT
+LISTED\`, when \`find\` did not read the whole package.
 
 Every \`merge\` names the head of another member's chain it received, and each
 head must be an entry in that member's chain, in the Case the \`merge\` belongs

@@ -1,11 +1,16 @@
 import { createHash, createSign, generateKeyPairSync } from 'crypto'
-import { mkdirSync, writeFileSync } from 'fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { canonicalStringify } from '@shared/verify'
 import { packageHash } from '@shared/verify/packageHash'
-import { memberChainPath } from '../../src/packages/evidence-package-layout/index'
+import {
+  PACKAGE_ROOT_FILES,
+  capturePagePath,
+  memberChainPath
+} from '../../src/packages/evidence-package-layout/index'
 import { buildSyntheticToken } from './timestampFixtures'
+import { chainText, readEntries, relinkExportEntry } from './unsignedChain'
 
 // The one evidence package carrying a receipt stamp (#1515, design decision
 // 15), built for the in-process package verifier and for the built binary
@@ -269,4 +274,104 @@ export function writeReceiptPackage(
     'utf-8'
   )
   return result
+}
+
+/**
+ * Makes evidence.json list every file it can vouch for and state the manifest's
+ * head, and signs the export entry again over both. `writeReceiptPackage` lists
+ * no file, and `sha256sum -c` refuses an empty list, so verify.sh can pass a
+ * package only after this.
+ */
+function reindexReceiptPackage(dir: string, change: Record<string, unknown> = {}): void {
+  const path = join(dir, PACKAGE_ROOT_FILES.evidenceIndex)
+  const evidence = { ...JSON.parse(readFileSync(path, 'utf-8')), ...change }
+  const head = readEntries(dir).at(-1)!
+  evidence.verificationMaterials.manifestHeadIndex = head.index
+  evidence.verificationMaterials.manifestHeadHash = head.entryHash
+  evidence.artifacts = [
+    PACKAGE_ROOT_FILES.manifest,
+    PACKAGE_ROOT_FILES.signingPublicKey,
+    memberChainPath(RECEIPT_MEMBER_ID),
+    ...evidence.exhibits.map((row: { path: string }) => row.path)
+  ].map((listed) => {
+    const bytes = readFileSync(join(dir, listed))
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    return { path: listed, sha256, sizeBytes: bytes.length }
+  })
+  writeFileSync(path, JSON.stringify(evidence))
+  relinkExportEntry(dir)
+}
+
+/**
+ * The receipt package with no receipt and an index both verifiers accept, so an
+ * edit made to it is the only thing wrong with it.
+ */
+export function writeSharedCasePackage(dir: string, indexVersion = 2): void {
+  writeReceiptPackage(dir, { withoutReceipt: true })
+  reindexReceiptPackage(dir, { schemaVersion: indexVersion })
+}
+
+/**
+ * #2658: that package with the Owner's chain cut before its `merge`, so nothing
+ * signed names the member's chain, and the member's chain replaced: with one
+ * version 1 capture, which needs no key to write, or with nothing.
+ */
+export function writeUnmergedMemberPackage(dir: string, member: 'unsigned' | 'empty'): void {
+  writeSharedCasePackage(dir)
+  const owner = readFileSync(join(dir, PACKAGE_ROOT_FILES.manifest), 'utf-8')
+    .split('\n')
+    .filter(Boolean)
+  const merge = owner.findIndex((line) => (JSON.parse(line) as { type: string }).type === 'merge')
+  writeFileSync(
+    join(dir, PACKAGE_ROOT_FILES.manifest),
+    owner
+      .slice(0, merge)
+      .map((line) => `${line}\n`)
+      .join('')
+  )
+  const { exhibits } = JSON.parse(
+    readFileSync(join(dir, PACKAGE_ROOT_FILES.evidenceIndex), 'utf-8')
+  ) as { exhibits: Array<{ id: string; path: string }> }
+  const [ownerRow, memberRow] = exhibits
+  rmSync(join(dir, memberRow.path))
+  const chain = join(dir, memberChainPath(RECEIPT_MEMBER_ID))
+  if (member === 'empty') {
+    writeFileSync(chain, '')
+    reindexReceiptPackage(dir, { exhibits: [ownerRow] })
+    return
+  }
+  const captureId = '0196f7a2-aaaa-bbbb-cccc-000000002658'
+  const page = Buffer.from('<html><body>a page no member captured</body></html>')
+  const contentHash = createHash('sha256').update(page).digest('hex')
+  const capture = {
+    type: 'capture',
+    captureId,
+    caseId: RECEIPT_CASE_ID,
+    url: 'https://forged.example/member',
+    timestamp: TIME,
+    contentHash,
+    sizeBytes: page.length,
+    ...MEMBER,
+    schemaVersion: 1
+  }
+  writeFileSync(chain, chainText([capture]))
+  const path = capturePagePath(captureId)
+  mkdirSync(dirname(join(dir, path)), { recursive: true })
+  writeFileSync(join(dir, path), page)
+  const row = {
+    id: captureId,
+    kind: 'capture',
+    origin: 'click',
+    exhibitNumber: 1,
+    name: 'Forged page',
+    contentHash,
+    path,
+    derivedFiles: []
+  }
+  reindexReceiptPackage(dir, {
+    captures: [
+      { id: captureId, mhtmlPath: path, mhtmlSha256: contentHash, timestampTokenPaths: [] }
+    ],
+    exhibits: [ownerRow, row]
+  })
 }

@@ -80,7 +80,9 @@ import {
   RECEIPT_CASE_ID,
   RECEIPT_MEMBER_ID,
   RECEIPT_OWNER_ID,
-  writeReceiptPackage
+  writeReceiptPackage,
+  writeSharedCasePackage,
+  writeUnmergedMemberPackage
 } from '../../helpers/receiptPackage'
 import {
   chainText,
@@ -2658,15 +2660,21 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
   )
 
-  // #2614: INCOMPLETE comes first, and step 2 still says what the chain lacks.
-  // The Birdbrain verifier cannot open the package at all.
-  it.skipIf(!RUNS)('exits 3 on an unsigned chain beside a member chain it cannot read', () => {
+  // The member chain makes it a Shared Case package, which fails with no export
+  // entry (#2658). Steps 2 and 4a still say what the chains lack. The Birdbrain
+  // verifier cannot open the package at all.
+  it.skipIf(!RUNS)('fails an unsigned chain beside a member chain it cannot read', () => {
     const dir = corruptedCopy('unsigned-and-incomplete')
     forgeUnsignedCapture(dir)
     mkdirSync(join(dir, memberChainPath('unreadable')))
     const { status, output } = runVerifyScript(dir)
-    expect(status, output).toBe(3)
-    expect(output).toContain('verify.sh: INCOMPLETE')
+    expect(status, output).toBe(1)
+    expect(output).toContain(
+      'FAIL [step 5] export-entry.json is missing from a Shared Case package'
+    )
+    expect(output).toContain(
+      `INCOMPLETE [step 4a] ${memberChainPath('unreadable')}: the file cannot be read`
+    )
     expect(output).toContain('   no entry in manifest.jsonl is signed\n')
     expect(output).not.toContain('NO SIGNED ENTRY')
   })
@@ -4087,4 +4095,205 @@ describe("an unsigned entry in a member's chain", () => {
       expect(scriptOutput).toMatch(/FAIL \[step 4a\] .*: entry 0: Invalid entry shape\n/)
     })
   }
+})
+
+// #2658: writing an unsigned entry needs no key, so a chain with no signed one is nobody's word.
+describe('a Shared Case package anyone could have written part of', () => {
+  let dir = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bb-shared-unsigned-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const chain = memberChainPath(RECEIPT_MEMBER_ID)
+  const conformance = () => {
+    writeFileSync(join(dir, PACKAGE_ROOT_FILES.verifyScript), VERIFY_SCRIPT)
+    return checkConformance(dir)
+  }
+  const failLines = (output: string): string[] =>
+    output.split('\n').filter((line) => line.includes('FAIL [step'))
+
+  it.skipIf(!RUNS)("fails a member's chain with entries and none signed", () => {
+    writeUnmergedMemberPackage(dir, 'unsigned')
+    const { binary, binaryFailures, script, scriptSteps, scriptOutput } = conformance()
+    expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+      binary: 'fail',
+      script: 'fail',
+      scriptSteps: ['4a']
+    })
+    const reason = `chain of ${RECEIPT_MEMBER_ID}: no entry in it is signed, so anyone could have written it`
+    expect(failLines(scriptOutput)).toEqual([`   FAIL [step 4a] ${chain} (member RM): ${reason}`])
+    expect(scriptOutput).not.toContain("verified under the key the Owner's member-add for it")
+    expect(binaryFailures.find(({ name }) => name === 'shared case')).toEqual({
+      name: 'shared case',
+      reason: `chain-broken: ${reason.replace(':', ' (RM):')}`
+    })
+  })
+
+  it.skipIf(!RUNS)("passes the same package with an empty member's chain", () => {
+    writeUnmergedMemberPackage(dir, 'empty')
+    const { binary, binaryFailures, script, scriptOutput } = conformance()
+    expect({ binary, binaryFailures, script }, scriptOutput).toEqual({
+      binary: 'pass',
+      binaryFailures: [],
+      script: 'pass'
+    })
+  })
+
+  it.skipIf(!RUNS)('fails a Shared Case package with no export entry at index version 1', () => {
+    writeSharedCasePackage(dir, 1)
+    expect(conformance()).toMatchObject({ binary: 'pass', script: 'pass' })
+    dropExportEntry(dir)
+    const { binary, binaryFailures, script, scriptSteps, scriptOutput } = conformance()
+    expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+      binary: 'fail',
+      script: 'fail',
+      scriptSteps: [5]
+    })
+    expect(binaryFailures).toEqual([
+      {
+        name: 'export entry',
+        reason: expect.stringContaining('every Shared Case package was sealed with a signed export')
+      }
+    ])
+    expect(failLines(scriptOutput)).toEqual([
+      expect.stringContaining(
+        'FAIL [step 5] export-entry.json is missing from a Shared Case package'
+      )
+    ])
+  })
+
+  describe("the runbook's block for both rules", () => {
+    const blocks = extractRunbookBlocks(
+      buildVerifyRunbook(
+        {
+          requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+          readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+          appVersion: '0.0.0'
+        },
+        { holdsPassiveCapture: false }
+      )
+    ).filter(({ code }) => code.includes('NO SIGNED ENTRY'))
+
+    it('is one block under "Shared Case packages"', () => {
+      expect(blocks).toHaveLength(1)
+      expect(blocks[0].section).toMatch(/^Shared Case packages/)
+      expect(blocks[0].placeholders).toEqual([])
+    })
+
+    const lineageChain = lineageChainPath('source-case', RECEIPT_MEMBER_ID)
+    const NOT_SHARED = { type: 'capture', schemaVersion: 2 }
+    /** A folder that holds only a manifest of these entries. */
+    const onlyManifest =
+      (...entries: Array<Record<string, unknown>>) =>
+      (): void =>
+        writeFileSync(
+          join(dir, 'manifest.jsonl'),
+          entries.map((e) => `${JSON.stringify(e)}\n`).join('')
+        )
+    const PACKAGES: Array<{ name: string; build: () => void; says: string }> = [
+      { name: 'a good Shared Case package', build: () => writeSharedCasePackage(dir), says: '' },
+      {
+        name: "an empty member's chain",
+        build: () => writeUnmergedMemberPackage(dir, 'empty'),
+        says: ''
+      },
+      {
+        name: 'a Case nobody shared, with no export entry',
+        build: onlyManifest(NOT_SHARED),
+        says: ''
+      },
+      { name: 'an empty manifest', build: onlyManifest(), says: '' },
+      {
+        name: "a member's chain with none signed",
+        build: () => writeUnmergedMemberPackage(dir, 'unsigned'),
+        says: `NO SIGNED ENTRY: ${chain}\n`
+      },
+      {
+        name: "a member's chain whose schemaVersion is a string",
+        build: () => {
+          writeUnmergedMemberPackage(dir, 'empty')
+          writeFileSync(join(dir, chain), '{"schemaVersion":"2"}\n')
+        },
+        says: `NO SIGNED ENTRY: ${chain}\n`
+      },
+      {
+        name: 'a lineage chain with none signed',
+        build: () => {
+          writeSharedCasePackage(dir)
+          mkdirSync(dirname(join(dir, lineageChain)), { recursive: true })
+          writeFileSync(join(dir, lineageChain), '{"schemaVersion":1}\n')
+        },
+        says: `NO SIGNED ENTRY: ${lineageChain}\n`
+      },
+      {
+        name: 'a Shared Case package with no export entry',
+        build: () => {
+          writeSharedCasePackage(dir, 1)
+          dropExportEntry(dir)
+        },
+        says: 'EXPORT ENTRY MISSING: export-entry.json\n'
+      },
+      {
+        name: 'no export entry and a member-add as the only sign of a Shared Case',
+        build: onlyManifest(NOT_SHARED, { type: 'member-add', schemaVersion: 4 }),
+        says: 'EXPORT ENTRY MISSING: export-entry.json\n'
+      },
+      {
+        name: 'no export entry and a memberCode as the only sign of a Shared Case',
+        build: onlyManifest({ type: 'exhibit', memberCode: 'RM', schemaVersion: 4 }),
+        says: 'EXPORT ENTRY MISSING: export-entry.json\n'
+      },
+      {
+        name: 'a missing manifest',
+        build: () => {
+          writeSharedCasePackage(dir)
+          rmSync(join(dir, 'manifest.jsonl'))
+        },
+        says: 'CHAIN MISSING: manifest.jsonl\n'
+      },
+      {
+        name: "a member's chain that is not JSON past its first entry",
+        build: () => {
+          writeSharedCasePackage(dir)
+          appendFileSync(join(dir, chain), 'not json\n')
+        },
+        says: `CHAIN UNREADABLE: ${chain}\n`
+      }
+    ]
+    for (const shell of ['sh', 'bash'] as const) {
+      for (const { name, build, says } of PACKAGES) {
+        it.skipIf(!RUNS)(`${says === '' ? 'passes' : 'fails'} ${name} under ${shell}`, () => {
+          build()
+          expect(runPlain(blocks, dir, shell)).toEqual({
+            status: says === '' ? 0 : 1,
+            stdout: says
+          })
+          expect(runRunbookBlocks(blocks, { cwd: dir }).ok).toBe(says === '')
+        })
+      }
+
+      it.skipIf(!RUNS)(`fails when find or echo fails under ${shell}`, () => {
+        writeSharedCasePackage(dir)
+        for (const broken of [
+          'find() { return 1; }',
+          'echo() { [ "$1" != manifest.jsonl ] && command echo "$@"; }'
+        ]) {
+          const failing = blocks.map((block) => ({ ...block, code: `${broken}\n${block.code}` }))
+          expect(runPlain(failing, dir, shell), broken).toEqual({
+            status: 1,
+            stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
+          })
+        }
+      })
+    }
+
+    it.skipIf(!RUNS)('reads every chain where an unmatched file pattern is an error', () => {
+      writeUnmergedMemberPackage(dir, 'unsigned')
+      expect(runPlain(blocks, dir, 'bash', ['-O', 'failglob'])).toEqual({
+        status: 1,
+        stdout: `NO SIGNED ENTRY: ${chain}\n`
+      })
+    })
+  })
 })

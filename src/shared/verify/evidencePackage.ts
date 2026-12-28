@@ -850,8 +850,12 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // every package this build and later seal. An unreadable evidence.json gets
   // no era row at all — the era is its statement to make, and its own FAIL
   // above already stands.
-  if (evidence && !exportEntryPresent) {
-    if (evidence.schemaVersion >= EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION) {
+  //
+  // A Shared Case carries that anchor (#2658). Birdbrain wrote export entries
+  // before it wrote Shared Cases, so a package that shows any sign of one was
+  // sealed with an export entry, whatever its index states or fails to state.
+  if (!exportEntryPresent) {
+    if (evidence && evidence.schemaVersion >= EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION) {
       add(
         'export entry',
         'fail',
@@ -859,7 +863,15 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           `${evidence.schemaVersion}, and every package at or above version ` +
           `${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} was sealed with a signed export entry`
       )
-    } else {
+    } else if (isShared) {
+      add(
+        'export entry',
+        'fail',
+        'export-entry.json missing from package: every Shared Case package was sealed with a ' +
+          'signed export entry, so the file was removed, and entries may have been removed from ' +
+          'the end of the chain'
+      )
+    } else if (evidence) {
       add(
         'export entry',
         'skip',

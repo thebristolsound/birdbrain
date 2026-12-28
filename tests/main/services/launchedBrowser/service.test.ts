@@ -1019,6 +1019,64 @@ describe('the throwaway profiles of a Capture Session', () => {
       expect(sessionFolders()).toEqual([])
     }
   )
+
+  // On Windows Chromium makes no `SingletonLock` link, so every profile reads as free there.
+  describe('while a browser that survived a cancelled relaunch runs on one', () => {
+    async function survivingRelaunch(): Promise<Harness> {
+      const h = harness({
+        profileHeld: () => false,
+        browser: {
+          exitOnClose: false,
+          exitOnKill: false,
+          respond: ({ method, sessionId }) => {
+            if (h.fakes.length !== 2) return undefined
+            if (method === 'Target.setAutoAttach' && !sessionId) {
+              h.browser().attach(targetInfo('popup', 'page', ''))
+            }
+            if (method === 'Runtime.runIfWaitingForDebugger') h.service.cancelLaunch()
+            return undefined
+          }
+        },
+        launcher: { timeouts: { closeMs: 5, killMs: 5 } }
+      })
+      h.session.activateCase('case-1')
+      await h.service.launch(CHROME)
+      await closeByHand(h)
+      const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('BROWSER_LAUNCH_CANCELLED')
+      expect(h.browser().exited).toBe(false)
+      expect(profileOf(h, 1)).toBe(profileOf(h, 0))
+      return h
+    }
+
+    it('gives the next launch another profile', async () => {
+      const h = await survivingRelaunch()
+      await expect(h.service.launch(CHROME)).resolves.toMatchObject({ state: 'open' })
+      expect(h.fakes[1].browser.exited).toBe(false)
+      expect(profileOf(h, 2)).not.toBe(profileOf(h, 1))
+      await closeByHand(h)
+      h.session.stop()
+      expect(sessionFolders()).toEqual([folderOf(h, 1)])
+      h.fakes[1].browser.exit(0)
+      await until(() => sessionFolders().length === 0)
+      expect(removeFailures(h)).toEqual([])
+    })
+
+    it('gives that profile out again once the browser has exited', async () => {
+      const h = await survivingRelaunch()
+      await h.service.launch(CHROME)
+      expect(profileOf(h, 2)).not.toBe(profileOf(h, 1))
+      h.fakes[1].browser.exit(0)
+      await settle()
+      await closeByHand(h)
+      await expect(h.service.launch(CHROME)).resolves.toMatchObject({ state: 'open' })
+      expect(profileOf(h, 3)).toBe(profileOf(h, 0))
+      await closeByHand(h)
+      h.session.stop()
+      expect(sessionFolders()).toEqual([])
+      expect(removeFailures(h)).toEqual([])
+    })
+  })
 })
 
 // The ruling of 2026-12-28 on #2349: sign-ins survive a relaunch only under the same Case and the

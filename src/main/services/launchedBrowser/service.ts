@@ -345,11 +345,14 @@ export function createLaunchedBrowserService(
     forgetProfiles()
   }
 
-  // The first profile this browser ran on in the Capture Session that no browser still holds, or
-  // else a new one.
+  // The first kept profile of this browser that no running browser of this service is on and that
+  // does not read as held, or else a new one. On Windows no profile reads as held.
   function throwawayProfile({ executablePath, family }: LaunchableBrowser): SessionProfile {
     const free = keptProfiles.find(
-      (kept) => kept.executablePath === executablePath && !profileHeld(kept.profile.profileDir)
+      (kept) =>
+        kept.executablePath === executablePath &&
+        ![...running].some((attempt) => attempt.profile === kept.profile) &&
+        !profileHeld(kept.profile.profileDir)
     )
     return free?.profile ?? createSessionProfile(sessionDataPath, family)
   }

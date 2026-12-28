@@ -388,7 +388,9 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
               </h2>
               <ExportProgress step={shownProgress.step} percent={shownProgress.percent} />
               <p className="mb-4 text-xs text-text-muted" data-testid="export-close-note">
-                The export continues if you close this.
+                {archiveExporting
+                  ? 'The export continues if you close this.'
+                  : 'If you close this, the export continues unless it needs to ask about an annotation.'}
               </p>
               <div className="flex justify-end">
                 <Button variant="ghost" size="sm" onClick={onClose}>
@@ -673,8 +675,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                         <Clock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
                         <span>
                           {captureCount(preflight.unstampedCaptureCount)} will export without RFC
-                          3161 trusted time ({preflight.pendingCaptureCount} pending,{' '}
-                          {preflight.noneCaptureCount} none).
+                          3161 trusted time.
                         </span>
                       </p>
                     )}
@@ -698,10 +699,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                     <span className="min-w-0 break-words">{exportError}</span>
                   </p>
                 )}
-                <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 text-[11px] text-text-muted">
-                    The export continues if you close this.
-                  </span>
+                <div className="flex items-center justify-end gap-2">
                   <Button variant="ghost" size="sm" onClick={onClose}>
                     Cancel
                   </Button>

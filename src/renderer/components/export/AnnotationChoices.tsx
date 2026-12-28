@@ -56,7 +56,7 @@ interface AnnotationChoicesProps {
   sharedCase: boolean
 }
 
-/** The annotations the report draws: a switch for each group, and Redactions on their own. */
+/** The annotations the export draws: a switch for each group, and Redactions on their own. */
 export function AnnotationChoices({
   summary,
   total,
@@ -71,7 +71,7 @@ export function AnnotationChoices({
   return (
     <section className="mb-4" aria-labelledby={`${id}-heading`} data-testid="export-annotations">
       <h3 id={`${id}-heading`} className="mb-2 text-sm text-text-muted">
-        Annotations in the report
+        {workingCopy ? 'Annotations in the copied screenshots' : 'Annotations in the report'}
         {summary && total !== undefined && ` · ${summary.captureCount} of ${captureCount(total)}`}
       </h3>
       <ul className="overflow-hidden rounded-md border border-border">

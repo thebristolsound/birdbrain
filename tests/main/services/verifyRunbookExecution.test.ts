@@ -989,6 +989,28 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     cpSync(join(first, 'export-entry.json'), join(dir, 'export-entry.json'))
     return dir
   }
+  let firstExportUpload = ''
+  /** The same package of a Case whose one exhibit is an upload, which `captures` never lists. */
+  const emptiedUploadOnly = async (): Promise<string> => {
+    const { id } = createCase({ name: 'Emptied upload', description: '' })
+    const first = await exportPackage('emptied-upload-first', { ofCase: id })
+    const file = join(tempDir, 'uploads', 'only.zip')
+    writeFileSync(file, Buffer.from('PK\u0003\u0004 the only exhibit'))
+    const [staged] = await uploadToStaging(id, [file])
+    await commitStagedFiles(id, [staged.id])
+    firstExportUpload = listExhibits(id)[0].id
+    const dir = await exportPackage('emptied-upload-second', { ofCase: id })
+    writeFileSync(join(dir, 'manifest.jsonl'), '')
+    reindexFile(dir, 'manifest.jsonl')
+    cpSync(join(first, 'export-entry.json'), join(dir, 'export-entry.json'))
+    const index = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      captures: unknown[]
+      exhibits: Array<{ id: string }>
+    }
+    expect(index.captures).toEqual([])
+    expect(index.exhibits.map((row) => row.id)).toEqual([firstExportUpload])
+    return dir
+  }
   /** That package with its index rows gone too, and its page left in the folder and in `artifacts`. */
   const rowsRemoved = async (): Promise<string> => {
     const dir = await emptiedToFirstExport()
@@ -2192,6 +2214,20 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binaryFails: { name: 'export entry', reason: 'index does not continue' }
     },
     {
+      name: 'an export entry whose index is a string',
+      build: () =>
+        resignedCopy('string-index-entry', { index: String(readEntries(packageDir).length) }),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => {
+        const count = readEntries(packageDir).length
+        return [`FAIL [step 5] export-entry.json declares index ${count}, but the entry after`]
+      },
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: 'export-entry.json is not a valid manifest' }
+    },
+    {
       name: 'an export entry that records a working copy',
       build: workingCopyEntryCopy,
       binary: 'fail',
@@ -2261,7 +2297,41 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binaryFails: { name: 'evidence.json coverage', reason: 'absent from the verified manifest' }
     },
     {
-      name: "that package with the index's exhibit rows removed and a page still enclosed",
+      name: 'an emptied manifest of a Case whose one exhibit is an upload',
+      build: emptiedUploadOnly,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => [
+        'FAIL [step 5] manifest.jsonl holds no entries, but evidence.json lists ' +
+          `${firstExportUpload}, so entries were removed from the chain`
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'evidence.json exhibits', reason: 'absent from the verified manifest' }
+    },
+    {
+      // What remains: only the Package Hash the entry signed tells this package from the one
+      // the Case's first export wrote.
+      name: "an emptied package with the Case's first export entry and every trace removed",
+      build: async () => {
+        await emptiedToFirstExport()
+        const dir = join(tempDir, 'emptied-second')
+        for (const file of readdirSync(dir, { withFileTypes: true })) {
+          if (file.isDirectory()) rmSync(join(dir, file.name), { recursive: true })
+        }
+        writeManifest(dir, '')
+        return dir
+      },
+      binary: 'fail',
+      script: 'pass',
+      steps: [],
+      says: () => [signedFor(join(tempDir, 'emptied-first'))],
+      saysNot: ['FAIL'],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash' },
+      divergence: 'verify.sh does not recompute the Package Hash'
+    },
+    {
+      name: "the first emptied package, its index's exhibit rows removed and a page still enclosed",
       build: rowsRemoved,
       binary: 'fail',
       script: 'fail',
@@ -2720,6 +2790,21 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists [0-9a-f-]+\n$/
       },
       {
+        name: 'an emptied manifest beside an index that lists only an upload',
+        build: emptiedUploadOnly,
+        says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists [0-9a-f-]+\n$/
+      },
+      {
+        name: 'an empty manifest beside only a lineage chain',
+        build: () =>
+          editedNoEvidence('entry-only-lineage', (dir) => {
+            const path = join(dir, lineageChainPath('source-case', 'other'))
+            mkdirSync(dirname(path), { recursive: true })
+            writeFileSync(path, '')
+          }),
+        says: 'CHAIN EMPTY: manifest.jsonl, in a Shared Case package\n'
+      },
+      {
         name: 'a page still enclosed beside an empty manifest and an index with no exhibit',
         build: rowsRemoved,
         says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists files in a subfolder: pages\/[0-9a-f-]+\.mhtml\n$/
@@ -2794,6 +2879,15 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         expect(checkExportEntry(dir, shell)).toEqual({
           status: 0,
           stdout: `export entry is the first entry of the chain: ${signedFor(dir)}\n`
+        })
+      })
+      it.skipIf(!RUNS)(`fails an empty manifest when find fails under ${shell}`, async () => {
+        const dir = await newCasePackage('entry-find-fails')
+        const block = exportEntryBlock()
+        const failing = { ...block, code: `find() { return 1; }\n${block.code}` }
+        expect(runPlain([failing], dir, shell)).toEqual({
+          status: 1,
+          stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
         })
       })
       it.skipIf(!RUNS)(`passes the good package under ${shell}`, () => {
@@ -4546,6 +4640,17 @@ describe("the runbook's receipt block under a plain shell", () => {
       })
     }
 
+    // The package is sound, so the unfinished list alone fails the block.
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} when find fails`, () => {
+      writeReceiptPackage(dir, { withoutReceipt: true })
+      expect(runPlain([receiptBlock], dir, shell)).toEqual({ status: 0, stdout: '' })
+      const failing = { ...receiptBlock, code: `find() { return 1; }\n${receiptBlock.code}` }
+      expect(runPlain([failing], dir, shell)).toEqual({
+        status: 1,
+        stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
+      })
+    })
+
     // An Owner's chain jq cannot read is named once, and the block fails.
     it.skipIf(!RUNS)(`exits non-zero under ${shell} when the Owner's chain is unreadable`, () => {
       writeReceiptPackage(dir, { withoutReceipt: true })
@@ -4655,6 +4760,16 @@ describe("the runbook's merge-head block under a plain shell", () => {
         expect(runRunbookBlocks([headBlock], { cwd: dir }).ok).toBe(false)
       })
     }
+
+    // The one head read still matches, so the unfinished list alone fails the block.
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} when find fails`, () => {
+      const failing = { ...headBlock, code: `find() { return 1; }\n${headBlock.code}` }
+      const [ownHead] = headsOf('manifest.jsonl')
+      expect(runPlain([failing], dir, shell)).toEqual({
+        status: 1,
+        stdout: `CHAINS NOT LISTED: the list of chains is incomplete\n${ownHead}\n`
+      })
+    })
 
     // No head is left to compare here, so the manifest alone decides: a member's `merge`, as
     // the other cases have, would name a head in it and fail the block by itself.
@@ -4968,6 +5083,22 @@ describe('a Shared Case package anyone could have written part of', () => {
           rmSync(join(dir, 'manifest.jsonl'))
         },
         says: 'CHAIN MISSING: manifest.jsonl\n'
+      },
+      {
+        name: 'a manifest that is not JSON past its first entry',
+        build: () => {
+          writeSharedCasePackage(dir)
+          appendFileSync(join(dir, 'manifest.jsonl'), 'not json\n')
+        },
+        says: 'CHAIN UNREADABLE: manifest.jsonl\n'
+      },
+      {
+        name: "a member's chain that holds only version 2 entries",
+        build: () => {
+          writeUnmergedMemberPackage(dir, 'empty')
+          writeFileSync(join(dir, chain), '{"schemaVersion":2}\n{"schemaVersion":2}\n')
+        },
+        says: ''
       },
       {
         name: "a member's chain that is not JSON past its first entry",

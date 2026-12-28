@@ -94,11 +94,11 @@ function nodeTitle(key: DataNodeKey, rows: InventoryRow[]): { title: string; sub
   if (key === 'staging') return { title: 'Staging', subtitle: '' }
   if (key === 'views' || key === 'file-types') return { title: 'File types', subtitle: '' }
   if (key === 'results') return { title: 'Results', subtitle: '' }
-  if (key === 'keyword-hits') return { title: 'Keyword hits', subtitle: '' }
+  if (key === 'keyword-hits') return { title: 'Selector matches', subtitle: '' }
   if (key === 'integrity-exceptions') return { title: 'Integrity exceptions', subtitle: '' }
-  if (key === 'manifest-ledger') return { title: 'Manifest ledger', subtitle: '' }
+  if (key === 'manifest-ledger') return { title: 'Manifest', subtitle: '' }
   if (key === 'unreviewed') return { title: 'Unreviewed captures', subtitle: '' }
-  if (key.startsWith('keyword:')) return { title: 'Keyword hit', subtitle: '' }
+  if (key.startsWith('keyword:')) return { title: 'Selector matches', subtitle: '' }
   if (key.startsWith('kind:')) return { title: kindLabel(key.slice('kind:'.length)), subtitle: '' }
   if (key.startsWith('file-type:')) return { title: key.slice('file-type:'.length), subtitle: '' }
   if (key.startsWith('exhibit:')) {
@@ -224,7 +224,7 @@ export function DataExplorer() {
   const indicatorCategories = categoriesRead.data ?? NO_CATEGORIES
   // These cost the rail its rows or counts and not the screen, so they show above the tree.
   const railFailure = failedRead(
-    ['indicator categories', categoriesRead],
+    ['Extracted Data categories', categoriesRead],
     ['selectors', selectorsRead],
     ['selector match counts', matchCountsRead]
   )
@@ -474,14 +474,14 @@ export function DataExplorer() {
       return next
     })
   }, [])
-  // Counts rail clicks so the Indicators view can leave search mode even when
+  // Counts rail clicks so the Extracted Data view can leave search mode even when
   // the click re-picks the node already selected.
   const [railPicks, setRailPicks] = useState(0)
   const pickFromRail = useCallback(
     (key: DataNodeKey) => {
       selectNode(key)
       setRailPicks((picks) => picks + 1)
-      // The Indicators group's view asks for a category from the rail, so a
+      // The Extracted Data group's view asks for a category from the rail, so a
       // pick of the group opens it to show its categories (#2346).
       if (key === 'indicators') setExpandedKeys(['indicators'], true)
     },
@@ -680,7 +680,7 @@ export function DataExplorer() {
     ) {
       tabs.push({
         id: 'ledger',
-        label: 'Manifest Ledger',
+        label: 'Manifest',
         hint: `${snapshot.entries.length} entries`,
         content: (
           <ManifestLedgerTab
@@ -881,12 +881,14 @@ export function DataExplorer() {
                   <ManifestLedgerView snapshot={snapshot} actions={ledgerActions} />
                 ) : snapshotFailed ? (
                   <ReadFailed
-                    what="the ledger"
+                    what="the Manifest"
                     error={snapshotError}
                     onRetry={() => void refetchSnapshot()}
                   />
                 ) : (
-                  <div className="p-9 text-center text-xs text-text-faint">Loading the ledger…</div>
+                  <div className="p-9 text-center text-xs text-text-faint">
+                    Loading the Manifest…
+                  </div>
                 )
               ) : keywordFailure ? (
                 <ReadFailed {...keywordFailure} />
@@ -918,8 +920,8 @@ export function DataExplorer() {
                     emptyMessage={
                       node === 'staging'
                         ? 'Nothing in the pool.'
-                        : node === 'integrity-exceptions'
-                          ? 'No exceptions among the verified rows.'
+                        : node === 'integrity-exceptions' && !query.trim()
+                          ? 'No exceptions among the rows checked so far.'
                           : keywordSelectorId && keywordRead.isFetching
                             ? 'Loading matches…'
                             : query

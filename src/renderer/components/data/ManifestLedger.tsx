@@ -243,9 +243,7 @@ function ChainRows({
           <span className="ml-auto text-text-faint">
             {timeline ? COPY.chainNoteTimeline : COPY.chainNoteIndex}
           </span>
-          <p className="w-full text-text-faint">
-            Only this installation's chain is available in this view.
-          </p>
+          <p className="w-full text-text-faint">Shows this installation's chain only.</p>
         </div>
       )}
       <LedgerRows
@@ -277,24 +275,24 @@ export function ManifestLedgerView({
     <div className="flex min-h-0 flex-1 flex-col" data-testid="manifest-ledger-view">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3.5 py-2 text-[11px] text-text-faint">
         <ChainVerdict snapshot={snapshot} />
-        {snapshot.signers.length === 0 ? (
-          <span data-testid="ledger-signers">Signers not attributed on this chain.</span>
-        ) : (
-          snapshot.signers.map((segment) => (
-            <span
-              key={`${segment.fromIndex}-${segment.toIndex}`}
-              className="font-mono"
-              title={
-                segment.source === 'unsigned'
-                  ? undefined
-                  : (segment.fingerprint ?? 'unreadable key')
-              }
-              data-testid="ledger-signer"
-            >
-              {describeSigner(segment)}
-            </span>
-          ))
-        )}
+        {snapshot.signers.length === 0
+          ? snapshot.entries.length > 0 && (
+              <span data-testid="ledger-signers">Signers are listed only for an intact chain.</span>
+            )
+          : snapshot.signers.map((segment) => (
+              <span
+                key={`${segment.fromIndex}-${segment.toIndex}`}
+                className="font-mono"
+                title={
+                  segment.source === 'unsigned'
+                    ? undefined
+                    : (segment.fingerprint ?? 'unreadable key')
+                }
+                data-testid="ledger-signer"
+              >
+                {describeSigner(segment)}
+              </span>
+            ))}
       </div>
       <ChainRows key={snapshot.caseId} snapshot={snapshot} actions={actions} />
     </div>

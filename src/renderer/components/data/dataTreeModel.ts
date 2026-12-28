@@ -9,8 +9,8 @@ import type { InventoryRow } from '@shared/types'
 // subgroup of it, because pooled rows are not evidence and a reader must not
 // find them under the heading that says they are. Views holds File Types and the
 // unreviewed view (D8 of docs/plans/2026-10-09-case-retrieval-first-slice.md), whose row
-// sits last so it is next to Indicators, the identifiers it groups by.
-// Indicators holds the extracted-data categories with their subcategories
+// sits last so it is next to Extracted Data, the identifiers it groups by.
+// Extracted Data holds the extracted-data categories with their subcategories
 // beneath. Results holds the three nodes whose content is #1150.
 
 export type DataNodeKey =
@@ -62,7 +62,7 @@ export interface ResultCounts {
   unreviewed?: number | null
 }
 
-// One child per Selector under Keyword Hits (X39): the label the Signals
+// One child per Selector under Selector matches (X39): the label the Signals
 // screen shows and how many Captures it matched, or null when the match counts
 // have not been read (#683).
 export interface KeywordHitNode {
@@ -71,7 +71,7 @@ export interface KeywordHitNode {
   count: number | null
 }
 
-// One child per extracted-data category under Indicators. Subcategories are
+// One child per extracted-data category under Extracted Data. Subcategories are
 // read per category, so they are absent until the category is first opened.
 export interface IndicatorCategoryNode {
   category: string
@@ -91,8 +91,8 @@ export function indicatorSubcategoryKey(category: string, subcategory: string): 
   return `indicator-subcategory:${encodeURIComponent(category)}/${encodeURIComponent(subcategory)}`
 }
 
-// What the Indicators view should show for a node, or null when the node is
-// not under Indicators.
+// What the Extracted Data view should show for a node, or null when the node is
+// not under Extracted Data.
 export function indicatorSelection(
   key: DataNodeKey
 ): { category: string | null; subcategory: string | null } | null {
@@ -296,10 +296,10 @@ export function buildDataTree({
     })
   }
 
-  // --- Indicators -----------------------------------------------------------
+  // --- Extracted Data -------------------------------------------------------
   push({
     key: 'indicators',
-    label: 'Indicators',
+    label: 'Extracted Data',
     depth: 0,
     group: true,
     hasChildren: indicators.length > 0,
@@ -343,7 +343,7 @@ export function buildDataTree({
   if (isOpen('results')) {
     push({
       key: 'keyword-hits',
-      label: 'Keyword Hits',
+      label: 'Selector matches',
       depth: 1,
       group: false,
       hasChildren: keywordHits.length > 0,
@@ -372,7 +372,7 @@ export function buildDataTree({
     })
     push({
       key: 'manifest-ledger',
-      label: 'Manifest Ledger',
+      label: 'Manifest',
       depth: 1,
       group: false,
       hasChildren: false,
@@ -384,7 +384,7 @@ export function buildDataTree({
 }
 
 // Groups open by default so a fresh Case reads as its headings, with the kinds
-// beneath Data Sources and the categories beneath Indicators visible.
+// beneath Data Sources and the categories beneath Extracted Data visible.
 export const DEFAULT_EXPANDED: ReadonlySet<string> = new Set([
   'data-sources',
   'views',

@@ -52,6 +52,7 @@ describe('Shared Case ledger', () => {
     expect(await within(screen.getByTestId('ledger-row-30')).findByText('AR')).toBeTruthy()
     expect(screen.getByTestId('chain-verdict').textContent).toContain('Chain broken')
     expect(screen.queryByText('Verified chain · Seq is the entry index')).toBeNull()
+    expect(screen.getByText("Shows this installation's chain only.")).toBeTruthy()
     expect(
       screen.getByText(
         'The verdict above covers this installation’s chain only. It does not check other ' +

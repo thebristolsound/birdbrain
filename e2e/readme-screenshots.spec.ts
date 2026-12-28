@@ -538,13 +538,13 @@ test.describe('README screenshots', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/data`
     }, caseId)
-    // The IOC browser is the rail's Indicators group; the rail opens on Data
+    // The IOC browser is the rail's Extracted Data group; the rail opens on Data
     // Sources, so select the group before waiting on extraction.
     await page.getByTestId('data-tree-node-indicators').locator('button').last().click()
     // Wait for extraction results; reprocess if needed.
     const categoriesReady = async () =>
       page
-        .locator('text=/indicator(s)? extracted/')
+        .locator('text=/value(s)? extracted/')
         .isVisible()
         .catch(() => false)
     if (!(await categoriesReady())) {

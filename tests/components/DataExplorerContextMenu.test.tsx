@@ -342,7 +342,7 @@ describe('Data screen context menus (#1151)', () => {
     await expectNoMenu(rail.getByTestId('data-tree-node-integrity-exceptions'))
   })
 
-  it('mounts no menu on a group head, on a Derived File node, or on Manifest Ledger', async () => {
+  it('mounts no menu on a group head, on a Derived File node, or on Manifest', async () => {
     renderExplorer()
     const rail = await tree()
     // Group heads render as eyebrows, not rows; Staging also holds no
@@ -380,8 +380,8 @@ describe('Data screen context menus (#1151)', () => {
     matchingCaptures.mockResolvedValue(['cap-legacy'])
     renderExplorer()
     const rail = await tree()
-    await waitFor(() => expect(rail.getByLabelText('Expand Keyword Hits')).toBeTruthy())
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    await waitFor(() => expect(rail.getByLabelText('Expand Selector matches')).toBeTruthy())
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
     await select('keyword:s1')
     expect(await screen.findByTestId('artifact-row-cap-legacy')).toBeTruthy()
 
@@ -457,10 +457,10 @@ describe('Data screen context menus (#1151)', () => {
     // Not cancelled, so the button's own activation (its click) is what runs;
     // the row does not read it as a Show target.
     expect(fireEvent.keyDown(cell, { key: 'Enter' })).toBe(true)
-    expect(screen.getByTestId('data-node-title').textContent).toBe('Manifest ledger')
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Manifest')
     fireEvent.click(cell)
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('e'.repeat(64)))
-    expect(screen.getByTestId('data-node-title').textContent).toBe('Manifest ledger')
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Manifest')
 
     fireEvent.keyDown(row, { key: 'Enter' })
     expect(screen.getByTestId('data-node-title').textContent).toBe('Example page')

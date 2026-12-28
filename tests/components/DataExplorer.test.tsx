@@ -270,19 +270,19 @@ describe('DataExplorer (#1149)', () => {
     expect(props.queryByText('Collector')).toBeNull()
   })
 
-  it('opens the IOC browser from the Indicators group', async () => {
+  it('opens the IOC browser from the Extracted Data group', async () => {
     renderExplorer()
     fireEvent.click(
       (await tree()).getByTestId('data-tree-node-indicators').querySelector('button:last-of-type')!
     )
-    expect(await screen.findByPlaceholderText('Search indicators...')).toBeTruthy()
+    expect(await screen.findByPlaceholderText('Search Extracted Data…')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Reprocess/ })).toBeTruthy()
     expect(screen.queryByTestId('artifact-table')).toBeNull()
   })
 
   // #2346: the group's view asks for a category from the rail, so picking the
   // collapsed group has to show its categories.
-  it('opens the collapsed Indicators group when its label is picked', async () => {
+  it('opens the collapsed Extracted Data group when its label is picked', async () => {
     window.birdbrain.extractedData.subcategories = vi.fn(async () => [
       { subcategory: 'personal', count: 1 }
     ])
@@ -291,11 +291,11 @@ describe('DataExplorer (#1149)', () => {
     const emailsKey = 'data-tree-node-indicator-category:emails'
     const group = () => within(rail.getByTestId('data-tree-node-indicators')).getByRole('treeitem')
     await rail.findByTestId(emailsKey)
-    fireEvent.click(rail.getByLabelText('Collapse Indicators'))
+    fireEvent.click(rail.getByLabelText('Collapse Extracted Data'))
     expect(rail.queryByTestId(emailsKey)).toBeNull()
 
     fireEvent.click(group())
-    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
     expect(group().getAttribute('aria-selected')).toBe('true')
     expect(group().getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(within(rail.getByTestId(emailsKey)).getByRole('treeitem'))
@@ -303,17 +303,17 @@ describe('DataExplorer (#1149)', () => {
 
     // The chevron still closes the selected group, and the selection stays on it.
     fireEvent.click(group())
-    fireEvent.click(rail.getByLabelText('Collapse Indicators'))
+    fireEvent.click(rail.getByLabelText('Collapse Extracted Data'))
     expect(rail.queryByTestId(emailsKey)).toBeNull()
     expect(group().getAttribute('aria-selected')).toBe('true')
     expect(group().getAttribute('aria-expanded')).toBe('false')
 
     // A re-pick of the group during a search ends the search and opens it again.
-    const input = screen.getByPlaceholderText('Search indicators...') as HTMLInputElement
+    const input = screen.getByPlaceholderText('Search Extracted Data…') as HTMLInputElement
     fireEvent.change(input, { target: { value: 'someone' } })
-    expect(await screen.findByText(/No indicators match/)).toBeTruthy()
+    expect(await screen.findByText(/No values match/)).toBeTruthy()
     fireEvent.click(group())
-    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
     expect(input.value).toBe('')
     expect(group().getAttribute('aria-selected')).toBe('true')
     expect(rail.getByTestId(emailsKey)).toBeTruthy()
@@ -403,8 +403,8 @@ describe('DataExplorer (#1149)', () => {
   })
 
   // Re-picking the node already showing changes no selection, so only the rail
-  // click count can tell the Indicators view to leave search mode.
-  describe('a rail re-pick of the Indicators node already showing ends a search', () => {
+  // click count can tell the Extracted Data view to leave search mode.
+  describe('a rail re-pick of the Extracted Data node already showing ends a search', () => {
     async function searchOnEmails() {
       window.birdbrain.extractedData.subcategories = vi.fn(async () => [
         { subcategory: 'personal', count: 1 }
@@ -414,9 +414,9 @@ describe('DataExplorer (#1149)', () => {
       const emails = await rail.findByTestId('data-tree-node-indicator-category:emails')
       fireEvent.click(emails.querySelector('button:last-of-type')!)
       expect(await screen.findByText('personal')).toBeTruthy()
-      const input = screen.getByPlaceholderText('Search indicators...') as HTMLInputElement
+      const input = screen.getByPlaceholderText('Search Extracted Data…') as HTMLInputElement
       fireEvent.change(input, { target: { value: 'someone' } })
-      expect(await screen.findByText(/No indicators match/)).toBeTruthy()
+      expect(await screen.findByText(/No values match/)).toBeTruthy()
       return { emails, input }
     }
 
@@ -457,14 +457,15 @@ describe('DataExplorer (#1149)', () => {
     select('results')
     expect(heading()).toBe('Results')
     select('keyword-hits')
-    expect(heading()).toBe('Keyword hits')
+    expect(heading()).toBe('Selector matches')
     select('integrity-exceptions')
     expect(heading()).toBe('Integrity exceptions')
     expect(screen.getByTestId('artifact-row-cap-a')).toBeTruthy()
     expect(screen.queryByTestId('artifact-row-cap-legacy')).toBeNull()
     expect(screen.queryByTestId('artifact-row-thumb-a')).toBeNull()
     select('manifest-ledger')
-    expect(heading()).toBe('Manifest ledger')
+    expect(heading()).toBe('Manifest')
+    expect(await rail.findByRole('treeitem', { name: /^Manifest\s*1$/ })).toBeTruthy()
 
     fireEvent.click(rail.getByLabelText('Expand Captures'))
     select('exhibit:cap-a')
@@ -511,6 +512,37 @@ describe('DataExplorer (#1149)', () => {
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
   })
 
+  it('says the search matches no file when it hides every integrity exception', async () => {
+    renderExplorer()
+    fireEvent.click(
+      (await tree())
+        .getByTestId('data-tree-node-integrity-exceptions')
+        .querySelector('button:last-of-type')!
+    )
+    expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+    fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'zzz' } })
+
+    expect(await screen.findByText('No files match this search.')).toBeTruthy()
+    expect(screen.queryByText(/^No exceptions among/)).toBeNull()
+    expect(text(screen.getByTestId('bucket-exception'))).toMatch(/^1 integrity exception/)
+  })
+
+  it('still says there are no exceptions when the search is only spaces', async () => {
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({ caseId: 'case1', rows: [] })
+    renderExplorer()
+    fireEvent.click(
+      (await tree())
+        .getByTestId('data-tree-node-integrity-exceptions')
+        .querySelector('button:last-of-type')!
+    )
+    const input = (await screen.findByTestId('data-search')) as HTMLInputElement
+    fireEvent.change(input, { target: { value: '   ' } })
+
+    expect(input.value).toBe('   ')
+    expect(screen.getByText('No exceptions among the rows checked so far.')).toBeTruthy()
+    expect(screen.queryByText('No files match this search.')).toBeNull()
+  })
+
   it('shows a pooled row’s properties as not anchored, with its stated source', async () => {
     renderExplorer()
     fireEvent.click(
@@ -529,7 +561,7 @@ describe('DataExplorer (#1149)', () => {
 })
 
 // A failed inventory read used to look like a clean Case ("No exceptions among
-// the verified rows."), and a failed snapshot read like one still in flight.
+// the rows checked so far."), and a failed snapshot read like one still in flight.
 describe('DataExplorer failed reads (#1656)', () => {
   const EMPTY_SNAPSHOT: CaseManifestSnapshot = {
     caseId: 'case1',
@@ -564,7 +596,7 @@ describe('DataExplorer failed reads (#1656)', () => {
   }
 
   // In this test and the next, the rail is gone, so no node but the default is
-  // in reach, and "No exceptions among the verified rows." renders inside the
+  // in reach, and "No exceptions among the rows checked so far." renders inside the
   // table: the absence of both is what proves no node can show the all-clear.
   it('replaces the screen with the error and a retry when the inventory read fails', async () => {
     const inventory = vi.mocked(window.birdbrain.exhibits.inventory)
@@ -579,7 +611,7 @@ describe('DataExplorer failed reads (#1656)', () => {
     // The retry reads an empty Case, which keeps its existing empty message.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await selectNode('integrity-exceptions')
-    expect(await screen.findByText('No exceptions among the verified rows.')).toBeTruthy()
+    expect(await screen.findByText('No exceptions among the rows checked so far.')).toBeTruthy()
     expect(screen.queryByText(/Failed to load/)).toBeNull()
   })
 
@@ -625,7 +657,7 @@ describe('DataExplorer failed reads (#1656)', () => {
       renderExplorer(new QueryClient({ defaultOptions: appQueryClient.getDefaultOptions() }))
 
       expect(await screen.findByText('Loading case data...')).toBeTruthy()
-      expect(screen.queryByText('No exceptions among the verified rows.')).toBeNull()
+      expect(screen.queryByText('No exceptions among the rows checked so far.')).toBeNull()
 
       await act(async () => captures.resolve(CAPTURES))
       await selectNode('integrity-exceptions')
@@ -653,24 +685,25 @@ describe('DataExplorer failed reads (#1656)', () => {
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
   })
 
-  it('shows the error and a retry on the Manifest Ledger node when the snapshot read fails', async () => {
+  it('shows the error and a retry on the Manifest node when the snapshot read fails', async () => {
     const snapshot = vi.mocked(window.birdbrain.manifest.snapshot)
     snapshot.mockRejectedValueOnce(new Error('manifest unreadable'))
     snapshot.mockResolvedValue(EMPTY_SNAPSHOT)
     renderExplorer()
     await selectNode('manifest-ledger')
 
-    expect(await screen.findByText('Failed to load the ledger: manifest unreadable')).toBeTruthy()
-    expect(screen.queryByText('Loading the ledger…')).toBeNull()
+    expect(await screen.findByText('Failed to load the Manifest: manifest unreadable')).toBeTruthy()
+    expect(screen.queryByText('Loading the Manifest…')).toBeNull()
     expect(screen.queryByTestId('data-tree-count-manifest-ledger')).toBeNull()
 
-    // The retry reads an empty ledger, which keeps its existing empty message.
+    // The retry reads an empty Manifest, which keeps its existing empty message.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('No entries.')).toBeTruthy()
+    expect(screen.queryByTestId('ledger-signers')).toBeNull()
     expect(screen.queryByText(/Failed to load/)).toBeNull()
   })
 
-  it('withdraws the verdict and the ledger count when a later snapshot read fails', async () => {
+  it('withdraws the verdict and the Manifest count when a later snapshot read fails', async () => {
     const client = renderExplorer()
     await selectNode('manifest-ledger')
     expect((await screen.findAllByTestId('chain-verdict')).length).toBeGreaterThan(0)
@@ -681,7 +714,7 @@ describe('DataExplorer failed reads (#1656)', () => {
     )
     await act(() => client.invalidateQueries({ queryKey: queryKeys.manifestSnapshot('case1') }))
 
-    expect(await screen.findByText('Failed to load the ledger: manifest unreadable')).toBeTruthy()
+    expect(await screen.findByText('Failed to load the Manifest: manifest unreadable')).toBeTruthy()
     expect(screen.queryAllByTestId('chain-verdict')).toEqual([])
     expect(screen.queryByTestId('manifest-ledger-view')).toBeNull()
     expect(screen.queryByTestId('data-tree-count-manifest-ledger')).toBeNull()
@@ -724,7 +757,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     await waitFor(() => expect(screen.queryByTestId('read-failed')).toBeNull())
   }
 
-  it('gives Keyword Hits no count, not 0, until the selectors are read', async () => {
+  it('gives Selector matches no count, not 0, until the selectors are read', async () => {
     vi.mocked(window.birdbrain.selectors.list).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
@@ -742,7 +775,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     renderExplorer()
     const rail = await tree()
     await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
 
     await expectRailFailure('selector match counts')
     expect(rail.getByTestId('data-tree-node-keyword:s1')).toBeTruthy()
@@ -755,7 +788,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     expect(text(rail.getByTestId('data-tree-count-keyword:s2'))).toBe('0')
   })
 
-  it('gives Keyword Hits no count, not 0, while the selectors are being read', async () => {
+  it('gives Selector matches no count, not 0, while the selectors are being read', async () => {
     vi.mocked(window.birdbrain.selectors.list).mockReturnValue(new Promise(() => {}))
     renderExplorer()
     const rail = await tree()
@@ -773,7 +806,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     renderExplorer()
     const rail = await tree()
     await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
 
     expect(window.birdbrain.selectors.matchCounts).toHaveBeenCalledOnce()
     for (const id of ['s1', 's2']) {
@@ -797,16 +830,16 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
 
     await retry()
     expect(text(await rail.findByTestId('data-tree-count-keyword-hits'))).toBe('2')
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
     expect(text(await rail.findByTestId('data-tree-count-keyword:s1'))).toBe('3')
   })
 
-  it('shows a failed indicator categories read in the rail, and the rows after a Retry', async () => {
+  it('shows a failed Extracted Data categories read in the rail, and the rows after a Retry', async () => {
     vi.mocked(window.birdbrain.extractedData.categories).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
 
-    await expectRailFailure('indicator categories')
+    await expectRailFailure('Extracted Data categories')
     expect(rail.queryByTestId('data-tree-node-indicator-category:emails')).toBeNull()
 
     await retry()
@@ -890,7 +923,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     renderExplorer()
     const rail = await tree()
     await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
     await selectNode('keyword:s1')
 
     await expectFailure('the matching captures')
@@ -910,7 +943,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     renderExplorer()
     const rail = await tree()
     await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
     await selectNode('keyword:s1')
 
     expect(await screen.findByText('Loading matches…')).toBeTruthy()
@@ -927,7 +960,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     const rail = await tree()
     await rail.findByTestId('data-tree-node-indicator-category:emails')
     await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
     await selectNode('keyword:s1')
     await screen.findByTestId('artifact-row-cap-a')
 

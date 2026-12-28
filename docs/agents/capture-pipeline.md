@@ -105,13 +105,17 @@ which knows both URLs.
 ### Middleware stack, in order
 
 1. **Host-header guard.** Any request whose `Host` is not a loopback literal is rejected before
-   the body is read — the DNS-rebinding defense.
+   the body is read — the DNS-rebinding defense. The same step refuses any `chrome-extension://`
+   origin but `COMPANION_EXTENSION_ID`, the ID the `key` in `extension/manifest.json` fixes.
 2. **Body limit.** 250 MB across the request.
-3. **CORS.** Only `chrome-extension://` and localhost origins are granted.
-4. **Token auth.** Every request whose method is not GET, HEAD or OPTIONS requires
-   `X-Birdbrain-Token`, the per-installation secret. Hono applies the guard only to routes
-   registered after it, so register every route below it. GET endpoints are unauthenticated by
-   design and disclosed as such in SECURITY.md.
+3. **CORS.** Only the pinned extension's origin and localhost origins are granted.
+4. **Token auth.** Every request but OPTIONS requires `X-Birdbrain-Token`, reads included. The
+   value is either the installation token, which stays in the `server-token` file, or the token of a
+   session a paired browser opened (`src/main/services/companionPairing.ts`). `TOKENLESS_REQUESTS`
+   lists the exceptions: `/api/status`, which answers a caller with no token only that the app is
+   running, its protocol number and the theme, and the three pairing routes. Hono applies the guard
+   only to routes registered after it, so register every route below it. SECURITY.md states what
+   pairing does and does not stop.
 
 ### Validation order inside the handler
 

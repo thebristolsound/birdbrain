@@ -203,8 +203,16 @@ The short version:
    a copy downloaded or unzipped from somewhere else, so the extension and the desktop app
    stay the same version.
 4. Click **Load unpacked** and select that folder, the one containing `manifest.json`.
-5. The Birdbrain icon appears in your Chrome toolbar. Back in the app, the extension
-   card on the dashboard reads **Browser Extension Connected**.
+5. The Birdbrain icon appears in your Chrome toolbar. Click it, then click **Open options**.
+6. In the app, open **Settings → Browser extension** and click **Show a code**. Type the code into
+   the extension's options page, which pairs when the last digit goes in. The code works once and
+   lasts ten minutes. If it runs out, click **Show a new code**.
+7. Back in the app, the extension card on the dashboard reads **Browser Extension Connected**.
+
+Pairing lets this browser read your case names and send captures. Birdbrain refuses both to other
+extensions and to other accounts on the computer. You pair once for each browser profile.
+**Settings → Browser extension** lists the browsers you paired, and **Remove** ends a browser's
+access.
 
 Chrome keeps running the copy it loaded until you reload it, so an app update needs one
 more step from you (see [Updating](#updating)).
@@ -314,6 +322,10 @@ After every app update, also reload the extension: `chrome://extensions` → cli
 reload icon on the Birdbrain card. Chrome does not pick up changed extension files on
 its own, so until you reload, the extension is still the previous version, and captures it
 makes may not match what the app expects.
+
+The first version with pairing also gives the extension a new, fixed ID. After you reload, Chrome
+may show two Birdbrain entries, the new one and the old one switched off. Remove the old one, then
+[pair the new one](#install-the-chrome-extension). Until you pair, the extension takes no captures.
 
 The folder **Open extension folder** opens is a copy the app keeps in its user data
 directory and refreshes whenever the app version changes. The path stays the same across

@@ -45,7 +45,9 @@ To capture from Chrome, load the bundled extension. It is not on the Chrome Web 
 1. Open Birdbrain and choose **Open extension folder** on the dashboard.
 2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
 3. Choose **Load unpacked** and select the folder Birdbrain opened.
-4. Create a Case in Birdbrain, select it in the extension, and capture a page.
+4. In Birdbrain, open **Settings -> Browser extension** and choose **Show a code**. Type the code
+   into the extension's options page.
+5. Create a Case in Birdbrain, select it in the extension, and capture a page.
 
 Keep Birdbrain open while capturing. After an app update, reload the extension in Chrome.
 The [first-capture walkthrough](https://docs.birdbrain.cc/docs/tester-guide) includes pairing
@@ -143,7 +145,9 @@ pnpm build:extension
 pnpm dev
 ```
 
-Load `extension/dist` as an unpacked extension in Chrome. If you use mise, `mise exec --`
+Load `extension/dist` as an unpacked extension in Chrome and pair it with the app. The `key` in
+`extension/manifest.json` gives every build the same extension ID, so a build from source pairs the
+same way as a release. If you use mise, `mise exec --`
 runs a command with the repository's pinned tools, for example `mise exec -- pnpm dev`.
 
 The app uses Electron, React, and SQLite. The [architecture guide](docs/agents/architecture.md)

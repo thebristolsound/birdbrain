@@ -11,6 +11,7 @@
  */
 
 import { accelerator } from '@renderer/lib/accelerator'
+import { RETRO_MAX_CAPTURES } from '@shared/constants'
 
 export type TourChapter = 'intro' | 'ext' | 'case'
 
@@ -103,9 +104,9 @@ const caseSteps = (demoCase: boolean): TourStep[] => [
     target: 'nav-captures',
     body: demoCase
       ? 'The evidence locker. This demo case already holds three captures; every page you log ' +
-        'lands in the same list, and the viewer on the right shows exactly what was saved.'
+        'lands in the same list, and the viewer on the right shows the saved screenshot and page.'
       : 'The evidence locker. Every page you log lands in the list on the left; the viewer on ' +
-        'the right shows exactly what was saved, pixel for pixel.'
+        'the right shows the saved screenshot and page.'
   },
   {
     target: 'viewertabs',
@@ -119,8 +120,8 @@ const caseSteps = (demoCase: boolean): TourStep[] => [
     route: 'captures',
     title: 'You’re inside a case',
     body:
-      'Everything you see is scoped to this case. Click the name for its menu, where ' +
-      'Switch Case… changes cases.',
+      'Selectors belong to this Case. Tags are shared by all your Cases. Click the name for its ' +
+      'menu, where Switch Case… changes cases.',
     kbd: accelerator('K', { join: ' ' }),
     kbdNote: 'opens the switcher anywhere'
   },
@@ -129,8 +130,8 @@ const caseSteps = (demoCase: boolean): TourStep[] => [
     route: 'signals',
     target: 'nav-signals',
     body:
-      'The watchlist. Define selectors — emails, wallets, IPs — and Birdbrain flags every ' +
-      'capture that matches, past and future.'
+      'The watchlist. Define a Selector for an email, wallet, or IP. It is matched against the ' +
+      `Case's ${RETRO_MAX_CAPTURES} most recent Captures and every new one.`
   },
   {
     target: 'selectors',
@@ -170,8 +171,8 @@ const caseSteps = (demoCase: boolean): TourStep[] => [
     route: 'overview',
     title: 'The link map ties it together',
     body:
-      'Notes, captures, selectors, and tags, connected by their mentions. Click any node to ' +
-      'jump to it.'
+      'Notes, captures, selectors, and tags, connected by their mentions. Double-click a ' +
+      'note to open it.'
   },
   {
     // Export is an item of the Case menu, so the step rings the Case name and names the item.
@@ -179,10 +180,10 @@ const caseSteps = (demoCase: boolean): TourStep[] => [
     route: 'overview',
     title: 'Export the case',
     body: demoCase
-      ? 'Every artifact is hashed on capture and sealed in a signed manifest — and a package ' +
+      ? 'New Captures are hashed and recorded in a signed manifest — and a package ' +
         'built from this demo case says so on its cover sheet. Delete it when you are done, or ' +
         'keep it and carry on. Export is in the menu on the Case name.'
-      : 'Every artifact is hashed on capture and sealed in a signed manifest — export the whole ' +
+      : 'New Captures are hashed and recorded in a signed manifest — export the whole ' +
         'case or just a selection, cover sheet included. Export is in the menu on the Case name.',
     final: true
   }

@@ -93,6 +93,9 @@ describe('AddSelectorRow', () => {
 
     fireEvent.focus(input)
     expect(screen.getByRole('radiogroup', { name: 'Match mode' })).toBeTruthy()
+    expect(option(/Exact text/).textContent).toContain(
+      'Finds this text in any mix of capital and small letters.'
+    )
 
     fireEvent.blur(input)
     expect(screen.queryByRole('radiogroup', { name: 'Match mode' })).toBeNull()

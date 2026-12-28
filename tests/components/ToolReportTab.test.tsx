@@ -531,6 +531,23 @@ describe('ToolReportTab Capture (#2443)', () => {
   })
 })
 
+describe('ToolReportTab addresses that choose their page after the hash sign (#2449)', () => {
+  it('offers Capture for a page after #/ when the Case holds only the plain page', async () => {
+    const PROFILE = 'https://b.example/#/profile/alice'
+    const enqueue = enqueueStub()
+    fakeBridge({ recapture: { listJobs: noJobs, enqueue }, egress: quietVpnWarning() })
+    renderTab({
+      outcome: list([{ site: 'b.example', address: PROFILE, identifier: 'alice', line: 1 }]),
+      captures: [heldAt('12', 'https://b.example/')]
+    })
+    expect(screen.queryByTestId('tool-report-held-0')).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select b.example' }))
+    fireEvent.click(screen.getByTestId('tool-report-capture'))
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+    expect(enqueue.mock.calls[0][0].urls).toEqual([PROFILE])
+  })
+})
+
 describe('ToolReportTab queued records (#2448)', () => {
   const HARBOR = RECORDS[0].address!
   const TIDE = RECORDS[3].address!

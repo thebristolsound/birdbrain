@@ -262,6 +262,71 @@ describe('recordRows', () => {
   })
 })
 
+// #2449: in this tab, an address that chooses its page after `#/` or `#!` is a page of its own.
+describe('recordRows with an address that chooses its page after the hash sign', () => {
+  const FRONT = 'https://b.example/'
+  const ALICE = 'https://b.example/#/profile/alice'
+  const rowsOf = (addresses: string[], captured: string[], waiting: string[] = []) =>
+    recordRows(
+      addresses.map((address, i) => ({ site: 'b.example', address, identifier: null, line: i })),
+      captured.map((url, i) => capture(`cap-${i}`, url, `2026-12-0${i + 1}T09:00:00Z`)),
+      new Map(waiting.map((url, i) => [`j${i}`, url]))
+    )
+  const states = (...args: Parameters<typeof rowsOf>) =>
+    rowsOf(...args).map(({ filter, held }) => [filter, held?.id ?? null])
+
+  it.each([ALICE, 'https://b.example/#!/alice', 'https://b.example/#!alice'])(
+    'does not hold %s by a Capture of the plain page',
+    (address) => {
+      expect(states([address], [FRONT])).toEqual([['new', null]])
+    }
+  )
+
+  it('holds the record by a Capture of its exact address, and names that Capture', () => {
+    expect(states([ALICE], [FRONT, ALICE, 'https://b.example/#/profile/bob'])).toEqual([
+      ['held', 'cap-1']
+    ])
+    // Scheme and host compare as they do for every other address.
+    expect(states(['HTTPS://B.example:443/#/profile/alice'], [ALICE])).toEqual([['held', 'cap-0']])
+  })
+
+  it.each([
+    [ALICE, 'https://b.example/#/profile/bob'],
+    ['https://b.example/#!alice', 'https://b.example/#!bob']
+  ])('queues both %s and %s when both are selected', (first, second) => {
+    const rows = rowsOf([first, second], [])
+    expect(selectedAddresses(rows, new Set([0, 1]))).toEqual([first, second])
+  })
+
+  it('marks only the queued page as queued', () => {
+    expect(states([FRONT, ALICE, 'https://b.example/#/profile/bob'], [], [ALICE])).toEqual([
+      ['new', null],
+      ['queued', null],
+      ['new', null]
+    ])
+  })
+
+  it('still ignores any other fragment', () => {
+    expect(states(['https://b.example/#section-2', 'https://b.example/#'], [FRONT])).toEqual([
+      ['held', 'cap-0'],
+      ['held', 'cap-0']
+    ])
+    expect(states([FRONT], ['https://b.example/#section-2'])).toEqual([['held', 'cap-0']])
+  })
+
+  it.each([ALICE, 'https://b.example/#!alice'])(
+    'does not hold the plain page by a Capture of %s',
+    (captured) => {
+      expect(states([FRONT], [captured])).toEqual([['new', null]])
+    }
+  )
+
+  it('compares an address that does not parse as it is written', () => {
+    expect(states(['not a url #/a'], ['not a url #/a', FRONT])).toEqual([['held', 'cap-0']])
+    expect(states(['not a url #/a'], [], ['not a url #/b'])).toEqual([['new', null]])
+  })
+})
+
 describe('heldLabel (decision 6)', () => {
   it('names the Capture by its citation, and says when it has none', () => {
     expect(heldLabel(capture('c', 'https://a.example/', 't', 'NK-12'))).toBe('Capture NK-12')

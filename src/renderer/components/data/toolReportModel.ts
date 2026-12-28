@@ -110,7 +110,16 @@ export interface RecordRow {
   filter: Exclude<RecordFilter, 'all'>
 }
 
-// Sorted by site, then by source line. Captures are grouped by canonical address first, so a
+// The app's shared comparison drops the fragment. Here a fragment that starts with `#/` or `#!`
+// is kept as written, because a site that routes by it shows another page (#2449).
+function addressKey(url: string): string {
+  const canonical = canonicalizeUrl(url)
+  if (!URL.canParse(url)) return canonical
+  const { hash } = new URL(url)
+  return /^#[/!]/.test(hash) ? canonical + hash : canonical
+}
+
+// Sorted by site, then by source line. Captures are grouped by address key first, so a
 // reading of 25,000 records does not compare each one with every Capture. A record the Case
 // holds stays held while a recapture of it waits. The held mark compares stored addresses, so a
 // Capture that a redirect stored under another address leaves its record neither held nor queued.
@@ -121,19 +130,19 @@ export function recordRows(
 ): RecordRow[] {
   const byAddress = new Map<string, Capture[]>()
   for (const capture of captures) {
-    const key = canonicalizeUrl(capture.url)
+    const key = addressKey(capture.url)
     const group = byAddress.get(key)
     if (group) group.push(capture)
     else byAddress.set(key, [capture])
   }
-  const queued = new Set([...waiting.values()].map(canonicalizeUrl))
+  const queued = new Set([...waiting.values()].map(addressKey))
   return records
     .map((record, key): RecordRow => {
       const { address } = record
       if (address === null) return { key, record, held: null, filter: 'no-address' }
-      const canonical = canonicalizeUrl(address)
-      const held = resolveCaptureForUrl(address, byAddress.get(canonical) ?? [])
-      return { key, record, held, filter: held ? 'held' : queued.has(canonical) ? 'queued' : 'new' }
+      const same = addressKey(address)
+      const held = resolveCaptureForUrl(address, byAddress.get(same) ?? [])
+      return { key, record, held, filter: held ? 'held' : queued.has(same) ? 'queued' : 'new' }
     })
     .sort((a, b) => a.record.site.localeCompare(b.record.site) || a.record.line - b.record.line)
 }

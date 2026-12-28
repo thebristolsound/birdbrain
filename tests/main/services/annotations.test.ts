@@ -314,10 +314,10 @@ describe('annotations service', () => {
       rmSync(dir, { recursive: true, force: true })
     })
 
-    // This installation owns the Case; members A and B joined in that order.
-    function sharedCapture() {
+    // A Case whose Owner is the first installation named; the others joined in that order.
+    function captureSharedBy(...installationIds: string[]) {
       const cap = makeCapture()
-      const member = (installationId: string, role: 'owner' | 'member', addedAtIndex: number) =>
+      for (const [index, installationId] of installationIds.entries()) {
         upsertCaseMember({
           caseId: cap.caseId,
           installationId,
@@ -325,15 +325,15 @@ describe('annotations service', () => {
           memberCode: installationId === getInstallationId() ? 'OW' : installationId,
           operatorName: installationId,
           nodeId: `node-${installationId}`,
-          role,
-          addedAtIndex,
+          role: index === 0 ? 'owner' : 'member',
+          addedAtIndex: index,
           revokedAtIndex: null
         })
-      member(getInstallationId(), 'owner', 0)
-      member('A', 'member', 1)
-      member('B', 'member', 2)
+      }
       return cap
     }
+
+    const sharedCapture = () => captureSharedBy(getInstallationId(), 'A', 'B')
 
     function storeAuthorLayer(captureId: string, author: string) {
       storeLayer(captureId, JSON.stringify([RECT]))
@@ -355,6 +355,16 @@ describe('annotations service', () => {
       storeAuthorLayer(cap.id, author)
       expect(getAnnotations(cap.id).annotations?.authorHue).toBe(hue)
       expect(hue).toBe(hueFor(listCaseMembers(cap.caseId), getInstallationId(), author))
+    })
+
+    // #2375: with four members besides the Owner, the Owner had the hue of the first.
+    it.each([
+      ['the Owner', 'O', 2],
+      ['the first member', 'A', 1]
+    ] as const)("on the second member's copy, gives %s's layer its own hue", (_, author, hue) => {
+      const cap = captureSharedBy('O', 'A', getInstallationId(), 'B', 'C')
+      storeAuthorLayer(cap.id, author)
+      expect(getAnnotations(cap.id).annotations?.authorHue).toBe(hue)
     })
 
     it("gives another member's layer its roster hue with no installation id loaded", () => {

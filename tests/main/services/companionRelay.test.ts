@@ -5,7 +5,12 @@ import type { CdpMethod } from '@main/services/launchedBrowser/commands'
 import { createPairingService, type PairingService } from '@main/services/companionPairing'
 import { createCompanionRelay, type CompanionRelay } from '@main/services/companionRelay'
 import { logger } from '@main/services/logger'
-import { RELAY_WAIT_MS, type RelayOutcome, type RelayTurn } from '@shared/companionRelay'
+import {
+  RELAY_COMMANDS_MS,
+  RELAY_WAIT_MS,
+  type RelayOutcome,
+  type RelayTurn
+} from '@shared/companionRelay'
 import { randomNonce } from '@shared/companionPairing'
 import { pairCompanion, type PairedCompanion } from '../../helpers/companionPairing'
 import { askRelay, openRelay, stepRelay } from '../../helpers/companionRelay'
@@ -58,7 +63,17 @@ describe('a relay session', () => {
 
   it.each([
     [{ id: 1, error: 'Not allowed' }, 'Page.getNavigationHistory failed: Not allowed'],
-    [{ id: 1, result: { currentIndex: 0, entries: [] } }, 'The tab named no current page']
+    [{ id: 1, error: '' }, 'Page.getNavigationHistory failed: '],
+    [{ id: 1 }, 'Page.getNavigationHistory failed: the Companion sent no result'],
+    [{ id: 1, result: { currentIndex: 0, entries: [] } }, 'The tab named no current page'],
+    [
+      { id: 1, result: { currentIndex: 0, entries: [{ title: '' }] } },
+      'The tab named no current page'
+    ],
+    [
+      { id: 1, result: { currentIndex: 0, entries: [{ url: '' }] } },
+      'The tab named no current page'
+    ]
   ])('answers with what went wrong when the browser gives %j', async (result, error) => {
     const { relayId } = await opened()
     expect(await stepRelay(relay, companion, 1, relayId, [result])).toEqual({ outcome: { error } })
@@ -174,6 +189,12 @@ describe('what the app refuses', () => {
     expect(answers.filter((answer) => answer !== null)).toHaveLength(1)
   })
 
+  it('takes one of two copies of an opening', async () => {
+    const nonce = randomNonce()
+    expect(await signedOpen(nonce)).toHaveProperty('commands')
+    expect(await signedOpen(nonce)).toBeNull()
+  })
+
   it('refuses the next step once the pairing is removed', async () => {
     const { relayId } = await opened()
     pairing.remove(companion.pairingId)
@@ -191,6 +212,15 @@ describe('a session that does not finish', () => {
       ['companionRelay', 'companionRelay.closed_by_companion', { errorCode: 'CANCELED_BY_USER' }]
     ])
     expect(await stepRelay(relay, companion, 2, relayId, [])).toBeNull()
+  })
+
+  it('still takes a result the browser needed its whole time for', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { relayId } = await opened()
+    vi.advanceTimersByTime(RELAY_COMMANDS_MS + 1_000)
+    expect(
+      await stepRelay(relay, companion, 1, relayId, [{ id: 1, result: HISTORY }])
+    ).toHaveProperty('outcome.title', 'Crew list')
   })
 
   it('is given up when the next step does not come in time', async () => {

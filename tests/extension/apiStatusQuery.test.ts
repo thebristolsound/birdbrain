@@ -145,6 +145,18 @@ describe('the session token', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 
+  it('is not renewed when the app came back as another version', async () => {
+    vi.mocked(sessionToken).mockImplementation(async (refused) => {
+      if (refused) throw new ProtocolMismatchError()
+      return 'stale'
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ running: true, paired: false, protocol: 2 }))
+    )
+    expect(await getStatus()).toEqual({ running: true, paired: false, protocol: 2 })
+  })
+
   it('leaves the status unpaired when it cannot be renewed', async () => {
     vi.mocked(sessionToken).mockImplementation(async (refused) => (refused ? null : 'stale'))
     appKnowing('good')

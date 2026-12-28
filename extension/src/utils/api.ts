@@ -135,7 +135,7 @@ export async function getStatus(options?: StatusOptions): Promise<StatusAnswer> 
     throw err
   })
   let status = await readStatusAnswer(path, token)
-  if (token && !status.paired) {
+  if (token && !status.paired && !protocolDiffers(status)) {
     // The app has restarted since this session opened, or the pairing was removed there.
     const renewed = await sessionToken(token)
     if (renewed) status = await readStatusAnswer(path, renewed)

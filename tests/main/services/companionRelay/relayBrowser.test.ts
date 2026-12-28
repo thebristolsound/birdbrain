@@ -103,7 +103,6 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
   let worker: Worker
   let page: Page
   let secret: string
-  const commandsSent: string[] = []
 
   beforeAll(async () => {
     if (!existsSync(join(EXTENSION, 'background.js'))) {
@@ -202,12 +201,13 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
     await page.close()
   })
 
-  /** Runs one session on the tab in front, as the service worker's console does. */
+  /** Runs one session on the tab in front, as the service worker's console does. No session may send a
+   *  command that returns a cookie value. */
   async function relayCheck(): Promise<Report> {
     const report = await worker.evaluate(() =>
       (globalThis as unknown as { relayCheck: () => Promise<Report> }).relayCheck()
     )
-    commandsSent.push(...report.sent)
+    for (const method of NEVER_SENT) expect(report.sent).not.toContain(method)
     return report
   }
 
@@ -350,15 +350,11 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
     })
   })
 
-  it('sent no command that returns a cookie value in any of these', () => {
-    expect(commandsSent.length).toBeGreaterThan(0)
-    for (const method of NEVER_SENT) expect(commandsSent).not.toContain(method)
-  })
-
   it('opens nothing once the app has removed the pairing', async () => {
     pairing.remove(pairing.state().pairings[0].id)
     expect(await relayCheck()).toMatchObject({ ended: 'not_paired', sent: [] })
   })
+
   // D4. An app of version 2 stands in here, because both halves of this build speak version 1.
   it('attaches to nothing and asks for a reload when the app speaks another version', async () => {
     await stopCaptureServer()

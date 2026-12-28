@@ -33,8 +33,9 @@ import { code } from '@main/services/logSafe'
 // its result. The message shapes, the list of commands and the proofs are in
 // @shared/companionRelay.
 //
-// A session reads the tab's address and title and nothing else. It takes no Capture: this module
-// writes no row, no file and no Manifest Entry, and no log line of it holds an address.
+// A session asks for the tab's navigation history, which is every page in its back and forward list,
+// and keeps the current page's address and title. It takes no Capture: this module writes no row, no
+// file and no Manifest Entry, and no log line of it holds an address.
 
 const RelayOpenSchema: ZodType<RelayOpen> = z.object({
   protocol: z.number(),
@@ -82,7 +83,9 @@ export interface CompanionRelayOptions {
 async function readTab(client: CdpClient): Promise<RelayOutcome> {
   const { currentIndex, entries } = await client.send('Page.getNavigationHistory', {})
   const entry = entries[currentIndex]
-  if (!entry) throw codedError('The tab named no current page', 'RELAY_NO_ENTRY')
+  if (typeof entry?.url !== 'string' || typeof entry.title !== 'string') {
+    throw codedError('The tab named no current page', 'RELAY_NO_ENTRY')
+  }
   return { url: entry.url, title: entry.title }
 }
 
@@ -108,7 +111,8 @@ function startTurns(task: (client: CdpClient) => Promise<RelayOutcome>): {
     const why = guard.refusal(method, given, hash)
     return why === null ? null : codedError(why, 'RELAY_NOT_LISTED')
   }
-  const client = createRoutedClient(undefined, refusal, (opened) => {
+  // A command's time starts before the Companion has it, so it gets longer than the browser does.
+  const client = createRoutedClient(RELAY_WAIT_MS, refusal, (opened) => {
     sink = opened
     return {
       write(text) {
@@ -130,8 +134,9 @@ function startTurns(task: (client: CdpClient) => Promise<RelayOutcome>): {
     deliver({ results, events }) {
       for (const { method, params } of events) sink.message(JSON.stringify({ method, params }))
       for (const { id, result, error } of results) {
-        if (error === undefined) guard.answered(methods.get(id) ?? '', result)
-        sink.message(JSON.stringify({ id, result, error: error && { message: error } }))
+        const message = error ?? (result === undefined ? 'the Companion sent no result' : null)
+        if (message === null) guard.answered(methods.get(id) ?? '', result)
+        sink.message(JSON.stringify({ id, result, error: message === null ? null : { message } }))
       }
     },
     // The commands the task has sent since the last turn, or its outcome once it has one. Rejects
@@ -165,6 +170,8 @@ interface Admitted<T> {
 export function createCompanionRelay(options: CompanionRelayOptions): CompanionRelay {
   const { pairing, task = readTab, waitMs = RELAY_WAIT_MS } = options
   const sessions = new Map<string, RelaySession>()
+  // Every opening taken since the app started, so a copy of one opens nothing.
+  const openings = new Set<string>()
 
   function end(relayId: string, session: RelaySession): void {
     clearTimeout(session.idle)
@@ -227,6 +234,8 @@ export function createCompanionRelay(options: CompanionRelayOptions): CompanionR
       const turn: RelayTurn = { kind: 'open', id: nonce, seq: 0 }
       const key = await pairing.relayKey(pairingId)
       if (!key || !(await checkRelay(key, 'companion', turn, text, proof))) return null
+      if (openings.has(nonce)) return null
+      openings.add(nonce)
       const relayId = randomUUID()
       const session: RelaySession = { ...startTurns(task), pairingId, seq: 1 }
       sessions.set(relayId, session)

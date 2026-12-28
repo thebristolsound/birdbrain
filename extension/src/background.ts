@@ -35,7 +35,7 @@ import type {
   SelectionActionResponse
 } from '@extension/messages'
 
-function captureMhtml(tabId: number): Promise<Blob> {
+function saveAsMhtml(tabId: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
     chrome.pageCapture.saveAsMHTML({ tabId }, (blob) => {
       if (chrome.runtime.lastError || !blob) {
@@ -45,6 +45,20 @@ function captureMhtml(tabId: number): Promise<Blob> {
       resolve(blob)
     })
   })
+}
+
+// The first archive after the browser starts can come back with its file already gone, and the
+// upload would then fail before it sends anything. A second archive has read each time this was
+// measured, so one is taken, once.
+async function captureMhtml(tabId: number): Promise<Blob> {
+  const archive = await saveAsMhtml(tabId)
+  try {
+    await archive.slice(0, 1).arrayBuffer()
+    return archive
+  } catch (err) {
+    console.warn('[Birdbrain] Page archive could not be read, taking it once more:', String(err))
+    return saveAsMhtml(tabId)
+  }
 }
 
 function getExtensionVersion(): string {
@@ -829,18 +843,21 @@ async function manualCaptureTab(
     // and every injected node is serialised into the MHTML — and restored when
     // the capture settles. Toasts are deferred until the frames are collected.
     await captureSuppression.withSuppression(tabId, async ({ collectFrames }) => {
-      const { frames, lastOnTab } = await collectFrames(() =>
-        Promise.all([
-          captureMhtml(tabId),
+      const { frames, lastOnTab } = await collectFrames(() => {
+        const archive = captureMhtml(tabId)
+        return Promise.all([
+          archive,
           chrome.tabs.get(tabId),
           getPlainTextFromTab(tabId),
+          // Not until the archive is in: the screenshot scrolls the page and repositions its
+          // fixed elements, and a second archive taken meanwhile would store them that way.
           captureScreenshotsEnabled
-            ? scrolling
-              ? captureScrollingPageScreenshot(tabId)
-              : captureFullPageScreenshot(tabId)
+            ? archive.then(() =>
+                scrolling ? captureScrollingPageScreenshot(tabId) : captureFullPageScreenshot(tabId)
+              )
             : Promise.resolve(undefined)
         ])
-      )
+      })
       const [mhtmlBlob, tab, textContent, shot] = frames
       const shortfallNote =
         shot && screenshotShortfallNote(scrolling ? 'scrolling' : 'full-page', shot)
@@ -1198,16 +1215,18 @@ async function attachSelection(
     const navigation = watchTabNavigation(tabId, url)
     try {
       return await captureSuppression.withSuppression(tabId, async ({ collectFrames }) => {
-        const { frames } = await collectFrames(() =>
-          Promise.all([
-            captureMhtml(tabId),
+        const { frames } = await collectFrames(() => {
+          const archive = captureMhtml(tabId)
+          return Promise.all([
+            archive,
             chrome.tabs.get(tabId),
             getPlainTextFromTab(tabId),
+            // Not until the archive is in, as on the manual path.
             captureScreenshotsEnabled
-              ? captureFullPageScreenshot(tabId)
+              ? archive.then(() => captureFullPageScreenshot(tabId))
               : Promise.resolve(undefined)
           ])
-        )
+        })
         // This capture takes no more frames, so the bar may show its progress
         // through the attach POST (#1002). No other capture opens on the tab
         // meanwhile: this action holds the tab's guard until it settles (#963).

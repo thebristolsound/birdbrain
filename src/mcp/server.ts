@@ -12,12 +12,13 @@ changes them.
 
 A Case holds Captures (web pages acquired as MHTML with page text and a screenshot), uploaded \
 files, Notes, Tags, selectors and extracted indicators. Every Capture and file is an Exhibit \
-with an Exhibit Number. A signed, hash-chained manifest per Case records who acquired what and \
-when.
+with an Exhibit Number. Signed, hash-chained manifests, one per Case or one per member of a \
+Shared Case, record who acquired what and when.
 
 To support a claim from a Case, cite the Capture's exhibitCitation and id, quote its page \
 text, and run verify_capture. Integrity and trusted time are separate: "verified" with \
-trustedTime "none" is intact bytes without an independent timestamp, not a failure.`
+trustedTime "none" means the stored page matches the hash recorded for it, with no independent \
+timestamp. That is not a failure. No result shows that the page was genuine.`
 
 export function createBirdbrainServer(
   version: string,

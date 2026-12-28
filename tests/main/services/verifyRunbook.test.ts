@@ -261,7 +261,8 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain(
       '`PACKAGE HASH NOT COMPARED` when the `packageHash` is missing or malformed, or a row of the ' +
         'list is malformed. A list that is absent, or a row with no `path`, prints ' +
-        '`INDEX UNREADABLE` from an earlier check.'
+        '`INDEX UNREADABLE` from an earlier check. When `sha256sum` is missing or prints nothing, ' +
+        'the block prints `PACKAGE HASH NOT COMPARED` too.'
     )
     expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
     expect(runbook).toContain(

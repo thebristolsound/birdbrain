@@ -318,7 +318,10 @@ else
         echo "PACKAGE HASH NOT COMPARED: jq failed on ${ROOT.exportEntry} or ${ROOT.evidenceIndex}"; failed=1
       elif [ "\${files#\\[}" = "$files" ]; then
         echo "PACKAGE HASH NOT COMPARED: $files"; failed=1
-      elif [ "$(printf '%s' "$files" | sha256sum | cut -d' ' -f1)" != "$(jq -r '.packageHash' ${ROOT.exportEntry})" ]; then
+      # A missing tool leaves this empty, which is no hash to compare.
+      elif ! hashed=$(printf '%s' "$files" | sha256sum | cut -d' ' -f1) || [ -z "$hashed" ]; then
+        echo "PACKAGE HASH NOT COMPARED: sha256sum printed no hash"; failed=1
+      elif [ "$hashed" != "$(jq -r '.packageHash' ${ROOT.exportEntry})" ]; then
         echo "PACKAGE HASH MISMATCH: the list of files in ${ROOT.evidenceIndex} is not the one ${ROOT.exportEntry} signed"; failed=1
       else
         echo "export entry is the first entry of the chain: the Case held no evidence at export. $stated"
@@ -353,7 +356,8 @@ canonical JSON. It prints \`PACKAGE HASH MISMATCH\` when that is not the
 \`packageHash\` the entry signed, and \`PACKAGE HASH NOT COMPARED\` when the
 \`packageHash\` is missing or malformed, or a row of the list is malformed. A list
 that is absent, or a row with no \`path\`, prints \`INDEX UNREADABLE\` from an
-earlier check. With ${stepRef(1)}, a match binds every file the index
+earlier check. When \`sha256sum\` is missing or prints nothing, the block prints
+\`PACKAGE HASH NOT COMPARED\` too. With ${stepRef(1)}, a match binds every file the index
 lists to the signed entry. It does not show that the folder holds no other file.
 Apart from a member chain, a lineage chain or a token file, no verifier reports a
 file that the index does not list.

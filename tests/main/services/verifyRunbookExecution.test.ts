@@ -3268,6 +3268,22 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
         })
       })
+      // A genuine package: a hash that was not taken is not one that differs.
+      it.skipIf(!RUNS)(
+        `does not compare a hash sha256sum did not print under ${shell}`,
+        async () => {
+          const dir = await newCasePackage('entry-no-sha256sum')
+          const block = exportEntryBlock()
+          for (const without of ['sha256sum() { return 127; }', 'sha256sum() { :; }']) {
+            const failing = { ...block, code: `${without}\n${block.code}` }
+            expect(runPlain([failing], dir, shell), without).toEqual({
+              status: 1,
+              stdout: 'PACKAGE HASH NOT COMPARED: sha256sum printed no hash\n'
+            })
+          }
+          expect(checkExportEntry(dir, shell).status).toBe(0)
+        }
+      )
       it.skipIf(!RUNS)(`passes the good package under ${shell}`, () => {
         expect(checkExportEntry(packageDir, shell)).toEqual({
           status: 0,

@@ -339,26 +339,32 @@ describe('MhtmlViewer', () => {
     emit({ url: 'https://a.example/other', skipReason: 'Link source not found', ...job('other') })
     // Another job for the same address: a Recapture, a link from another stored page, or a
     // Capture by another route.
-    emit({ type: 'failed', url: one, error: 'Recapture timed out' })
+    emit({ type: 'failed', url: one, error: 'Timed out after 120 s' })
     emit({
       url: one,
       skipReason: 'Link source not found',
       linkedFrom: { captureId: 'cap2', linkHref: one }
     })
-    emit({ source: 'auto', url: one, skipReason: 'Blacklisted: a.example', ...job(one) })
+    emit({ source: 'auto', url: one, skipReason: 'Ignored by your rule a.example', ...job(one) })
     expect(warn).not.toHaveBeenCalled()
-    emit({ url: one, skipReason: 'Link source does not verify (tampered)', ...job(one) })
-    expect(warn).toHaveBeenCalledWith('Link not captured: Link source does not verify (tampered)')
+    emit({
+      url: one,
+      skipReason: 'Link source does not verify (Changed since capture)',
+      ...job(one)
+    })
+    expect(warn).toHaveBeenCalledWith(
+      'Link not captured: Link source does not verify (Changed since capture)'
+    )
     expect(listeners).toHaveLength(0)
 
     // A redirect into an excluded address: the skip names the final address, not the link.
     await captureLink('https://a.example/two')
     emit({
       url: 'https://blocked.example/landing',
-      skipReason: 'Blacklisted: blocked.example',
+      skipReason: 'Ignored by your rule blocked.example',
       ...job('https://a.example/two')
     })
-    expect(warn).toHaveBeenCalledWith('Link not captured: Blacklisted: blocked.example')
+    expect(warn).toHaveBeenCalledWith('Link not captured: Ignored by your rule blocked.example')
     expect(listeners).toHaveLength(0)
 
     await captureLink('https://a.example/three')

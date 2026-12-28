@@ -257,7 +257,7 @@ describe('stored background jobs', () => {
         (async () => {
           throw new RecaptureTimeout(45_000)
         }) as RenderPage,
-        { state: 'failed', failureKind: 'timeout', error: 'Recapture timed out after 45000ms' }
+        { state: 'failed', failureKind: 'timeout', error: 'Timed out after 45 s' }
       ],
       [
         'a redirect to a local address',
@@ -1433,7 +1433,7 @@ describe('stored background jobs', () => {
         row: {
           state: 'failed',
           failureKind: 'timeout',
-          error: 'Recapture timed out after 45000ms'
+          error: 'Timed out after 45 s'
         },
         event: 'failed',
         line: 'backgroundRenderer.job_failed'

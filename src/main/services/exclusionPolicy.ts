@@ -70,5 +70,5 @@ export function caseExclusionOutcome(url: string, caseId: string | null): Ignore
  * a recapture is refused for the same pattern.
  */
 export function blockedSkipReason(pattern: string): string {
-  return 'Blacklisted: ' + pattern
+  return `Ignored by your rule ${pattern}`
 }

@@ -487,7 +487,7 @@ test.describe('Recapture on a Persona session', () => {
     expect(states.running).toMatchObject({
       state: 'cancelled',
       error:
-        'Harbor Desk was deleted while this job was rendering, so the job was stopped. Nothing was stored.'
+        'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
     })
     expect(await cookiesHeld()).toBe(0)
 
@@ -497,7 +497,8 @@ test.describe('Recapture on a Persona session', () => {
       .toBe('skipped')
     expect((await listJobs(page, batchId))[1]).toMatchObject({
       failureKind: 'persona-gone',
-      error: 'Harbor Desk was deleted before this job started. Nothing was sent to the site.'
+      error:
+        'Harbor Desk was deleted, so this attempt was stopped before it sent anything to the site.'
     })
     expect(seen.slice(mark).filter(({ url }) => url.startsWith('/slow'))).toHaveLength(1)
     expect(await cookiesHeld()).toBe(0)

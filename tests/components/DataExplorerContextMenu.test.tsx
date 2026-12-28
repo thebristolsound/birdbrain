@@ -154,7 +154,7 @@ describe('Data screen context menus (#1151)', () => {
       'Copy SHA-256',
       'Copy relative path',
       'Verify',
-      'Customise this menu…'
+      'Customize this menu…'
     ])
 
     fireEvent.click(item(menu, 'exhibit-copy-hash'))
@@ -367,7 +367,7 @@ describe('Data screen context menus (#1151)', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((el) => el.textContent)
-    ).toEqual(['Show only thisEnter', 'Verify', 'Customise this menu…'])
+    ).toEqual(['Show only thisEnter', 'Verify', 'Customize this menu…'])
     fireEvent.click(item(menu, 'node-show-only'))
     expect(screen.getByTestId('data-node-title').textContent).toBe('MHTML')
   })

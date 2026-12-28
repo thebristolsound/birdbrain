@@ -6,17 +6,20 @@ import {
   existsSync,
   fsyncSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeSync
 } from 'node:fs'
 import { copyFile, open } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
+  databaseContents,
   holdsSnapshot,
   isIntactDatabase,
   isRestorableSnapshot,
@@ -37,11 +40,13 @@ import type {
 // zero-length file as a new database, and migrating that builds an empty
 // schema where the operator's Cases were. Nor must a file that is gone while a
 // snapshot of it is stored (#429): a new database there looks like a new install.
+// The one exception is a first launch that stopped before its first table (#2391).
 
 /** The launches that open the recovery window in place of the database. */
 export type RecoveryLaunch = 'unreadable' | 'missing' | 'restore_ended'
 
-export type StartupDatabaseState = 'first_launch' | 'intact' | RecoveryLaunch
+export type StartupDatabaseState =
+  'first_launch' | 'unfinished_first_launch' | 'intact' | RecoveryLaunch
 
 /**
  * Whether a file is at `path`. It throws when it cannot tell, and no caller may take that
@@ -51,18 +56,69 @@ export function isFileThere(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false }) !== undefined
 }
 
+// The storage location the settings beside the database name, or '' for the default one. Read
+// directly, because `initSettings` writes the file. It throws for settings it cannot read:
+// they may name a folder that holds Cases.
+function configuredStorage(dataDir: string): string {
+  const path = join(dataDir, 'settings.json')
+  if (!lstatSync(path, { throwIfNoEntry: false })) return ''
+  const saved: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) {
+    throw new Error('the settings file does not hold settings')
+  }
+  const { storagePath = '' } = saved as { storagePath?: unknown }
+  if (typeof storagePath !== 'string') throw new Error('the storage location is not a path')
+  return storagePath
+}
+
+// Anything but a plain file counts, so that a link to a Case folder does too.
+const holdsFolder = (root: string): boolean =>
+  readdirSync(root, { withFileTypes: true }).some((entry) => !entry.isFile())
+
+/**
+ * Whether a Case folder is on disk, in the configured storage location or in the default one,
+ * which startup falls back to. It throws when it cannot tell, and a configured location that
+ * is absent, such as an unplugged drive, is one of those. Only an absent default folder is
+ * "none".
+ */
+function holdsCaseFolder(dbPath: string): boolean {
+  const dataDir = dirname(dbPath)
+  const configured = configuredStorage(dataDir)
+  if (configured && holdsFolder(configured)) return true
+  const standard = join(dataDir, 'captures')
+  // `lstatSync`, so that a link whose folder is gone does not read as absent.
+  return Boolean(lstatSync(standard, { throwIfNoEntry: false })) && holdsFolder(standard)
+}
+
+function hasNothingBesideIt(dbPath: string): boolean {
+  try {
+    return !holdsSnapshot(dbPath) && !holdsCaseFolder(dbPath)
+  } catch {
+    // It cannot tell, so the file stays refused and the recovery window opens. The launch logs
+    // `db.startup_unreadable`, which does not say why the build was refused.
+    return false
+  }
+}
+
 /**
  * What startup found at `dbPath`. `first_launch` is no file and no stored snapshot, and
  * creates a database; `missing` is no file where a snapshot shows there was one (#429).
- * `unreadable` is a file that is there and is not a database. `restore_ended` is the marker
- * of a restore that ended a recovery on an earlier launch: it comes first, because that
- * restore can leave a file that passes the check, or no file. Throws when it cannot tell
- * whether there is a file or a snapshot, and startup then creates nothing.
+ * `unfinished_first_launch` is a database with nothing in it, no stored snapshot and no Case
+ * folder (#2391), which startup builds once `keepLogBeforeBuild` agrees. `unreadable` is any
+ * other file that is there and holds no schema, that one included when it cannot tell what is
+ * beside it. `restore_ended` is the marker of a restore that ended a recovery on an earlier
+ * launch: it comes first, because that restore can leave a file that passes the check, or no
+ * file. Throws when it cannot tell whether there is a file, or, with no file, a snapshot, and
+ * startup then creates nothing.
  */
 export function startupDatabaseState(dbPath: string): StartupDatabaseState {
   if (existsSync(restoreEndedMarkerPath(dbPath))) return 'restore_ended'
   if (!isFileThere(dbPath)) return holdsSnapshot(dbPath) ? 'missing' : 'first_launch'
-  return isIntactDatabase(dbPath) ? 'intact' : 'unreadable'
+  const contents = databaseContents(dbPath)
+  if (contents === 'schema') return 'intact'
+  return contents === 'blank' && hasNothingBesideIt(dbPath)
+    ? 'unfinished_first_launch'
+    : 'unreadable'
 }
 
 // Not `pre-migration-`, so the snapshot listing cannot match it: the copy is
@@ -312,6 +368,37 @@ export async function keepUnreadableDatabase(
 ): Promise<string> {
   if (reuse && (await compareWithLive(reuse, dbPath)) === 'same') return reuse
   return keepFiles(dbPath, ['', ...SIDECAR_SUFFIXES], SIDECAR_SUFFIXES, now)
+}
+
+/**
+ * Keep the log beside an unfinished first launch before startup builds the database, and
+ * return the state to go on with. SQLite ignores a log it cannot read and then writes over it,
+ * and until the first checkpoint the whole of a new database is in its log. A Case with no
+ * Capture has no folder, so such a log can be all that is left of one.
+ *
+ * With no log, or an empty one, nothing is written. A log that cannot be kept, or that changes
+ * once it is copied, goes to `onError` and leaves the file `unreadable`. The disk is looked at
+ * again after the copy, and what that look throws is not caught here.
+ */
+export async function keepLogBeforeBuild(
+  dbPath: string,
+  onError: (err: unknown) => void
+): Promise<StartupDatabaseState> {
+  try {
+    // SQLite reads the log beside the file a symbolic link points at.
+    const log = statSync(`${realpathSync(dbPath)}-wal`, { throwIfNoEntry: false })
+    if (!log || log.size === 0) return 'unfinished_first_launch'
+    if (lstatSync(dbPath).isSymbolicLink()) {
+      throw new Error('the log is beside the file a link points at, and is not copied')
+    }
+    const before = liveStamps(dbPath)
+    await keepUnreadableDatabase(dbPath)
+    if (liveStamps(dbPath) !== before) throw new Error('the log changed once it was copied')
+  } catch (err) {
+    onError(err)
+    return 'unreadable'
+  }
+  return startupDatabaseState(dbPath)
 }
 
 /**

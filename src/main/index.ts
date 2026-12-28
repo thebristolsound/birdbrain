@@ -22,6 +22,7 @@ import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
 import {
   createUnreadableDatabaseRecovery,
+  keepLogBeforeBuild,
   startupDatabaseState,
   startupRecoveryFailure,
   type RecoveryLaunch
@@ -929,11 +930,22 @@ if (!gotSingleInstanceLock) {
 
       // A file that is present and is not a database never reaches initDatabase, which
       // would migrate an empty schema into it (#1739). Nor does a missing file of which a copy
-      // is stored (#429): only a first launch may create a database without being asked.
+      // is stored (#429): only a first launch may create a database without being asked, and
+      // one that stopped before its first table is finished here (#2391).
       const dbPath = join(userDataPath, 'birdbrain.db')
       let recoveryWindow: BrowserWindow | null = null
-      const startupState = startupDatabaseState(dbPath)
-      if (startupState !== 'intact' && startupState !== 'first_launch') {
+      let startupState = startupDatabaseState(dbPath)
+      if (startupState === 'unfinished_first_launch') {
+        startupState = await keepLogBeforeBuild(dbPath, (err) => {
+          const { errorCode, error } = startupRecoveryFailure('copy', err)
+          logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
+        })
+      }
+      if (
+        startupState !== 'intact' &&
+        startupState !== 'first_launch' &&
+        startupState !== 'unfinished_first_launch'
+      ) {
         const stopCodes = {
           unreadable: 'db.startup_unreadable',
           missing: 'db.startup_missing',
@@ -947,6 +959,9 @@ if (!gotSingleInstanceLock) {
       // Awaited: initDatabase takes the pre-migration snapshot (#413) before it
       // migrates, and the snapshot is an async online backup.
       await initDatabase(dbPath)
+      if (startupState === 'unfinished_first_launch') {
+        logger.info('db', 'db.startup_first_launch_finished')
+      }
       // Before any launch, so every throwaway browser profile found is an earlier run's. One a
       // browser still holds stays, and the check it returns backs state 13.
       const checkLeftoverBrowsers = sweepLaunchedBrowsersAtStartup(app.getPath('sessionData'))

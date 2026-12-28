@@ -14,6 +14,14 @@ const present = (path: string): Promise<boolean> =>
     () => false
   )
 
+// What startup logged about the database so far, oldest first. The log holds one entry a line.
+const startupCodes = async (userData: string): Promise<string[]> =>
+  (await readFile(join(userData, 'logs', 'birdbrain.log'), 'utf8'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as LogEntry).code as string)
+    .filter((code) => code.startsWith('db.startup_'))
+
 // The check startup runs before it opens the database (#1739). A file that is present and
 // is not a database must reach the recovery window and never the migration, which would
 // build an empty schema in it. No unit test reaches that line of src/main/index.ts.
@@ -97,6 +105,55 @@ test.describe('Startup on an unreadable database', () => {
     await (await mainWindow).waitForSelector('[data-testid="app-ready"]', { timeout: 30_000 })
     expect(await present(marker)).toBe(false)
   })
+
+  // #2391. The file a first launch leaves when it stops before its first table.
+  test('finishes a first launch that stopped before its first table', async () => {
+    test.setTimeout(120_000)
+    const profile = await mkdtemp(join(tmpdir(), 'birdbrain-unfinished-'))
+    try {
+      await prepareProfile(profile, { operatorName: 'E2E Test Operator' })
+      const dbPath = join(profile, 'birdbrain.db')
+      // Made from a running app, which has the SQLite that Electron loads.
+      app = await launchBirdbrain(userData)
+      await readyPage(app)
+      await app.evaluate((_electron, path) => {
+        const { createRequire } = process.getBuiltinModule('module')
+        const Database = createRequire(process.execPath)(
+          'better-sqlite3'
+        ) as typeof import('better-sqlite3')
+        const db = new Database(path)
+        db.pragma('journal_mode = WAL')
+        db.close()
+      }, dbPath)
+      await app.close()
+      expect((await stat(dbPath)).size).toBeGreaterThan(0)
+
+      app = await launchBirdbrain(profile)
+      expect((await readyPage(app)).url()).not.toContain('recovery.html')
+      const cases = await app.evaluate((_electron, path) => {
+        const { createRequire } = process.getBuiltinModule('module')
+        const Database = createRequire(process.execPath)(
+          'better-sqlite3'
+        ) as typeof import('better-sqlite3')
+        const db = new Database(path, { readonly: true })
+        try {
+          return db.prepare('SELECT id FROM cases').all()
+        } finally {
+          db.close()
+        }
+      }, dbPath)
+      expect(cases).toEqual([])
+      expect(await startupCodes(profile)).toEqual(['db.startup_first_launch_finished'])
+      await app.close()
+
+      app = await launchBirdbrain(profile)
+      expect((await readyPage(app)).url()).not.toContain('recovery.html')
+      expect(await startupCodes(profile)).toEqual(['db.startup_first_launch_finished'])
+    } finally {
+      await app?.close().catch(() => {})
+      await rm(profile, { recursive: true, force: true })
+    }
+  })
 })
 
 // #429. The database file goes missing while the app is closed and a copy of it is stored.
@@ -128,14 +185,6 @@ test.describe('Startup with the database file gone', () => {
       },
       { from: dbPath, sql }
     )
-
-  // What startup logged about the database so far, oldest first. The log holds one entry a line.
-  const startupCodes = async (): Promise<string[]> =>
-    (await readFile(join(userData, 'logs', 'birdbrain.log'), 'utf8'))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => (JSON.parse(line) as LogEntry).code as string)
-      .filter((code) => code.startsWith('db.startup_'))
 
   // The bytes of every file in the copies folder, by name.
   const copyDigests = async (): Promise<Record<string, string>> => {
@@ -213,7 +262,7 @@ test.describe('Startup with the database file gone', () => {
     expect(await query('SELECT id FROM cases')).toEqual([{ id: 'in-the-copy' }])
     expect(await copyDigests()).toEqual(before)
     // One launch that was quit, and the one that restored.
-    expect(await startupCodes()).toEqual([
+    expect(await startupCodes(userData)).toEqual([
       'db.startup_missing',
       'db.startup_missing',
       'db.startup_restored'
@@ -230,7 +279,7 @@ test.describe('Startup with the database file gone', () => {
     expect(await present(dbPath)).toBe(true)
     expect(await query('SELECT id FROM cases')).toEqual([])
     expect(await copyDigests()).toEqual(before)
-    expect(await startupCodes()).toEqual(['db.startup_missing', 'db.startup_started_empty'])
+    expect(await startupCodes(userData)).toEqual(['db.startup_missing', 'db.startup_started_empty'])
     await app!.close()
 
     app = await launchBirdbrain(userData)

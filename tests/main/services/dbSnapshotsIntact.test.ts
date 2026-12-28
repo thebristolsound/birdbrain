@@ -64,7 +64,7 @@ vi.mock('better-sqlite3', async (importOriginal) => {
   return { default: HookedDatabase }
 })
 
-import { isIntactDatabase } from '@main/services/db/dbSnapshots'
+import { databaseContents, isIntactDatabase } from '@main/services/db/dbSnapshots'
 import { logger } from '@main/services/logger'
 
 // `isIntactDatabase` is the last thing between a failed restore and a
@@ -128,6 +128,19 @@ function writeClosedWalDb(path: string): void {
   } finally {
     db.close()
   }
+}
+
+// A database with no table, at version 0 as a first launch that stopped early leaves it (#2391)
+// or at a later one.
+function writeTablelessDb(path: string, userVersion: number): void {
+  const db = new Database(path)
+  try {
+    db.pragma('journal_mode = WAL')
+    db.pragma(`user_version = ${userVersion}`)
+  } finally {
+    db.close()
+  }
+  expect(statSync(path).size).toBeGreaterThan(0)
 }
 
 // The SHA-256 of the file and of each sidecar, null for one that is not there.
@@ -414,6 +427,13 @@ describe('isIntactDatabase', () => {
     expect(isIntactDatabase(dbPath)).toBe(false)
   })
 
+  // #2391. Startup may build such a file; a restore still refuses it.
+  it('rejects the file a first launch leaves when it stops before its first table', () => {
+    writeTablelessDb(dbPath, 0)
+
+    expect(isIntactDatabase(dbPath)).toBe(false)
+  })
+
   it('rejects a missing file', () => {
     expect(isIntactDatabase(join(dir, 'nothing-here.db'))).toBe(false)
   })
@@ -422,5 +442,49 @@ describe('isIntactDatabase', () => {
     // Not a stat failure but an open failure, and it must not escape as a
     // throw: the caller is deciding whether to migrate, not handling errors.
     expect(isIntactDatabase(dir)).toBe(false)
+  })
+})
+
+// #2391. Only startup acts on `blank`; for every other caller it is not intact.
+describe('databaseContents', () => {
+  let dir: string
+  let dbPath: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bb-contents-'))
+    dbPath = join(dir, 'birdbrain.db')
+  })
+
+  afterEach(() => {
+    fsHooks.refuse = null
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.each<[string, string, () => void]>([
+    ['blank', 'no table at version 0', () => writeTablelessDb(dbPath, 0)],
+    ['schema', 'a table only in its log', () => writeDbInItsLog(dbPath)],
+    ['unreadable', 'no table at a later version', () => writeTablelessDb(dbPath, 27)],
+    ['unreadable', 'zero bytes', () => writeFileSync(dbPath, '')],
+    ['unreadable', 'other bytes', () => writeFileSync(dbPath, 'not a database')],
+    ['unreadable', 'no file', () => {}]
+  ])('is %s for %s', (contents, _what, arrange) => {
+    arrange()
+
+    expect(databaseContents(dbPath)).toBe(contents)
+  })
+
+  it('is blank, and leaves no sidecar, for a file opened in place', () => {
+    writeTablelessDb(dbPath, 0)
+    const refused: string[] = []
+    fsHooks.refuse = (op) => {
+      if (op === 'rmSync') return null
+      refused.push(op)
+      return 'EPERM'
+    }
+
+    expect(databaseContents(dbPath)).toBe('blank')
+
+    expect(refused).toEqual(['linkSync', 'copyFileSync'])
+    expect(readdirSync(dir)).toEqual(['birdbrain.db'])
   })
 })

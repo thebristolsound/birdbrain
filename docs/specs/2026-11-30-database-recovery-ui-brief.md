@@ -47,6 +47,11 @@ Fixed:
    that cannot be read stops the start with an error, and no database is created.
 2. A file that is present and fails the check is never upgraded, replaced, or treated as new without
    the Operator's action.
+   **Amended 2026-12-28 for [#2391](https://github.com/thebristolsound/birdbrain/issues/2391):** by
+   the maintainer's ruling of 2026-12-27, a file that opens as a database and holds no table is a
+   first launch that did not finish, and Birdbrain builds it without asking. This holds only while
+   `db-snapshots` holds no snapshot and no Case folder is on disk. A file of zero bytes stays
+   refused, and so does any file for which Birdbrain cannot tell.
 3. The dialog lists the snapshots and restores the one chosen.
 4. Before that restore, Birdbrain copies the damaged file, byte for byte, into the snapshot folder.
    That copy is kept and is never offered for restore.

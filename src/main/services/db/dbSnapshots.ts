@@ -55,11 +55,11 @@ const RESTORE_PARTIAL_SUFFIX = `.restore${PARTIAL_SUFFIX}`
 // it. They belong to the file they were written for and to no other.
 const DB_SIDECAR_SUFFIXES = ['-wal', '-shm'] as const
 
-// What `isIntactDatabase` copies into its replica: the WAL sidecars, and a rollback journal,
+// What `databaseContents` copies into its replica: the WAL sidecars, and a rollback journal,
 // since a read-only open refuses a file whose journal it would have to roll back.
 const CHECKED_SIDECAR_SUFFIXES = [...DB_SIDECAR_SUFFIXES, '-journal'] as const
 
-// `isIntactDatabase` builds its replica in a folder beside the file it checks, and the
+// `databaseContents` builds its replica in a folder beside the file it checks, and the
 // folder's name starts with `<file name>.check-`.
 const CHECK_FOLDER_INFIX = '.check-'
 
@@ -376,9 +376,24 @@ export function isRestorableSnapshot(dbPath: string, fileName: string): boolean 
   }
 }
 
+/** What `databaseContents` found: a schema, a database with nothing in it, or neither. */
+export type DatabaseContents = 'schema' | 'blank' | 'unreadable'
+
 /**
  * Whether `dbPath` still holds something SQLite will open as an existing
- * database with a schema in it.
+ * database with a schema in it. `databaseContents` says how it is checked.
+ */
+export function isIntactDatabase(dbPath: string): boolean {
+  return databaseContents(dbPath) === 'schema'
+}
+
+/**
+ * What SQLite finds in the file at `dbPath`. `schema` is a database with
+ * something in it. `blank` opens as a database, holds nothing and has
+ * `user_version` 0: what a first launch leaves when it stops before its first
+ * table (#2391). Only startup may act on `blank`, and only once it has looked
+ * for saved copies and Case folders; for every other caller such a file is not
+ * intact. `unreadable` is everything else, a missing or zero-length file included.
  *
  * The question a failed restore raises: is the file that is there now still a
  * database, or a truncated remnant? It matters because a zero-length file is
@@ -400,15 +415,15 @@ export function isRestorableSnapshot(dbPath: string, fileName: string): boolean 
  * replica cannot be built, or the files change while it is, the file is opened
  * in place as it was before #2403.
  */
-export function isIntactDatabase(dbPath: string): boolean {
+export function databaseContents(dbPath: string): DatabaseContents {
   let sizeBytes: number
   try {
     sizeBytes = statSync(dbPath).size
   } catch {
     // Missing or unreadable — either way there is nothing to migrate.
-    return false
+    return 'unreadable'
   }
-  if (sizeBytes === 0) return false
+  if (sizeBytes === 0) return 'unreadable'
 
   let folder: string | null = null
   try {
@@ -435,7 +450,7 @@ export function isIntactDatabase(dbPath: string): boolean {
       logger.info('db', 'db.intact_check_in_place', undefined, err)
       return opensInPlace(dbPath)
     }
-    return hasSchema(replica)
+    return contentsAt(replica)
   } finally {
     try {
       if (folder) rmSync(folder, { recursive: true, force: true })
@@ -447,36 +462,38 @@ export function isIntactDatabase(dbPath: string): boolean {
 }
 
 // Read-only, so nothing reaches a linked file.
-function hasSchema(path: string): boolean {
+function contentsAt(path: string): DatabaseContents {
   let probe: Database.Database | null = null
   try {
     probe = new Database(path, { readonly: true, fileMustExist: true })
     const { tables } = probe.prepare(`SELECT count(*) AS tables FROM sqlite_master`).get() as {
       tables: number
     }
-    return tables > 0
+    if (tables > 0) return 'schema'
+    // The first tables and version 1 are one transaction, so no first launch leaves a later one.
+    return probe.pragma('user_version', { simple: true }) === 0 ? 'blank' : 'unreadable'
   } catch {
-    return false
+    return 'unreadable'
   } finally {
     try {
       probe?.close()
     } catch {
-      // See `isIntactDatabase`.
+      // See `databaseContents`.
     }
   }
 }
 
 // Same bookkeeping as `assertReadable`: only the sidecars this open brings into
 // existence are removed again.
-function opensInPlace(dbPath: string): boolean {
+function opensInPlace(dbPath: string): DatabaseContents {
   const ours = DB_SIDECAR_SUFFIXES.filter((suffix) => !existsSync(`${dbPath}${suffix}`))
   try {
-    return hasSchema(dbPath)
+    return contentsAt(dbPath)
   } finally {
     try {
       for (const suffix of ours) rmSync(`${dbPath}${suffix}`, { force: true })
     } catch {
-      // See `isIntactDatabase`.
+      // See `databaseContents`.
     }
   }
 }

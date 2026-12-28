@@ -13,19 +13,21 @@ import { canonicalStringify, verifyManifestChainText } from '@shared/verify'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import { ManifestEntrySchema } from '@shared/schemas'
 import { MANIFEST_FILENAME, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
-import { BROWSER_CONNECTIONS } from '@shared/types'
+import { BROWSER_CONNECTIONS, CAPTURE_METHODS, type CaptureMethod } from '@shared/types'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_JQ } from '../../helpers/jq'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { checkConformance } from '../../helpers/verifyConformance'
 import { buildSignedChain } from '../../helpers/egressPackage'
-import { writeEnginePackage } from '../../helpers/captureEnginePackage'
+import { engineFields, writeEnginePackage } from '../../helpers/captureEnginePackage'
 import {
   LAUNCHED_CAPTURE_BODY,
   PASSIVE_CAPTURE_BODY,
   SCHEMA_2_CAPTURE_BODY,
+  SCHEMA_6_ENGINE_BODY,
   launchedFields
 } from '../../helpers/launchedBrowser'
+import { SCROLL_NOT_REQUESTED } from '../../helpers/companion'
 
 // Known-answer tests for manifest schema 8: the browser connection on a
 // `capture` entry, `pipe` or `port` (ADR-0034, amended 2026-12-01). A verifier
@@ -39,7 +41,9 @@ import {
 //      8, and refuses a value outside the list;
 //   3. the writer stamps 8 exactly when an entry carries the field;
 //   4. the app verifier, the package verifier and verify.sh verify such an
-//      entry.
+//      entry;
+//   5. a Scroll-to-load record that was not requested but lifted a scroll lock
+//      is refused under every Capture Method (#2470).
 // A schema-7 verifier meeting the field is in manifestSchema8TooOld.test.ts.
 //
 // If a frozen digest fails, the canonical body of an entry changed and every
@@ -63,6 +67,36 @@ const PORT_MODE_CAPTURE_BODY = {
   browserConnection: 'port',
   schemaVersion: 8
 }
+
+const LIFTED_NOT_REQUESTED = { ...SCROLL_NOT_REQUESTED, scrollLockLifted: true }
+const LIFTED_NOT_RUN = { requested: true, ran: false, scrollLockLifted: true }
+const NOT_REQUESTED_LOCK_MESSAGE = '`scrollLockLifted` requires `requested` to be true'
+
+// `companion` has its own rule on the lock, in manifestSchema8Companion.test.ts.
+const OTHER_METHODS = CAPTURE_METHODS.filter(
+  (method): method is Exclude<CaptureMethod, 'companion'> => method !== 'companion'
+)
+
+// What each method's entry needs beside the record, so nothing else is refused.
+const METHOD_BODIES: Record<(typeof OTHER_METHODS)[number], Record<string, unknown>> = {
+  extension: { ...SCHEMA_6_ENGINE_BODY, method: 'extension' },
+  background: { ...SCHEMA_6_ENGINE_BODY, method: 'background' },
+  duplicate: {
+    ...SCHEMA_6_ENGINE_BODY,
+    method: 'duplicate',
+    duplicateOfCaptureId: 'src',
+    duplicatedAt: '2026-12-01T12:30:00.000Z'
+  },
+  launched: LAUNCHED_CAPTURE_BODY,
+  'launched-passive': PASSIVE_CAPTURE_BODY
+}
+
+// A schema-8 entry taken by `method` with this Scroll-to-load record.
+const scrolledBody = (method: (typeof OTHER_METHODS)[number], scrollToLoad: object) => ({
+  ...METHOD_BODIES[method],
+  scrollToLoad,
+  schemaVersion: 8
+})
 
 function entryHashOf(body: Record<string, unknown>): string {
   return createHash('sha256').update(canonicalStringify(body)).digest('hex')
@@ -157,6 +191,42 @@ describe('manifest schema 8 - the schema', () => {
     expect(result.valid).toBe(false)
     expect(result.unsupported).toBeUndefined()
     expect(result.brokenAt).toBe(1)
+  })
+})
+
+describe('manifest schema 8 - a scroll lock lifted by a phase nobody asked for (#2470)', () => {
+  it.each(OTHER_METHODS)(
+    'refuses the record on a %s entry, and nothing else about it',
+    (method) => {
+      const result = parse(scrolledBody(method, LIFTED_NOT_REQUESTED))
+      expect(result.error?.issues.map(({ message, path }) => ({ message, path }))).toEqual([
+        { message: NOT_REQUESTED_LOCK_MESSAGE, path: ['scrollToLoad', 'scrollLockLifted'] }
+      ])
+      expect(messages(scrolledBody(method, SCROLL_NOT_REQUESTED))).toEqual([])
+    }
+  )
+
+  it.each(OTHER_METHODS)(
+    'accepts a lock lifted by a requested phase that did not run, %s',
+    (method) => {
+      expect(messages(scrolledBody(method, LIFTED_NOT_RUN))).toEqual([])
+    }
+  )
+
+  it('refuses the record on an entry that names no method', () => {
+    const body = { ...SCHEMA_2_CAPTURE_BODY, scrollToLoad: LIFTED_NOT_REQUESTED, schemaVersion: 8 }
+    expect(messages(body)).toEqual([NOT_REQUESTED_LOCK_MESSAGE])
+  })
+
+  it('reports a signed chain holding the record as broken there', () => {
+    const chain = (scrollToLoad: object) =>
+      verify(buildSignedChain([SCHEMA_2_CAPTURE_BODY, scrolledBody('background', scrollToLoad)]))
+    const result = chain(LIFTED_NOT_REQUESTED)
+    expect(result.valid).toBe(false)
+    expect(result.unsupported).toBeUndefined()
+    expect(result.brokenAt).toBe(1)
+    expect(result.reason).toBe('Invalid entry shape')
+    expect(chain(LIFTED_NOT_RUN).valid).toBe(true)
   })
 })
 
@@ -256,6 +326,13 @@ describe('manifest schema 8 - the package verifier and verify.sh', () => {
 
   it('fails the chain of a package whose entry names an unknown connection at 8', () => {
     writeEnginePackage(pkgDir, launchedFields({ browserConnection: 'websocket' }), 8)
+    const result = verifyEvidencePackage(pkgDir)
+    expect(result.pass).toBe(false)
+    expect(chainRow(result)?.status).toBe('fail')
+  })
+
+  it('fails the chain of a package whose entry lifted a scroll lock nobody asked for', () => {
+    writeEnginePackage(pkgDir, engineFields({ scrollToLoad: LIFTED_NOT_REQUESTED }), 8)
     const result = verifyEvidencePackage(pkgDir)
     expect(result.pass).toBe(false)
     expect(chainRow(result)?.status).toBe('fail')

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RecentCases } from '@renderer/components/dashboard/RecentCases'
 import type { Case } from '@shared/types'
@@ -125,7 +125,7 @@ describe('the Recent Cases grid layout', () => {
     expect(name.className).toContain('line-clamp-2')
     const button = screen.getByRole('button', { name: LONG_NAME })
     expect(button.title).toBe(LONG_NAME)
-    // The clamp hides overflow, which would cut the focus ring if the button held it.
+    // Chromium does not lay a button out as a -webkit-box, so a clamp on the button cuts nothing.
     expect(button.className).not.toContain('line-clamp')
     expect(screen.getByRole('heading', { name: LONG_NAME }).contains(button)).toBe(true)
   })
@@ -146,9 +146,23 @@ describe('the Recent Cases grid layout', () => {
     expect(screen.getByTestId('case-card').className).toContain('neu-card-hover')
     expect(screen.getByRole('button', { name: /^New Case/ }).className).toContain('new-case-card')
     const css = readFileSync(join(process.cwd(), 'src/renderer/styles/globals.css'), 'utf-8')
-    for (const selector of ['.neu-card-hover:hover', '.new-case-card:hover']) {
-      const rule = css.split(`${selector} {`)[1]?.split('}')[0]
-      expect(rule).toContain('box-shadow: var(--shadow-menu)')
+    const hoverRule = (selector: string) => css.split(`${selector}:hover {`)[1]?.split('}')[0]
+    for (const selector of ['.neu-card-hover', '.new-case-card']) {
+      expect(hoverRule(selector)).toContain('box-shadow: var(--shadow-menu)')
     }
+    expect(hoverRule('.neu-card-hover')).toContain('border-color: var(--color-border-strong)')
+    expect(hoverRule('.neu-card-hover')).toContain('var(--color-hover)')
+  })
+
+  it.each([
+    ['the Case card', () => screen.getByTestId('case-card')],
+    ['the New Case tile', () => screen.getByRole('button', { name: /^New Case/ })]
+  ])('lifts %s 2px under the pointer and sets it down after', async (_, find) => {
+    renderGrid()
+    const element = find()
+    fireEvent.pointerEnter(element)
+    await waitFor(() => expect(element.style.transform).toBe('translateY(-2px)'))
+    fireEvent.pointerLeave(element)
+    await waitFor(() => expect(element.style.transform).toBe('none'))
   })
 })

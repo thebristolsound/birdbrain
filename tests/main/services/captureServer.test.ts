@@ -5,7 +5,13 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
-import { createCase, listCases, setAutoCapturePolicy, updateCase } from '@main/services/db/caseRepo'
+import {
+  createCase,
+  deleteCase,
+  listCases,
+  setAutoCapturePolicy,
+  updateCase
+} from '@main/services/db/caseRepo'
 import { listCaptures } from '@main/services/db/captureRepo'
 import { createTag, getTagsForCapture, listTags } from '@main/services/db/tagRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
@@ -2159,6 +2165,9 @@ describe('the VPN warning routes', () => {
       mutedNetworks: () => muted,
       muteNetwork: (hash) => {
         muted.push(hash)
+      },
+      unmuteNetwork: (hash) => {
+        muted = muted.filter((held) => held !== hash)
       }
     })
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
@@ -2238,6 +2247,66 @@ describe('the VPN warning routes', () => {
     })
 
     expect(answered.status).toBe(200)
+    expect(muted).toEqual([])
+  })
+
+  const answer = async (body: Record<string, unknown>): Promise<JsonBody> =>
+    readJson(await postJson('/api/vpn-warning/answer', body))
+  const withdraw = (answerId: string): Promise<Response> =>
+    postJson('/api/vpn-warning/withdraw', { answerId })
+
+  // The popup withdraws an answer whose press sent nothing (#2428).
+  it('warns again in a Case whose answer was withdrawn', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+    await check(id)
+    expect(await answer({ caseId: id, choice: 'continue', answerId: 'one' })).toEqual({ ok: true })
+    expect(await check(id)).toMatchObject({ warn: false })
+
+    const withdrawn = await withdraw('one')
+    expect(withdrawn.status).toBe(200)
+    expect(await readJson(withdrawn)).toEqual({ ok: true })
+    expect(await check(id)).toMatchObject({ warn: true })
+  })
+
+  it('lifts the mute of an answer that was withdrawn', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+    const { network } = await check(id)
+    await answer({ caseId: id, choice: 'mute-network', network, answerId: 'one' })
+    expect(muted).toEqual([networkHash(NETWORK)])
+
+    await withdraw('one')
+    expect(muted).toEqual([])
+    expect(await check(id)).toMatchObject({ warn: true })
+  })
+
+  it('does not record an answer that arrives after its withdrawal', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+    await check(id)
+    expect((await withdraw('late')).status).toBe(200)
+    expect(await answer({ caseId: id, choice: 'continue', answerId: 'late' })).toEqual({
+      ok: false
+    })
+    expect(await check(id)).toMatchObject({ warn: true })
+  })
+
+  // An older extension sends no id.
+  it('keeps an answer that carried no id when another is withdrawn', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+    await check(id)
+    expect(await answer({ caseId: id, choice: 'continue' })).toEqual({ ok: true })
+    expect((await withdraw('other')).status).toBe(200)
+    expect(await check(id)).toMatchObject({ warn: false })
+  })
+
+  it('refuses a withdrawal with no id, and needs no Case for one with an id', async () => {
+    expect((await postJson('/api/vpn-warning/withdraw', {})).status).toBe(400)
+    expect((await postJson('/api/vpn-warning/withdraw', { answerId: '' })).status).toBe(400)
+
+    const { id } = createCase({ name: 'Ferry Line' })
+    const { network } = await check(id)
+    await answer({ caseId: id, choice: 'mute-network', network, answerId: 'one' })
+    deleteCase(id)
+    expect((await withdraw('one')).status).toBe(200)
     expect(muted).toEqual([])
   })
 

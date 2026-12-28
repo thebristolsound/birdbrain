@@ -1,7 +1,12 @@
-// The popup's two calls for the VPN warning (#2060). The popup test mocks this module and the
-// server test posts to the routes directly, so this is what ties the two to one path and shape.
+// The popup's three calls for the VPN warning (#2060). The popup test mocks this module and the
+// server test posts to the routes directly, so this is what ties them to one path and shape.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { BASE_URL, answerVpnWarning, checkVpnWarning } from '@extension/utils/api'
+import {
+  BASE_URL,
+  answerVpnWarning,
+  checkVpnWarning,
+  withdrawVpnAnswer
+} from '@extension/utils/api'
 
 const TOKEN = 'vpn-route-token'
 const CHECK = { caseId: 'case-a', warn: true, canMute: true, network: 'net-1' }
@@ -9,11 +14,13 @@ const CHECK = { caseId: 'case-a', warn: true, canMute: true, network: 'net-1' }
 let requests: Array<{ url: string; init?: RequestInit }> = []
 let checkBody: unknown
 let answerBody: unknown
+let withdrawBody: unknown
 
 beforeEach(() => {
   requests = []
   checkBody = CHECK
   answerBody = { ok: true }
+  withdrawBody = { ok: true }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -21,7 +28,8 @@ beforeEach(() => {
       const bodies: Record<string, unknown> = {
         [`${BASE_URL}/api/status`]: { running: true, serverToken: TOKEN },
         [`${BASE_URL}/api/vpn-warning/check`]: checkBody,
-        [`${BASE_URL}/api/vpn-warning/answer`]: answerBody
+        [`${BASE_URL}/api/vpn-warning/answer`]: answerBody,
+        [`${BASE_URL}/api/vpn-warning/withdraw`]: withdrawBody
       }
       const body = bodies[url]
       return { ok: true, status: 200, statusText: 'OK', json: async () => body } as Response
@@ -52,12 +60,26 @@ describe('the VPN warning calls', () => {
   })
 
   it('records the choice with the network the warning named', async () => {
-    const answer = { caseId: 'case-a', choice: 'mute-network' as const, network: 'net-1' }
+    const answer = {
+      caseId: 'case-a',
+      choice: 'mute-network' as const,
+      network: 'net-1',
+      answerId: 'answer-1'
+    }
     expect(await answerVpnWarning(answer)).toEqual({ ok: true })
 
     const sent = posted('/api/vpn-warning/answer')
     expect(sent?.init?.method).toBe('POST')
     expect(JSON.parse(sent?.init?.body as string)).toEqual(answer)
+  })
+
+  it('withdraws an answer by its id, with the token', async () => {
+    expect(await withdrawVpnAnswer('answer-1')).toEqual({ ok: true })
+
+    const sent = posted('/api/vpn-warning/withdraw')
+    expect(sent?.init?.method).toBe('POST')
+    expect(JSON.parse(sent?.init?.body as string)).toEqual({ answerId: 'answer-1' })
+    expect((sent?.init?.headers as Record<string, string>)['X-Birdbrain-Token']).toBe(TOKEN)
   })
 
   // A successful response whose body is not the app's answer decides nothing: the popup sends a
@@ -87,9 +109,13 @@ describe('the VPN warning calls', () => {
     ['a list', [{ ok: true }]]
   ])('refuses an acknowledgment with %s', async (_shape, body) => {
     answerBody = body
+    withdrawBody = body
 
-    await expect(answerVpnWarning({ caseId: 'case-a', choice: 'continue' })).rejects.toThrow(
-      'Unconfirmed VPN warning answer'
+    await expect(
+      answerVpnWarning({ caseId: 'case-a', choice: 'continue', answerId: 'answer-1' })
+    ).rejects.toThrow('Unconfirmed VPN warning answer')
+    await expect(withdrawVpnAnswer('answer-1')).rejects.toThrow(
+      'Unconfirmed VPN warning withdrawal'
     )
   })
 })

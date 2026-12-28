@@ -257,7 +257,7 @@ export async function checkVpnWarning(caseId: string): Promise<VpnWarningCheck> 
  * `ok: true` throws, as no answer does.
  */
 export async function answerVpnWarning(
-  answer: Omit<VpnWarningAnswer, 'occasion'>
+  answer: Omit<VpnWarningAnswer, 'occasion'> & { answerId: string }
 ): Promise<{ ok: true }> {
   const recorded = await request<unknown>('/api/vpn-warning/answer', {
     method: 'POST',
@@ -265,6 +265,18 @@ export async function answerVpnWarning(
   })
   if ((recorded as { ok?: unknown } | null)?.ok !== true) {
     throw new Error('Unconfirmed VPN warning answer')
+  }
+  return { ok: true }
+}
+
+/** Takes back the answer with that id, whose press sent nothing (#2428). */
+export async function withdrawVpnAnswer(answerId: string): Promise<{ ok: true }> {
+  const withdrawn = await request<unknown>('/api/vpn-warning/withdraw', {
+    method: 'POST',
+    body: JSON.stringify({ answerId })
+  })
+  if ((withdrawn as { ok?: unknown } | null)?.ok !== true) {
+    throw new Error('Unconfirmed VPN warning withdrawal')
   }
   return { ok: true }
 }

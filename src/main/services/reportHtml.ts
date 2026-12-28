@@ -1367,7 +1367,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   made before the Manifest existed has no entry; its exhibit says so. The values below identify the
   Manifest state this report was generated against.</p>
   <div class="rule-top">
-    ${field('Manifest file', `<code>manifest.jsonl</code> (append-only, hash-chained)`, true)}
+    ${field('Manifest file', `<code>manifest.jsonl</code> (hash-chained)`, true)}
     ${
       data.manifestHead
         ? field('Head entry', mono(`#${data.manifestHead.index}`)) +
@@ -2643,7 +2643,7 @@ export function buildHtmlReport(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Capture report — ${esc(data.caseName)}</title>
-<style>${REPORT_PAGE_CSS}${exhibits.some(hasAnnotations) ? ANNOTATION_CSS : ''}</style>
+<style>${REPORT_PAGE_CSS}${REPORT_ONLY_CSS}${exhibits.some(hasAnnotations) ? ANNOTATION_CSS : ''}</style>
 </head>
 <body>
 ${body}
@@ -2851,6 +2851,14 @@ td.num, th.num { width: 22pt; font-weight: 700; color: var(--ink); }
   table.index td, table.index th { white-space: normal; }
   .running { flex-direction: column; gap: 3pt; }
 }
+`
+
+/**
+ * Apart because the certification prints REPORT_PAGE_CSS and has no exhibit tag, so a rule there
+ * would change the certification's bytes for nothing.
+ */
+const REPORT_ONLY_CSS = `
+.exhibit-tag { white-space: nowrap; }
 `
 
 /**

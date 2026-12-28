@@ -1827,6 +1827,24 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     expect(html).not.toContain('>Verified<')
   })
 
+  it.each(FORMATS)(
+    'names the Manifest file as hash-chained and no more in a %s',
+    (_kind, options) => {
+      const row = captureReport({}, options).match(
+        /<div class="field-label">Manifest file<\/div>\s*<div class="field-value">(.*?)<\/div>/s
+      )?.[1]
+      expect(row).toBe('<code>manifest.jsonl</code> (hash-chained)')
+      expect(row).not.toContain('append-only')
+    }
+  )
+
+  it.each(FORMATS)('keeps the exhibit tag on one line in a %s', (_kind, options) => {
+    const html = captureReport({}, options)
+    expect(html).toContain('<span class="exhibit-tag">Exhibit 1</span>')
+    const style = html.slice(html.indexOf('<style>'), html.indexOf('</style>'))
+    expect(style).toMatch(/\.exhibit-tag \{[^}]*white-space: nowrap;/)
+  })
+
   it('counts no exhibit as matching when no verification ran', () => {
     expect(words(buildHtmlReport(reportData([capture()]), OPTIONS))).toContain(
       'No verification was run for this export , so no exhibit is counted as matching its ' +

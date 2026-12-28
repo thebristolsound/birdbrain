@@ -269,6 +269,13 @@ describe('certification', () => {
     expect(artifact!.sha256).toBe(createHash('sha256').update(cert).digest('hex'))
   })
 
+  it('holds no nowrap rule for the exhibit tag, which only the report prints', async () => {
+    await ingest(caseId, '<html><body>One</body></html>', 'https://example.com/a', 'Page A')
+    const cert = (await exportZip()).get('certification.html')!.toString('utf-8')
+    expect(cert).toMatch(/\.exhibit-tag\s*\{/)
+    expect(cert).not.toMatch(/\.exhibit-tag\s*\{[^}]*white-space:\s*nowrap/)
+  })
+
   it('populates certifier fields, tool name/version, hash algorithm, and TSA url', async () => {
     await ingest(caseId, '<html><body>One</body></html>', 'https://example.com/a', 'Page A')
     const entries = await exportZip()

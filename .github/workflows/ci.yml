@@ -288,6 +288,48 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Runs relay sessions between the built Companion and the Capture Server in the pinned Chrome
+  # for Testing (#2379). `pnpm test` skips that suite, and `test` fails unless this job passed.
+  relay-browser:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: >-
+      needs.changes.outputs.run == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-apt-mirrors
+
+      # The suite presses the debugging bar's buttons and F12 with it.
+      - name: Install xdotool
+        timeout-minutes: 5
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xdotool
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          electron: 'true'
+          native: 'true'
+
+      - name: Fetch the pinned Chrome for Testing
+        run: node scripts/fetch-chrome-for-testing.mjs
+
+      - name: Build the Companion
+        run: pnpm build:extension
+
+      # Ubuntu 24.04 denies unprivileged user namespaces to a program with no AppArmor profile, and
+      # Chrome's sandbox needs one. The setting ends with the runner.
+      - name: Let Chrome's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Run the relay suite
+        run: >-
+          node scripts/test-real-browser.mjs
+          tests/main/services/companionRelay/relayBrowser.test.ts
+
   # Merges the four shard reports, checks the coverage thresholds against the whole suite and
   # scores diff coverage. It keeps the name `test`: that is the context the ruleset requires.
   #
@@ -297,7 +339,7 @@ jobs:
   # without an agent label still skip.
   test:
     runs-on: ubuntu-latest
-    needs: [changes, test-shard]
+    needs: [changes, test-shard, relay-browser]
     if: >-
       always() &&
       (
@@ -371,6 +413,13 @@ jobs:
           node scripts/diff-coverage.mjs --base "origin/${BASE_REF}"
         env:
           BASE_REF: ${{ github.base_ref }}
+
+      - name: Verify the relay suite passed
+        if: always() && needs.changes.result == 'success'
+        run: |
+          [ "${{ needs.relay-browser.result }}" = success ] && exit 0
+          echo "::error::relay-browser finished with result '${{ needs.relay-browser.result }}'"
+          exit 1
 
       # The merge reads only the reports it was given, so it cannot see a shard that was
       # cancelled or that crashed before its upload. This check is given the `test-shard`

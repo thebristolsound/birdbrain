@@ -7,6 +7,7 @@ import {
   type RelayCommand,
   type RelayOpenAnswer,
   type RelayOutcome,
+  type RelayResult,
   type RelayTurn,
   type RelayTurnAnswer
 } from '@shared/companionRelay'
@@ -61,10 +62,13 @@ export function stepRelay(
   return askRelay(app, secret, turn, { relayId, results, events })
 }
 
+/** One turn's commands, or how to make them from the results of the turn before. */
+export type ScriptedTurn = RelayCommand[] | ((results: RelayResult[]) => RelayCommand[])
+
 /** An app that holds the pairing and sends exactly these commands, a list for each turn. */
 export function scriptedApp(
   secretOf: () => string,
-  turns: RelayCommand[][],
+  turns: ScriptedTurn[],
   outcome: RelayOutcome = { url: 'about:blank', title: '' }
 ): AppRelay & { received: { kind: string; body: Record<string, unknown> }[] } {
   const received: { kind: string; body: Record<string, unknown> }[] = []
@@ -75,7 +79,9 @@ export function scriptedApp(
     async (text: string): Promise<SignedText> => {
       const body = JSON.parse(text) as Record<string, unknown>
       received.push({ kind, body })
-      const commands = turns[seq]
+      const scripted = turns[seq]
+      const commands =
+        typeof scripted === 'function' ? scripted(body.results as RelayResult[]) : scripted
       const next: RelayTurnAnswer = commands ? { commands } : { outcome }
       const turn: RelayTurn = { kind, id: kind === 'open' ? String(body.nonce) : relayId, seq }
       seq += 1

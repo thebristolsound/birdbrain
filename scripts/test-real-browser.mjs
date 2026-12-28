@@ -19,14 +19,17 @@ import { pathToFileURL } from 'node:url'
 import { ARCHIVES, CACHE_DIR, CHROME_FOR_TESTING_VERSION } from './fetch-chrome-for-testing.mjs'
 
 export const SUITE_DIR = join('tests', 'main', 'services', 'launchedBrowser')
+export const SUITE_DIRS = [SUITE_DIR, join('tests', 'main', 'services', 'companionRelay')]
 
 // A real-browser suite is a test file that asks the helper whether it may run.
-export const realBrowserSuites = (root, dir = SUITE_DIR) =>
-  readdirSync(join(root, dir))
-    .filter((name) => name.endsWith('.test.ts'))
-    .filter((name) => readFileSync(join(root, dir, name), 'utf8').includes('realBrowserSkipReason'))
-    .sort()
-    .map((name) => join(dir, name))
+export const realBrowserSuites = (root, dirs = SUITE_DIRS) =>
+  dirs.flatMap((dir) =>
+    readdirSync(join(root, dir))
+      .filter((name) => name.endsWith('.test.ts'))
+      .sort()
+      .map((name) => join(dir, name))
+      .filter((suite) => readFileSync(join(root, suite), 'utf8').includes('realBrowserSkipReason'))
+  )
 
 // The command for one suite: xvfb-run around `pnpm test <file>`, and around that, for a suite
 // with a namespace rule of its own, the two unshare calls tests/.../egressNetns.test.ts names.
@@ -72,7 +75,7 @@ export const preconditionProblem = (platformKey, exists = existsSync) => {
 // passed. `spawn` has spawnSync's shape, so a test can stand in for it.
 export const runSuites = (suites, { root, user, spawn = spawnSync, out = process.stdout }) => {
   if (suites.length === 0) {
-    out.write(`test:real-browser: no real-browser suite under ${SUITE_DIR}\n`)
+    out.write(`test:real-browser: no real-browser suite under ${SUITE_DIRS.join(' or ')}\n`)
     return 1
   }
   const notPassed = []

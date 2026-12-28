@@ -924,10 +924,12 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # entry; that the package has its export entry; that every merge entry names an
 # entry of the chain it names with that entry's entryHash; and that each
 # member's exhibits that are active and in scope match the chain their author
-# signed. An empty ${ROOT.manifest} passes only in a package whose export entry
-# verifies as the first entry of the chain and names the Case the index names, and
-# whose index lists no exhibit and no file in a subfolder: the Case held no
-# evidence at export. A line that begins with a byte-order mark, that holds a NUL byte, or
+# signed. An empty ${ROOT.manifest} passes only beside an export entry that
+# verifies as the first entry of the chain, declares no selection and names the
+# Case the index names, and an index that lists no exhibit and no file in a
+# subfolder. The index is unsigned and the Package Hash is not recomputed, so this
+# does not prove that nothing was removed. A line that begins with a byte-order
+# mark, that holds a NUL byte, or
 # that holds a value spelled outside the JSON grammar or more than one value,
 # fails as Invalid JSON, as it does in the Birdbrain verifier, in ${ROOT.manifest}
 # and in every member chain. Every read of a member chain after its check takes

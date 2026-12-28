@@ -1048,6 +1048,7 @@ describe('the throwaway profiles once the Case or the Egress changes', () => {
     h.session.activateCase('case-1')
     await h.service.launch(CHROME)
     await closeByHand(h)
+    expect(sessionFolders()).toEqual([folderOf(h, 0)])
     h.changeEgress(PROXY)
     expect(sessionFolders()).toEqual([])
     expect(h.session.snapshot().sessionActive).toBe(true)

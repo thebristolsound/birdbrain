@@ -466,7 +466,7 @@ describe('StartDialog: the Persona picker', () => {
     ).toEqual(['None', 'Pier Clerk', 'Dock Watch'])
     expect(select.value).toBe('')
     expect(noteOf(select).textContent).toBe(
-      'Throwaway profile, deleted when the Capture Session ends or the Case or Egress changes'
+      'Throwaway profile, deleted when the Capture Session ends or the Case or Egress changes, or at a later start'
     )
     expect(within(body).queryByRole('img', { name: LIMITS })).toBeNull()
     fireEvent.click(launchButton('Launch'))
@@ -612,7 +612,7 @@ describe('StartDialog (S2)', () => {
     expect(body.textContent).toBe(
       'Launch a browser for Ferry Linei' +
         'BrowserGoogle ChromeBraveVersion at its last launch: 149.0.7827.55' +
-        'PersonaNoneThrowaway profile, deleted when the Capture Session ends or the Case or Egress changes' +
+        'PersonaNoneThrowaway profile, deleted when the Capture Session ends or the Case or Egress changes, or at a later start' +
         egressRow +
         // What the Capture Session captures without a click, nothing by default (#600).
         'Capture without a click' +

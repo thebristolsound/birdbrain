@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -20,7 +21,7 @@ import Database from 'better-sqlite3'
 // A file system that cannot link, a full disk, and a folder that cannot be removed, which real
 // files do not produce on demand. Each call passes through unless a test names the path to
 // refuse; `linkSync` and `copyFileSync` are named by their destination.
-type FsOp = 'linkSync' | 'copyFileSync' | 'rmSync'
+type FsOp = 'linkSync' | 'copyFileSync' | 'rmSync' | 'statSync'
 
 const fsHooks = vi.hoisted(() => ({
   refuse: null as null | ((op: FsOp, path: string) => string | null)
@@ -45,6 +46,10 @@ vi.mock('node:fs', async (importOriginal) => {
     rmSync: (...args: Parameters<typeof actual.rmSync>) => {
       refuse('rmSync', args[0])
       return actual.rmSync(...args)
+    },
+    statSync: (...args: Parameters<typeof actual.statSync>) => {
+      refuse('statSync', args[0])
+      return actual.statSync(...args)
     }
   }
 })
@@ -473,11 +478,39 @@ describe('databaseContents', () => {
     expect(databaseContents(dbPath)).toBe(contents)
   })
 
+  // A first page that was lost while later ones reached the disk lists no table, and the
+  // records are still in the pages after it.
+  it.each([
+    ['a page', 4096],
+    ['less than a page', 100]
+  ])('is unreadable for no table at version 0 with %s of bytes after the first', (_what, bytes) => {
+    writeTablelessDb(dbPath, 0)
+    expect(databaseContents(dbPath)).toBe('blank')
+    appendFileSync(dbPath, Buffer.alloc(bytes, 'a record '))
+
+    expect(databaseContents(dbPath)).toBe('unreadable')
+  })
+
+  it('is unreadable when the size of the file SQLite opened cannot be read', () => {
+    writeTablelessDb(dbPath, 0)
+    const refused: string[] = []
+    // The replica the check opens is the one file of this name outside `dir` itself.
+    fsHooks.refuse = (op, path) => {
+      if (op !== 'statSync' || path === dbPath || !path.endsWith('birdbrain.db')) return null
+      refused.push(path)
+      return 'EIO'
+    }
+
+    expect(databaseContents(dbPath)).toBe('unreadable')
+
+    expect(refused).toHaveLength(1)
+  })
+
   it('is blank, and leaves no sidecar, for a file opened in place', () => {
     writeTablelessDb(dbPath, 0)
     const refused: string[] = []
     fsHooks.refuse = (op) => {
-      if (op === 'rmSync') return null
+      if (op === 'rmSync' || op === 'statSync') return null
       refused.push(op)
       return 'EPERM'
     }

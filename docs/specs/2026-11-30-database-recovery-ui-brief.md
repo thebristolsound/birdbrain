@@ -49,9 +49,11 @@ Fixed:
    the Operator's action.
    **Amended 2026-12-28 for [#2391](https://github.com/thebristolsound/birdbrain/issues/2391):** by
    the maintainer's ruling of 2026-12-27, a file that opens as a database and holds no table is a
-   first launch that did not finish, and Birdbrain builds it without asking. This holds only while
-   `db-snapshots` holds no snapshot and no Case folder is on disk. A file of zero bytes stays
-   refused, and so does any file for which Birdbrain cannot tell.
+   first launch that did not finish, and Birdbrain builds it without asking. This holds only at
+   schema version 0, only when the file is exactly one page long, and only while `db-snapshots`
+   holds no snapshot and no Case folder is on disk. A file with no table at version 1 or later stays
+   refused. So do a longer file, whose other pages can hold records, a file of zero bytes, and any
+   file for which Birdbrain cannot tell.
 3. The dialog lists the snapshots and restores the one chosen.
 4. Before that restore, Birdbrain copies the damaged file, byte for byte, into the snapshot folder.
    That copy is kept and is never offered for restore.

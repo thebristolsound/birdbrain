@@ -1,6 +1,16 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { createHash } from 'crypto'
-import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'fs/promises'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile
+} from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import type { LogEntry } from '@shared/types'
@@ -21,6 +31,35 @@ const startupCodes = async (userData: string): Promise<string[]> =>
     .filter(Boolean)
     .map((line) => (JSON.parse(line) as LogEntry).code as string)
     .filter((code) => code.startsWith('db.startup_'))
+
+// Leaves at `path` the file a first launch leaves when it stops before its first table. It is
+// made from a running app, which has the SQLite that Electron loads.
+const leaveUnfinishedDatabase = async (path: string): Promise<void> => {
+  const maker = await mkdtemp(join(tmpdir(), 'birdbrain-maker-'))
+  let app: ElectronApplication | undefined
+  try {
+    await prepareProfile(maker, { operatorName: 'E2E Test Operator' })
+    app = await launchBirdbrain(maker)
+    await readyPage(app)
+    const pageSize = await app.evaluate((_electron, path) => {
+      const { createRequire } = process.getBuiltinModule('module')
+      const Database = createRequire(process.execPath)(
+        'better-sqlite3'
+      ) as typeof import('better-sqlite3')
+      const db = new Database(path)
+      try {
+        db.pragma('journal_mode = WAL')
+        return db.pragma('page_size', { simple: true })
+      } finally {
+        db.close()
+      }
+    }, path)
+    expect((await stat(path)).size).toBe(pageSize)
+  } finally {
+    await app?.close().catch(() => {})
+    await rm(maker, { recursive: true, force: true })
+  }
+}
 
 // The check startup runs before it opens the database (#1739). A file that is present and
 // is not a database must reach the recovery window and never the migration, which would
@@ -113,20 +152,7 @@ test.describe('Startup on an unreadable database', () => {
     try {
       await prepareProfile(profile, { operatorName: 'E2E Test Operator' })
       const dbPath = join(profile, 'birdbrain.db')
-      // Made from a running app, which has the SQLite that Electron loads.
-      app = await launchBirdbrain(userData)
-      await readyPage(app)
-      await app.evaluate((_electron, path) => {
-        const { createRequire } = process.getBuiltinModule('module')
-        const Database = createRequire(process.execPath)(
-          'better-sqlite3'
-        ) as typeof import('better-sqlite3')
-        const db = new Database(path)
-        db.pragma('journal_mode = WAL')
-        db.close()
-      }, dbPath)
-      await app.close()
-      expect((await stat(dbPath)).size).toBeGreaterThan(0)
+      await leaveUnfinishedDatabase(dbPath)
 
       app = await launchBirdbrain(profile)
       expect((await readyPage(app)).url()).not.toContain('recovery.html')
@@ -153,6 +179,99 @@ test.describe('Startup on an unreadable database', () => {
       await app?.close().catch(() => {})
       await rm(profile, { recursive: true, force: true })
     }
+  })
+})
+
+// #2391. The same file beside what startup must look at before it builds the database.
+test.describe('Startup on an unfinished first launch', () => {
+  test.setTimeout(120_000)
+
+  // Bytes SQLite does not take for a log: it ignores them, and writes over them.
+  const LOST_LOG = Buffer.alloc(8192, 'a log that does not check out ')
+
+  let userData: string
+  let dbPath: string
+  let app: ElectronApplication | undefined
+
+  test.beforeEach(async () => {
+    userData = await mkdtemp(join(tmpdir(), 'birdbrain-unfinished-'))
+    dbPath = join(userData, 'birdbrain.db')
+  })
+
+  test.afterEach(async () => {
+    await app?.close().catch(() => {})
+    await rm(userData, { recursive: true, force: true })
+  })
+
+  test('keeps a log that holds bytes before it builds the database', async () => {
+    await prepareProfile(userData, { operatorName: 'E2E Test Operator' })
+    await leaveUnfinishedDatabase(dbPath)
+    await writeFile(`${dbPath}-wal`, LOST_LOG)
+
+    app = await launchBirdbrain(userData)
+    expect((await readyPage(app)).url()).not.toContain('recovery.html')
+
+    const copies = join(userData, 'db-snapshots')
+    const logs = (await present(copies))
+      ? (await readdir(copies)).filter((name) => /^unreadable-database-.*\.db-wal$/.test(name))
+      : []
+    expect(logs).toHaveLength(1)
+    expect((await readFile(join(copies, logs[0]))).equals(LOST_LOG)).toBe(true)
+    expect(await startupCodes(userData)).toEqual([
+      'db.startup_log_kept',
+      'db.startup_first_launch_finished'
+    ])
+  })
+
+  // Startup does not copy a log beside the file a link points at, so this one is never kept.
+  test('builds nothing and opens the recovery window when the log cannot be kept', async () => {
+    await prepareProfile(userData, { operatorName: 'E2E Test Operator' })
+    const elsewhere = join(userData, 'elsewhere')
+    await mkdir(elsewhere)
+    const target = join(elsewhere, 'birdbrain.db')
+    await leaveUnfinishedDatabase(target)
+    await writeFile(`${target}-wal`, LOST_LOG)
+    await symlink(target, dbPath)
+    const blank = await readFile(target)
+
+    app = await launchBirdbrain(userData)
+    const page = await app.firstWindow()
+
+    await expect(
+      page.getByRole('heading', { name: 'Birdbrain could not read its database' })
+    ).toBeVisible()
+    expect(page.url()).toContain('recovery.html')
+    expect(app.windows()).toHaveLength(1)
+    expect((await readFile(target)).equals(blank)).toBe(true)
+    expect((await readFile(`${target}-wal`)).equals(LOST_LOG)).toBe(true)
+    expect(await present(join(userData, 'db-snapshots'))).toBe(false)
+
+    // Quitting writes the log out. The app can be gone before the click reports back.
+    const closed = app.waitForEvent('close')
+    await page
+      .getByRole('button', { name: 'Quit' })
+      .click()
+      .catch(() => {})
+    await closed
+    expect((await readFile(target)).equals(blank)).toBe(true)
+    expect(await startupCodes(userData)).toEqual([
+      'db.startup_recovery_failed',
+      'db.startup_unreadable'
+    ])
+  })
+
+  // The settings file is written after the database is built, so this launch leaves none.
+  test('opens as a new installation does when there is no settings file', async () => {
+    await prepareProfile(userData)
+    await leaveUnfinishedDatabase(dbPath)
+    expect(await present(join(userData, 'settings.json'))).toBe(false)
+
+    app = await launchBirdbrain(userData)
+    const page = await readyPage(app)
+
+    expect(page.url()).not.toContain('recovery.html')
+    await expect(page.locator('[data-testid="tour-screen"]')).toContainText('demo case')
+    expect(await startupCodes(userData)).toEqual(['db.startup_first_launch_finished'])
   })
 })
 

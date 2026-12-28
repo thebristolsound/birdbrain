@@ -108,11 +108,11 @@ function hasNothingBesideIt(dbPath: string): boolean {
  * other file that is there and holds no schema, that one included when it cannot tell what is
  * beside it. `restore_ended` is the marker of a restore that ended a recovery on an earlier
  * launch: it comes first, because that restore can leave a file that passes the check, or no
- * file. Throws when it cannot tell whether there is a file, or, with no file, a snapshot, and
- * startup then creates nothing.
+ * file. Throws when it cannot tell whether there is a marker or a file, or, with no file, a
+ * snapshot, and startup then creates nothing.
  */
 export function startupDatabaseState(dbPath: string): StartupDatabaseState {
-  if (existsSync(restoreEndedMarkerPath(dbPath))) return 'restore_ended'
+  if (isFileThere(restoreEndedMarkerPath(dbPath))) return 'restore_ended'
   if (!isFileThere(dbPath)) return holdsSnapshot(dbPath) ? 'missing' : 'first_launch'
   const contents = databaseContents(dbPath)
   if (contents === 'schema') return 'intact'
@@ -376,13 +376,15 @@ export async function keepUnreadableDatabase(
  * and until the first checkpoint the whole of a new database is in its log. A Case with no
  * Capture has no folder, so such a log can be all that is left of one.
  *
- * With no log, or an empty one, nothing is written. A log that cannot be kept, or that changes
- * once it is copied, goes to `onError` and leaves the file `unreadable`. The disk is looked at
- * again after the copy, and what that look throws is not caught here.
+ * With no log, or an empty one, nothing is written. `onKept` is called once a copy is stored. A
+ * log that cannot be kept, or that changes once it is copied, goes to `onError` and leaves the
+ * file `unreadable`. The disk is looked at again after the copy, and what that look throws is not
+ * caught here.
  */
 export async function keepLogBeforeBuild(
   dbPath: string,
-  onError: (err: unknown) => void
+  onError: (err: unknown) => void,
+  onKept: () => void = () => {}
 ): Promise<StartupDatabaseState> {
   try {
     // SQLite reads the log beside the file a symbolic link points at.
@@ -393,6 +395,7 @@ export async function keepLogBeforeBuild(
     }
     const before = liveStamps(dbPath)
     await keepUnreadableDatabase(dbPath)
+    onKept()
     if (liveStamps(dbPath) !== before) throw new Error('the log changed once it was copied')
   } catch (err) {
     onError(err)

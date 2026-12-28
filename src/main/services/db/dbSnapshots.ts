@@ -389,11 +389,12 @@ export function isIntactDatabase(dbPath: string): boolean {
 
 /**
  * What SQLite finds in the file at `dbPath`. `schema` is a database with
- * something in it. `blank` opens as a database, holds nothing and has
- * `user_version` 0: what a first launch leaves when it stops before its first
- * table (#2391). Only startup may act on `blank`, and only once it has looked
- * for saved copies and Case folders; for every other caller such a file is not
- * intact. `unreadable` is everything else, a missing or zero-length file included.
+ * something in it. `blank` opens as a database, holds nothing, has
+ * `user_version` 0 and is exactly one page long: what a first launch leaves
+ * when it stops before its first table (#2391). Only startup may act on
+ * `blank`, and only once it has looked for saved copies and Case folders; for
+ * every other caller such a file is not intact. `unreadable` is everything
+ * else, a missing or zero-length file included.
  *
  * The question a failed restore raises: is the file that is there now still a
  * database, or a truncated remnant? It matters because a zero-length file is
@@ -471,7 +472,10 @@ function contentsAt(path: string): DatabaseContents {
     }
     if (tables > 0) return 'schema'
     // The first tables and version 1 are one transaction, so no first launch leaves a later one.
-    return probe.pragma('user_version', { simple: true }) === 0 ? 'blank' : 'unreadable'
+    if (probe.pragma('user_version', { simple: true }) !== 0) return 'unreadable'
+    // Pages after an empty first one can hold records that SQLite no longer lists.
+    const onePage = statSync(path).size === probe.pragma('page_size', { simple: true })
+    return onePage ? 'blank' : 'unreadable'
   } catch {
     return 'unreadable'
   } finally {

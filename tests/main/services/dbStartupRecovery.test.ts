@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -221,13 +222,15 @@ function leaveLogWithStaleIndex(path: string, change: string): void {
 // core.ts creates it, and turning the write-ahead log on writes its first page.
 function writeUnfinishedDb(path: string, userVersion = 0): void {
   const db = new Database(path)
+  let pageSize: unknown
   try {
     db.pragma('journal_mode = WAL')
     if (userVersion) db.pragma(`user_version = ${userVersion}`)
+    pageSize = db.pragma('page_size', { simple: true })
   } finally {
     db.close()
   }
-  expect(readFileSync(path).length).toBeGreaterThan(0)
+  expect(readFileSync(path)).toHaveLength(pageSize as number)
 }
 
 // The SHA-256 of the file and of each sidecar, null for one that is not there.
@@ -479,13 +482,15 @@ describe('startup recovery of an unreadable database', () => {
       writeFileSync(`${dbPath}-shm`, index)
       const found = bytesAt(dbPath)
       const onError = vi.fn()
+      const onKept = vi.fn()
 
       expect(startupDatabaseState(dbPath)).toBe('unfinished_first_launch')
-      expect(await keepLogBeforeBuild(dbPath, onError)).toBe('unfinished_first_launch')
+      expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unfinished_first_launch')
 
       expect(bytesAt(dbPath)).toEqual(found)
       expect(existsSync(snapshotDir)).toBe(false)
       expect(onError).not.toHaveBeenCalled()
+      expect(onKept).not.toHaveBeenCalled()
     })
 
     it.each<[string, string, (path: string) => void]>([
@@ -533,6 +538,14 @@ describe('startup recovery of an unreadable database', () => {
           mkdirSync(join(dir, 'captures'))
           symlinkSync('gone', join(dir, 'captures', 'case-1'))
         }
+      ],
+      [
+        'a link in the configured location',
+        () => {
+          mkdirSync(elsewhere())
+          symlinkSync('gone', join(elsewhere(), 'case-1'))
+          saveSettings({ storagePath: elsewhere() })
+        }
       ]
     ])('stays refused with %s', (_what, arrange) => {
       writeUnfinishedDb(dbPath)
@@ -546,6 +559,8 @@ describe('startup recovery of an unreadable database', () => {
       ['a folder in place of the settings file', () => mkdirSync(join(dir, 'settings.json'))],
       ['settings that are a list', () => saveSettings([])],
       ['settings that are null', () => saveSettings(null)],
+      ['settings that are a number', () => saveSettings(7)],
+      ['settings that are a text', () => saveSettings('elsewhere')],
       ['a storage location that is a number', () => saveSettings({ storagePath: 7 })],
       ['a storage location that is null', () => saveSettings({ storagePath: null })],
       [
@@ -616,7 +631,14 @@ describe('startup recovery of an unreadable database', () => {
           writeFileSync(`${dbPath}-journal`, 'hot')
         }
       ],
-      ['a file with no table and a later version', () => writeUnfinishedDb(dbPath, 27)]
+      ['a file with no table and a later version', () => writeUnfinishedDb(dbPath, 27)],
+      [
+        'a file with no table and a page of bytes after its first',
+        () => {
+          writeUnfinishedDb(dbPath)
+          appendFileSync(dbPath, Buffer.alloc(readFileSync(dbPath).length, 'a record '))
+        }
+      ]
     ])('is not read into %s, with no saved copy and no Case folder', (_what, write) => {
       write()
 
@@ -628,6 +650,17 @@ describe('startup recovery of an unreadable database', () => {
       writeFileSync(restoreEndedMarkerPath(dbPath), 'any bytes')
 
       expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+    })
+
+    it('is not recognised when the marker of an ended restore cannot be examined', () => {
+      writeUnfinishedDb(dbPath)
+      const marker = restoreEndedMarkerPath(dbPath)
+      symlinkSync(basename(marker), marker)
+      const found = bytesAt(dbPath)
+
+      expect(() => startupDatabaseState(dbPath)).toThrow(expect.objectContaining({ code: 'ELOOP' }))
+
+      expect(bytesAt(dbPath)).toEqual(found)
     })
 
     it('stays refused after a confirmed empty start that was cut off, while a copy is stored', async () => {
@@ -648,6 +681,7 @@ describe('startup recovery of an unreadable database', () => {
     // Case with no Capture has no folder. SQLite writes over a log it cannot read.
     describe('with a log that holds bytes SQLite cannot use', () => {
       const onError = vi.fn()
+      const onKept = vi.fn()
 
       const leaveLostLog = (path: string): void => {
         writeUnfinishedDb(path)
@@ -664,6 +698,7 @@ describe('startup recovery of an unreadable database', () => {
 
       beforeEach(() => {
         onError.mockReset()
+        onKept.mockReset()
         leaveLostLog(dbPath)
       })
 
@@ -671,8 +706,9 @@ describe('startup recovery of an unreadable database', () => {
         const found = bytesAt(dbPath)
         expect(startupDatabaseState(dbPath)).toBe('unfinished_first_launch')
 
-        expect(await keepLogBeforeBuild(dbPath, onError)).toBe('unfinished_first_launch')
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unfinished_first_launch')
 
+        expect(onKept).toHaveBeenCalledTimes(1)
         const [kept, keptLog, ...others] = keptCopies().sort()
         expect(others).toEqual([])
         expect(keptLog).toBe(`${kept}-wal`)
@@ -721,10 +757,11 @@ describe('startup recovery of an unreadable database', () => {
         const found = bytesAt(dbPath)
         fsHooks.failOn = (op) => (op === 'copyFile' ? 'ENOSPC' : null)
 
-        expect(await keepLogBeforeBuild(dbPath, onError)).toBe('unreadable')
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
 
         expect(onError).toHaveBeenCalledTimes(1)
         expect(onError.mock.calls[0][0]).toMatchObject({ failure: 'disk-full' })
+        expect(onKept).not.toHaveBeenCalled()
         expect(bytesAt(dbPath)).toEqual(found)
         expect(keptCopies()).toEqual([])
       })

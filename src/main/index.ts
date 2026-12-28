@@ -936,10 +936,14 @@ if (!gotSingleInstanceLock) {
       let recoveryWindow: BrowserWindow | null = null
       let startupState = startupDatabaseState(dbPath)
       if (startupState === 'unfinished_first_launch') {
-        startupState = await keepLogBeforeBuild(dbPath, (err) => {
-          const { errorCode, error } = startupRecoveryFailure('copy', err)
-          logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
-        })
+        startupState = await keepLogBeforeBuild(
+          dbPath,
+          (err) => {
+            const { errorCode, error } = startupRecoveryFailure('copy', err)
+            logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
+          },
+          () => logger.info('db', 'db.startup_log_kept')
+        )
       }
       if (
         startupState !== 'intact' &&

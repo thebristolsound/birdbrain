@@ -23,7 +23,8 @@ import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
 import {
   createUnreadableDatabaseRecovery,
   startupDatabaseState,
-  startupRecoveryFailure
+  startupRecoveryFailure,
+  type RecoveryLaunch
 } from '@main/services/db/dbStartupRecovery'
 import { dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { registerHandlers } from '@main/ipc/handlers'
@@ -549,17 +550,15 @@ function dockPopOut(): void {
 }
 
 // The window startup opens in place of the main window when the database file is present and
-// unreadable (#1739). Resolves, with the window still open, once the operator has restored a
-// copy; quitting or closing it ends the app, so this never rejects. The file is then as it was
-// unless a restore failed, which can leave it changed with the original in the kept copy
-// (tests/main/services/dbStartupRecovery.test.ts).
+// unreadable (#1739), or gone while a copy of it is stored (#429). Resolves, with the window
+// still open, once the operator has restored a copy or, with the file gone, has chosen to start
+// with an empty database, which the caller then creates; quitting or closing it ends the app, so
+// this never rejects. The file is then as it was unless a restore failed, which can leave it
+// changed with the original in the kept copy (tests/main/services/dbStartupRecovery.test.ts).
 // It follows the operating system's theme: this runs before startup reads the saved theme.
-// `afterEndedRestore`: the window opened for the marker of a restore that ended a recovery
-// on an earlier launch, and also resolves when the operator chooses the file as it is.
-function recoverUnreadableDatabase(
-  dbPath: string,
-  afterEndedRestore: boolean
-): Promise<BrowserWindow> {
+// `launch` is why the window opened. For `restore_ended`, the marker of a restore that ended a
+// recovery on an earlier launch, it also resolves when the operator chooses the file as it is.
+function recoverUnreadableDatabase(dbPath: string, launch: RecoveryLaunch): Promise<BrowserWindow> {
   return new Promise((resolve) => {
     const osTheme = (): 'dark' | 'light' => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
     const win = new BrowserWindow({
@@ -580,7 +579,11 @@ function recoverUnreadableDatabase(
 
     let restored = false
     const start = (
-      logCode: 'db.startup_restored' | 'db.startup_readable' | 'db.startup_started_as_is'
+      logCode:
+        | 'db.startup_restored'
+        | 'db.startup_readable'
+        | 'db.startup_started_as_is'
+        | 'db.startup_started_empty'
     ): void => {
       restored = true
       logger.info('db', logCode)
@@ -595,14 +598,15 @@ function recoverUnreadableDatabase(
           const { errorCode, error } = startupRecoveryFailure(step, err)
           logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
         },
-        afterEndedRestore
+        launch
       ),
-      afterEndedRestore,
+      launch,
       openPath: (path) => shell.openPath(path),
       homeDir: app.getPath('home'),
       onRestored: () => start('db.startup_restored'),
       onReadable: () => start('db.startup_readable'),
       onStartedAsIs: () => start('db.startup_started_as_is'),
+      onStartedEmpty: () => start('db.startup_started_empty'),
       quit: () => app.quit()
     })
     registerHandlers(handlers)
@@ -929,17 +933,20 @@ if (!gotSingleInstanceLock) {
       })
 
       // A file that is present and is not a database never reaches initDatabase, which
-      // would migrate an empty schema into it (#1739). A missing file is a first launch.
+      // would migrate an empty schema into it (#1739). Nor does a missing file of which a copy
+      // is stored (#429): only a first launch may create a database without being asked.
       const dbPath = join(userDataPath, 'birdbrain.db')
       let recoveryWindow: BrowserWindow | null = null
       const startupState = startupDatabaseState(dbPath)
-      if (startupState === 'unreadable') {
-        logger.warn('db', 'db.startup_unreadable')
-        recoveryWindow = await recoverUnreadableDatabase(dbPath, false)
-      } else if (startupState === 'restore_ended') {
-        // A restore that ended a recovery can leave a file that passes the check.
-        logger.warn('db', 'db.startup_restore_ended_earlier')
-        recoveryWindow = await recoverUnreadableDatabase(dbPath, true)
+      if (startupState !== 'intact' && startupState !== 'first_launch') {
+        const stopCodes = {
+          unreadable: 'db.startup_unreadable',
+          missing: 'db.startup_missing',
+          // A restore that ended a recovery can leave a file that passes the check.
+          restore_ended: 'db.startup_restore_ended_earlier'
+        } as const
+        logger.warn('db', stopCodes[startupState])
+        recoveryWindow = await recoverUnreadableDatabase(dbPath, startupState)
       }
 
       // Awaited: initDatabase takes the pre-migration snapshot (#413) before it

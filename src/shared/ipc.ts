@@ -126,7 +126,7 @@ export const IPC_CHANNELS = {
   CAPTURES_DELETE: 'captures:delete',
   CAPTURES_GET_CONTENT: 'captures:getContent',
   CAPTURES_GET_THUMBNAIL: 'captures:getThumbnail',
-  CAPTURES_GET_MATCHING_SELECTORS: 'captures:getMatchingSelectors',
+  CAPTURES_MATCHING_SELECTORS_FOR_CASE: 'captures:matchingSelectorsForCase',
   CAPTURES_DOWNLOAD: 'captures:download',
   CAPTURES_DOWNLOAD_PDF: 'captures:downloadPdf',
   CAPTURES_DOWNLOAD_SCREENSHOT: 'captures:downloadScreenshot',
@@ -441,6 +441,8 @@ export const IPC_CHANNELS = {
   DB_PURGE_ARCHIVED: 'db:purgeArchived',
   DB_FIND_ORPHANS: 'db:findOrphans',
   DB_CLEAN_ORPHANS: 'db:cleanOrphans',
+  DB_FIND_DRIFTED_NOTES: 'db:findDriftedNotes',
+  DB_REPAIR_DRIFTED_NOTES: 'db:repairDriftedNotes',
   DB_BACKUP: 'db:backup',
   DB_RESTORE: 'db:restore',
   DB_SNAPSHOTS: 'db:snapshots',
@@ -453,6 +455,7 @@ export const IPC_CHANNELS = {
   DB_RECOVERY_KEEP_UNREADABLE: 'dbRecovery:keepUnreadable',
   DB_RECOVERY_RESTORE: 'dbRecovery:restore',
   DB_RECOVERY_START_AS_IS: 'dbRecovery:startAsIs',
+  DB_RECOVERY_START_EMPTY: 'dbRecovery:startEmpty',
   DB_RECOVERY_OPEN_COPIES_FOLDER: 'dbRecovery:openCopiesFolder',
   DB_RECOVERY_OPEN_DATA_FOLDER: 'dbRecovery:openDataFolder',
   DB_RECOVERY_QUIT: 'dbRecovery:quit',
@@ -1006,14 +1009,16 @@ export interface DbRestoreNotOpenedResult {
 
 /**
  * What the startup recovery window (#1739) shows when the database file is
- * present and cannot be read. Unlike `DbSnapshot` it carries a path: the
- * window names the file the operator has to keep. `databasePath` is for
- * display, with the home folder shortened to `~`.
+ * present and cannot be read, or is gone while a snapshot of it is stored (#429).
+ * Unlike `DbSnapshot` it carries a path: the window names the file the operator
+ * has to keep. `databasePath` is for display, with the home folder shortened to `~`.
  */
 export interface DbRecoveryState {
   databasePath: string
   snapshots: DbSnapshot[]
   copiesFolderExists: boolean
+  // Set on a launch that found no database file, while there still is none.
+  databaseMissing?: true
   // Set when a restore ended a recovery on an earlier launch, which is then why the
   // window opened. `keptCopyPath` is the copy that restore kept, shortened for display,
   // or null when the marker does not name one; `keptCopyFound` is whether it is there
@@ -1028,8 +1033,9 @@ export interface DbRecoveryState {
 export type DbRecoveryCopyFailure = 'disk-full' | 'no-permission' | 'unknown'
 
 // `snapshot_refused`: the chosen copy cannot be read, and nothing was copied
-// or replaced. `copy_failed`: the unreadable file could not be copied to the
-// snapshot folder, and nothing was replaced.
+// or replaced. `copy_failed`: the unreadable file, or a log left where the file is
+// gone, could not be copied to the snapshot folder, and nothing was replaced.
+// `kept` is also the answer when there was nothing to copy.
 export type DbRecoveryKeepResult =
   | { status: 'kept' }
   | { status: 'snapshot_refused' }
@@ -1046,10 +1052,13 @@ export type DbRecoveryKeepResult =
   // The marker that restore wrote beside the database makes the next launch open
   // the recovery window whatever the file is; a marker that could not be written
   // is logged. `keptCopyPath` is the copy that restore kept of the file as it
-  // was, shortened for display as `databasePath` is.
-  | { status: 'ended'; keptCopyPath: string }
+  // was, shortened for display as `databasePath` is. With no database file to keep
+  // it is the kept log, or null when there was none, and no marker is written: the
+  // next launch goes by what it finds.
+  | { status: 'ended'; keptCopyPath: string | null }
 
-// `restore_failed`: the unreadable file was copied first and that copy is kept.
+// `restore_failed`: what was there when the restore began was copied first and that copy is
+// kept. A file that appeared, or bytes that changed, while the snapshot was staged were not.
 // The restore stopped before it removed or replaced a file, so it can be tried again.
 export type DbRecoveryRestoreResult =
   | { status: 'restored' }
@@ -1066,6 +1075,18 @@ export type DbRecoveryStartResult =
   | { status: 'unreadable' }
   | Extract<DbRecoveryKeepResult, { status: 'ended' }>
 
+// The answer to starting with an empty database, which exists only on a launch that found the
+// database file gone, or that follows a restore that ended a recovery and still has a stored
+// snapshot (`not_offered` otherwise). `started`: the app creates a new database next.
+// `file_present`: a file is there now, and nothing was changed.
+// `copy_failed`: a leftover log could not be kept, or changed after it was kept, and none was
+// removed.
+export type DbRecoveryEmptyStartResult =
+  | { status: 'started' }
+  | { status: 'file_present' }
+  | { status: 'not_offered' }
+  | Extract<DbRecoveryKeepResult, { status: 'readable' | 'copy_failed' | 'ended' }>
+
 export interface OrphanReport {
   dbOrphans: Array<{
     table: string
@@ -1074,6 +1095,22 @@ export interface OrphanReport {
     missingPaths: string[]
   }>
   fileOrphans: string[]
+}
+
+// Notes whose stored plain text or references no longer match their document (#662).
+export interface NoteDriftReport {
+  // Notes the repair would change.
+  drifted: Array<{ id: string; caseId: string }>
+  // Notes the repair cannot change. `id` is null for a row stored with no id (#689).
+  unrepairable: Array<{ id: string | null; caseId: string }>
+  // Notes of Shared Cases that differ, which are left as they are.
+  inSharedCases: number
+}
+
+export interface NoteRepairResult {
+  notesRepaired: number
+  // Cases left unchanged because one of their Notes cannot be read.
+  casesSkipped: number
 }
 
 export interface SaveCaptureParams {
@@ -1361,7 +1398,10 @@ export interface IpcInvokeContract {
     result: string | null
   }
   'captures:getThumbnail': { args: [captureId: string]; result: string | null }
-  'captures:getMatchingSelectors': { args: [captureId: string]; result: Selector[] }
+  'captures:matchingSelectorsForCase': {
+    args: [caseId: string]
+    result: Record<string, Selector[]>
+  }
   'captures:download': { args: [captureId: string]; result: string | null }
   'captures:downloadPdf': { args: [captureId: string]; result: string | null }
   'captures:downloadScreenshot': { args: [captureId: string]; result: string | null }
@@ -1592,7 +1632,10 @@ export interface IpcInvokeContract {
     args: [caseId: string, query: string]
     result: ExtractedDataSearchResult[]
   }
-  'extractedData:reprocess': { args: [caseId: string]; result: { processed: number } }
+  'extractedData:reprocess': {
+    args: [caseId: string]
+    result: { processed: number; failed: string[] }
+  }
 
   'db:stats': { args: []; result: DbStats }
   'db:tableRows': { args: [params: DbTableRowsParams]; result: DbTableRowsResult }
@@ -1608,6 +1651,8 @@ export interface IpcInvokeContract {
     args: [report: OrphanReport]
     result: { dbRecordsRemoved: number; filesRemoved: number }
   }
+  'db:findDriftedNotes': { args: []; result: NoteDriftReport }
+  'db:repairDriftedNotes': { args: []; result: NoteRepairResult }
   'db:backup': { args: []; result: { path: string } | null }
   'db:restore': { args: []; result: DbRestoreResult | { restored: false } }
   'db:snapshots': { args: []; result: DbSnapshot[] }
@@ -1622,6 +1667,7 @@ export interface IpcInvokeContract {
   'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }
   'dbRecovery:restore': { args: [fileName: string]; result: DbRecoveryRestoreResult }
   'dbRecovery:startAsIs': { args: []; result: DbRecoveryStartResult }
+  'dbRecovery:startEmpty': { args: []; result: DbRecoveryEmptyStartResult }
   'dbRecovery:openCopiesFolder': { args: []; result: void }
   'dbRecovery:openDataFolder': { args: []; result: void }
   'dbRecovery:quit': { args: []; result: void }

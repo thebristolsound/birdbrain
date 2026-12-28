@@ -31,6 +31,7 @@ import {
   SNAPSHOT_RETENTION,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
+import { isFileThere } from '@main/services/db/dbStartupRecovery'
 import {
   RENAME_ATTEMPTS,
   RENAME_RETRY_MS,
@@ -393,7 +394,7 @@ function classify(err: unknown, fallback: RestoreRejection): RestoreRejection {
   return fallback
 }
 
-async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function renameWithRetry(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       renameSync(from, to)
@@ -426,6 +427,21 @@ interface FileIdentity {
 function statIdentity(path: string): FileIdentity {
   const stat = statSync(path, { bigint: true })
   return { dev: stat.dev, ino: stat.ino, isFile: stat.isFile() }
+}
+
+/**
+ * Whether `path` is the database at `dbPath` or one of its log files, under any name. A file that
+ * is not there is none of them. Every other error is thrown, and so is a missing `dbPath`: a file
+ * that cannot be examined must not pass for a different one.
+ */
+export function isLiveDatabaseFile(path: string, dbPath: string): boolean {
+  const live = [statIdentity(dbPath)]
+  for (const log of [`${dbPath}-wal`, `${dbPath}-shm`]) {
+    if (isFileThere(log)) live.push(statIdentity(log))
+  }
+  if (!isFileThere(path)) return false
+  const chosen = statIdentity(path)
+  return live.some(({ dev, ino }) => dev === chosen.dev && ino === chosen.ino)
 }
 
 function isSameFile(source: FileIdentity, path: string): boolean {

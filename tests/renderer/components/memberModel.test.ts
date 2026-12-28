@@ -227,11 +227,11 @@ describe('hues', () => {
     expect(hueFor([AR, NK, MB], 'inst-ar', 'inst-mb')).toBe(2)
   })
 
-  it('on a member’s replica, self is the accent and the Owner takes the slot after the members', () => {
+  it('on a member’s replica, self is the accent and the Owner takes the hue self leaves unused', () => {
     expect(hueFor(ROSTER, 'inst-nk', 'inst-nk')).toBe('accent')
     expect(hueFor(ROSTER, 'inst-nk', 'inst-si')).toBe(4)
-    expect(hueFor(ROSTER, 'inst-nk', 'inst-ar')).toBe(1)
-    expect(hueFor([AR, NK, MB], 'inst-nk', 'inst-ar')).toBe(3)
+    expect(hueFor(ROSTER, 'inst-nk', 'inst-ar')).toBe(2)
+    expect(hueFor([AR, NK, MB], 'inst-nk', 'inst-ar')).toBe(1)
   })
 
   it('maps every hue to literal classes a token backs', () => {
@@ -446,7 +446,7 @@ describe('memberRows', () => {
     const tv = rows.find((r) => r.code === 'TV')
     expect(nk).toMatchObject({ role: 'Member · you', hue: 'accent', action: null })
     expect(nk?.connection.label).toBe('This machine')
-    expect(ar).toMatchObject({ role: 'Owner', action: null })
+    expect(ar).toMatchObject({ role: 'Owner', hue: 2, action: null })
     expect(ar?.connection.label).toBe('Not reached')
     expect(tv?.connection.label).toBe('Revoked · keeps their copy')
     expect(tv?.lastSynced).toBe('—')
@@ -855,10 +855,11 @@ describe('chain facts', () => {
       index: 29
     })
     expect(exclusionBanner(facts.get('ex-nk-12')!)).toEqual({
-      lead: 'Excluded from export',
+      lead: 'Marked as excluded',
       body:
-        ' by A. Renner (Owner) on 2026-08-02 11:20 · “duplicate of NK-11”. The Exhibit stays in ' +
-        'the Case and in every member’s copy; exports list it as excluded. At the last ' +
+        ' by A. Renner (Owner) on 2026-08-02 11:20 · “duplicate of NK-11”. It stays in ' +
+        'every member’s copy. An Evidence Package lists it as excluded; a Working Copy does ' +
+        'not. Both still include it unless a selection leaves it out. At the last ' +
         'verification, the entry, bytes, and hash verified.',
       ref: 'exclude #0029'
     })
@@ -1024,25 +1025,29 @@ describe('copy', () => {
     expect(capturedBy('N. Kowalski', 'NK')).toBe('Captured by N. Kowalski (NK)')
     expect(revokeTitle('S. Idris')).toBe('Revoke S. Idris?')
     expect(revokeBody('S. Idris', 'SI', [1, 2, 3])).toBe(
-      'S. Idris will stop receiving updates. They keep the copy of this Case they already have. ' +
-        'Their 3 Exhibits (SI-1–SI-3), notes, and tags stay in the Case, attributed to them.'
+      'S. Idris stops receiving updates from you now, and from each other member once that ' +
+        'member syncs this. They keep the copy they hold. Their 3 Exhibits (SI-1–SI-3), Notes, ' +
+        'Annotations, and Tags stay in your copy of the Case, attributed to them.'
     )
-    expect(revokeBody('S. Idris', 'SI', [1])).toContain('Their 1 Exhibit (SI-1), notes, and tags')
+    expect(revokeBody('S. Idris', 'SI', [1])).toContain(
+      'Their 1 Exhibit (SI-1), Notes, Annotations, and Tags'
+    )
     expect(revokeBody('S. Idris', 'SI', [])).toContain(
-      'already have. Their notes, and tags stay in the Case'
+      'the copy they hold. Their Notes, Annotations, and Tags stay in your copy of the Case'
     )
-    expect(excludeTitle('NK-12')).toBe('Exclude NK-12 from export?')
+    expect(excludeTitle('NK-12')).toBe('Mark NK-12 as excluded?')
     expect(excludeBody('N. Kowalski')).toBe(
-      'The Exhibit stays in the Case and in every member’s copy. Exports will list it as excluded, ' +
-        'with your name and the time, rather than leave it out silently. Only N. Kowalski can ' +
-        'delete it.'
+      'An Evidence Package lists it as excluded, with your name and the time; a Working Copy ' +
+        'does not. Both still include it unless a selection leaves it out. It stays in every ' +
+        'member’s copy. Only N. Kowalski can delete it.'
     )
     expect(COPY.revokeNote).toBe(
       'Recorded in your Manifest as member-revoke. Cannot be undone; their installation cannot ' +
         'rejoin this Case, even with a new invite.'
     )
-    expect(COPY.chainNoteVerified).toBe('Verified chain · Seq is the entry index')
-    expect(COPY.chainNoteTimeline).toBe('Cross-chain order is by asserted time, not verified')
+    expect(COPY.chainNoteTimeline).toBe(
+      'Ordered by asserted time, which verification does not check'
+    )
   })
 
   // The brief's copy constraint: no unqualified assurance word on any of

@@ -831,7 +831,7 @@ describe('createCaptureLifecycle.ingest', () => {
     await flushImmediate()
     getDb().prepare('DELETE FROM exhibit_search_builds WHERE exhibit_id = ?').run(capture.id)
 
-    expect(await lifecycle.reprocessCase(caseId)).toEqual({ processed: 1 })
+    expect(await lifecycle.reprocessCase(caseId)).toEqual({ processed: 1, failed: [] })
 
     expect(getExhibitSearchBuild(capture.id)?.outcome).toBe('built')
   })
@@ -857,7 +857,7 @@ describe('createCaptureLifecycle.ingest', () => {
       throw new Error('database is locked')
     })
 
-    expect(await lifecycle.reprocessCase(caseId)).toEqual({ processed: 1 })
+    expect(await lifecycle.reprocessCase(caseId)).toEqual({ processed: 1, failed: [] })
 
     flushLogger()
     expect(

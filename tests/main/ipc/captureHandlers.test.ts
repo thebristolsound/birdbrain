@@ -21,7 +21,7 @@ const captureRepo = vi.hoisted(() => ({
   listFavorites: vi.fn()
 }))
 const exhibitRepo = vi.hoisted(() => ({ getExhibit: vi.fn() }))
-const selectorRepo = vi.hoisted(() => ({ getCaptureMatchingSelectors: vi.fn() }))
+const selectorRepo = vi.hoisted(() => ({ getMatchingSelectorsForCase: vi.fn() }))
 const annotations = vi.hoisted(() => ({
   getAnnotationsOf: vi.fn(),
   getAnnotationsByAuthor: vi.fn(),
@@ -261,6 +261,14 @@ describe('captureHandlers', () => {
       success: false,
       error: 'Capture server is not running'
     })
+  })
+
+  it('reads the matching Selectors of the Case it is given', () => {
+    const { handlers } = setup()
+    const matches = { 'cap-1': [{ id: 's1' }] }
+    selectorRepo.getMatchingSelectorsForCase.mockReturnValue(matches)
+    expect(handlers['captures:matchingSelectorsForCase'](caller, 'case-1')).toBe(matches)
+    expect(selectorRepo.getMatchingSelectorsForCase).toHaveBeenCalledExactlyOnceWith('case-1')
   })
 
   it('passes persist: false to getThumbnail for received captures', async () => {

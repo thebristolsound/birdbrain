@@ -73,10 +73,10 @@ export function registerCaptureTools(server: McpServer): void {
     'get_capture',
     {
       description:
-        'Everything the app shows for one Capture: acquisition record (headers, TLS chain, ' +
-        'operator, tool versions, manifest position), Tags, matching selectors, favourite, ' +
-        'annotations and pinned Wayback snapshots. Page content is read with ' +
-        'get_capture_text, get_capture_html and get_capture_screenshot.',
+        "One Capture's acquisition record (headers, TLS chain, operator, tool versions, " +
+        'manifest position), Tags, matching selectors, favourite, annotations and pinned ' +
+        'Wayback snapshots. Notes and extracted data have their own tools. Page content is ' +
+        'read with get_capture_text, get_capture_html and get_capture_screenshot.',
       inputSchema: z.object({ captureId: z.string() }),
       annotations: READ_ONLY
     },

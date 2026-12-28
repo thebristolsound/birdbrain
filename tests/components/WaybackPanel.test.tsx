@@ -103,7 +103,7 @@ async function renderWithResult() {
   renderPanel()
   fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
   // Not the first row to appear: a stored pin has one before the lookup answers.
-  await screen.findByText(/snapshots? total/)
+  await screen.findByText(/snapshots? listed/)
 }
 
 beforeEach(() => {
@@ -152,9 +152,9 @@ describe('WaybackPanel', () => {
     renderPanel()
     fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
     await screen.findByTestId('wayback-empty')
-    expect(screen.getByTestId('wayback-summary').textContent).toBe('No snapshots found')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('No successful snapshot')
     expect(screen.getByTestId('wayback-footer').textContent).toMatch(
-      /^0 snapshots total · 0 in range · checked /
+      /^0 snapshots listed · 0 in range · checked /
     )
   })
 
@@ -171,7 +171,7 @@ describe('WaybackPanel', () => {
 
     await waitFor(() => expect(wayback.lookup).toHaveBeenCalledWith('cap1'))
     expect(screen.getAllByTestId('wayback-snapshot-row')).toHaveLength(6)
-    expect(screen.getByTestId('wayback-footer').textContent).toContain('8 snapshots total')
+    expect(screen.getByTestId('wayback-footer').textContent).toContain('8 snapshots listed')
     expect(screen.getByTestId('wayback-summary').textContent).toBe(
       '8 snapshots · closest 0m after capture'
     )
@@ -402,8 +402,10 @@ describe('WaybackPanel', () => {
 
     resolveLookup({ snapshots: [], closestIndex: null, checkedAt: LOOKUP_RESULT.checkedAt })
     expect(await screen.findByTestId('wayback-empty')).toBeDefined()
-    expect(screen.getByTestId('wayback-empty').textContent).toContain('No archive.org snapshots')
-    expect(screen.getByTestId('wayback-summary').textContent).toBe('No snapshots found')
+    expect(screen.getByTestId('wayback-empty').textContent).toBe(
+      'archive.org listed no successful snapshot of this URL.'
+    )
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('No successful snapshot')
 
     wayback.lookup.mockRejectedValueOnce(new Error('boom'))
     fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
@@ -468,7 +470,7 @@ describe('WaybackPanel', () => {
     await renderWithResult()
     const summary = screen.getByTestId('wayback-summary').textContent
     const footer = screen.getByTestId('wayback-footer').textContent
-    expect(footer).toMatch(/^8 snapshots total · 8 in range · checked /)
+    expect(footer).toMatch(/^8 snapshots listed · 8 in range · checked /)
 
     wayback.lookup.mockRejectedValueOnce(archiveFailure())
     fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
@@ -718,7 +720,7 @@ describe('pinned references (#914)', () => {
       '8 snapshots · closest 0m after capture'
     )
     expect(screen.getByTestId('wayback-footer').textContent).toContain(
-      '8 snapshots total · 8 in range'
+      '8 snapshots listed · 8 in range'
     )
 
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual([
@@ -1045,14 +1047,14 @@ describe('closing the panel ends its lookup and its replay (#888)', () => {
   it('pins with the checkedAt of the lookup on screen after a reopen', async () => {
     const { client, unmount } = openTab()
     fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
-    await screen.findByText(/snapshots? total/)
+    await screen.findByText(/snapshots? listed/)
     unmount()
 
     const checkedAt = '2026-06-20T08:00:00.000Z'
     wayback.lookup.mockResolvedValue({ ...LOOKUP_RESULT, checkedAt })
     openTab(client)
     fireEvent.click(await screen.findByTestId('wayback-compare-lookup'))
-    await screen.findByText(/snapshots? total/)
+    await screen.findByText(/snapshots? listed/)
     fireEvent.click(screen.getAllByLabelText('Pin snapshot')[0])
 
     await waitFor(() =>

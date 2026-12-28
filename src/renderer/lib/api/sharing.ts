@@ -128,7 +128,7 @@ export function sharingMutationOptions(queryClient: QueryClient) {
       }) => birdbrain.sharing.excludeExhibit(caseId, exhibitId, reason),
       onSuccess: (_data: unknown, { caseId }: { caseId: string }) =>
         invalidateChain(queryClient, caseId),
-      meta: { action: 'exclude the Exhibit from export' }
+      meta: { action: 'mark the Exhibit as excluded' }
     },
     // A round that brought entries changes the Captures, the inventory and
     // the ledger; `onSharingChanged` refetches them too, so this is only the

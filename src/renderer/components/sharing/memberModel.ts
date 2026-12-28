@@ -229,10 +229,11 @@ export const COPY = {
   back: 'Back',
   join: 'Join',
   joinWaitingBody: 'They see your name and key fingerprint, and choose your Member Code.',
-  excludedPill: 'Excluded from export',
+  excludedPill: 'Marked as excluded',
   excludedIntegrity: 'At the last verification, the entry, bytes, and hash verified.',
   excludedStays:
-    'The Exhibit stays in the Case and in every member’s copy; exports list it as excluded.',
+    'It stays in every member’s copy. An Evidence Package lists it as excluded; a Working Copy ' +
+    'does not. Both still include it unless a selection leaves it out.',
   // A new invite does not readmit them: the roster keeps a revoked member, and
   // addMember refuses an installation or key already on it as already-member.
   revokeNote:
@@ -240,23 +241,19 @@ export const COPY = {
     'rejoin this Case, even with a new invite.',
   cancel: 'Cancel',
   excludeBody:
-    'The Exhibit stays in the Case and in every member’s copy. Exports will list it as excluded, ' +
-    'with your name and the time, rather than leave it out silently.',
+    'An Evidence Package lists it as excluded, with your name and the time; a Working Copy does ' +
+    'not. Both still include it unless a selection leaves it out. It stays in every member’s copy.',
   reasonLabel: 'Reason',
   reasonOptional: '(optional, recorded)',
-  excludeAction: 'Exclude from export',
+  excludeAction: 'Mark as excluded',
   chainLabel: 'Chain',
   timeline: 'Timeline',
-  chainNoteVerified: 'Verified chain · Seq is the entry index',
   chainNoteIndex: 'Seq is the entry index',
-  chainNoteTimeline: 'Cross-chain order is by asserted time, not verified',
+  chainNoteTimeline: 'Ordered by asserted time, which verification does not check',
   ledgerFooter:
-    'Each member’s chain is its own sequence and is verified on its own; Seq is the index in ' +
-    'that chain. The Timeline view interleaves chains by the time each writer asserted, which ' +
-    'verification does not check. A merge entry says which members’ chains advanced and by how ' +
-    'many entries. The verdict above checks this installation’s chain only. It does not check ' +
-    'the other members’ chain files or the states named by merge entries, and it does not show ' +
-    'who sat at a member’s machine.',
+    'The verdict above covers this installation’s chain only. It does not check other members’ ' +
+    'chain files or the states merge entries name, and it does not show who sat at a member’s ' +
+    'machine.',
   glyphLabel: 'Network addresses visible to teammates and the relay',
   detailsInMembers: 'Details in Members',
   share: 'Share',
@@ -298,6 +295,12 @@ export function refusalMessage(code: SharingErrorCode | null, fallback: string):
       return 'Sharing is not available on this computer.'
     case 'relay-unreachable':
       return 'Cannot reach the relay.'
+    case 'already-excluded':
+      return 'This Exhibit is already excluded.'
+    case 'exhibit-not-found':
+      return 'No accepted entry of this Shared Case anchors this Exhibit, so it cannot be excluded.'
+    case 'exhibit-ambiguous':
+      return 'More than one member’s chain names this Exhibit, so it cannot be excluded.'
     default:
       return fallback
   }
@@ -418,16 +421,17 @@ export function revokeBody(name: string, code: string, exhibitNumbers: number[])
         : ` (${code}-${numbers[0]}–${code}-${numbers[count - 1]})`
   const theirs =
     count > 0
-      ? `Their ${count} ${count === 1 ? 'Exhibit' : 'Exhibits'}${range}, notes, and tags`
-      : 'Their notes, and tags'
+      ? `Their ${count} ${count === 1 ? 'Exhibit' : 'Exhibits'}${range}, Notes, Annotations, and Tags`
+      : 'Their Notes, Annotations, and Tags'
   return (
-    `${name} will stop receiving updates. They keep the copy of this Case they already have. ` +
-    `${theirs} stay in the Case, attributed to them.`
+    `${name} stops receiving updates from you now, and from each other member once that member ` +
+    `syncs this. They keep the copy they hold. ${theirs} stay in your copy of the Case, ` +
+    'attributed to them.'
   )
 }
 
 export function excludeTitle(citation: string): string {
-  return `Exclude ${citation} from export?`
+  return `Mark ${citation} as excluded?`
 }
 
 export function excludeBody(authorName: string): string {
@@ -1045,7 +1049,7 @@ export function exclusionsOf(
   return out
 }
 
-// The exclusion banner: "Excluded from export by A. Renner (Owner) on
+// The exclusion banner: "Marked as excluded by A. Renner (Owner) on
 // 2026-08-02 11:20 · “duplicate of NK-11”. … exclude #0029". The reason
 // clause is dropped when none was recorded.
 export function exclusionBanner(fact: ExclusionFact): { lead: string; body: string; ref: string } {

@@ -176,6 +176,57 @@ describe('Operator card', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith({ tsaUrl: DEFAULT_TSA_URL }))
   })
 
+  it('says where each field goes and what the timestamp authority sees', async () => {
+    fakeBridge({
+      settings: {
+        getIdentity: vi.fn().mockResolvedValue({
+          operatorName: 'A. Analyst',
+          operatorRole: 'Analyst',
+          operatorOrganization: 'Research',
+          installationId: 'install-1'
+        }),
+        get: vi.fn().mockResolvedValue({ tsaUrl: DEFAULT_TSA_URL, tsaEnabled: true })
+      }
+    })
+    mount(<OperatorConfig />)
+    const field = async (label: string | RegExp) => {
+      const input = await screen.findByLabelText(label)
+      return {
+        placeholder: input.getAttribute('placeholder'),
+        help: input.parentElement?.querySelector('p')?.textContent
+      }
+    }
+
+    expect({
+      name: await field(/Operator Name/),
+      role: await field('Role'),
+      organization: await field('Organization'),
+      authority: await field('Trusted Timestamp Authority'),
+      installation: await field('Installation ID')
+    }).toEqual({
+      name: {
+        placeholder: 'Alex Smith',
+        help: 'Written into every Manifest Entry, so exports and Shared Cases carry it.'
+      },
+      role: {
+        placeholder: 'Researcher, Analyst',
+        help: 'Goes into exports and Case Archives.'
+      },
+      organization: {
+        placeholder: 'Independent Research Group',
+        help: 'Goes into exports and Case Archives.'
+      },
+      authority: {
+        placeholder: DEFAULT_TSA_URL,
+        help: 'Each request sends this authority a hash, never content, and it sees the address your Egress sends from. Defaults to DigiCert.'
+      },
+      installation: {
+        placeholder: null,
+        help: 'Written into every Manifest Entry, so exports and Shared Cases carry it. Cannot be changed.'
+      }
+    })
+  })
+
   // #1169. The switch is the whole point of the issue, so all three of its jobs
   // are pinned: it shows the persisted state, it writes the opt-out, and it says
   // what declining costs and what it does not.
@@ -212,11 +263,11 @@ describe('Operator card', () => {
       await waitFor(() => expect(update).toHaveBeenCalledWith({ tsaEnabled: false }))
     })
 
-    it('reads off, writes the opt-back-in, and says nothing reaches the endpoint', async () => {
+    it('reads off, writes the opt-back-in, and says the authority is not in use', async () => {
       const update = mountOperator(false)
       const toggle = await screen.findByRole('switch', { name: 'Trusted timestamping' })
       await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
-      expect(screen.getByText(/Nothing is sent to this endpoint/)).toBeDefined()
+      expect(screen.getByText('Not in use while trusted timestamping is off.')).toBeDefined()
       fireEvent.click(toggle)
       await waitFor(() => expect(update).toHaveBeenCalledWith({ tsaEnabled: true }))
     })
@@ -241,19 +292,20 @@ describe('Operator card', () => {
 
     it('states the consequence of declining, including that it is reversible', async () => {
       mountOperator(true)
-      expect(await screen.findByText(/nothing is sent to a timestamp authority/i)).toBeDefined()
-      expect(screen.getByText(/timestamped if you turn it back on/i)).toBeDefined()
+      const copy = await screen.findByText(/nothing is sent to the timestamp authority\./i)
+      expect(copy.textContent).toMatch(/captures made meanwhile are stamped once it is back on/i)
     })
 
     // The switch governs what happens next, not what already happened: tokens
     // obtained before it was switched off stay valid and their captures keep
     // asserting trusted time everywhere, so the copy may not read as a claim
     // over the installation's evidence as a whole.
-    it('scopes the no-trusted-time consequence to captures made while it is off', async () => {
+    it('gives captures made while it is off a later time, and keeps earlier timestamps', async () => {
       mountOperator(true)
-      const copy = await screen.findByText(/nothing is sent to a timestamp authority/i)
-      expect(copy.textContent).toMatch(/captures made while it is off assert no trusted time/i)
-      expect(copy.textContent).toMatch(/timestamps already obtained are kept/i)
+      const copy = await screen.findByText(/nothing is sent to the timestamp authority\./i)
+      expect(copy.textContent).toBe(
+        'With this off, nothing is sent to the timestamp authority. Captures made meanwhile are stamped once it is back on, with that later time. Existing trusted timestamps are kept.'
+      )
     })
 
     it('reads a settings file written before the switch existed as on', async () => {

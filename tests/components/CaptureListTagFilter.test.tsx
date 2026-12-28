@@ -69,7 +69,7 @@ function bridge(usageCounts: Record<string, number> = USAGE, tags: Tag[] = TAGS)
     captures: {
       list: vi.fn(async () => CAPTURES),
       listFavorites: vi.fn(async () => []),
-      getMatchingSelectors: vi.fn(async () => []),
+      matchingSelectorsForCase: vi.fn(async () => ({})),
       getThumbnail: vi.fn(async () => null)
     },
     tags: {

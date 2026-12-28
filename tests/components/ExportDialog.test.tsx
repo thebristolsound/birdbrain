@@ -386,7 +386,7 @@ describe('ExportDialog', () => {
     renderDialog()
 
     expect((await screen.findByTestId('export-trusted-time-notice')).textContent).toBe(
-      '2 Captures will export without RFC 3161 trusted time (1 pending, 1 none).'
+      '2 Captures will export without RFC 3161 trusted time.'
     )
     expect(preflight).toHaveBeenCalledWith('case-1', undefined)
   })
@@ -807,17 +807,18 @@ describe('ExportDialog', () => {
   })
 
   // UI pass finding: Close mid-run left the export going with no completion
-  // signal at all. The dialog now says the run continues, and the toast still
-  // arrives after the dialog has unmounted.
+  // signal at all. The dialog now says when the run continues, and the toast
+  // still arrives after the dialog has unmounted.
   it('still raises the toast when the dialog was closed mid-run', async () => {
     const gate = deferred<ExportResult>()
     generateReport.mockReturnValue(gate.promise)
     const onClose = vi.fn()
     const { unmount } = renderDialog(onClose)
 
+    expect(screen.queryByText(/if you close this/i)).toBeNull()
     fireEvent.click(screen.getByText('Export'))
     expect((await screen.findByTestId('export-close-note')).textContent).toBe(
-      'The export continues if you close this.'
+      'If you close this, the export continues unless it needs to ask about an annotation.'
     )
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledOnce()
@@ -945,6 +946,7 @@ describe('ExportDialog', () => {
       exportArchive.mockReturnValue(gate.promise)
       renderDialog()
       chooseArchive()
+      expect(screen.queryByText(/if you close this/i)).toBeNull()
 
       fireEvent.click(screen.getByTestId('export-submit'))
 
@@ -1103,9 +1105,6 @@ describe('ExportDialog', () => {
       expect(scrollingAncestor(screen.getByPlaceholderText(/Disclosure under/))).not.toBeNull()
       expect(scrollingAncestor(screen.getByRole('heading', { name: 'Export Case One' }))).toBeNull()
       expect(scrollingAncestor(screen.getByTestId('export-scope-row'))).toBeNull()
-      expect(
-        scrollingAncestor(screen.getByText('The export continues if you close this.'))
-      ).toBeNull()
       expect(scrollingAncestor(screen.getByRole('button', { name: 'Cancel' }))).toBeNull()
       expect(scrollingAncestor(screen.getByTestId('export-submit'))).toBeNull()
     })

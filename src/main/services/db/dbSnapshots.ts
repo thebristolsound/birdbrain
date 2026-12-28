@@ -5,6 +5,7 @@ import {
   existsSync,
   fsyncSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -171,6 +172,37 @@ export function listStoredSnapshots(dbPath: string): StoredSnapshot[] {
 }
 
 /**
+ * Whether the snapshot folder holds a snapshot `listStoredSnapshots` lists: what tells a
+ * database file that is gone from a first launch (#429). It throws when it cannot tell, for a
+ * folder that is there and cannot be listed and for snapshots none of which can be examined,
+ * so that startup never takes either for "no snapshot". The listing reads both as none.
+ */
+export function holdsSnapshot(dbPath: string): boolean {
+  const dir = snapshotDirFor(dbPath)
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch (err) {
+    // A link whose folder is gone gives the same error as no folder, and is not one.
+    const absent = (err as NodeJS.ErrnoException).code === 'ENOENT'
+    if (absent && !lstatSync(dir, { throwIfNoEntry: false })) return false
+    throw err
+  }
+  const failures: unknown[] = []
+  for (const name of names) {
+    if (!SNAPSHOT_FILE_RE.test(name)) continue
+    try {
+      statSync(join(dir, name))
+      return true
+    } catch (err) {
+      failures.push(err)
+    }
+  }
+  if (failures.length > 0) throw failures[0]
+  return false
+}
+
+/**
  * The snapshot listing as the renderer sees it: metadata and the filename that
  * `db:restoreSnapshot` takes, and nothing else.
  *
@@ -307,7 +339,7 @@ function selectRetained(snapshots: StoredSnapshot[], keep: number): Set<string> 
 // being treated as a database (verified against 0.5x, 0.9x and 0.99x
 // truncations of a real database, all of which throw SQLITE_CORRUPT on open).
 // What it does not prove: page-level integrity deeper in the file.
-function assertReadable(path: string, fromVersion: number): void {
+export function assertReadable(path: string, fromVersion: number): void {
   // Opening a WAL-mode file read-only creates -wal/-shm beside it and leaves
   // them behind on close. Only the ones this probe brings into existence are
   // removed again, so verifying a snapshot never deletes state it did not

@@ -34,10 +34,10 @@ const RESTORE_REJECTED_MESSAGES: Record<Exclude<RestoreRejection, 'in_use'>, str
   not_a_database: 'The chosen file is not a Birdbrain database.',
   newer_schema: 'The chosen file comes from a newer version of Birdbrain.',
   source_busy: 'Another program is using the chosen file. Close it, then try again.',
-  copy_failed: 'The chosen file could not be copied. See the log for details.',
+  copy_failed: 'The chosen file could not be copied. See Diagnostics → Log.',
   migration_failed:
     'The chosen file could not be upgraded to this version of Birdbrain. ' +
-    'See the log for details.'
+    'See Diagnostics → Log.'
 }
 
 const COPY_NOT_SAVED_DETAIL: Record<
@@ -117,6 +117,8 @@ type DbAdminChannel =
   | 'db:purgeArchived'
   | 'db:findOrphans'
   | 'db:cleanOrphans'
+  | 'db:findDriftedNotes'
+  | 'db:repairDriftedNotes'
   | 'db:backup'
   | 'db:restore'
   | 'db:snapshots'
@@ -175,13 +177,25 @@ export function dbAdminHandlers({
     'db:purgeArchived': () => dbAdmin.purgeArchived(),
     'db:findOrphans': () => dbAdmin.findOrphans(),
     'db:cleanOrphans': (_, report) => dbAdmin.cleanOrphans(report),
+    'db:findDriftedNotes': () => dbAdmin.findDriftedNotes(),
+    'db:repairDriftedNotes': () => dbAdmin.repairDriftedNotes(),
     'db:backup': async () => {
       const { canceled, filePath } = await dialog.showSaveDialog({
         defaultPath: 'birdbrain-backup.db',
         filters: [{ name: 'SQLite Database', extensions: ['db'] }]
       })
       if (canceled || !filePath) return null
-      dbAdmin.backupDatabase(resolveDbPath(), filePath)
+      try {
+        await dbAdmin.backupDatabase(resolveDbPath(), filePath)
+      } catch (err) {
+        if (err instanceof dbAdmin.BackupOverDatabaseError) {
+          throw new IpcFailure(
+            RESTORE_REJECTED_MESSAGES.same_file + ' Nothing was changed.',
+            'DB_BACKUP_SAME_FILE'
+          )
+        }
+        throw err
+      }
       return { path: filePath }
     },
     'db:restore': async () => {

@@ -14,7 +14,7 @@ export function registerCaseTools(server: McpServer): void {
   server.registerTool(
     'list_cases',
     {
-      description: 'List every Case with its Capture count.',
+      description: 'List the Cases that are not archived, each with its Capture count.',
       annotations: READ_ONLY
     },
     () => {
@@ -49,7 +49,9 @@ export function registerCaseTools(server: McpServer): void {
   server.registerTool(
     'recent_activity',
     {
-      description: 'The most recent Captures and Note edits across all Cases, newest first.',
+      description:
+        'The most recent Captures and Note edits across the Cases that are not archived, ' +
+        'newest first.',
       inputSchema: z.object({ limit: z.number().int().min(1).max(200).default(50) }),
       annotations: READ_ONLY
     },

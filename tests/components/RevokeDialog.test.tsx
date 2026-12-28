@@ -56,7 +56,7 @@ describe('RevokeDialog', () => {
     )
     renderDialog()
     expect(screen.getByText('Loading Exhibit summary…')).toBeTruthy()
-    expect(screen.queryByText(/Their notes, and tags stay/)).toBeNull()
+    expect(screen.queryByText(/Their Notes, Annotations, and Tags stay/)).toBeNull()
     const confirm = screen.getByRole('button', { name: 'Revoke' }) as HTMLButtonElement
     expect(confirm.disabled).toBe(true)
     fireEvent.click(confirm)
@@ -73,7 +73,7 @@ describe('RevokeDialog', () => {
     expect((screen.getByRole('button', { name: 'Revoke' }) as HTMLButtonElement).disabled).toBe(
       true
     )
-    expect(screen.queryByText(/Their notes, and tags stay/)).toBeNull()
+    expect(screen.queryByText(/Their Notes, Annotations, and Tags stay/)).toBeNull()
     expect(revoke).not.toHaveBeenCalled()
   })
 
@@ -83,9 +83,9 @@ describe('RevokeDialog', () => {
     await waitFor(() =>
       expect(
         screen.getByText(
-          'S. Idris will stop receiving updates. They keep the copy of this Case they already ' +
-            'have. Their 3 Exhibits (SI-1–SI-3), notes, and tags stay in the Case, attributed to ' +
-            'them.'
+          'S. Idris stops receiving updates from you now, and from each other member once that ' +
+            'member syncs this. They keep the copy they hold. Their 3 Exhibits (SI-1–SI-3), ' +
+            'Notes, Annotations, and Tags stay in your copy of the Case, attributed to them.'
         )
       ).toBeTruthy()
     )
@@ -107,14 +107,18 @@ describe('RevokeDialog', () => {
   it('does not invent a continuous range across missing Exhibits', async () => {
     rows = [exhibitRow('SI-1', 1), exhibitRow('SI-3', 3)]
     renderDialog()
-    await screen.findByText(/Their 2 Exhibits, notes, and tags/)
+    await screen.findByText(/Their 2 Exhibits, Notes, Annotations, and Tags/)
   })
 
   it('drops the Exhibit clause when the member has none', async () => {
     rows = [exhibitRow('NK-1', 1)]
     renderDialog()
     await waitFor(() =>
-      expect(screen.getByText(/Their notes, and tags stay in the Case, attributed to them\./))
+      expect(
+        screen.getByText(
+          /Their Notes, Annotations, and Tags stay in your copy of the Case, attributed to them\./
+        )
+      )
     )
     expect(screen.queryByText(/Exhibits/)).toBeNull()
   })

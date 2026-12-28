@@ -112,7 +112,7 @@ beforeEach(() => {
     captures: {
       list: vi.fn(async () => CAPTURES),
       listFavorites: vi.fn(async () => favoriteIds),
-      getMatchingSelectors: vi.fn(async () => []),
+      matchingSelectorsForCase: vi.fn(async () => ({})),
       getThumbnail: vi.fn(async () => null),
       toggleFavorite,
       setFavoriteMany,

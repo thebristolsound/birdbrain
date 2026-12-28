@@ -7,7 +7,7 @@ import { CaptureSharingDetails } from '@renderer/components/sharing/CaptureShari
 import { exclusionsOf } from '@renderer/components/sharing/memberModel'
 import { useCaptureSharing } from '@renderer/components/sharing/useCaptureSharing'
 import { fakeBridge } from '../renderer/fakeBridge'
-import { members, snapshot, MERGE_31 } from './sharingFixtures'
+import { members, refusal, snapshot, MERGE_31 } from './sharingFixtures'
 
 afterEach(cleanup)
 const capture: Capture = {
@@ -111,19 +111,19 @@ describe('Capture sharing details', () => {
         <BeforeFirstJoin />
       </QueryClientProvider>
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Exclude from export' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark as excluded' }))
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByRole('heading', { name: 'Exclude 12 from export?' })).toBeTruthy()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Exclude from export' }))
+    expect(within(dialog).getByRole('heading', { name: 'Mark 12 as excluded?' })).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as excluded' }))
     await waitFor(() =>
       expect(excludeExhibit).toHaveBeenCalledWith(capture.caseId, capture.id, undefined)
     )
   })
   it('lets the Owner exclude their own Capture', () => {
     setup(false, false, true)
-    expect(screen.getByRole('button', { name: 'Exclude from export' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Exclude from export' }))
-    expect(screen.getByRole('heading', { name: 'Exclude AR-12 from export?' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Mark as excluded' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as excluded' }))
+    expect(screen.getByRole('heading', { name: 'Mark AR-12 as excluded?' })).toBeTruthy()
   })
   it('attributes the capture and the merge that received it', () => {
     setup()
@@ -135,20 +135,40 @@ describe('Capture sharing details', () => {
 
   it('records the Owner exclusion only after confirmation with the reason', async () => {
     const { excludeExhibit } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Exclude from export' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as excluded' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: ' duplicate ' } })
     expect(excludeExhibit).not.toHaveBeenCalled()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Exclude from export' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as excluded' }))
     await waitFor(() =>
       expect(excludeExhibit).toHaveBeenCalledWith('case-1', capture.id, 'duplicate')
     )
   })
 
+  it.each([
+    ['already-excluded', 'This Exhibit is already excluded.'],
+    [
+      'exhibit-not-found',
+      'No accepted entry of this Shared Case anchors this Exhibit, so it cannot be excluded.'
+    ],
+    [
+      'exhibit-ambiguous',
+      'More than one member’s chain names this Exhibit, so it cannot be excluded.'
+    ]
+  ])('shows a %s refusal as a sentence and stays open', async (code, message) => {
+    const { excludeExhibit } = setup()
+    excludeExhibit.mockRejectedValue(refusal(code, code))
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as excluded' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as excluded' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(message)
+    expect(screen.getByRole('dialog').textContent).not.toContain(code)
+  })
+
   it('shows a neutral exclusion without claiming changed bytes verify', () => {
     setup(true)
     const banner = screen.getByTestId('capture-exclusion-banner')
-    expect(banner.textContent).toContain('Excluded from export by A. Renner (Owner)')
+    expect(banner.textContent).toContain('Marked as excluded by A. Renner (Owner)')
     expect(banner.textContent).not.toContain('hash still verify')
     expect(banner.className).not.toMatch(/warning|danger/)
   })
@@ -156,7 +176,7 @@ describe('Capture sharing details', () => {
   it('does not treat a parsed exclusion in a broken chain as effective', () => {
     setup(true, true, false, true)
     expect(screen.queryByTestId('capture-exclusion-banner')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Exclude from export' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Mark as excluded' })).toBeTruthy()
   })
 
   it('dates the integrity sentence to the persisted verification', () => {
@@ -179,6 +199,6 @@ describe('Capture sharing details', () => {
       </QueryClientProvider>
     )
     expect(screen.queryByText(/Captured by/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Exclude from export' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Mark as excluded' })).toBeTruthy()
   })
 })

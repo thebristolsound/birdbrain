@@ -51,6 +51,8 @@ const events: string[] = []
 
 let prepareResponse: Record<string, unknown> = { ok: true }
 let mhtmlFails = false
+// How many archives come back unreadable, from the next one on
+let archivesGone = 0
 // Makes captureVisibleTab reject, as Chrome does when it refuses the visible-area frame.
 let viewportRefused = false
 const FULL_PAGE_SHOT = { screenshot: 'data:image/png;base64,AAAA' }
@@ -218,7 +220,10 @@ beforeAll(async () => {
       saveAsMHTML: (_details: unknown, callback: (blob?: Blob) => void) => {
         events.push('saveAsMHTML')
         fireTabUpdates(updatesDuringMhtml)
-        callback(mhtmlFails ? undefined : new Blob(['mhtml']))
+        if (mhtmlFails) return callback(undefined)
+        const gone = { arrayBuffer: () => Promise.reject(new Error('gone')) }
+        const archive = new Blob(['mhtml'])
+        callback(archivesGone-- > 0 ? Object.assign(archive, { slice: () => gone }) : archive)
       }
     },
     scripting: {
@@ -250,6 +255,7 @@ beforeAll(async () => {
 beforeEach(() => {
   events.length = 0
   prepareResponse = { ok: true }
+  archivesGone = 0
   mhtmlFails = false
   viewportRefused = false
   fullPageResponse = FULL_PAGE_SHOT
@@ -376,6 +382,20 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
     expect(call.payload.mhtml).toBeInstanceOf(Blob)
     expect(call.payload.screenshot).toBeInstanceOf(Blob)
     expect(call.payload.title).toBe('Example')
+  })
+
+  it('takes both archives before the screenshot starts when the first cannot be read', async () => {
+    archivesGone = 1
+    await dispatchWithResponse({
+      type: 'SELECTION_ACTION',
+      action: 'tag',
+      text: 'evil@example.com'
+    })
+    expect(events.filter((e) => e === 'saveAsMHTML' || e === 'CAPTURE_FULL_PAGE')).toEqual([
+      'saveAsMHTML',
+      'saveAsMHTML',
+      'CAPTURE_FULL_PAGE'
+    ])
   })
 
   it('creates a quote Note titled after the page with the selection as body', async () => {

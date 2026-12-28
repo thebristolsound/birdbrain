@@ -60,7 +60,7 @@ const caller: IpcCaller = { send: vi.fn() }
 describe('noteHandlers', () => {
   function setup() {
     const captureLifecycle = {
-      reprocessCase: vi.fn(async () => ({ processed: 2, extracted: 5 }))
+      reprocessCase: vi.fn(async () => ({ processed: 2, failed: [], extracted: 5 }))
     }
     const handlers = noteHandlers({ captureLifecycle })
     return { captureLifecycle, handlers }
@@ -179,6 +179,7 @@ describe('noteHandlers', () => {
     expect(handlers['extractedData:search'](caller, 'c1', 'alice')).toEqual([])
     await expect(handlers['extractedData:reprocess'](caller, 'c1')).resolves.toEqual({
       processed: 2,
+      failed: [],
       extracted: 5
     })
     expect(captureLifecycle.reprocessCase).toHaveBeenCalledWith('c1')

@@ -90,7 +90,7 @@ import {
   SNAPSHOT_RETENTION,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
-import { restoreDatabase, scratchPathFor } from '@main/services/db/dbRestore'
+import { isLiveDatabaseFile, restoreDatabase, scratchPathFor } from '@main/services/db/dbRestore'
 import { startupDatabaseState } from '@main/services/db/dbStartupRecovery'
 import { logger } from '@main/services/logger'
 
@@ -856,6 +856,39 @@ describe('restoreDatabase from a file', () => {
     expect(
       getDb().prepare('SELECT 1 FROM cases WHERE name = ?').get('Still in the database')
     ).toBeDefined()
+  })
+})
+
+describe('isLiveDatabaseFile (#90)', () => {
+  it('is true for the database, a link to it and its log files', () => {
+    const link = join(dir, 'link.db')
+    symlinkSync(dbPath, link)
+
+    for (const path of [dbPath, link, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      expect(isLiveDatabaseFile(path, dbPath)).toBe(true)
+    }
+  })
+
+  it('is false for another file, for a missing one, and when there is no log', () => {
+    const other = join(dir, 'other.db')
+    writeFileSync(other, 'another file')
+
+    expect(isLiveDatabaseFile(other, dbPath)).toBe(false)
+    expect(isLiveDatabaseFile(join(dir, 'missing.db'), dbPath)).toBe(false)
+    closeDatabase()
+    expect(existsSync(`${dbPath}-wal`)).toBe(false)
+    expect(isLiveDatabaseFile(other, dbPath)).toBe(false)
+  })
+
+  it('throws when it cannot tell, and never answers that the file is another one', () => {
+    const other = join(dir, 'other.db')
+    writeFileSync(other, 'another file')
+
+    expect(() => isLiveDatabaseFile(other, join(dir, 'no-database.db'))).toThrow(/ENOENT/)
+    for (const unreadable of [other, dbPath, `${dbPath}-wal`]) {
+      fsHooks.statFault = (path) => (path === unreadable ? errno('EACCES') : null)
+      expect(() => isLiveDatabaseFile(other, dbPath)).toThrow('injected EACCES')
+    }
   })
 })
 

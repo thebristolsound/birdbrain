@@ -104,18 +104,20 @@ Scheduled Dispatch runs every hour with two slots, under the spend cap.
 A weekly T3 Code task on the maintainer's machine runs the `curate-friction` skill, which opens at
 most one pull request of wording and hook fixes and never merges
 ([ADR-0062](docs/adr/0062-a-weekly-task-drafts-the-friction-fixes.md)).
-The review fleet is off (`REVIEW_FLEET_ENABLED` is `false`). A session that opens a PR runs one
+The review fleet reads a PR only while it carries `review:fleet`, a label the maintainer adds by
+hand to new feature work; agents never add it. A session that opens a PR runs one
 `birdbrain-reviewer` pre-pass at its head, and a session the maintainer started runs one
 `sol-loop` round as well when the PR changes a blocking-tier file. Whether the fleet is on or off,
 `merge-gate` needs a finished review of the head by a model from another provider than the
 author's, and no open Codex P0 or P1 thread
 ([ADR-0067](docs/adr/0067-nothing-merges-without-a-second-family-review.md)). Codex does not read a
 draft: mark the PR ready when your own review step starts (Dispatch waits for the pre-pass), and follow "The second-family review" in
-[Background jobs](docs/agents/background-jobs.md). Turned back on, the fleet runs four Claude passes and a Codex review on
-each push to a non-draft PR that carries the `review:fleet` label, and posts the `review/fleet`
-status that `merge-gate` then requires
+[Background jobs](docs/agents/background-jobs.md). The fleet runs four Claude passes and a Codex
+review on each push to a labelled non-draft PR, and `merge-gate` requires its `review/fleet`
+status while the label is on. Its report is advice: the maintainer reads it, then takes the label
+off before a fix push or the merge
 ([ADR-0057](docs/adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). Its
-limits are the `REVIEW_FLEET_*` repository variables. PR review runs when the maintainer
+switch and limits are the `REVIEW_FLEET_*` repository variables. PR review runs when the maintainer
 applies `review:requested`, and every hour as one light read-only pass over a PR he opened
 while the `PR_REVIEW_SCHEDULE_ENABLED` repository variable is `true` (ADR-0046). A weekly Repo health run measures the codebase
 and rewrites one `repo-health` issue; it holds no stored credential, calls no model, and never

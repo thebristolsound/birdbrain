@@ -538,6 +538,21 @@ describe('note references index', () => {
       expect(indexRows(first.id)).toEqual([])
       expect(indexRows(drifted.id)).toHaveLength(1)
     })
+
+    // Database Admin stored such rows until #689, and `note_references.note_id` is NOT NULL.
+    it('passes over a note with no id, and rebuilds the rest of its case', () => {
+      const note = createNote({ caseId, bodyDoc: docOf(mention('tag', 'tag-1')) })
+      getDb().prepare('DELETE FROM note_references').run()
+      getDb()
+        .prepare(
+          `INSERT INTO notes (id, case_id, body_doc, created_at, updated_at)
+           VALUES (NULL, ?, ?, 'x', 'x')`
+        )
+        .run(caseId, docOf(mention('tag', 'tag-2')))
+
+      expect(rebuildForCase(caseId)).toBe(1)
+      expect(indexRows(note.id)).toHaveLength(1)
+    })
   })
 
   describe('archive import', () => {

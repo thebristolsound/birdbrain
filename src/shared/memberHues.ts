@@ -3,10 +3,11 @@ import type { CaseMember } from '@shared/types'
 // The member hue rule, here so the main process draws a member's pins in the
 // report by the rule the Members screen uses (#2542).
 
-// This installation is always the accent; every other member takes the hue
-// of its rank in the Owner's `member-add` order, revoked members included so
-// nobody's hue moves when one is revoked (assessment item 20). `faint` is the
-// chip of a revoked row and of the ledger's Timeline toggle.
+// This installation is always the accent; every other member who is not the
+// Owner takes the hue of its rank in the Owner's `member-add` order, revoked
+// members included so nobody's hue moves when one is revoked (assessment
+// item 20). `faint` is the chip of a revoked row and of the ledger's Timeline
+// toggle.
 export type MemberHue = 'accent' | 'faint' | 1 | 2 | 3 | 4
 
 // The hues hueFor gives: every one but `faint`.
@@ -29,12 +30,17 @@ export function hueFor(
 ): RosterHue {
   if (installationId === selfInstallationId) return 'accent'
   const ranked = nonOwnersByAddition(members)
-  const rank = ranked.findIndex((m) => m.installationId === installationId)
-  if (rank >= 0) return rankHue(rank + 1)
-  // The Owner seen from a member's replica has no rank of its own (the mock
-  // draws the Owner's view only): it takes the slot after the last member.
-  // An installation off the roster takes the same slot, as a pending join
-  // does.
+  const rankOf = (id: string) => ranked.findIndex((m) => m.installationId === id) + 1
+  const rank = rankOf(installationId)
+  if (rank > 0) return rankHue(rank)
+  // The Owner has no rank of its own. On a member's copy it takes the hue of
+  // the viewer's rank, which is free there because the viewer is the accent.
+  // Past five people the hues repeat (#2375).
+  const isOwner = members.some((m) => m.role === 'owner' && m.installationId === installationId)
+  const viewerRank = rankOf(selfInstallationId)
+  if (isOwner && viewerRank > 0) return rankHue(viewerRank)
+  // An installation off the roster takes the slot after the last member, as a
+  // pending join does.
   return rankHue(ranked.length + 1)
 }
 

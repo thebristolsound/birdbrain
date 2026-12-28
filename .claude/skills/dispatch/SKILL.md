@@ -781,6 +781,10 @@ not dispatch a second issue in the same cycle.
 ## 4. Reviewer pre-pass — after every agent push, and after CI reports
 
 Run `birdbrain-reviewer` on the PR after you open it and after every feedback-response push.
+The cycle that opened the PR stops once it is open and labelled: the dispatch was its one paid
+action (section 1), and CI on the new head has not finished ("Wait for CI first", below). The
+pre-gate wakes the next fire for a head that has no verdict, unless `main` is red or the PR is
+parked, and that fire runs the pre-pass.
 A head someone outside the trust list pushed is owed no pre-pass ("Session rules"): do not
 review it, name the push in the report, and act on the PR again only for the maintainer's
 activity after that push. Skip if the current head commit already has a pre-pass comment, and
@@ -791,6 +795,9 @@ the sha is not left without a status, and move on.
 **Take the cycle claim first** (section 2). The reviewer is one of the two actions that needs one,
 and the `pending` status below is not a substitute: it is a signal to humans, not a lock between
 sessions.
+
+Ask the reviewer for no file except the verdict comment: its full report is that comment's
+collapsed block.
 
 ### The verdict is a commit status, not just a comment
 
@@ -971,8 +978,9 @@ the previous round's test findings.
 
 Brief it with the PR number, the pinned sha and the head branch, and tell it to post nothing,
 to read the `Test reliability` check's report from CI when the `probe` job on the pinned sha
-succeeded and to run the probe itself otherwise (pending, failed, cancelled or absent), and to
-leave the tree clean. Then merge the two reports into the one verdict: `request changes` when
+succeeded and to run the probe itself otherwise (pending, failed, cancelled or absent), to
+leave the tree clean, and to return its report as its final message. Ask it for no report file.
+Then merge the two reports into the one verdict: `request changes` when
 either has a blocking finding, the five top-layer findings chosen from both by severity, and its
 full report after the reviewer's inside the same collapsed block, under a `Test pass` line. Its
 friction notes join the reviewer's.

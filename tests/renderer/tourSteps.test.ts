@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
+import { RETRO_MAX_CAPTURES } from '@shared/constants'
 import { MAC_PLATFORM, restorePlatform, stubPlatform } from './platformStub'
 import {
   ALL_CHAPTERS,
@@ -92,6 +93,41 @@ describe('tourSteps', () => {
         'Emails, wallets, panel IPs — matches are highlighted across every capture.'
       )
     }
+  })
+
+  it.each([
+    {
+      demoCase: true,
+      captures:
+        'The evidence locker. This demo case already holds three captures; every page you log ' +
+        'lands in the same list, and the viewer on the right shows the saved screenshot and page.'
+    },
+    {
+      demoCase: false,
+      captures:
+        'The evidence locker. Every page you log lands in the list on the left; the viewer on ' +
+        'the right shows the saved screenshot and page.'
+    }
+  ])('claims only what the app does, with demoCase $demoCase', ({ demoCase, captures }) => {
+    const steps = tourSteps('case', { demoCase })
+    const screenBody = (name: string) => steps.find((step) => step.screen === name)?.body
+    const markBody = (target: string) => steps.find((step) => step.target === target)?.body
+
+    expect(screenBody('Captures')).toBe(captures)
+    expect(markBody('caseswitcher')).toBe(
+      'Selectors belong to this Case. Tags are shared by all your Cases. Click the name for its ' +
+        'menu, where Switch Case… changes cases.'
+    )
+    expect(screenBody('Signals')).toBe(
+      'The watchlist. Define a Selector for an email, wallet, or IP. It is matched against the ' +
+        `Case's ${RETRO_MAX_CAPTURES} most recent Captures and every new one.`
+    )
+    expect(markBody('linkmap')).toBe(
+      'Notes, captures, selectors, and tags, connected by their mentions. Double-click a note ' +
+        'to open it.'
+    )
+    const opening = 'New Captures are hashed and recorded in a signed manifest — '
+    expect(steps.at(-1)?.body?.slice(0, opening.length)).toBe(opening)
   })
 
   it('walks the case chapter through the four screens in order', () => {

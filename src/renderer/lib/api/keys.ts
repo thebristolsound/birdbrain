@@ -20,8 +20,8 @@ export const queryKeys = {
   captureMethodFacts: (captureId: string) => ['captures', 'methodFacts', captureId] as const,
   captureTrustedTime: (captureId: string) => ['captures', 'trustedTime', captureId] as const,
   captureHeld: (captureId: string) => ['captures', 'held', captureId] as const,
-  captureMatchingSelectors: (captureId: string) =>
-    ['captures', 'matchingSelectors', captureId] as const,
+  captureMatchingSelectorsForCase: (caseId: string) =>
+    ['captures', 'matchingSelectors', caseId] as const,
   captureCounts: ['captureCounts'] as const,
   captureFavorites: (caseId: string) => ['captures', 'favorites', caseId] as const,
   search: (caseId: string, query: string) => ['search', caseId, query] as const,

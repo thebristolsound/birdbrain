@@ -348,6 +348,38 @@ function validateExportEntry(
   return { entry }
 }
 
+// The files an empty manifest leaves unaccounted for. The export puts every file
+// of an Exhibit in a subfolder, and no document of the package.
+function subfolderFault(artifacts: ReadonlyArray<{ path: string }>): string | undefined {
+  const paths = artifacts.map(({ path }) => path).filter((path) => path.includes('/'))
+  if (paths.length === 0) return undefined
+  return (
+    'manifest.jsonl holds no entries, but evidence.json lists files in a subfolder: ' +
+    [...new Set(paths)].sort().join(', ')
+  )
+}
+
+// Why the export entry beside an empty manifest is not a statement about this
+// Case, if it is not. The entry's own fields are signed; `indexedCaseId` is not.
+// The export refuses a selection of nothing, so an entry that declares one was
+// never signed for a Case that held no evidence, whatever `captureIds` holds.
+function caseFault(entry: ExportEntry, indexedCaseId: unknown): string | undefined {
+  if (entry.scope === 'selection') {
+    return (
+      'manifest.jsonl holds no entries, but export-entry.json declares a selection of ' +
+      'exhibits, so entries were removed from the chain'
+    )
+  }
+  if (entry.caseId === '') return 'export-entry.json names no Case'
+  if (typeof indexedCaseId !== 'string' || indexedCaseId === '') {
+    return 'evidence.json names no Case'
+  }
+  if (entry.caseId !== indexedCaseId) {
+    return `export-entry.json names Case ${entry.caseId}, but evidence.json names Case ${indexedCaseId}`
+  }
+  return entry.timestamp === '' ? 'export-entry.json states no time' : undefined
+}
+
 // Every other member chain beside the manifest, and every lineage chain under
 // the lineage directory, by the names the Package Layout gives them. A file
 // the layout does not name is not read as a chain.
@@ -725,8 +757,10 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   let selectionIds: Set<string> | undefined
   // The signed statement of what the package contained when it was sealed.
   let signedPackageHash: string | undefined
-  // Whether that statement verified, so that its signature covers the chain.
-  let exportEntryVerified = false
+  // The entry once it verified, so that its signature covers the chain.
+  let exportEntry: ExportEntry | undefined
+  // Its row, which the empty-chain checks below change.
+  const exportEntryRow: PackageCheck = { name: 'export entry', status: 'pass' }
   const exportEntryPath = join(dir, PACKAGE_ROOT_FILES.exportEntry)
   const exportEntryPresent = existsSync(exportEntryPath)
   if (exportEntryPresent) {
@@ -758,8 +792,8 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           ? { pass: false, checks }
           : { pass: false, checks, unsupported: { reason } }
       } else {
-        add('export entry', 'pass')
-        exportEntryVerified = true
+        checks.push(exportEntryRow)
+        exportEntry = validated.entry
         const { scope, captureIds } = validated.entry
         signedPackageHash = validated.entry.packageHash
         if (scope === 'selection' && captureIds !== undefined) {
@@ -799,6 +833,8 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // Untrusted index: parsed for structure, used ONLY to detect index edits and
   // to help LOCATE timestamp files (§7.3). Never used to decide what to check.
   let evidence: ReturnType<typeof EvidencePackageSchema.parse> | undefined
+  // `case.id` as the index states it, which the schema does not read.
+  let indexedCaseId: unknown
   const evidencePath = join(dir, PACKAGE_ROOT_FILES.evidenceIndex)
   if (!existsSync(evidencePath)) {
     add('evidence.json present', 'fail', 'evidence.json missing from package')
@@ -810,6 +846,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
       add('evidence.json valid', 'fail', `evidence.json invalid: ${(err as Error).message}`)
     }
     if (raw !== undefined) {
+      indexedCaseId = (raw as { case?: { id?: unknown } | null } | null)?.case?.id
       const result = EvidencePackageSchema.safeParse(raw)
       if (result.success) {
         evidence = result.data
@@ -821,6 +858,21 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           `evidence.json invalid: ${result.error.issues[0]?.message}`
         )
       }
+    }
+  }
+
+  // With entries in the manifest, `prevHash` ties the export entry to them. An
+  // empty one leaves nothing to tie, so the entry must name the Case the index
+  // names, or the first export entry of any Case would do (#2475). An index that
+  // did not parse has its own FAIL above, so its files are not looked at here.
+  const firstEntry = !isShared && shippedEntries.length === 0 ? exportEntry : undefined
+  if (firstEntry) {
+    const faults = [
+      subfolderFault(evidence?.artifacts ?? []),
+      caseFault(firstEntry, indexedCaseId)
+    ].filter((fault) => fault !== undefined)
+    if (faults.length > 0) {
+      Object.assign(exportEntryRow, { status: 'fail', reason: faults.join('; ') })
     }
   }
 
@@ -850,8 +902,12 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // every package this build and later seal. An unreadable evidence.json gets
   // no era row at all — the era is its statement to make, and its own FAIL
   // above already stands.
-  if (evidence && !exportEntryPresent) {
-    if (evidence.schemaVersion >= EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION) {
+  //
+  // A Shared Case carries that anchor (#2658). Birdbrain wrote export entries
+  // before it wrote Shared Cases, so a package that shows any sign of one was
+  // sealed with an export entry, whatever its index states or fails to state.
+  if (!exportEntryPresent) {
+    if (evidence && evidence.schemaVersion >= EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION) {
       add(
         'export entry',
         'fail',
@@ -859,7 +915,24 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           `${evidence.schemaVersion}, and every package at or above version ` +
           `${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} was sealed with a signed export entry`
       )
-    } else {
+    } else if (isShared) {
+      add(
+        'export entry',
+        'fail',
+        'export-entry.json missing from package: every Shared Case package was sealed with a ' +
+          'signed export entry, so the file was removed, and entries may have been removed from ' +
+          'the end of the chain'
+      )
+    } else if (evidence && chain.valid && shippedEntries.length === 0) {
+      // An empty chain with nothing signed beside it is missing input, not a
+      // Case that held no evidence: only an export entry can say that (#2475).
+      add(
+        'export entry',
+        'fail',
+        'manifest.jsonl holds no entries and the package has no export-entry.json, so nothing ' +
+          'signed states what the Case held at export'
+      )
+    } else if (evidence) {
       add(
         'export entry',
         'skip',
@@ -1568,12 +1641,23 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   }
 
   const pass = !checks.some((c) => c.status === 'fail')
+  // The package of a Case that held no evidence (#2475): its export entry is the
+  // first entry of the chain, so it covers an empty manifest and nothing was cut
+  // off. Said only once every check passed, because an emptied package can hold
+  // the genuine first export entry of its Case, and `package hash` or the index
+  // rows are what fail it. The Case and the time come from the signed entry: the
+  // Case it was compared with is the unsigned index's.
+  if (pass && firstEntry) {
+    exportEntryRow.reason =
+      'the Case held no evidence at export. The signed entry names Case ' +
+      `${firstEntry.caseId} and the time ${firstEntry.timestamp}`
+  }
   // Read from the version, not from the `signature` field: the schema allows
   // that field on a version 1 entry, where the chain walk never checks it, so a
   // forger could add a meaningless one. From version 2 up a chain that verified
   // has checked every signature.
   const holdsSignedEntry = entries.some(({ schemaVersion }) => schemaVersion >= 2)
-  if (pass && !holdsSignedEntry && !exportEntryVerified) {
+  if (pass && !holdsSignedEntry && !exportEntry) {
     const reason =
       'no check failed, but no entry in manifest.jsonl is signed, so anyone could have ' +
       'written the chain'

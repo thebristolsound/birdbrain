@@ -12,7 +12,7 @@ import {
   UNREADABLE_CODE,
   type RestoreNotice
 } from '@renderer/components/settings/db/DatabaseCopies'
-import type { OrphanReport } from '@shared/ipc'
+import type { NoteDriftReport, OrphanReport } from '@shared/ipc'
 import { Button, failedRead } from '@renderer/components/ui'
 import {
   dbIsOpenQueryOptions,
@@ -53,7 +53,8 @@ const CONFIRM_LABELS: Record<string, string> = {
   restore: 'Choose file...',
   'restore-snapshot': 'Restore',
   purge: 'Purge',
-  'orphans-clean': 'Clean'
+  'orphans-clean': 'Clean',
+  'notes-repair': 'Repair'
 }
 
 // How a restore's confirmation starts: a restore copies the open database first, and with none
@@ -71,6 +72,32 @@ function copyNote(databaseOpen: boolean | undefined): string {
         'undo this.'
 }
 
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+// Null when nothing differs, which is the only state "No Notes need repair." may describe.
+function driftFound({ drifted, unrepairable, inSharedCases }: NoteDriftReport): string | null {
+  const parts: string[] = []
+  if (drifted.length > 0) parts.push(`Found ${plural(drifted.length, 'Note')} to repair.`)
+  if (unrepairable.length > 0) {
+    const ids = unrepairable.map(({ id }) => id || 'a row with no id').join(', ')
+    parts.push(`${plural(unrepairable.length, 'Note')} cannot be repaired: ${ids}.`)
+  }
+  if (inSharedCases === 1) parts.push('1 Note in a Shared Case differs and is left as it is.')
+  if (inSharedCases > 1) {
+    parts.push(`${inSharedCases} Notes in Shared Cases differ and are left as they are.`)
+  }
+  return parts.length > 0 ? parts.join(' ') : null
+}
+
+function skippedCases(n: number): string {
+  if (n === 0) return ''
+  return n === 1
+    ? ' 1 Case was left unchanged, because it holds a Note that cannot be repaired.'
+    : ` ${n} Cases were left unchanged, because each holds a Note that cannot be repaired.`
+}
+
 function UtilCard({
   title,
   description,
@@ -80,7 +107,7 @@ function UtilCard({
   children
 }: {
   title: string
-  description: string
+  description?: string
   result?: UtilityResult
   // Shown in place of the plain result line, unless `showResult` keeps that line below it.
   notice?: ReactNode
@@ -89,8 +116,10 @@ function UtilCard({
 }) {
   return (
     <div className="rounded-lg border border-border p-4">
-      <div className="mb-1 text-sm font-semibold text-text-primary">{title}</div>
-      <p className="mb-3 text-xs text-text-muted">{description}</p>
+      <div className={`${description ? 'mb-1' : 'mb-3'} text-sm font-semibold text-text-primary`}>
+        {title}
+      </div>
+      {description && <p className="mb-3 text-xs text-text-muted">{description}</p>}
       <div className="flex items-center gap-3">{children}</div>
       {notice && <div className="mt-3">{notice}</div>}
       {(!notice || showResult) && result && (
@@ -115,6 +144,8 @@ export function DbUtilities() {
     purgeArchived,
     findOrphans,
     cleanOrphans,
+    findDriftedNotes,
+    repairDriftedNotes,
     backup,
     restore,
     restoreSnapshot,
@@ -148,6 +179,9 @@ export function DbUtilities() {
 
   // Orphan state
   const [orphanReport, setOrphanReport] = useState<OrphanReport | null>(null)
+
+  // What the last check of the Notes found
+  const [noteReport, setNoteReport] = useState<NoteDriftReport | null>(null)
 
   // Export state
   const [exportTable, setExportTable] = useState('cases')
@@ -252,6 +286,47 @@ export function DbUtilities() {
     } catch (err) {
       setResult('orphans', {
         message: err instanceof Error ? err.message : 'Clean failed',
+        type: 'error'
+      })
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  async function handleCheckNotes() {
+    setLoading('notes')
+    try {
+      const report = await findDriftedNotes.mutateAsync()
+      setNoteReport(report)
+      const found = driftFound(report)
+      setResult('notes', {
+        message: found ?? 'No Notes need repair.',
+        type: found ? 'error' : 'success'
+      })
+    } catch (err) {
+      setNoteReport(null)
+      setResult('notes', {
+        message: err instanceof Error ? err.message : 'Check failed',
+        type: 'error'
+      })
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  async function handleRepairNotes() {
+    setLoading('notes-repair')
+    try {
+      const result = await repairDriftedNotes.mutateAsync()
+      setNoteReport(null)
+      setResult('notes', {
+        message:
+          `Repaired ${plural(result.notesRepaired, 'Note')}.` + skippedCases(result.casesSkipped),
+        type: result.casesSkipped === 0 ? 'success' : 'error'
+      })
+    } catch (err) {
+      setResult('notes', {
+        message: err instanceof Error ? err.message : 'Repair failed',
         type: 'error'
       })
     } finally {
@@ -382,7 +457,7 @@ export function DbUtilities() {
 
       <UtilCard
         title="Rebuild FTS Indexes"
-        description="Drop and rebuild full-text search indexes for captures and notes."
+        description="Rebuilds search for Captures and Notes."
         result={results.fts}
       >
         <Button variant="outline" size="sm" onClick={handleRebuildFts} disabled={loading !== null}>
@@ -390,11 +465,7 @@ export function DbUtilities() {
         </Button>
       </UtilCard>
 
-      <UtilCard
-        title="Purge Archived Cases"
-        description="Permanently delete all archived cases and their captures from the database."
-        result={results.purge}
-      >
+      <UtilCard title="Purge Archived Cases" result={results.purge}>
         <button
           onClick={() =>
             setConfirm({
@@ -402,7 +473,7 @@ export function DbUtilities() {
               key: 'purge',
               title: 'Purge Archived Cases',
               message:
-                'This will permanently delete ALL archived cases, their captures, tags, selectors, and notes. This cannot be undone.',
+                'Deletes every archived Case from the database with all its records: Captures, Exhibits, Selectors, Notes, pooled files and the rest. Tags and the files on disk stay. This cannot be undone.',
               action: handlePurge
             })
           }
@@ -413,12 +484,14 @@ export function DbUtilities() {
         </button>
       </UtilCard>
 
-      <UtilCard
-        title="Find & Clean Orphans"
-        description="Scan for DB records with missing files and files with no DB record."
-        result={results.orphans}
-      >
-        <Button variant="outline" size="sm" onClick={handleScanOrphans} disabled={loading !== null}>
+      <UtilCard title="Find & Clean Orphans" result={results.orphans}>
+        <Button
+          variant="outline"
+          size="sm"
+          title="Finds Captures whose files are missing, and files no record names."
+          onClick={handleScanOrphans}
+          disabled={loading !== null}
+        >
           {loading === 'orphans' ? 'Scanning...' : 'Scan'}
         </Button>
         {orphanReport &&
@@ -429,7 +502,7 @@ export function DbUtilities() {
                   open: true,
                   key: 'orphans-clean',
                   title: 'Clean Orphans',
-                  message: `This will remove ${orphanReport.dbOrphans.length} orphaned DB record(s) and ${orphanReport.fileOrphans.length} orphaned file(s). This cannot be undone.`,
+                  message: `Removes ${plural(orphanReport.dbOrphans.length, 'Capture record')} and ${plural(orphanReport.fileOrphans.length, 'file')}, and writes no deletion entry to the Manifest. This cannot be undone.`,
                   action: handleCleanOrphans
                 })
               }
@@ -442,8 +515,38 @@ export function DbUtilities() {
       </UtilCard>
 
       <UtilCard
+        title="Repair Notes"
+        description="Finds Notes whose stored plain text or Mentions no longer match the Note."
+        result={results.notes}
+      >
+        <Button variant="outline" size="sm" onClick={handleCheckNotes} disabled={loading !== null}>
+          {loading === 'notes' ? 'Checking...' : 'Check Notes'}
+        </Button>
+        {noteReport && noteReport.drifted.length > 0 && (
+          <button
+            onClick={() =>
+              setConfirm({
+                open: true,
+                key: 'notes-repair',
+                title: 'Repair Notes',
+                message:
+                  `Rewrites the stored plain text and Mentions of ${plural(noteReport.drifted.length, 'Note')} ` +
+                  `from the ${noteReport.drifted.length === 1 ? 'Note itself' : 'Notes themselves'}. ` +
+                  'Words that are only in the stored plain text are lost. This cannot be undone.',
+                action: handleRepairNotes
+              })
+            }
+            disabled={loading !== null}
+            className="rounded-lg border border-danger-line px-3 py-1.5 text-xs text-danger-fg hover:bg-danger-surface disabled:opacity-50"
+          >
+            {loading === 'notes-repair' ? 'Repairing...' : 'Repair'}
+          </button>
+        )}
+      </UtilCard>
+
+      <UtilCard
         title="Backup Database"
-        description="Copy the database file to a location of your choice."
+        description="Copies the database file alone, without capture files or Manifests."
         result={results.backup}
       >
         <Button variant="outline" size="sm" onClick={handleBackup} disabled={loading !== null}>
@@ -453,7 +556,7 @@ export function DbUtilities() {
 
       <UtilCard
         title="Restore Database"
-        description="Replace the current database with a backup file. Requires app restart."
+        description="Replace the current database with a backup file. Restart Birdbrain after restoring a copy from an older version."
         result={results.restore}
         notice={restoreResultFor('restore')}
         showResult={restoreNotice?.cancelled}
@@ -500,11 +603,7 @@ export function DbUtilities() {
         {restoreResultFor('snapshots')}
       </DatabaseCopiesCard>
 
-      <UtilCard
-        title="Export Table"
-        description="Export a table's contents to CSV or JSON."
-        result={results.export}
-      >
+      <UtilCard title="Export Table" result={results.export}>
         <select
           aria-label="Table to export"
           value={exportTable}

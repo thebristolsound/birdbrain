@@ -11,18 +11,22 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeSync
 } from 'node:fs'
 import { copyFile, open } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import {
+  holdsSnapshot,
   isIntactDatabase,
   isRestorableSnapshot,
+  listSnapshots,
   restoreSnapshotFileAsync,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
 import type {
   DbRecoveryCopyFailure,
+  DbRecoveryEmptyStartResult,
   DbRecoveryKeepResult,
   DbRecoveryRestoreResult,
   DbRecoveryStartResult
@@ -31,19 +35,33 @@ import type {
 // Startup recovery (#1739). A database file that is present and fails
 // `isIntactDatabase` must never reach `initDatabase`: SQLite opens a
 // zero-length file as a new database, and migrating that builds an empty
-// schema where the operator's Cases were.
+// schema where the operator's Cases were. Nor must a file that is gone while a
+// snapshot of it is stored (#429): a new database there looks like a new install.
 
-export type StartupDatabaseState = 'missing' | 'intact' | 'unreadable' | 'restore_ended'
+/** The launches that open the recovery window in place of the database. */
+export type RecoveryLaunch = 'unreadable' | 'missing' | 'restore_ended'
+
+export type StartupDatabaseState = 'first_launch' | 'intact' | RecoveryLaunch
 
 /**
- * What startup found at `dbPath`. `missing` is a first launch and creates a
- * database; `unreadable` is a file that is there and is not one. `restore_ended`
- * is the marker of a restore that ended a recovery on an earlier launch: it comes
- * first, because that restore can leave a file that passes the check, or no file.
+ * Whether a file is at `path`. It throws when it cannot tell, and no caller may take that
+ * for "no file": `existsSync` answers false for every failure.
+ */
+export function isFileThere(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false }) !== undefined
+}
+
+/**
+ * What startup found at `dbPath`. `first_launch` is no file and no stored snapshot, and
+ * creates a database; `missing` is no file where a snapshot shows there was one (#429).
+ * `unreadable` is a file that is there and is not a database. `restore_ended` is the marker
+ * of a restore that ended a recovery on an earlier launch: it comes first, because that
+ * restore can leave a file that passes the check, or no file. Throws when it cannot tell
+ * whether there is a file or a snapshot, and startup then creates nothing.
  */
 export function startupDatabaseState(dbPath: string): StartupDatabaseState {
   if (existsSync(restoreEndedMarkerPath(dbPath))) return 'restore_ended'
-  if (!existsSync(dbPath)) return 'missing'
+  if (!isFileThere(dbPath)) return holdsSnapshot(dbPath) ? 'missing' : 'first_launch'
   return isIntactDatabase(dbPath) ? 'intact' : 'unreadable'
 }
 
@@ -76,17 +94,21 @@ export function sha256OfFile(path: string): Promise<string> {
  * Whether the copy at `copy` holds the file at `dbPath` and each sidecar as they are now:
  * the same bytes, and a sidecar on one side only is a difference. `unreadable` is a file
  * that is there and could not be read, which no caller may take for `same`.
+ *
+ * `mainKept` false is a copy of leftover sidecars alone, and `copy` null is no copy, because
+ * there was nothing to keep: a file there now that was not kept is then a difference.
  */
 async function compareWithLive(
-  copy: string,
-  dbPath: string
+  copy: string | null,
+  dbPath: string,
+  mainKept = copy !== null
 ): Promise<'same' | 'different' | 'unreadable'> {
   try {
     for (const suffix of ['', ...SIDECAR_SUFFIXES]) {
-      const kept = existsSync(`${copy}${suffix}`)
-      const live = existsSync(`${dbPath}${suffix}`)
+      const kept = copy !== null && (suffix !== '' || mainKept) && existsSync(`${copy}${suffix}`)
+      const live = mainKept ? existsSync(`${dbPath}${suffix}`) : isFileThere(`${dbPath}${suffix}`)
       if (!kept || !live) {
-        if (suffix === '' || kept !== live) return 'different'
+        if ((suffix === '' && mainKept) || kept !== live) return 'different'
         continue
       }
       if ((await sha256OfFile(`${copy}${suffix}`)) !== (await sha256OfFile(`${dbPath}${suffix}`))) {
@@ -97,6 +119,21 @@ async function compareWithLive(
   } catch {
     return 'unreadable'
   }
+}
+
+// The size and modification time of the file at `dbPath` and of each sidecar. A look that fails
+// gives its error code: a file that cannot be examined has not changed by that alone.
+function liveStamps(dbPath: string): string {
+  return ['', ...SIDECAR_SUFFIXES]
+    .map((suffix) => {
+      try {
+        const found = statSync(`${dbPath}${suffix}`, { bigint: true, throwIfNoEntry: false })
+        return found ? `${found.size}@${found.mtimeNs}` : 'none'
+      } catch (err) {
+        return String((err as NodeJS.ErrnoException).code)
+      }
+    })
+    .join()
 }
 
 /** The marker a recovery that ended leaves beside the database, in the data folder. */
@@ -138,7 +175,7 @@ function writeRestoreEndedMarker(dbPath: string, copy: string, now: Date = new D
   }
 }
 
-/** Thrown when the unreadable file could not be copied to the snapshot folder. */
+/** Thrown when the unreadable file, or a leftover log, could not be copied to the folder. */
 export class UnreadableCopyError extends Error {
   readonly failure: DbRecoveryCopyFailure
 
@@ -218,23 +255,18 @@ function clearAbandonedStaging(dir: string): void {
 }
 
 /**
- * Copy the file at `dbPath`, and any sidecar beside it, into the snapshot
- * folder, and return the copy's path. Each copy is flushed to disk, read back
- * and compared with its source under a staging name; only once every one
- * matches do they take their names, the sidecars before the file. A copy that
- * fails is removed.
- *
- * `reuse` is the copy an earlier call made: when it still holds the bytes at
- * `dbPath` and of each sidecar, and has no sidecar the file lacks, it is returned
- * and nothing is written, so a second restore attempt does not store the file twice.
+ * Copy the files at `dbPath` with each suffix of `suffixes` into the snapshot folder, and
+ * return the path the copies share, without a suffix. Each copy is flushed to disk, read back
+ * and compared with its source under a staging name; only once every one matches do they take
+ * their names, the last suffix first. A copy that fails is removed. A sidecar in
+ * `ifThere` is left out when it is not there; any other file that is not there is a failure.
  */
-export async function keepUnreadableDatabase(
+async function keepFiles(
   dbPath: string,
-  reuse: string | null = null,
-  now: Date = new Date()
+  suffixes: readonly string[],
+  ifThere: readonly string[],
+  now: Date
 ): Promise<string> {
-  if (reuse && (await compareWithLive(reuse, dbPath)) === 'same') return reuse
-
   const dir = snapshotDirFor(dbPath)
   const stamp = now.toISOString().replace(/[:.]/g, '-')
   const target = join(dir, `${UNREADABLE_COPY_PREFIX}${stamp}.db`)
@@ -243,9 +275,9 @@ export async function keepUnreadableDatabase(
   try {
     mkdirSync(dir, { recursive: true })
     clearAbandonedStaging(dir)
-    for (const suffix of ['', ...SIDECAR_SUFFIXES]) {
+    for (const suffix of suffixes) {
       const source = `${dbPath}${suffix}`
-      if (suffix && !existsSync(source)) continue
+      if (ifThere.includes(suffix) && !existsSync(source)) continue
       const copy = `${target}${suffix}`
       const staged = `${copy}${STAGING_SUFFIX}`
       await copyAndProve(source, staged, suffix || 'the database file', written)
@@ -263,6 +295,44 @@ export async function keepUnreadableDatabase(
     throw new UnreadableCopyError(err)
   }
   return target
+}
+
+/**
+ * Copy the file at `dbPath`, and any sidecar beside it, into the snapshot
+ * folder, and return the copy's path. `keepFiles` says how each copy is proved.
+ *
+ * `reuse` is the copy an earlier call made: when it still holds the bytes at
+ * `dbPath` and of each sidecar, and has no sidecar the file lacks, it is returned
+ * and nothing is written, so a second restore attempt does not store the file twice.
+ */
+export async function keepUnreadableDatabase(
+  dbPath: string,
+  reuse: string | null = null,
+  now: Date = new Date()
+): Promise<string> {
+  if (reuse && (await compareWithLive(reuse, dbPath)) === 'same') return reuse
+  return keepFiles(dbPath, ['', ...SIDECAR_SUFFIXES], SIDECAR_SUFFIXES, now)
+}
+
+/**
+ * Copy the sidecars a database that is gone left beside `dbPath`, and return the path the
+ * copies share, without a suffix: no file is at that path itself. Null, with nothing written,
+ * when there is neither. `reuse` is as in `keepUnreadableDatabase`.
+ */
+export async function keepLeftoverLogs(
+  dbPath: string,
+  reuse: string | null = null,
+  now: Date = new Date()
+): Promise<string | null> {
+  let logs: string[]
+  try {
+    logs = SIDECAR_SUFFIXES.filter((suffix) => isFileThere(`${dbPath}${suffix}`))
+  } catch (err) {
+    throw new UnreadableCopyError(err)
+  }
+  if (logs.length === 0) return null
+  if (reuse && (await compareWithLive(reuse, dbPath, false)) === 'same') return reuse
+  return keepFiles(dbPath, logs, [], now)
 }
 
 // `marker`: the marker of a recovery that ended could not be written or removed.
@@ -290,6 +360,13 @@ export function startupRecoveryFailure(
 
 type RecoveryEnded = Extract<DbRecoveryKeepResult, { status: 'ended' }>
 
+// What a call kept before it may replace anything. `path` is null when nothing was there to
+// keep, and `main` is false when no database file was, so `path` then names sidecars alone.
+interface Kept {
+  path: string | null
+  main: boolean
+}
+
 /** Thrown by a recovery call made while a `keep` or a `restore` of that recovery runs. */
 export class RecoveryBusyError extends Error {
   constructor() {
@@ -300,21 +377,27 @@ export class RecoveryBusyError extends Error {
 
 export interface UnreadableDatabaseRecovery {
   /**
-   * Checks that the file is still unreadable, checks the chosen snapshot, then copies the
-   * unreadable file. Replaces nothing.
+   * Checks that the file does not read, checks the chosen snapshot, then copies the
+   * unreadable file, or the sidecars left where a file is gone. Replaces nothing.
    */
   keep(fileName: string): Promise<DbRecoveryKeepResult>
-  /** Runs `keep`, then restores the snapshot over the unreadable file. */
+  /** Runs `keep`, then restores the snapshot over the unreadable file, or where none is. */
   restore(fileName: string): Promise<DbRecoveryRestoreResult>
   /**
    * After a restore that ended a recovery on an earlier launch: removes the marker so that
    * startup opens the file as it is. Replaces nothing.
    */
   startAsIs(): DbRecoveryStartResult
+  /**
+   * With no database file, on a `missing` launch or, while a snapshot is stored, on a
+   * `restore_ended` one: keeps leftover sidecars, removes them, and lets startup create an
+   * empty database (#429). It never creates or replaces the file.
+   */
+  startEmpty(): Promise<DbRecoveryEmptyStartResult>
 }
 
 /**
- * The recovery of one unreadable database, for one launch. `restore` cannot
+ * The recovery of one unreadable or missing database, for one launch. `restore` cannot
  * reach the replace without the copy: it runs the copy step itself, which costs
  * nothing when the copy is already there.
  *
@@ -325,11 +408,17 @@ export interface UnreadableDatabaseRecovery {
  * be tried again. The recovery that ends leaves a marker, so that the next launch
  * opens the window whatever the file is by then.
  *
- * `afterEndedRestore` is that next launch. The operator chooses there between a
- * restore and the file as it is, so a file that reads is copied and restored over
- * like any other, and `startAsIs` is offered.
+ * `launch` is why the window opened. `restore_ended` is that next launch. The
+ * operator chooses there between a restore and the file as it is, so a file that
+ * reads is copied and restored over like any other, and `startAsIs` is offered.
  *
- * `keep` and `restore` wait on the disk, so the window can call again before one
+ * `missing` is a launch that found no file (#429). While there is none, there and on
+ * a `restore_ended` launch, a restore has only leftover sidecars to keep, and stops
+ * when a file or a sidecar that was not kept is there before the replace. One that
+ * fails after its last check ends the recovery and writes no marker, because the
+ * marker names a copy of a database. `startEmpty` is offered there too.
+ *
+ * `keep`, `restore` and `startEmpty` wait on the disk, so the window can call again before one
  * answers. Until it does, every call is refused with `RecoveryBusyError` and
  * touches no file: a call that queued instead could run after a restore that
  * let startup open the database.
@@ -337,9 +426,9 @@ export interface UnreadableDatabaseRecovery {
 export function createUnreadableDatabaseRecovery(
   dbPath: string,
   onError: (step: RecoveryStep, err: unknown) => void = () => {},
-  afterEndedRestore = false
+  launch: RecoveryLaunch = 'unreadable'
 ): UnreadableDatabaseRecovery {
-  let keptCopy: string | null = null
+  let lastKept: Kept | null = null
   let ended: RecoveryEnded | null = null
   let running = false
 
@@ -354,12 +443,18 @@ export function createUnreadableDatabaseRecovery(
   }
 
   // Stored before anything that can throw runs, and the marker before the result is returned.
-  const end = (copy: string, err: unknown): RecoveryEnded => {
-    const result: RecoveryEnded = (ended = { status: 'ended', keptCopyPath: copy })
-    try {
-      writeRestoreEndedMarker(dbPath, copy)
-    } catch (markerErr) {
-      onError('marker', markerErr)
+  const end = ({ path, main }: Kept, err: unknown): RecoveryEnded => {
+    const log = path && SIDECAR_SUFFIXES.map((s) => `${path}${s}`).find((copy) => existsSync(copy))
+    const result: RecoveryEnded = (ended = {
+      status: 'ended',
+      keptCopyPath: main ? path : (log ?? null)
+    })
+    if (path && main) {
+      try {
+        writeRestoreEndedMarker(dbPath, path)
+      } catch (markerErr) {
+        onError('marker', markerErr)
+      }
     }
     onError('restore', err)
     return result
@@ -373,73 +468,158 @@ export function createUnreadableDatabaseRecovery(
     }
   }
 
-  // The copy's path, or the result that stops the call before anything is replaced.
+  const copyFailed = (err: unknown): Extract<DbRecoveryKeepResult, { status: 'copy_failed' }> => {
+    onError('copy', err)
+    const cause = err instanceof UnreadableCopyError ? err.failure : 'unknown'
+    return { status: 'copy_failed', cause }
+  }
+
+  const keepLogs = async (): Promise<Kept> => {
+    const reuse = lastKept?.main ? null : (lastKept?.path ?? null)
+    return (lastKept = { path: await keepLeftoverLogs(dbPath, reuse), main: false })
+  }
+
+  const keepDatabase = async (): Promise<Kept> => {
+    const reuse = lastKept?.main ? lastKept.path : null
+    return (lastKept = { path: await keepUnreadableDatabase(dbPath, reuse), main: true })
+  }
+
+  // Compares what was kept with the live files. The answer is a last look, for the caller to
+  // take with nothing awaited after it: whether they matched, and neither the file nor a
+  // sidecar has changed its size or modification time since before the comparison. The
+  // comparison waits on the disk for each file in turn, so one can be rewritten once it has
+  // been read.
+  const compareForReplace = async ({ path, main }: Kept): Promise<() => boolean> => {
+    const before = liveStamps(dbPath)
+    const matched = (await compareWithLive(path, dbPath, main)) === 'same'
+    return () => matched && liveStamps(dbPath) === before
+  }
+
+  // Whether a file is there that a replace would remove or cover and that has no copy. Only
+  // that a log's copy exists is checked: `compareForReplace` answers for what the copy holds.
+  const isUnkeptFileThere = ({ path }: Kept): boolean =>
+    isFileThere(dbPath) ||
+    SIDECAR_SUFFIXES.some(
+      (suffix) => isFileThere(`${dbPath}${suffix}`) && !(path && existsSync(`${path}${suffix}`))
+    )
+
+  // What was kept, or the result that stops the call before anything is replaced.
   const copyStep = async (
     fileName: string
-  ): Promise<string | Exclude<DbRecoveryKeepResult, { status: 'kept' }>> => {
+  ): Promise<
+    { status: 'copied'; kept: Kept } | Exclude<DbRecoveryKeepResult, { status: 'kept' }>
+  > => {
     if (ended) return ended
     // The launch check can fail for a cause that passes, and an older copy must not replace
     // a database that reads.
-    if (!afterEndedRestore && isIntactDatabase(dbPath)) return { status: 'readable' }
+    if (launch !== 'restore_ended' && isIntactDatabase(dbPath)) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
-      keptCopy = await keepUnreadableDatabase(dbPath, keptCopy)
+      const logsAlone = launch !== 'unreadable' && !isFileThere(dbPath)
+      return { status: 'copied', kept: await (logsAlone ? keepLogs() : keepDatabase()) }
     } catch (err) {
-      onError('copy', err)
-      const cause = err instanceof UnreadableCopyError ? err.failure : 'unknown'
-      return { status: 'copy_failed', cause }
+      return copyFailed(err)
     }
-    return keptCopy
   }
 
   const keep = async (fileName: string): Promise<DbRecoveryKeepResult> => {
     const copy = await copyStep(fileName)
-    return typeof copy === 'string' ? { status: 'kept' } : copy
+    return copy.status === 'copied' ? { status: 'kept' } : copy
   }
 
   const restore = async (fileName: string): Promise<DbRecoveryRestoreResult> => {
     const copy = await copyStep(fileName)
-    if (typeof copy !== 'string') return copy
+    if (copy.status !== 'copied') return copy
+    const { kept } = copy
     let readsAgain = false
     let replaceAllowed = false
     try {
       // Staging takes a while, so the file is looked at again before a live file goes.
       await restoreSnapshotFileAsync(dbPath, fileName, async () => {
-        if (!afterEndedRestore && isIntactDatabase(dbPath)) {
+        if (launch !== 'restore_ended' && isIntactDatabase(dbPath)) {
           readsAgain = true
           throw new Error('the database reads again')
         }
         // After the check, so a sidecar written while it ran is not removed uncopied.
-        if ((await compareWithLive(copy, dbPath)) !== 'same') {
+        const stillMatches = await compareForReplace(kept)
+        // Nothing is awaited from here to the replace. The comparison waits on the disk, so a
+        // log can have changed, or a file appeared, since it looked.
+        if (!stillMatches()) {
           throw new Error('the database no longer matches the copy kept of it')
+        }
+        if (!kept.main && isUnkeptFileThere(kept)) {
+          throw new Error('a file with no kept copy appeared where the database was')
         }
         replaceAllowed = true
       })
     } catch (err) {
       if (readsAgain) return { status: 'readable' }
-      if (replaceAllowed) return end(copy, err)
+      if (replaceAllowed) return end(kept, err)
       onError('restore', err)
       return { status: 'restore_failed' }
     }
     if (!isIntactDatabase(dbPath)) {
-      return end(copy, new Error('the restored file is not a readable database'))
+      return end(kept, new Error('the restored file is not a readable database'))
     }
-    if (afterEndedRestore) removeMarker()
+    if (launch === 'restore_ended') removeMarker()
     return { status: 'restored' }
   }
 
   const startAsIs = (): DbRecoveryStartResult => {
     if (running) throw new RecoveryBusyError()
     if (ended) return ended
-    if (!afterEndedRestore) return { status: 'not_offered' }
+    if (launch !== 'restore_ended') return { status: 'not_offered' }
     if (!isIntactDatabase(dbPath)) return { status: 'unreadable' }
     removeMarker()
+    return { status: 'started' }
+  }
+
+  // The answer to an empty start when a file is there, or null when none is.
+  const answerForFile = (): Extract<
+    DbRecoveryEmptyStartResult,
+    { status: 'readable' | 'file_present' }
+  > | null => {
+    if (!isFileThere(dbPath)) return null
+    const reads = launch === 'missing' && isIntactDatabase(dbPath)
+    return { status: reads ? 'readable' : 'file_present' }
+  }
+
+  const startEmpty = async (): Promise<DbRecoveryEmptyStartResult> => {
+    if (ended) return ended
+    if (launch === 'unreadable') return { status: 'not_offered' }
+    const found = answerForFile()
+    if (found) return found
+    if (launch === 'restore_ended' && listSnapshots(dbPath).length === 0) {
+      return { status: 'not_offered' }
+    }
+    let kept: Kept
+    try {
+      kept = await keepLogs()
+    } catch (err) {
+      return copyFailed(err)
+    }
+    const stillMatches = await compareForReplace(kept)
+    // Nothing is awaited from here on. A file that came back is answered first, because a log
+    // that no longer matches is then most likely its own.
+    const appeared = answerForFile()
+    if (appeared) return appeared
+    if (!stillMatches() || isUnkeptFileThere(kept)) {
+      return copyFailed(new Error('a leftover log no longer matches the copy kept of it'))
+    }
+    try {
+      for (const suffix of SIDECAR_SUFFIXES) rmSync(`${dbPath}${suffix}`, { force: true })
+    } catch (err) {
+      onError('copy', err)
+      throw err
+    }
+    if (launch === 'restore_ended') removeMarker()
     return { status: 'started' }
   }
 
   return {
     keep: (fileName) => alone(() => keep(fileName)),
     restore: (fileName) => alone(() => restore(fileName)),
-    startAsIs
+    startAsIs,
+    startEmpty: () => alone(startEmpty)
   }
 }

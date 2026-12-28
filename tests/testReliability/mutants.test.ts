@@ -10,6 +10,7 @@ import {
 type Mutant = {
   path: string
   line: number
+  column: number
   start: number
   end: number
   original: string
@@ -95,6 +96,16 @@ describe('findMutants', () => {
       replacement: '!==',
       operator: 'operator'
     })
+  })
+
+  it('gives the 1-based column, so two edits on one line can be told apart', () => {
+    const found = mutate('const a = 1\nx === 1 || x === 2').filter(
+      ({ original }) => original === '==='
+    )
+    expect(found.map(({ line, column }) => [line, column])).toEqual([
+      [2, 3],
+      [2, 14]
+    ])
   })
 
   it('parses TSX', () => {

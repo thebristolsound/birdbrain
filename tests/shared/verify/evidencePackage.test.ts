@@ -30,12 +30,14 @@ import { importedChainWithUnknownKey, importedNewerChain } from '../../helpers/f
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import {
   chainText,
+  dropExportEntry,
   dropTimestamps,
   firstFormCapture,
   forgeUnsignedCapture,
   makePreSigningPackage,
   readEntries,
   relinkExportEntry,
+  resignExportEntry,
   writeManifest
 } from '../../helpers/unsignedChain'
 import { seedMixedKindCase, type MixedKindCase } from '../../helpers/mixedKindCase'
@@ -1039,6 +1041,122 @@ describe('verifyEvidencePackage', () => {
       expect(result.pass).toBe(false)
       expect(eraCheck(result)).toBeUndefined()
       expect(hasReason(result, 'evidence.json missing from package')).toBe(true)
+    })
+  })
+
+  // #2475: an empty manifest is the chain of a Case that held no evidence only when a
+  // verified export entry is its first entry.
+  describe('an empty manifest', () => {
+    const rowsOf = (dir: string) =>
+      verifyEvidencePackage(dir).checks.filter((c) => c.name === 'export entry')
+
+    it('passes beside a first export entry, whose row says the Case held no evidence', async () => {
+      const { id } = createCase({ name: 'No evidence', description: '' })
+      const outputPath = join(tempDir, 'no-evidence.zip')
+      await generateReport(
+        id,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: true,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        createCaptureLifecycle({
+          selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
+        })
+      )
+      const dir = join(tempDir, 'no-evidence')
+      unzipToDir(outputPath, dir)
+      const entry = JSON.parse(readFileSync(join(dir, 'export-entry.json'), 'utf-8')) as {
+        timestamp: string
+      }
+      const said = {
+        name: 'export entry',
+        status: 'pass',
+        reason:
+          'the Case held no evidence at export. The signed entry names Case ' +
+          `${id} and the time ${entry.timestamp}`
+      }
+
+      expect(readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')).toBe('')
+      const result = verifyEvidencePackage(dir)
+      expect(result.pass).toBe(true)
+      expect(result.noSignedEntry).toBeUndefined()
+      expect(rowsOf(dir)).toEqual([said])
+      expect(rowsOf(pkgDir)).toEqual([{ name: 'export entry', status: 'pass' }])
+
+      // The entry still verifies, but the index row of an enclosed file was edited.
+      const path = join(dir, 'evidence.json')
+      const index = JSON.parse(readFileSync(path, 'utf-8')) as { artifacts: unknown[] }
+      writeFileSync(path, JSON.stringify({ ...index, artifacts: index.artifacts.slice(1) }))
+      expect(verifyEvidencePackage(dir).pass).toBe(false)
+      expect(rowsOf(dir)).toEqual([{ name: 'export entry', status: 'pass' }])
+
+      // With no chain, only the Case both files name ties the entry to this package.
+      const failing = (index: unknown, reason: string): void => {
+        writeFileSync(path, JSON.stringify(index))
+        expect(rowsOf(dir)).toEqual([{ name: 'export entry', status: 'fail', reason }])
+      }
+      failing(
+        { ...index, case: { id: 'another-case' } },
+        `export-entry.json names Case ${id}, but evidence.json names Case another-case`
+      )
+      for (const named of [undefined, null, {}, { id: '' }, { id: 5 }, id]) {
+        failing({ ...index, case: named }, 'evidence.json names no Case')
+      }
+      failing(null, 'evidence.json names no Case')
+      const pages = ['pages/c1.mhtml', 'screenshots/s1.png'].map((path) => ({
+        path,
+        sha256: 'e'.repeat(64),
+        sizeBytes: 1
+      }))
+      const enclosed =
+        'manifest.jsonl holds no entries, but evidence.json lists files in a subfolder: ' +
+        'pages/c1.mhtml, screenshots/s1.png'
+      failing({ ...index, artifacts: [...index.artifacts, ...pages] }, enclosed)
+      failing(
+        { ...index, case: undefined, artifacts: pages },
+        `${enclosed}; evidence.json names no Case`
+      )
+      rmSync(path)
+      expect(rowsOf(dir)).toEqual([
+        { name: 'export entry', status: 'fail', reason: 'evidence.json names no Case' }
+      ])
+      writeFileSync(path, JSON.stringify(index))
+      expect(rowsOf(dir)).toEqual([said])
+      resignExportEntry(dir, { caseId: '' })
+      expect(rowsOf(dir)).toEqual([
+        { name: 'export entry', status: 'fail', reason: 'export-entry.json names no Case' }
+      ])
+      resignExportEntry(dir, { caseId: id, timestamp: '' })
+      expect(rowsOf(dir)).toEqual([
+        { name: 'export entry', status: 'fail', reason: 'export-entry.json states no time' }
+      ])
+    })
+
+    it('fails with no export entry at index version 1, instead of reporting no signed entry', () => {
+      dropExportEntry(pkgDir)
+      dropTimestamps(pkgDir)
+      writeManifest(pkgDir, '', 1)
+      const result = verifyEvidencePackage(pkgDir)
+      expect(result.pass).toBe(false)
+      expect(result.noSignedEntry).toBeUndefined()
+      expect(result.checks.filter((c) => c.status === 'fail')).toEqual([
+        {
+          name: 'export entry',
+          status: 'fail',
+          reason:
+            'manifest.jsonl holds no entries and the package has no export-entry.json, so ' +
+            'nothing signed states what the Case held at export'
+        }
+      ])
+      expect(rowsOf(pkgDir)).toHaveLength(1)
     })
   })
 

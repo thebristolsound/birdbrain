@@ -250,6 +250,7 @@ import * as tagRepo from '@main/services/db/tagRepo'
 import * as unreviewedRepo from '@main/services/db/unreviewedRepo'
 import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture } from '@main/services/db/captureRepo'
+import { createSelector, matchSelectorAgainstCaptures } from '@main/services/db/selectorRepo'
 import * as storage from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import * as settings from '@main/services/settings'
@@ -607,8 +608,12 @@ describe('ipcHandlers — captures', () => {
     const thumb = expectOk<string>(await invoke(IPC_CHANNELS.CAPTURES_GET_THUMBNAIL, captureId))
     expect(typeof thumb).toBe('string')
     expect(expectOk(await invoke(IPC_CHANNELS.CAPTURES_GET_THUMBNAIL, 'missing'))).toBeNull()
-    const sel = expectOk(await invoke(IPC_CHANNELS.CAPTURES_GET_MATCHING_SELECTORS, captureId))
-    expect(Array.isArray(sel)).toBe(true)
+    const selector = createSelector({ caseId, pattern: 'hello' })
+    matchSelectorAgainstCaptures(selector.id, [{ captureId, text: 'hello world' }], 'create')
+    const matches = expectOk(
+      await invoke(IPC_CHANNELS.CAPTURES_MATCHING_SELECTORS_FOR_CASE, caseId)
+    )
+    expect(matches).toEqual({ [captureId]: [selector] })
   })
 
   it("renders another member's thumbnail without writing it, and caches a local one", async () => {
@@ -3177,8 +3182,7 @@ describe('ipcHandlers — database admin', () => {
       expect(res).toEqual({
         ok: false,
         code: 'SHARED_CASE_ROW',
-        error:
-          'This notes row belongs to a Shared Case. The Settings > Database table editor does not create, change or delete rows of a Shared Case.'
+        error: 'Rows of a Shared Case cannot be created, changed or deleted here.'
       })
     }
   })
@@ -3346,6 +3350,58 @@ describe('ipcHandlers — database admin', () => {
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
     const backup = expectOk<{ path: string }>(await invoke(IPC_CHANNELS.DB_BACKUP))
     expect(backup.path).toBe(target)
+    expect(caseNamesIn(target)).toEqual(
+      getDb().prepare('SELECT name FROM cases').pluck().all() as string[]
+    )
+    expect(caseNamesIn(target)).not.toEqual([])
+  })
+
+  // #90: the reader comes first, since one that starts after the commit does not hold it back.
+  it('backs up a commit that another reader keeps in the log', async () => {
+    getDb().pragma('wal_checkpoint(TRUNCATE)')
+    getDb().pragma('wal_autocheckpoint = 0')
+    const reader = new Database(dbPath, { readonly: true, fileMustExist: true })
+    try {
+      reader.exec('BEGIN')
+      reader.prepare('SELECT COUNT(*) FROM cases').get()
+      expectOk(await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Held in the log' }))
+      // A checkpoint would wait this long for the reader.
+      getDb().pragma('busy_timeout = 100')
+      const target = join(userDataPath, 'backup-while-read.db')
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+
+      expect(expectOk(await invoke(IPC_CHANNELS.DB_BACKUP))).toEqual({ path: target })
+      expect(caseNamesIn(target)).toContain('Held in the log')
+    } finally {
+      reader.close()
+    }
+  })
+
+  it('finds a Note whose stored text drifted, and repairs it', async () => {
+    const { id: caseId } = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Drifted' })
+    )
+    const bodyDoc = JSON.stringify({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'What it says' }] }]
+    })
+    const { id } = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, title: 'Note', bodyDoc })
+    )
+    getDb().prepare("UPDATE notes SET body = 'Old text' WHERE id = ?").run(id)
+
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_FIND_DRIFTED_NOTES))).toEqual({
+      drifted: [{ id, caseId }],
+      unrepairable: [],
+      inSharedCases: 0
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_REPAIR_DRIFTED_NOTES))).toEqual({
+      notesRepaired: 1,
+      casesSkipped: 0
+    })
+    expect(getDb().prepare('SELECT body FROM notes WHERE id = ?').pluck().get(id)).toBe(
+      'What it says'
+    )
   })
 
   // #2430: what a restore's confirmation asks before it promises a copy.
@@ -5001,7 +5057,8 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
       mutedNetworks: () => settings.getSettings().vpnWarningMutedNetworks,
       muteNetwork: (hash) => {
         settings.updateSettings({ vpnWarningMutedNetworks: [hash] })
-      }
+      },
+      unmuteNetwork: () => {}
     })
     registerIpcHandlers({
       selectorLifecycle: createSelectorLifecycle({ emitRematched: vi.fn() }),

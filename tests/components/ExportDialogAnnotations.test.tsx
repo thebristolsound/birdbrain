@@ -124,6 +124,13 @@ describe('annotations in the report', () => {
       (group) => screen.getByTestId(`export-annotations-${group}`).textContent
     )
     expect(counts).toEqual(['4', '1', '2', '0', '5', '4 on 2 Captures'])
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
+    expect(
+      screen.getByRole('heading', {
+        name: 'Annotations in the copied screenshots · 3 of 12 Captures'
+      })
+    ).toBeTruthy()
   })
 
   it('offers every switch, all on, and an export with all on names no group', async () => {
@@ -197,7 +204,7 @@ describe('annotations in the report', () => {
     expect(section().textContent).toContain(
       'Solid black in the copied screenshots. The Case keeps every original.'
     )
-    expect(section().textContent).not.toContain('Solid black in the report')
+    expect(section().textContent).not.toContain('in the report')
     expect(section().textContent).not.toContain('The Evidence Package keeps every original.')
   })
 
@@ -250,6 +257,11 @@ describe('annotations in the report', () => {
     expect(screen.queryByTestId('export-annotations-pins')).toBeNull()
     fireEvent.click(toggle('Redactions'))
     expect(isOn('Redactions')).toBe(false)
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
+    expect(
+      screen.getByRole('heading', { name: 'Annotations in the copied screenshots' })
+    ).toBeTruthy()
   })
 
   it('does not show for a Case Archive, or without screenshots to draw into', () => {

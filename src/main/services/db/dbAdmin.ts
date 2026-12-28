@@ -1,5 +1,6 @@
 import { getDb } from '@main/services/db/core'
-import { statSync, existsSync, readdirSync, unlinkSync, copyFileSync } from 'fs'
+import { randomUUID } from 'crypto'
+import { statSync, existsSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import { getStorageRoot } from '@main/services/storage'
 import {
@@ -8,6 +9,9 @@ import {
   parseArtifactFilename,
   type CaptureStore
 } from '@main/services/captureStore'
+import { isLiveDatabaseFile, renameWithRetry } from '@main/services/db/dbRestore'
+import { assertReadable } from '@main/services/db/dbSnapshots'
+import { isFileThere } from '@main/services/db/dbStartupRecovery'
 import { deleteExhibit } from '@main/services/db/exhibitRepo'
 import {
   assertLiveReference,
@@ -18,14 +22,28 @@ import {
 } from '@main/services/db/workingRowRepo'
 import {
   removeCaptureDependentsSigned,
-  removeCaseDependentsSigned
+  removeCaseDependentsSigned,
+  rewriteLocalRow
 } from '@main/services/sharing/workingRows'
 import { buildCsv } from '@main/services/csvEscape'
 import { parseNoteAnchor } from '@shared/noteAnchor'
 import { assertAnchorInCase, emptyPinOfRemovedNote } from '@main/services/db/noteRepo'
-import { assertMentionsInCase, rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
+import {
+  assertMentionsInCase,
+  MentionCaseMismatchError,
+  rebuildForCase,
+  rewriteReferencesForNote
+} from '@main/services/db/noteReferenceRepo'
+import { ownPinOfNote } from '@main/services/db/pinNoteRepo'
 import { extractNoteMentions, noteDocToText, parseNoteDoc, type NoteMention } from '@shared/noteDoc'
-import type { DbStats, DbTableRowsParams, DbTableRowsResult, OrphanReport } from '@shared/ipc'
+import type {
+  DbStats,
+  DbTableRowsParams,
+  DbTableRowsResult,
+  NoteDriftReport,
+  NoteRepairResult,
+  OrphanReport
+} from '@shared/ipc'
 
 export const ALLOWED_TABLES = [
   'cases',
@@ -71,11 +89,8 @@ function keyPredicate(pk: Record<string, string>): { where: string; values: stri
  * rows rather than re-signing whatever was typed.
  */
 export class SharedCaseRowError extends Error {
-  constructor(table: string) {
-    super(
-      `This ${table} row belongs to a Shared Case. The Settings > Database table editor ` +
-        'does not create, change or delete rows of a Shared Case.'
-    )
+  constructor() {
+    super('Rows of a Shared Case cannot be created, changed or deleted here.')
     this.name = 'SharedCaseRowError'
   }
 }
@@ -139,7 +154,7 @@ function assertNotSharedCaseRow(table: AllowedTable, ...rows: Array<Record<strin
     shared_at: row.shared_at ?? null
   })
   for (const row of rows) {
-    if (query.get(params(row)) !== undefined) throw new SharedCaseRowError(table)
+    if (query.get(params(row)) !== undefined) throw new SharedCaseRowError()
   }
 }
 
@@ -379,6 +394,11 @@ export function getTableRows(params: DbTableRowsParams): DbTableRowsResult {
 export function createRow(table: string, data: Record<string, unknown>): Record<string, unknown> {
   assertAllowedTable(table)
   assertValidColumns(table, data)
+  // SQLite stores NULL in a TEXT primary key, and neither the references index nor the table
+  // browser can name such a row (#689).
+  if (table === 'notes' && (typeof data.id !== 'string' || data.id === '')) {
+    throw new Error('notes.id must be a non-empty string')
+  }
   const { row, mentions } = validatedRow(table, data)
   assertNotSharedCaseRow(table, row)
   assertReferenceHeld(table, row)
@@ -399,9 +419,8 @@ export function createRow(table: string, data: Record<string, unknown>): Record<
     const lastRow = db
       .prepare(`SELECT * FROM "${table}" WHERE rowid = last_insert_rowid()`)
       .get() as Record<string, unknown> | undefined
-    if (mentions && typeof lastRow?.id === 'string') {
-      rewriteReferencesForNote(lastRow.id, mentions)
-    }
+    // Only a notes row has mentions, and its id was checked above.
+    if (mentions) rewriteReferencesForNote(row.id as string, mentions)
     return lastRow
   })
 
@@ -820,6 +839,159 @@ export function cleanOrphans(report: OrphanReport): {
   return { dbRecordsRemoved, filesRemoved }
 }
 
+// What a Note's document says its stored text and references are, or null for a document that
+// cannot be read. These functions read only the text, so any error of theirs is about the document.
+function derivedFromDoc(bodyDoc: string): { body: string; mentions: NoteMention[] } | null {
+  try {
+    const doc = parseNoteDoc(bodyDoc)
+    return { body: noteDocToText(doc), mentions: extractNoteMentions(doc) }
+  } catch {
+    return null
+  }
+}
+
+interface CheckedNote {
+  id: string | null
+  case_id: string
+  body: string
+  body_doc: string | null
+}
+
+function checkNote(note: CheckedNote): 'agrees' | 'drifted' | 'unrepairable' {
+  if (note.id === null) return 'unrepairable'
+  let mentions: NoteMention[] = []
+  // With no document, `body` is the Note itself.
+  if (note.body_doc) {
+    const derived = derivedFromDoc(note.body_doc)
+    if (!derived) return 'unrepairable'
+    try {
+      assertMentionsInCase(derived.mentions, note.case_id)
+    } catch (err) {
+      if (err instanceof MentionCaseMismatchError) return 'unrepairable'
+      throw err
+    }
+    if (derived.body !== note.body) return 'drifted'
+    mentions = derived.mentions
+  }
+  const stored = getDb()
+    .prepare('SELECT target_type, target_id FROM note_references WHERE note_id = ? ORDER BY ord')
+    .all(note.id) as Array<{ target_type: string; target_id: string }>
+  const agrees =
+    stored.length === mentions.length &&
+    stored.every(
+      (ref, i) =>
+        ref.target_type === mentions[i].targetType && ref.target_id === mentions[i].targetId
+    )
+  return agrees ? 'agrees' : 'drifted'
+}
+
+/**
+ * This installation's Notes whose stored plain text or references are not the ones their document
+ * gives (#662). It writes nothing. A Note of a Shared Case is only counted, because nothing here
+ * changes such a row (`SharedCaseRowError`).
+ */
+export function findDriftedNotes(): NoteDriftReport {
+  const db = getDb()
+  const report: NoteDriftReport = { drifted: [], unrepairable: [], inSharedCases: 0 }
+  // One Note at a time: a document can hold embedded images of up to 3 MB each.
+  const rowids = db
+    .prepare(
+      `SELECT rowid FROM notes
+        WHERE author_installation_id IS NULL AND deleted_at IS NULL ORDER BY rowid`
+    )
+    .pluck()
+    .all() as number[]
+  const read = db.prepare(
+    `SELECT n.id, n.case_id, n.body, n.body_doc, c.shared_at IS NOT NULL AS shared
+       FROM notes n LEFT JOIN cases c ON c.id = n.case_id WHERE n.rowid = ?`
+  )
+  for (const rowid of rowids) {
+    const note = read.get(rowid) as CheckedNote & { shared: number }
+    const state = checkNote(note)
+    if (state === 'agrees') continue
+    if (note.shared) report.inSharedCases++
+    else if (state === 'unrepairable') {
+      report.unrepairable.push({ id: note.id, caseId: note.case_id })
+    } else report.drifted.push({ id: note.id as string, caseId: note.case_id })
+  }
+  return report
+}
+
+// Whether `rebuildForCase` can read every document of the Case. It reads deleted Notes and other
+// authors' too, which `findDriftedNotes` does not list.
+function everyDocumentReads(caseId: string): boolean {
+  const db = getDb()
+  const rowids = db
+    .prepare('SELECT rowid FROM notes WHERE case_id = ? AND id IS NOT NULL')
+    .pluck()
+    .all(caseId) as number[]
+  const read = db.prepare('SELECT body_doc FROM notes WHERE rowid = ?').pluck()
+  return rowids.every((rowid) => {
+    const bodyDoc = read.get(rowid) as string | null
+    return !bodyDoc || derivedFromDoc(bodyDoc) !== null
+  })
+}
+
+// Writes the text a Note's document gives to `body`; `notes_au` keeps the search index with it.
+function repairNoteText(id: string): void {
+  const db = getDb()
+  const note = db.prepare('SELECT body, body_doc FROM notes WHERE id = ?').get(id) as Pick<
+    CheckedNote,
+    'body' | 'body_doc'
+  >
+  if (!note.body_doc) return
+  const body = noteDocToText(parseNoteDoc(note.body_doc))
+  if (body === note.body) return
+  rewriteLocalRow('notes', { id }, () =>
+    db
+      .prepare('UPDATE notes SET body = ? WHERE id = ? AND author_installation_id IS NULL')
+      .run(body, id)
+  )
+  // A pin's copy with other text can be an edit an older release made, which the app does not
+  // settle (docs/specs/2026-12-17-annotation-storage-design.md, "Limit: opening an upgraded
+  // database in an older release").
+  const pin = ownPinOfNote(id)
+  if (!pin || pin.deleted) return
+  const copy = db.prepare(`SELECT body FROM ${pin.table} WHERE id = ?`).pluck().get(id)
+  if (copy !== note.body) return
+  rewriteLocalRow(pin.table, { id }, () =>
+    db
+      .prepare(`UPDATE ${pin.table} SET body = ? WHERE id = ? AND author_installation_id IS NULL`)
+      .run(body, id)
+  )
+}
+
+/**
+ * Rewrite what `findDriftedNotes` lists from the documents, one transaction per Case. It scans
+ * again, so nothing the renderer sends decides what is written. A Case is repaired whole or not
+ * at all, as `rebuildForCase` requires: one with a Note that cannot be read is left and counted.
+ */
+export function repairDriftedNotes(): NoteRepairResult {
+  const { drifted, unrepairable } = findDriftedNotes()
+  // A Note with no id can own no reference, so it does not stop its Case.
+  const blocked = new Set(unrepairable.filter(({ id }) => id !== null).map(({ caseId }) => caseId))
+  const byCase = new Map<string, string[]>()
+  for (const { id, caseId } of drifted) {
+    const ids = byCase.get(caseId)
+    if (ids) ids.push(id)
+    else byCase.set(caseId, [id])
+  }
+
+  const result: NoteRepairResult = { notesRepaired: 0, casesSkipped: 0 }
+  for (const [caseId, ids] of byCase) {
+    if (blocked.has(caseId) || !everyDocumentReads(caseId)) {
+      result.casesSkipped++
+      continue
+    }
+    getDb().transaction(() => {
+      for (const id of ids) repairNoteText(id)
+      rebuildForCase(caseId)
+    })()
+    result.notesRepaired += ids.length
+  }
+  return result
+}
+
 export function exportTableData(table: string, format: 'csv' | 'json'): string {
   assertAllowedTable(table)
   const db = getDb()
@@ -840,8 +1012,47 @@ export function exportTableData(table: string, format: 'csv' | 'json'): string {
   return buildCsv(header, csvRows)
 }
 
-export function backupDatabase(dbPath: string, destPath: string): void {
+/** Thrown when the file chosen for a backup is the open database or one of its log files. */
+export class BackupOverDatabaseError extends Error {
+  constructor() {
+    super('The backup would replace the open database')
+    this.name = 'BackupOverDatabaseError'
+  }
+}
+
+/**
+ * Write a copy of the open database to `destPath`.
+ *
+ * SQLite's online backup reads the write-ahead log as well as the main file, so the copy holds
+ * every commit made before it started, whoever else is reading. A checkpoint and a file copy do
+ * not: another reader keeps the newest commits in the log (#90).
+ *
+ * The copy is written beside the chosen file, read back and renamed, so a failure leaves an
+ * earlier backup as it was, and a chosen file that is no database is replaced too. The read back
+ * is needed: the backup can resolve with nothing copied when its first step finds the database busy.
+ */
+export async function backupDatabase(dbPath: string, destPath: string): Promise<void> {
+  // The rename would put the copy in place of the open database, and every later write would go
+  // to a file with no name.
+  if (isLiveDatabaseFile(destPath, dbPath)) throw new BackupOverDatabaseError()
+
   const db = getDb()
-  db.pragma('wal_checkpoint(TRUNCATE)')
-  copyFileSync(dbPath, destPath)
+  const version = db.pragma('user_version', { simple: true }) as number
+  // The file a link names is replaced, not the link.
+  const target = isFileThere(destPath) ? realpathSync.native(destPath) : destPath
+  const partial = `${target}.${randomUUID()}.partial`
+  try {
+    await db.backup(partial)
+    assertReadable(partial, version)
+    await renameWithRetry(partial, target)
+  } catch (err) {
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      try {
+        rmSync(`${partial}${suffix}`, { force: true })
+      } catch {
+        // The error thrown below is the one that stopped the backup.
+      }
+    }
+    throw err
+  }
 }

@@ -35,7 +35,7 @@ const MODE_CARDS = [
     regex: false,
     badge: 'Aa',
     title: 'Exact text',
-    hint: 'matches the text exactly as typed'
+    hint: 'Finds this text in any mix of capital and small letters.'
   },
   {
     regex: true,
@@ -247,7 +247,7 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
                 </span>
                 <span className="flex min-w-0 flex-col gap-px">
                   <span className="text-[11px] font-semibold text-text-primary">{card.title}</span>
-                  <span className="truncate text-[10px] text-text-faint">{card.hint}</span>
+                  <span className="text-[10px] text-text-faint">{card.hint}</span>
                 </span>
               </RadioGroupItem>
             ))}

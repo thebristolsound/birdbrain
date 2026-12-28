@@ -19,6 +19,7 @@ import { Readable } from 'stream'
 import sharp from 'sharp'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
+import { createNote } from '@main/services/db/noteRepo'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import {
@@ -38,7 +39,7 @@ import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
-import { canonicalStringify } from '@shared/verify'
+import { canonicalStringify, packageHash } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { followByHand } from '../../helpers/imprintByHand'
@@ -80,7 +81,9 @@ import {
   RECEIPT_CASE_ID,
   RECEIPT_MEMBER_ID,
   RECEIPT_OWNER_ID,
-  writeReceiptPackage
+  writeReceiptPackage,
+  writeSharedCasePackage,
+  writeUnmergedMemberPackage
 } from '../../helpers/receiptPackage'
 import {
   chainText,
@@ -91,10 +94,15 @@ import {
   makePreSigningPackage,
   readEntries,
   relinkExportEntry,
+  resignExportEntry,
   writeManifest
 } from '../../helpers/unsignedChain'
 import { getPublicKeyPem } from '@main/services/signingKey'
-import { CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
+import {
+  CaptureInventorySchema,
+  EvidencePackageSchema,
+  ScrollToLoadRecordSchema
+} from '@shared/schemas'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
 // sessions share the cores, and a timeout here turns a local preflight into a false fail.
@@ -136,11 +144,16 @@ const RUNS = HAS_OPENSSL && HAS_JQ
 
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
-// What verify.sh prints under every PASS.
+// What verify.sh prints under every PASS of a package whose manifest holds entries.
 const PASS_LIMITS =
   'The signatures show which key signed each signed entry, not who held the key.\n' +
   'No check here binds report.html, certification.html or any notes.md beyond\n' +
   'the unsigned index.\n'
+// What it prints there when step 5 matched the signed Package Hash instead.
+const PASS_LIMITS_NO_EVIDENCE =
+  'The signatures show which key signed each signed entry, not who held the key.\n' +
+  'The Package Hash that export-entry.json signed binds the files that evidence.json lists.\n' +
+  'The folder may hold a file that the index does not list.\n'
 
 /** Stored (uncompressed) ZIP local-file entries — the reader the export tests use. */
 function readStoredZipEntries(path: string): Map<string, Buffer> {
@@ -402,18 +415,23 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
    */
   const exportPackage = async (
     name: string,
-    { screenshots = true, ...options }: { captureIds?: string[]; screenshots?: boolean } = {}
+    {
+      screenshots = true,
+      ofCase = caseId,
+      notes = false,
+      ...options
+    }: { captureIds?: string[]; screenshots?: boolean; ofCase?: string; notes?: boolean } = {}
   ): Promise<string> => {
     const outputPath = join(tempDir, `${name}.zip`)
     await generateReport(
-      caseId,
+      ofCase,
       {
         format: 'zip',
         include: {
           captures: true,
           screenshots,
           auditTrail: true,
-          notes: false,
+          notes,
           annotations: 'none'
         },
         exportClass: 'evidence',
@@ -486,6 +504,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // #2599: what a PASS leaves the recipient to check, each stated once.
     expect(run.output.split(KEY_COMPARISON)).toHaveLength(2)
     expect(run.output.split(PASS_LIMITS)).toHaveLength(2)
+    expect(run.output).not.toContain('The Package Hash that')
     expect(entries.get(PACKAGE_ROOT_FILES.certification)!.toString('utf-8')).toContain(
       'Signing key (SHA-256 of signing-public-key.pem)'
     )
@@ -538,13 +557,17 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     build: () => string | Promise<string>
     binary: BinaryVerdict
     script: ScriptVerdict
-    /** Steps verify.sh names in its FAIL and INCOMPLETE lines. */
-    steps: number[]
+    /** Steps verify.sh names in its FAIL and INCOMPLETE lines, a sub-step by its id. */
+    steps: Array<number | string>
     /** Substrings verify.sh's output must contain, and must not. */
     says?: string[] | (() => string[])
     saysNot?: string[]
     /** A Package Verification check, by name prefix, that must fail with this reason. */
-    binaryFails?: { name: string; reason: string }
+    binaryFails?: { name: string; reason: string; only?: true }
+    /** Whether VERIFY.md's export-entry block passes the package. Not run when absent. */
+    block?: 'pass' | 'fail'
+    /** The whole of what that block prints. */
+    blockSays?: string
     divergence?: string
   }
 
@@ -569,10 +592,15 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(path, text.replace(/"schemaVersion": \d+/, `"schemaVersion": ${literal}`))
   }
 
-  const ingestDuplicate = async (url: string, payload: string, timestamp: string) =>
+  const ingestDuplicate = async (
+    url: string,
+    payload: string,
+    timestamp: string,
+    intoCase = caseId
+  ) =>
     (
       await ingestMhtmlCapture({
-        caseId,
+        caseId: intoCase,
         url,
         title: 'Another Page',
         timestamp,
@@ -918,6 +946,240 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     saysNot: ['PASS', 'FAIL', 'tamper', 'alter']
   }
   const CUT_SHORT = 'entries may have been removed from the end of the chain'
+
+  /** #2657: the last entry cut off the chain and saved, signed as it was, as the export entry. */
+  const cutShortCopy = (): string => {
+    const dir = corruptedCopy('cut-short')
+    // The entry cut off is a timestamp, whose token file no entry would then account for.
+    dropTimestamps(dir)
+    const lines = readFileSync(join(dir, 'manifest.jsonl'), 'utf-8').split('\n').filter(Boolean)
+    const cut = lines.pop()!
+    writeManifest(dir, `${lines.join('\n')}\n`)
+    writeFileSync(join(dir, PACKAGE_ROOT_FILES.exportEntry), cut)
+    return dir
+  }
+  /** A copy of the good package whose export entry carries `change`, signed again. */
+  const resignedCopy = (name: string, change: Record<string, unknown>): string => {
+    const dir = corruptedCopy(name)
+    resignExportEntry(dir, change)
+    return dir
+  }
+  const skippedIndexCopy = (): string =>
+    resignedCopy('skipped-index', { index: readEntries(packageDir).length + 1 })
+  const workingCopyEntryCopy = (): string =>
+    resignedCopy('working-copy-entry', { exportClass: 'working-copy' })
+
+  const NO_EVIDENCE = 'the Case held no evidence at export'
+  /** The package of a new Case, exported as an Operator would before any Capture. */
+  const newCasePackage = (name: string): Promise<string> =>
+    exportPackage(name, { ofCase: createCase({ name, description: '' }).id })
+  /** The package of a Case that holds one file in the Staging Pool and nothing committed. */
+  const stagingOnlyPackage = async (): Promise<string> => {
+    const { id } = createCase({ name: 'Staging only', description: '' })
+    const file = join(tempDir, 'uploads', 'uncommitted.zip')
+    writeFileSync(file, Buffer.from('PK\u0003\u0004 never committed'))
+    await uploadToStaging(id, [file])
+    return exportPackage('staging-only', { ofCase: id })
+  }
+  let firstExportCapture = ''
+  /**
+   * The package of a Case with one Capture, its manifest emptied and the export
+   * entry replaced by the genuine one of the Case's first, empty, export.
+   */
+  const emptiedToFirstExport = async (): Promise<string> => {
+    const { id } = createCase({ name: 'Emptied', description: '' })
+    const first = await exportPackage('emptied-first', { ofCase: id })
+    firstExportCapture = (
+      await ingestDuplicate(
+        'https://example.com/later',
+        '<html><body>captured after the first export</body></html>',
+        '2026-04-05T12:10:00.000Z',
+        id
+      )
+    ).id
+    const dir = await exportPackage('emptied-second', { ofCase: id })
+    writeFileSync(join(dir, 'manifest.jsonl'), '')
+    reindexFile(dir, 'manifest.jsonl')
+    cpSync(join(first, 'export-entry.json'), join(dir, 'export-entry.json'))
+    return dir
+  }
+  let firstExportUpload = ''
+  /** The same package of a Case whose one exhibit is an upload, which `captures` never lists. */
+  const emptiedUploadOnly = async (): Promise<string> => {
+    const { id } = createCase({ name: 'Emptied upload', description: '' })
+    const first = await exportPackage('emptied-upload-first', { ofCase: id })
+    const file = join(tempDir, 'uploads', 'only.zip')
+    writeFileSync(file, Buffer.from('PK\u0003\u0004 the only exhibit'))
+    const [staged] = await uploadToStaging(id, [file])
+    await commitStagedFiles(id, [staged.id])
+    firstExportUpload = listExhibits(id)[0].id
+    const dir = await exportPackage('emptied-upload-second', { ofCase: id })
+    writeFileSync(join(dir, 'manifest.jsonl'), '')
+    reindexFile(dir, 'manifest.jsonl')
+    cpSync(join(first, 'export-entry.json'), join(dir, 'export-entry.json'))
+    const index = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      captures: unknown[]
+      exhibits: Array<{ id: string }>
+    }
+    expect(index.captures).toEqual([])
+    expect(index.exhibits.map((row) => row.id)).toEqual([firstExportUpload])
+    return dir
+  }
+  /** That package with its index rows gone too, and its page left in the folder and in `artifacts`. */
+  const rowsRemoved = async (): Promise<string> => {
+    const dir = await emptiedToFirstExport()
+    writeManifest(dir, '')
+    const index = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      captures: unknown[]
+      exhibits: unknown[]
+      artifacts: Array<{ path: string }>
+    }
+    expect([index.captures, index.exhibits]).toEqual([[], []])
+    const page = `pages/${firstExportCapture}.mhtml`
+    expect(existsSync(join(dir, page))).toBe(true)
+    expect(index.artifacts.map(({ path }) => path).filter((path) => path.includes('/'))).toEqual([
+      page
+    ])
+    return dir
+  }
+  /** That package, its manifest holding `text`, which is no entry, instead of nothing. */
+  const manifestOf = async (text: string): Promise<string> => {
+    const dir = await emptiedToFirstExport()
+    writeFileSync(join(dir, 'manifest.jsonl'), text)
+    reindexFile(dir, 'manifest.jsonl')
+    const { captures } = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      captures: Array<{ id: string }>
+    }
+    expect(captures.map(({ id }) => id)).toEqual([firstExportCapture])
+    return dir
+  }
+  /** The package of an empty Case beside a lineage folder that holds no chain. */
+  const emptyLineagePackage = (name: string): Promise<string> =>
+    editedNoEvidence(name, (dir) =>
+      mkdirSync(join(dir, LINEAGE_DIRECTORY, 'source-case'), { recursive: true })
+    )
+  /** What each checker adds to that line: the Case and the time the signed entry names. */
+  const signedFor = (dir: string): string => {
+    const { caseId: signedCase, timestamp } = JSON.parse(
+      readFileSync(join(dir, 'export-entry.json'), 'utf-8')
+    ) as { caseId: string; timestamp: string }
+    expect(signedCase).toMatch(/^[0-9a-f-]{36}$/)
+    expect(new Date(timestamp).toISOString()).toBe(timestamp)
+    return `${NO_EVIDENCE}. The signed entry names Case ${signedCase} and the time ${timestamp}`
+  }
+  /** What verify.sh prints for such a package, with what VERIFY.md says to do with both. */
+  const scriptSays = (name: string): string =>
+    `   export-entry.json is the first entry of the chain: ${signedFor(join(tempDir, name))}. ` +
+    'Compare both with what you were told about the Case: evidence.json is unsigned.\n'
+  /** Why step 5 and the block fail a list of files that is not the one the entry signed. */
+  const HASH_MISMATCH =
+    'FAIL [step 5] the list of files in evidence.json does not match the Package Hash that ' +
+    'export-entry.json signed, so this is not the package that entry was signed for\n'
+  const HASH_MISMATCH_BLOCK =
+    'PACKAGE HASH MISMATCH: the list of files in evidence.json is not the one export-entry.json signed\n'
+  const editIndex = (dir: string, edit: (index: Record<string, unknown>) => void): void => {
+    const path = join(dir, 'evidence.json')
+    const index = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+    edit(index)
+    writeFileSync(path, JSON.stringify(index, null, 2))
+  }
+  const indexedCase = (dir: string): string =>
+    (JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as { case: { id: string } }).case
+      .id
+  /**
+   * The good package with its manifest emptied, every exhibit, page and token gone from the
+   * folder and the index, and `from`'s genuine first export entry in place of its own.
+   */
+  const emptiedWithEntryOf = (name: string, from: string): string => {
+    const dir = corruptedCopy(name)
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      if (file.isDirectory()) rmSync(join(dir, file.name), { recursive: true })
+    }
+    writeManifest(dir, '')
+    cpSync(join(from, 'export-entry.json'), join(dir, 'export-entry.json'))
+    return dir
+  }
+  /** That package with the first export entry of another Case of this installation. */
+  const emptiedToOtherCase = async (name: string): Promise<string> =>
+    emptiedWithEntryOf(name, await newCasePackage(`${name}-other`))
+  const caseMismatch = (name: string): string => {
+    const signed = indexedCase(join(tempDir, `${name}-other`))
+    expect(signed).not.toBe(caseId)
+    return `export-entry.json names Case ${signed}, but evidence.json names Case ${caseId}`
+  }
+  /** The package of an empty Case whose export entry, signed again, or index has `edit`. */
+  const editedNoEvidence = async (name: string, edit: (dir: string) => void): Promise<string> => {
+    const dir = await newCasePackage(name)
+    edit(dir)
+    return dir
+  }
+  const withoutCaseId = (name: string): Promise<string> =>
+    editedNoEvidence(name, (dir) => resignExportEntry(dir, { caseId: undefined }))
+  const withoutIndexedCase = (name: string): Promise<string> =>
+    editedNoEvidence(name, (dir) =>
+      editIndex(dir, (index) => delete (index.case as { id?: string }).id)
+    )
+  /** The package of an empty Case whose signed export entry declares a selection. */
+  const selectionOfNothing = (name: string, captureIds = ['c9']): Promise<string> =>
+    editedNoEvidence(name, (dir) => resignExportEntry(dir, { scope: 'selection', captureIds }))
+
+  /** The package of an empty Case whose signed export entry has `change` in its scope. */
+  const noEvidenceScope = (name: string, change: Record<string, unknown>): Promise<string> =>
+    editedNoEvidence(name, (dir) => resignExportEntry(dir, change))
+
+  /** The good package with its manifest emptied, and nothing else wrong with it. */
+  const emptiedCopy = (name: string, indexVersion?: number): string => {
+    const dir = corruptedCopy(name)
+    dropTimestamps(dir)
+    writeManifest(dir, '', indexVersion)
+    return dir
+  }
+
+  /** The block of the package's runbook that checks the export entry. */
+  const exportEntryBlock = (): RunbookBlock => {
+    const runbook = readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+    const blocks = extractRunbookBlocks(runbook).filter(({ code }) =>
+      code.includes('EXPORT ENTRY FAILS')
+    )
+    expect(blocks).toHaveLength(1)
+    return blocks[0]
+  }
+
+  /** What every checker says of an empty manifest beside a signed selection. */
+  const SELECTION_FAILS = {
+    binary: 'fail',
+    script: 'fail',
+    steps: [5],
+    says: [
+      'FAIL [step 5] manifest.jsonl holds no entries, but export-entry.json declares a ' +
+        'selection of exhibits, so entries were removed from the chain\n'
+    ],
+    saysNot: [NO_EVIDENCE],
+    binaryFails: {
+      name: 'export entry',
+      reason:
+        'manifest.jsonl holds no entries, but export-entry.json declares a selection of ' +
+        'exhibits, so entries were removed from the chain'
+    },
+    block: 'fail',
+    blockSays:
+      'CHAIN EMPTY: manifest.jsonl, but export-entry.json declares a selection of exhibits\n'
+  } satisfies Partial<ConformanceRow>
+
+  const SCOPE_FAILS = {
+    binary: 'fail',
+    script: 'fail',
+    steps: [5],
+    says: [
+      'FAIL [step 5] export-entry.json holds a scope or captureIds that no export of a whole ' +
+        'Case writes, so nothing signed says that this Case held no evidence\n'
+    ],
+    saysNot: [NO_EVIDENCE],
+    block: 'fail',
+    blockSays:
+      'EXPORT ENTRY FAILS: export-entry.json holds a scope or captureIds that no export of a ' +
+      'whole Case writes\n'
+  } satisfies Partial<ConformanceRow>
 
   const CONFORMANCE: ConformanceRow[] = [
     {
@@ -1310,12 +1572,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     {
       // A line of JSON whitespace holds no value, so step 4 fails it on its
       // index and never names its spelling. Inserting it also changes the
-      // index the signed export entry hashes.
+      // index the signed export entry hashes, and moves the position step 5
+      // expects that entry at.
       name: 'a line of spaces and a tab between two entries',
       build: () => respelledCopy('spaces', (line) => `${line}\n \t `),
       binary: 'fail',
       script: 'fail',
-      steps: [2, 3, 4],
+      steps: [2, 3, 4, 5],
       says: ['FAIL [step 4] entry at position 2 declares index , so the chain is not contiguous'],
       saysNot: ['Invalid JSON'],
       binaryFails: {
@@ -1951,7 +2214,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'pass',
       steps: [],
       says: ['cannot tell which', PASS_LIMITS],
-      saysNot: ['FAIL']
+      saysNot: ['FAIL', 'The Package Hash that']
     },
     {
       name: 'no export entry and an index that is not JSON',
@@ -1989,13 +2252,384 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'fail',
       steps: [5],
       says: ['no readable schema version']
-    }))
+    })),
+    // #2657: the entry verifies under the enclosed key and links to the chain's end in each.
+    {
+      name: 'a signed entry in place of the export entry after the chain was cut short',
+      build: cutShortCopy,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] export-entry.json is a timestamp entry, not an export entry'],
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: "is a 'timestamp' entry" }
+    },
+    {
+      name: 'an export entry whose index is not the next one',
+      build: skippedIndexCopy,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => {
+        const count = readEntries(packageDir).length
+        return [
+          `FAIL [step 5] export-entry.json declares index ${count + 1}, but the entry ` +
+            `after the last line of manifest.jsonl has position ${count}`
+        ]
+      },
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: 'index does not continue' }
+    },
+    {
+      name: 'an export entry whose index is a string',
+      build: () =>
+        resignedCopy('string-index-entry', { index: String(readEntries(packageDir).length) }),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => {
+        const count = readEntries(packageDir).length
+        return [`FAIL [step 5] export-entry.json declares index ${count}, but the entry after`]
+      },
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: 'export-entry.json is not a valid manifest' }
+    },
+    {
+      name: 'an export entry that records a working copy',
+      build: workingCopyEntryCopy,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] export-entry.json records the export of a working copy'],
+      saysNot: ['declares a whole-case package'],
+      binaryFails: { name: 'export entry', reason: 'declares a working-copy export' }
+    },
+    // #2475: an empty chain passes only when a verified export entry is its first entry.
+    {
+      name: 'the package of a Case that held no evidence',
+      build: () => newCasePackage('no-evidence'),
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: () => [scriptSays('no-evidence'), PASS_LIMITS_NO_EVIDENCE],
+      saysNot: ['FAIL', 'No check here binds'],
+      block: 'pass'
+    },
+    {
+      name: 'the package of a Case that holds only a Staging Pool file',
+      build: stagingOnlyPackage,
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: () => [scriptSays('staging-only'), PASS_LIMITS_NO_EVIDENCE],
+      saysNot: ['FAIL', 'No check here binds'],
+      block: 'pass'
+    },
+    {
+      // The manifest holds the first export's entry, so it is not empty.
+      name: 'the second package of a Case that held no evidence',
+      build: async () => {
+        const { id } = createCase({ name: 'Exported twice', description: '' })
+        await exportPackage('twice-first', { ofCase: id })
+        return exportPackage('twice-second', { ofCase: id })
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: [PASS_LIMITS],
+      saysNot: ['FAIL', NO_EVIDENCE, 'The Package Hash that']
+    },
+    {
+      name: 'an emptied manifest beside an export entry that is not the first',
+      build: () => emptiedCopy('emptied-later-entry'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] export-entry.json does not verify against the enclosed key'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'prevHash does not match' }
+    },
+    {
+      name: "an emptied manifest beside the Case's genuine first export entry",
+      build: emptiedToFirstExport,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => [
+        'FAIL [step 5] manifest.jsonl holds no entries, but evidence.json lists ' +
+          `${firstExportCapture}, so entries were removed from the chain`
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'evidence.json coverage', reason: 'absent from the verified manifest' }
+    },
+    {
+      name: 'an emptied manifest of a Case whose one exhibit is an upload',
+      build: emptiedUploadOnly,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => [
+        'FAIL [step 5] manifest.jsonl holds no entries, but evidence.json lists ' +
+          `${firstExportUpload}, so entries were removed from the chain`
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'evidence.json exhibits', reason: 'absent from the verified manifest' }
+    },
+    {
+      // Only the Package Hash the entry signed tells this package from the one the Case's
+      // first export wrote.
+      name: "an emptied package with the Case's first export entry and every trace removed",
+      build: async () => {
+        await emptiedToFirstExport()
+        const dir = join(tempDir, 'emptied-second')
+        for (const file of readdirSync(dir, { withFileTypes: true })) {
+          if (file.isDirectory()) rmSync(join(dir, file.name), { recursive: true })
+        }
+        writeManifest(dir, '')
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: [HASH_MISMATCH],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
+      block: 'fail',
+      blockSays: HASH_MISMATCH_BLOCK
+    },
+    {
+      name: "the first emptied package, its index's exhibit rows removed and a page still enclosed",
+      build: rowsRemoved,
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => [
+        'FAIL [step 5] manifest.jsonl holds no entries, but evidence.json lists files in a ' +
+          `subfolder: pages/${firstExportCapture}.mhtml, so entries were removed from the chain\n`
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'evidence.json lists files in a subfolder' }
+    },
+    {
+      // An empty chain has no hash to tie the entry to it, so the Case both name must do it.
+      name: "an emptied package that holds another Case's genuine first export entry",
+      build: () => emptiedToOtherCase('emptied-other-case'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: () => [
+        `FAIL [step 5] ${caseMismatch('emptied-other-case')}, so nothing signed says that this Case held no evidence\n`
+      ],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'but evidence.json names Case' }
+    },
+    {
+      name: 'the package of a Case that held no evidence, its export entry with no caseId',
+      build: () => withoutCaseId('no-case-id'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] export-entry.json names no Case, so nothing signed says'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'export-entry.json is not a valid manifest' }
+    },
+    {
+      name: 'the package of a Case that held no evidence, its index with no case.id',
+      build: () => withoutIndexedCase('no-index-case'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: ['FAIL [step 5] evidence.json names no Case, so nothing signed says'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'evidence.json names no Case' }
+    },
+    {
+      // A record of what remains, not a rule: every checker reads the files the index lists, and
+      // none compares the folder with it.
+      name: 'the package of a Case that held no evidence beside a page the index does not list',
+      build: () =>
+        editedNoEvidence('unlisted-page', (dir) => {
+          mkdirSync(join(dir, 'pages'))
+          writeFileSync(join(dir, 'pages', 'c1.mhtml'), 'a page left behind')
+        }),
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: () => [scriptSays('unlisted-page')],
+      saysNot: ['FAIL', 'c1.mhtml'],
+      block: 'pass'
+    },
+    // The files that VERIFY.md and verify.sh name as reported although the index lists none of them.
+    ...(
+      [
+        ['a member chain', memberChainPath('other'), 'unknown-member: chain for installation'],
+        [
+          'a lineage chain',
+          lineageChainPath('source-case', 'other'),
+          'roster-invalid: lineage chains'
+        ]
+      ] as const
+    ).map(([what, path, reason]): ConformanceRow => ({
+      name: `the package of a Case that held no evidence beside ${what} the index does not list`,
+      build: () =>
+        editedNoEvidence(`unlisted-${what.replace(/\W/g, '-')}`, (dir) => {
+          mkdirSync(dirname(join(dir, path)), { recursive: true })
+          writeFileSync(join(dir, path), '')
+        }),
+      binary: 'fail',
+      script: 'fail',
+      steps: [4, '4a'],
+      says: ['FAIL [step 4] manifest.jsonl holds no entries'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'shared case', reason },
+      block: 'fail',
+      blockSays: 'CHAIN EMPTY: manifest.jsonl, in a Shared Case package\n'
+    })),
+    {
+      name: 'the package of a Case that held no evidence beside a token file the index does not list',
+      build: () =>
+        editedNoEvidence('unlisted-token', (dir) => {
+          mkdirSync(join(dir, 'timestamps'))
+          writeFileSync(join(dir, 'timestamps', 'c1.tst'), 'a token left behind')
+        }),
+      binary: 'pass',
+      script: 'fail',
+      steps: [6],
+      says: ['FAIL [step 6] timestamps/c1.tst: these bytes are not the token of any signed'],
+      block: 'pass',
+      divergence: 'only verify.sh reads the token files that no signed entry accounts for'
+    },
+    {
+      name: 'the first emptied package, its exhibit rows removed and its page listed at the root',
+      build: async () => {
+        const dir = await rowsRemoved()
+        const page = `pages/${firstExportCapture}.mhtml`
+        cpSync(join(dir, page), join(dir, 'c1.mhtml'))
+        rmSync(join(dir, 'pages'), { recursive: true })
+        reindexFile(dir, page)
+        reindexFile(dir, 'c1.mhtml')
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: [HASH_MISMATCH],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
+      block: 'fail',
+      blockSays: HASH_MISMATCH_BLOCK
+    },
+    {
+      // The same record, for the one folder the checkers do list.
+      name: 'the package of a Case that held no evidence beside a plain file under lineage',
+      build: () =>
+        editedNoEvidence('lineage-file', (dir) => {
+          mkdirSync(join(dir, LINEAGE_DIRECTORY))
+          writeFileSync(join(dir, LINEAGE_DIRECTORY, 'readme.txt'), 'not a chain')
+        }),
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: () => [scriptSays('lineage-file')],
+      saysNot: ['FAIL', 'readme.txt'],
+      block: 'pass'
+    },
+    {
+      // The export refuses a selection of nothing, so no empty Case signs such an entry.
+      name: 'an empty manifest beside an export entry that declares a selection',
+      build: () => selectionOfNothing('empty-selection'),
+      ...SELECTION_FAILS
+    },
+    {
+      name: 'an empty manifest beside an export entry that declares a selection of nothing',
+      build: () => selectionOfNothing('empty-selection-of-nothing', []),
+      ...SELECTION_FAILS,
+      binaryFails: { ...SELECTION_FAILS.binaryFails, only: true }
+    },
+    {
+      name: 'an empty manifest beside an export entry that declares a selection and names none',
+      build: () => noEvidenceScope('scope-no-ids', { scope: 'selection' }),
+      ...SELECTION_FAILS,
+      binaryFails: { name: 'export entry', reason: 'scope and captureIds are inconsistent' }
+    },
+    // A whole-case export writes neither key, whatever the value.
+    {
+      name: 'an empty manifest beside an export entry with captureIds and no scope',
+      build: () => noEvidenceScope('ids-no-scope', { captureIds: ['c9'] }),
+      ...SCOPE_FAILS,
+      binaryFails: { name: 'export entry', reason: 'scope and captureIds are inconsistent' }
+    },
+    {
+      name: 'an empty manifest beside an export entry whose scope is "Selection"',
+      build: () => noEvidenceScope('scope-capital', { scope: 'Selection' }),
+      ...SCOPE_FAILS,
+      binaryFails: { name: 'export entry', reason: 'export-entry.json is not a valid manifest' }
+    },
+    {
+      // The index is unsigned, so the Case both files name says nothing about the files.
+      name: "that emptied package, its index edited to name the other entry's Case",
+      build: async () => {
+        const dir = await emptiedToOtherCase('emptied-relabelled')
+        const signed = indexedCase(join(tempDir, 'emptied-relabelled-other'))
+        editIndex(dir, (index) => Object.assign(index.case as object, { id: signed }))
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [5],
+      says: [HASH_MISMATCH],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
+      block: 'fail',
+      blockSays: HASH_MISMATCH_BLOCK
+    },
+    {
+      name: 'the package of a Case that held no evidence beside an empty lineage folder',
+      build: () => emptyLineagePackage('empty-lineage'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [4, '4a'],
+      says: ['FAIL [step 4] manifest.jsonl holds no entries'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'shared case', reason: 'roster-invalid: lineage chains' }
+    },
+    {
+      // The maintainer's ruling of 2026-12-28. Nothing signed says what the Case held.
+      name: 'an emptied manifest with no export entry and a version 1 index',
+      build: () => {
+        const dir = emptiedCopy('emptied-no-entry', 1)
+        dropExportEntry(dir)
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [4],
+      says: ['FAIL [step 4] manifest.jsonl holds no entries'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'export entry', reason: 'manifest.jsonl holds no entries' }
+    },
+    {
+      name: 'the package of a Case that held no evidence, its manifest a blank line',
+      build: async () => {
+        const dir = await newCasePackage('no-evidence-blank')
+        writeFileSync(join(dir, 'manifest.jsonl'), '\n')
+        reindexFile(dir, 'manifest.jsonl')
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [4],
+      says: ['FAIL [step 4] manifest.jsonl holds no entries'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash' }
+    }
   ]
 
   describe('both shipped verifiers', () => {
     for (const row of CONFORMANCE) {
       it.skipIf(!RUNS)(`agree on ${row.name}`, async () => {
-        const result = checkConformance(await row.build())
+        const dir = await row.build()
+        const result = checkConformance(dir)
         const output = result.scriptOutput
         expect(
           { binary: result.binary, script: result.script, steps: result.scriptSteps },
@@ -2011,8 +2645,400 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           const { name, reason } = row.binaryFails
           const failure = result.binaryFailures.find((f) => f.name.startsWith(name))
           expect(failure?.reason).toContain(reason)
+          if (row.binaryFails.only) expect(result.binaryFailures).toHaveLength(1)
+        }
+        if (row.block) {
+          const { status, stdout } = runPlain([exportEntryBlock()], dir)
+          expect(status === 0 ? 'pass' : 'fail', stdout).toBe(row.block)
+          expect(stdout.includes(NO_EVIDENCE), stdout).toBe(row.block === 'pass')
+          if (row.blockSays) expect(stdout).toBe(row.blockSays)
         }
       })
+    }
+  })
+
+  // #2475: the line that says so is the export entry's reason in Package Verification.
+  it.skipIf(!RUNS)(
+    'Package Verification says it only of a Case that held no evidence',
+    async () => {
+      const exportEntryOf = (dir: string) =>
+        verifyEvidencePackage(dir).checks.filter(({ name }) => name === 'export entry')
+      for (const dir of [await newCasePackage('no-evidence-binary'), await stagingOnlyPackage()]) {
+        expect(readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')).toBe('')
+        expect(exportEntryOf(dir)).toEqual([
+          { name: 'export entry', status: 'pass', reason: signedFor(dir) }
+        ])
+      }
+      expect(exportEntryOf(packageDir)).toEqual([{ name: 'export entry', status: 'pass' }])
+      for (const dir of [emptiedCopy('emptied-binary'), await emptiedToFirstExport()]) {
+        expect(JSON.stringify(verifyEvidencePackage(dir))).not.toContain(NO_EVIDENCE)
+      }
+    }
+  )
+
+  // #2475: an index that states no list is not an index that lists nothing.
+  it.skipIf(!RUNS)('verify.sh does not say it when the index cannot be read', async () => {
+    const dir = await newCasePackage('no-evidence-index')
+    for (const text of ['', '{ not json', '{"schemaVersion":3,"artifacts":[]}']) {
+      writeFileSync(join(dir, 'evidence.json'), text)
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(
+        'FAIL [step 5] manifest.jsonl holds no entries, and the exhibits evidence.json lists ' +
+          'could not be read'
+      )
+      expect(output).not.toContain(NO_EVIDENCE)
+    }
+  })
+
+  // A row is an exhibit whatever its id, and a list that is no list is not an empty one.
+  it.skipIf(!RUNS)('verify.sh and the runbook count the rows of the index', async () => {
+    const dir = await newCasePackage('no-evidence-rows')
+    const path = join(dir, 'evidence.json')
+    const good = readFileSync(path, 'utf-8')
+    const both = (text: string, failure: string, printed: string): void => {
+      writeFileSync(path, text)
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(`FAIL [step 5] manifest.jsonl holds no entries, ${failure}`)
+      expect(output).not.toContain(NO_EVIDENCE)
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({ status: 1, stdout: `${printed}\n` })
+      expect(verifyEvidencePackage(dir).pass).toBe(false)
+    }
+    const withLists = (lists: Record<string, unknown>): string =>
+      JSON.stringify({ ...(JSON.parse(good) as object), ...lists })
+    const listing = (lists: Record<string, unknown>, listed: string): void =>
+      both(
+        withLists(lists),
+        `but evidence.json lists ${listed}, so entries were removed from the chain`,
+        `CHAIN EMPTY: manifest.jsonl, but evidence.json lists ${listed}`
+      )
+    const unreadable = (text: string): void =>
+      both(
+        text,
+        'and the exhibits evidence.json lists could not be read',
+        'INDEX UNREADABLE: evidence.json'
+      )
+
+    // The shell drops line breaks at the end of a value and NUL bytes anywhere in it.
+    for (const id of ['', undefined, null, '\n', '\u0000', ' ']) {
+      listing({ captures: [{ id }] }, 'an exhibit with no id')
+      listing({ exhibits: [{ id }, { id }] }, 'an exhibit with no id')
+    }
+    listing({ captures: [{ id: 'b' }], exhibits: [{ id: '' }] }, 'an exhibit with no id, b')
+    listing({ captures: [{ id: 5 }], exhibits: [{ id: 'e' }] }, '5, e')
+    for (const exhibits of [false, null, {}, '', 0]) unreadable(withLists({ exhibits }))
+    for (const captures of [false, null, {}, undefined]) unreadable(withLists({ captures }))
+    unreadable(`${good}\n${good}`)
+
+    // Version 1 of the index has no list of exhibits.
+    writeFileSync(path, withLists({ schemaVersion: 1, exhibits: undefined }))
+    expect(runVerifyScript(dir).status).toBe(0)
+    expect(verifyEvidencePackage(dir).pass).toBe(true)
+    expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+  })
+
+  // The rule above rests on this: the export puts no file of an empty Case in a subfolder.
+  it.skipIf(!RUNS)('lists only root files in the package of a Case with only a note', async () => {
+    const { id } = createCase({ name: 'Only a note', description: '' })
+    createNote({ caseId: id, title: 'Plan', body: 'Nothing captured yet' })
+    const dir = await exportPackage('only-a-note', { ofCase: id, notes: true })
+    const { artifacts } = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      artifacts: Array<{ path: string }>
+    }
+    expect(artifacts.map(({ path }) => path).sort()).toEqual([
+      'VERIFY.md',
+      'certification.html',
+      'manifest.jsonl',
+      'notes.md',
+      'report.html',
+      'signing-public-key.pem',
+      'tsa-intermediates.pem',
+      'tsa-root.pem',
+      'verify.sh'
+    ])
+    expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
+    expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+  })
+
+  it.skipIf(!RUNS)('needs a list of enclosed files beside an empty manifest', async () => {
+    const dir = await newCasePackage('no-evidence-files')
+    for (const artifacts of [undefined, false, {}, [{ path: 5 }], [{}]]) {
+      editIndex(dir, (index) => Object.assign(index, { artifacts }))
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(
+        'FAIL [step 5] manifest.jsonl holds no entries, and the files evidence.json lists could ' +
+          'not be read'
+      )
+      expect(output).not.toContain(NO_EVIDENCE)
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({
+        status: 1,
+        stdout: 'INDEX UNREADABLE: evidence.json\n'
+      })
+      expect(verifyEvidencePackage(dir).pass).toBe(false)
+    }
+  })
+
+  // The Package Hash of an empty manifest's list of files: what is missing or malformed on either
+  // side fails in its own words, and what Birdbrain never writes is refused, not hashed.
+  describe('the Package Hash beside an empty manifest', () => {
+    type Row = Record<string, unknown>
+    const editRow = (dir: string, edit: (row: Row) => unknown): void =>
+      editIndex(dir, (index) => {
+        edit((index.artifacts as Row[]).find(({ path }) => path === 'report.html')!)
+      })
+    /** What Package Verification hashes of the index: the fields it reads of each row. */
+    const hashOfIndex = (dir: string): string => {
+      const index: unknown = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8'))
+      return packageHash(EvidencePackageSchema.parse(index).artifacts)
+    }
+    const bothFail = (dir: string, reason: string): void => {
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(
+        `FAIL [step 5] ${reason}, so the signed Package Hash cannot be compared\n`
+      )
+      expect(output).not.toContain(NO_EVIDENCE)
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runPlain([exportEntryBlock()], dir, shell)).toEqual({
+          status: 1,
+          stdout: `PACKAGE HASH NOT COMPARED: ${reason}\n`
+        })
+      }
+    }
+
+    it.skipIf(!RUNS)('needs a Package Hash in the entry', async () => {
+      const dir = await newCasePackage('hash-entry')
+      const good = hashOfIndex(dir)
+      const malformed =
+        'the packageHash of export-entry.json is not 64 lower-case hexadecimal characters'
+      for (const [value, reason] of [
+        [undefined, 'export-entry.json holds no packageHash'],
+        [null, 'export-entry.json holds no packageHash'],
+        ['', malformed],
+        [5, malformed],
+        [[good], malformed],
+        [good.slice(1), malformed],
+        [good.toUpperCase(), malformed],
+        [`${good.slice(1)}g`, malformed],
+        [`${good}\n`, malformed]
+      ] as const) {
+        resignExportEntry(dir, { packageHash: value })
+        bothFail(dir, reason)
+        expect(verifyEvidencePackage(dir).pass, JSON.stringify(value)).toBe(false)
+      }
+      resignExportEntry(dir, { packageHash: 'f'.repeat(64) })
+      expect(runVerifyScript(dir).output).toContain(HASH_MISMATCH)
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({
+        status: 1,
+        stdout: HASH_MISMATCH_BLOCK
+      })
+      resignExportEntry(dir, { packageHash: good })
+      expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
+      expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+    })
+
+    it.skipIf(!RUNS)('needs a path, a sha256 and a size in every row of the index', async () => {
+      const dir = await newCasePackage('hash-rows')
+      const good = readFileSync(join(dir, 'evidence.json'), 'utf-8')
+      const without = (edit: (row: Row) => unknown): void => {
+        writeFileSync(join(dir, 'evidence.json'), good)
+        editRow(dir, edit)
+      }
+      const incomplete = 'evidence.json lists a file without its path, sha256 or sizeBytes'
+      for (const edit of [
+        (row: Row) => delete row.sha256,
+        (row: Row) => delete row.sizeBytes,
+        (row: Row) => (row.sizeBytes = String(row.sizeBytes))
+      ]) {
+        without(edit)
+        bothFail(dir, incomplete)
+        expect(verifyEvidencePackage(dir).pass).toBe(false)
+      }
+      // A list that is absent or no list, and a row with no path, fail at the check before.
+      for (const artifacts of [undefined, {}, [{ sha256: 'f'.repeat(64), sizeBytes: 1 }]]) {
+        editIndex(dir, (index) => Object.assign(index, { artifacts }))
+        expect(runVerifyScript(dir).output).toContain(
+          'FAIL [step 5] manifest.jsonl holds no entries, and the files evidence.json lists ' +
+            'could not be read'
+        )
+        expect(runPlain([exportEntryBlock()], dir).stdout).toBe('INDEX UNREADABLE: evidence.json\n')
+        expect(verifyEvidencePackage(dir).pass).toBe(false)
+      }
+    })
+
+    it.skipIf(!RUNS)('fails a list whose bytes jq would not write as Birdbrain does', async () => {
+      const unhashable =
+        'evidence.json lists a file whose path, sha256 or sizeBytes Birdbrain does not write'
+      // Each path is signed for, so only the refusal can fail it. Package Verification hashes it.
+      for (const name of ['caf\u00e9.txt', 'del\u007f.txt', '\ud83d\ude00.txt']) {
+        const dir = await newCasePackage(`hash-path-${name.codePointAt(0)}`)
+        writeFileSync(join(dir, name), 'an enclosed file')
+        editIndex(dir, (index) =>
+          (index.artifacts as Row[]).push({
+            path: name,
+            sha256: sha256(Buffer.from('an enclosed file')),
+            sizeBytes: 16
+          })
+        )
+        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+        expect(checkConformance(dir).binary).toBe('pass')
+        bothFail(dir, unhashable)
+      }
+      const dir = await newCasePackage('hash-size')
+      for (const sizeBytes of [1.5, -1, 2 ** 53]) {
+        editRow(dir, (row) => (row.sizeBytes = sizeBytes))
+        bothFail(dir, unhashable)
+        expect(verifyEvidencePackage(dir).pass).toBe(false)
+      }
+    })
+
+    it.skipIf(!RUNS)('fails a signed row whose characters Birdbrain does not write', async () => {
+      const reason =
+        'evidence.json lists a file whose path, sha256 or sizeBytes Birdbrain does not write'
+      const bytes = Buffer.from('an enclosed file')
+      for (const [name, row] of [
+        ['hash-row-sha256', { path: 'plain.txt', sha256: `${sha256(bytes).slice(1)}\u00e9` }],
+        ['hash-row-path', { path: 'control\u0001.txt', sha256: sha256(bytes) }]
+      ] as const) {
+        const dir = await newCasePackage(name)
+        writeFileSync(join(dir, row.path), bytes)
+        editIndex(dir, (index) =>
+          (index.artifacts as Row[]).push({ ...row, sizeBytes: bytes.length })
+        )
+        // Signed for, so the Package Hash matches and only the refusal can fail it in step 5.
+        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+        const failed = verifyEvidencePackage(dir).checks.filter(({ status }) => status === 'fail')
+        expect(failed.map((check) => check.name)).not.toContain('package hash')
+        bothFail(dir, reason)
+      }
+    })
+
+    // A jq that stops on the list has compared nothing, which is not a pass.
+    it.skipIf(!RUNS)('fails a genuine package when jq fails on the list', async () => {
+      const dir = await newCasePackage('hash-jq-fails')
+      const bin = mkdtempSync(join(tmpdir(), 'bb-jq-'))
+      try {
+        // Only the read of the list passes these options together.
+        writeFileSync(
+          join(bin, 'jq'),
+          `#!/bin/sh\n[ "$1" != -cSrn ] || exit 5\nPATH=\${PATH#*:}\nexec jq "$@"\n`,
+          { mode: 0o755 }
+        )
+        const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` }
+        const { status, output } = runVerifyScript(dir, { env })
+        expect(status, output).toBe(1)
+        expect(output.match(/FAIL \[step .*/g)).toEqual([
+          'FAIL [step 5] the list of files in evidence.json could not be read, so the signed ' +
+            'Package Hash cannot be compared'
+        ])
+        expect(output).not.toContain(NO_EVIDENCE)
+      } finally {
+        rmSync(bin, { recursive: true, force: true })
+      }
+      const block = exportEntryBlock()
+      const jq = 'jq() { [ "$1" != -cSrn ] || return 5; command jq "$@"; }'
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runPlain([{ ...block, code: `${jq}\n${block.code}` }], dir, shell)).toEqual({
+          status: 1,
+          stdout: 'PACKAGE HASH NOT COMPARED: jq failed on export-entry.json or evidence.json\n'
+        })
+      }
+      expect(runVerifyScript(dir).status).toBe(0)
+      expect(runPlain([block], dir).status).toBe(0)
+    })
+
+    it.skipIf(!RUNS)('reads the list as Package Verification does', async () => {
+      const dir = await newCasePackage('hash-form')
+      const path = join(dir, 'evidence.json')
+      // Rows in another order, a key no reader knows, and a size spelled as 1.0e3 and as 1000.0.
+      for (const name of ['z "quoted" \\ name.txt', 'a.txt', '~.txt']) {
+        writeFileSync(join(dir, name), 'x'.repeat(1000))
+        editIndex(dir, (index) => {
+          const artifacts = index.artifacts as Row[]
+          const row = { sizeBytes: 1000, path: name, sha256: sha256(Buffer.from('x'.repeat(1000))) }
+          artifacts.unshift({ ...row, later: 'a field of a newer index' })
+        })
+      }
+      const text = readFileSync(path, 'utf-8')
+      for (const spelled of ['1000', '1000.0', '1.0e3']) {
+        writeFileSync(path, text.replaceAll('"sizeBytes": 1000,', `"sizeBytes": ${spelled},`))
+        expect(readFileSync(path, 'utf-8').split(`: ${spelled},`)).toHaveLength(4)
+        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+        const { binary, script, scriptOutput } = checkConformance(dir)
+        expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
+        expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+      }
+    })
+  })
+
+  it.skipIf(!RUNS)('no scope of another value passes beside an empty manifest', async () => {
+    const dir = await newCasePackage('no-evidence-scopes')
+    const entry = JSON.parse(readFileSync(join(dir, 'export-entry.json'), 'utf-8')) as object
+    expect(Object.keys(entry)).not.toContain('scope')
+    expect(Object.keys(entry)).not.toContain('captureIds')
+    for (const scope of [null, 'whole', 'selection\n', '', 5, false, ['selection'], {}]) {
+      resignExportEntry(dir, { scope })
+      const { binary, script, scriptSteps, scriptOutput } = checkConformance(dir)
+      expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+        binary: 'fail',
+        script: 'fail',
+        scriptSteps: [5]
+      })
+      expect(scriptOutput).toContain(SCOPE_FAILS.says[0])
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({
+        status: 1,
+        stdout: SCOPE_FAILS.blockSays
+      })
+    }
+  })
+
+  // Every value that is no Case id fails, in the entry and in the index, and so does no time.
+  it.skipIf(!RUNS)('verify.sh and the runbook need a Case and a time in words', async () => {
+    const dir = await newCasePackage('no-evidence-names')
+    const block = exportEntryBlock()
+    const both = (reason: string): void => {
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(`FAIL [step 5] ${reason}, so nothing signed says`)
+      expect(output).not.toContain(NO_EVIDENCE)
+      expect(runPlain([block], dir)).toEqual({ status: 1, stdout: `CASE NOT NAMED: ${reason}\n` })
+      const row = verifyEvidencePackage(dir).checks.find(({ name }) => name === 'export entry')
+      expect(row?.status).toBe('fail')
+    }
+    const id = indexedCase(dir)
+    for (const other of [null, '', 5, [id]]) {
+      editIndex(dir, (index) => Object.assign(index.case as object, { id: other }))
+      both('evidence.json names no Case')
+    }
+    editIndex(dir, (index) => delete index.case)
+    both('evidence.json names no Case')
+    // A `case` that is no object cannot be compared at all, which is not a pass either.
+    editIndex(dir, (index) => Object.assign(index, { case: id }))
+    const { status, output } = runVerifyScript(dir)
+    expect(status, output).toBe(1)
+    expect(output).toContain(
+      'FAIL [step 5] manifest.jsonl holds no entries, and the Case export-entry.json and ' +
+        'evidence.json name could not be read\n'
+    )
+    expect(output).not.toContain(NO_EVIDENCE)
+    expect(runPlain([block], dir)).toEqual({
+      status: 1,
+      stdout: 'CASE NOT COMPARED: jq failed on export-entry.json or evidence.json\n'
+    })
+    expect(verifyEvidencePackage(dir).checks.filter((c) => c.status === 'fail')).toEqual([
+      { name: 'export entry', status: 'fail', reason: 'evidence.json names no Case' }
+    ])
+    editIndex(dir, (index) => Object.assign(index, { case: { id } }))
+    expect(runPlain([block], dir).status).toBe(0)
+    for (const other of ['', null, 5]) {
+      resignExportEntry(dir, { caseId: other })
+      both('export-entry.json names no Case')
+    }
+    for (const timestamp of ['', undefined]) {
+      resignExportEntry(dir, { caseId: id, timestamp })
+      both('export-entry.json states no time')
     }
   })
 
@@ -2086,6 +3112,324 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       writeFileSync(join(dir, 'manifest.jsonl'), '')
       expect(listUnsigned(dir).status).not.toBe(0)
     })
+
+    // #2475: the export entry decides on an empty chain, and only a first one can.
+    it.skipIf(!RUNS)('leaves an empty manifest to a first export entry, and no other', async () => {
+      const dir = await newCasePackage('by-hand-no-evidence')
+      expect(listUnsigned(dir)).toEqual({
+        status: 0,
+        stdout: 'manifest.jsonl holds no entries, so export-entry.json decides\n'
+      })
+      const path = join(dir, 'export-entry.json')
+      const entry = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+      for (const change of [{ type: 'capture' }, { index: 1 }, { prevHash: 'f'.repeat(64) }]) {
+        writeFileSync(path, JSON.stringify({ ...entry, ...change }))
+        expect(listUnsigned(dir).status, JSON.stringify(change)).not.toBe(0)
+      }
+      writeFileSync(path, '')
+      expect(listUnsigned(dir).status).not.toBe(0)
+      dropExportEntry(dir)
+      expect(listUnsigned(dir).status).not.toBe(0)
+      rmSync(join(dir, 'manifest.jsonl'))
+      expect(listUnsigned(dir).status).not.toBe(0)
+    })
+  })
+
+  // #2657: what verify.sh requires of the export entry beside its signature and entryHash.
+  describe("the runbook's command for the export entry", () => {
+    const checkExportEntry = (dir: string, shell: 'sh' | 'bash') =>
+      runPlain([exportEntryBlock()], dir, shell)
+
+    const FAILING = [
+      {
+        name: 'a signed entry of another type',
+        build: cutShortCopy,
+        says: 'EXPORT ENTRY FAILS: its type is timestamp, not export\n'
+      },
+      {
+        name: 'an index that is not the next one',
+        build: skippedIndexCopy,
+        says: /^EXPORT ENTRY FAILS: its index is \d+, and the manifest holds \d+ entries\n$/
+      },
+      {
+        name: 'an index that is a string',
+        build: () =>
+          resignedCopy('string-index', { index: String(readEntries(packageDir).length) }),
+        says: /^EXPORT ENTRY FAILS: its index is \d+, and the manifest holds \d+ entries\n$/
+      },
+      {
+        name: 'the entry of a working copy',
+        build: workingCopyEntryCopy,
+        says: 'EXPORT ENTRY FAILS: it records a working copy\n'
+      },
+      {
+        name: 'a prevHash that is not the last entryHash',
+        build: () => resignedCopy('other-head', { prevHash: 'f'.repeat(64) }),
+        says: 'EXPORT ENTRY FAILS: its prevHash is not the entryHash of the last line of the manifest\n'
+      },
+      {
+        name: 'an export entry that is missing',
+        build: () => strippedEntryCopy('entry-missing'),
+        says: 'EXPORT ENTRY MISSING OR EMPTY: export-entry.json\n'
+      },
+      {
+        name: 'an export entry that is empty',
+        build: () => {
+          const dir = corruptedCopy('entry-empty')
+          writeFileSync(join(dir, 'export-entry.json'), '')
+          return dir
+        },
+        says: 'EXPORT ENTRY MISSING OR EMPTY: export-entry.json\n'
+      },
+      {
+        name: 'an export entry that holds only a line break',
+        build: () => {
+          const dir = corruptedCopy('entry-blank')
+          writeFileSync(join(dir, 'export-entry.json'), '\n')
+          return dir
+        },
+        says: 'EXPORT ENTRY FAILS: it is not one JSON object\n'
+      },
+      {
+        name: 'an export entry that is not JSON',
+        build: () => {
+          const dir = corruptedCopy('entry-not-json')
+          writeFileSync(join(dir, 'export-entry.json'), 'not json')
+          return dir
+        },
+        says: 'EXPORT ENTRY NOT CHECKED: jq failed on export-entry.json or manifest.jsonl\n'
+      },
+      {
+        name: 'a manifest that is missing',
+        build: () => {
+          const dir = corruptedCopy('entry-no-manifest')
+          rmSync(join(dir, 'manifest.jsonl'))
+          return dir
+        },
+        says: 'CHAIN MISSING: manifest.jsonl\n'
+      },
+      {
+        name: 'an emptied manifest beside an export entry that is not the first',
+        build: () => emptiedCopy('entry-emptied'),
+        says: /^EXPORT ENTRY FAILS: its index is \d+, and the manifest holds 0 entries\nits prevHash is not/
+      },
+      {
+        name: "an emptied manifest beside the Case's first export entry",
+        build: emptiedToFirstExport,
+        says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists [0-9a-f-]+\n$/
+      },
+      {
+        name: 'an emptied manifest beside an index that lists only an upload',
+        build: emptiedUploadOnly,
+        says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists [0-9a-f-]+\n$/
+      },
+      {
+        name: 'an empty manifest beside only a lineage chain',
+        build: () =>
+          editedNoEvidence('entry-only-lineage', (dir) => {
+            const path = join(dir, lineageChainPath('source-case', 'other'))
+            mkdirSync(dirname(path), { recursive: true })
+            writeFileSync(path, '')
+          }),
+        says: 'CHAIN EMPTY: manifest.jsonl, in a Shared Case package\n'
+      },
+      {
+        name: 'a page still enclosed beside an empty manifest and an index with no exhibit',
+        build: rowsRemoved,
+        says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists files in a subfolder: pages\/[0-9a-f-]+\.mhtml\n$/
+      },
+      // A file with a size is not a file with an entry.
+      ...[
+        ['a line feed', '\n'],
+        ['a carriage return and a line feed', '\r\n'],
+        ['spaces and a line feed', '   \n'],
+        ['a value that is no object', '5\n']
+      ].map(([held, text]) => ({
+        name: `a manifest that holds only ${held}`,
+        build: () => manifestOf(text),
+        says: 'CHAIN EMPTY: manifest.jsonl holds no entry\n'
+      })),
+      {
+        name: 'a manifest that is not JSON',
+        build: () => manifestOf('not json\n'),
+        says: 'CHAIN UNREADABLE: manifest.jsonl\n'
+      },
+      {
+        name: 'a manifest that is not JSON past its first entry',
+        build: () => {
+          const dir = corruptedCopy('entry-manifest-tail')
+          appendFileSync(join(dir, 'manifest.jsonl'), 'not json\n')
+          return dir
+        },
+        says: 'CHAIN UNREADABLE: manifest.jsonl\n'
+      },
+      {
+        name: 'an empty manifest beside a lineage folder that holds no chain',
+        build: () => emptyLineagePackage('entry-empty-lineage'),
+        says: 'CHAIN EMPTY: manifest.jsonl, in a Shared Case package\n'
+      },
+      {
+        name: "an emptied package that holds another Case's first export entry",
+        build: () => emptiedToOtherCase('entry-other-case'),
+        says: /^CASE NOT NAMED: export-entry\.json names Case [0-9a-f-]+, but evidence\.json names Case [0-9a-f-]+\n$/
+      },
+      {
+        name: 'an export entry with no caseId',
+        build: () => withoutCaseId('entry-no-case-id'),
+        says: 'CASE NOT NAMED: export-entry.json names no Case\n'
+      },
+      {
+        name: 'an index with no case.id',
+        build: () => withoutIndexedCase('entry-no-index-case'),
+        says: 'CASE NOT NAMED: evidence.json names no Case\n'
+      },
+      {
+        name: 'an empty manifest beside an export entry that declares a selection',
+        build: () => selectionOfNothing('entry-empty-selection'),
+        says: 'CHAIN EMPTY: manifest.jsonl, but export-entry.json declares a selection of exhibits\n'
+      },
+      {
+        name: 'an empty manifest beside a member chain',
+        build: async () => {
+          const dir = await newCasePackage('entry-empty-shared')
+          writeFileSync(join(dir, memberChainPath('other')), '')
+          return dir
+        },
+        says: 'CHAIN EMPTY: manifest.jsonl, in a Shared Case package\n'
+      },
+      {
+        name: 'an empty manifest beside an index that is empty',
+        build: async () => {
+          const dir = await newCasePackage('entry-empty-index')
+          writeFileSync(join(dir, 'evidence.json'), '')
+          return dir
+        },
+        says: 'INDEX UNREADABLE: evidence.json\n'
+      }
+    ]
+    for (const shell of ['sh', 'bash'] as const) {
+      it.skipIf(!RUNS)(`says under ${shell} that a Case held no evidence at export`, async () => {
+        const dir = await newCasePackage('entry-no-evidence')
+        expect(checkExportEntry(dir, shell)).toEqual({
+          status: 0,
+          stdout: `export entry is the first entry of the chain: ${signedFor(dir)}\n`
+        })
+      })
+      it.skipIf(!RUNS)(`fails an empty manifest when find fails under ${shell}`, async () => {
+        const dir = await newCasePackage('entry-find-fails')
+        const block = exportEntryBlock()
+        const failing = { ...block, code: `find() { return 1; }\n${block.code}` }
+        expect(runPlain([failing], dir, shell)).toEqual({
+          status: 1,
+          stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
+        })
+      })
+      // A genuine package: a hash that was not taken is not one that differs.
+      it.skipIf(!RUNS)(
+        `does not compare a hash sha256sum did not print under ${shell}`,
+        async () => {
+          const dir = await newCasePackage('entry-no-sha256sum')
+          const block = exportEntryBlock()
+          for (const without of ['sha256sum() { return 127; }', 'sha256sum() { :; }']) {
+            const failing = { ...block, code: `${without}\n${block.code}` }
+            expect(runPlain([failing], dir, shell), without).toEqual({
+              status: 1,
+              stdout: 'PACKAGE HASH NOT COMPARED: sha256sum printed no hash\n'
+            })
+          }
+          expect(checkExportEntry(dir, shell).status).toBe(0)
+        }
+      )
+      it.skipIf(!RUNS)(`passes the good package under ${shell}`, () => {
+        expect(checkExportEntry(packageDir, shell)).toEqual({
+          status: 0,
+          stdout: 'export entry follows the last line of manifest.jsonl\n'
+        })
+      })
+      for (const { name, build, says } of FAILING) {
+        it.skipIf(!RUNS)(`fails ${name} under ${shell}`, async () => {
+          const { status, stdout } = checkExportEntry(await build(), shell)
+          if (typeof says === 'string') expect(stdout).toBe(says)
+          else expect(stdout).toMatch(says)
+          expect(status).toBe(1)
+        })
+      }
+    }
+  })
+
+  // #2475: what VERIFY.md tells the reader of such a package to run, and what the blocks it
+  // tells the reader to leave out print. This holds the written steps to the two verifiers.
+  it.skipIf(!RUNS)(
+    'passes the by-hand steps on the package of a Case that held no evidence',
+    async () => {
+      const dir = await newCasePackage('by-hand-steps')
+      const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const block = (marker: string): RunbookBlock => {
+        const found = extractRunbookBlocks(runbook).filter(({ code }) => code.includes(marker))
+        expect(found, marker).toHaveLength(1)
+        return found[0]
+      }
+      const said = runbook.replace(/\s+/g, ' ')
+      expect(said).toContain(
+        'run step 1, the block above, and the recipes of steps 2 and 3 with ' +
+          '`line=$(cat export-entry.json)`, and stop there.'
+      )
+
+      for (const marker of ['sha256sum -c -', 'def unsigned:', 'EXPORT ENTRY FAILS']) {
+        expect(runPlain([block(marker)], dir).status, marker).toBe(0)
+      }
+      expect(runPlain([block('NO SIGNED ENTRY')], dir)).toEqual({ status: 0, stdout: '' })
+
+      const signature = block('openssl dgst -sha256 -verify')
+      const code = signature.code.replace(
+        "line=$(sed -n '1p' manifest.jsonl)",
+        'line=$(cat export-entry.json)'
+      )
+      expect(code).not.toBe(signature.code)
+      const { stdout } = runPlain([{ ...signature, code }], dir)
+      expect(stdout).toContain('Verified OK')
+      const { entryHash } = JSON.parse(readFileSync(join(dir, 'export-entry.json'), 'utf-8')) as {
+        entryHash: string
+      }
+      const hashed = runPlain([{ ...signature, code }, block('del(.entryHash, .signature)')], dir)
+      expect(hashed.stdout.trim().split('\n').at(-1)).toBe(`${entryHash}  -`)
+
+      for (const shell of ['sh', 'bash'] as const) {
+        for (const marker of [
+          EXHIBIT_BLOCK,
+          DERIVED_BLOCK,
+          'asn1parse',
+          'receipt=$(mktemp)',
+          'echo "head OK'
+        ]) {
+          const { status, stdout } = runOver(block(marker), dir, contentHash, shell)
+          expect(stdout, marker).toBe('CHAIN MISSING OR EMPTY: manifest.jsonl\n')
+          expect(status, marker).not.toBe(0)
+        }
+      }
+    }
+  )
+
+  // A list `echo` did not start is a list with a chain missing. In the braces only the last
+  // command's status counts, so `find` would hide the failure without the `&&`.
+  it.skipIf(!RUNS)('all four blocks fail when a chain list cannot be written', () => {
+    const runbook = readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+    const page = readFileSync(join(process.cwd(), 'website/content/docs/threat-model.mdx'), 'utf-8')
+    const listing = extractRunbookBlocks(runbook).filter(({ code }) =>
+      ['asn1parse', 'receipt=$(mktemp)', 'echo "head OK'].some((text) => code.includes(text))
+    )
+    expect(listing).toHaveLength(3)
+    const echo = 'echo() { [ "$1" != manifest.jsonl ] && command echo "$@"; }'
+    for (const block of [...listing, imprintBlock(page)]) {
+      const failing = { ...block, code: `${echo}\n${block.code}` }
+      for (const shell of ['sh', 'bash'] as const) {
+        const { status, stdout } = runOver(failing, packageDir, contentHash, shell)
+        expect(stdout, block.section).toMatch(
+          /^CHAINS NOT LISTED: the list of chains is incomplete\n/
+        )
+        expect(status, block.section).not.toBe(0)
+      }
+    }
   })
 
   /** The one block of `text` that reads a token's imprint. */
@@ -2246,11 +3590,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       for (const shell of ['sh', 'bash'] as const) {
         const read = runOver(failing, dir, hash, shell)
         expect(read.status, path).toBe(1)
-        expect(read.stdout).toMatch(/^CHAINS NOT LISTED: find failed\n/)
+        expect(read.stdout).toMatch(/^CHAINS NOT LISTED: the list of chains is incomplete\n/)
         expect(read.stdout).toContain(`manifest.jsonl ${found}`)
         expect(runOver(failing, dir, unnamed, shell), path).toEqual({
           status: 1,
-          stdout: 'CHAINS NOT LISTED: find failed\n'
+          stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
         })
       }
     }
@@ -2363,7 +3707,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 
   // The export encloses the root by the setting it runs under, whatever authority signed.
   it.skipIf(!RUNS)(
-    'both documents send a reader with no root to the authority that signed the token',
+    'both documents and verify.sh send a reader with no root to the authority that signed the token',
     async () => {
       const { id, hash } = await ingestUnstamped()
       appendStamp(bindingToken(hash), hash)
@@ -2392,6 +3736,17 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         )
         expect(flat).toContain('Never use `tsa-intermediates.pem` as `-CAfile`')
       }
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(3)
+      expect(output).toContain(
+        '   tsa-root.pem is absent: Birdbrain was set to a non-default authority at export, and ' +
+          'no anchor is bundled\n' +
+          '   obtain the root of the authority that signed the token yourself and re-run the ' +
+          'step 6b command from VERIFY.md with it as -CAfile\n' +
+          '   INCOMPLETE [step 6] 1 signed token(s) were not verified: no anchor is enclosed for ' +
+          'this script to name\n'
+      )
+      expect(output).not.toContain('this case was configured')
       // The signing authority's root, supplied by the reader, is the one that settles it.
       writeFileSync(root, bundled)
       for (const text of documents) expect(followByHand(text, dir, hash).verdict).toBe('pass')
@@ -2499,15 +3854,21 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
   )
 
-  // #2614: INCOMPLETE comes first, and step 2 still says what the chain lacks.
-  // The Birdbrain verifier cannot open the package at all.
-  it.skipIf(!RUNS)('exits 3 on an unsigned chain beside a member chain it cannot read', () => {
+  // The member chain makes it a Shared Case package, which fails with no export
+  // entry (#2658). Steps 2 and 4a still say what the chains lack. The Birdbrain
+  // verifier cannot open the package at all.
+  it.skipIf(!RUNS)('fails an unsigned chain beside a member chain it cannot read', () => {
     const dir = corruptedCopy('unsigned-and-incomplete')
     forgeUnsignedCapture(dir)
     mkdirSync(join(dir, memberChainPath('unreadable')))
     const { status, output } = runVerifyScript(dir)
-    expect(status, output).toBe(3)
-    expect(output).toContain('verify.sh: INCOMPLETE')
+    expect(status, output).toBe(1)
+    expect(output).toContain(
+      'FAIL [step 5] export-entry.json is missing from a Shared Case package'
+    )
+    expect(output).toContain(
+      `INCOMPLETE [step 4a] ${memberChainPath('unreadable')}: the file cannot be read`
+    )
     expect(output).toContain('   no entry in manifest.jsonl is signed\n')
     expect(output).not.toContain('NO SIGNED ENTRY')
   })
@@ -3256,6 +4617,24 @@ describe("the runbook's receipt block under a plain shell", () => {
     expect(receiptBlock.placeholders).toEqual([])
   })
 
+  // bash drops a whole loop over an unmatched pattern there, as zsh does by default.
+  it.skipIf(!RUNS)('reads every chain where an unmatched file pattern is an error', () => {
+    const { mergeIndex } = writeReceiptPackage(dir)
+    expect(existsSync(join(dir, LINEAGE_DIRECTORY))).toBe(false)
+    const { status, stdout } = runPlain([receiptBlock], dir, 'bash', ['-O', 'failglob'])
+    expect(stdout).toBe(`RECEIPT FAIL: merge #${mergeIndex} of manifest.jsonl\n`)
+    expect(status).not.toBe(0)
+  })
+
+  it.skipIf(!RUNS)("finds the Owner's chain where an unmatched file pattern is an error", () => {
+    writeReceiptPackage(dir, { withoutReceipt: true })
+    exportedByMember(memberPem())
+    rmSync(join(dir, ownerChain))
+    const { status, stdout } = runPlain([receiptBlock], dir, 'bash', ['-O', 'failglob'])
+    expect(stdout).toBe("OWNER CHAIN MISSING: manifest.jsonl is a member's chain\n")
+    expect(status).not.toBe(0)
+  })
+
   for (const shell of ['sh', 'bash'] as const) {
     it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt that does not verify`, () => {
       const { mergeIndex } = writeReceiptPackage(dir, { wrongImprint: true })
@@ -3711,6 +5090,17 @@ describe("the runbook's receipt block under a plain shell", () => {
       })
     }
 
+    // The package is sound, so the unfinished list alone fails the block.
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} when find fails`, () => {
+      writeReceiptPackage(dir, { withoutReceipt: true })
+      expect(runPlain([receiptBlock], dir, shell)).toEqual({ status: 0, stdout: '' })
+      const failing = { ...receiptBlock, code: `find() { return 1; }\n${receiptBlock.code}` }
+      expect(runPlain([failing], dir, shell)).toEqual({
+        status: 1,
+        stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
+      })
+    })
+
     // An Owner's chain jq cannot read is named once, and the block fails.
     it.skipIf(!RUNS)(`exits non-zero under ${shell} when the Owner's chain is unreadable`, () => {
       writeReceiptPackage(dir, { withoutReceipt: true })
@@ -3799,7 +5189,7 @@ describe("the runbook's merge-head block under a plain shell", () => {
 
   for (const shell of ['sh', 'bash'] as const) {
     it.skipIf(!RUNS)(`exits 0 under ${shell} when every head matches`, () => {
-      const heads = [...headsOf(memberChain), ...headsOf('manifest.jsonl')]
+      const heads = [...headsOf('manifest.jsonl'), ...headsOf(memberChain)]
       expect(heads).toHaveLength(2)
       const plain = runPlain([headBlock], dir, shell)
       expect(plain.stdout.trim().split('\n')).toEqual(heads)
@@ -3810,7 +5200,7 @@ describe("the runbook's merge-head block under a plain shell", () => {
       it.skipIf(!RUNS)(`exits non-zero under ${shell} when ${name}`, () => {
         const heads =
           readable === null
-            ? [...headsOf(memberChain), ...headsOf('manifest.jsonl')]
+            ? [...headsOf('manifest.jsonl'), ...headsOf(memberChain)]
             : headsOf(readable)
         expect(heads.length).toBeGreaterThan(0)
         damage()
@@ -3820,7 +5210,50 @@ describe("the runbook's merge-head block under a plain shell", () => {
         expect(runRunbookBlocks([headBlock], { cwd: dir }).ok).toBe(false)
       })
     }
+
+    // The one head read still matches, so the unfinished list alone fails the block.
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} when find fails`, () => {
+      const failing = { ...headBlock, code: `find() { return 1; }\n${headBlock.code}` }
+      const [ownHead] = headsOf('manifest.jsonl')
+      expect(runPlain([failing], dir, shell)).toEqual({
+        status: 1,
+        stdout: `CHAINS NOT LISTED: the list of chains is incomplete\n${ownHead}\n`
+      })
+    })
+
+    // No head is left to compare here, so the manifest alone decides: a member's `merge`, as
+    // the other cases have, would name a head in it and fail the block by itself.
+    for (const [state, damage] of [
+      ['is missing', () => rmSync(join(dir, 'manifest.jsonl'))],
+      ['is empty', () => writeFileSync(join(dir, 'manifest.jsonl'), '')]
+    ] as const) {
+      it.skipIf(!RUNS)(`exits non-zero under ${shell} when the package manifest ${state}`, () => {
+        writeReceiptPackage(dir, { withoutReceipt: true })
+        damage()
+        const plain = runPlain([headBlock], dir, shell)
+        expect(plain.stdout).toBe('CHAIN MISSING OR EMPTY: manifest.jsonl\n')
+        expect(plain.status).not.toBe(0)
+        expect(runRunbookBlocks([headBlock], { cwd: dir }).ok).toBe(false)
+      })
+    }
   }
+
+  // bash drops a whole loop over an unmatched pattern there, as zsh does by default.
+  it.skipIf(!RUNS)('reads every chain where an unmatched file pattern is an error', () => {
+    expect(existsSync(join(dir, LINEAGE_DIRECTORY))).toBe(false)
+    const [ownHead] = headsOf('manifest.jsonl')
+    const matching = headsOf(memberChain)
+    const at = Number(ownHead.split('#')[1])
+    const lines = readFileSync(join(dir, memberChain), 'utf-8').trim().split('\n')
+    lines[at] = JSON.stringify({ ...JSON.parse(lines[at]), entryHash: 'f'.repeat(64) })
+    writeFileSync(join(dir, memberChain), `${lines.join('\n')}\n`)
+    const { status, stdout } = runPlain([headBlock], dir, 'bash', ['-O', 'failglob'])
+    expect(stdout.trim().split('\n')).toEqual([
+      ownHead.replace('head OK', 'head MISMATCH'),
+      ...matching
+    ])
+    expect(status).not.toBe(0)
+  })
 })
 
 describe('runbook block extraction', () => {
@@ -3928,4 +5361,237 @@ describe("an unsigned entry in a member's chain", () => {
       expect(scriptOutput).toMatch(/FAIL \[step 4a\] .*: entry 0: Invalid entry shape\n/)
     })
   }
+})
+
+// #2658: writing an unsigned entry needs no key, so a chain with no signed one is nobody's word.
+describe('a Shared Case package anyone could have written part of', () => {
+  let dir = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bb-shared-unsigned-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const chain = memberChainPath(RECEIPT_MEMBER_ID)
+  const conformance = () => {
+    writeFileSync(join(dir, PACKAGE_ROOT_FILES.verifyScript), VERIFY_SCRIPT)
+    return checkConformance(dir)
+  }
+  const failLines = (output: string): string[] =>
+    output.split('\n').filter((line) => line.includes('FAIL [step'))
+
+  it.skipIf(!RUNS)("fails a member's chain with entries and none signed", () => {
+    writeUnmergedMemberPackage(dir, 'unsigned')
+    const { binary, binaryFailures, script, scriptSteps, scriptOutput } = conformance()
+    expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+      binary: 'fail',
+      script: 'fail',
+      scriptSteps: ['4a']
+    })
+    const reason = `chain of ${RECEIPT_MEMBER_ID}: no entry in it is signed, so anyone could have written it`
+    expect(failLines(scriptOutput)).toEqual([`   FAIL [step 4a] ${chain} (member RM): ${reason}`])
+    expect(scriptOutput).not.toContain("verified under the key the Owner's member-add for it")
+    expect(binaryFailures.find(({ name }) => name === 'shared case')).toEqual({
+      name: 'shared case',
+      reason: `chain-broken: ${reason.replace(':', ' (RM):')}`
+    })
+  })
+
+  it.skipIf(!RUNS)("passes the same package with an empty member's chain", () => {
+    writeUnmergedMemberPackage(dir, 'empty')
+    const { binary, binaryFailures, script, scriptOutput } = conformance()
+    expect({ binary, binaryFailures, script }, scriptOutput).toEqual({
+      binary: 'pass',
+      binaryFailures: [],
+      script: 'pass'
+    })
+  })
+
+  // #2475: only a Case nobody shared can have held no evidence.
+  it.skipIf(!RUNS)('fails a Shared Case package whose manifest is empty', () => {
+    writeUnmergedMemberPackage(dir, 'empty')
+    writeFileSync(join(dir, 'manifest.jsonl'), '')
+    resignExportEntry(dir, { index: 0, prevHash: '' })
+    const { binary, script, scriptSteps, scriptOutput } = conformance()
+    expect({ binary, script }, scriptOutput).toEqual({ binary: 'fail', script: 'fail' })
+    expect(scriptSteps).toContain(4)
+    expect(scriptOutput).toContain('FAIL [step 4] manifest.jsonl holds no entries\n')
+    expect(scriptOutput).toContain(
+      'INCOMPLETE [step 4a] the member chains were not checked: manifest.jsonl failed'
+    )
+    expect(scriptOutput).not.toContain('the Case held no evidence at export')
+    expect(JSON.stringify(verifyEvidencePackage(dir))).not.toContain('held no evidence')
+  })
+
+  it.skipIf(!RUNS)('fails a Shared Case package with no export entry at index version 1', () => {
+    writeSharedCasePackage(dir, 1)
+    expect(conformance()).toMatchObject({ binary: 'pass', script: 'pass' })
+    dropExportEntry(dir)
+    const { binary, binaryFailures, script, scriptSteps, scriptOutput } = conformance()
+    expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+      binary: 'fail',
+      script: 'fail',
+      scriptSteps: [5]
+    })
+    expect(binaryFailures).toEqual([
+      {
+        name: 'export entry',
+        reason: expect.stringContaining('every Shared Case package was sealed with a signed export')
+      }
+    ])
+    expect(failLines(scriptOutput)).toEqual([
+      expect.stringContaining(
+        'FAIL [step 5] export-entry.json is missing from a Shared Case package'
+      )
+    ])
+  })
+
+  describe("the runbook's block for both rules", () => {
+    const blocks = extractRunbookBlocks(
+      buildVerifyRunbook(
+        {
+          requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+          readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+          appVersion: '0.0.0'
+        },
+        { holdsPassiveCapture: false }
+      )
+    ).filter(({ code }) => code.includes('NO SIGNED ENTRY'))
+
+    it('is one block under "Shared Case packages"', () => {
+      expect(blocks).toHaveLength(1)
+      expect(blocks[0].section).toMatch(/^Shared Case packages/)
+      expect(blocks[0].placeholders).toEqual([])
+    })
+
+    const lineageChain = lineageChainPath('source-case', RECEIPT_MEMBER_ID)
+    const NOT_SHARED = { type: 'capture', schemaVersion: 2 }
+    /** A folder that holds only a manifest of these entries. */
+    const onlyManifest =
+      (...entries: Array<Record<string, unknown>>) =>
+      (): void =>
+        writeFileSync(
+          join(dir, 'manifest.jsonl'),
+          entries.map((e) => `${JSON.stringify(e)}\n`).join('')
+        )
+    const PACKAGES: Array<{ name: string; build: () => void; says: string }> = [
+      { name: 'a good Shared Case package', build: () => writeSharedCasePackage(dir), says: '' },
+      {
+        name: "an empty member's chain",
+        build: () => writeUnmergedMemberPackage(dir, 'empty'),
+        says: ''
+      },
+      {
+        name: 'a Case nobody shared, with no export entry',
+        build: onlyManifest(NOT_SHARED),
+        says: ''
+      },
+      { name: 'an empty manifest', build: onlyManifest(), says: '' },
+      {
+        name: "a member's chain with none signed",
+        build: () => writeUnmergedMemberPackage(dir, 'unsigned'),
+        says: `NO SIGNED ENTRY: ${chain}\n`
+      },
+      {
+        name: "a member's chain whose schemaVersion is a string",
+        build: () => {
+          writeUnmergedMemberPackage(dir, 'empty')
+          writeFileSync(join(dir, chain), '{"schemaVersion":"2"}\n')
+        },
+        says: `NO SIGNED ENTRY: ${chain}\n`
+      },
+      {
+        name: 'a lineage chain with none signed',
+        build: () => {
+          writeSharedCasePackage(dir)
+          mkdirSync(dirname(join(dir, lineageChain)), { recursive: true })
+          writeFileSync(join(dir, lineageChain), '{"schemaVersion":1}\n')
+        },
+        says: `NO SIGNED ENTRY: ${lineageChain}\n`
+      },
+      {
+        name: 'a Shared Case package with no export entry',
+        build: () => {
+          writeSharedCasePackage(dir, 1)
+          dropExportEntry(dir)
+        },
+        says: 'EXPORT ENTRY MISSING: export-entry.json\n'
+      },
+      {
+        name: 'no export entry and a member-add as the only sign of a Shared Case',
+        build: onlyManifest(NOT_SHARED, { type: 'member-add', schemaVersion: 4 }),
+        says: 'EXPORT ENTRY MISSING: export-entry.json\n'
+      },
+      {
+        name: 'no export entry and a memberCode as the only sign of a Shared Case',
+        build: onlyManifest({ type: 'exhibit', memberCode: 'RM', schemaVersion: 4 }),
+        says: 'EXPORT ENTRY MISSING: export-entry.json\n'
+      },
+      {
+        name: 'a missing manifest',
+        build: () => {
+          writeSharedCasePackage(dir)
+          rmSync(join(dir, 'manifest.jsonl'))
+        },
+        says: 'CHAIN MISSING: manifest.jsonl\n'
+      },
+      {
+        name: 'a manifest that is not JSON past its first entry',
+        build: () => {
+          writeSharedCasePackage(dir)
+          appendFileSync(join(dir, 'manifest.jsonl'), 'not json\n')
+        },
+        says: 'CHAIN UNREADABLE: manifest.jsonl\n'
+      },
+      {
+        name: "a member's chain that holds only version 2 entries",
+        build: () => {
+          writeUnmergedMemberPackage(dir, 'empty')
+          writeFileSync(join(dir, chain), '{"schemaVersion":2}\n{"schemaVersion":2}\n')
+        },
+        says: ''
+      },
+      {
+        name: "a member's chain that is not JSON past its first entry",
+        build: () => {
+          writeSharedCasePackage(dir)
+          appendFileSync(join(dir, chain), 'not json\n')
+        },
+        says: `CHAIN UNREADABLE: ${chain}\n`
+      }
+    ]
+    for (const shell of ['sh', 'bash'] as const) {
+      for (const { name, build, says } of PACKAGES) {
+        it.skipIf(!RUNS)(`${says === '' ? 'passes' : 'fails'} ${name} under ${shell}`, () => {
+          build()
+          expect(runPlain(blocks, dir, shell)).toEqual({
+            status: says === '' ? 0 : 1,
+            stdout: says
+          })
+          expect(runRunbookBlocks(blocks, { cwd: dir }).ok).toBe(says === '')
+        })
+      }
+
+      it.skipIf(!RUNS)(`fails when find or echo fails under ${shell}`, () => {
+        writeSharedCasePackage(dir)
+        for (const broken of [
+          'find() { return 1; }',
+          'echo() { [ "$1" != manifest.jsonl ] && command echo "$@"; }'
+        ]) {
+          const failing = blocks.map((block) => ({ ...block, code: `${broken}\n${block.code}` }))
+          expect(runPlain(failing, dir, shell), broken).toEqual({
+            status: 1,
+            stdout: 'CHAINS NOT LISTED: the list of chains is incomplete\n'
+          })
+        }
+      })
+    }
+
+    it.skipIf(!RUNS)('reads every chain where an unmatched file pattern is an error', () => {
+      writeUnmergedMemberPackage(dir, 'unsigned')
+      expect(runPlain(blocks, dir, 'bash', ['-O', 'failglob'])).toEqual({
+        status: 1,
+        stdout: `NO SIGNED ENTRY: ${chain}\n`
+      })
+    })
+  })
 })

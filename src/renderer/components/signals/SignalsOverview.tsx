@@ -196,6 +196,7 @@ export function SignalsOverview() {
     queryClient.invalidateQueries({ queryKey: queryKeys.selectors(caseId) })
     queryClient.invalidateQueries({ queryKey: queryKeys.selectorMatchCounts(caseId) })
     queryClient.invalidateQueries({ queryKey: queryKeys.selectorCaptureMatrix(caseId) })
+    queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
   }
 
   function registerRow(id: string) {

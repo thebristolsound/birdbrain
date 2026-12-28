@@ -227,6 +227,28 @@ function parseVerifiedChain(jsonl: string): ManifestEntry[] {
     })
 }
 
+// Another member's chain, under the key the Owner's `member-add` for it
+// carries. Writing an unsigned entry needs no key, so a chain in which no entry
+// is signed is not that member's word, although its walk found nothing broken
+// (#2658). Birdbrain signed every entry before it wrote Shared Cases, so no
+// member's chain it wrote has that form. An empty chain is a member who has
+// written nothing, and passes. "Signed" is read from the version, never from
+// the `signature` field, which the walk does not check on a version 1 entry.
+function verifyMemberChain(jsonl: string, publicKeyPem: string): ChainVerifyResult {
+  const result = verifyManifestChainText(jsonl, { publicKeyPem })
+  if (!result.valid) return result
+  const entries = parseVerifiedChain(jsonl)
+  if (entries.length === 0 || entries.some(({ schemaVersion }) => schemaVersion >= 2)) return result
+  return {
+    valid: false,
+    brokenAt: 0,
+    reason: 'no entry in it is signed, so anyone could have written it',
+    trustedTimes: new Map(),
+    captureHashesByIndex: new Map(),
+    captureEntriesByIndex: new Map()
+  }
+}
+
 // The first `count` lines of a chain, as a chain text of its own.
 function chainPrefix(jsonl: string, count: number): string {
   const lines = jsonl
@@ -603,7 +625,7 @@ function verifyCase(input: SharedCaseInput, nested: boolean): SharedCaseVerifyRe
       })
       continue
     }
-    const result = verifyManifestChainText(chain.jsonl, { publicKeyPem: member.publicKeyPem })
+    const result = verifyMemberChain(chain.jsonl, member.publicKeyPem)
     memberChains.set(installationId, result)
     if (result.unsupported) {
       findings.push({

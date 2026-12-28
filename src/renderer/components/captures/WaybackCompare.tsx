@@ -173,7 +173,7 @@ function EmptyPane({ captureId }: { captureId: string }) {
 
   if (result && !lookup.isFetching) {
     return result.snapshots.length === 0
-      ? 'No archive.org snapshots found for this URL.'
+      ? 'archive.org listed no successful snapshot of this URL.'
       : 'Choose a snapshot from the list to compare.'
   }
 

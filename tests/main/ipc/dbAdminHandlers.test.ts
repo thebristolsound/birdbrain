@@ -36,8 +36,10 @@ const SharedCaseRowError = vi.hoisted(
       }
     }
 )
+const BackupOverDatabaseError = vi.hoisted(() => class extends Error {})
 const dbAdmin = vi.hoisted(() => ({
   SharedCaseRowError,
+  BackupOverDatabaseError,
   getDbStats: vi.fn(),
   getTableRows: vi.fn(),
   createRow: vi.fn(),
@@ -49,6 +51,8 @@ const dbAdmin = vi.hoisted(() => ({
   purgeArchived: vi.fn(),
   findOrphans: vi.fn(),
   cleanOrphans: vi.fn(),
+  findDriftedNotes: vi.fn(),
+  repairDriftedNotes: vi.fn(),
   backupDatabase: vi.fn(),
   exportTableData: vi.fn()
 }))
@@ -159,6 +163,44 @@ describe('dbAdminHandlers', () => {
     expect(readFileSync(join(outDir, 'export.csv'), 'utf-8')).toBe('id,name\n1,Case\n')
   })
 
+  it('answers db:backup only once the backup is written', async () => {
+    const { handlers, showSaveDialog } = setup()
+    const filePath = join(outDir, 'backup.db')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+    let finish = () => {}
+    dbAdmin.backupDatabase.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    )
+    const answered = vi.fn()
+
+    const call = Promise.resolve(handlers['db:backup'](caller)).then(answered)
+    await vi.waitFor(() =>
+      expect(dbAdmin.backupDatabase).toHaveBeenCalledWith('/user-data/birdbrain.db', filePath)
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(answered).not.toHaveBeenCalled()
+
+    finish()
+    await call
+    expect(answered).toHaveBeenCalledWith({ path: filePath })
+  })
+
+  it('fails db:backup when the backup fails, and names a backup over the database', async () => {
+    const { handlers } = setup()
+    dbAdmin.backupDatabase.mockRejectedValueOnce(new Error('disk full'))
+    await expect(handlers['db:backup'](caller)).rejects.toThrow('disk full')
+
+    dbAdmin.backupDatabase.mockRejectedValueOnce(new BackupOverDatabaseError())
+    const refused = Promise.resolve(handlers['db:backup'](caller))
+    await expect(refused).rejects.toBeInstanceOf(IpcFailure)
+    await expect(refused).rejects.toMatchObject({
+      code: 'DB_BACKUP_SAME_FILE',
+      message: 'The chosen file is the database Birdbrain is already using. Nothing was changed.'
+    })
+  })
+
   it('maps restoreDatabase rejection and in_use outcomes on db:restore', async () => {
     const { showOpenDialog, handlers } = setup()
 
@@ -175,6 +217,26 @@ describe('dbAdminHandlers', () => {
     })
     await expect(handlers['db:restore'](caller)).rejects.toMatchObject({
       code: 'DB_RESTORE_REJECTED'
+    })
+  })
+
+  it.each([
+    [
+      'copy_failed',
+      'The chosen file could not be copied. See Diagnostics → Log. Nothing was changed.'
+    ],
+    [
+      'migration_failed',
+      'The chosen file could not be upgraded to this version of Birdbrain. See Diagnostics → Log. Nothing was changed.'
+    ]
+  ] as const)('points a %s refusal on db:restore to the log', async (reason, message) => {
+    const { showOpenDialog, handlers } = setup()
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/backup.db'] })
+    restoreDatabase.mockResolvedValueOnce({ status: 'rejected', reason })
+
+    await expect(handlers['db:restore'](caller)).rejects.toMatchObject({
+      code: 'DB_RESTORE_REJECTED',
+      message
     })
   })
 })

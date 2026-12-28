@@ -106,6 +106,15 @@ describe('createExtractionProcess', () => {
     expect(outcome.durationMs).toBe(2)
   })
 
+  it('passes on why an answer has no HTML', async () => {
+    const child = new ScriptedChild()
+    const client = createExtractionProcess({ entryPath: 'x', fork: () => child })
+    const pending = client.extract(request(POPE))
+    const answer = { ok: true, rows: [], noHtml: 'unreadable-page', durationMs: 1 } as const
+    child.emit('message', { id: child.received[0].id, ...answer })
+    expect(await pending).toEqual(answer)
+  })
+
   it('leaves the code off an answered error that has none', async () => {
     const child = new ScriptedChild()
     const client = createExtractionProcess({ entryPath: 'x', fork: () => child })

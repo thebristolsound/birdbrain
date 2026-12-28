@@ -149,11 +149,22 @@ export interface CaptureServerCase extends CaptureServerCaseRef {
   captureCount: number
 }
 
-/** GET /api/status */
+/**
+ * GET /api/status to a caller with no token. Whatever can reach the port reads this, so it names
+ * no Case and nothing else of the Operator's (#2379).
+ */
+export interface CaptureServerUnpairedStatus {
+  running: true
+  paired: false
+  protocol: number
+  theme: BirdbrainSettings['theme']
+}
+
+/** GET /api/status to a caller with a token. */
 export interface CaptureServerStatus {
-  running: boolean
-  /** Only sent to the extension (or an origin-less caller); never cross-origin. */
-  serverToken?: string
+  running: true
+  paired: true
+  protocol: number
   activeCase: CaptureServerCaseRef | null
   sessionActive: boolean
   captureCount: number

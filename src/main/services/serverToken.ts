@@ -7,9 +7,9 @@ import { logger } from '@main/services/logger'
 // it does not go through Electron's safeStorage. Decided in #1368: any
 // process that can read this file can already read the database beside it in
 // userData and, unless the operator configures another storage directory, the
-// captures. Reading the file is
-// not the only way to get the token: the running capture server returns it
-// to a local GET /api/status request with no Origin header (captureServer.ts).
+// captures. No route returns it (#2379): the browser extension has its own
+// session tokens (companionPairing.ts), and this one serves the app's self-test
+// and the end-to-end tests.
 const TOKEN_FILENAME = 'server-token'
 const TOKEN_FORMAT = /^[0-9a-f]{64}$/
 

@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BASE_URL, getStatus, getServerToken } from '@extension/utils/api'
+import { PairingSection } from '@extension/options/PairingSection'
+import { BASE_URL, getStatus } from '@extension/utils/api'
 import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
 import { extensionVersionOf } from '@shared/extensionVersion'
 
-// This page reads. It renders the connection, the pairing token and the app's
-// screenshot setting, and it writes nothing back — every control the operator
+// This page pairs the browser with the app (#2379) and otherwise reads: the
+// connection and the app's screenshot setting. Every other control the operator
 // might expect to find here lives in the desktop app, which the footnote says.
 
 const REFRESH_MS = 30_000
 
-// Bullets, then the last four characters — enough to tell two tokens apart in a
-// support thread without putting a working credential on screen.
-const MASK_BULLETS = 20
-
-type Phase = 'loading' | 'connected' | 'offline'
+type Phase = 'loading' | 'connected' | 'unpaired' | 'offline'
 
 // ---------- Icons ----------
 // Geometry mirrors the popup's own set (PopupApp.tsx) so the two extension
@@ -58,13 +55,8 @@ const Logo = () => (
 )
 
 // ---------- Copy, per state ----------
-// The prototype draws only the connected, token-issued, screenshots-on case.
-// The three below are the ones this page exists to explain, so each says what
-// the operator does next rather than leaving a blank field.
-
-function maskToken(token: string): string {
-  return '•'.repeat(MASK_BULLETS) + token.slice(-4)
-}
+// Each state the operator can act on says what to do next rather than leaving a
+// blank field.
 
 function connectionLabel(phase: Phase): { text: string; dot: string; tone: string } {
   if (phase === 'connected') {
@@ -73,6 +65,9 @@ function connectionLabel(phase: Phase): { text: string; dot: string; tone: strin
   if (phase === 'offline') {
     return { text: 'Not connected', dot: 'bg-text-faint', tone: 'text-text-muted' }
   }
+  if (phase === 'unpaired') {
+    return { text: 'Not paired', dot: 'bg-text-faint', tone: 'text-text-muted' }
+  }
   return { text: 'Checking', dot: 'bg-text-faint', tone: 'text-text-muted' }
 }
 
@@ -80,24 +75,10 @@ function connectionNote(phase: Phase): string {
   if (phase === 'offline') {
     return 'Birdbrain is not running. Open the desktop app and this page reconnects on its own.'
   }
+  if (phase === 'unpaired') {
+    return 'Birdbrain is running. This browser can send it nothing until the two are paired.'
+  }
   return 'The desktop app must be running. Status refreshes every 30 seconds.'
-}
-
-function tokenValue(phase: Phase, token: string | null): string {
-  if (token) return maskToken(token)
-  if (phase === 'loading') return 'Reading from the app'
-  if (phase === 'offline') return 'Unavailable while the app is closed'
-  return 'Not issued yet'
-}
-
-function tokenNote(phase: Phase, token: string | null): string {
-  if (phase === 'offline' && !token) {
-    return 'Open the desktop app; the token is read back the next time this page reaches it.'
-  }
-  if (phase === 'connected' && !token) {
-    return 'Read from the app when this page connects.'
-  }
-  return 'Read from the app and stored in this browser.'
 }
 
 function screenshotPill(phase: Phase, captureScreenshots: boolean): { text: string; dot: string } {
@@ -114,6 +95,9 @@ const SCREENSHOT_COPY =
   'during the shot so they never appear in the evidence image.'
 
 function screenshotNote(phase: Phase): string | null {
+  if (phase === 'unpaired') {
+    return 'Pair this browser to see the setting that is actually in force.'
+  }
   if (phase !== 'offline') return null
   return 'Open the desktop app to see the setting that is actually in force.'
 }
@@ -122,21 +106,17 @@ function screenshotNote(phase: Phase): string | null {
 
 export function OptionsPage() {
   const [phase, setPhase] = useState<Phase>('loading')
-  const [token, setToken] = useState<string | null>(null)
   const [captureScreenshots, setCaptureScreenshots] = useState(false)
 
   const version = extensionVersionOf(chrome.runtime.getManifest())
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      // getStatus first, always: getServerToken() reads a module cache that only
-      // a status response fills, so reading it on mount returns null forever.
       // The case list is the one part of the payload this page never shows.
       const status = await getStatus({ includeCases: false })
       if (status.theme) applyExtensionTheme(status.theme)
-      setCaptureScreenshots(status.captureScreenshots)
-      setPhase(status.running ? 'connected' : 'offline')
-      setToken(getServerToken())
+      setPhase(!status.running ? 'offline' : status.paired ? 'connected' : 'unpaired')
+      if (status.paired) setCaptureScreenshots(status.captureScreenshots)
     } catch {
       setPhase('offline')
     }
@@ -147,6 +127,12 @@ export function OptionsPage() {
     const timer = setInterval(() => void refresh(), REFRESH_MS)
     return () => clearInterval(timer)
   }, [refresh])
+
+  function handlePaired(): void {
+    void refresh()
+    // The service worker would otherwise not know until its next 30 s status check.
+    void chrome.runtime.sendMessage({ type: 'CASE_ACTIVATED' }).catch(() => {})
+  }
 
   const connection = connectionLabel(phase)
   const pill = screenshotPill(phase, captureScreenshots)
@@ -178,14 +164,9 @@ export function OptionsPage() {
             </span>
           </div>
           <p className="mt-[6px] text-[10.5px] text-text-faint">{connectionNote(phase)}</p>
-          <div className="mt-3 flex items-center gap-2">
-            <span className="w-[82px] shrink-0 text-[11px] text-text-muted">Access token</span>
-            <span className="flex-1 truncate font-mono text-[11px] text-text-faint">
-              {tokenValue(phase, token)}
-            </span>
-          </div>
-          <p className="mt-1 text-[10.5px] text-text-faint">{tokenNote(phase, token)}</p>
         </section>
+
+        <PairingSection refused={phase === 'unpaired'} onPaired={handlePaired} />
 
         <section className="px-4 py-[14px]">
           <div className="flex items-center justify-between">

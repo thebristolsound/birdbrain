@@ -1,5 +1,8 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
 import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
+import { profileOf } from './electronApp'
 
 // Seeding helpers for specs that need a case and captures before they reach
 // the screen under test. Older specs carry their own copies of these; new
@@ -28,12 +31,9 @@ export async function createCase(page: Page, name: string): Promise<string> {
   return page.url().match(/cases\/([^/]+)/)![1]
 }
 
-/** Reads the capture server token the way the extension does. */
+/** The installation's own Capture Server token, from its file: no route hands it out (#2379). */
 export async function serverToken(page: Page): Promise<string> {
-  return page.evaluate(async (base) => {
-    const r = await fetch(`${base}/api/status`)
-    return (await r.json()).serverToken ?? ''
-  }, CAPTURE_SERVER_BASE_URL)
+  return (await readFile(join(profileOf(page), 'server-token'), 'utf-8')).trim()
 }
 
 // A 100x100 white PNG, for a capture that needs a screenshot. Generated via:

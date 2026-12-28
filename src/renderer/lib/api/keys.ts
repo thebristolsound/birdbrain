@@ -124,6 +124,7 @@ export const queryKeys = {
     ['export', 'preflight', caseId, captureIds ?? null] as const,
   recaptureQueue: ['recaptureQueue'] as const,
   vpnStatus: ['egress', 'vpnStatus'] as const,
+  pairing: ['pairing'] as const,
   diagnostics: ['diagnostics'] as const,
   unreconciledDeletions: ['diagnostics', 'unreconciledDeletions'] as const,
   storageProbe: ['diagnostics', 'storageProbe'] as const,

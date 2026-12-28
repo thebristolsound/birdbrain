@@ -446,12 +446,34 @@ function rescanActiveTab(): void {
 }
 
 // What the app's status named, for a click that files into the Case it names.
-type StatusAnswer = { connected: boolean; activeCaseId: string | null }
+type StatusRead = { connected: boolean; paired: boolean; activeCaseId: string | null }
+
+// The app is running and this browser is not paired with it (#2379), so everything last read from
+// it goes, and the menu items with it. Pairing again reads the Case as a changed one.
+function forgetApp(): void {
+  connected = false
+  sessionActive = false
+  activeCaseId = null
+  availableCases = []
+  activeSelectors = []
+  updateIcon('disconnected')
+  setMenusEnabled(false)
+}
+
+function setMenusEnabled(enabled: boolean): void {
+  chrome.contextMenus.update(CONTEXT_MENU_PARENT_ID, { enabled }).catch(() => {})
+  chrome.contextMenus.update(SELECTOR_CONTEXT_MENU_ID, { enabled }).catch(() => {})
+}
 
 // `onAnswered` hears the status as soon as it is read, before the selector list is asked for.
-async function checkStatus(onAnswered?: (answer: StatusAnswer) => void): Promise<void> {
+async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<void> {
   try {
     const status = await getStatus()
+    if (!status.paired) {
+      onAnswered?.({ connected: false, paired: false, activeCaseId: null })
+      forgetApp()
+      return
+    }
     const wasConnected = connected
     const wasSessionActive = sessionActive
     const previousCaseId = activeCaseId
@@ -467,7 +489,11 @@ async function checkStatus(onAnswered?: (answer: StatusAnswer) => void): Promise
     userIgnoredPatterns = status.effectiveIgnoredUrlPatterns || status.ignoredUrlPatterns || []
     ignoreRulesLoaded = true
     captureScreenshotsEnabled = status.captureScreenshots !== false
-    onAnswered?.({ connected: status.running, activeCaseId: status.activeCase?.id || null })
+    onAnswered?.({
+      connected: status.running,
+      paired: true,
+      activeCaseId: status.activeCase?.id || null
+    })
 
     if (connected && !wasConnected) {
       updateIcon('connected')
@@ -533,9 +559,7 @@ async function checkStatus(onAnswered?: (answer: StatusAnswer) => void): Promise
     }
 
     // Update context menu enabled state
-    const menuEnabled = connected && !!activeCaseId
-    chrome.contextMenus.update(CONTEXT_MENU_PARENT_ID, { enabled: menuEnabled }).catch(() => {})
-    chrome.contextMenus.update(SELECTOR_CONTEXT_MENU_ID, { enabled: menuEnabled }).catch(() => {})
+    setMenusEnabled(connected && !!activeCaseId)
   } catch {
     connected = false
     sessionActive = false
@@ -546,13 +570,14 @@ async function checkStatus(onAnswered?: (answer: StatusAnswer) => void): Promise
 // How long a click waits for the app to name its Active Case before it is refused.
 const CLICK_STATUS_MS = 10_000
 
-type ClickCase = { caseId: string } | { refusal: 'unanswered' | 'no-case' }
+type ClickRefusal = 'unanswered' | 'not-paired' | 'no-case'
+type ClickCase = { caseId: string } | { refusal: ClickRefusal }
 
 // The Case a right-click item or a selection-bar button files into, asked of the app at the
 // click (#2516). The copy the 30 s alarm keeps can name the Case the Operator has since left in
 // the app, and nothing tells the worker about a switch made there.
 async function activeCaseAtClick(): Promise<ClickCase> {
-  let answer: StatusAnswer | undefined
+  let answer: StatusRead | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeUp = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, CLICK_STATUS_MS)
@@ -562,12 +587,14 @@ async function activeCaseAtClick(): Promise<ClickCase> {
   await Promise.race([checkStatus((read) => (answer = read)), timeUp])
   clearTimeout(timer)
   if (!answer) return { refusal: 'unanswered' }
+  if (!answer.paired) return { refusal: 'not-paired' }
   if (!answer.connected || !answer.activeCaseId) return { refusal: 'no-case' }
   return { caseId: answer.activeCaseId }
 }
 
-const CLICK_REFUSAL_REASON: Record<'unanswered' | 'no-case', string> = {
+const CLICK_REFUSAL_REASON: Record<ClickRefusal, string> = {
   unanswered: 'Birdbrain did not answer',
+  'not-paired': 'this browser is not paired with Birdbrain',
   'no-case': 'no case is active in Birdbrain'
 }
 
@@ -1085,9 +1112,11 @@ async function handleSelectionAction(
     return {
       ok: false,
       error:
-        target.refusal === 'unanswered'
-          ? `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
-          : 'Not connected to Birdbrain with an active case'
+        target.refusal === 'no-case'
+          ? 'Not connected to Birdbrain with an active case'
+          : target.refusal === 'not-paired'
+            ? 'This browser is not paired with Birdbrain; nothing was done'
+            : `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
     }
   }
   const { caseId } = target

@@ -19,6 +19,8 @@ vi.mock('@extension/utils/api', () => ({
   answerVpnWarning: vi.fn()
 }))
 
+vi.mock('@extension/utils/pairing', () => ({ sessionToken: async () => 'popup-token' }))
+
 import {
   getStatus,
   getCases,
@@ -49,6 +51,8 @@ const QUIET: VpnWarningCheck = { caseId: 'case-a', warn: false, canMute: false }
 function status(overrides: Partial<CaptureServerStatus> = {}): CaptureServerStatus {
   return {
     running: true,
+    paired: true,
+    protocol: 1,
     activeCase: { id: 'case-a', name: 'Operation Nightjar' },
     sessionActive: false,
     captureCount: 12,
@@ -589,12 +593,7 @@ describe('a body the app does not send', () => {
       'fetch',
       vi.fn(async (url: string) => {
         const path = new URL(url).pathname
-        const body =
-          path === '/api/status'
-            ? { running: true, serverToken: 'popup-token' }
-            : path === '/api/vpn-warning/check'
-              ? bodies.check
-              : bodies.answer
+        const body = path === '/api/vpn-warning/check' ? bodies.check : bodies.answer
         return { ok: true, status: 200, statusText: 'OK', json: async () => body } as Response
       })
     )

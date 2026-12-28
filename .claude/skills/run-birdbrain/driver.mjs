@@ -120,7 +120,10 @@ const COMMANDS = {
   async 'click-role'(arg) {
     need()
     const [role, ...name] = arg.split(' ')
-    await page.getByRole(role, { name: name.join(' ') }).first().click({ timeout: 10_000 })
+    await page
+      .getByRole(role, { name: name.join(' ') })
+      .first()
+      .click({ timeout: 10_000 })
     console.log('clicked', role, JSON.stringify(name.join(' ')))
   },
 
@@ -149,7 +152,12 @@ const COMMANDS = {
 
   async text(sel) {
     need()
-    console.log(await page.locator(sel || 'body').first().innerText())
+    console.log(
+      await page
+        .locator(sel || 'body')
+        .first()
+        .innerText()
+    )
   },
 
   async testids() {
@@ -190,9 +198,10 @@ const COMMANDS = {
     need()
     if (!caseId) throw new Error('run new-case first')
     slug = slug || `page-${Date.now()}`
+    // No route hands out the installation's token, so it is read from its file.
+    const token = fs.readFileSync(path.join(userData, 'server-token'), 'utf-8').trim()
     const result = await page.evaluate(
-      async ({ base, caseId, slug }) => {
-        const { serverToken } = await (await fetch(`${base}/api/status`)).json()
+      async ({ base, caseId, slug, token }) => {
         const form = new FormData()
         form.append('source', 'manual')
         form.append('caseId', caseId)
@@ -224,11 +233,11 @@ const COMMANDS = {
         const r = await fetch(`${base}/api/captures`, {
           method: 'POST',
           body: form,
-          headers: { 'X-Birdbrain-Token': serverToken }
+          headers: { 'X-Birdbrain-Token': token }
         })
         return r.json()
       },
-      { base: SERVER, caseId, slug }
+      { base: SERVER, caseId, slug, token }
     )
     console.log(JSON.stringify(result))
   },

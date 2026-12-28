@@ -111,7 +111,7 @@ test.describe('Onboarding tour', () => {
     await expect(page.locator('[data-testid="tour-count"]')).toContainText('2 of 2')
     await expect(page.locator('[data-testid="tour-install-step"]')).toHaveCount(0)
     await page.click('[data-testid="tour-install-toggle"]')
-    await expect(page.locator('[data-testid="tour-install-step"]')).toHaveCount(3)
+    await expect(page.locator('[data-testid="tour-install-step"]')).toHaveCount(4)
 
     await page.click('[data-testid="tour-next"]')
     await expect(page.locator('[data-testid="onboarding-tour"]')).toBeHidden()

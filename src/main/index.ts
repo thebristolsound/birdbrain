@@ -95,6 +95,11 @@ import {
 import { initInstallationId, getInstallationId } from '@main/services/installationId'
 import { initSigningKey, SigningKeyUnacknowledgedError } from '@main/services/signingKey'
 import { initServerToken } from '@main/services/serverToken'
+import {
+  createPairingService,
+  pairingFileStore,
+  PAIRINGS_FILENAME
+} from '@main/services/companionPairing'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createExtractionProcess } from '@main/services/extraction/processClient'
 import { SharingService } from '@main/services/sharing/sharingService'
@@ -1049,6 +1054,12 @@ if (!gotSingleInstanceLock) {
         onSessionEnded: () => launchedBrowserService?.sessionEnded()
       })
 
+      // The browsers paired with this app (#2379), for the Capture Server and Settings.
+      const pairing = createPairingService({
+        store: pairingFileStore(join(userDataPath, PAIRINGS_FILENAME)),
+        onChange: (state) => sendToAppWindows(IPC_CHANNELS.PAIRING_CHANGED, state)
+      })
+
       // The Capture Lifecycle admits every extension route into a case, so it
       // holds the session (Active Case, capture count) and broadcasts capture
       // activity to the (lazily created) main window the way the recapture
@@ -1203,6 +1214,7 @@ if (!gotSingleInstanceLock) {
           install: () => saveBeforeQuit.beforeInstall(updater.install)
         },
         sessionService,
+        pairing,
         launchedBrowser: launchedBrowserService,
         checkLeftoverBrowsers,
         popOut: { open: openPopOut, show: showPopOut, dock: dockPopOut, isOpen: popOutIsOpen },
@@ -1220,7 +1232,7 @@ if (!gotSingleInstanceLock) {
       // the extension has into a case, so a window opened without it would
       // present as ready to capture while silently receiving nothing.
       await startCaptureServer(
-        { selectorLifecycle, captureLifecycle, sessionService, vpnWarning },
+        { selectorLifecycle, captureLifecycle, sessionService, vpnWarning, pairing },
         resolveCaptureServerPort(process.env[CAPTURE_SERVER_PORT_OVERRIDE], !app.isPackaged)
       )
       startExtensionConnectionCheck()

@@ -1,0 +1,308 @@
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'fs'
+import { randomUUID } from 'crypto'
+import { z } from 'zod'
+import {
+  checkPairing,
+  checkSession,
+  createExchangeKeys,
+  deriveCodeKey,
+  derivePairingSecret,
+  deriveSessionToken,
+  importPairingSecret,
+  PAIRING_CODE_LIFETIME_MS,
+  PAIRING_MAX_WRONG_CODES,
+  provePairing,
+  proveSession,
+  randomNonce,
+  randomPairingCode,
+  type PairingFinish,
+  type PairingFinishAnswer,
+  type PairingStart,
+  type PairingStartAnswer,
+  type PairingTranscript,
+  type SessionOpen,
+  type SessionOpenAnswer
+} from '@shared/companionPairing'
+import type { PairingState } from '@shared/ipc'
+import { logger } from '@main/services/logger'
+
+// The app's half of pairing with the Companion (#2379). The message shapes and the reasons for
+// them are in @shared/companionPairing; this file holds the code on show, the pairings, and the
+// tokens of the sessions now open.
+
+// A key is 88 characters in base64, a nonce and a proof 44 each.
+const Base64Schema = z.string().min(1).max(100)
+
+export const PairingStartSchema = z.object({ publicKey: Base64Schema, nonce: Base64Schema })
+export const PairingFinishSchema = z.object({
+  exchangeId: z.string().max(100),
+  // Shown in Settings, so it is held to what a product name can be.
+  browser: z.string().regex(/^[A-Za-z0-9 .-]{1,40}$/),
+  proof: Base64Schema
+})
+export const SessionOpenSchema = z.object({
+  pairingId: z.string().max(100),
+  nonce: Base64Schema,
+  proof: Base64Schema
+})
+
+const PairingRecordSchema = z.object({
+  id: z.string().min(1),
+  browser: z.string(),
+  pairedAt: z.string(),
+  lastUsedAt: z.string(),
+  // 32 bytes in base64.
+  secret: z.string().regex(/^[A-Za-z0-9+/]{43}=$/)
+})
+export type PairingRecord = z.infer<typeof PairingRecordSchema>
+const PairingFileSchema = z.object({
+  version: z.literal(1),
+  pairings: z.array(PairingRecordSchema)
+})
+
+export interface PairingStore {
+  read(): PairingRecord[]
+  /** Throws when the records did not reach the disk. */
+  write(records: PairingRecord[]): void
+}
+
+export const PAIRINGS_FILENAME = 'companion-pairings.json'
+
+/**
+ * The pairings on disk, in plain text beside the installation token and for the same reason
+ * (serverToken.ts, #1368). Not in the settings file, which the renderer reads whole.
+ */
+export function pairingFileStore(path: string): PairingStore {
+  return {
+    read() {
+      let text: string
+      try {
+        text = readFileSync(path, 'utf-8')
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          logger.warn('companionPairing', 'companionPairing.read_failed', undefined, err)
+        }
+        return []
+      }
+      try {
+        return PairingFileSchema.parse(JSON.parse(text)).pairings
+      } catch {
+        // No error detail: a parse error can quote the text it failed on, and this text is secret.
+        logger.warn('companionPairing', 'companionPairing.file_invalid')
+        return []
+      }
+    },
+    write(pairings) {
+      const partial = `${path}.partial`
+      const fd = openSync(partial, 'w', 0o600)
+      try {
+        writeSync(fd, JSON.stringify({ version: 1, pairings }, null, 2) + '\n')
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      renameSync(partial, path)
+    }
+  }
+}
+
+export interface PairingService {
+  /** What the app may show. Carries no secret and no token. */
+  state(): PairingState
+  /** Puts a new code on show in place of any other. */
+  showCode(): PairingState
+  /** Forgets a pairing and ends its sessions. Throws when the file still holds it. */
+  remove(id: string): PairingState
+  // The three answers to the extension. Null is a refusal, and does not say which check failed.
+  start(request: PairingStart): Promise<PairingStartAnswer | null>
+  /** Throws when the code was right and the pairing could not be saved. */
+  finish(request: PairingFinish): Promise<PairingFinishAnswer | null>
+  openSession(request: SessionOpen): Promise<SessionOpenAnswer | null>
+  /** Whether the token belongs to an open session. Records the use when it does. */
+  authenticate(token: string | undefined): boolean
+}
+
+export interface PairingServiceOptions {
+  store?: PairingStore
+  now?: () => number
+  onChange?: (state: PairingState) => void
+}
+
+// More exchanges than a person can have under way, so a caller that only ever starts them cannot
+// fill the memory. The oldest goes first.
+const MAX_OPEN_EXCHANGES = 8
+// A browser opens one session for each popup, options page and service worker start.
+const MAX_SESSIONS_PER_PAIRING = 16
+// How far the last-used time on disk may trail the one in memory.
+const LAST_USED_WRITE_MS = 10 * 60_000
+
+interface CodeOnShow {
+  digits: string
+  expiresAt: number
+  triesLeft: number
+}
+
+interface Exchange {
+  transcript: PairingTranscript
+  secret: string
+}
+
+export function createPairingService(options: PairingServiceOptions = {}): PairingService {
+  const { store, now = Date.now, onChange = () => {} } = options
+  let pairings: PairingRecord[] = store?.read() ?? []
+  let codeOnShow: CodeOnShow | null = null
+  let lastCode: PairingState['lastCode'] = null
+  const exchanges = new Map<string, Exchange>()
+  const sessions = new Map<string, string>()
+  const lastUsedWrites = new Map<string, number>()
+
+  const isoNow = (): string => new Date(now()).toISOString()
+
+  function currentCode(): CodeOnShow | null {
+    if (codeOnShow && now() >= codeOnShow.expiresAt) codeOnShow = null
+    return codeOnShow
+  }
+
+  function state(): PairingState {
+    const code = currentCode()
+    return {
+      code: code && {
+        digits: code.digits,
+        expiresAt: new Date(code.expiresAt).toISOString()
+      },
+      lastCode,
+      pairings: pairings.map(({ id, browser, pairedAt, lastUsedAt }) => ({
+        id,
+        browser,
+        pairedAt,
+        lastUsedAt
+      }))
+    }
+  }
+
+  function noteUse(record: PairingRecord): void {
+    record.lastUsedAt = isoNow()
+    if (now() - (lastUsedWrites.get(record.id) ?? 0) < LAST_USED_WRITE_MS) return
+    lastUsedWrites.set(record.id, now())
+    try {
+      store?.write(pairings)
+    } catch (err) {
+      // Only the time shown in Settings is behind; the pairing itself is already on disk.
+      logger.warn('companionPairing', 'companionPairing.last_used_write_failed', undefined, err)
+    }
+  }
+
+  return {
+    state,
+
+    showCode() {
+      codeOnShow = {
+        digits: randomPairingCode(),
+        expiresAt: now() + PAIRING_CODE_LIFETIME_MS,
+        triesLeft: PAIRING_MAX_WRONG_CODES
+      }
+      lastCode = null
+      onChange(state())
+      return state()
+    },
+
+    remove(id) {
+      // In memory first: whatever the disk does, this browser is refused from here on.
+      pairings = pairings.filter((record) => record.id !== id)
+      for (const [token, pairingId] of sessions) if (pairingId === id) sessions.delete(token)
+      onChange(state())
+      store?.write(pairings)
+      return state()
+    },
+
+    async start({ publicKey, nonce }) {
+      if (!currentCode()) return null
+      const keys = await createExchangeKeys()
+      const answer = { exchangeId: randomUUID(), publicKey: keys.publicKey, nonce: randomNonce() }
+      const transcript: PairingTranscript = {
+        exchangeId: answer.exchangeId,
+        companionKey: publicKey,
+        companionNonce: nonce,
+        appKey: answer.publicKey,
+        appNonce: answer.nonce
+      }
+      let secret: string
+      try {
+        secret = await derivePairingSecret(keys.privateKey, publicKey, transcript)
+      } catch {
+        return null
+      }
+      if (exchanges.size >= MAX_OPEN_EXCHANGES) {
+        exchanges.delete(exchanges.keys().next().value as string)
+      }
+      exchanges.set(answer.exchangeId, { transcript, secret })
+      return answer
+    },
+
+    async finish({ exchangeId, browser, proof }) {
+      const code = currentCode()
+      const exchange = exchanges.get(exchangeId)
+      // One finish for each exchange, and the try is taken before the slow derivation, so requests
+      // sent together cannot test more codes than requests sent one by one.
+      exchanges.delete(exchangeId)
+      if (!code || !exchange || code.triesLeft === 0) return null
+      code.triesLeft -= 1
+
+      const codeKey = await deriveCodeKey(code.digits, exchange.transcript)
+      const right = await checkPairing(codeKey, 'companion', browser, proof)
+      if (!right) {
+        if (code.triesLeft === 0 && codeOnShow === code) {
+          codeOnShow = null
+          lastCode = { outcome: 'refused' }
+          onChange(state())
+        }
+        return null
+      }
+      const id = randomUUID()
+      const answer = { pairingId: id, proof: await provePairing(codeKey, 'app', id) }
+
+      // From here to the end nothing awaits, so two right answers cannot both use the code.
+      if (currentCode() !== code) return null
+      codeOnShow = null
+      const at = isoNow()
+      const record = { id, browser, pairedAt: at, lastUsedAt: at, secret: exchange.secret }
+      try {
+        store?.write([...pairings, record])
+      } catch (err) {
+        onChange(state())
+        throw err
+      }
+      pairings = [...pairings, record]
+      lastUsedWrites.set(id, now())
+      lastCode = { outcome: 'used', browser, at }
+      onChange(state())
+      return answer
+    },
+
+    async openSession({ pairingId, nonce, proof }) {
+      const record = pairings.find(({ id }) => id === pairingId)
+      if (!record) return null
+      const key = await importPairingSecret(record.secret)
+      const opening = { pairingId, companionNonce: nonce, appNonce: '' }
+      if (!(await checkSession(key, 'companion', opening, proof))) return null
+      const nonces = { ...opening, appNonce: randomNonce() }
+      const answer = { nonce: nonces.appNonce, proof: await proveSession(key, 'app', nonces) }
+      const token = await deriveSessionToken(key, nonces)
+
+      // The pairing may have been removed while the proofs were made.
+      if (!pairings.includes(record)) return null
+      const open = [...sessions].filter(([, id]) => id === pairingId)
+      if (open.length >= MAX_SESSIONS_PER_PAIRING) sessions.delete(open[0][0])
+      sessions.set(token, pairingId)
+      return answer
+    },
+
+    authenticate(token) {
+      const pairingId = token === undefined ? undefined : sessions.get(token)
+      const record = pairings.find(({ id }) => id === pairingId)
+      if (!record) return false
+      noteUse(record)
+      return true
+    }
+  }
+}

@@ -26,10 +26,12 @@ import {
   startCaptureServer,
   stopCaptureServer
 } from '@main/services/captureServer'
+import { logger } from '@main/services/logger'
 import { sanitizeError } from '@main/services/logSafe'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { matchCaseExclusion } from '@main/services/exclusionPolicy'
 import { createSessionService, type SessionService } from '@main/services/session'
+import { createPairingService, type PairingService } from '@main/services/companionPairing'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { getManifestHead } from '@main/services/manifest'
 import { fetchCertChain } from '@main/services/tlsCertChain'
@@ -38,7 +40,9 @@ import {
   networkHash,
   type VpnWarningService
 } from '@main/services/vpnWarning'
-import { MAX_SCREENSHOT_SIZE, MANIFEST_FILENAME } from '@shared/constants'
+import { COMPANION_EXTENSION_ID, MAX_SCREENSHOT_SIZE, MANIFEST_FILENAME } from '@shared/constants'
+import { PAIRING_ROUTES } from '@shared/companionPairing'
+import { openCompanionSession, pairCompanion, type AppSide } from '../../helpers/companionPairing'
 
 // Keep ingest hermetic: the corroboration-only TLS re-fetch (#123) would
 // otherwise open a real socket to https://example.com on every captured upload.
@@ -48,7 +52,9 @@ vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
 })
 
 let sessionService: SessionService
+let pairing: PairingService
 const TEST_TOKEN = 'test-server-token'
+const COMPANION_ORIGIN = `chrome-extension://${COMPANION_EXTENSION_ID}`
 
 // The server's JSON payloads are ad-hoc shapes asserted field by field, and
 // undici types Response.json() as unknown. Funnel every read through one
@@ -71,6 +77,7 @@ describe('captureServer', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     sessionService = createSessionService()
+    pairing = createPairingService()
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
     // The lifecycle admits every route, so it shares the server's session:
     // 'auto' takes the Active Case from it and counts into it.
@@ -79,7 +86,7 @@ describe('captureServer', () => {
     // getCaptureServerPort(), so a foreign listener can never collide with
     // the suite (#948).
     await startCaptureServer(
-      { selectorLifecycle, captureLifecycle, token: TEST_TOKEN, sessionService },
+      { selectorLifecycle, captureLifecycle, token: TEST_TOKEN, sessionService, pairing },
       0
     )
     baseUrl = `http://127.0.0.1:${getCaptureServerPort()}`
@@ -97,6 +104,10 @@ describe('captureServer', () => {
       method: 'POST',
       headers: { 'X-Birdbrain-Token': TEST_TOKEN, ...(init?.headers as Record<string, string>) }
     })
+  }
+
+  function serverGet(path: string): Promise<Response> {
+    return fetch(`${baseUrl}${path}`, { headers: { 'X-Birdbrain-Token': TEST_TOKEN } })
   }
 
   function postCapture(
@@ -160,7 +171,7 @@ describe('captureServer', () => {
     )
     expect(lookup.capture.manifestIndex).toBe(result.manifestIndex)
     expect(lookup.capture.format).toBe('mhtml')
-    const cases = await readJson(await fetch(`${baseUrl}/api/cases`))
+    const cases = await readJson(await serverGet('/api/cases'))
     expect(cases).toContainEqual(expect.objectContaining({ id: caseData.id, type: 'malware' }))
     for (const path of ['/api/captures/card', '/api/captures/card/tag']) {
       expect(
@@ -185,7 +196,7 @@ describe('captureServer', () => {
   })
 
   it('GET /api/status returns running state', async () => {
-    const res = await fetch(`${baseUrl}/api/status`)
+    const res = await serverGet('/api/status')
     const data = await readJson(res)
     expect(data.running).toBe(true)
     expect(data.activeCase).toBeNull()
@@ -194,81 +205,12 @@ describe('captureServer', () => {
 
   it('GET /api/status exposes the app theme', async () => {
     updateSettings({ theme: 'light' })
-    const light = await readJson(await fetch(`${baseUrl}/api/status`))
+    const light = await readJson(await serverGet('/api/status'))
     expect(light.theme).toBe('light')
 
     updateSettings({ theme: 'dark' })
-    const dark = await readJson(await fetch(`${baseUrl}/api/status`))
+    const dark = await readJson(await serverGet('/api/status'))
     expect(dark.theme).toBe('dark')
-  })
-
-  it('GET /api/status exposes serverToken to the extension origin', async () => {
-    const res = await fetch(`${baseUrl}/api/status`, {
-      headers: { Origin: 'chrome-extension://abcdef1234567890' }
-    })
-    const data = await readJson(res)
-    expect(data.serverToken).toBe(TEST_TOKEN)
-  })
-
-  // #228: the renderer moved to IPC, so the dev-server origins that used to be
-  // granted the token no longer are. Only the extension (and the origin-less
-  // pairing fetch) may read it.
-  it('GET /api/status omits serverToken for dev-server renderer origins', async () => {
-    for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173']) {
-      const res = await fetch(`${baseUrl}/api/status`, { headers: { Origin: origin } })
-      const data = await readJson(res)
-      expect(data.serverToken).toBeUndefined()
-    }
-  })
-
-  it('GET /api/status omits serverToken for unknown origins', async () => {
-    const res = await fetch(`${baseUrl}/api/status`, {
-      headers: { Origin: 'https://evil.example.com' }
-    })
-    const data = await readJson(res)
-    expect(data.serverToken).toBeUndefined()
-  })
-
-  it('GET /api/status does not update extensionLastSeen when Origin is not chrome-extension://', async () => {
-    await fetch(`${baseUrl}/api/status`)
-    expect(sessionService.snapshot().extensionLastSeen).toBe(0)
-
-    await fetch(`${baseUrl}/api/status`, { headers: { Origin: 'https://evil.example.com' } })
-    expect(sessionService.snapshot().extensionLastSeen).toBe(0)
-
-    await fetch(`${baseUrl}/api/status`, { headers: { Origin: 'file:///index.html' } })
-    expect(sessionService.snapshot().extensionLastSeen).toBe(0)
-  })
-
-  it('GET /api/status updates extensionLastSeen when Origin is chrome-extension://', async () => {
-    expect(sessionService.snapshot().extensionLastSeen).toBe(0)
-    await fetch(`${baseUrl}/api/status`, {
-      headers: { Origin: 'chrome-extension://abcdef1234567890' }
-    })
-    expect(sessionService.snapshot().extensionLastSeen).toBeGreaterThan(0)
-  })
-
-  // #631: the status check carries the extension's version, so the app can flag a stale copy
-  // when it connects. One that sends none, or an empty one, is passed on as reporting none.
-  it.each([
-    ['?extensionVersion=1.0.1-beta.20', '1.0.1-beta.20'],
-    ['?includeCases=0&extensionVersion=1.0.1', '1.0.1'],
-    ['', null],
-    ['?extensionVersion=', null]
-  ])('GET /api/status%s from the extension reports version %s', async (query, version) => {
-    const touch = vi.spyOn(sessionService, 'touchExtension')
-    await fetch(`${baseUrl}/api/status${query}`, {
-      headers: { Origin: 'chrome-extension://abcdef1234567890' }
-    })
-    expect(touch).toHaveBeenCalledExactlyOnceWith(version)
-  })
-
-  it('GET /api/status ignores a version sent from another origin', async () => {
-    const touch = vi.spyOn(sessionService, 'touchExtension')
-    await fetch(`${baseUrl}/api/status?extensionVersion=1.0.1`, {
-      headers: { Origin: 'https://evil.example.com' }
-    })
-    expect(touch).not.toHaveBeenCalled()
   })
 
   it('POST endpoints reject requests without a valid token', async () => {
@@ -284,14 +226,14 @@ describe('captureServer', () => {
   })
 
   it('GET /api/cases returns empty list initially', async () => {
-    const res = await fetch(`${baseUrl}/api/cases`)
+    const res = await serverGet('/api/cases')
     const data = await readJson(res)
     expect(data).toEqual([])
   })
 
   it('GET /api/cases returns cases with capture counts', async () => {
     createCase({ name: 'Test Case' })
-    const res = await fetch(`${baseUrl}/api/cases`)
+    const res = await serverGet('/api/cases')
     const data = await readJson(res)
     expect(data).toHaveLength(1)
     expect(data[0].name).toBe('Test Case')
@@ -332,7 +274,7 @@ describe('captureServer', () => {
       // A popup from before the refusal throws on any other status, and reads `case` on this one.
       expect(res.status).toBe(200)
       expect(answer).toEqual({ status, case: { id: ids[holds], name: holds } })
-      const read = await readJson(await fetch(`${baseUrl}/api/status`))
+      const read = await readJson(await serverGet('/api/status'))
       expect(read.activeCase).toEqual(answer.case)
 
       const sent = await postCapture({
@@ -374,7 +316,7 @@ describe('captureServer', () => {
     const startData = await readJson(startRes)
     expect(startData.sessionActive).toBe(true)
 
-    const statusRes = await fetch(`${baseUrl}/api/status`)
+    const statusRes = await serverGet('/api/status')
     const statusData = await readJson(statusRes)
     expect(statusData.sessionActive).toBe(true)
 
@@ -640,27 +582,17 @@ describe('captureServer', () => {
 
   // --- Status endpoint ---
 
-  it('GET /api/status without Origin does not update extensionLastSeen', async () => {
-    const before = sessionService.snapshot().extensionLastSeen
-    await fetch(`${baseUrl}/api/status`)
-    const after = sessionService.snapshot().extensionLastSeen
-    expect(after).toBe(before)
-  })
-
-  it('GET /api/status with chrome-extension Origin updates extensionLastSeen', async () => {
-    const before = Date.now()
-    await fetch(`${baseUrl}/api/status`, {
-      headers: { Origin: 'chrome-extension://abcdefghijklmnop' }
-    })
-    const after = sessionService.snapshot().extensionLastSeen
-    expect(after).toBeGreaterThanOrEqual(before)
+  it('GET /api/status gives the installation token the whole answer, and counts it as no extension', async () => {
+    const data = await readJson(await serverGet('/api/status?extensionVersion=1.0.1'))
+    expect(data).toMatchObject({ running: true, paired: true, protocol: 1, cases: [] })
+    expect(sessionService.snapshot().extensionLastSeen).toBe(0)
   })
 
   it('GET /api/status returns cases and ignoredUrlPatterns', async () => {
     createCase({ name: 'Case A' })
     createCase({ name: 'Case B' })
 
-    const res = await fetch(`${baseUrl}/api/status`)
+    const res = await serverGet('/api/status')
     const data = await readJson(res)
     expect(data.running).toBe(true)
     expect(data.cases).toHaveLength(2)
@@ -1278,7 +1210,7 @@ describe('captureServer', () => {
     // Activate case1
     await serverPost(`/api/cases/${case1.id}/activate`)
 
-    const res = await fetch(`${baseUrl}/api/selectors/active`)
+    const res = await serverGet('/api/selectors/active')
     const data = await readJson(res)
     expect(data).toHaveLength(1)
     expect(data[0].caseId).toBe(case1.id)
@@ -1291,7 +1223,7 @@ describe('captureServer', () => {
     createSelector({ caseId: case1.id, pattern: 'some-pattern' })
 
     // Don't activate any case
-    const res = await fetch(`${baseUrl}/api/selectors/active`)
+    const res = await serverGet('/api/selectors/active')
     const data = await readJson(res)
     expect(data).toEqual([])
   })
@@ -1325,48 +1257,43 @@ describe('captureServer', () => {
     expect(data.error).toMatch(/operator name/i)
   })
 
-  // Regression locks for the /api/status token-exposure check (captureServer.ts
-  // ~line 190). The check uses prefix matching like `origin.startsWith('http://localhost:')`
-  // — that's safe today because a literal `:` follows the host, but the check
-  // would be trivially broken if anyone dropped the colon or widened the prefix.
-  // These tests pin the contract: only the explicit allowed shapes (with port)
-  // get the token; close-but-spoofed origins do not.
-  describe('/api/status token exposure — spoofed and edge-case origins', () => {
-    const spoofs = [
-      'http://localhost.attacker.com',
-      'http://127.0.0.1.attacker.com',
-      'http://localhost', // no port
-      'http://127.0.0.1', // no port
-      'https://localhost:19845', // wrong scheme
-      'https://127.0.0.1:19845',
-      'null',
-      'data:text/html,evil',
-      'chrome-extension:', // missing slashes
-      'CHROME-EXTENSION://abcdef1234567890' // case mismatch (startsWith is case-sensitive)
-    ]
+  describe('what a caller with no token reads (#2379)', () => {
+    const UNPAIRED = { running: true, paired: false, protocol: 1, theme: 'dark' }
 
-    for (const spoof of spoofs) {
-      it(`does not expose serverToken to Origin: ${spoof}`, async () => {
-        const res = await fetch(`${baseUrl}/api/status`, {
-          headers: { Origin: spoof }
-        })
-        const data = await readJson(res)
-        expect(data.serverToken).toBeUndefined()
-      })
-    }
-
-    it('exposes serverToken when no Origin header is present (same-origin / curl)', async () => {
-      const res = await fetch(`${baseUrl}/api/status`)
-      const data = await readJson(res)
-      expect(data.serverToken).toBe(TEST_TOKEN)
+    beforeEach(() => {
+      updateSettings({ theme: 'dark', ignoredUrlPatterns: ['private.example'] })
+      sessionService.activateCase(createCase({ name: 'Operation Nightjar' }).id)
     })
 
-    it('does not expose serverToken to file:// origins (#D3)', async () => {
-      const res = await fetch(`${baseUrl}/api/status`, {
-        headers: { Origin: 'file:///Users/foo/page.html' }
+    // The Origin header buys nothing: a local program can write any of these, and Chrome leaves it
+    // off the extension's own reads.
+    it.each([
+      undefined,
+      COMPANION_ORIGIN,
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+      'http://localhost.attacker.com',
+      'https://evil.example.com',
+      'file:///Users/foo/page.html',
+      'null'
+    ])('is running, protocol and theme, and no Case, for Origin %s', async (origin) => {
+      const res = await fetch(`${baseUrl}/api/status?extensionVersion=1.0.1`, {
+        headers: origin ? { Origin: origin } : {}
       })
-      const data = await readJson(res)
-      expect(data.serverToken).toBeUndefined()
+      expect(await readJson(res)).toEqual(UNPAIRED)
+      expect(sessionService.snapshot().extensionLastSeen).toBe(0)
+    })
+
+    it('is the same for a wrong token', async () => {
+      const headers = { 'X-Birdbrain-Token': 'not-the-right-token' }
+      const res = await fetch(`${baseUrl}/api/status`, { headers })
+      expect(await readJson(res)).toEqual(UNPAIRED)
+    })
+
+    it.each(['/api/cases', '/api/selectors/active'])('is nothing at %s', async (path) => {
+      const res = await fetch(`${baseUrl}${path}`, { headers: { Origin: COMPANION_ORIGIN } })
+      expect(res.status).toBe(401)
+      expect((await serverGet(path)).status).toBe(200)
     })
 
     // #D3: a rebound hostname resolving to 127.0.0.1 reaches us as same-origin
@@ -1411,7 +1338,7 @@ describe('captureServer', () => {
     // test. Hono runs middleware only for routes registered after it, so a write route registered
     // above the guard answers something other than 401 here. Two kinds of route escape the probe:
     // a write registered as a GET, and one whose constrained parameter does not match 'probe'.
-    it("every write route in the app's route table answers 401 without a token", async () => {
+    it("every write route in the app's route table refuses a request without a token", async () => {
       const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
       const captureLifecycle = createCaptureLifecycle({ selectorLifecycle, sessionService })
       const app = createApp({
@@ -1444,27 +1371,197 @@ describe('captureServer', () => {
         })
         answers[route] = res.status
       }
-      expect(answers).toEqual(Object.fromEntries([...writeRoutes].map((route) => [route, 401])))
+      // The three that hand out a token cannot ask for one, and refuse this caller themselves.
+      const pairingRoutes = Object.values(PAIRING_ROUTES).map((path) => `POST ${path}`)
+      expect([...writeRoutes]).toEqual(expect.arrayContaining(pairingRoutes))
+      expect(answers).toEqual(
+        Object.fromEntries(
+          [...writeRoutes].map((route) => [route, pairingRoutes.includes(route) ? 403 : 401])
+        )
+      )
     })
 
-    it('answers reads and an extension preflight without a token', async () => {
+    it('answers 401 to a read without a token, but for the status check', async () => {
+      const answers: Record<string, number> = {}
       for (const path of ['/api/status', '/api/cases', '/api/selectors/active']) {
         for (const method of ['GET', 'HEAD']) {
-          const res = await fetch(`${baseUrl}${path}`, { method })
-          expect(res.status, `${method} ${path}`).toBe(200)
+          answers[`${method} ${path}`] = (await fetch(`${baseUrl}${path}`, { method })).status
         }
       }
-      const origin = 'chrome-extension://abcdef1234567890'
+      expect(answers).toEqual({
+        'GET /api/status': 200,
+        'HEAD /api/status': 200,
+        'GET /api/cases': 401,
+        'HEAD /api/cases': 401,
+        'GET /api/selectors/active': 401,
+        'HEAD /api/selectors/active': 401
+      })
+    })
+  })
+
+  describe('the Companion (#2379, #930)', () => {
+    const posted =
+      <A>(path: string, headers: Record<string, string> = { Origin: COMPANION_ORIGIN }) =>
+      async (body: unknown): Promise<A | null> => {
+        const res = await fetch(`${baseUrl}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(body)
+        })
+        if (res.status !== 403) expect(res.status).toBe(200)
+        return res.ok ? ((await res.json()) as A) : null
+      }
+    const overHttp: AppSide = {
+      start: posted(PAIRING_ROUTES.start),
+      finish: posted(PAIRING_ROUTES.finish),
+      openSession: posted(PAIRING_ROUTES.session)
+    }
+
+    async function pairedToken(): Promise<string> {
+      const code = pairing.showCode().code?.digits ?? ''
+      const companion = await pairCompanion(overHttp, code)
+      const token = companion && (await openCompanionSession(overHttp, companion))
+      if (!token) throw new Error('The server refused the pairing')
+      return token
+    }
+
+    it('pairs with the code on show, then reads and writes with its own token', async () => {
+      const token = await pairedToken()
+      const { id } = createCase({ name: 'Operation Nightjar' })
+      const headers = { 'X-Birdbrain-Token': token }
+
+      const activated = await fetch(`${baseUrl}/api/cases/${id}/activate`, {
+        method: 'POST',
+        headers: { ...headers, Origin: COMPANION_ORIGIN }
+      })
+      expect(activated.status).toBe(200)
+      const status = await readJson(await fetch(`${baseUrl}/api/status`, { headers }))
+      expect(status).toMatchObject({ paired: true, activeCase: { name: 'Operation Nightjar' } })
+    })
+
+    it('loses its reads and writes when its pairing is removed', async () => {
+      const headers = { 'X-Birdbrain-Token': await pairedToken() }
+      pairing.remove(pairing.state().pairings[0].id)
+
+      const status = await readJson(await fetch(`${baseUrl}/api/status`, { headers }))
+      expect(status.paired).toBe(false)
+      const start = await fetch(`${baseUrl}/api/session/start`, { method: 'POST', headers })
+      expect(start.status).toBe(401)
+    })
+
+    // #631: the status check carries the extension's version, so the app can flag a stale copy
+    // when it connects. One that sends none, or an empty one, is passed on as reporting none. The
+    // check has no Origin header, as Chrome sends it.
+    it.each([
+      ['?extensionVersion=1.0.1-beta.20', '1.0.1-beta.20'],
+      ['?includeCases=0&extensionVersion=1.0.1', '1.0.1'],
+      ['', null],
+      ['?extensionVersion=', null]
+    ])('counts as connected on GET /api/status%s, with version %s', async (query, version) => {
+      const headers = { 'X-Birdbrain-Token': await pairedToken() }
+      const touch = vi.spyOn(sessionService, 'touchExtension')
+      await fetch(`${baseUrl}/api/status${query}`, { headers })
+      expect(touch).toHaveBeenCalledExactlyOnceWith(version)
+      expect(sessionService.snapshot().extensionLastSeen).toBeGreaterThan(0)
+    })
+
+    // One answer for every refusal, so it does not tell a caller which check failed.
+    it('refuses pairing with one and the same answer', async () => {
+      const ask = async (path: string, body: string, headers: Record<string, string> = {}) => {
+        const res = await fetch(`${baseUrl}${path}`, {
+          method: 'POST',
+          headers: { Origin: COMPANION_ORIGIN, 'Content-Type': 'application/json', ...headers },
+          body
+        })
+        return { status: res.status, body: await res.json() }
+      }
+      const session = JSON.stringify({ pairingId: 'none', nonce: 'AA==', proof: 'AA==' })
+      const start = JSON.stringify({ publicKey: 'AA==', nonce: 'AA==' })
+      const finish = JSON.stringify({ exchangeId: 'none', browser: 'Chrome', proof: 'AA==' })
+
+      const noCode = await ask(PAIRING_ROUTES.start, start)
+      pairing.showCode()
+      const answers = [
+        noCode,
+        await ask(PAIRING_ROUTES.start, start),
+        await ask(PAIRING_ROUTES.finish, finish),
+        await ask(PAIRING_ROUTES.session, session),
+        await ask(PAIRING_ROUTES.session, ''),
+        await ask(PAIRING_ROUTES.session, 'null'),
+        await ask(PAIRING_ROUTES.session, '{}')
+      ]
+      expect(answers).toEqual(
+        Array(answers.length).fill({ status: 403, body: { error: 'Pairing refused' } })
+      )
+    })
+
+    it('starts no pairing for a caller that does not name the pinned extension', async () => {
+      const code = pairing.showCode().code?.digits ?? ''
+      const callers: Record<string, string>[] = [
+        {},
+        { Origin: 'http://localhost:5173' },
+        { Origin: 'null' }
+      ]
+      for (const headers of callers) {
+        const app = { ...overHttp, start: posted<never>(PAIRING_ROUTES.start, headers) }
+        await expect(pairCompanion(app, code)).rejects.toThrow('refused to start')
+      }
+      expect(await pairCompanion(overHttp, code)).not.toBeNull()
+    })
+
+    it('refuses a pairing message over 4 KB', async () => {
+      const res = await fetch(`${baseUrl}${PAIRING_ROUTES.start}`, {
+        method: 'POST',
+        headers: { Origin: COMPANION_ORIGIN },
+        body: 'x'.repeat(4097)
+      })
+      expect(res.status).toBe(413)
+    })
+
+    it('answers 500 when the pairing could not be saved, and logs it', async () => {
+      const logged = vi.spyOn(logger, 'error')
+      const finish = vi.fn().mockRejectedValue(new Error('disk full'))
+      const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
+      const app = createApp({
+        selectorLifecycle,
+        captureLifecycle: createCaptureLifecycle({ selectorLifecycle, sessionService }),
+        pairing: { ...pairing, finish }
+      })
+      const res = await app.request(PAIRING_ROUTES.finish, {
+        method: 'POST',
+        headers: { Host: '127.0.0.1', Origin: COMPANION_ORIGIN },
+        body: JSON.stringify({ exchangeId: 'one', browser: 'Chrome', proof: 'AA==' })
+      })
+      expect(res.status).toBe(500)
+      expect(logged.mock.calls.map(([, code]) => code)).toEqual(['companionPairing.request_failed'])
+    })
+
+    it('turns away any other extension, whatever it asks and whatever token it holds', async () => {
+      const other = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop'
+      const headers = { Origin: other, 'X-Birdbrain-Token': TEST_TOKEN }
+      for (const [method, path] of [
+        ['GET', '/api/status'],
+        ['POST', '/api/session/stop'],
+        ['POST', PAIRING_ROUTES.start],
+        ['OPTIONS', '/api/captures']
+      ]) {
+        const res = await fetch(`${baseUrl}${path}`, { method, headers })
+        expect(res.status, `${method} ${path}`).toBe(403)
+        expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
+      }
+    })
+
+    it('answers the pinned extension’s preflight', async () => {
       const preflight = await fetch(`${baseUrl}/api/captures`, {
         method: 'OPTIONS',
         headers: {
-          Origin: origin,
+          Origin: COMPANION_ORIGIN,
           'Access-Control-Request-Method': 'POST',
           'Access-Control-Request-Headers': 'X-Birdbrain-Token'
         }
       })
       expect(preflight.status).toBe(204)
-      expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(origin)
+      expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(COMPANION_ORIGIN)
       expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('X-Birdbrain-Token')
     })
   })

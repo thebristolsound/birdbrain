@@ -369,11 +369,18 @@ export const VpnWarningCheckRequestSchema = z.object({
 })
 
 // POST /api/vpn-warning/answer. `network` is the reference the check returned, sent with a mute
-// so the mute applies to the network the Operator was shown.
+// so the mute applies to the network the Operator was shown. `answerId` names the answer for a
+// later withdrawal; an older extension sends none.
 export const VpnWarningAnswerRequestSchema = z.object({
   caseId: z.string().min(1),
   choice: z.enum(['continue', 'mute-network']),
-  network: z.string().min(1).optional()
+  network: z.string().min(1).optional(),
+  answerId: z.string().min(1).optional()
+})
+
+// POST /api/vpn-warning/withdraw. Takes back the answer of a press that sent nothing (#2428).
+export const VpnWarningWithdrawRequestSchema = z.object({
+  answerId: z.string().min(1)
 })
 
 // --- Zod → HTTP error formatting ------------------------------------------

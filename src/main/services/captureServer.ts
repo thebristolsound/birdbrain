@@ -38,6 +38,7 @@ import {
   UrlLookupSchema,
   VpnWarningAnswerRequestSchema,
   VpnWarningCheckRequestSchema,
+  VpnWarningWithdrawRequestSchema,
   formatCaptureUploadError,
   formatExtensionAttachError,
   formatSelectorCreateError,
@@ -342,11 +343,21 @@ export function createApp(deps: CaptureServerDeps): Hono {
   )
 
   app.post('/api/vpn-warning/answer', zValidator('json', VpnWarningAnswerRequestSchema), (c) => {
-    const { caseId, choice, network } = c.req.valid('json')
+    const { caseId, choice, network, answerId } = c.req.valid('json')
     if (!caseRepo.getCase(caseId)) return c.json({ error: 'Case not found' }, 404)
-    vpnWarning.answer(caseId, 'site', choice, network)
-    return c.json({ ok: true })
+    return c.json({ ok: vpnWarning.answer(caseId, 'site', choice, network, answerId) })
   })
+
+  // An answer whose press sent nothing (#2428). The Case is not looked up: the id names one
+  // answer, and its mute is lifted even when the Case was deleted meanwhile.
+  app.post(
+    '/api/vpn-warning/withdraw',
+    zValidator('json', VpnWarningWithdrawRequestSchema),
+    (c) => {
+      vpnWarning.withdraw(c.req.valid('json').answerId)
+      return c.json({ ok: true })
+    }
+  )
 
   // Unified capture endpoint (multipart/form-data with MHTML file)
   app.post(

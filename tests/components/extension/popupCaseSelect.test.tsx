@@ -15,6 +15,7 @@ vi.mock('@extension/utils/api', () => ({
   getCases: vi.fn(),
   activateCase: vi.fn(),
   stopSession: vi.fn(),
+  withdrawVpnAnswer: vi.fn(),
   checkVpnWarning: vi.fn(),
   answerVpnWarning: vi.fn()
 }))
@@ -378,7 +379,8 @@ describe('a Case switch and the Capture after it', () => {
     expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith('case-b')
     expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledExactlyOnceWith({
       caseId: 'case-b',
-      choice: 'continue'
+      choice: 'continue',
+      answerId: expect.any(String)
     })
   })
 

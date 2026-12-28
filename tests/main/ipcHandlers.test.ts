@@ -5057,7 +5057,8 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
       mutedNetworks: () => settings.getSettings().vpnWarningMutedNetworks,
       muteNetwork: (hash) => {
         settings.updateSettings({ vpnWarningMutedNetworks: [hash] })
-      }
+      },
+      unmuteNetwork: () => {}
     })
     registerIpcHandlers({
       selectorLifecycle: createSelectorLifecycle({ emitRematched: vi.fn() }),

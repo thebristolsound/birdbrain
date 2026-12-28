@@ -397,7 +397,9 @@ describe('the members list', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByRole('heading', { name: 'Revoke N. Kowalski?' })).toBeTruthy()
     await waitFor(() =>
-      expect(within(dialog).getByText(/Their 1 Exhibit \(NK-1\), notes, and tags/)).toBeTruthy()
+      expect(
+        within(dialog).getByText(/Their 1 Exhibit \(NK-1\), Notes, Annotations, and Tags/)
+      ).toBeTruthy()
     )
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(bridge.revoke).toHaveBeenCalledWith(CASE_ID, 'inst-nk'))

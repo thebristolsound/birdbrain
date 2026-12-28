@@ -168,7 +168,7 @@ test.describe('the Members screens invite and admit a second instance', () => {
     await expect(details).toContainText(`Captured by ${OWNER_NAME} (${OWNER_CODE}), their machine`)
     await expect(details).toContainText('received by you')
     // Only the Owner may exclude.
-    await expect(details.getByRole('button', { name: 'Exclude from export' })).toHaveCount(0)
+    await expect(details.getByRole('button', { name: 'Mark as excluded' })).toHaveCount(0)
   })
 
   test('the Owner declines the request and nothing is created on the joiner', async () => {

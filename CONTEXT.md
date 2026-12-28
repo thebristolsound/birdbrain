@@ -311,7 +311,7 @@ The Operator's classification of what kind of source an Exhibit is: original, co
 _Avoid_: provenance class, source type, origin.
 
 **Withheld from analysis**:
-An Operator flag on an Exhibit that keeps every analysis in its Case from reading it, so it never appears as support or as surfaced material. The Operator's own Case search still shows the Exhibit, marked as withheld. Unrelated to a Shared Case exclusion from export and to the URL exclusion policy.
+An Operator flag on an Exhibit that keeps every analysis in its Case from reading it, so it never appears as support or as surfaced material. The Operator's own Case search still shows the Exhibit, marked as withheld. Unrelated to a Shared Case `exclude` entry and to the URL exclusion policy.
 _Avoid_: excluded, hidden, suppressed (for this flag).
 
 **Own Identifier**:
@@ -451,7 +451,7 @@ _Avoid_: risky change, core change, forensic change.
 
 - "auto-capture" names four unrelated things: the top-bar control that starts and stops a **Capture Session**, a switch until the capture control's menu took it over (#813), the Signals row and the `autoCaptureMode` setting that edit a Case's URL exclusion policy (#744), the Capture Server capturing a page before the extension attaches a **Tag** or **Note** to it, and passive capture, which ADR-0037 returned to a launched browser only (#600). Say "Capture Session" for that control, "exclusion policy" for the row, "capture-then-attach" for the server path, and "passive capture" only for the pages a Capture Session in a launched browser takes without a click (ADR-0037).
 
-- "exclusion" names three unrelated things: the URL exclusion policy that stops the extension capturing a page, a Shared Case `exclude` entry that keeps an Exhibit out of exports, and an Exhibit **Withheld from analysis**. Name which one; never write "excluded" for the third.
+- "exclusion" names three unrelated things: the URL exclusion policy that stops the extension capturing a page, a Shared Case `exclude` entry that marks an Exhibit as excluded, which an export states but does not act on, and an Exhibit **Withheld from analysis**. Name which one; never write "excluded" for the third.
 
 - "batch" is two things: a **Batch** of Background Jobs, and a batch delete, which removes several Captures in one Capture Lifecycle operation. The defined term means only the first; say "batch delete" for the second.
 

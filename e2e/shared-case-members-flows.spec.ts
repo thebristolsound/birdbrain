@@ -126,9 +126,7 @@ test.describe('Shared Case members flows', () => {
     expect(revokedAt).toBe(entry?.index)
   })
 
-  test('the Owner excludes a Capture from export and the ledger names the actor', async ({
-    page
-  }) => {
+  test('the Owner marks a Capture as excluded and the ledger names the actor', async ({ page }) => {
     const caseId = await sharedCaseId(page)
     const reason = 'out of scope for this request'
     await seedCapture(page, caseId, await serverToken(page), {
@@ -150,20 +148,20 @@ test.describe('Shared Case members flows', () => {
     if (!(await details.isVisible())) await showDetails.click()
     await expect(details).toContainText(`Captured by you (${OWNER_MEMBER_CODE})`)
 
-    await details.getByRole('button', { name: 'Exclude from export' }).click()
+    await details.getByRole('button', { name: 'Mark as excluded' }).click()
     const dialog = page.getByRole('dialog', {
-      name: new RegExp(`^Exclude ${OWNER_MEMBER_CODE}-\\d+ from export\\?$`)
+      name: new RegExp(`^Mark ${OWNER_MEMBER_CODE}-\\d+ as excluded\\?$`)
     })
     await expect(dialog).toBeVisible()
     await dialog.getByLabel(/Reason/).fill(reason)
-    await dialog.getByRole('button', { name: 'Exclude from export' }).click()
+    await dialog.getByRole('button', { name: 'Mark as excluded' }).click()
     await expect(dialog).toBeHidden()
 
     const banner = details.getByTestId('capture-exclusion-banner')
-    await expect(banner).toContainText('Excluded from export')
+    await expect(banner).toContainText('Marked as excluded')
     await expect(banner).toContainText(`by ${OWNER_NAME} (Owner)`)
     await expect(banner).toContainText(`“${reason}”`)
-    await expect(details.getByRole('button', { name: 'Exclude from export' })).toHaveCount(0)
+    await expect(details.getByRole('button', { name: 'Mark as excluded' })).toHaveCount(0)
 
     const entry = await lastEntry(page, caseId)
     expect(entry?.type).toBe('exclude')
@@ -185,7 +183,9 @@ test.describe('Shared Case members flows', () => {
     const timeline = selector.getByRole('button', { name: 'Timeline' })
     await timeline.click()
     await expect(timeline).toHaveAttribute('aria-pressed', 'true')
-    await expect(selector).toContainText('Cross-chain order is by asserted time, not verified')
+    await expect(selector).toContainText(
+      'Ordered by asserted time, which verification does not check'
+    )
     await expect(row).toContainText(`${OWNER_MEMBER_CODE}·`)
   })
 

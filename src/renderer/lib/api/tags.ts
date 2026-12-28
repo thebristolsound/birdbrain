@@ -22,6 +22,15 @@ export const tagsForCaptureQueryOptions = (captureId: string) =>
     enabled: !!captureId
   })
 
+// The tags of every note in the case, by note id (#859). One read for the case,
+// so the Notes screen does not ask once for each note.
+export const noteTagsForCaseQueryOptions = (caseId: string) =>
+  queryOptions({
+    queryKey: queryKeys.noteTagsForCase(caseId),
+    queryFn: () => birdbrain.tags.noteTagsForCase(caseId),
+    enabled: !!caseId
+  })
+
 export const tagCountForCaseQueryOptions = (caseId: string) =>
   queryOptions({
     queryKey: queryKeys.tagCountForCase(caseId),
@@ -205,12 +214,12 @@ export function useTagsMutations(caseId?: string, { toast }: { toast?: false } =
   const applyToNote = useMutation({
     mutationFn: ({ noteId, name }: { noteId: string; name: string }) =>
       birdbrain.tags.applyToNote({ noteId, name }),
-    onSuccess: (data, vars) => {
+    onSuccess: (data) => {
       if (!listVouchesForTag(queryClient, data.tag.id)) {
         queryClient.invalidateQueries({ queryKey: queryKeys.tags })
         return
       }
-      queryClient.invalidateQueries({ queryKey: queryKeys.tagsForNote(vars.noteId) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.noteTagsAll })
       queryClient.invalidateQueries({ queryKey: queryKeys.tagsList })
       if (data.captureId) {
         queryClient.invalidateQueries({ queryKey: queryKeys.tagsForCapture(data.captureId) })
@@ -221,7 +230,7 @@ export function useTagsMutations(caseId?: string, { toast }: { toast?: false } =
   })
 
   // Merge source into target (#828). One prefix invalidation: every tag query
-  // key starts with 'tags' (list, per-capture, per-note, counts, matrix), and
+  // key starts with 'tags' (list, per-capture, note tags, counts, matrix), and
   // a merge is app-global — it can touch any capture or note in any case — so
   // scoping tighter would mean enumerating rows only main knows it rewrote.
   const merge = useMutation({

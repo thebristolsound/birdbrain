@@ -112,7 +112,8 @@ beforeEach(() => {
     tags: {
       list: vi.fn(async () => []),
       getForCapture: vi.fn(async () => []),
-      usageCountsForCase: vi.fn(async () => ({}))
+      usageCountsForCase: vi.fn(async () => ({})),
+      noteTagsForCase: vi.fn(async () => ({}))
     },
     selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
     captures: { listFavorites: vi.fn(async () => []), list: vi.fn(async () => []) },

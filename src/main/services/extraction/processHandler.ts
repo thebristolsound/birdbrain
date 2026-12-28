@@ -4,6 +4,7 @@ import type { Selector } from '@shared/types'
 import { extractData } from '@main/services/dataExtractor'
 import type { ExtractedDatum } from '@main/services/dataExtractor'
 import { htmlFromStoredPage } from '@main/services/extraction/extractionSource'
+import { walkMhtml } from '@main/services/mhtmlDecoder'
 import { DEFAULT_REGEX_TIMEOUT_MS, type SafeRegexOutcome } from '@main/services/safeRegex'
 import { extractFields, type FieldBuildData } from '@main/services/search/fieldExtractor'
 import { selectorMatchOutcome } from '@main/services/selectorMatch'
@@ -33,10 +34,11 @@ export interface ExtractionErrorInfo {
   message: string
 }
 
-// Why an answer with no rows had no HTML to extract from: neither page file was there, or one was
-// read and held none. A Capture of an image, an SVG or an XHTML page is a sound MHTML with no
-// text/html part, so `empty-page` alone does not mean a damaged file.
-export type NoHtmlReason = 'no-file' | 'empty-page'
+// Why an answer with no rows had no HTML to extract from: neither page file was there, the one
+// read is empty or damaged so that no part of a page is found in it, or it has parts and none
+// is HTML. A Capture of an image, an SVG or an XHTML page is a sound MHTML with no text/html
+// part, so `empty-page` alone does not mean a damaged file.
+export type NoHtmlReason = 'no-file' | 'unreadable-page' | 'empty-page'
 
 export type ExtractionReplyMessage =
   | {
@@ -93,6 +95,11 @@ function errorInfo(err: unknown): ExtractionErrorInfo {
   return { name: err.name, code: typeof code === 'string' ? code : null, message: err.message }
 }
 
+function noHtmlReason(mhtml: Buffer | null, legacyHtml: Buffer | null): NoHtmlReason {
+  if (mhtml) return walkMhtml(mhtml, () => {}).totalParts > 0 ? 'empty-page' : 'unreadable-page'
+  return legacyHtml ? 'unreadable-page' : 'no-file'
+}
+
 // `durationMs` covers reading, decoding and extracting: the extraction's own
 // cost, without the wait in the main process's queue.
 export function handleExtractionMessage({
@@ -120,7 +127,7 @@ export function handleExtractionMessage({
     try {
       const html = htmlFromStoredPage((type) => (type === 'mhtml' ? mhtml : legacyHtml))
       rows = html ? extractData(html) : []
-      if (!html) noHtml = mhtml || legacyHtml ? 'empty-page' : 'no-file'
+      if (!html) noHtml = noHtmlReason(mhtml, legacyHtml)
     } catch (err) {
       extractionError = errorInfo(err)
     }

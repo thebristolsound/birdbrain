@@ -164,6 +164,17 @@ describe('capture extraction through the utility process', () => {
     expect(decode).not.toHaveBeenCalled()
   })
 
+  it('ingest logs no failure for a page the process cannot read', async () => {
+    const { client, requests } = recordingClient()
+    const { capture } = await ingestFixture(lifecycleWith(client), POPE, 'https://a.example.org/1')
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    requests[0].settle({ ok: true, rows: [], noHtml: 'unreadable-page', durationMs: 5 })
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(getCapture(capture.id)?.id).toBe(capture.id)
+    expect(extractionFailures()).toBe(0)
+  })
+
   it('reprocess sends each Capture to the process client and never extracts here', async () => {
     const extract = vi.spyOn(dataExtractor, 'extractData')
     const decode = vi.spyOn(mhtmlDecoder, 'extractHtmlFromMhtml')

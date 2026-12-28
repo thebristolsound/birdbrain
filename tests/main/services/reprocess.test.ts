@@ -15,6 +15,7 @@ import * as extractedDataRepo from '@main/services/db/extractedDataRepo'
 import { initStorage } from '@main/services/storage'
 import { createCaptureLifecycle, type CaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
+import { disposeLogger, initLogger, readRecentEntries } from '@main/services/logger'
 import { inProcessExtraction } from '../../helpers/inProcessExtraction'
 
 function writeHtml(root: string, caseId: string, captureId: string, html: string): void {
@@ -56,6 +57,7 @@ describe('captureLifecycle.reprocessCase', () => {
     tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-reprocess-'))
     initStorage(tempDir)
     await initDatabase(':memory:')
+    initLogger(tempDir, 'reprocess-test-session')
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
     captureLifecycle = createCaptureLifecycle({
       selectorLifecycle,
@@ -64,6 +66,7 @@ describe('captureLifecycle.reprocessCase', () => {
   })
 
   afterEach(() => {
+    disposeLogger()
     closeDatabase()
     rmSync(tempDir, { recursive: true, force: true })
   })
@@ -166,6 +169,67 @@ describe('captureLifecycle.reprocessCase', () => {
     })
   }
 
+  it('reports an empty stored page whose Capture has no extracted rows', async () => {
+    const c = createCase({ name: 'C' })
+    const cap = insertCapture({
+      caseId: c.id,
+      url: 'https://a',
+      title: 'A',
+      hash: 'h1',
+      timestamp: new Date().toISOString()
+    })
+    writeMhtml(tempDir, c.id, cap.id, '')
+
+    expect(await captureLifecycle.reprocessCase(c.id)).toEqual({ processed: 1, failed: [cap.id] })
+    expect(storedValues(c.id)).toEqual([])
+  })
+
+  it('keeps the extracted rows of an empty legacy .html page, and reports it', async () => {
+    const c = createCase({ name: 'C' })
+    const cap = insertCapture({
+      caseId: c.id,
+      url: 'https://a',
+      title: 'A',
+      hash: 'h1',
+      timestamp: new Date().toISOString()
+    })
+    insertExtractedData(cap.id, c.id, 'https://a', [
+      { category: 'ioc', subcategory: 'email', value: 'kept@example.com' }
+    ])
+    writeHtml(tempDir, c.id, cap.id, '')
+
+    expect(await captureLifecycle.reprocessCase(c.id)).toEqual({ processed: 1, failed: [cap.id] })
+    expect(storedValues(c.id)).toEqual(['kept@example.com'])
+  })
+
+  it('logs which Capture kept its rows, and why', async () => {
+    const c = createCase({ name: 'C' })
+    const [empty, image] = ['02', '01'].map((day) => {
+      const cap = insertCapture({
+        caseId: c.id,
+        url: `https://a/${day}`,
+        title: day,
+        hash: `h${day}`,
+        timestamp: `2026-12-${day}T00:00:00.000Z`
+      })
+      insertExtractedData(cap.id, c.id, cap.url, [
+        { category: 'ioc', subcategory: 'email', value: `kept-${day}@example.com` }
+      ])
+      return cap
+    })
+    writeMhtml(tempDir, c.id, empty.id, '')
+    writeMhtml(tempDir, c.id, image.id, IMAGE_MHTML)
+
+    await captureLifecycle.reprocessCase(c.id)
+
+    const logged = readRecentEntries(50)
+      .filter(({ code }) => code === 'capture.extraction_failed')
+      .map(({ context, error }) => [context?.captureId, error?.code])
+    expect(logged).toHaveLength(2)
+    expect(logged).toContainEqual([empty.id, 'EXTRACTION_PAGE_UNREADABLE'])
+    expect(logged).toContainEqual([image.id, 'EXTRACTION_PAGE_NO_HTML'])
+  })
+
   it('does not report a Capture of an image, which never had extracted rows', async () => {
     const c = createCase({ name: 'C' })
     const cap = insertCapture({
@@ -176,9 +240,23 @@ describe('captureLifecycle.reprocessCase', () => {
       timestamp: new Date().toISOString()
     })
     writeMhtml(tempDir, c.id, cap.id, IMAGE_MHTML)
+    // Another Capture's rows, in the same Case, do not count as the image's own.
+    const other = insertCapture({
+      caseId: c.id,
+      url: 'https://b',
+      title: 'B',
+      hash: 'h2',
+      timestamp: new Date().toISOString()
+    })
+    insertExtractedData(other.id, c.id, 'https://b', [
+      { category: 'ioc', subcategory: 'email', value: 'stale@example.com' }
+    ])
+    writeHtml(tempDir, c.id, other.id, '<html><body>other@desk.example.net</body></html>')
 
-    expect(await captureLifecycle.reprocessCase(c.id)).toEqual({ processed: 1, failed: [] })
-    expect(storedValues(c.id)).toEqual([])
+    expect(await captureLifecycle.reprocessCase(c.id)).toEqual({ processed: 2, failed: [] })
+    const rows = collectExtractedDataForCase(c.id)
+    expect(rows.map(({ value }) => value)).toContain('other@desk.example.net')
+    expect(rows.filter((row) => row.capture_id === cap.id)).toEqual([])
   })
 
   it('reports a Capture whose page disappears before the process reads it', async () => {
@@ -190,6 +268,9 @@ describe('captureLifecycle.reprocessCase', () => {
       hash: 'h1',
       timestamp: new Date().toISOString()
     })
+    insertExtractedData(cap.id, c.id, 'https://a', [
+      { category: 'ioc', subcategory: 'email', value: 'kept@example.com' }
+    ])
     writeHtml(tempDir, c.id, cap.id, '<html><body>foo@example.com</body></html>')
     const client = inProcessExtraction()
     const extract = vi.fn<typeof client.extract>((request) => {
@@ -203,6 +284,8 @@ describe('captureLifecycle.reprocessCase', () => {
 
     expect(await lifecycle.reprocessCase(c.id)).toEqual({ processed: 1, failed: [cap.id] })
     expect(extract).toHaveBeenCalledTimes(1)
+    // Cleared, as for a page that was already missing when the reprocess reached it.
+    expect(storedValues(c.id)).toEqual([])
   })
 
   it('leaves a Capture deleted while the reprocess runs out of both counts', async () => {

@@ -214,22 +214,42 @@ describe('handleExtractionMessage', () => {
     expect(extract).not.toHaveBeenCalled()
   })
 
-  it('tells a page file with no HTML in it from a page with HTML and from no file', () => {
+  it('tells an unreadable page file, a sound one with no HTML, one with HTML and no file apart', () => {
     const mhtmlPath = join(dir, 'page.mhtml')
-    const request = { id: 6, mhtmlPath, htmlPath: join(dir, 'none.html') }
+    const htmlPath = join(dir, 'page.html')
+    const request = { id: 6, mhtmlPath, htmlPath }
     expect(handleExtractionMessage(request)).toMatchObject({ ok: true, noHtml: 'no-file' })
-    for (const mhtml of [
-      '',
-      'MIME-Version: 1.0\r\nContent-Ty',
-      'MIME-Version: 1.0\r\nContent-Type: multipart/related\r\n\r\n',
-      'Content-Type: multipart/related; boundary="B"\r\n\r\n--B\r\nContent-Type: image/svg+xml\r\n\r\n<svg/>\r\n--B--\r\n'
+    writeFileSync(htmlPath, '')
+    expect.soft(handleExtractionMessage(request), 'empty legacy page').toMatchObject({
+      ok: true,
+      rows: [],
+      noHtml: 'unreadable-page'
+    })
+    const part = (type: string, body: string): string =>
+      `Content-Type: multipart/related; boundary="B"\r\n\r\n--B\r\nContent-Type: ${type}\r\n\r\n${body}\r\n--B--\r\n`
+    for (const [name, mhtml, noHtml] of [
+      ['empty file', '', 'unreadable-page'],
+      ['NUL bytes', '\0'.repeat(4096), 'unreadable-page'],
+      ['cut in its headers', 'MIME-Version: 1.0\r\nContent-Ty', 'unreadable-page'],
+      [
+        'no boundary',
+        'MIME-Version: 1.0\r\nContent-Type: multipart/related\r\n\r\n',
+        'unreadable-page'
+      ],
+      [
+        'cut after its headers',
+        'Content-Type: multipart/related; boundary="B"\r\n\r\n',
+        'unreadable-page'
+      ],
+      ['image page', part('image/png', 'iVBORw0KGgo='), 'empty-page'],
+      ['SVG page', part('image/svg+xml', '<svg/>'), 'empty-page'],
+      ['XHTML page', part('application/xhtml+xml', '<html/>'), 'empty-page'],
+      ['XML page', part('application/xml', '<feed/>'), 'empty-page']
     ]) {
       writeFileSync(mhtmlPath, mhtml)
-      expect(handleExtractionMessage(request)).toMatchObject({
-        ok: true,
-        rows: [],
-        noHtml: 'empty-page'
-      })
+      expect
+        .soft(handleExtractionMessage(request), name)
+        .toMatchObject({ ok: true, rows: [], noHtml })
     }
     const page = handleExtractionMessage({
       ...request,

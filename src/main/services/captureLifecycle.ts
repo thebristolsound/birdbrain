@@ -1276,9 +1276,10 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   // the process-measured duration for each operation, not main-process blocking time.
   // Resolves true when the extraction succeeded (or there is no extractor to run),
   // false when it failed; the error is logged here, not thrown. A reprocess also resolves
-  // false when the page file is gone by the time it is read, and when a page that yields
-  // no HTML would clear rows an earlier read found: those rows stay. A page with no HTML
-  // and no rows is no failure, because a Capture of an image or an XHTML page is one.
+  // false when the page file is gone by the time it is read, when it is empty or damaged,
+  // and when a page that yields no HTML would clear rows an earlier read found. In the last
+  // two any rows stay. A sound page with no HTML and no rows is no failure, because a
+  // Capture of an image or an XHTML page is one.
   async function runCaptureProcessing(
     captureId: string,
     caseId: string,
@@ -1300,12 +1301,20 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       if (captureRepo.getCapture(captureId)) {
         saveFieldBuild(captureId, url, outcome.fieldBuild)
         if (outcome.ok) {
+          // The log keeps an error's code and drops its message, so the code is the reason.
+          if (reprocess && outcome.noHtml === 'unreadable-page') {
+            throw Object.assign(new Error('The stored page is empty or damaged'), {
+              code: 'EXTRACTION_PAGE_UNREADABLE'
+            })
+          }
           if (
             reprocess &&
             outcome.noHtml === 'empty-page' &&
             extractedDataRepo.hasExtractedDataForCapture(captureId)
           ) {
-            return false
+            throw Object.assign(new Error('The stored page holds no HTML'), {
+              code: 'EXTRACTION_PAGE_NO_HTML'
+            })
           }
           extractedDataRepo.replaceExtractedDataForCapture(captureId, caseId, url, outcome.rows)
         }

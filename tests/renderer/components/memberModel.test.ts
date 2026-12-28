@@ -858,8 +858,9 @@ describe('chain facts', () => {
       lead: 'Marked as excluded',
       body:
         ' by A. Renner (Owner) on 2026-08-02 11:20 · “duplicate of NK-11”. It stays in ' +
-        'every member’s copy. Exports list it as excluded and still include it unless a ' +
-        'selection leaves it out. At the last verification, the entry, bytes, and hash verified.',
+        'every member’s copy. An Evidence Package lists it as excluded; a Working Copy does ' +
+        'not. Both still include it unless a selection leaves it out. At the last ' +
+        'verification, the entry, bytes, and hash verified.',
       ref: 'exclude #0029'
     })
     expect(
@@ -1026,19 +1027,19 @@ describe('copy', () => {
     expect(revokeBody('S. Idris', 'SI', [1, 2, 3])).toBe(
       'S. Idris stops receiving updates from you now, and from each other member once that ' +
         'member syncs this. They keep the copy they hold. Their 3 Exhibits (SI-1–SI-3), Notes, ' +
-        'Annotations, and Tags stay in the Case, attributed to them.'
+        'Annotations, and Tags stay in your copy of the Case, attributed to them.'
     )
     expect(revokeBody('S. Idris', 'SI', [1])).toContain(
       'Their 1 Exhibit (SI-1), Notes, Annotations, and Tags'
     )
     expect(revokeBody('S. Idris', 'SI', [])).toContain(
-      'the copy they hold. Their Notes, Annotations, and Tags stay in the Case'
+      'the copy they hold. Their Notes, Annotations, and Tags stay in your copy of the Case'
     )
     expect(excludeTitle('NK-12')).toBe('Mark NK-12 as excluded?')
     expect(excludeBody('N. Kowalski')).toBe(
-      'Exports list it as excluded, with your name and the time, and still include it unless a ' +
-        'selection leaves it out. It stays in every member’s copy. Only N. Kowalski can delete ' +
-        'it, and only while they are a member.'
+      'An Evidence Package lists it as excluded, with your name and the time; a Working Copy ' +
+        'does not. Both still include it unless a selection leaves it out. It stays in every ' +
+        'member’s copy. Only N. Kowalski can delete it.'
     )
     expect(COPY.revokeNote).toBe(
       'Recorded in your Manifest as member-revoke. Cannot be undone; their installation cannot ' +

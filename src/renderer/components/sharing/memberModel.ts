@@ -232,8 +232,8 @@ export const COPY = {
   excludedPill: 'Marked as excluded',
   excludedIntegrity: 'At the last verification, the entry, bytes, and hash verified.',
   excludedStays:
-    'It stays in every member’s copy. Exports list it as excluded and still include it unless a ' +
-    'selection leaves it out.',
+    'It stays in every member’s copy. An Evidence Package lists it as excluded; a Working Copy ' +
+    'does not. Both still include it unless a selection leaves it out.',
   // A new invite does not readmit them: the roster keeps a revoked member, and
   // addMember refuses an installation or key already on it as already-member.
   revokeNote:
@@ -241,8 +241,8 @@ export const COPY = {
     'rejoin this Case, even with a new invite.',
   cancel: 'Cancel',
   excludeBody:
-    'Exports list it as excluded, with your name and the time, and still include it unless a ' +
-    'selection leaves it out. It stays in every member’s copy.',
+    'An Evidence Package lists it as excluded, with your name and the time; a Working Copy does ' +
+    'not. Both still include it unless a selection leaves it out. It stays in every member’s copy.',
   reasonLabel: 'Reason',
   reasonOptional: '(optional, recorded)',
   excludeAction: 'Mark as excluded',
@@ -425,7 +425,8 @@ export function revokeBody(name: string, code: string, exhibitNumbers: number[])
       : 'Their Notes, Annotations, and Tags'
   return (
     `${name} stops receiving updates from you now, and from each other member once that member ` +
-    `syncs this. They keep the copy they hold. ${theirs} stay in the Case, attributed to them.`
+    `syncs this. They keep the copy they hold. ${theirs} stay in your copy of the Case, ` +
+    'attributed to them.'
   )
 }
 
@@ -434,7 +435,7 @@ export function excludeTitle(citation: string): string {
 }
 
 export function excludeBody(authorName: string): string {
-  return `${COPY.excludeBody} Only ${authorName} can delete it, and only while they are a member.`
+  return `${COPY.excludeBody} Only ${authorName} can delete it.`
 }
 
 // --- Dashboard card ----------------------------------------------------------------

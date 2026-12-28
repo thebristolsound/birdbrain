@@ -85,7 +85,7 @@ describe('RevokeDialog', () => {
         screen.getByText(
           'S. Idris stops receiving updates from you now, and from each other member once that ' +
             'member syncs this. They keep the copy they hold. Their 3 Exhibits (SI-1–SI-3), ' +
-            'Notes, Annotations, and Tags stay in the Case, attributed to them.'
+            'Notes, Annotations, and Tags stay in your copy of the Case, attributed to them.'
         )
       ).toBeTruthy()
     )
@@ -116,7 +116,7 @@ describe('RevokeDialog', () => {
     await waitFor(() =>
       expect(
         screen.getByText(
-          /Their Notes, Annotations, and Tags stay in the Case, attributed to them\./
+          /Their Notes, Annotations, and Tags stay in your copy of the Case, attributed to them\./
         )
       )
     )

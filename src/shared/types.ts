@@ -1515,7 +1515,12 @@ export const LOG_CODES = [
   'launchedBrowser.capture_part_failed',
   'launchedBrowser.shortcut_failed',
   // A live Selector check (#2423) of a page that is still open, which failed.
-  'launchedBrowser.selector_check_failed'
+  'launchedBrowser.selector_check_failed',
+  // The main window or a <webview> guest stopped responding (#2727), the JavaScript call stack
+  // collected from the main window, and the end of the hang.
+  'app.window_unresponsive',
+  'app.window_call_stack',
+  'app.window_responsive'
 ] as const
 export type LogCode = (typeof LOG_CODES)[number]
 
@@ -1575,8 +1580,12 @@ export const LOG_CONTEXT_KEYS = [
   'transactionRecordMs',
   'pdfMs',
   'ingestMs',
-  // The <webview> partition whose allow-list refused the requests a line counts (#898).
-  'partition'
+  // The <webview> partition whose allow-list refused the requests a line counts (#898), or the
+  // one a guest that stopped responding runs on (#2727).
+  'partition',
+  // Which window stopped responding, and what became of its call stack (#2727).
+  'window',
+  'callStack'
 ] as const
 export type LogContextKey = (typeof LOG_CONTEXT_KEYS)[number]
 
@@ -1620,7 +1629,10 @@ export const ERROR_NAMES = [
   'TransactionRecordWriteTimeout',
   'PrintTimeout',
   // Thrown before a render's first step, so the name is all its failed line says of the cause.
-  'EgressUnavailableError'
+  'EgressUnavailableError',
+  // No class: the name of the call stack the main window was running when it stopped
+  // responding (#2727).
+  'JavaScriptCallStack'
 ] as const
 
 export interface LoggedError {

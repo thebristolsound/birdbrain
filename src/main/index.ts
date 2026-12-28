@@ -17,6 +17,7 @@ import {
 import { spawn } from 'child_process'
 import { availableParallelism } from 'os'
 import { join, resolve } from 'path'
+import { pathToFileURL } from 'url'
 import { is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
@@ -70,6 +71,7 @@ import {
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
 import { forwardGuestCopyUrl } from '@main/guestCopyUrl'
 import { forwardGuestFindPins } from '@main/guestFindPins'
+import { allowCallStacksOnAppPages, watchForHangs } from '@main/windowHang'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
@@ -202,6 +204,18 @@ function sendToAppWindows<C extends IpcEventChannel>(
 function sessionLogDir(): string {
   return join(process.env.BIRDBRAIN_USER_DATA || app.getPath('userData'), 'logs')
 }
+
+// Where the app's own pages load from, as createWindow chooses: the development server, or the
+// built renderer folder.
+function devRendererUrl(): string | null {
+  return is.dev && process.env['ELECTRON_RENDERER_URL']
+    ? process.env['ELECTRON_RENDERER_URL']
+    : null
+}
+function appPageRoots(): string[] {
+  return [devRendererUrl() ?? pathToFileURL(join(__dirname, '../renderer')).href]
+}
+const hangLog = { warn: logger.warn, flushSync }
 
 // Registered before whenReady so a failure during startup is still captured.
 // logger.* is a no-op until initLogger runs, which is safe by construction.
@@ -388,6 +402,19 @@ function createWindow(): BrowserWindow {
 
   mainWindow = win
   appWindows.add(win)
+
+  // Frames are relative to the app root, or to the development server's address.
+  const stackRoots = [pathToFileURL(app.getAppPath()).href, devRendererUrl()].filter(
+    (root): root is string => root !== null
+  )
+  watchForHangs(win, {
+    window: 'main',
+    log: hangLog,
+    callStack: {
+      collect: () => win.webContents.mainFrame.collectJavaScriptCallStack(),
+      urlRoots: stackRoots
+    }
+  })
 
   // Not a bare ready-to-show handler: that event can never fire under Wayland on
   // Electron 38+, which strands the window hidden forever (#643).
@@ -765,6 +792,7 @@ app.on('web-contents-created', (_event, contents) => {
   })
   if (contents.getType() !== 'webview') return
   const partition = webviewPartitionOf(contents)
+  watchForHangs(contents, { window: 'guest', partition, log: hangLog })
   attachedUrls.bind(contents)
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   blockedRequests.watchGuest(contents)
@@ -931,6 +959,8 @@ if (!gotSingleInstanceLock) {
         installFormat: tag(session.installFormat, 'installFormat'),
         packaged: app.isPackaged
       })
+      // Before any window loads a page, so the first main window can give its call stack.
+      allowCallStacksOnAppPages(electronSession, appPageRoots())
 
       // A file that is present and is not a database never reaches initDatabase, which
       // would migrate an empty schema into it (#1739). Nor does a missing file of which a copy

@@ -94,6 +94,9 @@ blocking: the gate's known-answer test requirement leans on that test.
 
 ## 4. Report
 
+Your final message is the report. Do not write the report to a file, even when your brief names
+a path for one: the session that spawned you reads the message.
+
 Return a report with:
 
 - **Verdict line:** `**Test reliability: pinned**` when every claim has a test that would fail

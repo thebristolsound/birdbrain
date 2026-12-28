@@ -143,7 +143,7 @@ export function caseHandlers({
         return unreviewedRepo.listUnreviewedCaptures(caseId, rareLimit)
       } catch (err) {
         logger.error('ipc', 'searchFields.unreviewed_failed', { caseId: ident(caseId) }, err)
-        throw new IpcFailure('The unreviewed captures could not be listed', 'UNREVIEWED_FAILED')
+        throw new IpcFailure('The database read failed.', 'UNREVIEWED_FAILED')
       }
     },
 

@@ -94,8 +94,7 @@ function finishRun(runId: string, status: RunStatus) {
 // On a machine busy with other suites, one wait in this file ran past the one-second default.
 const SLOW = { timeout: 5000 }
 
-const NOT_READ_INFO =
-  "What they hold is unknown to this run. They can still hold a Subject's identifiers."
+const NOT_READ_INFO = "They may still hold a Subject's identifiers."
 
 const runButton = () => screen.getByRole('button', { name: 'Run' })
 
@@ -155,7 +154,7 @@ describe('InvestigateView, run setup', () => {
       'Who owned the Marlow Star between 2019 and 2022?'
     )
     expect(screen.getByText('Starting Subjects')).toBeTruthy()
-    expect(screen.getByText('Two Subjects with one name are listed separately')).toBeTruthy()
+    expect(screen.queryByText('Two Subjects with one name are listed separately')).toBeNull()
 
     const facts = Object.fromEntries(
       [...document.querySelectorAll('dt')].map((dt) => [
@@ -172,13 +171,13 @@ describe('InvestigateView, run setup', () => {
     expect(facts['Withheld from analysis']).toMatch(/^2 Exhibits withheld/)
     expect(facts.Sources).toBe('Stored Case only')
     expect(facts['AI analysis']).toBe(
-      'AI analysis is off. Without it, this run matches shared identifiers and identical text ' +
-        'only. It cannot find a paraphrased retelling or a relation stated only in prose; an ' +
-        'empty result never means there is no connection.'
+      'AI analysis is off. This run matches shared identifiers and identical text only. A ' +
+        'paraphrased retelling needs AI analysis, so an empty result does not mean there is no ' +
+        'connection.'
     )
     expect(facts['What the run records']).toBe(
-      'The inquiry, the starting Subjects, the withheld list, the Note passages it uses as they ' +
-        'read now, and the Case state as of now.'
+      'The inquiry, starting Subjects, withheld list, the Note passages used as they read now, ' +
+        'and the Case revision.'
     )
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
   })
@@ -410,7 +409,8 @@ describe('InvestigateView, header', () => {
     const breakdown = screen.getByRole('group', { name: 'Exhibits this run did not read' })
     expect(count.getAttribute('aria-controls')).toBe(breakdown.id)
     expect(within(breakdown).getByText('This run did not read these Exhibits')).toBeTruthy()
-    expect(within(breakdown).getByRole('img', { name: NOT_READ_INFO })).toBeTruthy()
+    expect(within(breakdown).getByText(NOT_READ_INFO)).toBeTruthy()
+    expect(within(breakdown).queryByRole('img')).toBeNull()
     expect(
       within(breakdown)
         .getAllByRole('listitem')
@@ -428,26 +428,6 @@ describe('InvestigateView, header', () => {
     fireEvent.click(count)
     fireEvent.click(count)
     expect(screen.queryByRole('group', { name: 'Exhibits this run did not read' })).toBeNull()
-  })
-
-  it('shows the not-read remark on focus, and Escape closes it before the breakdown', async () => {
-    install(investigationStubs(async () => FIXTURE_POPULATED_VIEW))
-    mount()
-    const count = await screen.findByRole('button', { name: '2 not read' }, SLOW)
-    fireEvent.click(count)
-    const info = screen.getByRole('img', { name: NOT_READ_INFO })
-    fireEvent.keyDown(count, { key: 'Tab' })
-    act(() => info.focus())
-    expect(screen.getByRole('tooltip').textContent).toBe(NOT_READ_INFO)
-
-    fireEvent.keyDown(info, { key: 'Escape' })
-    expect(screen.queryByRole('tooltip')).toBeNull()
-    expect(count.getAttribute('aria-expanded')).toBe('true')
-    expect(document.activeElement).toBe(info)
-
-    fireEvent.keyDown(info, { key: 'Escape' })
-    expect(count.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(count)
   })
 
   it('opens a new run setup and cancels back to the results', async () => {

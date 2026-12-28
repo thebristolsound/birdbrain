@@ -36,6 +36,8 @@ function cannotCheck(reason: string): ClaimCheck {
 function failedFile(reason: string | undefined): string {
   if (reason?.startsWith('Screenshot')) return 'The screenshot'
   if (reason?.startsWith('Extracted text')) return 'The Extracted Text file'
+  if (reason?.startsWith('Transaction Record')) return 'The Transaction Record'
+  if (reason?.startsWith('PDF')) return 'The PDF'
   return 'The stored page'
 }
 
@@ -46,17 +48,17 @@ function verificationReason(
 ): string {
   switch (status) {
     case 'tampered':
-      return `${failedFile(reason)} does not match the hash recorded for it, so the capture does not verify.`
+      return `${failedFile(reason)} has changed since capture.`
     case 'missing':
       return reason === 'Capture not found'
         ? 'The capture is gone.'
-        : `${failedFile(reason)} could not be read, so the capture cannot be verified.`
+        : `${failedFile(reason)} could not be read.`
     case 'chain-broken':
-      return "The Case's signed record does not verify for this capture."
+      return 'The Manifest chain does not verify for this Capture.'
     case 'legacy':
       return 'This capture was stored before page archives, and its verification does not hash its stored page.'
     case 'verifier-too-old':
-      return "The Case's signed record holds entries this version of Birdbrain cannot read."
+      return 'The Manifest holds entries from a newer version of Birdbrain.'
   }
 }
 
@@ -171,7 +173,7 @@ export async function checkFieldHit(
   const capture = getCapture(exhibitId)
   const entry = capture ? signedEntry(capture, store) : null
   if (!capture || !entry) {
-    return answer(cannotCheck('No signed capture record covers this capture.'))
+    return answer(cannotCheck('No Manifest Entry covers this Capture.'))
   }
   if (source === 'html-part') return answer(checkPagePart(record, capture, store, budgets))
   return answer(checkText(record, capture, entry, store))

@@ -52,6 +52,13 @@ describe('Shared Case ledger', () => {
     expect(await within(screen.getByTestId('ledger-row-30')).findByText('AR')).toBeTruthy()
     expect(screen.getByTestId('chain-verdict').textContent).toContain('Chain broken')
     expect(screen.queryByText('Verified chain · Seq is the entry index')).toBeNull()
+    expect(
+      screen.getByText(
+        'The verdict above covers this installation’s chain only. It does not check other ' +
+          'members’ chain files or the states merge entries name, and it does not show who sat ' +
+          'at a member’s machine.'
+      )
+    ).toBeTruthy()
     expect(screen.getAllByTestId(/ledger-row-\d/).map((row) => row.dataset.entryType)).toEqual([
       'member-revoke',
       'merge'
@@ -62,7 +69,9 @@ describe('Shared Case ledger', () => {
     setup()
     await screen.findByRole('button', { name: 'AR · 2' })
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
-    expect(screen.getByText('Cross-chain order is by asserted time, not verified')).toBeTruthy()
+    expect(
+      screen.getByText('Ordered by asserted time, which verification does not check')
+    ).toBeTruthy()
     expect(screen.getAllByTestId(/ledger-row-\d/).map((row) => row.dataset.entryType)).toEqual([
       'merge',
       'member-revoke'

@@ -197,9 +197,57 @@ describe('recordRows', () => {
     expect(filterCounts(recordRows(RECORDS, CAPTURES))).toEqual({
       all: 4,
       new: 2,
+      queued: 0,
       held: 1,
       'no-address': 1
     })
+  })
+
+  // #2448. A waiting job is named by its id, and gives the address it was asked for.
+  const states = (...args: Parameters<typeof recordRows>) =>
+    recordRows(...args).map(({ key, filter, held }) => [key, filter, held?.id ?? null])
+
+  it('marks every record that shares a waiting job’s address as queued', () => {
+    const shared = {
+      ...RECORDS[0],
+      site: 'mirror.example',
+      address: 'https://HARBORBOARD.example/members/quayside_dana/',
+      line: 5
+    }
+    const waiting = new Map([['j1', 'https://harborboard.example/members/quayside_dana']])
+    expect(states([...RECORDS, shared], CAPTURES, waiting)).toEqual([
+      [1, 'held', 'cap-new'],
+      [3, 'new', null],
+      [0, 'queued', null],
+      [4, 'queued', null],
+      [2, 'no-address', null]
+    ])
+  })
+
+  it('keeps a held record held while a recapture of it waits', () => {
+    const waiting = new Map([['j1', 'https://ferrylog.example/u/quayside_dana']])
+    expect(states(RECORDS, CAPTURES, waiting)[0]).toEqual([1, 'held', 'cap-new'])
+  })
+
+  // The planner's decision on #2448: the mark compares stored addresses, so a Capture that a
+  // redirect stored under another address does not hold the address that was asked for.
+  it('reads a record as new again when its Capture was stored under another address', () => {
+    const asked = 'https://ferrylog.example/u/quayside.dana'
+    expect(states(RECORDS, CAPTURES, new Map([['j1', asked]]))[1]).toEqual([3, 'queued', null])
+    const redirected = capture('cap-login', 'https://ferrylog.example/login', 't', '14')
+    expect(states(RECORDS, [...CAPTURES, redirected], new Map())[1]).toEqual([3, 'new', null])
+  })
+
+  it('counts a queued record under its own filter, so the filters add up to all', () => {
+    const waiting = new Map([['j1', RECORDS[0].address!]])
+    const counts = filterCounts(recordRows(RECORDS, CAPTURES, waiting))
+    expect(counts).toEqual({ all: 4, new: 1, queued: 1, held: 1, 'no-address': 1 })
+  })
+
+  it('never sends a queued address again, selected or not', () => {
+    const waiting = new Map([['j1', RECORDS[0].address!]])
+    const rows = recordRows(RECORDS, CAPTURES, waiting)
+    expect(selectedAddresses(rows, new Set([0, 1, 2, 3]))).toEqual([RECORDS[3].address])
   })
 
   it('sends each selected new address once, and never a held or absent one', () => {
@@ -211,6 +259,71 @@ describe('recordRows', () => {
       'https://harborboard.example/members/quayside_dana'
     ])
     expect(selectedAddresses(rows, new Set())).toEqual([])
+  })
+})
+
+// #2449: in this tab, an address that chooses its page after `#/` or `#!` is a page of its own.
+describe('recordRows with an address that chooses its page after the hash sign', () => {
+  const FRONT = 'https://b.example/'
+  const ALICE = 'https://b.example/#/profile/alice'
+  const rowsOf = (addresses: string[], captured: string[], waiting: string[] = []) =>
+    recordRows(
+      addresses.map((address, i) => ({ site: 'b.example', address, identifier: null, line: i })),
+      captured.map((url, i) => capture(`cap-${i}`, url, `2026-12-0${i + 1}T09:00:00Z`)),
+      new Map(waiting.map((url, i) => [`j${i}`, url]))
+    )
+  const states = (...args: Parameters<typeof rowsOf>) =>
+    rowsOf(...args).map(({ filter, held }) => [filter, held?.id ?? null])
+
+  it.each([ALICE, 'https://b.example/#!/alice', 'https://b.example/#!alice'])(
+    'does not hold %s by a Capture of the plain page',
+    (address) => {
+      expect(states([address], [FRONT])).toEqual([['new', null]])
+    }
+  )
+
+  it('holds the record by a Capture of its exact address, and names that Capture', () => {
+    expect(states([ALICE], [FRONT, ALICE, 'https://b.example/#/profile/bob'])).toEqual([
+      ['held', 'cap-1']
+    ])
+    // Scheme and host compare as they do for every other address.
+    expect(states(['HTTPS://B.example:443/#/profile/alice'], [ALICE])).toEqual([['held', 'cap-0']])
+  })
+
+  it.each([
+    [ALICE, 'https://b.example/#/profile/bob'],
+    ['https://b.example/#!alice', 'https://b.example/#!bob']
+  ])('queues both %s and %s when both are selected', (first, second) => {
+    const rows = rowsOf([first, second], [])
+    expect(selectedAddresses(rows, new Set([0, 1]))).toEqual([first, second])
+  })
+
+  it('marks only the queued page as queued', () => {
+    expect(states([FRONT, ALICE, 'https://b.example/#/profile/bob'], [], [ALICE])).toEqual([
+      ['new', null],
+      ['queued', null],
+      ['new', null]
+    ])
+  })
+
+  it('still ignores any other fragment', () => {
+    expect(states(['https://b.example/#section-2', 'https://b.example/#'], [FRONT])).toEqual([
+      ['held', 'cap-0'],
+      ['held', 'cap-0']
+    ])
+    expect(states([FRONT], ['https://b.example/#section-2'])).toEqual([['held', 'cap-0']])
+  })
+
+  it.each([ALICE, 'https://b.example/#!alice'])(
+    'does not hold the plain page by a Capture of %s',
+    (captured) => {
+      expect(states([FRONT], [captured])).toEqual([['new', null]])
+    }
+  )
+
+  it('compares an address that does not parse as it is written', () => {
+    expect(states(['not a url #/a'], ['not a url #/a', FRONT])).toEqual([['held', 'cap-0']])
+    expect(states(['not a url #/a'], [], ['not a url #/b'])).toEqual([['new', null]])
   })
 })
 

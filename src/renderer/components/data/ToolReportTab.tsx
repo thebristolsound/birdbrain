@@ -89,20 +89,22 @@ export function ToolReportTab({ outcome, captures, capture, onOpenCapture }: Too
 const FILTERS: { id: RecordFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'new', label: 'Not in this Case' },
+  { id: 'queued', label: 'Queued' },
   { id: 'held', label: 'In this Case' },
   { id: 'no-address', label: 'No address' }
 ]
 
 // Below the container width the five columns need, the tab takes frame 5's form: the short
 // adapter label and no filters, and each record stacked, site and identifier above the address
-// or the held mark. With no filters on screen, every record is listed whichever was chosen.
+// or the held or queued mark. With no filters on screen, every record is listed whichever was
+// chosen.
 const ROW_GRID =
   'grid grid-cols-[34px_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 @2xl/report:grid-cols-[34px_170px_160px_minmax(0,1fr)_170px]'
 
 function RecordList({
   report,
   captures,
-  capture: { sent, sending, send },
+  capture: { sent, sending, send, waiting, retryWaiting },
   onOpenCapture
 }: {
   report: ToolReportSuccess
@@ -111,7 +113,7 @@ function RecordList({
   onOpenCapture: (captureId: string) => void
 }) {
   const { adapter, records } = report
-  const rows = useMemo(() => recordRows(records, captures), [records, captures])
+  const rows = useMemo(() => recordRows(records, captures, waiting), [records, captures, waiting])
   const counts = filterCounts(rows)
   const [filter, setFilter] = useState<RecordFilter>('all')
   // A filter the Case's Captures leave with no record returns to All, rather than listing
@@ -119,7 +121,7 @@ function RecordList({
   if (filter !== 'all' && counts[filter] === 0) setFilter('all')
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set())
 
-  // A record selected before the Case came to hold its address no longer counts.
+  // A record selected before its address was queued, or held by the Case, no longer counts.
   const selectedCount = rows.filter((row) => row.filter === 'new' && selected.has(row.key)).length
   const allSelected = counts.new > 0 && selectedCount === counts.new
   const addresses = selectedAddresses(rows, selected)
@@ -192,6 +194,21 @@ function RecordList({
         />
         A Capture made from a preview carries no record of this report. Commit the file to keep one.
       </p>
+      {retryWaiting && (
+        <div
+          role="status"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3.5 py-2 text-xs text-danger-fg"
+          data-testid="tool-report-queue-unread"
+        >
+          <span className="min-w-0">
+            Birdbrain cannot tell which records are queued, because the list of waiting Captures
+            could not be read.
+          </span>
+          <Button variant="outline" size="sm" onClick={retryWaiting}>
+            Retry
+          </Button>
+        </div>
+      )}
       <div
         role="table"
         aria-label="Records"
@@ -310,6 +327,7 @@ function RecordLine({
   onOpenCapture: (captureId: string) => void
 }) {
   const { site, identifier, address } = record
+  const marked = filter === 'held' || filter === 'queued'
   return (
     <div
       role="row"
@@ -330,9 +348,11 @@ function RecordLine({
           aria-label={
             filter === 'held'
               ? 'Already in this Case'
-              : filter === 'no-address'
-                ? 'No address'
-                : `Select ${site}`
+              : filter === 'queued'
+                ? 'Already queued'
+                : filter === 'no-address'
+                  ? 'No address'
+                  : `Select ${site}`
           }
           checked={checked}
           disabled={filter !== 'new'}
@@ -362,12 +382,12 @@ function RecordLine({
         className={cn(
           'min-w-0 truncate',
           address === null ? 'text-[11px] text-text-muted' : 'font-mono text-text-secondary',
-          held && 'hidden @2xl/report:block'
+          marked && 'hidden @2xl/report:block'
         )}
       >
         {address ?? 'No address'}
       </span>
-      <span role="cell" className={cn('min-w-0', !held && 'hidden @2xl/report:block')}>
+      <span role="cell" className={cn('min-w-0', !marked && 'hidden @2xl/report:block')}>
         {held && (
           <span className="inline-flex max-w-full items-center gap-1.5 text-[11px] text-hue-teal-fg">
             <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
@@ -379,6 +399,15 @@ function RecordLine({
             >
               {heldLabel(held)}
             </button>
+          </span>
+        )}
+        {filter === 'queued' && (
+          <span
+            className="inline-flex max-w-full items-center gap-1.5 text-[11px] text-text-secondary"
+            data-testid={`tool-report-queued-${key}`}
+          >
+            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-control" />
+            Queued
           </span>
         )}
       </span>

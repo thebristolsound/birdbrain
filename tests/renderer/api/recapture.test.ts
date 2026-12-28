@@ -1,17 +1,25 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { EnqueueResult, RecaptureCapturesPayload, RecaptureEnqueuePayload } from '@shared/ipc'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
+import type {
+  BackgroundJobState,
+  BackgroundJobView,
+  EnqueueResult,
+  RecaptureCapturesPayload,
+  RecaptureEnqueuePayload
+} from '@shared/ipc'
 import { fakeBridge, quietVpnWarning } from '../fakeBridge'
 import {
   enqueueEventRecapture,
+  followWaitingJobs,
   recaptureQueueQueryOptions,
   testCaptureHttp,
   testCapturePipeline,
   useCancelBackgroundJobs,
   useRecaptureMutations,
-  useRetryBackgroundJobs
+  useRetryBackgroundJobs,
+  waitingJobsQueryOptions
 } from '@renderer/lib/api/recapture'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
@@ -227,5 +235,142 @@ describe('cancel and retry of background jobs', () => {
     })
     expect(outcome).toBeInstanceOf(ContactStoppedError)
     expect(retry).not.toHaveBeenCalled()
+  })
+})
+
+describe('the waiting jobs of a Case (#2448)', () => {
+  const KEY = queryKeys.waitingJobs('case-a')
+  const job = (jobId: string, state: BackgroundJobState, caseId = 'case-a'): BackgroundJobView => ({
+    jobId,
+    batchId: 'b',
+    caseId,
+    url: `https://${jobId}.example/`,
+    state,
+    attempts: 0,
+    queuedAt: '2026-12-28T09:00:00.000Z'
+  })
+
+  let client: QueryClient
+  let push: (job: BackgroundJobView) => void
+  let stop: () => void
+  const unsubscribe = vi.fn()
+  const listJobs = vi.fn<() => Promise<BackgroundJobView[]>>()
+  const waiting = () => {
+    const jobs = client.getQueryData<ReadonlyMap<string, string>>(KEY)
+    return jobs && [...jobs.keys()]
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    unsubscribe.mockClear()
+    listJobs.mockReset().mockResolvedValue([])
+    fakeBridge({
+      recapture: { listJobs },
+      onRecaptureJob: (callback: typeof push) => {
+        push = callback
+        return unsubscribe
+      }
+    })
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    stop = followWaitingJobs(client)
+  })
+
+  afterEach(() => {
+    stop()
+    client.clear()
+    vi.useRealTimers()
+  })
+
+  it('reads the requested address of each job that has not ended', async () => {
+    const states = [
+      'queued',
+      'held',
+      'running',
+      'stored',
+      'skipped',
+      'failed',
+      'cancelled'
+    ] as const
+    listJobs.mockResolvedValue(states.map((state) => job(state, state)))
+    expect(await client.fetchQuery(waitingJobsQueryOptions('case-a'))).toEqual(
+      new Map([
+        ['queued', 'https://queued.example/'],
+        ['held', 'https://held.example/'],
+        ['running', 'https://running.example/']
+      ])
+    )
+    expect(listJobs).toHaveBeenCalledWith({ caseId: 'case-a' })
+  })
+
+  it('applies a burst in one write, and a running job writes nothing', async () => {
+    client.setQueryData(KEY, new Map([['j0', 'https://j0.example/']]))
+    const write = vi.spyOn(client, 'setQueryData')
+    for (let i = 1; i <= 1000; i++) push(job(`j${i}`, 'queued'))
+    push(job('j0', 'cancelled'))
+    await vi.advanceTimersByTimeAsync(40)
+    push(job('j1', 'stored'))
+    await vi.advanceTimersByTimeAsync(40)
+    push(job('other', 'queued', 'case-b'))
+    expect(write).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(waiting()).toHaveLength(999)
+    expect(waiting()).toEqual(expect.not.arrayContaining(['j0', 'j1', 'other']))
+
+    push({ ...job('j2', 'running'), phase: 'loading' })
+    push({ ...job('j2', 'running'), phase: 'pdf' })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(listJobs).not.toHaveBeenCalled()
+  })
+
+  it('writes no list for a Case whose jobs nothing has read', async () => {
+    push(job('j1', 'queued'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(client.getQueryState(KEY)).toBeUndefined()
+    expect(listJobs).not.toHaveBeenCalled()
+  })
+
+  // The read's answer may predate the events, so writing them first would lose them to it.
+  it('applies what arrives during a read over its answer', async () => {
+    let answer: (jobs: BackgroundJobView[]) => void = () => {}
+    listJobs.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    const read = client.fetchQuery(waitingJobsQueryOptions('case-a'))
+    push(job('j1', 'stored'))
+    push(job('j2', 'queued'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(waiting()).toBeUndefined()
+    answer([job('j1', 'running'), job('j0', 'queued')])
+    await read
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(waiting()).toEqual(['j0', 'j2'])
+  })
+
+  it('reads the list again after a failed read, rather than writing the change alone', async () => {
+    listJobs.mockRejectedValueOnce(new Error('locked')).mockRejectedValueOnce(new Error('locked'))
+    const observer = new QueryObserver(client, waitingJobsQueryOptions('case-a'))
+    const unobserve = observer.subscribe(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(observer.getCurrentResult().isError).toBe(true)
+
+    push(job('j1', 'queued'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(listJobs).toHaveBeenCalledTimes(2)
+    expect([observer.getCurrentResult().isError, waiting()]).toEqual([true, undefined])
+
+    listJobs.mockResolvedValue([job('j0', 'held'), job('j1', 'running')])
+    push(job('j1', 'queued'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(waiting()).toEqual(['j0', 'j1'])
+    unobserve()
+  })
+
+  it('unsubscribes, and drops what it has not applied', async () => {
+    client.setQueryData(KEY, new Map())
+    push(job('j1', 'queued'))
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(waiting()).toEqual([])
   })
 })

@@ -1720,7 +1720,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 // their own sharingErrorCode.
 export const IPC_REFUSALS = {
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED', 'PERSONA_BROWSER_OPEN'],
-  'persona:delete': ['PERSONA_BROWSER_OPEN'],
+  'persona:delete': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'launchedBrowser:launch': [
     'BROWSER_NOT_FOUND',
     'BROWSER_UNRECOGNIZED',

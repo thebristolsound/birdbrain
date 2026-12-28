@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type {
@@ -382,7 +382,7 @@ describe('PersonasSection delete while the Persona’s browser runs', () => {
 
     it('toasts any other failure and keeps the confirmation open', async () => {
       bridge([persona])
-      const failure = new Error("A browser still holds the Persona's browser profile (chrome)")
+      const failure = new Error('The disk is full')
       remove.mockRejectedValueOnce(failure)
       renderSection(appQueryClient)
       fireEvent.click(await screen.findByTestId('persona-delete'))
@@ -395,6 +395,57 @@ describe('PersonasSection delete while the Persona’s browser runs', () => {
       )
       expect(screen.getByTestId('delete-persona-dialog')).toBeTruthy()
       expect(screen.queryByTestId('delete-persona-refused')).toBeNull()
+      expect(within(screen.getByTestId('delete-persona-dialog')).queryByRole('alert')).toBeNull()
+    })
+
+    // #2450: a browser left from an earlier run holds the profile.
+    describe('while a leftover browser holds the profile', () => {
+      const HELD_LINE = 'A browser is still using this Persona. Close it and try again.'
+      const held = {
+        message: "A browser still holds the Persona's browser profile (chrome)",
+        code: 'PERSONA_PROFILE_IN_USE'
+      }
+
+      const confirmation = () => within(screen.getByTestId('delete-persona-dialog'))
+
+      async function refusedOnce() {
+        bridge([persona])
+        remove.mockRejectedValueOnce(held)
+        renderSection(appQueryClient)
+        fireEvent.click(await screen.findByTestId('persona-delete'))
+        fireEvent.click(await screen.findByTestId('delete-persona-confirm'))
+        return confirmation().findByRole('alert')
+      }
+
+      it('says so in the open confirmation, announced, with no toast and no refetch', async () => {
+        const line = await refusedOnce()
+        expect(line.textContent).toBe(HELD_LINE)
+        expect(screen.queryByTestId('delete-persona-refused')).toBeNull()
+        expect(notifyError).not.toHaveBeenCalled()
+        expect(list).toHaveBeenCalledTimes(1)
+      })
+
+      it('clears the line on a new attempt, and deletes once the browser has closed', async () => {
+        await refusedOnce()
+        let settle: (deleted: boolean) => void = () => {}
+        remove.mockImplementationOnce(() => new Promise<boolean>((resolve) => (settle = resolve)))
+        fireEvent.click(screen.getByTestId('delete-persona-confirm'))
+        await waitFor(() => expect(confirmation().queryByRole('alert')).toBeNull())
+
+        settle(true)
+        await waitFor(() => expect(screen.queryByTestId('delete-persona-dialog')).toBeNull())
+        expect(remove).toHaveBeenCalledTimes(2)
+        await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+        expect(notifyError).not.toHaveBeenCalled()
+      })
+
+      it('leaves another failure of the second attempt to the notice alone', async () => {
+        await refusedOnce()
+        remove.mockRejectedValueOnce(new Error('The disk is full'))
+        fireEvent.click(screen.getByTestId('delete-persona-confirm'))
+        await waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1))
+        expect(confirmation().queryByRole('alert')).toBeNull()
+      })
     })
 
     it('closes and refetches the list once the delete is done', async () => {

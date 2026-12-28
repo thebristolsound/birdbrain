@@ -169,6 +169,25 @@ describe('Persona profiles', () => {
     expect(readdirSync(root()).sort()).toEqual(['persona-p-1', 'persona-p-2'])
     expect(readdirSync(join(root(), 'persona-p-1')).sort()).toEqual(['brave', 'chrome'])
   })
+
+  it('gives the refusal for a held profile a code of its own, and no other refusal that code', () => {
+    profileFolder('persona-p-1', 'brave', `${HOST}-${LIVE_PID}`)
+    const refusalOf = (personaId: string): unknown => {
+      try {
+        refuseHeldPersonaProfiles(userData, personaId, lockDeps)
+      } catch (error) {
+        return error
+      }
+      return undefined
+    }
+    expect(refusalOf('p-1')).toMatchObject({
+      message: "A browser still holds the Persona's browser profile (brave)",
+      code: 'PERSONA_PROFILE_IN_USE'
+    })
+    const outside = refusalOf('../session-a')
+    expect(outside).toBeInstanceOf(Error)
+    expect(outside).not.toHaveProperty('code')
+  })
 })
 
 describe('profileInUse', () => {

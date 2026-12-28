@@ -64,6 +64,13 @@ export function openPersonaProfile(
   return { personaId, profileDir }
 }
 
+// The code of the refusal for a Persona's profile that a browser still holds, as a launch gives it.
+export const PERSONA_PROFILE_IN_USE = 'PERSONA_PROFILE_IN_USE'
+
+function codedError(message: string, code: string): Error {
+  return Object.assign(new Error(message), { code })
+}
+
 // The Persona's folder of browser profiles, or undefined when it has none. Throws for a folder
 // that is not that Persona's directly under the root, and for one a browser still holds, which
 // would write to it again.
@@ -85,7 +92,10 @@ function removablePersonaFolder(
     throw error
   }
   if (held.length > 0) {
-    throw new Error(`A browser still holds the Persona's browser profile (${held.join(', ')})`)
+    throw codedError(
+      `A browser still holds the Persona's browser profile (${held.join(', ')})`,
+      PERSONA_PROFILE_IN_USE
+    )
   }
   return dir
 }

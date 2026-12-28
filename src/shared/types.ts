@@ -1330,6 +1330,11 @@ export const LOG_CODES = [
   // on the file as it is.
   'db.startup_restore_ended_earlier',
   'db.startup_started_as_is',
+  // The database file was gone and a snapshot of it was stored (#429), so the
+  // launch opened the recovery window and created no database; and the operator
+  // then chose to start with an empty one.
+  'db.startup_missing',
+  'db.startup_started_empty',
   // `isIntactDatabase` (#2403) could not build the replica it reads, or the files changed
   // while it did, and opened the database in place. The entry carries the error.
   'db.intact_check_in_place',

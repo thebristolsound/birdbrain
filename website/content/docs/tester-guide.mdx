@@ -368,6 +368,13 @@ Two more things a restore does not do, both worth knowing before you click it:
   disk. Anything recorded after the snapshot disappears from the app while its
   files remain, unreferenced.
 
+**A missing database file opens the recovery window.** If `birdbrain.db` is gone when Birdbrain
+starts, and `db-snapshots` holds at least one saved copy, Birdbrain does not create a new
+database by itself. A window says that the file is not there, and you can restore a copy, start with
+an empty database, or quit with nothing changed. An empty database holds none of your earlier Cases.
+An empty start removes neither the saved copies nor the capture files. With no saved copy, Birdbrain
+starts as a new installation does.
+
 ## Known limitations
 
 - **Unsigned builds.** SmartScreen warnings on Windows are expected.

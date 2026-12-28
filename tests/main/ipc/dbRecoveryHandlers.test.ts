@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { closedDbRecoveryHandlers, dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
-import { RecoveryBusyError } from '@main/services/db/dbStartupRecovery'
+import { RecoveryBusyError, type RecoveryLaunch } from '@main/services/db/dbStartupRecovery'
 import type {
+  DbRecoveryEmptyStartResult,
   DbRecoveryKeepResult,
   DbRecoveryRestoreResult,
   DbRecoveryStartResult
@@ -47,12 +48,14 @@ describe('dbRecoveryHandlers', () => {
     const recovery = {
       keep: vi.fn(async (): Promise<DbRecoveryKeepResult> => ({ status: 'kept' })),
       restore: vi.fn(async () => restoreResult),
-      startAsIs: vi.fn((): DbRecoveryStartResult => ({ status: 'started' }))
+      startAsIs: vi.fn((): DbRecoveryStartResult => ({ status: 'started' })),
+      startEmpty: vi.fn(async (): Promise<DbRecoveryEmptyStartResult> => ({ status: 'started' }))
     }
     const ports = {
       recovery,
-      afterEndedRestore: false,
+      launch: 'unreadable' as RecoveryLaunch,
       onStartedAsIs: vi.fn(),
+      onStartedEmpty: vi.fn(),
       openPath: vi.fn(async () => ''),
       homeDir: home,
       onRestored: vi.fn(),
@@ -133,6 +136,7 @@ describe('dbRecoveryHandlers', () => {
     recovery.startAsIs.mockImplementation(() => {
       throw new RecoveryBusyError()
     })
+    recovery.startEmpty.mockRejectedValue(new RecoveryBusyError())
     const busy = {
       message: 'Another step of the database recovery is running',
       code: 'RECOVERY_BUSY'
@@ -143,6 +147,8 @@ describe('dbRecoveryHandlers', () => {
     )
     expect(await refusal(() => handlers['dbRecovery:restore'](caller, SNAPSHOT))).toEqual(busy)
     expect(await refusal(() => handlers['dbRecovery:startAsIs'](caller))).toEqual(busy)
+    expect(await refusal(() => handlers['dbRecovery:startEmpty'](caller))).toEqual(busy)
+    expect(ports.onStartedEmpty).not.toHaveBeenCalled()
     expect(ports.onRestored).not.toHaveBeenCalled()
     expect(ports.onReadable).not.toHaveBeenCalled()
     expect(ports.onStartedAsIs).not.toHaveBeenCalled()
@@ -208,11 +214,77 @@ describe('dbRecoveryHandlers', () => {
     expect(ports.onReadable).not.toHaveBeenCalled()
   })
 
+  describe('on a launch that found no database file', () => {
+    const databaseMissing = (launch: RecoveryLaunch): unknown => {
+      const state = dbRecoveryHandlers(dbPath, { ...setup().ports, launch })['dbRecovery:state'](
+        caller
+      )
+      return (state as { databaseMissing?: true }).databaseMissing
+    }
+
+    it('says that the file is missing, only on that launch and while there is none', () => {
+      expect(databaseMissing('missing')).toBeUndefined()
+
+      rmSync(dbPath)
+
+      expect(databaseMissing('missing')).toBe(true)
+      expect(databaseMissing('unreadable')).toBeUndefined()
+      expect(databaseMissing('restore_ended')).toBeUndefined()
+    })
+
+    it('does not answer that the file is missing when it cannot tell', () => {
+      rmSync(dbPath)
+      symlinkSync('birdbrain.db', dbPath)
+
+      expect(() => databaseMissing('missing')).toThrow('ELOOP')
+    })
+
+    it('lets startup go on, once and as an empty start, when the operator chooses it', async () => {
+      const { handlers, ports } = setup()
+
+      expect(await handlers['dbRecovery:startEmpty'](caller)).toEqual({ status: 'started' })
+      expect(ports.onStartedEmpty).toHaveBeenCalledOnce()
+      expect(ports.onStartedAsIs).not.toHaveBeenCalled()
+      expect(ports.onRestored).not.toHaveBeenCalled()
+      expect(ports.onReadable).not.toHaveBeenCalled()
+    })
+
+    it.each<DbRecoveryEmptyStartResult>([
+      { status: 'file_present' },
+      { status: 'not_offered' },
+      { status: 'copy_failed', cause: 'disk-full' }
+    ])('holds startup back when the empty start answers $status', async (result) => {
+      const { handlers, recovery, ports } = setup()
+      recovery.startEmpty.mockResolvedValue(result)
+
+      expect(await handlers['dbRecovery:startEmpty'](caller)).toEqual(result)
+      expect(ports.onStartedEmpty).not.toHaveBeenCalled()
+      expect(ports.onReadable).not.toHaveBeenCalled()
+    })
+
+    it('goes on as a file that reads when the empty start finds one', async () => {
+      const { handlers, recovery, ports } = setup()
+      recovery.startEmpty.mockResolvedValue({ status: 'readable' })
+
+      expect(await handlers['dbRecovery:startEmpty'](caller)).toEqual({ status: 'readable' })
+      expect(ports.onReadable).toHaveBeenCalledOnce()
+      expect(ports.onStartedEmpty).not.toHaveBeenCalled()
+    })
+
+    it('holds startup back when the recovery ended with nothing kept', async () => {
+      const ended: DbRecoveryRestoreResult = { status: 'ended', keptCopyPath: null }
+      const { handlers, ports } = setup(ended)
+
+      expect(await handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual(ended)
+      expect(ports.onRestored).not.toHaveBeenCalled()
+    })
+  })
+
   describe('on the launch after a restore that ended a recovery', () => {
     const COPY = 'unreadable-database-2026-12-06T10-00-00-000Z.db'
     const writeMarker = (body: string): void => writeFileSync(`${dbPath}.restore-ended`, body)
     const earlier = (): unknown => {
-      const ports = { ...setup().ports, afterEndedRestore: true }
+      const ports = { ...setup().ports, launch: 'restore_ended' as const }
       const state = dbRecoveryHandlers(dbPath, ports)['dbRecovery:state'](caller)
       return (state as { earlierFailure?: unknown }).earlierFailure
     }
@@ -255,6 +327,14 @@ describe('dbRecoveryHandlers', () => {
       rmSync(dbPath)
 
       expect(earlier()).toEqual({ keptCopyPath: null, keptCopyFound: false, database: 'missing' })
+    })
+
+    it('does not answer that the file is missing when it cannot tell', () => {
+      writeMarker(JSON.stringify({ version: 1, keptCopy: COPY }))
+      rmSync(dbPath)
+      symlinkSync('birdbrain.db', dbPath)
+
+      expect(earlier).toThrow('ELOOP')
     })
 
     it('lets startup go on when the operator starts on the file as it is', () => {
@@ -327,6 +407,7 @@ describe('closedDbRecoveryHandlers', () => {
       () => handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT),
       () => handlers['dbRecovery:restore'](caller, SNAPSHOT),
       () => handlers['dbRecovery:startAsIs'](caller),
+      () => handlers['dbRecovery:startEmpty'](caller),
       () => handlers['dbRecovery:openCopiesFolder'](caller),
       () => handlers['dbRecovery:openDataFolder'](caller),
       () => handlers['dbRecovery:quit'](caller)

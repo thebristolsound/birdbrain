@@ -69,6 +69,40 @@ function unconfirmedIdReason(count: number): string {
         'cannot be signed'
 }
 
+// What a delete removes and what outlives it, shared by the single and the batch dialog so the
+// two cannot drift apart.
+function DeleteDisclosure({ count }: { count: number }) {
+  if (count === 1) {
+    return (
+      <>
+        This deletes the Capture and its files from this Case and cannot be undone. Database copies
+        and backups saved earlier can still hold its address, title and text. Earlier exports, and
+        other members&apos; copies of a Shared Case, can still hold the Capture itself.
+        <br />
+        <br />
+        <strong className="text-text-primary">Deleting is not redacting.</strong> If the Capture has
+        a Manifest Entry, its URL, capture time and hashes stay in the Case&apos;s Manifest
+        permanently and ship in every Evidence Package and Case Archive, and a deletion entry
+        records that you deleted it.
+      </>
+    )
+  }
+  return (
+    <>
+      This deletes these Captures and their files from this Case and cannot be undone. Database
+      copies and backups saved earlier can still hold their addresses, titles and text. Earlier
+      exports, and other members&apos; copies of a Shared Case, can still hold the Captures
+      themselves.
+      <br />
+      <br />
+      <strong className="text-text-primary">Deleting is not redacting.</strong> For each Capture
+      that has a Manifest Entry, its URL, capture time and hashes stay in the Case&apos;s Manifest
+      permanently and ship in every Evidence Package and Case Archive, and a deletion entry records
+      that you deleted it.
+    </>
+  )
+}
+
 // Prefix-commit result, stated without an atomicity claim (batch-ops brief):
 // committed entries, the single rolled-back failure and its stage, the ids
 // never attempted, and rejected ids shown but excluded from retry.
@@ -111,7 +145,7 @@ function BatchDeleteSummary({
     unconfirmed.length === 0
   return (
     <>
-      {clean && <span>All selected captures were removed from this machine.</span>}
+      {clean && <span>All selected Captures were deleted from this Case.</span>}
       {committedEntries > 0 && (
         <span>
           {' '}
@@ -591,13 +625,7 @@ export function CapturesRoute() {
           <DialogHeader className="mb-2">
             <DialogTitle className="text-sm">Delete Capture?</DialogTitle>
             <DialogDescription className="text-xs">
-              This removes the capture and its files from this machine, and cannot be undone.
-              <br />
-              <br />
-              <strong className="text-text-primary">Deleting is not redacting.</strong> The case
-              manifest is append-only, so this capture&apos;s URL, capture time and hashes stay in
-              it permanently and ship in every export that includes the audit trail. A deletion
-              entry is appended recording that you removed it.
+              <DeleteDisclosure count={1} />
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-4">
@@ -629,14 +657,7 @@ export function CapturesRoute() {
               {pendingDeleteIds?.length === 1 ? '' : 's'}?
             </DialogTitle>
             <DialogDescription className="text-xs">
-              This removes {pendingDeleteIds?.length === 1 ? 'the capture' : 'these captures'} and
-              their files from this machine, and cannot be undone.
-              <br />
-              <br />
-              <strong className="text-text-primary">Deleting is not redacting.</strong> The case
-              manifest is append-only, so each capture&apos;s URL, capture time and hashes stay in
-              it permanently and ship in every export that includes the audit trail. A deletion
-              entry is appended for each capture removed.
+              <DeleteDisclosure count={pendingDeleteIds?.length ?? 0} />
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-4">

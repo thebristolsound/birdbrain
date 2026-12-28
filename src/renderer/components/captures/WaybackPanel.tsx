@@ -517,7 +517,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
         {!lookup.isFetching && !lookup.isError && result && list.rows.length === 0 && (
           <div data-testid="wayback-empty" className="p-7 text-center text-xs text-text-faint">
             {snapshots.length === 0
-              ? 'No archive.org snapshots found for this URL.'
+              ? 'archive.org listed no successful snapshot of this URL.'
               : 'No snapshots in this range.'}
           </div>
         )}

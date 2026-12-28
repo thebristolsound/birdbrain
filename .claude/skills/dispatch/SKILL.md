@@ -781,6 +781,9 @@ not dispatch a second issue in the same cycle.
 ## 4. Reviewer pre-pass — after every agent push, and after CI reports
 
 Run `birdbrain-reviewer` on the PR after you open it and after every feedback-response push.
+The cycle that opened the PR stops once it is open and labelled: the dispatch was its one paid
+action (section 1), and the pre-gate wakes the next fire for a head that has no verdict, so that
+fire runs the pre-pass.
 A head someone outside the trust list pushed is owed no pre-pass ("Session rules"): do not
 review it, name the push in the report, and act on the PR again only for the maintainer's
 activity after that push. Skip if the current head commit already has a pre-pass comment, and

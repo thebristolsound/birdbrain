@@ -128,4 +128,11 @@ describe('labelForCode', () => {
       'Exhibit migration waits for an Operator name. Set one in Settings → Operator.'
     )
   })
+
+  // The notice shows beside a restore result that can offer Undo restore, so it gives no next
+  // step of its own (#2431).
+  it('says only that the database did not reopen', async () => {
+    const { labelForCode } = await import('@renderer/lib/notify')
+    expect(labelForCode('db.reopen_failed')).toBe("Couldn't reopen the database.")
+  })
 })

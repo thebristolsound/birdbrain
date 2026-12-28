@@ -120,10 +120,7 @@ const COMMANDS = {
   async 'click-role'(arg) {
     need()
     const [role, ...name] = arg.split(' ')
-    await page
-      .getByRole(role, { name: name.join(' ') })
-      .first()
-      .click({ timeout: 10_000 })
+    await page.getByRole(role, { name: name.join(' ') }).first().click({ timeout: 10_000 })
     console.log('clicked', role, JSON.stringify(name.join(' ')))
   },
 
@@ -152,12 +149,7 @@ const COMMANDS = {
 
   async text(sel) {
     need()
-    console.log(
-      await page
-        .locator(sel || 'body')
-        .first()
-        .innerText()
-    )
+    console.log(await page.locator(sel || 'body').first().innerText())
   },
 
   async testids() {

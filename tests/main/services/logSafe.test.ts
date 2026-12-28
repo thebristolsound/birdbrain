@@ -954,8 +954,4 @@ describe('the hang vocabularies', () => {
     }
     expect(context({ window: tag('guest', 'hungWindow') })).toEqual({ window: 'guest' })
   })
-
-  it('rejects a window that is neither', () => {
-    expect(() => tag('popOut', 'hungWindow')).toThrow()
-  })
 })

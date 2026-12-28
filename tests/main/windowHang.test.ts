@@ -124,6 +124,8 @@ describe('watchForHangs on the main window', () => {
       code: null,
       stack: '    at spin (out/renderer/assets/index.js:8:9)'
     })
+    // The wait ends with the answer, so no timer outlives it.
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('records a stack that never arrives as absent once the wait is over', async () => {

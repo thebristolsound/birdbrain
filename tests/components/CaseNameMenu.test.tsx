@@ -320,7 +320,7 @@ describe('sharing in the Case menu', () => {
     const menu = openMenu()
     await waitFor(() =>
       expect(within(menu).getByTestId('case-menu-about').textContent).toBe(
-        '3 Captures · Sharing is not available on this Mac'
+        '3 Captures · Sharing is not available on this computer'
       )
     )
   })
@@ -347,12 +347,30 @@ describe('sharing in the Case menu', () => {
 
 describe('the sync state beside the Case name', () => {
   it('shows nothing while the Case is in sync, and says so in the menu', async () => {
-    setup({ roster: members(), syncState: sync() })
+    setup({
+      roster: members(),
+      syncState: sync({ lastSuccessAt: '2026-09-19T14:02:11.000Z' })
+    })
     const menu = openMenu()
     await waitFor(() =>
       expect(within(menu).getByTestId('case-menu-about').textContent).toBe(
-        '3 Captures · Synced · 1 of 3 peers'
+        '3 Captures · Synced · 1 of 3 other members'
       )
+    )
+    expect(screen.queryByTestId('case-sync-state')).toBeNull()
+  })
+
+  it.each([
+    ['Not synced yet', sync()],
+    [
+      'No other member reached',
+      sync({ lastSuccessAt: '2026-09-19T14:02:11.000Z', peersReachable: 0 })
+    ]
+  ])('says %s in the menu, with no dangling dot', async (label, syncState) => {
+    setup({ roster: members(), syncState })
+    const menu = openMenu()
+    await waitFor(() =>
+      expect(within(menu).getByTestId('case-menu-about').textContent).toBe(`3 Captures · ${label}`)
     )
     expect(screen.queryByTestId('case-sync-state')).toBeNull()
   })

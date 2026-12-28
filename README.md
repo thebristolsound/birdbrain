@@ -104,8 +104,9 @@ installation. Import verifies the archive before writing its contents and create
 Keep exports somewhere separate from your live data. The app's database backup copies only
 the database, not capture files.
 
-For ongoing work with teammates, a Shared Case gives each member a full copy and a separately
-signed history. Sync runs while both installations are open. Sharing is designed for small
+For ongoing work with teammates, a Shared Case gives each member its own copy and a separately
+signed history. Captures from an imported Case Archive and legacy HTML captures stay on the
+Owner's computer. Sync runs while both installations are open. Sharing is designed for small
 groups and is unavailable on Intel Macs. Revoking a member stops their sync; it does not
 delete the copy they already have.
 

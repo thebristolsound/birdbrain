@@ -223,7 +223,7 @@ function sharingLine(pill: SharePill | null, shared: boolean): string | null {
     case 'unavailable':
       return COPY.unavailableTitle
     case 'synced':
-      return `${pill.a} · ${pill.b}`
+      return pill.title
     default:
       return pill.b
   }
@@ -321,7 +321,7 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
             <span
               data-testid="case-sync-state"
               data-chrome="error"
-              title={`${sync.a} · ${sync.b}`}
+              title={sync.title}
               className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-danger-fg"
             >
               <TriangleAlert size={11} aria-hidden="true" />
@@ -331,7 +331,7 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
             <span
               data-testid="case-sync-state"
               data-chrome="active"
-              title={`${sync.a} · ${sync.b}`}
+              title={sync.title}
               className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-text-muted"
             >
               <LoaderCircle size={11} className="animate-spin" aria-hidden="true" />

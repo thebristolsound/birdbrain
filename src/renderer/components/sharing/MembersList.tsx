@@ -73,7 +73,7 @@ export function MembersList({
         <span>Operator</span>
         <span>Role</span>
         <span>Connection</span>
-        <span>Last synced</span>
+        <span>Last session</span>
         <span />
       </div>
       {rows.map((row) => (

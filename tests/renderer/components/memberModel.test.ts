@@ -75,6 +75,7 @@ import {
 // pending join and TV revoked.
 
 const NOW = new Date('2026-09-19T14:05:00.000Z').getTime()
+const SYNCED_AT = '2026-09-19T14:02:11.000Z'
 const FP = '9f3a1c7e44b208d1e6a05b937c2fd418' + 'ff'.repeat(16)
 
 function member(
@@ -284,7 +285,13 @@ describe('fingerprints, roles and labels', () => {
     expect(expiryPhrase('2026-09-20T14:07:00.000Z', NOW)).toBe('tomorrow 14:07')
     expect(expiresLine('2026-09-20T14:07:00.000Z', NOW)).toBe('Expires tomorrow 14:07')
     expect(relayUnreachableTitle('2026-09-19T13:48:00.000Z', NOW)).toBe(
-      'Relay unreachable since 13:48'
+      'The relay did not answer at 13:48'
+    )
+    expect(relayUnreachableTitle('2026-09-18T13:52:00.000Z', NOW)).toBe(
+      'The relay did not answer yesterday at 13:52'
+    )
+    expect(relayUnreachableTitle('2026-09-02T08:11:19.000Z', NOW)).toBe(
+      'The relay did not answer at 2026-09-02 08:11'
     )
     expect(joinRequestLead(JO.receivedAt, NOW)).toBe('An installation used your invite from 14:07.')
   })
@@ -306,7 +313,7 @@ describe('memberRows', () => {
     })
   })
 
-  it('draws the Owner’s view: self, connected, syncing, offline, paused, pending and revoked', () => {
+  it('draws the Owner’s view: self, connected, syncing, not reached, paused, pending and revoked', () => {
     const state = sync({
       phase: 'error',
       peersReachable: 2,
@@ -353,7 +360,7 @@ describe('memberRows', () => {
     })
     expect(mb).toMatchObject({
       connection: {
-        label: 'Offline · last seen 24 minutes ago',
+        label: 'Not reached · last session 24 minutes ago',
         tone: 'muted',
         dot: 'offline',
         pulse: 'none'
@@ -371,10 +378,9 @@ describe('memberRows', () => {
       received: 'SI·0003',
       waiting: 'SI·0004',
       text:
-        'Sync with S. Idris is paused. Their Birdbrain is newer than this one and wrote an entry ' +
-        'this version cannot read. Received up to SI·0003; SI·0004 and later wait on their ' +
-        'machine. Sync with them resumes after this computer updates. Other members are not ' +
-        'affected.'
+        'Sync with S. Idris is paused. Their Birdbrain wrote an entry this version cannot read. ' +
+        'Received up to SI·0003; SI·0004 and later wait on their machine. Updating Birdbrain on ' +
+        'this computer resumes it.'
     })
     expect(jo).toMatchObject({
       kind: 'pending',
@@ -401,12 +407,12 @@ describe('memberRows', () => {
         tone: 'faint',
         dot: 'transparent'
       },
-      lastSynced: '2026-09-02 08:11',
+      lastSynced: '—',
       action: null
     })
   })
 
-  it('shows syncing peers while a session runs and offline with no last seen', () => {
+  it('shows syncing peers while a session runs and a member not reached with no last session', () => {
     const rows = memberRows({
       members: members({ members: [AR, NK, MB] }),
       syncState: sync({
@@ -425,7 +431,7 @@ describe('memberRows', () => {
       pulse: 'syncing'
     })
     expect(rows[1].lastSynced).toBe('—')
-    expect(rows[2].connection.label).toBe('Offline')
+    expect(rows[2].connection.label).toBe('Not reached')
   })
 
   it('on a member’s replica hides Revoke, says Member · you, and dates no revocation', () => {
@@ -441,7 +447,7 @@ describe('memberRows', () => {
     expect(nk).toMatchObject({ role: 'Member · you', hue: 'accent', action: null })
     expect(nk?.connection.label).toBe('This machine')
     expect(ar).toMatchObject({ role: 'Owner', action: null })
-    expect(ar?.connection.label).toBe('Offline')
+    expect(ar?.connection.label).toBe('Not reached')
     expect(tv?.connection.label).toBe('Revoked · keeps their copy')
     expect(tv?.lastSynced).toBe('—')
     expect(rows.every((r) => r.action !== 'revoke')).toBe(true)
@@ -484,9 +490,8 @@ describe('memberRows', () => {
       received: null,
       waiting: null,
       text:
-        'Sync with S. Idris is paused. Their Birdbrain is newer than this one and wrote an entry ' +
-        'this version cannot read. Sync with them resumes after this computer updates. Other ' +
-        'members are not affected.'
+        'Sync with S. Idris is paused. Their Birdbrain wrote an entry this version cannot read. ' +
+        'Updating Birdbrain on this computer resumes it.'
     })
   })
 })
@@ -498,39 +503,64 @@ describe('syncPillModel', () => {
   })
 
   it('draws the mock’s idle and syncing states', () => {
-    expect(syncPillModel(sync())).toEqual({
+    expect(syncPillModel(sync({ lastSuccessAt: SYNCED_AT }))).toEqual({
       a: 'Synced',
-      b: '3 peers',
+      b: '3 other members',
       chrome: 'idle',
       dot: 'success',
       spinner: false,
       glyph: false,
-      title: 'Synced · 3 peers'
+      title: 'Synced · 3 other members'
     })
-    expect(syncPillModel(sync({ peersReachable: 2 }))).toMatchObject({
+    expect(syncPillModel(sync({ lastSuccessAt: SYNCED_AT, peersReachable: 2 }))).toMatchObject({
       a: 'Synced',
-      b: '2 of 3 peers',
+      b: '2 of 3 other members',
       chrome: 'idle',
       dot: 'warning'
     })
-    expect(syncPillModel(sync({ peersReachable: 1, peersTotal: 1 }))).toMatchObject({
-      b: '1 peer'
-    })
+    expect(
+      syncPillModel(sync({ lastSuccessAt: SYNCED_AT, peersReachable: 1, peersTotal: 1 }))
+    ).toMatchObject({ b: '1 other member' })
     expect(
       syncPillModel(sync({ phase: 'syncing', transfer: { entries: 41, blobs: 2, bytes: 9 } }))
     ).toMatchObject({ a: 'Syncing', b: '41 entries', chrome: 'active', dot: null, spinner: true })
-    expect(syncPillModel(sync({ phase: 'syncing' }))).toMatchObject({ b: '3 peers', spinner: true })
+    expect(syncPillModel(sync({ phase: 'syncing' }))).toMatchObject({
+      b: '3 other members',
+      spinner: true
+    })
     expect(
       syncPillModel(sync({ phase: 'syncing', transfer: { entries: 1, blobs: 0, bytes: 0 } }))
     ).toMatchObject({ b: '1 entry' })
     // A peer dropped mid-sync: warning dot, no spinner (1e state table).
     expect(syncPillModel(sync({ phase: 'syncing', peersReachable: 2 }))).toMatchObject({
       a: 'Syncing',
-      b: '2 of 3 peers',
+      b: '2 of 3 other members',
       chrome: 'active',
       dot: 'warning',
       spinner: false
     })
+    expect(
+      syncPillModel(sync({ phase: 'syncing', peersReachable: 0, peersTotal: 1 }))
+    ).toMatchObject({ b: '0 of 1 other member' })
+  })
+
+  it('says a Case has not synced yet, or that no other member was reached, with no count', () => {
+    const idle = { chrome: 'idle', dot: 'warning', spinner: false, glyph: false, b: null }
+    for (const peersReachable of [0, 2, 3]) {
+      expect(syncPillModel(sync({ peersReachable }))).toEqual({
+        ...idle,
+        a: 'Not synced yet',
+        title: 'Not synced yet'
+      })
+    }
+    expect(syncPillModel(sync({ lastSuccessAt: SYNCED_AT, peersReachable: 0 }))).toEqual({
+      ...idle,
+      a: 'No other member reached',
+      title: 'No other member reached'
+    })
+    // The syncing and failed labels come first, whether or not a round has completed.
+    expect(syncPillModel(sync({ phase: 'syncing' }))?.a).toBe('Syncing')
+    expect(syncPillModel(sync({ phase: 'error', peersReachable: 0 }))?.a).toBe('Sync failed')
   })
 
   it('tints every error kind, labels the newer version as paused, and keys on the phase', () => {
@@ -547,7 +577,9 @@ describe('syncPillModel', () => {
     expect(errorKindLabel('hash-mismatch')).toBe('hash mismatch')
     // The error persists in the file after a later success; the phase decides.
     expect(
-      syncPillModel(sync({ phase: 'idle', lastError: { kind: 'peer', at: 'x' } }))
+      syncPillModel(
+        sync({ phase: 'idle', lastSuccessAt: SYNCED_AT, lastError: { kind: 'peer', at: 'x' } })
+      )
     ).toMatchObject({ a: 'Synced', chrome: 'idle' })
     expect(syncPillModel(sync({ phase: 'error' }))).toMatchObject({
       a: 'Sync failed',
@@ -639,15 +671,32 @@ describe('sharePillModel', () => {
   })
 
   it('is the sync pill once a peer is on the roster, whatever else is waiting', () => {
-    const pill = read({ members: members({ pendingJoins: [JO] }), syncState: sync() })
+    const syncState = sync({ lastSuccessAt: SYNCED_AT })
+    const pill = read({ members: members({ pendingJoins: [JO] }), syncState })
     expect(pill?.state).toBe('synced')
-    expect(pill?.sync).toEqual(syncPillModel(sync()))
+    expect(pill?.sync).toEqual(syncPillModel(syncState))
     expect(pill).toMatchObject({
       a: 'Synced',
-      b: '3 peers',
-      title: 'Synced · 3 peers',
+      b: '3 other members',
+      title: 'Synced · 3 other members',
       dot: false,
       pulse: false
+    })
+  })
+
+  it('carries an idle label with no second cell from the sync pill', () => {
+    expect(read({ members: members(), syncState: sync() })).toMatchObject({
+      state: 'synced',
+      a: 'Not synced yet',
+      b: null,
+      title: 'Not synced yet'
+    })
+    const unreached = sync({ lastSuccessAt: SYNCED_AT, peersReachable: 0 })
+    expect(read({ members: members(), syncState: unreached })).toMatchObject({
+      state: 'synced',
+      a: 'No other member reached',
+      b: null,
+      title: 'No other member reached'
     })
   })
 
@@ -656,7 +705,7 @@ describe('sharePillModel', () => {
       state: 'unavailable',
       a: 'Share',
       b: null,
-      title: 'Sharing is not available on this Mac.',
+      title: 'Sharing is not available on this computer.',
       dot: false,
       pulse: false,
       sync: null
@@ -948,13 +997,12 @@ describe('copy', () => {
     expect(notSharedBody('AR')).toContain('Exhibit Numbers gain your Member Code (AR-7)')
     expect(yourCodeWillBe('AR')).toBe('Your Member Code will be AR')
     expect(relayUnreachableBody(['NK'], ['MB', 'SI'])).toBe(
-      'Last reached: NK. Not reached: MB and SI. Try syncing again after the relay answers.'
+      'Last reached: NK. Not reached: MB and SI.'
     )
-    expect(relayUnreachableBody([], ['MB'])).toBe(
-      'Not reached: MB. Try syncing again after the relay answers.'
-    )
+    expect(relayUnreachableBody([], ['MB'])).toBe('Not reached: MB.')
+    expect(relayUnreachableBody([], [])).toBe('')
     expect(relayUnreachableBody(['NK', 'MB'], ['SI', 'TV', 'JO'])).toBe(
-      'Last reached: NK and MB. Not reached: SI, TV and JO. Try syncing again after the relay answers.'
+      'Last reached: NK and MB. Not reached: SI, TV and JO.'
     )
     expect(inviteTitle('Operation Nightjar')).toBe('Invite to Operation Nightjar')
     expect(waitingBody('2026-09-20T14:07:00.000Z', NOW)).toBe(
@@ -1029,7 +1077,11 @@ describe('copy', () => {
       }).body,
       ...SYNC_ERROR_KINDS.flatMap((kind: SyncErrorKind) => {
         const pill = syncPillModel(sync({ phase: 'error', lastError: { kind, at: 'x' } }))
-        return pill ? [pill.a, pill.b, pill.title] : []
+        return pill ? [pill.a, ...(pill.b === null ? [] : [pill.b]), pill.title] : []
+      }),
+      ...[sync(), sync({ lastSuccessAt: SYNCED_AT, peersReachable: 0 })].flatMap((state) => {
+        const pill = syncPillModel(state)
+        return pill ? [pill.a, pill.title] : []
       }),
       ...SHARING_ERROR_CODES.flatMap((code) => {
         const row = joinFailure(code, 'A. Renner', 'x')

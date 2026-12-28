@@ -1,3 +1,4 @@
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
 import { hueFor, nextFreeHue, type MemberHue } from '@shared/memberHues'
 import { MEMBER_CODE_PATTERN, type ManifestEntry } from '@shared/schemas'
@@ -133,6 +134,14 @@ export function formatClock(iso: string, nowMs: number): string {
   return formatDateTime(new Date(ts).toISOString())
 }
 
+// The same time inside a sentence: 'at 14:02', 'yesterday at 13:52' or 'at' and
+// the date and time.
+export function atClock(iso: string, nowMs: number): string {
+  const clock = formatClock(iso, nowMs)
+  if (clock.startsWith('yesterday ')) return clock.replace('yesterday ', 'yesterday at ')
+  return `at ${clock.replace(/^today /, '')}`
+}
+
 // The invite's expiry as the dialog and the join flow print it.
 export function expiryPhrase(expiresAt: string, nowMs: number): string {
   return formatClock(expiresAt, nowMs)
@@ -161,48 +170,36 @@ export const COPY = {
     'Sync does not use the Egress. Members and the relay can see this computer’s network ' +
     'addresses.',
   fingerprintLabel: 'Key fingerprint',
-  fingerprintToggleTitle: 'Show full fingerprint',
+  fingerprintToggleTitle: 'Show more of the fingerprint',
   fingerprintExplainer:
-    'A fingerprint identifies this installation’s signing key, not a person. Read it aloud to a ' +
-    'peer over a channel you already trust if you want them to confirm it is you.',
+    'Identifies this installation’s signing key, not a person. To show it is you, read it to a ' +
+    'member over a channel you already trust.',
   syncNow: 'Sync now',
   invite: 'Invite',
   revoke: 'Revoke',
   review: 'Review',
   checkForUpdates: 'Check for updates',
   membersFootnote:
-    'A member is an installation. One person on two machines appears twice, with two Member ' +
-    'Codes. Staging Pool, Selectors, to-do items, and timestamp settings stay on each machine ' +
-    'and are not synced.',
+    'One person on two computers is two members, with two Member Codes. Selectors, the Staging ' +
+    'Pool and TSA settings are not synced.',
   relayUrlLabel: 'Relay URL',
   relayExplainer:
-    'Peers connect to each other directly. When a direct connection fails, this relay carries ' +
-    'the connection instead. The relay can see which installations connected, when, and how ' +
-    'much data passed. It cannot read Case content: the connection is encrypted between the ' +
-    'two peers. Case files on this disk are not encrypted by Birdbrain.',
-  recoveryHeading: 'Recovery',
-  recoveryTitle: 'Create a new Case from my copy',
-  recoveryBody:
-    'For when the Owner’s machine is lost. Makes a separate Case from the copy on this machine, ' +
-    'with you as Owner and a lineage entry pointing back here. This Case is left as it is.',
-  recoveryAction: 'Create new Case…',
+    'Carries the connection when members cannot connect directly. It sees which installations ' +
+    'connect, when, and how much data passes, but not Case content, which is encrypted between ' +
+    'members. Case files on this disk are not encrypted by Birdbrain.',
   notSharedTitle: 'This Case is on this machine only',
   notSharedPoints: [
-    'Peers connect to each other; no server holds the Case.',
+    'No server stores the Case.',
     'You approve every join and can stop syncing with a member later.',
-    'Members who leave keep the copy they already hold.'
+    'A revoked member keeps the copy it holds.'
   ],
-  relayUnreachableTail: 'Try syncing again after the relay answers.',
   retry: 'Retry',
   changeRelay: 'Change relay',
-  unavailableTitle: 'Sharing is not available on this Mac',
+  unavailableTitle: 'Sharing is not available on this computer',
   unavailableBody:
-    'The peer-to-peer library Birdbrain uses has no build for Intel Macs yet. Everything else ' +
-    'in this Case works as before. On an Apple silicon Mac, Windows, or Linux this Case can be ' +
-    'shared or joined.',
-  unavailableNote:
-    'To work with a peer today, export a Case Archive and import it on their machine. That is ' +
-    'a one-time copy, not a sync.',
+    'Birdbrain’s peer-to-peer library did not load here. It has no build for Intel Macs yet. ' +
+    'Everything else in this Case works.',
+  unavailableNote: 'A Case Archive is a one-time copy, not a sync.',
   exportArchive: 'Export Case Archive…',
   inviteExplainer:
     'Send this to one person over a channel you already use, such as Signal or email. It works ' +
@@ -284,9 +281,9 @@ export const COPY = {
 export function refusalMessage(code: SharingErrorCode | null, fallback: string): string {
   switch (code) {
     case 'operator-name-required':
-      return 'Set an Operator name in Settings first; invites carry it.'
+      return `${NO_OPERATOR_NAME} Invites carry it.`
     case 'relay-url-invalid':
-      return 'That is not a URL this build can use as a relay.'
+      return 'The relay URL is not one this build can use.'
     case 'owner-not-revocable':
       return 'The Owner cannot be revoked.'
     case 'already-revoked':
@@ -299,6 +296,8 @@ export function refusalMessage(code: SharingErrorCode | null, fallback: string):
       return 'This Case is not shared.'
     case 'sharing-unavailable':
       return 'Sharing is not available on this computer.'
+    case 'relay-unreachable':
+      return 'Cannot reach the relay.'
     default:
       return fallback
   }
@@ -310,9 +309,10 @@ export function identityLine(role: CaseMember['role'], code: string): string {
 
 export function notSharedBody(code: string): string {
   return (
-    'Share it with up to four peers who run Birdbrain. Each keeps a full copy. Every Capture, ' +
-    'note, and tag stays signed by the installation that made it, and Exhibit Numbers gain ' +
-    `your Member Code (${code}-7) so citations stay unique.`
+    'Each member keeps its own copy and signs what it adds, and Exhibit Numbers gain your ' +
+    `Member Code (${code}-7). Captures from an imported Case Archive and legacy HTML Captures ` +
+    'stay on this computer. Your first invite makes this a Shared Case, which cannot be undone, ' +
+    'and connects this computer to a relay, n0’s public relays by default.'
   )
 }
 
@@ -321,17 +321,17 @@ export function yourCodeWillBe(code: string): string {
 }
 
 export function relayUnreachableTitle(sinceIso: string, nowMs: number): string {
-  return `Relay unreachable since ${formatClock(sinceIso, nowMs).replace(/^today /, '')}`
+  return `The relay did not answer ${atClock(sinceIso, nowMs)}`
 }
 
 // Reachability records a handshake, not whether it used a relay or a direct connection.
+// Empty when nobody else is on the roster.
 export function relayUnreachableBody(connected: string[], unreachable: string[]): string {
   const parts: string[] = []
   if (connected.length > 0) parts.push(`Last reached: ${listWords(connected)}.`)
   if (unreachable.length > 0) {
     parts.push(`Not reached: ${listWords(unreachable)}.`)
   }
-  parts.push(COPY.relayUnreachableTail)
   return parts.join(' ')
 }
 
@@ -383,14 +383,23 @@ export function capturedBy(name: string | null, code: string): string {
   return name === null ? `Captured by you (${code})` : `Captured by ${name} (${code})`
 }
 
-export function syncAttemptMessage(outcomes: SharingSyncOutcome[]): string | null {
-  if (outcomes.length === 0) return 'No peers were available for this sync attempt.'
+// Main returns no outcomes both when nobody else is on the roster and when this
+// installation was revoked, so the caller says which.
+export function syncAttemptMessage(
+  outcomes: SharingSyncOutcome[],
+  selfRevoked: boolean
+): string | null {
+  if (outcomes.length === 0) {
+    return selfRevoked
+      ? 'This installation was revoked from this Case.'
+      : 'No other member to sync with.'
+  }
   const completed = outcomes.filter(
     (result) => result.outcome === 'synced' && result.errors === 0
   ).length
   return completed === outcomes.length
     ? null
-    : `Sync incomplete · ${completed} of ${outcomes.length} peers completed without errors`
+    : `Sync incomplete · ${completed} of ${outcomes.length} members synced without errors`
 }
 
 export function revokeTitle(name: string): string {
@@ -521,16 +530,14 @@ export function pausedStrip(
   const received = index === undefined ? null : `${code}·${formatSeq(index)}`
   const firstWaiting = waitingIndex ?? (index === undefined ? undefined : index + 1)
   const waiting = firstWaiting === undefined ? null : `${code}·${formatSeq(firstWaiting)}`
-  const middle =
-    ' Their Birdbrain is newer than this one and wrote an entry this version cannot read.'
+  const middle = ' Their Birdbrain wrote an entry this version cannot read.'
   const entries =
     received === null
       ? waiting === null
         ? ''
         : ` ${waiting} and later wait on their machine.`
       : ` Received up to ${received}; ${waiting} and later wait on their machine.`
-  const tail =
-    ' Sync with them resumes after this computer updates. Other members are not affected.'
+  const tail = ' Updating Birdbrain on this computer resumes it.'
   return { lead, received, waiting, text: `${lead}${middle}${entries}${tail}` }
 }
 
@@ -626,7 +633,7 @@ export function memberRows({ members, syncState, snapshot, nowMs }: MemberRowsIn
           dot: 'transparent',
           pulse: 'none'
         },
-        lastSynced: entry === null ? '—' : formatDateTime(entry.timestamp),
+        lastSynced: '—',
         dimmed: true
       }
     }
@@ -679,8 +686,8 @@ export function memberRows({ members, syncState, snapshot, nowMs }: MemberRowsIn
       }
     }
     const seen = peer?.lastSessionAt
-      ? `Offline · last seen ${formatRelativeTime(peer.lastSessionAt, nowMs)}`
-      : 'Offline'
+      ? `Not reached · last session ${formatRelativeTime(peer.lastSessionAt, nowMs)}`
+      : 'Not reached'
     return {
       ...base,
       connection: { label: seen, tone: 'muted', dot: 'offline', pulse: 'none' },
@@ -723,7 +730,8 @@ export type PillChrome = 'idle' | 'active' | 'error'
 
 export interface SyncPill {
   a: string
-  b: string
+  // Null on an idle label that carries no count; `title` is then `a` alone.
+  b: string | null
   chrome: PillChrome
   dot: 'success' | 'warning' | 'danger' | null
   spinner: boolean
@@ -731,8 +739,22 @@ export interface SyncPill {
   title: string
 }
 
-function peersWord(n: number): string {
-  return `${n} ${n === 1 ? 'peer' : 'peers'}`
+function otherMembers(n: number): string {
+  return `${n} other ${n === 1 ? 'member' : 'members'}`
+}
+
+// "2 of 3 other members": how many of them this computer has reached.
+export function membersReached(state: SyncState): string {
+  return `${state.peersReachable} of ${otherMembers(state.peersTotal)}`
+}
+
+export type IdleSyncLabel = 'Not synced yet' | 'No other member reached' | 'Synced'
+
+// What an idle Case can claim about its sync. The Case menu and the Sync card
+// both read it here, so they never contradict each other.
+export function idleSyncLabel(state: SyncState): IdleSyncLabel {
+  if (state.lastSuccessAt === null) return 'Not synced yet'
+  return state.peersReachable === 0 ? 'No other member reached' : 'Synced'
 }
 
 // The second cell of a failed pill: the kind with its hyphens as spaces, the
@@ -750,7 +772,7 @@ export function syncPillModel(state: SyncState | undefined): SyncPill | null {
   const { phase, peersReachable, peersTotal, transfer, lastError } = state
   const glyph = egressIsNotDirect(state.egress)
   const allReachable = peersReachable === peersTotal
-  const some = `${peersReachable} of ${peersWord(peersTotal)}`
+  const some = membersReached(state)
   let pill: Omit<SyncPill, 'glyph' | 'title'>
   if (phase === 'error' || state.peers.some((peer) => peer.pausedAtIndex !== undefined)) {
     const kind = state.peers.some((peer) => peer.pausedAtIndex !== undefined)
@@ -774,18 +796,23 @@ export function syncPillModel(state: SyncState | undefined): SyncPill | null {
           // running count, so the pill never claims "41 of 63".
           b: transfer
             ? `${transfer.entries} ${transfer.entries === 1 ? 'entry' : 'entries'}`
-            : peersWord(peersTotal),
+            : otherMembers(peersTotal),
           chrome: 'active',
           dot: null,
           spinner: true
         }
       : { a: 'Syncing', b: some, chrome: 'active', dot: 'warning', spinner: false }
   } else {
-    pill = allReachable
-      ? { a: 'Synced', b: peersWord(peersTotal), chrome: 'idle', dot: 'success', spinner: false }
-      : { a: 'Synced', b: some, chrome: 'idle', dot: 'warning', spinner: false }
+    const a = idleSyncLabel(state)
+    if (a !== 'Synced') {
+      pill = { a, b: null, chrome: 'idle', dot: 'warning', spinner: false }
+    } else {
+      pill = allReachable
+        ? { a, b: otherMembers(peersTotal), chrome: 'idle', dot: 'success', spinner: false }
+        : { a, b: some, chrome: 'idle', dot: 'warning', spinner: false }
+    }
   }
-  return { ...pill, glyph, title: `${pill.a} · ${pill.b}` }
+  return { ...pill, glyph, title: pill.b === null ? pill.a : `${pill.a} · ${pill.b}` }
 }
 
 // --- Share pill ------------------------------------------------------------------
@@ -1031,7 +1058,7 @@ export function exclusionBanner(fact: ExclusionFact): { lead: string; body: stri
 }
 
 // The latest `merge` in this replica's chain, for the Sync card's footer:
-// "received 4 entries from NK · Manifest entry merge #0031".
+// "Last received 4 entries from NK at 14:02 · Manifest entry merge #0031".
 export interface LastMerge {
   index: number
   timestamp: string

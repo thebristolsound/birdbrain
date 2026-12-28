@@ -50,7 +50,9 @@ async function lastEntry(page: Page, caseId: string) {
 test.describe('Shared Case members flows', () => {
   test.use({ seeded: true })
 
-  test('the roster shows the Owner, an offline member and a revoked member', async ({ page }) => {
+  test('the roster shows the Owner, a member not reached and a revoked member', async ({
+    page
+  }) => {
     const caseId = await sharedCaseId(page)
 
     // The seeded profile reopens its last Case; the Case cards are on Home.
@@ -72,7 +74,7 @@ test.describe('Shared Case members flows', () => {
 
     const member = memberRow(page, MEMBER_NAME)
     await expect(member).toContainText(MEMBER_MEMBER_CODE)
-    await expect(member.getByTestId('member-connection')).toHaveText('Offline')
+    await expect(member.getByTestId('member-connection')).toHaveText('Not reached')
     await expect(member.getByRole('button', { name: 'Revoke' })).toHaveCount(1)
 
     const revoked = memberRow(page, REVOKED_MEMBER_NAME)

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { SharingMember } from '@shared/types'
 import { Card, SectionLabel } from '@renderer/components/ui'
+import { InfoTip } from '@renderer/components/launchedBrowser/InfoTip'
 import { cn } from '@renderer/lib/utils'
 import { MemberCodeChip } from '@renderer/components/sharing/MemberCodeChip'
 import {
@@ -31,6 +32,7 @@ export function IdentityCard({ self }: { self: SharingMember }) {
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-text-muted">{COPY.fingerprintLabel}</span>
+            <InfoTip text={COPY.fingerprintExplainer} />
             {fingerprint === null ? (
               <span className="font-mono text-[11px] text-text-muted">—</span>
             ) : (
@@ -51,9 +53,6 @@ export function IdentityCard({ self }: { self: SharingMember }) {
               </button>
             )}
           </div>
-          <p className="mt-2 text-[11px] leading-[1.55] text-text-muted">
-            {COPY.fingerprintExplainer}
-          </p>
         </div>
       </div>
     </Card>

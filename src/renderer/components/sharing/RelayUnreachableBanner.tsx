@@ -30,15 +30,16 @@ export function RelayUnreachableBanner({
   onRetry,
   onChangeRelay
 }: RelayUnreachableBannerProps) {
+  const body = relayUnreachableBody(connected, unreachable)
   return (
     <WarnBanner
       icon={WifiOff}
       title={relayUnreachableTitle(since, nowMs)}
       data-testid="relay-unreachable-banner"
     >
-      <p className="mt-[3px] text-[11px] leading-[1.55] text-text-secondary">
-        {relayUnreachableBody(connected, unreachable)}
-      </p>
+      {body !== '' ? (
+        <p className="mt-[3px] text-[11px] leading-[1.55] text-text-secondary">{body}</p>
+      ) : null}
       <div className="mt-2 flex gap-1.5">
         <Button
           variant="outline"

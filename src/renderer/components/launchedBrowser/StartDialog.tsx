@@ -504,7 +504,7 @@ export function StartDialog() {
                   >
                     {persona
                       ? 'Profile kept on close'
-                      : 'Throwaway profile, deleted when the Capture Session ends or at a later start'}
+                      : 'Throwaway profile, deleted when the Capture Session ends or the Case or Egress changes'}
                     {/* After the picker, so the next Tab from a pick reaches it. */}
                     {persona && <InfoTip text={PERSONA_LAUNCHED_LIMITS.join(' ')} />}
                   </p>

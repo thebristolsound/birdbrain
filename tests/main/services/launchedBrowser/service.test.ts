@@ -119,7 +119,9 @@ function harness(options: HarnessOptions = {}) {
   const egressListeners = new Set<() => void>()
   const fakes: ReturnType<typeof fakeBrowser>[] = []
   const ref: { service?: LaunchedBrowserService } = {}
+  // Wired as main wires them.
   const session = createSessionService({
+    emitSessionChange: () => ref.service?.sessionChanged(),
     onSessionEnded: () => ref.service?.sessionEnded(),
     now: options.now
   })
@@ -975,7 +977,151 @@ describe('the throwaway profiles of a Capture Session', () => {
     expect(profileOf(h, 2)).toBe(profileOf(h, 0))
     await h.service.endCaptureSession()
     expect(sessionFolders()).toEqual([`persona-${HARBOR.id}`])
+    expect(removeFailures(h)).toEqual([])
   })
+
+  it('makes no throwaway profile under a Persona, and one for a later launch without', async () => {
+    const h = harness({ readPersona: () => ({ ...HARBOR }) })
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    expect(sessionFolders()).toEqual([`persona-${HARBOR.id}`])
+    await closeByHand(h)
+    await expect(h.service.launch(CHROME)).resolves.toMatchObject({ state: 'open' })
+    expect(folderOf(h, 1)).toMatch(/^session-/)
+    await h.service.endCaptureSession()
+    expect(sessionFolders()).toEqual([`persona-${HARBOR.id}`])
+  })
+
+  it.each(['Browser.getVersion', 'Runtime.runIfWaitingForDebugger'])(
+    'keeps the profile when the Operator cancels a relaunch on it at %s',
+    async (cancelAt) => {
+      const h = harness({
+        browser: {
+          respond: ({ method, sessionId }) => {
+            if (h.fakes.length !== 2) return undefined
+            if (method === 'Target.setAutoAttach' && !sessionId) {
+              h.browser().attach(targetInfo('popup', 'page', ''))
+            }
+            if (method === cancelAt) h.service.cancelLaunch()
+            return undefined
+          }
+        }
+      })
+      h.session.activateCase('case-1')
+      await h.service.launch(CHROME)
+      await closeByHand(h)
+      const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('BROWSER_LAUNCH_CANCELLED')
+      expect(h.browser().exited).toBe(true)
+      expect(profileOf(h, 1)).toBe(profileOf(h, 0))
+      expect(sessionFolders()).toEqual([folderOf(h, 0)])
+      h.session.stop()
+      expect(sessionFolders()).toEqual([])
+    }
+  )
+})
+
+// The ruling of 2026-12-28 on #2349: sign-ins survive a relaunch only under the same Case and the
+// same Egress.
+describe('the throwaway profiles once the Case or the Egress changes', () => {
+  it('removes them when the Capture Session moves to another Case', async () => {
+    const h = harness()
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME)
+    await closeByHand(h)
+    await h.service.launch(CHROME_BETA)
+    await closeByHand(h)
+    h.session.activateCase('case-1')
+    expect(sessionFolders()).toHaveLength(2)
+    h.session.activateCase('case-2')
+    expect(h.session.snapshot()).toMatchObject({ activeCaseId: 'case-2', sessionActive: true })
+    expect(sessionFolders()).toEqual([])
+    await expect(h.service.launch(CHROME)).resolves.toMatchObject({ state: 'open' })
+    expect(profileOf(h, 2)).not.toBe(profileOf(h, 0))
+    await h.service.endCaptureSession()
+    expect(sessionFolders()).toEqual([])
+    expect(removeFailures(h)).toEqual([])
+  })
+
+  it('removes them when the Egress changes with no browser open', async () => {
+    const h = harness({ browser: { respond: webRtc(0) } })
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME)
+    await closeByHand(h)
+    h.changeEgress(PROXY)
+    expect(sessionFolders()).toEqual([])
+    expect(h.session.snapshot().sessionActive).toBe(true)
+    await expect(h.service.launch(CHROME)).resolves.toMatchObject({ state: 'open' })
+    expect(profileOf(h, 1)).not.toBe(profileOf(h, 0))
+    await h.service.endCaptureSession()
+    expect(sessionFolders()).toEqual([])
+    expect(removeFailures(h)).toEqual([])
+  })
+
+  it('removes them when the Egress changes while a relaunch on one is starting', async () => {
+    const duringRelaunch: string[][] = []
+    const h = harness({
+      browser: {
+        respond: ({ method }) => {
+          if (h.fakes.length === 2 && method === 'Browser.getVersion') {
+            h.changeEgress(PROXY)
+            duringRelaunch.push(sessionFolders())
+          }
+          return undefined
+        }
+      }
+    })
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME)
+    await closeByHand(h)
+    const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_LAUNCH_CANCELLED')
+    expect((error as Error).message).toBe(
+      'The Egress changed while Google Chrome was starting, so Birdbrain stopped the launch.'
+    )
+    expect(profileOf(h, 1)).toBe(profileOf(h, 0))
+    // Not removed under the browser that was starting on it.
+    expect(duringRelaunch).toEqual([[folderOf(h, 0)]])
+    expect(h.session.snapshot().sessionActive).toBe(true)
+    expect(sessionFolders()).toEqual([])
+    expect(removeFailures(h)).toEqual([])
+  })
+
+  it.each([
+    ['the Case', (h: Harness) => h.session.activateCase('case-2')],
+    ['the Egress', (h: Harness) => h.changeEgress(PROXY)]
+  ])(
+    'leaves one a browser that survived its kill runs on until it exits, when %s changes',
+    async (_, change) => {
+      const h = harness({
+        browser: {
+          exitOnClose: false,
+          exitOnKill: false,
+          respond: ({ method, sessionId }) => {
+            if (h.fakes.length !== 2) return undefined
+            if (method === 'Target.setAutoAttach' && !sessionId) {
+              h.browser().attach(targetInfo('popup', 'page', ''))
+            }
+            if (method === 'Runtime.runIfWaitingForDebugger') h.service.cancelLaunch()
+            return undefined
+          }
+        },
+        launcher: { timeouts: { closeMs: 5, killMs: 5 } }
+      })
+      h.session.activateCase('case-1')
+      await h.service.launch(CHROME)
+      await closeByHand(h)
+      const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('BROWSER_LAUNCH_CANCELLED')
+      expect(h.browser().exited).toBe(false)
+      change(h)
+      expect(sessionFolders()).toEqual([folderOf(h, 0)])
+      h.browser().exit(0)
+      await until(() => sessionFolders().length === 0)
+      expect(h.session.snapshot().sessionActive).toBe(true)
+      expect(removeFailures(h)).toEqual([])
+    }
+  )
 })
 
 describe('the Egress while the browser runs', () => {
@@ -1002,6 +1148,7 @@ describe('the Egress while the browser runs', () => {
       undefined,
       expect.objectContaining({ code: 'EGRESS_BYPASS' })
     )
+    expect(sessionFolders()).toEqual([])
   })
 
   it('keeps the browser open for responses through the proxy', async () => {
@@ -1242,6 +1389,7 @@ describe('a tab whose setup fails', () => {
       undefined,
       expect.objectContaining({ code: 'EGRESS_UNWATCHED' })
     )
+    expect(sessionFolders()).toEqual([])
   })
 
   it('keeps the browser open under a proxy when the tab had already closed', async () => {
@@ -1313,6 +1461,34 @@ describe('quitting and a browser that will not close', () => {
     await until(() => sessionFolders().length === 0)
   })
 
+  // The launch fails in the launcher, so the service never sees that browser exit.
+  it('leaves the profile of a failed launch whose browser outlives the kill, and logs it once', async () => {
+    const h = harness({
+      browser: {
+        exitOnKill: false,
+        respond: ({ method }) => {
+          if (method !== 'Browser.getVersion') return undefined
+          symlinkSync(`${hostname()}-${process.pid}`, join(profileOf(h, 0), 'SingletonLock'))
+          return { result: { ...FAKE_VERSION, product: 'Chrome/148.0.7778.97' } }
+        }
+      },
+      launcher: { timeouts: { killMs: 5 } }
+    })
+    h.session.activateCase('case-1')
+    const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_BELOW_FLOOR')
+    expect(h.browser().exited).toBe(false)
+    expect(sessionFolders()).toEqual([folderOf(h, 0)])
+    expect(removeFailures(h)).toEqual([
+      [
+        'launchedBrowser',
+        'launchedBrowser.profile_remove_failed',
+        undefined,
+        expect.objectContaining({ message: 'A browser still holds the throwaway profile.' })
+      ]
+    ])
+  })
+
   it.each([
     ['open', false],
     ['already closed', true]
@@ -1325,6 +1501,9 @@ describe('quitting and a browser that will not close', () => {
     })
     h.session.activateCase('case-1')
     await h.service.launch(CHROME)
+    await closeByHand(h)
+    await h.service.launch(CHROME)
+    expect(profileOf(h, 1)).toBe(profileOf(h, 0))
     if (closedFirst) await closeByHand(h)
     h.session.stop()
     await until(() => h.service.status().state === 'none')

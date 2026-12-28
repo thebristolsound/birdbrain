@@ -60,9 +60,10 @@ import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 // Capture Session (the session service's pin). The first launch in a Capture Session sets its
 // connection, the pipe or port mode (ADR-0034, amended 2026-12-01), and its passive rule (#600),
 // until the session ends; a launch that joins it must ask for the same. Without a Persona, each
-// browser's throwaway profile lasts until the Capture Session ends, so launching it again keeps
-// its sign-ins (decision D9, #2349). A Persona's cookie import seeds its profiles through
-// windowless seeding launches (#1833), which hold the same slot and start no Capture Session.
+// browser's throwaway profile lasts until the Capture Session ends or moves to another Case, or the
+// Egress changes, so launching it again before that keeps its sign-ins (decision D9, #2349). A
+// Persona's cookie import seeds its profiles through windowless seeding launches (#1833), which
+// hold the same slot and start no Capture Session.
 
 export type LaunchableBrowser = Pick<FoundBrowser, 'family' | 'label' | 'executablePath'>
 
@@ -192,9 +193,11 @@ interface Attempt {
   profile?: SessionProfile
 }
 
-// A throwaway profile the running Capture Session keeps, and the browser it was made for.
+// A throwaway profile the running Capture Session keeps, with the browser it was made for and the
+// Case that browser was launched into.
 interface KeptProfile {
   executablePath: string
+  caseId: string
   profile: SessionProfile
 }
 
@@ -282,6 +285,9 @@ export function createLaunchedBrowserService(
   // The throwaway profiles of the running Capture Session, one per executable unless a browser
   // still held the last one. A launch adds its own once its browser has opened.
   let keptProfiles: KeptProfile[] = []
+  // Each launch whose browser opened and has not exited. A browser that survived its kill stays
+  // here after its launch gave up the slot.
+  const running = new Set<Attempt>()
   // The latest route change passive capture reported in the Capture Session, and the Case it was
   // reported in; cleared when the session ends or moves to another Case.
   let routeChange: LaunchedRouteChange | undefined
@@ -319,18 +325,24 @@ export function createLaunchedBrowserService(
     if (profile && !keptProfiles.some((kept) => kept.profile === profile)) discardProfile(profile)
   }
 
-  // A fresh Capture Session holds nothing of an earlier one. The profile of the launch that holds
-  // the slot goes later, once its browser has exited or its launch has failed.
+  // No later launch gets a kept profile, and each is removed: now, or, for one that the launch in
+  // the slot or a running browser is on, once that launch has failed or that browser has exited.
+  function forgetProfiles(): void {
+    const forgotten = keptProfiles
+    keptProfiles = []
+    for (const { profile } of forgotten) {
+      const inUse = [active, ...running].some((attempt) => attempt?.profile === profile)
+      if (!inUse) discardProfile(profile)
+    }
+  }
+
+  // A fresh Capture Session holds nothing of an earlier one.
   function forgetSession(): void {
     sessionConnection = null
     sessionPassive = undefined
     routeChange = undefined
     routeChangeCaseId = null
-    const ended = keptProfiles
-    keptProfiles = []
-    for (const { profile } of ended) {
-      if (profile !== active?.profile) discardProfile(profile)
-    }
+    forgetProfiles()
   }
 
   // The first profile this browser ran on in the Capture Session that no browser still holds, or
@@ -419,6 +431,7 @@ export function createLaunchedBrowserService(
   }
 
   function onExit(attempt: Attempt): void {
+    running.delete(attempt)
     discardUnkept(attempt)
     attempt.browser = null
     // Closed by the Operator, or gone on its own: its Capture Session runs on, and so does its
@@ -487,7 +500,9 @@ export function createLaunchedBrowserService(
     else abort(attempt, 'session')
   }
 
+  // No throwaway profile carries sign-ins from one Egress to another (ruling of 2026-12-28).
   function egressChanged(): void {
+    forgetProfiles()
     if (seeding) {
       seeding.egressChanged = true
       seeding.controller.abort()
@@ -530,10 +545,13 @@ export function createLaunchedBrowserService(
   }
 
   // Once no browser pins the Active Case, opening another Case moves the running Capture Session
-  // there, so a route change from the earlier Case goes, from a closed browser's panel too.
+  // there. The earlier Case's throwaway profiles go (ruling of 2026-12-28), and so does a route
+  // change from it, from a closed browser's panel too.
   function sessionChanged(): void {
     const caseId = runningCaseId()
-    if (!routeChange || caseId === null || caseId === routeChangeCaseId) return
+    if (caseId === null) return
+    if (keptProfiles.some((kept) => kept.caseId !== caseId)) forgetProfiles()
+    if (!routeChange || caseId === routeChangeCaseId) return
     routeChange = undefined
     routeChangeCaseId = null
     if (current.state !== 'closed') return
@@ -632,6 +650,7 @@ export function createLaunchedBrowserService(
       throw failed(attempt, error)
     }
     attempt.browser = launched
+    running.add(attempt)
     void launched.exited.then(() => onExit(attempt))
 
     // The pin holds the Case against everything but its deletion. A cancel can also land after
@@ -657,7 +676,7 @@ export function createLaunchedBrowserService(
     sessionPassive = attempt.passive
     const { profile } = attempt
     if (profile && !keptProfiles.some((kept) => kept.profile === profile)) {
-      keptProfiles.push({ executablePath: found.executablePath, profile })
+      keptProfiles.push({ executablePath: found.executablePath, caseId, profile })
     }
     const { version } = launched.identity
     attempt.summary = {

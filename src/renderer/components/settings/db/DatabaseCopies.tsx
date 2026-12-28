@@ -54,7 +54,9 @@ export function RestoreResult({
   const restored = notice.status === 'restored'
   const savedCopy = notice.status === 'restored' ? notice.savedCopy : null
   const detail = restored
-    ? savedCopy && 'The database you replaced is saved under Database copies.'
+    ? savedCopy !== null
+      ? 'The database you replaced is saved under Database copies.'
+      : 'No copy was saved, because Birdbrain had no database open.'
     : notice.detail
   return (
     <div

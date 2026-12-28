@@ -341,13 +341,13 @@ prunes older ones, so copy any snapshot you want to keep out of that
 folder. You can put one back from **Settings → Database → Utilities →
 Database copies**.
 
-**A restore saves a copy of your current database first.** **Restore from File**
-and a copy's **Restore** button both copy the database they replace into the
-same `db-snapshots` folder before they replace anything. If that copy cannot be
+**A restore saves a copy of your open database first.** With a database open,
+**Restore from File** and a copy's **Restore** button both copy the database they
+replace into the same `db-snapshots` folder before they replace anything. If that copy cannot be
 saved, the restore does not go ahead and your database stays as it was.
 Birdbrain keeps the copy from your most recent restore in a slot of its own, so it
 never pushes out an update copy, and lists it first under **Database copies**.
-The result of a restore carries **Undo restore**, which restores that copy, and
+The result of a restore that saved a copy carries **Undo restore**, which restores that copy, and
 the copy's own **Restore** button does the same later. The copy holds the
 database alone: export is the only backup that includes capture files.
 

@@ -439,6 +439,7 @@ export const IPC_CHANNELS = {
   DB_RESTORE: 'db:restore',
   DB_SNAPSHOTS: 'db:snapshots',
   DB_RESTORE_SNAPSHOT: 'db:restoreSnapshot',
+  DB_IS_OPEN: 'db:isOpen',
   DB_QUIT: 'db:quit',
   // The startup recovery window (#1739). Live only while that window is open:
   // once the app has started, every one of them refuses.
@@ -1578,6 +1579,8 @@ export interface IpcInvokeContract {
     args: [params: DbRestoreSnapshotParams]
     result: DbRestoreResult
   }
+  // False when a restore left the app running with no database open.
+  'db:isOpen': { args: []; result: boolean }
   'db:quit': { args: []; result: void }
   'dbRecovery:state': { args: []; result: DbRecoveryState }
   'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }

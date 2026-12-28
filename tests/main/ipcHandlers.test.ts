@@ -3323,6 +3323,13 @@ describe('ipcHandlers — database admin', () => {
     expect(backup.path).toBe(target)
   })
 
+  // #2430: what a restore's confirmation asks before it promises a copy.
+  it('answers whether a database is open, and does not fail when none is', async () => {
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_IS_OPEN))).toBe(true)
+    closeDatabase()
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_IS_OPEN))).toBe(false)
+  })
+
   it('reports not-restored when the restore dialog is cancelled', async () => {
     const res = expectOk<{ restored: boolean }>(await invoke(IPC_CHANNELS.DB_RESTORE))
     expect(res.restored).toBe(false)

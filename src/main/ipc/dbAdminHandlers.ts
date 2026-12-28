@@ -1,5 +1,6 @@
 import { writeFileSync } from 'fs'
 import { join } from 'path'
+import { isDatabaseOpen } from '@main/services/db/core'
 import * as dbAdmin from '@main/services/db/dbAdmin'
 import * as dbSnapshots from '@main/services/db/dbSnapshots'
 import {
@@ -115,6 +116,7 @@ type DbAdminChannel =
   | 'db:restore'
   | 'db:snapshots'
   | 'db:restoreSnapshot'
+  | 'db:isOpen'
   | 'db:quit'
   | 'db:exportTable'
 
@@ -319,6 +321,9 @@ export function dbAdminHandlers({
 
       return { restored: true, savedCopy: copy.fileName }
     },
+    // A restore saves a copy of the open database, so its confirmation promises one only when
+    // this is true (#2430).
+    'db:isOpen': () => isDatabaseOpen(),
     // The Quit in the dialog a restore that left the database unreadable shows.
     'db:quit': () => quit(),
     'db:exportTable': async (_, params) => {

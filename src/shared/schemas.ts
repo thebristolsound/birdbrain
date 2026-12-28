@@ -799,6 +799,12 @@ const ManifestCaptureEntrySchema = z
     // on 2026-12-01): `pipe` or `port`. OMITTED when absent, so an entry
     // without it keeps its body.
     browserConnection: z.enum(BROWSER_CONNECTIONS).optional(),
+    // The capture time the extension claims, as it sent it (schema 8, #931).
+    // A claim, not a time this app vouches for, so its form is not checked:
+    // refusing an odd one would report a genuine entry as broken. No build
+    // writes it yet (#2704). OMITTED when absent, so an entry without it
+    // keeps its body.
+    claimedTimestamp: z.string().min(1).optional(),
     personaId: personaIdField.optional(),
     personaLabel: personaLabelField.optional(),
     sizeBytes: z.number(),
@@ -918,6 +924,9 @@ const ManifestCaptureEntrySchema = z
   // strict capture shape has no `browserConnection`. No refine ties it to a
   // Capture Method, for the reason the launched browser's values give.
   .refine(...readerGate(CAPTURE_RULES.browserConnection))
+  // The same version rule for the claimed time: a schema-7 reader's strict
+  // capture shape has no `claimedTimestamp`.
+  .refine(...readerGate(CAPTURE_RULES.claimedTime))
   // The same version rule for the companion values: a schema-7 reader's strict
   // capture shape has neither the method nor the two absent forms.
   .refine(...readerGate(CAPTURE_RULES.companion))

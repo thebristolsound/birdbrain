@@ -114,7 +114,9 @@ export const IMPORT_ID_MAPS_DIRECTORY = 'import-id-maps'
 // `httpCacheDisabled`; and the Persona fields `personaId` and `personaLabel`
 // on `capture` and `exhibit` (ADR-0030). v8 adds the optional
 // `browserConnection` on `capture`, `pipe` or `port` (ADR-0034, amended
-// 2026-12-01), which a launched browser in port mode must state.
+// 2026-12-01), which a launched browser in port mode must state, and the
+// optional `claimedTimestamp` on `capture`, the time the extension claims
+// (#931), which no build writes yet.
 //
 // A per-entry `schemaVersion` is the MINIMUM reader version that entry needs,
 // NOT this constant: appendManifestEntry stamps each entry from the per-type

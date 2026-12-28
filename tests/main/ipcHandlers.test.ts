@@ -4758,9 +4758,11 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     symlinkSync(`${hostname()}-${process.pid}`, join(profileDir, 'SingletonLock'))
     partition.settle()
 
-    await expect(invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).rejects.toThrow(
-      "A browser still holds the Persona's browser profile (chrome)"
-    )
+    expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).toEqual({
+      ok: false,
+      error: "A browser still holds the Persona's browser profile (chrome)",
+      code: 'PERSONA_PROFILE_IN_USE'
+    })
     await nothingChanged(job)
   })
 

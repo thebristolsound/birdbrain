@@ -75,6 +75,18 @@ Decisions 1 to 5 describe the fleet as it runs when the variable is `true`.
 second provider's review of the head commit a `merge-gate` requirement on every pull request, with
 the fleet on or off. The maintainer's `break-glass` label stands in for that review too.
 
+**Amended 2026-12-28:** the fleet comes back as advice on new feature work. The maintainer chose
+this on a decision card in the planning project on 2026-12-28, over keeping the label on until the
+merge and over leaving the fleet off. The maintainer adds `review:fleet` by hand to a finished
+feature pull request, reads the report, and takes the label off before a fix push or the merge.
+No code changes: with the label off, `merge-gate` stops requiring `review/fleet`, the `merge` label
+works again, and a push starts no review. The reasons are the two costs the fleet had when it read
+every pull request. It reviewed each push, and of its 297 reviews from 2026-11-14 to 2026-12-02,
+91 failed only because a check did not finish. Defect fixes get no fleet review. This replaces the
+2026-12-06 amendment's rule that the fleet is off. The one-reviewer pre-pass and the `sol-loop`
+round for a blocking-tier file stand as that amendment set them. `REVIEW_FLEET_ENABLED` stays the
+switch: while it is `false`, the label starts nothing.
+
 **Implementation checkpoint, 2026-12-02:** generation handling is behind
 `REVIEW_FLEET_GENERATIONS=true`, which remains inactive. Each finder claim gets a distinct
 machine-authored report carrying repository, pull request, head, effective merge base,

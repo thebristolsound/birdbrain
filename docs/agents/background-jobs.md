@@ -123,19 +123,34 @@ and `merge.sh` ask by themselves. Otherwise run
 
 ## The review fleet
 
-`.github/workflows/review-fleet.yml` reads every non-draft PR the maintainer or the machine
-account opens from this repository, on each push (ADR-0057). Four Claude passes (correctness,
-claims, contract, tests) and Codex review the head, Codex rules on Claude's blocking findings,
-and a fifth Claude pass rules on Codex's. `.github/scripts/review-fleet/fleet.mjs` decides the
-`review/fleet` status from the rulings, and `merge-gate` requires it at head. The machine account
-keeps one state comment per head with the findings and rulings.
+`.github/workflows/review-fleet.yml` reads a non-draft PR that the maintainer or the machine
+account opened from this repository, while it carries the `review:fleet` label (ADR-0057). The
+maintainer adds the label by hand to new feature work. Agents never add it. Four Claude passes
+(correctness, claims, contract, tests) and Codex review the head, Codex rules on Claude's blocking
+findings, and a fifth Claude pass rules on Codex's. `.github/scripts/review-fleet/fleet.mjs`
+decides the `review/fleet` status from the rulings. The machine account keeps one state comment
+per head with the findings and rulings.
+
+The report is advice. Use the label in this order:
+
+1. Finish the PR first: mark it ready, and answer the reviewer pre-pass and Codex.
+2. The maintainer adds `review:fleet`. The review starts at once, with no push.
+3. Wait until `review/fleet` is green or red, then sort the findings by the table in
+   `.claude/skills/ship-unit/SKILL.md`, "Sorting a finding".
+4. The maintainer takes the label off before any fix push, and before the merge. To have the fixes
+   read too, the maintainer adds the label again after the push.
+
+While the label is on, each push starts another review, `merge-gate` requires a green
+`review/fleet` at head, and the `merge` label is refused, so only the maintainer's own `merge.sh`
+run can merge the PR. Taking the label off ends all three. The other `merge-gate` rules, the
+second-family review included, apply with the label on or off.
 
 - **Red** means a blocking finding the other family confirmed, a pass that did not finish, Codex
   not answering within the timeout, a finding Codex did not rule on, or a blocking Codex finding
-  the Claude check ruled unclear. Push a fix, or apply `break-glass` to merge over it. The
-  override also needs its dedicated workflow-token stamp on the exact head. The stamp lands a
-  few seconds after the label, so a `merge-gate` run the same label event started can read the
-  head first and go red. The fleet re-runs red `merge-gate` runs when it posts the override
+  the Claude check ruled unclear. Take the label off once the findings are read, push a fix, or
+  apply `break-glass` to merge over it. The override also needs its dedicated workflow-token stamp
+  on the exact head. The stamp lands a few seconds after the label, so a `merge-gate` run the same
+  label event started can read the head first and go red. The fleet re-runs red `merge-gate` runs when it posts the override
   status; re-run the check by hand if it stays red.
 - **Pending** means a pass is running, Codex has not answered yet, or the daily cap is holding
   the head. A sweep every 15 minutes times out what Codex never answered and restarts work whose
@@ -168,12 +183,12 @@ keeps one state comment per head with the findings and rulings.
   builds, CI reads and external/editor observations the reviewer did not perform remain
   unverified. Fleet success does not certify them or waive required CI checks. Never clear or
   reinterpret an older mixed unchecked list. Old records require a fresh source review.
-- **Retry** a head by deleting its state comment. The next plan claims the head as new, counts
-  it against the daily cap, runs the passes again and posts a new relay. The earlier relay and
-  Codex's rulings on it no longer count.
+- **Retry** needs a new commit with a real change in it. The fleet reviews a head once, and
+  deleting its state comment does not start another review. When a review failed because a check
+  did not finish, read what it did report and take the label off.
 - **Controls** are repository variables, changed with `gh variable set <name> --body <value>`:
-  `REVIEW_FLEET_ENABLED=false` stops the fleet and lifts the `merge-gate` requirement,
-  `REVIEW_FLEET_DAILY_CAP` sets the heads reviewed per 24 hours (default 40), and
+  `REVIEW_FLEET_ENABLED=false` stops the fleet, so the label starts nothing, and lifts the
+  `merge-gate` requirement, `REVIEW_FLEET_DAILY_CAP` sets the heads reviewed per 24 hours (default 40), and
   `REVIEW_FLEET_CODEX_TIMEOUT_MINUTES` sets how long Codex has (default 45).
 
 The relay comment that asks Codex is posted with the maintainer's token, `CODEX_RELAY_TOKEN` in

@@ -6,8 +6,11 @@ import { formatSeq } from '@renderer/components/data/ledgerModel'
 import { useSharingMutations } from '@renderer/lib/api/sharing'
 import {
   COPY,
+  atClock,
   formatClock,
+  idleSyncLabel,
   lastMergeOf,
+  membersReached,
   syncPillModel
 } from '@renderer/components/sharing/memberModel'
 
@@ -22,12 +25,20 @@ interface SyncCardProps {
   onError: (error: unknown) => void
 }
 
-function peersConnected(state: SyncState): string {
-  return `${state.peersReachable} of ${state.peersTotal} peers connected`
+function membersConnected(state: SyncState): string {
+  return `${membersReached(state)} connected`
 }
 
-// The Sync card (#1514, mock 1a). The headline is the phase; the footer is
-// what the file and the local chain remember of the last completed round.
+// The pill is null when nobody else is on the roster, and this card still
+// shows then, so the label is read from the state and not from the pill.
+function idleHeadline(state: SyncState): string {
+  const label = idleSyncLabel(state)
+  return label === 'Synced' ? `${label} · ${membersConnected(state)}` : label
+}
+
+// The Sync card (#1514, mock 1a). The headline is the phase; the footer holds
+// two facts that can come from different rounds: the last round that completed,
+// from the sync state, and the last merge in the local chain.
 // No "41 of 63": the IPC reports no total, so the bar is indeterminate.
 export function SyncCard({
   caseId,
@@ -56,26 +67,7 @@ export function SyncCard({
     })
   }
 
-  const footer: React.ReactNode[] = []
-  if (syncState?.lastSuccessAt) {
-    footer.push(
-      <span key="last">
-        Last completed sync{' '}
-        <span className="text-text-secondary">{formatClock(syncState.lastSuccessAt, nowMs)}</span>
-      </span>
-    )
-  }
-  if (merge) {
-    footer.push(
-      <span key="received">
-        received {merge.entriesReceived} {merge.entriesReceived === 1 ? 'entry' : 'entries'} from{' '}
-        {merge.fromCode ?? merge.fromInstallationId}
-      </span>,
-      <span key="merge">
-        Manifest entry <span className="font-medium">merge #{formatSeq(merge.index)}</span>
-      </span>
-    )
-  }
+  const lastSuccessAt = syncState?.lastSuccessAt ?? null
 
   return (
     <Card className="flex flex-col p-4" data-testid="sync-card">
@@ -96,12 +88,12 @@ export function SyncCard({
                 Syncing with {reachableNames.length > 0 ? reachableNames.join(', ') : 'members'}
               </div>
               <div className="text-[11px] tabular-nums text-text-muted">
-                {peersConnected(syncState)}
+                {membersConnected(syncState)}
               </div>
             </>
           ) : syncState?.phase === 'error' || pill?.chrome === 'error' ? (
             <div className="text-xs font-medium text-danger-fg">
-              {pill ? `${pill.a} · ${pill.b}` : 'Sync failed'}
+              {pill ? pill.title : 'Sync failed'}
             </div>
           ) : attemptMessage ? (
             <div className="text-xs font-medium text-warning-fg" role="status">
@@ -111,7 +103,7 @@ export function SyncCard({
             <div className="text-xs text-text-muted">—</div>
           ) : (
             <div className="text-xs font-medium tabular-nums text-text-primary">
-              Synced · {peersConnected(syncState)}
+              {idleHeadline(syncState)}
             </div>
           )}
         </div>
@@ -133,14 +125,23 @@ export function SyncCard({
           <div className="h-full w-1/3 animate-pulse bg-accent" />
         </div>
       ) : null}
-      {footer.length > 0 ? (
+      {lastSuccessAt !== null || merge ? (
         <div className="mt-auto pt-3 text-[11px] text-text-muted" data-testid="sync-footer">
-          {footer.map((part, i) => (
-            <span key={i}>
-              {i > 0 ? ' · ' : ''}
-              {part}
-            </span>
-          ))}
+          {lastSuccessAt !== null ? (
+            <>
+              Last completed sync{' '}
+              <span className="text-text-secondary">{formatClock(lastSuccessAt, nowMs)}</span>
+              {merge ? '. ' : null}
+            </>
+          ) : null}
+          {merge ? (
+            <>
+              Last received {merge.entriesReceived}{' '}
+              {merge.entriesReceived === 1 ? 'entry' : 'entries'} from{' '}
+              {merge.fromCode ?? merge.fromInstallationId} {atClock(merge.timestamp, nowMs)} ·
+              Manifest entry <span className="font-medium">merge #{formatSeq(merge.index)}</span>
+            </>
+          ) : null}
         </div>
       ) : null}
     </Card>

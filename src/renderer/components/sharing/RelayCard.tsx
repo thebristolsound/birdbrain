@@ -41,7 +41,7 @@ export function RelayCard({ relayUrl, inputRef }: RelayCardProps) {
         ref={inputRef}
         type="text"
         className="font-mono"
-        placeholder="default relays"
+        placeholder="n0’s public relays"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onBlur={save}
@@ -50,7 +50,7 @@ export function RelayCard({ relayUrl, inputRef }: RelayCardProps) {
         }}
       />
       <p className="mt-1.5 text-[11px] text-text-muted">
-        Restart Birdbrain to use a changed relay address.
+        Applies to every Shared Case on this computer, after a restart.
       </p>
       {error ? (
         <p className="mt-1.5 text-[11px] text-danger-fg" data-testid="relay-error">

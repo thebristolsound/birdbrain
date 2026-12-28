@@ -17,7 +17,6 @@ import { InviteDialog, type InviteStart } from '@renderer/components/sharing/Inv
 import { MembersList } from '@renderer/components/sharing/MembersList'
 import { NetworkNotice } from '@renderer/components/sharing/NetworkNotice'
 import { NotSharedCard } from '@renderer/components/sharing/NotSharedCard'
-import { RecoveryCard } from '@renderer/components/sharing/RecoveryCard'
 import { RelayCard } from '@renderer/components/sharing/RelayCard'
 import { RelayUnreachableBanner } from '@renderer/components/sharing/RelayUnreachableBanner'
 import { RevokeDialog, type RevokeTarget } from '@renderer/components/sharing/RevokeDialog'
@@ -57,7 +56,7 @@ export function MembersTab({ caseId }: { caseId: string }) {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
   const { syncNow, createInvite } = useSharingMutations()
-  // Rows read "last seen 2 minutes ago"; one clock keeps them current.
+  // Rows read "last session 2 minutes ago"; one clock keeps them current.
   const nowMs = useTimeTick(30_000)
 
   function onRefusal(code: SharingErrorCode | null) {
@@ -65,7 +64,8 @@ export function MembersTab({ caseId }: { caseId: string }) {
   }
 
   function onSyncOutcome(outcomes: SharingSyncOutcome[]) {
-    const message = syncAttemptMessage(outcomes)
+    const own = members?.members.find((m) => m.installationId === members.installationId)
+    const message = syncAttemptMessage(outcomes, own !== undefined && own.revokedAtIndex !== null)
     setAttemptMessage(message)
     if (message === null) setRelayDownSince(null)
   }
@@ -224,7 +224,6 @@ export function MembersTab({ caseId }: { caseId: string }) {
           relayUrl={settings?.sharingRelayUrl ?? ''}
           inputRef={relayInput}
         />
-        <RecoveryCard />
       </div>
       <RevokeDialog
         caseId={caseId}

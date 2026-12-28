@@ -22,8 +22,8 @@ import { join } from 'path'
 export interface LocalTsa {
   /** PEM of the self-signed root, the `-CAfile` anchor for `openssl ts -verify`. */
   rootPem: string
-  /** Issues a bare DER TimeStampToken over a hex SHA-256 imprint. */
-  issueToken(imprintHex: string): Buffer
+  /** Issues a bare DER TimeStampToken over a hex imprint, SHA-256 unless `digest` says otherwise. */
+  issueToken(imprintHex: string, digest?: 'sha256' | 'sha512'): Buffer
   dispose(): void
 }
 
@@ -129,8 +129,17 @@ export function createLocalTsa(): LocalTsa {
 
   return {
     rootPem: readFileSync(path('root.pem'), 'utf-8'),
-    issueToken(imprintHex: string): Buffer {
-      openssl(['ts', '-query', '-digest', imprintHex, '-sha256', '-cert', '-out', path('req.tsq')])
+    issueToken(imprintHex: string, digest = 'sha256'): Buffer {
+      openssl([
+        'ts',
+        '-query',
+        '-digest',
+        imprintHex,
+        `-${digest}`,
+        '-cert',
+        '-out',
+        path('req.tsq')
+      ])
       openssl([
         'ts',
         '-reply',

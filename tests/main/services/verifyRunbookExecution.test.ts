@@ -7,11 +7,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'fs'
-import { dirname, join } from 'path'
+import { delimiter, dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
 import sharp from 'sharp'
@@ -32,13 +34,14 @@ import { listExhibits } from '@main/services/db/exhibitRepo'
 import { seedUnanchoredDerivedFile } from '../../helpers/mixedKindCase'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
-import { KEY_COMPARISON } from '@main/services/verifyProcedure'
+import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { canonicalStringify } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_OPENSSL } from '../../helpers/openssl'
+import { followByHand } from '../../helpers/imprintByHand'
 import { HAS_JQ, jqIsRequired } from '../../helpers/jq'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
 import {
@@ -232,11 +235,12 @@ const pickCapture = (id: string): RunbookBlock => ({
 function runPlain(
   blocks: RunbookBlock[],
   cwd: string,
-  shell: 'sh' | 'bash' = 'sh'
+  shell: 'sh' | 'bash' = 'sh',
+  options: string[] = []
 ): { status: number; stdout: string } {
   const code = blocks.map((block) => block.code).join('\n')
   try {
-    const stdout = execFileSync(shell, ['-c', code], {
+    const stdout = execFileSync(shell, [...options, '-c', code], {
       cwd,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe']
@@ -586,15 +590,15 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     ).capture
 
   /**
-   * Appends a second timestamp entry over the capture's content hash through the
-   * real append path, so the chain stays genuinely signed and only the entry's
-   * own token is under test. Returns the entry's index.
+   * Appends a timestamp entry naming `hash`, the stamped capture's by default,
+   * through the real append path, so the chain stays genuinely signed and only
+   * the entry's own token is under test. Returns the entry's index.
    */
-  const appendStamp = (tsaToken?: string): number =>
+  const appendStamp = (tsaToken?: string, hash = contentHash): number =>
     appendManifestEntry(join(tempDir, 'captures', caseId), {
       type: 'timestamp',
       caseId,
-      captureContentHash: contentHash,
+      captureContentHash: hash,
       timestamp: '2026-04-05T12:04:00.000Z',
       ...(tsaToken === undefined ? {} : { tsaToken }),
       operatorId: 'op',
@@ -628,6 +632,139 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binaryFails: { name: 'manifest chain', reason: 'Invalid entry shape' }
     }
   }
+
+  // #1517: a token genuinely issued over another digest, which a stamp naming
+  // an exhibit's hash can still carry.
+  const refusedToken = (): Buffer => tsa!.issueToken('f'.repeat(64))
+  const bindingToken = (hash: string): string => tsa!.issueToken(hash).toString('base64')
+
+  /** An unstamped capture of its own page, for a test that decides its stamps. */
+  const ingestUnstamped = (payload = '<html><body>unstamped capture</body></html>') =>
+    ingestDuplicate('https://example.com/unstamped', payload, '2026-04-05T12:03:30.000Z')
+
+  const committedHash = (): string =>
+    listExhibits(caseId).find((e) => e.id === exhibitId)!.contentHash
+
+  /** Points the unsigned index at the bytes now at `path`, or drops its row if they are gone. */
+  const reindexFile = (dir: string, path: string): void => {
+    dropArtifacts(dir, (listed) => listed === path)
+    if (!existsSync(join(dir, path))) return
+    const indexPath = join(dir, 'evidence.json')
+    const evidence = JSON.parse(readFileSync(indexPath, 'utf-8')) as {
+      artifacts: Array<{ path: string; sha256: string; sizeBytes: number }>
+    }
+    const bytes = readFileSync(join(dir, path))
+    evidence.artifacts.push({ path, sha256: sha256(bytes), sizeBytes: bytes.length })
+    writeFileSync(indexPath, JSON.stringify(evidence, null, 2))
+  }
+
+  const removeAnchor = (dir: string): void => {
+    rmSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot), { force: true })
+    reindexFile(dir, PACKAGE_ROOT_FILES.tsaRoot)
+  }
+
+  /** A package whose unstamped capture was given a refused token, then a binding one. */
+  const refusedThenBinding = async (name: string) => {
+    const { id, hash } = await ingestUnstamped()
+    const refused = refusedToken()
+    appendStamp(refused.toString('base64'), hash)
+    const index = appendStamp(bindingToken(hash), hash)
+    return { dir: await exportPackage(name), id, hash, refused, index }
+  }
+
+  /**
+   * A package with a refused token and then two binding ones over one hash. The
+   * serial numbers differ, so the bytes do. The first binding one is enclosed.
+   */
+  const refusedThenTwoBinding = async (name: string, exhibit?: { id: string; hash: string }) => {
+    const { id, hash } = exhibit ?? (await ingestUnstamped())
+    appendStamp(refusedToken().toString('base64'), hash)
+    const first = tsa!.issueToken(hash)
+    const second = tsa!.issueToken(hash)
+    expect(first.equals(second)).toBe(false)
+    const index = appendStamp(first.toString('base64'), hash)
+    appendStamp(second.toString('base64'), hash)
+    const dir = await exportPackage(name)
+    expect(readFileSync(join(dir, 'timestamps', `${id}.tst`)).equals(first)).toBe(true)
+    return { dir, id, hash, index, tokenSha: sha256(first) }
+  }
+
+  // A SHA-256 digest whose bytes are all printable, which asn1parse prints as text.
+  const PRINTABLE_DIGEST = '41'.repeat(32)
+
+  /** A package holding one exhibit, whose only stamp carries `tsaToken`. */
+  const onlyToken = async (
+    name: string,
+    tsaToken: string,
+    kind: 'capture' | 'exhibit' = 'capture'
+  ) => {
+    const { id, hash } =
+      kind === 'capture' ? await ingestUnstamped() : { id: exhibitId, hash: committedHash() }
+    appendStamp(tsaToken, hash)
+    return { dir: await exportPackage(name, { captureIds: [id] }), id, hash }
+  }
+
+  /**
+   * A row for an exhibit with signed string tokens of which none binds. The
+   * selection leaves the stamped capture out, so nothing else in the package
+   * needs a token.
+   */
+  const noBindingTokenRow = (
+    name: string,
+    token: (hash: string) => string,
+    shape: (dir: string, id: string) => void,
+    binaryReason = 'timestamp token file missing',
+    kind: 'capture' | 'exhibit' = 'capture'
+  ): ConformanceRow => {
+    let expected = ''
+    return {
+      name,
+      build: async () => {
+        const hash =
+          kind === 'capture'
+            ? sha256(Buffer.from('<html><body>unstamped capture</body></html>'))
+            : committedHash()
+        const built = await onlyToken(name.replace(/\W+/g, '-'), token(hash), kind)
+        expect(built.hash).toBe(hash)
+        shape(built.dir, built.id)
+        expected =
+          `FAIL [step 6] ${kind} ${built.id}: no signed token attests its content hash ${hash}: ` +
+          'each one that names it attests something else or cannot be read'
+        return built.dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [6],
+      says: () => [expected],
+      saysNot: [
+        'belong only to deleted or out-of-scope captures',
+        'not the token of any signed timestamp entry',
+        'no enclosed file holds those bytes',
+        // What a shell says of a length that is no number, in dash and in bash.
+        'arithmetic expression',
+        'syntax error'
+      ],
+      binaryFails: { name: kind, reason: binaryReason }
+    }
+  }
+
+  /** Guards the reading of a digest whose last byte a text dump can cut off. */
+  const lastByteRow = (byte: string): ConformanceRow => ({
+    name: `a content hash that ends in ${byte}`,
+    build: async () => {
+      let n = 0
+      const page = (): string => `<html><body>page ${n}</body></html>`
+      while (!sha256(Buffer.from(page())).endsWith(byte)) n++
+      const { hash } = await ingestUnstamped(page())
+      expect(hash.endsWith(byte)).toBe(true)
+      appendStamp(bindingToken(hash), hash)
+      return exportPackage(`hash-ends-in-${byte}`)
+    },
+    binary: 'pass',
+    script: 'pass',
+    steps: [],
+    saysNot: ['FAIL']
+  })
 
   const LOOSE_JSON =
     'FAIL [step 4] entry at position 1: Invalid JSON, it holds a value spelled outside the ' +
@@ -1502,6 +1639,273 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         'removing the anchor from a sealed package also edits the index the signed export ' +
         'entry hashes; Package Verification recomputes that packageHash and verify.sh does not'
     },
+    // #1517: both verifiers once took the first token naming an exhibit's hash,
+    // where the packager encloses the first one that attests it.
+    ...(['capture', 'committed exhibit'] as const).flatMap((kind): ConformanceRow[] => {
+      const row = (name: string, ahead: () => string[]): ConformanceRow => {
+        let verified = ''
+        return {
+          name: `${name}, on a ${kind}`,
+          build: async () => {
+            const { id, hash } =
+              kind === 'capture'
+                ? await ingestUnstamped()
+                : { id: exhibitId, hash: committedHash() }
+            for (const token of ahead()) appendStamp(token, hash)
+            appendStamp(bindingToken(hash), hash)
+            verified = `timestamps/${id}.tst: TSA signature verifies to tsa-root.pem over imprint ${hash}`
+            return exportPackage(`${name}-${kind}`.replace(/\W+/g, '-'))
+          },
+          binary: 'pass',
+          script: 'pass',
+          steps: [],
+          says: () => [verified],
+          saysNot: ['FAIL']
+        }
+      }
+      return [
+        row('a refused token ahead of the binding one', () => [refusedToken().toString('base64')]),
+        // Bytes asn1parse rejects, a string that decodes to nothing, an empty
+        // string, and a DER SEQUENCE that holds no digest.
+        row('an unreadable token ahead of the binding one', () => [
+          Buffer.from('not a timestamp token').toString('base64'),
+          '@@@@',
+          '',
+          Buffer.from('3003020101', 'hex').toString('base64')
+        ])
+      ]
+    }),
+    {
+      name: 'a refused token ahead of the binding one, with no enclosed anchor',
+      build: async () => {
+        const { dir } = await refusedThenBinding('refused-first-no-anchor')
+        removeAnchor(dir)
+        return dir
+      },
+      binary: 'fail',
+      script: 'incomplete',
+      steps: [6],
+      says: ['verify.sh: INCOMPLETE'],
+      saysNot: ['FAIL'],
+      binaryFails: {
+        name: 'package hash',
+        reason: 'does not match the packageHash in the signed export entry'
+      },
+      divergence:
+        'removing the anchor from a sealed package also edits the index the signed export ' +
+        'entry hashes; Package Verification recomputes that packageHash and verify.sh does not'
+    },
+    {
+      // A rule that picked the token whose bytes are enclosed would take the
+      // refused one here, and with no anchor nothing after it would object.
+      name: 'a binding token replaced by the refused one',
+      build: async () => {
+        const { dir, id, refused } = await refusedThenBinding('binding-replaced')
+        const path = `timestamps/${id}.tst`
+        expect(readFileSync(join(dir, path)).equals(refused)).toBe(false)
+        writeFileSync(join(dir, path), refused)
+        reindexFile(dir, path)
+        removeAnchor(dir)
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [6],
+      says: ['no enclosed file holds those bytes'],
+      binaryFails: { name: 'capture', reason: 'swapped token' }
+    },
+    noBindingTokenRow(
+      'an exhibit whose only signed token attests another digest',
+      () => refusedToken().toString('base64'),
+      (dir) => {
+        writeFileSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot), localRoot.pem)
+        reindexFile(dir, PACKAGE_ROOT_FILES.tsaRoot)
+      }
+    ),
+    noBindingTokenRow(
+      'an exhibit whose only signed token attests another digest, with no enclosed anchor',
+      () => refusedToken().toString('base64'),
+      removeAnchor
+    ),
+    noBindingTokenRow(
+      'an exhibit whose only signed token attests another digest and is enclosed, with no anchor',
+      () => refusedToken().toString('base64'),
+      (dir, id) => {
+        const stamp = manifestLines(dir).filter(({ type }) => type === 'timestamp')
+        const path = `timestamps/${id}.tst`
+        mkdirSync(join(dir, 'timestamps'), { recursive: true })
+        writeFileSync(join(dir, path), Buffer.from(stamp[stamp.length - 1].tsaToken!, 'base64'))
+        reindexFile(dir, path)
+        removeAnchor(dir)
+      },
+      'timestamp imprint does not bind this capture'
+    ),
+    noBindingTokenRow(
+      'an exhibit whose only signed token is an empty string',
+      () => '',
+      () => {}
+    ),
+    // The script keeps one token per line, and the schema lets a tsaToken hold
+    // any string: what follows a line break is never a token of its own.
+    noBindingTokenRow(
+      'a token string whose second line spells a binding record',
+      (hash) => `AAAA\n${hash} ${bindingToken(hash)}`,
+      () => {}
+    ),
+    {
+      name: 'a binding token wrapped over several lines',
+      build: async () => {
+        const { hash } = await ingestUnstamped()
+        appendStamp(bindingToken(hash).replace(/(.{64})/g, '$1\r\n'), hash)
+        return exportPackage('wrapped-token')
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      saysNot: ['FAIL']
+    },
+    {
+      // asn1parse fails on the tail; the package verifier and openssl ts read past it.
+      name: 'a binding token with bytes after its end',
+      build: async () => {
+        const { hash } = await ingestUnstamped()
+        const tailed = Buffer.concat([tsa!.issueToken(hash), Buffer.from('\n')])
+        appendStamp(tailed.toString('base64'), hash)
+        return exportPackage('tailed-token')
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      saysNot: ['FAIL']
+    },
+    // What is read past is a tail and never a missing end, with or without
+    // bytes standing where the end was.
+    noBindingTokenRow(
+      'an exhibit whose only signed token is cut short',
+      (hash) => tsa!.issueToken(hash).subarray(0, 1000).toString('base64'),
+      () => {}
+    ),
+    noBindingTokenRow(
+      'an exhibit whose only signed token is cut short and filled with zeros',
+      (hash) => {
+        const token = tsa!.issueToken(hash)
+        return Buffer.from(token).fill(0, 1000).toString('base64')
+      },
+      () => {}
+    ),
+    // asn1parse prints this one's imprint before it reaches the cut, because the
+    // values around the imprint state no length. So the failed read has to decide.
+    noBindingTokenRow(
+      'an exhibit whose only signed token has indefinite lengths and is cut short',
+      (hash) => {
+        const token = tsa!.issueToken(hash)
+        // SEQUENCE { OID, [0] { SEQUENCE { ..., each opened by a tag and a 3-byte length.
+        const opened = [token.subarray(0, 2), token.subarray(15, 17), token.subarray(19, 21)]
+        expect(opened.map((tag) => tag.toString('hex'))).toEqual(['3082', 'a082', '3082'])
+        return Buffer.concat([
+          Buffer.from('3080', 'hex'),
+          token.subarray(4, 15),
+          Buffer.from('a0803080', 'hex'),
+          token.subarray(23, 1000)
+        ]).toString('base64')
+      },
+      () => {}
+    ),
+    {
+      // The package verifier and the packager compare the hash an entry names
+      // exactly, so none of these names the capture. The last one would start a
+      // record of its own if its line break reached the script's list.
+      name: 'binding tokens whose entries name the hash with white space in it',
+      build: async () => {
+        const { id, hash } = await ingestUnstamped()
+        const token = bindingToken(hash)
+        const spaced = [
+          `${hash}\n`,
+          `${hash}\t`,
+          ` ${hash}`,
+          `${hash.slice(0, 8)} ${hash.slice(8)}`
+        ]
+        for (const named of [...spaced, `x\n${hash} ${token}`]) appendStamp(token, named)
+        const dir = await exportPackage('spaced-hash')
+        expect(existsSync(join(dir, 'timestamps', `${id}.tst`))).toBe(false)
+        return dir
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      saysNot: ['FAIL']
+    },
+    noBindingTokenRow(
+      'a committed exhibit whose only signed token attests another digest',
+      () => refusedToken().toString('base64'),
+      () => {},
+      'timestamp token file missing',
+      'exhibit'
+    ),
+    // asn1parse prints these 64 bytes as text, which spells the content hash.
+    // With no anchor, nothing after the reading of the imprint would object.
+    noBindingTokenRow(
+      'a token over a SHA-512 digest that spells the content hash in ASCII, with no anchor',
+      (hash) => tsa!.issueToken(Buffer.from(hash).toString('hex'), 'sha512').toString('base64'),
+      removeAnchor
+    ),
+    {
+      // The other side of that refusal: a SHA-256 digest of 32 printable bytes
+      // is printed as text too, so the script reads no imprint from a token that
+      // does attest it. No file with such a digest can be made for a test, so
+      // the entry names one that is absent and both verifiers fail in step 5.
+      // Step 6 is what the refusal adds.
+      name: 'a token over a digest of 32 printable bytes, which the script cannot read',
+      build: () => {
+        appendManifestEntry(join(tempDir, 'captures', caseId), {
+          type: 'exhibit',
+          exhibitId: 'printable-digest',
+          caseId,
+          kind: 'document',
+          origin: 'manual-upload',
+          name: 'printable.pdf',
+          exhibitNumber: 99,
+          path: `${caseId}/documents/printable-digest.pdf`,
+          contentHash: PRINTABLE_DIGEST,
+          sizeBytes: 1,
+          timestamp: '2026-04-05T12:03:00.000Z',
+          operatorId: 'op',
+          operatorName: 'Test Operator',
+          toolVersion: '0.1.0'
+        })
+        appendStamp(bindingToken(PRINTABLE_DIGEST), PRINTABLE_DIGEST)
+        return exportPackage('printable-digest')
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [5, 6],
+      says: [
+        `exhibit printable-digest: no signed token attests its content hash ${PRINTABLE_DIGEST}`
+      ],
+      binaryFails: { name: 'exhibit printable-digest', reason: 'documents/printable-digest.pdf' }
+    },
+    // The rule is the first token that attests the hash, not any of them.
+    ...(['capture', 'committed exhibit'] as const).map((kind): ConformanceRow => {
+      let verified = ''
+      return {
+        name: `a refused token and then two binding ones, on a ${kind}`,
+        build: async () => {
+          const { dir, id, hash } = await refusedThenTwoBinding(
+            `two-binding-${kind}`.replace(/\W+/g, '-'),
+            kind === 'capture' ? undefined : { id: exhibitId, hash: committedHash() }
+          )
+          verified = `timestamps/${id}.tst: TSA signature verifies to tsa-root.pem over imprint ${hash}`
+          return dir
+        },
+        binary: 'pass',
+        script: 'pass',
+        steps: [],
+        says: () => [verified],
+        saysNot: ['FAIL']
+      }
+    }),
+    lastByteRow('00'),
+    lastByteRow('20'),
     // #853 on the shell surface. The binary FAILs a v2 package whose export entry
     // was deleted; verify.sh ships inside the same zip, so a silent `[ -f ]`
     // would have the two enclosed verifiers disagree about the same file.
@@ -1683,6 +2087,417 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       expect(listUnsigned(dir).status).not.toBe(0)
     })
   })
+
+  /** The one block of `text` that reads a token's imprint. */
+  const imprintBlock = (text: string): RunbookBlock => {
+    const blocks = extractRunbookBlocks(text).filter(({ code }) => code.includes('asn1parse'))
+    expect(blocks).toHaveLength(1)
+    return blocks[0]
+  }
+
+  /** Runs `block` over `hash`. runPlain fills no placeholder, so the hash goes in first. */
+  const runOver = (
+    block: RunbookBlock,
+    target: string,
+    hash: string,
+    shell: 'sh' | 'bash' = 'sh',
+    options: string[] = []
+  ): { status: number; stdout: string } =>
+    runPlain(
+      [{ ...block, code: block.code.split('<contentHash>').join(hash) }],
+      target,
+      shell,
+      options
+    )
+
+  /**
+   * Copies of `dir` whose manifest is missing, is empty, holds a line that is
+   * not JSON, and is missing beside a member chain with the same entries.
+   */
+  const brokenChains = (
+    dir: string
+  ): Record<'missing' | 'empty' | 'unreadable' | 'memberOnly', string> => {
+    const copyOf = (name: string): string => {
+      const copy = `${dir}-${name}`
+      cpSync(dir, copy, { recursive: true })
+      return copy
+    }
+    const missing = copyOf('missing')
+    rmSync(join(missing, 'manifest.jsonl'))
+    const empty = copyOf('empty')
+    writeFileSync(join(empty, 'manifest.jsonl'), '')
+    const unreadable = copyOf('unreadable')
+    appendFileSync(join(unreadable, 'manifest.jsonl'), 'not json\n')
+    const memberOnly = copyOf('member-only')
+    cpSync(join(memberOnly, 'manifest.jsonl'), join(memberOnly, memberChainPath('other')))
+    rmSync(join(memberOnly, 'manifest.jsonl'))
+    return { missing, empty, unreadable, memberOnly }
+  }
+
+  /** Exports the case again with two tokens naming the committed exhibit, neither binding it. */
+  const unattestedPackage = (name: string): Promise<string> => {
+    appendStamp(refusedToken().toString('base64'), committedHash())
+    appendStamp(Buffer.from('no token').toString('base64'), committedHash())
+    return exportPackage(name)
+  }
+
+  it.skipIf(!RUNS)(
+    "the runbook's imprint block prints the first token that attests the hash and fails when none does",
+    async () => {
+      const { dir, id, hash, index } = await refusedThenBinding('imprint-block')
+      const enclosed = sha256(readFileSync(join(dir, 'timestamps', `${id}.tst`)))
+      const { missing, empty, unreadable, memberOnly } = brokenChains(dir)
+      const refusedHash = committedHash()
+      const unattested = await unattestedPackage('imprint-block-unattested')
+      const block = imprintBlock(readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8'))
+
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runOver(block, dir, hash, shell)).toEqual({
+          status: 0,
+          stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${enclosed}\n`
+        })
+        const FAILING = [
+          [unattested, refusedHash, `NO TOKEN ATTESTS ${refusedHash}: 2 signed token(s) name it\n`],
+          [dir, refusedHash, `no signed token names ${refusedHash}\n`],
+          [missing, hash, 'CHAIN MISSING OR EMPTY: manifest.jsonl\n'],
+          [empty, hash, 'CHAIN MISSING OR EMPTY: manifest.jsonl\n'],
+          [unreadable, hash, 'CHAIN UNREADABLE: manifest.jsonl\n'],
+          [
+            memberOnly,
+            hash,
+            'CHAIN MISSING OR EMPTY: manifest.jsonl\n' +
+              `${memberChainPath('other')} entry ${index} attests ${hash}; ` +
+              `its token has SHA-256 ${enclosed}\n`
+          ]
+        ]
+        for (const [target, forHash, stdout] of FAILING) {
+          expect(runOver(block, target, forHash, shell)).toEqual({ status: 1, stdout })
+        }
+      }
+    }
+  )
+
+  it.skipIf(!RUNS)(
+    "the runbook's imprint block prints only the first of two tokens that attest the hash",
+    async () => {
+      const { dir, hash, index, tokenSha } = await refusedThenTwoBinding('imprint-block-two')
+      const block = imprintBlock(readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8'))
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runOver(block, dir, hash, shell)).toEqual({
+          status: 0,
+          stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+        })
+      }
+    }
+  )
+
+  // zsh stops at a file pattern that matches nothing, as bash does under failglob. Most
+  // packages hold no member chain, so a pattern there hid the token of a stamped exhibit.
+  // At a zsh prompt, history expansion rewrites the `[!0-9+]` of the recipe as well, so
+  // both documents have to send the reader to a file.
+  it.skipIf(!RUNS)(
+    'both imprint blocks find the token where an unmatched file pattern is an error',
+    async () => {
+      const { dir, hash, index, refused } = await refusedThenBinding('failglob')
+      expect(
+        readdirSync(dir).filter((name) => /^(manifest\..+\.jsonl|lineage)$/.test(name))
+      ).toEqual([])
+      const tokenSha = sha256(Buffer.from(manifestLines(dir)[index].tsaToken!, 'base64'))
+      const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      const failglob = ['-O', 'failglob']
+      expect(runOver(imprintBlock(runbook), dir, hash, 'bash', failglob)).toEqual({
+        status: 0,
+        stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+      })
+      expect(runOver(imprintBlock(page), dir, hash, 'bash', failglob)).toEqual({
+        status: 0,
+        stdout:
+          `manifest.jsonl entry ${index - 1}: imprint ${'f'.repeat(64)}, ` +
+          `token SHA-256 ${sha256(refused)}\n` +
+          `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}\n`
+      })
+      for (const text of [runbook, page]) {
+        expect(text.replace(/\s+/g, ' ')).toContain('run `sh <file>` in the package directory')
+      }
+    }
+  )
+
+  // A chain `find` did not list is a chain nobody read, so neither a token found in the
+  // Owner's chain nor "no signed token names" is an answer over the package.
+  it.skipIf(!RUNS)('both imprint blocks fail when find cannot list the chains', async () => {
+    const { dir, hash, index, tokenSha } = await refusedThenTwoBinding('find-fails')
+    const unnamed = committedHash()
+    for (const [path, found] of [
+      [
+        join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
+        `entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+      ],
+      [
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        `entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}\n`
+      ]
+    ]) {
+      const block = imprintBlock(readFileSync(path, 'utf-8'))
+      const failing = { ...block, code: `find() { return 1; }\n${block.code}` }
+      for (const shell of ['sh', 'bash'] as const) {
+        const read = runOver(failing, dir, hash, shell)
+        expect(read.status, path).toBe(1)
+        expect(read.stdout).toMatch(/^CHAINS NOT LISTED: find failed\n/)
+        expect(read.stdout).toContain(`manifest.jsonl ${found}`)
+        expect(runOver(failing, dir, unnamed, shell), path).toEqual({
+          status: 1,
+          stdout: 'CHAINS NOT LISTED: find failed\n'
+        })
+      }
+    }
+  })
+
+  // Shapes an export can produce, or that differ from one only in their token, each
+  // through both programs and the timestamp step of both documents.
+  describe('a token that does not attest the hash ahead of the one that does', () => {
+    interface Shape {
+      name: string
+      ahead: () => string
+      binding?: (hash: string) => string
+      /** Exports under a non-default authority, which encloses no root. */
+      withoutRoot?: true
+      damage?: (dir: string, id: string) => void
+      binary: BinaryVerdict
+      script: ScriptVerdict
+      says: string
+      byHand: 'pass' | 'fail' | 'incomplete'
+    }
+    let otherTsa: LocalTsa | null = null
+
+    beforeAll(() => {
+      if (RUNS) otherTsa = createLocalTsa()
+    })
+
+    afterAll(() => otherTsa?.dispose())
+
+    const refused = (): string => refusedToken().toString('base64')
+    const NO_ROOT = {
+      withoutRoot: true,
+      binary: 'pass',
+      script: 'incomplete',
+      says: 'INCOMPLETE [step 6]',
+      byHand: 'incomplete'
+    } as const
+    const SHAPES: Shape[] = [
+      { name: 'a refused token, from a non-default authority', ahead: refused, ...NO_ROOT },
+      { name: 'an empty token, from a non-default authority', ahead: () => '', ...NO_ROOT },
+      {
+        name: 'an empty token, with the file of the binding one missing',
+        ahead: () => '',
+        damage: (dir, id) => {
+          rmSync(join(dir, 'timestamps', `${id}.tst`))
+          reindexFile(dir, `timestamps/${id}.tst`)
+        },
+        binary: 'fail',
+        script: 'fail',
+        says: 'no enclosed file holds those bytes',
+        byHand: 'fail'
+      },
+      {
+        // Package Verification checks no TSA signature, so it passes this one by design.
+        name: 'an empty token, with the binding one signed by another authority',
+        ahead: () => '',
+        binding: (hash) => otherTsa!.issueToken(hash).toString('base64'),
+        binary: 'pass',
+        script: 'fail',
+        says: 'TSA signature does not verify to tsa-root.pem',
+        byHand: 'fail'
+      }
+    ]
+
+    for (const { name, ahead, binding = bindingToken, withoutRoot, damage, ...row } of SHAPES) {
+      it.skipIf(!RUNS)(`gives each checker's verdict on ${name}`, async () => {
+        const { id, hash } = await ingestUnstamped()
+        appendStamp(ahead(), hash)
+        const token = binding(hash)
+        appendStamp(token, hash)
+        const bundled = localRoot.pem
+        let dir: string
+        try {
+          if (withoutRoot) {
+            localRoot.pem = ''
+            updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
+          }
+          // The other stamped capture stays out: with no root it is INCOMPLETE by itself.
+          dir = await exportPackage(name.replace(/\W+/g, '-'), { captureIds: [id] })
+        } finally {
+          localRoot.pem = bundled
+        }
+        expect(existsSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))).toBe(!withoutRoot)
+        expect(readFileSync(join(dir, 'timestamps', `${id}.tst`)).toString('base64')).toBe(token)
+        damage?.(dir, id)
+
+        const { binary, script, scriptSteps, scriptOutput } = checkConformance(dir)
+        expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+          binary: row.binary,
+          script: row.script,
+          scriptSteps: [6]
+        })
+        expect(scriptOutput).toContain(row.says)
+        const page = join(process.cwd(), 'website/content/docs/threat-model.mdx')
+        if (withoutRoot) {
+          // followByHand says "incomplete" by its own code, so the page has to say it as well.
+          expect(readFileSync(page, 'utf-8').replace(/\s+/g, ' ')).toContain(
+            'Until you do, this check is incomplete, not failed.'
+          )
+        }
+        for (const document of [join(dir, PACKAGE_ROOT_FILES.verifyRunbook), page]) {
+          const { verdict, taken } = followByHand(readFileSync(document, 'utf-8'), dir, hash)
+          expect({ verdict, taken }, document).toEqual({
+            verdict: row.byHand,
+            taken: [sha256(Buffer.from(token, 'base64'))]
+          })
+        }
+      })
+    }
+  })
+
+  // The export encloses the root by the setting it runs under, whatever authority signed.
+  it.skipIf(!RUNS)(
+    'both documents send a reader with no root to the authority that signed the token',
+    async () => {
+      const { id, hash } = await ingestUnstamped()
+      appendStamp(bindingToken(hash), hash)
+      const bundled = localRoot.pem
+      let dir: string
+      try {
+        localRoot.pem = ''
+        updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
+        dir = await exportPackage('setting-changed', { captureIds: [id] })
+      } finally {
+        localRoot.pem = bundled
+      }
+      const root = join(dir, PACKAGE_ROOT_FILES.tsaRoot)
+      expect(existsSync(root)).toBe(false)
+      const documents = [
+        join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
+        join(process.cwd(), 'website/content/docs/threat-model.mdx')
+      ].map((path) => readFileSync(path, 'utf-8'))
+      for (const text of documents) {
+        const flat = text.replace(/\s+/g, ' ')
+        expect(flat).toContain(
+          'If `tsa-root.pem` is absent, Birdbrain was set to a non-default authority at export'
+        )
+        expect(flat).toMatch(
+          /(Get|obtain) the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
+        )
+        expect(flat).toContain('Never use `tsa-intermediates.pem` as `-CAfile`')
+      }
+      // The signing authority's root, supplied by the reader, is the one that settles it.
+      writeFileSync(root, bundled)
+      for (const text of documents) expect(followByHand(text, dir, hash).verdict).toBe('pass')
+    }
+  )
+
+  // The schema lets a tsaToken hold any string. verify.sh and the page drop every
+  // character up to code 32 from it, so the by-hand block has to as well.
+  it.skipIf(!RUNS)(
+    'reads a token with a control character in it as verify.sh does, by hand and on the page',
+    async () => {
+      const controls = Array.from({ length: 33 }, (_, code) => String.fromCharCode(code)).join('')
+      const { hash } = await ingestUnstamped()
+      const token = bindingToken(hash)
+      const index = appendStamp(`${token.slice(0, 40)}${controls}${token.slice(40)}`, hash)
+      const dir = await exportPackage('control-characters')
+      expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
+
+      const tokenSha = sha256(Buffer.from(token, 'base64'))
+      const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runOver(imprintBlock(runbook), dir, hash, shell)).toEqual({
+          status: 0,
+          stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+        })
+        expect(runOver(imprintBlock(page), dir, hash, shell)).toEqual({
+          status: 0,
+          stdout: `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}\n`
+        })
+      }
+    }
+  )
+
+  // The threat model page prints the same reading for a package whose own
+  // VERIFY.md has the old step.
+  it.skipIf(!RUNS)(
+    "the threat model page's block lists each token's imprint and fails when none attests the hash",
+    async () => {
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      const block = imprintBlock(page)
+      expect(block.code).toContain(VERIFY_RECIPES.tokenImprint)
+
+      const { dir, id, hash, index, refused } = await refusedThenBinding('page-block')
+      const enclosed = sha256(readFileSync(join(dir, 'timestamps', `${id}.tst`)))
+      const listed =
+        `manifest.jsonl entry ${index - 1}: imprint ${'f'.repeat(64)}, ` +
+        `token SHA-256 ${sha256(refused)}\n` +
+        `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${enclosed}\n`
+      const { missing, empty, unreadable, memberOnly } = brokenChains(dir)
+
+      const wrapped = await ingestUnstamped('<html><body>wrapped token</body></html>')
+      const wrappedIndex = appendStamp(
+        bindingToken(wrapped.hash).replace(/(.{64})/g, '$1\r\n'),
+        wrapped.hash
+      )
+      const refusedHash = committedHash()
+      const later = await unattestedPackage('page-block-later')
+      const wrappedToken = sha256(readFileSync(join(later, 'timestamps', `${wrapped.id}.tst`)))
+
+      const NO_CHAIN = 'CHAIN MISSING, EMPTY OR UNREADABLE: manifest.jsonl\n'
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runOver(block, dir, hash, shell)).toEqual({ status: 0, stdout: listed })
+        expect(runOver(block, later, wrapped.hash, shell)).toEqual({
+          status: 0,
+          stdout:
+            `manifest.jsonl entry ${wrappedIndex}: imprint ${wrapped.hash}, ` +
+            `token SHA-256 ${wrappedToken}\n`
+        })
+        const unattested = runOver(block, later, refusedHash, shell)
+        expect(unattested.status).toBe(1)
+        expect(unattested.stdout).toMatch(
+          new RegExp(
+            `^manifest\\.jsonl entry \\d+: imprint f{64}, .*\n` +
+              `manifest\\.jsonl entry \\d+: imprint unreadable, .*\n` +
+              `NO TOKEN ATTESTS ${refusedHash}\n$`
+          )
+        )
+        for (const target of [missing, empty]) {
+          expect(runOver(block, target, hash, shell)).toEqual({
+            status: 1,
+            stdout: NO_CHAIN
+          })
+        }
+        expect(runOver(block, unreadable, hash, shell)).toEqual({
+          status: 1,
+          stdout: `CHAIN UNREADABLE: manifest.jsonl\n${listed}`
+        })
+        expect(runOver(block, memberOnly, hash, shell)).toEqual({
+          status: 1,
+          stdout: NO_CHAIN + listed.replaceAll('manifest.jsonl', memberChainPath('other'))
+        })
+        // An exhibit nobody stamped makes no claim, which is not a failure of the package.
+        expect(runOver(block, dir, refusedHash, shell)).toEqual({
+          status: 1,
+          stdout: `no signed token names ${refusedHash}\n`
+        })
+      }
+    }
+  )
 
   // #2614: INCOMPLETE comes first, and step 2 still says what the chain lacks.
   // The Birdbrain verifier cannot open the package at all.
@@ -2332,16 +3147,67 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     })
   })
 
-  it.skipIf(!RUNS)('exits 2 rather than passing when a required tool is missing', () => {
-    const empty = mkdtempSync(join(tmpdir(), 'bb-no-tools-'))
+  /** Runs verify.sh in `dir` with `tools` and nothing else on its PATH. */
+  const runWithTools = (dir: string, tools: string[]): ReturnType<typeof runVerifyScript> => {
+    const bin = mkdtempSync(join(tmpdir(), 'bb-tools-'))
     try {
-      const run = runVerifyScript(packageDir, { env: { PATH: empty } })
-      expect(run.status).toBe(2)
-      expect(run.output).toContain('was not found on PATH')
-      expect(run.output).not.toContain('PASS')
+      for (const tool of tools) {
+        const found = (process.env.PATH ?? '')
+          .split(delimiter)
+          .map((entry) => join(entry, tool))
+          .find((path) => existsSync(path))
+        if (found) symlinkSync(found, join(bin, tool))
+      }
+      return runVerifyScript(dir, { env: { PATH: bin } })
     } finally {
-      rmSync(empty, { recursive: true, force: true })
+      rmSync(bin, { recursive: true, force: true })
     }
+  }
+
+  // The tools the script says it needs, which verifyScriptTools.test.ts holds
+  // equal to the tools its text runs.
+  const DECLARED = VERIFY_SCRIPT.match(/: needs (.*)\.\\n' >&2/)![1]
+    .replace(' (or shasum)', '')
+    .split(', ')
+
+  // #1517: a token with bytes after its end takes the longest way through the
+  // reading of an imprint. An undeclared tool there turned a pass into a FAIL.
+  it.skipIf(!RUNS)('needs no tool it does not name to pass a package', async () => {
+    const { hash } = await ingestUnstamped()
+    const tailed = Buffer.concat([tsa!.issueToken(hash), Buffer.from('\n')])
+    appendStamp(tailed.toString('base64'), hash)
+    const dir = await exportPackage('declared-tools')
+    const run = runWithTools(dir, DECLARED)
+    expect(run.status, run.output).toBe(0)
+    expect(run.stderr).not.toContain('not found')
+
+    // The shell's message is on stderr and need not change the status, so the
+    // same package with a call to a tool nobody declares has to show it.
+    const path = join(dir, PACKAGE_ROOT_FILES.verifyScript)
+    const text = readFileSync(path, 'utf-8')
+    writeFileSync(path, text.replace(/^(#!.*\n)/, '$1undeclared-tool || :\n'))
+    reindexFile(dir, PACKAGE_ROOT_FILES.verifyScript)
+    const undeclared = runWithTools(dir, DECLARED)
+    expect(undeclared.status, undeclared.output).toBe(0)
+    expect(undeclared.stderr).toMatch(/undeclared-tool.*not found/)
+  })
+
+  it.skipIf(!RUNS)('exits 2 rather than passing when any required tool is missing', () => {
+    for (const missing of DECLARED.filter((tool) => !tool.startsWith('sha'))) {
+      const run = runWithTools(
+        packageDir,
+        DECLARED.filter((tool) => tool !== missing)
+      )
+      expect(run.status, missing).toBe(2)
+      expect(run.output).toContain(`required tool "${missing}" was not found on PATH`)
+      expect(run.output).not.toContain('PASS')
+    }
+    const noDigest = runWithTools(
+      packageDir,
+      DECLARED.filter((tool) => !tool.startsWith('sha'))
+    )
+    expect(noDigest.status).toBe(2)
+    expect(noDigest.output).toContain('required tool "sha256sum" was not found on PATH')
   })
 
   it.skipIf(!RUNS)('exits 2 when what surrounds it is not an evidence package', () => {

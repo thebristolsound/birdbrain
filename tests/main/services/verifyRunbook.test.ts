@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { fingerprintPem } from '@main/services/sharing/joinHandshake'
-import { KEY_COMPARISON } from '@main/services/verifyProcedure'
+import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
@@ -268,11 +268,24 @@ describe('what the verification documents say a check proves', () => {
   })
 
   // #2604: the token a second exhibit with the same bytes was stamped with is never read.
-  it('says that only the first signed token over a shared Content Hash is checked', () => {
+  // #1517: the first token whose imprint is the hash, not the first that names it.
+  it('says that only the first token whose imprint is a shared Content Hash is checked', () => {
     expect(runbook).toContain(
-      'When two exhibits share a Content Hash, this step checks only the first signed token over ' +
-        'that hash, by hand and in `verify.sh`: a second signed token over it is not verified.'
+      'When two exhibits share a Content Hash, this step checks only the first signed token ' +
+        'whose imprint is that hash, by hand and in `verify.sh`: a later one is not verified.'
     )
+  })
+
+  it('says that a hash whose signed tokens all attest something else is a failure', () => {
+    expect(runbook).toContain(
+      'A content hash with signed tokens of which none has that hash as its imprint is a failure'
+    )
+  })
+
+  // LibreSSL cuts trailing 00 and 20 bytes from the text dump of `ts -reply`.
+  it("reads a token's imprint without openssl ts -reply", () => {
+    expect(VERIFY_RECIPES.tokenImprint).toContain('asn1parse')
+    expect(VERIFY_RECIPES.tokenImprint).not.toContain('ts -reply')
   })
 
   // No package encloses a verifier binary (#847).

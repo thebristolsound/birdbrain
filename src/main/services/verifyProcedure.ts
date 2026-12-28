@@ -106,5 +106,36 @@ export const VERIFY_RECIPES = {
   // A stamp of either subject whose tsaToken is present and not a string (#1725).
   // The entry schema rejects it, null included, so has() and not a null test.
   malformedTokenFilter:
-    'select(.type == "timestamp" and has("tsaToken") and (.tsaToken | type) != "string")'
+    'select(.type == "timestamp" and has("tsaToken") and (.tsaToken | type) != "string")',
+  // Prints the message imprint of the token file $1, in lower case, with $2 as
+  // scratch, and fails on a file that yields none (#1517). The first OCTET
+  // STRING of a token is its TSTInfo, and the first one of that is the imprint.
+  // Not `openssl ts -reply -text`: LibreSSL cuts trailing 00 and 20 bytes there.
+  // asn1parse prints an OCTET STRING whose bytes are all printable as text, not
+  // hex. That form is refused, or 64 bytes of ASCII hex would read as a digest.
+  // parse_der reads one DER value. asn1parse fails on bytes after its end, which
+  // the package verifier and `openssl ts -verify` ignore, so a failed read is
+  // tried once more over the length the value's own header states. A value cut
+  // short has no such header line, or one that states no length, and fails.
+  tokenImprint: [
+    'parse_der() { # output file, asn1parse arguments',
+    '  parsed_to=$1; shift',
+    '  openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return',
+    '  read -r extent <"$parsed_to" || return 1',
+    '  extent=${extent#*hl=}; extent=${extent%% cons:*}',
+    '  extent="${extent%% *}+${extent##*[ =]}"',
+    '  case "$extent" in *[!0-9+]* | +* | *+) return 1 ;; esac',
+    '  openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null',
+    '}',
+    'token_imprint() { # token file, scratch file',
+    '  parse_der "$2" -in "$1" || return 1',
+    '  octets=$(grep -m1 "OCTET STRING" "$2") || return 1',
+    '  offset=${octets%%:*}',
+    '  parse_der "$2" -in "$1" -strparse "${offset##* }" || return 1',
+    '  octets=$(grep -m1 "OCTET STRING" "$2") || return 1',
+    '  octets=${octets#*:*:}',
+    '  case "${octets%%:*}" in *"[HEX DUMP]") ;; *) return 1 ;; esac',
+    '  printf "%s\\n" "${octets#*:}" | tr A-F a-f',
+    '}'
+  ].join('\n')
 }

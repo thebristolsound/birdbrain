@@ -39,7 +39,7 @@ import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
-import { canonicalStringify } from '@shared/verify'
+import { canonicalStringify, packageHash } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { followByHand } from '../../helpers/imprintByHand'
@@ -98,7 +98,11 @@ import {
   writeManifest
 } from '../../helpers/unsignedChain'
 import { getPublicKeyPem } from '@main/services/signingKey'
-import { CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
+import {
+  CaptureInventorySchema,
+  EvidencePackageSchema,
+  ScrollToLoadRecordSchema
+} from '@shared/schemas'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
 // sessions share the cores, and a timeout here turns a local preflight into a false fail.
@@ -556,6 +560,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     binaryFails?: { name: string; reason: string; only?: true }
     /** Whether VERIFY.md's export-entry block passes the package. Not run when absent. */
     block?: 'pass' | 'fail'
+    /** The whole of what that block prints. */
+    blockSays?: string
     divergence?: string
   }
 
@@ -1059,6 +1065,12 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
   const scriptSays = (name: string): string =>
     `   export-entry.json is the first entry of the chain: ${signedFor(join(tempDir, name))}. ` +
     'Compare both with what you were told about the Case: evidence.json is unsigned.\n'
+  /** Why step 5 and the block fail a list of files that is not the one the entry signed. */
+  const HASH_MISMATCH =
+    'FAIL [step 5] the list of files in evidence.json does not match the Package Hash that ' +
+    'export-entry.json signed, so this is not the package that entry was signed for\n'
+  const HASH_MISMATCH_BLOCK =
+    'PACKAGE HASH MISMATCH: the list of files in evidence.json is not the one export-entry.json signed\n'
   const editIndex = (dir: string, edit: (index: Record<string, unknown>) => void): void => {
     const path = join(dir, 'evidence.json')
     const index = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
@@ -2256,7 +2268,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'pass',
       steps: [],
       says: () => [scriptSays('no-evidence')],
-      saysNot: ['FAIL']
+      saysNot: ['FAIL'],
+      block: 'pass'
     },
     {
       name: 'the package of a Case that holds only a Staging Pool file',
@@ -2265,7 +2278,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'pass',
       steps: [],
       says: () => [scriptSays('staging-only')],
-      saysNot: ['FAIL']
+      saysNot: ['FAIL'],
+      block: 'pass'
     },
     {
       // The manifest holds the first export's entry, so it is not empty.
@@ -2317,8 +2331,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binaryFails: { name: 'evidence.json exhibits', reason: 'absent from the verified manifest' }
     },
     {
-      // What remains: only the Package Hash the entry signed tells this package from the one
-      // the Case's first export wrote.
+      // Only the Package Hash the entry signed tells this package from the one the Case's
+      // first export wrote.
       name: "an emptied package with the Case's first export entry and every trace removed",
       build: async () => {
         await emptiedToFirstExport()
@@ -2330,12 +2344,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         return dir
       },
       binary: 'fail',
-      script: 'pass',
-      steps: [],
-      says: () => [scriptSays('emptied-first')],
-      saysNot: ['FAIL'],
-      binaryFails: { name: 'package hash', reason: 'does not match the packageHash' },
-      divergence: 'verify.sh does not recompute the Package Hash'
+      script: 'fail',
+      steps: [5],
+      says: [HASH_MISMATCH],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
+      block: 'fail',
+      blockSays: HASH_MISMATCH_BLOCK
     },
     {
       name: "the first emptied package, its index's exhibit rows removed and a page still enclosed",
@@ -2383,9 +2398,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       saysNot: [NO_EVIDENCE],
       binaryFails: { name: 'export entry', reason: 'evidence.json names no Case' }
     },
-    // Three records of what remains, not rules: a change that makes a checker notice one fails here.
     {
-      // Every checker reads the files the index lists, and none compares the folder with it.
+      // A record of what remains, not a rule: every checker reads the files the index lists, and
+      // none compares the folder with it.
       name: 'the package of a Case that held no evidence beside a page the index does not list',
       build: () =>
         editedNoEvidence('unlisted-page', (dir) => {
@@ -2411,15 +2426,16 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         return dir
       },
       binary: 'fail',
-      script: 'pass',
-      steps: [],
-      says: () => [scriptSays('emptied-first')],
-      saysNot: ['FAIL'],
+      script: 'fail',
+      steps: [5],
+      says: [HASH_MISMATCH],
+      saysNot: [NO_EVIDENCE],
       binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
-      block: 'pass',
-      divergence: 'verify.sh looks for a page only in a subfolder, and recomputes no Package Hash'
+      block: 'fail',
+      blockSays: HASH_MISMATCH_BLOCK
     },
     {
+      // The same record, for the one folder the checkers do list.
       name: 'the package of a Case that held no evidence beside a plain file under lineage',
       build: () =>
         editedNoEvidence('lineage-file', (dir) => {
@@ -2449,7 +2465,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       block: 'fail'
     },
     {
-      // The index is unsigned, so the line states the signed Case and time for a reader to judge.
+      // The index is unsigned, so the Case both files name says nothing about the files.
       name: "that emptied package, its index edited to name the other entry's Case",
       build: async () => {
         const dir = await emptiedToOtherCase('emptied-relabelled')
@@ -2458,12 +2474,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         return dir
       },
       binary: 'fail',
-      script: 'pass',
-      steps: [],
-      says: () => [scriptSays('emptied-relabelled-other')],
-      saysNot: ['FAIL'],
-      binaryFails: { name: 'package hash', reason: 'does not match the packageHash' },
-      divergence: 'verify.sh does not recompute the Package Hash'
+      script: 'fail',
+      steps: [5],
+      says: [HASH_MISMATCH],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
+      block: 'fail',
+      blockSays: HASH_MISMATCH_BLOCK
     },
     {
       name: 'the package of a Case that held no evidence beside an empty lineage folder',
@@ -2533,6 +2550,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           const { status, stdout } = runPlain([exportEntryBlock()], dir)
           expect(status === 0 ? 'pass' : 'fail', stdout).toBe(row.block)
           expect(stdout.includes(NO_EVIDENCE), stdout).toBe(row.block === 'pass')
+          if (row.blockSays) expect(stdout).toBe(row.blockSays)
         }
       })
     }
@@ -2658,6 +2676,144 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       })
       expect(verifyEvidencePackage(dir).pass).toBe(false)
     }
+  })
+
+  // The Package Hash of an empty manifest's list of files: what is missing or malformed on either
+  // side fails in its own words, and what Birdbrain never writes is refused, not hashed.
+  describe('the Package Hash beside an empty manifest', () => {
+    type Row = Record<string, unknown>
+    const editRow = (dir: string, edit: (row: Row) => unknown): void =>
+      editIndex(dir, (index) => {
+        edit((index.artifacts as Row[]).find(({ path }) => path === 'report.html')!)
+      })
+    /** What Package Verification hashes of the index: the fields it reads of each row. */
+    const hashOfIndex = (dir: string): string => {
+      const index: unknown = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8'))
+      return packageHash(EvidencePackageSchema.parse(index).artifacts)
+    }
+    const bothFail = (dir: string, reason: string): void => {
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(
+        `FAIL [step 5] ${reason}, so the signed Package Hash cannot be compared\n`
+      )
+      expect(output).not.toContain(NO_EVIDENCE)
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runPlain([exportEntryBlock()], dir, shell)).toEqual({
+          status: 1,
+          stdout: `PACKAGE HASH NOT COMPARED: ${reason}\n`
+        })
+      }
+    }
+
+    it.skipIf(!RUNS)('needs a Package Hash in the entry', async () => {
+      const dir = await newCasePackage('hash-entry')
+      const good = hashOfIndex(dir)
+      const malformed =
+        'the packageHash of export-entry.json is not 64 lower-case hexadecimal characters'
+      for (const [value, reason] of [
+        [undefined, 'export-entry.json holds no packageHash'],
+        [null, 'export-entry.json holds no packageHash'],
+        ['', malformed],
+        [5, malformed],
+        [[good], malformed],
+        [good.slice(1), malformed],
+        [good.toUpperCase(), malformed],
+        [`${good.slice(1)}g`, malformed],
+        [`${good}\n`, malformed]
+      ] as const) {
+        resignExportEntry(dir, { packageHash: value })
+        bothFail(dir, reason)
+        expect(verifyEvidencePackage(dir).pass, JSON.stringify(value)).toBe(false)
+      }
+      resignExportEntry(dir, { packageHash: 'f'.repeat(64) })
+      expect(runVerifyScript(dir).output).toContain(HASH_MISMATCH)
+      expect(runPlain([exportEntryBlock()], dir)).toEqual({
+        status: 1,
+        stdout: HASH_MISMATCH_BLOCK
+      })
+      resignExportEntry(dir, { packageHash: good })
+      expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
+      expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+    })
+
+    it.skipIf(!RUNS)('needs a path, a sha256 and a size in every row of the index', async () => {
+      const dir = await newCasePackage('hash-rows')
+      const good = readFileSync(join(dir, 'evidence.json'), 'utf-8')
+      const without = (edit: (row: Row) => unknown): void => {
+        writeFileSync(join(dir, 'evidence.json'), good)
+        editRow(dir, edit)
+      }
+      const incomplete = 'evidence.json lists a file without its path, sha256 or sizeBytes'
+      for (const edit of [
+        (row: Row) => delete row.sha256,
+        (row: Row) => delete row.sizeBytes,
+        (row: Row) => (row.sizeBytes = String(row.sizeBytes))
+      ]) {
+        without(edit)
+        bothFail(dir, incomplete)
+        expect(verifyEvidencePackage(dir).pass).toBe(false)
+      }
+      // A list that is absent or no list, and a row with no path, fail at the check before.
+      for (const artifacts of [undefined, {}, [{ sha256: 'f'.repeat(64), sizeBytes: 1 }]]) {
+        editIndex(dir, (index) => Object.assign(index, { artifacts }))
+        expect(runVerifyScript(dir).output).toContain(
+          'FAIL [step 5] manifest.jsonl holds no entries, and the files evidence.json lists ' +
+            'could not be read'
+        )
+        expect(runPlain([exportEntryBlock()], dir).stdout).toBe('INDEX UNREADABLE: evidence.json\n')
+        expect(verifyEvidencePackage(dir).pass).toBe(false)
+      }
+    })
+
+    it.skipIf(!RUNS)('fails a list whose bytes jq would not write as Birdbrain does', async () => {
+      const unhashable =
+        'evidence.json lists a file whose path, sha256 or sizeBytes Birdbrain does not write'
+      // Each path is signed for, so only the refusal can fail it. Package Verification hashes it.
+      for (const name of ['caf\u00e9.txt', 'del\u007f.txt', '\ud83d\ude00.txt']) {
+        const dir = await newCasePackage(`hash-path-${name.codePointAt(0)}`)
+        writeFileSync(join(dir, name), 'an enclosed file')
+        editIndex(dir, (index) =>
+          (index.artifacts as Row[]).push({
+            path: name,
+            sha256: sha256(Buffer.from('an enclosed file')),
+            sizeBytes: 16
+          })
+        )
+        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+        expect(checkConformance(dir).binary).toBe('pass')
+        bothFail(dir, unhashable)
+      }
+      const dir = await newCasePackage('hash-size')
+      for (const sizeBytes of [1.5, -1, 2 ** 53]) {
+        editRow(dir, (row) => (row.sizeBytes = sizeBytes))
+        bothFail(dir, unhashable)
+        expect(verifyEvidencePackage(dir).pass).toBe(false)
+      }
+    })
+
+    it.skipIf(!RUNS)('reads the list as Package Verification does', async () => {
+      const dir = await newCasePackage('hash-form')
+      const path = join(dir, 'evidence.json')
+      // Rows in another order, a key no reader knows, and a size spelled as 1.0e3 and as 1000.0.
+      for (const name of ['z "quoted" \\ name.txt', 'a.txt', '~.txt']) {
+        writeFileSync(join(dir, name), 'x'.repeat(1000))
+        editIndex(dir, (index) => {
+          const artifacts = index.artifacts as Row[]
+          const row = { sizeBytes: 1000, path: name, sha256: sha256(Buffer.from('x'.repeat(1000))) }
+          artifacts.unshift({ ...row, later: 'a field of a newer index' })
+        })
+      }
+      const text = readFileSync(path, 'utf-8')
+      for (const spelled of ['1000', '1000.0', '1.0e3']) {
+        writeFileSync(path, text.replaceAll('"sizeBytes": 1000,', `"sizeBytes": ${spelled},`))
+        expect(readFileSync(path, 'utf-8').split(`: ${spelled},`)).toHaveLength(4)
+        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+        const { binary, script, scriptOutput } = checkConformance(dir)
+        expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
+        expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
+      }
+    })
   })
 
   // Every value that is no Case id fails, in the entry and in the index, and so does no time.

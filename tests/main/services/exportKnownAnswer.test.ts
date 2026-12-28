@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join, sep } from 'path'
@@ -23,6 +24,7 @@ import { generateReport, UnconfirmedSelection } from '@main/services/export'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import * as signingKey from '@main/services/signingKey'
+import { VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { readStoredZip } from '@main/services/zipRead'
 import { IMPORT_ID_MAP_FILENAME, MANIFEST_FILENAME } from '@shared/constants'
 import { WORKING_COPY_MARKER_FILENAME } from '@shared/schemas'
@@ -36,6 +38,7 @@ import {
 } from '../../../src/packages/evidence-package-layout/index'
 import { seedEngineCapture } from '../../helpers/captureEngineCapture'
 import { ENGINE_CAPTURE_ID } from '../../helpers/captureEnginePackage'
+import { HAS_JQ } from '../../helpers/jq'
 import { seedUnanchoredDerivedFile } from '../../helpers/mixedKindCase'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 
@@ -623,6 +626,20 @@ describe.skipIf(sep !== '/')('export known answers', () => {
     for (const [name, bytes] of zip) {
       mkdirSync(dirname(join(dir, name)), { recursive: true })
       writeFileSync(join(dir, name), bytes)
+    }
+    // The jq recipe of verify.sh and VERIFY.md writes the bytes the Package Hash is taken over.
+    if (options.exportClass === 'evidence' && HAS_JQ) {
+      const listed = execFileSync(
+        'jq',
+        [
+          ...['-cSrn', '--slurpfile', 'index', PACKAGE_ROOT_FILES.evidenceIndex],
+          ...['--slurpfile', 'entry', PACKAGE_ROOT_FILES.exportEntry],
+          VERIFY_RECIPES.packagedFilesFilter
+        ],
+        { cwd: dir, encoding: 'utf-8' }
+      )
+      // The shell drops the line break at the end.
+      expect(sha256(listed.replace(/\n$/, '')), listed).toBe(exportEntry.packageHash)
     }
     const verified = verifyEvidencePackage(dir)
     const answer: PackageAnswer = {

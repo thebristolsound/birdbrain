@@ -925,13 +925,14 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # entry of the chain it names with that entry's entryHash; and that each
 # member's exhibits that are active and in scope match the chain their author
 # signed. An empty ${ROOT.manifest} passes only beside an export entry that
-# verifies as the first entry of the chain, declares no selection and names the
-# Case the index names, and an index that lists no exhibit and no file in a
-# subfolder. The index is unsigned and the Package Hash is not recomputed, so this
-# does not prove that nothing was removed. A line that begins with a byte-order
-# mark, that holds a NUL byte, or
-# that holds a value spelled outside the JSON grammar or more than one value,
-# fails as Invalid JSON, as it does in the Birdbrain verifier, in ${ROOT.manifest}
+# verifies as the first entry of the chain, declares no selection, names the Case
+# the index names and signed the Package Hash of the index's list of files, and an
+# index that lists no exhibit and no file in a subfolder. This does not prove that
+# the folder holds no other file: no step reports a file the index does not list.
+# Nor does it show which package this is: an earlier one of the same Case, sent
+# later, is still genuine. A line that begins with a byte-order mark, that holds a
+# NUL byte, or that holds a value spelled outside the JSON grammar or more than
+# one value, fails as Invalid JSON, as it does in the Birdbrain verifier, in ${ROOT.manifest}
 # and in every member chain. Every read of a member chain after its check takes
 # the lines that check verified, every whole-file read of ${ROOT.manifest} after
 # ${stepRef(4)} takes a copy jq wrote, and a copy of either that jq does not finish is
@@ -942,8 +943,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # silence, and so is an exhibit whose signed tokens all attest something else. A
 # token passed over on the way is expected absent, and so is a deleted or
 # out-of-selection capture's token, exactly like its page and screenshot. What
-# exit 0 does NOT mean: it does not recompute a package-wide hash the way the binary verifier
-# does, so no check here binds a document with no signed entry of its own
+# exit 0 does NOT mean: beside a ${ROOT.manifest} that holds entries it does not
+# recompute the Package Hash the way the binary verifier does, so no check here
+# binds a document with no signed entry of its own
 # (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}) beyond the unsigned
 # index, and evidence.json, which that index does not list, is not hashed by
 # any step. Nor does it mean the
@@ -1397,7 +1399,9 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
   # the index must list no Exhibit either, and no file in a subfolder, where the
   # export puts every file of an Exhibit. It can also hold the first export
   # entry of another Case, so both files must name the same one. An entry that
-  # declares a selection says that the Case held exhibits.
+  # declares a selection says that the Case held exhibits. The index is unsigned,
+  # so its list of files must also be the one whose Package Hash the entry signed.
+  # This is the one place the script recomputes that hash.
   if [ "$entry_decides" -eq 1 ] && [ -n "$scope_kind" ]; then
     if ! indexed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' "$EVIDENCE_INDEX_FILE" 2>/dev/null); then
       fail "$MANIFEST_FILE holds no entries, and the exhibits $EVIDENCE_INDEX_FILE lists could not be read"
@@ -1413,7 +1417,16 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
     else
       case "$case_stated" in
       '${VERIFY_RECIPES.emptyCaseStated}'*)
-        note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated. Compare both with what you were told about the Case: $EVIDENCE_INDEX_FILE is unsigned."
+        if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
+          '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then
+          fail "the list of files in $EVIDENCE_INDEX_FILE could not be read, so the signed Package Hash cannot be compared"
+        elif [ "\${listed_files#\\[}" = "$listed_files" ]; then
+          fail "$listed_files, so the signed Package Hash cannot be compared"
+        elif [ "$(printf '%s' "$listed_files" | sha256_stdin)" != "$(field "$export_entry" '.packageHash')" ]; then
+          fail "the list of files in $EVIDENCE_INDEX_FILE does not match the Package Hash that $EXPORT_ENTRY_FILE signed, so this is not the package that entry was signed for"
+        else
+          note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated. Compare both with what you were told about the Case: $EVIDENCE_INDEX_FILE is unsigned."
+        fi
         ;;
       '${VERIFY_RECIPES.emptyCaseSelection}')
         fail "$MANIFEST_FILE holds no entries, but $case_stated, so entries were removed from the chain"

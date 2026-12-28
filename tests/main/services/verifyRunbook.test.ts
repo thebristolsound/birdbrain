@@ -232,7 +232,8 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain(
       'The checks do not show that a page was genuine, and they do not constrain the Operator, who ' +
         "holds this installation's signing key (see Trust model). No step here binds " +
-        '`report.html`, `certification.html` or `notes.md` beyond the unsigned index.'
+        '`report.html`, `certification.html` or `notes.md` beyond the unsigned index, ' +
+        'except in the package of a Case that held no evidence (see Trust model).'
     )
     expect(runbook).toContain(
       'The Operator holds that key and can write a new chain that passes every step here.'
@@ -243,7 +244,28 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain('It dates that hash only, not the Manifest Entry')
     expect(runbook).toContain(
       "no step here can re-derive the index's rows for `report.html`, `certification.html` or " +
-        '`notes.md`.'
+        '`notes.md`. Only in the package of a Case that held no evidence does a step check those ' +
+        'rows against a signed hash (see below).'
+    )
+  })
+
+  // The enclosed script and the written block recompute the Package Hash for that package alone.
+  it('says where a step recomputes the Package Hash, and what that leaves open', () => {
+    expect(runbook).toContain(
+      "which Birdbrain's verifier checks. The steps here recompute it only for the package of a " +
+        'Case that held no evidence (see Trust model) |'
+    )
+    expect(runbook).toContain(
+      'It does not show that the folder holds no other file: no verifier reports a file that the ' +
+        'index does not list.'
+    )
+    expect(runbook).toContain(
+      'a genuine package of another Case, or an earlier one of this Case, passes too.'
+    )
+    const comment = VERIFY_SCRIPT.replace(/\n# /g, ' ')
+    expect(comment).toContain('no step reports a file the index does not list')
+    expect(comment).toContain(
+      'beside a manifest.jsonl that holds entries it does not recompute the Package Hash'
     )
   })
 

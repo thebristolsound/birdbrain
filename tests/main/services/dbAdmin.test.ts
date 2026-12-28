@@ -640,6 +640,50 @@ describe('dbAdmin', () => {
           /must be a string or NULL/
         )
       })
+
+      // #689: SQLite accepts NULL in a TEXT primary key, and such a row can be neither edited nor
+      // deleted from the table browser.
+      describe('a note with no usable id (#689)', () => {
+        const ids: Array<[string, Record<string, unknown>]> = [
+          ['absent', {}],
+          ['NULL', { id: null }],
+          ['empty', { id: '' }],
+          ['a number', { id: 42 }]
+        ]
+        const cases = ids.flatMap(([name, id]) => [
+          { name: `${name}, with a document`, id, withDoc: true },
+          { name: `${name}, without a document`, id, withDoc: false }
+        ])
+
+        it.each(cases)('refuses an id that is $name, storing nothing', ({ id, withDoc }) => {
+          const data = noteRow('unused', newCase())
+          delete data.id
+          Object.assign(data, id)
+          if (withDoc) data.body_doc = docWith(mentionOf('tag', 'tag-1'))
+
+          expect(() => createRow('notes', data)).toThrow(
+            new Error('notes.id must be a non-empty string')
+          )
+          const count = (table: string) =>
+            getDb().prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()
+          expect(count('notes')).toBe(0)
+          expect(count('note_references')).toBe(0)
+        })
+
+        it('stores no note when its references cannot be written', () => {
+          const caseId = newCase()
+          getDb().exec(`CREATE TRIGGER refuse_references BEFORE INSERT ON note_references
+                        BEGIN SELECT RAISE(ABORT, 'references refused'); END`)
+
+          expect(() =>
+            createRow('notes', {
+              ...noteRow('b-13', caseId),
+              body_doc: docWith(mentionOf('tag', 'tag-1'))
+            })
+          ).toThrow('references refused')
+          expect(anchorRow('b-13')).toBeUndefined()
+        })
+      })
     })
   })
 

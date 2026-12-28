@@ -376,6 +376,11 @@ export function getTableRows(params: DbTableRowsParams): DbTableRowsResult {
 export function createRow(table: string, data: Record<string, unknown>): Record<string, unknown> {
   assertAllowedTable(table)
   assertValidColumns(table, data)
+  // SQLite stores NULL in a TEXT primary key, and neither the references index nor the table
+  // browser can name such a row (#689).
+  if (table === 'notes' && (typeof data.id !== 'string' || data.id === '')) {
+    throw new Error('notes.id must be a non-empty string')
+  }
   const { row, mentions } = validatedRow(table, data)
   assertNotSharedCaseRow(table, row)
   assertReferenceHeld(table, row)
@@ -396,9 +401,8 @@ export function createRow(table: string, data: Record<string, unknown>): Record<
     const lastRow = db
       .prepare(`SELECT * FROM "${table}" WHERE rowid = last_insert_rowid()`)
       .get() as Record<string, unknown> | undefined
-    if (mentions && typeof lastRow?.id === 'string') {
-      rewriteReferencesForNote(lastRow.id, mentions)
-    }
+    // Only a notes row has mentions, and its id was checked above.
+    if (mentions) rewriteReferencesForNote(row.id as string, mentions)
     return lastRow
   })
 

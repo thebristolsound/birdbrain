@@ -102,7 +102,8 @@ const COMPANION_FILES = [
   'VERIFY.md',
   'verify.sh',
   'report.html',
-  'export-entry.json'
+  'export-entry.json',
+  'notes.md'
 ]
 
 function citedArtifacts(html: string): string[] {
@@ -256,6 +257,14 @@ describe('report citation invariants', () => {
       include: FULL,
       setup: async () => {
         await ingest('<html>a</html>', 'https://example.com/a', 'A', await png())
+      }
+    },
+    {
+      // The one shape whose package holds notes.md, so the one where a document may name it.
+      name: 'operator notes included',
+      include: { ...FULL, notes: true },
+      setup: async () => {
+        await ingest('<html>n</html>', 'https://example.com/n', 'N', await png())
       }
     },
     {

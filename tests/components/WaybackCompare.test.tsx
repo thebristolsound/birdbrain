@@ -369,6 +369,38 @@ describe('WaybackCompare', () => {
       expect(screen.getByTestId('wayback-blocked-count').textContent).not.toContain('so far')
     })
 
+    // #2453: the longer words need more room than the accepted drawing's 420 pixels, which the
+    // label keeps. jsdom applies no container query, so the test reads the classes.
+    it('gives the count a line of its own below 500 pixels, while the label keeps 420', () => {
+      select()
+      renderCompare()
+      readyGuest()
+      act(() => push({ guestWebContentsId: 7, count: 412 }))
+      const classes = (element: Element | null | undefined): string[] =>
+        element?.className.split(' ') ?? []
+      const breakpoints = (element: Element | null | undefined): string[] =>
+        classes(element).filter((name) => name.startsWith('@'))
+
+      const count = screen.getByTestId('wayback-blocked-count')
+      expect(classes(count)).toEqual(expect.arrayContaining(['order-last', 'basis-full']))
+      expect(breakpoints(count)).toEqual([
+        '@min-[500px]/snapshot:order-none',
+        '@min-[500px]/snapshot:basis-auto',
+        '@min-[500px]/snapshot:shrink-0'
+      ])
+      const separator = count.querySelector('[aria-hidden]')
+      expect(classes(separator)).toContain('hidden')
+      expect(breakpoints(separator)).toEqual(['@min-[500px]/snapshot:inline'])
+      expect(classes(count.parentElement)).toContain('flex-wrap')
+      expect(breakpoints(count.parentElement)).toEqual(['@min-[500px]/snapshot:flex-nowrap'])
+
+      const label = within(screen.getByTestId('wayback-snapshot-label'))
+      expect(breakpoints(label.getByText('Snapshot'))).toEqual(['@min-[420px]/snapshot:hidden'])
+      expect(breakpoints(label.getByText('archive.org snapshot'))).toEqual([
+        '@min-[420px]/snapshot:inline'
+      ])
+    })
+
     it('ignores the count of another guest, such as the stored page beside it', () => {
       select()
       renderCompare()

@@ -265,6 +265,11 @@ This block checks the \`type\`, \`exportClass\`, \`index\` and \`prevHash\`:
 failed=0
 if [ ! -e ${ROOT.manifest} ]; then
   echo "CHAIN MISSING: ${ROOT.manifest}"; failed=1
+elif ! held=$(jq -n '[inputs | objects] | length' ${ROOT.manifest}); then
+  echo "CHAIN UNREADABLE: ${ROOT.manifest}"; failed=1
+# White space gives the file a size and no entry. Only a file of no size can be an empty chain.
+elif [ "$held" = 0 ] && [ -s ${ROOT.manifest} ]; then
+  echo "CHAIN EMPTY: ${ROOT.manifest} holds no entry"; failed=1
 elif [ ! -s ${ROOT.exportEntry} ]; then
   echo "EXPORT ENTRY MISSING OR EMPTY: ${ROOT.exportEntry}"; failed=1
 elif ! faults=$(jq -rn --slurpfile chain ${ROOT.manifest} '[inputs] as $read | $read[0] as $entry
@@ -282,11 +287,12 @@ elif ! faults=$(jq -rn --slurpfile chain ${ROOT.manifest} '[inputs] as $read | $
   echo "EXPORT ENTRY NOT CHECKED: jq failed on ${ROOT.exportEntry} or ${ROOT.manifest}"; failed=1
 elif [ -n "$faults" ]; then
   echo "EXPORT ENTRY FAILS: $faults"; failed=1
-elif [ -s ${ROOT.manifest} ]; then
+elif [ "$held" != 0 ]; then
   echo "export entry follows the last line of ${ROOT.manifest}"
-# The rest is for an empty manifest: no member or lineage chain, no exhibit in the index, and
-# one Case named in the entry and in the index.
-elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'); then
+# The rest is for an empty manifest: no member chain, nothing but plain files under
+# ${LINEAGE_DIRECTORY}/, no exhibit in the index, and one Case named in the entry and in the index.
+elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}' \\
+    -o -path './${LINEAGE_DIRECTORY}/*' ! -type f); then
   echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1
 elif [ -n "$others" ]; then
   echo "CHAIN EMPTY: ${ROOT.manifest}, in a Shared Case package"; failed=1
@@ -308,7 +314,9 @@ fi
 \`\`\`
 
 The block exits non-zero with a line that names each requirement the entry
-fails, and when either file is missing. It does not check the \`signature\` or the
+fails, and when either file is missing. It prints \`CHAIN UNREADABLE\` for a
+\`${ROOT.manifest}\` that \`jq\` fails on, and \`CHAIN EMPTY\` for one that has a size and
+holds no JSON object. It does not check the \`signature\` or the
 \`entryHash\`: run the recipes of ${stepRef(2, 3)} for those. When \`${ROOT.exportEntry}\`
 is missing, the paragraphs on \`schemaVersion\` below say what its absence means.
 
@@ -324,7 +332,7 @@ blocks have no entry to read: they print \`CHAIN MISSING OR EMPTY\` and exit
 non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
 package. An empty \`${ROOT.manifest}\` also fails the package when
 \`${ROOT.exportEntry}\` is absent, whatever version the index states, when the block
-above finds a member or lineage chain, and when \`${ROOT.evidenceIndex}\` lists an
+above finds a member chain, a lineage chain or an empty folder for one, and when \`${ROOT.evidenceIndex}\` lists an
 exhibit: entries were then removed from the chain. It fails as well when the
 \`caseId\` of the entry is absent or is not the \`case.id\` of \`${ROOT.evidenceIndex}\`,
 because nothing signed then says what this Case held.

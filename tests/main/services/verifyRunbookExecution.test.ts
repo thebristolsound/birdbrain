@@ -545,8 +545,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     build: () => string | Promise<string>
     binary: BinaryVerdict
     script: ScriptVerdict
-    /** Steps verify.sh names in its FAIL and INCOMPLETE lines. */
-    steps: number[]
+    /** Steps verify.sh names in its FAIL and INCOMPLETE lines, a sub-step by its id. */
+    steps: Array<number | string>
     /** Substrings verify.sh's output must contain, and must not. */
     says?: string[] | (() => string[])
     saysNot?: string[]
@@ -987,6 +987,22 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     cpSync(join(first, 'export-entry.json'), join(dir, 'export-entry.json'))
     return dir
   }
+  /** That package, its manifest holding `text`, which is no entry, instead of nothing. */
+  const manifestOf = async (text: string): Promise<string> => {
+    const dir = await emptiedToFirstExport()
+    writeFileSync(join(dir, 'manifest.jsonl'), text)
+    reindexFile(dir, 'manifest.jsonl')
+    const { captures } = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      captures: Array<{ id: string }>
+    }
+    expect(captures.map(({ id }) => id)).toEqual([firstExportCapture])
+    return dir
+  }
+  /** The package of an empty Case beside a lineage folder that holds no chain. */
+  const emptyLineagePackage = (name: string): Promise<string> =>
+    editedNoEvidence(name, (dir) =>
+      mkdirSync(join(dir, LINEAGE_DIRECTORY, 'source-case'), { recursive: true })
+    )
   /** What each checker adds to that line: the Case and the time the signed entry names. */
   const signedFor = (dir: string): string => {
     const { caseId: signedCase, timestamp } = JSON.parse(
@@ -2276,6 +2292,16 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       divergence: 'verify.sh does not recompute the Package Hash'
     },
     {
+      name: 'the package of a Case that held no evidence beside an empty lineage folder',
+      build: () => emptyLineagePackage('empty-lineage'),
+      binary: 'fail',
+      script: 'fail',
+      steps: [4, '4a'],
+      says: ['FAIL [step 4] manifest.jsonl holds no entries'],
+      saysNot: [NO_EVIDENCE],
+      binaryFails: { name: 'shared case', reason: 'roster-invalid: lineage chains' }
+    },
+    {
       // The maintainer's ruling of 2026-12-28. Nothing signed says what the Case held.
       name: 'an emptied manifest with no export entry and a version 1 index',
       build: () => {
@@ -2572,6 +2598,36 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         name: "an emptied manifest beside the Case's first export entry",
         build: emptiedToFirstExport,
         says: /^CHAIN EMPTY: manifest\.jsonl, but evidence\.json lists [0-9a-f-]+\n$/
+      },
+      // A file with a size is not a file with an entry.
+      ...[
+        ['a line feed', '\n'],
+        ['a carriage return and a line feed', '\r\n'],
+        ['spaces and a line feed', '   \n'],
+        ['a value that is no object', '5\n']
+      ].map(([held, text]) => ({
+        name: `a manifest that holds only ${held}`,
+        build: () => manifestOf(text),
+        says: 'CHAIN EMPTY: manifest.jsonl holds no entry\n'
+      })),
+      {
+        name: 'a manifest that is not JSON',
+        build: () => manifestOf('not json\n'),
+        says: 'CHAIN UNREADABLE: manifest.jsonl\n'
+      },
+      {
+        name: 'a manifest that is not JSON past its first entry',
+        build: () => {
+          const dir = corruptedCopy('entry-manifest-tail')
+          appendFileSync(join(dir, 'manifest.jsonl'), 'not json\n')
+          return dir
+        },
+        says: 'CHAIN UNREADABLE: manifest.jsonl\n'
+      },
+      {
+        name: 'an empty manifest beside a lineage folder that holds no chain',
+        build: () => emptyLineagePackage('entry-empty-lineage'),
+        says: 'CHAIN EMPTY: manifest.jsonl, in a Shared Case package\n'
       },
       {
         name: "an emptied package that holds another Case's first export entry",

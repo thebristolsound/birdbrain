@@ -161,7 +161,7 @@ _Avoid_: scratch area, inbox, drafts, uploads folder.
 ### Provenance and integrity
 
 **Manifest**:
-The hash-chained, operator-attributed audit log written to each Case directory. It records every ingestion, duplication, deletion, and timestamping of a Capture, and every export, Case Archive export, and import of the Case. Existence and chain integrity are part of the forensic value of an export.
+The hash-chained, operator-attributed audit log written to each Case directory. It records every ingestion, duplication, and timestamping of a Capture, each other deletion of a Capture from its Case, and every export, Case Archive export, and import of the Case. Deleting a whole Case, Purge Archived Cases, Clean Orphans, deleting a legacy HTML Capture, deleting a Capture's row or changing its Case in the database settings (Settings -> Database -> Tables), restoring a database that lacks the Capture, and downloading a single Capture write no entry. Existence and chain integrity are part of the forensic value of an export.
 _Avoid_: audit log, journal, ledger.
 
 **Manifest Entry**:

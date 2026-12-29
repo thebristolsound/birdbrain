@@ -125,7 +125,7 @@ describe('the Recent Cases grid layout', () => {
     expect(name.className).toContain('line-clamp-2')
     const button = screen.getByRole('button', { name: LONG_NAME })
     expect(button.title).toBe(LONG_NAME)
-    // Chromium does not lay a button out as a -webkit-box, so a clamp on the button cuts nothing.
+    // `block` on the button overrides the display line-clamp sets, so a clamp there cuts nothing.
     expect(button.className).not.toContain('line-clamp')
     expect(screen.getByRole('heading', { name: LONG_NAME }).contains(button)).toBe(true)
   })

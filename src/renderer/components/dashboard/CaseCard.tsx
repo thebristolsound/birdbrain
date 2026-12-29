@@ -121,8 +121,8 @@ export const CaseCard = memo(function CaseCard({
       ) : (
         <h3 className="font-display font-bold text-sm text-text-primary mb-1 group-hover:text-accent transition-colors">
           {/* The keyboard's way into the Case. Its click bubbles to the card, which opens it. The
-              clamp is on the inner span because Chromium does not lay a button out as the
-              -webkit-box that line-clamp needs, so the text would run on past the ellipsis. */}
+              clamp is on the inner span because `block` on the button would override the display
+              that line-clamp sets, and the name would not be cut. */}
           <button
             type="button"
             title={caseData.name}

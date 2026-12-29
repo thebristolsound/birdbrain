@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { spawn, type ChildProcess } from 'child_process'
-import { readFileSync, realpathSync } from 'fs'
+import { copyFileSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import {
   commandLineReader,
   readProcCommandLine,
@@ -204,8 +206,8 @@ describe.skipIf(process.platform !== 'linux')('readProcCommandLine', () => {
 
   // A shell that waits for its input, under the arguments given. `argv0` is the program name its
   // command line starts with.
-  async function running(args: string[], argv0?: string): Promise<number> {
-    child = spawn('/bin/sh', args, { argv0, stdio: ['pipe', 'pipe', 'ignore'] })
+  async function running(args: string[], argv0?: string, program = '/bin/sh'): Promise<number> {
+    child = spawn(program, args, { argv0, stdio: ['pipe', 'pipe', 'ignore'] })
     // Its first output comes from the program itself, so the command line is the final one.
     child.stdin?.write('echo up\n')
     await new Promise((resolve) => child?.stdout?.once('data', resolve))
@@ -224,6 +226,20 @@ describe.skipIf(process.platform !== 'linux')('readProcCommandLine', () => {
     expect(readProcCommandLine(await running([], `${program} --name=two words --last`))).toEqual({
       joined: '--name=two words --last'
     })
+  })
+
+  it('reads that text when an update has replaced the program file since the start', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'birdbrain-command-line-')))
+    try {
+      const program = join(dir, 'browser')
+      copyFileSync('/bin/sh', program)
+      const pid = await running([], `${program} --name --last`, program)
+      rmSync(program)
+      expect(readlinkSync(`/proc/${pid}/exe`)).toBe(`${program} (deleted)`)
+      expect(readProcCommandLine(pid)).toEqual({ joined: '--name --last' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('reads no argument from a process with none, or with a name it cannot place', async () => {

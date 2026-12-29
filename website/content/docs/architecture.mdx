@@ -322,7 +322,8 @@ Manifest-chain validation, RSA signature checks, timestamp-token parsing, and
 evidence-package consistency checks. These modules do not depend on Electron,
 SQLite, Hono, or network access.
 
-The standalone verifier ships as a Node single-executable application. Its
+The standalone verifier is a Node single-executable application. You build it
+from source with `pnpm build:verifier`; it is not part of a release. Its
 build enforces import hygiene so the verification path remains small and
 independent. A verifier pass establishes package integrity and internal
 consistency. It does not independently establish the authenticity of the

@@ -35,6 +35,7 @@ import { seedEngineCapture } from '../helpers/captureEngineCapture'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { LINK_FIELDS } from '../helpers/linkProvenance'
 import { launchedFields, passiveFields } from '../helpers/launchedBrowser'
+import { HAS_VERIFIER_BINARY, VERIFIER_BINARY_PATH } from '../helpers/verifierBinary'
 import {
   COMPANION_FORMS,
   COMPANION_SCROLL_TO_LOAD,
@@ -51,10 +52,9 @@ import type { ExportOptions } from '@shared/types'
 // Integration test for the BUILT SEA binary (#122 §11). It is GATED on the
 // binary existing: `pnpm test` on a fresh checkout SKIPs these (the unit-level
 // verifier coverage lives in tests/shared/verify/evidencePackage.test.ts). To
-// run them: `pnpm build:verifier` first, then `pnpm test`.
-const binaryName = process.platform === 'win32' ? 'birdbrain-verify.exe' : 'birdbrain-verify'
-const binaryPath = resolve(__dirname, '..', '..', 'dist', 'verifier', binaryName)
-const haveBinary = existsSync(binaryPath)
+// run them: `pnpm build:verifier` first, then `pnpm test`. CI builds the binary
+// and sets BIRDBRAIN_REQUIRE_VERIFIER_BINARY=1, which turns the skip into a failure.
+const binaryPath = VERIFIER_BINARY_PATH
 
 function readStoredZipEntries(path: string): Map<string, Buffer> {
   const zip = readFileSync(path)
@@ -83,7 +83,7 @@ function unzipToDir(zipPath: string, destDir: string): void {
   }
 }
 
-describe.skipIf(!haveBinary)('built verifier binary', () => {
+describe.skipIf(!HAS_VERIFIER_BINARY)('built verifier binary', () => {
   let tempDir: string
   let pkgDir: string
   let selPkgDir: string

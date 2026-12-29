@@ -870,14 +870,31 @@ describe('the unit test shards', () => {
   // The package script, not `pnpm exec`: a script run is what sets npm_package_version, which
   // resolveToolVersion() falls back on under the test harness.
   it('runs one shard through the coverage script, with a blob report', () => {
-    expect(step(shard.steps, 'Run unit test shard')).toMatchObject({
-      run: 'pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob',
-      env: { BIRDBRAIN_REQUIRE_OPENSSL: '1', BIRDBRAIN_VITEST_SHARD: '1' }
+    const run = step(shard.steps, 'Run unit test shard')
+    expect(run.run).toBe(
+      'pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob'
+    )
+    // The whole mapping: a lost BIRDBRAIN_REQUIRE_* flag turns a failure into a silent skip.
+    expect(run.env).toEqual({
+      BIRDBRAIN_REQUIRE_OPENSSL: '1',
+      BIRDBRAIN_REQUIRE_VERIFIER_BINARY: '1',
+      BIRDBRAIN_VITEST_SHARD: '1'
     })
     const { scripts } = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
     expect(scripts['test:coverage']).toMatch(
       /cross-env ELECTRON_RUN_AS_NODE=1 electron \.\/node_modules\/vitest\/vitest\.mjs run --coverage$/
     )
+  })
+
+  // tests/verifier/binary.test.ts runs the built program, and any shard may hold that file.
+  it('builds the verifier and runs its self-check before the tests, in every shard', () => {
+    const last = shard.steps.filter(({ run }) => run !== undefined).slice(-3)
+    expect(last.map(({ run }) => run)).toEqual([
+      'pnpm build:verifier',
+      'dist/verifier/birdbrain-verify --self-check',
+      step(shard.steps, 'Run unit test shard').run
+    ])
+    expect(last.map((candidate) => candidate.if)).toEqual([undefined, undefined, undefined])
   })
 
   it('uploads the report, hidden directory included, unless the run was cancelled', () => {

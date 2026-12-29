@@ -5,6 +5,7 @@ import { Readable } from 'stream'
 import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
 import { insertCapture } from '@main/services/db/captureRepo'
 import { createCase } from '@main/services/db/caseRepo'
+import { insertWithheldFlag, type WithheldFlag } from '@main/services/db/exhibitMarkRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { addTagToCapture, createTag } from '@main/services/db/tagRepo'
 import { createSelector, matchSelectorsForCapture } from '@main/services/db/selectorRepo'
@@ -201,4 +202,33 @@ export async function seedCaseAwaitingRenumber(
   closeDatabase()
   resetSigningKey()
   return { caseId, captureId }
+}
+
+// Opens the closed database in `tempDir` for writing, as the app does beside the server, and
+// closes it again. The server holds no connection between calls, so a test can write between two.
+export async function writeUserData<T>(tempDir: string, write: () => T | Promise<T>): Promise<T> {
+  await initDatabase(join(tempDir, 'birdbrain.db'))
+  try {
+    return await write()
+  } finally {
+    closeDatabase()
+  }
+}
+
+const MARK = {
+  actedAt: '2026-04-05T13:00:00.000Z',
+  operatorId: 'op',
+  operatorName: 'Test Operator'
+}
+
+export function withhold(
+  caseId: string,
+  exhibitId: string,
+  fields: Partial<Pick<WithheldFlag, 'holderInstallationId' | 'authorInstallationId'>> = {}
+): WithheldFlag {
+  return insertWithheldFlag({ ...MARK, caseId, exhibitId, action: 'set', ...fields })
+}
+
+export function clearWithheld({ caseId, exhibitId, id }: WithheldFlag): WithheldFlag {
+  return insertWithheldFlag({ ...MARK, caseId, exhibitId, action: 'clear', replaces: [id] })
 }

@@ -18,11 +18,12 @@ import {
   pageInput,
   storedFilePath
 } from '../results'
+import { isWithheld, refuseContent, withheldIn, withoutTitle } from '../withheld'
 
 // The fields a list needs to choose and cite a Capture; get_capture has the rest.
-function summary(capture: Capture, favorites: Set<string>) {
+function summary(capture: Capture, favorites: Set<string>, withheld: ReadonlySet<string>) {
   const { id, exhibitNumber, exhibitCitation, url, title, timestamp, hash, method } = capture
-  return {
+  const row = {
     id,
     exhibitNumber,
     exhibitCitation,
@@ -36,6 +37,7 @@ function summary(capture: Capture, favorites: Set<string>) {
     trustedTimeStatus: capture.trustedTimeStatus,
     favorite: favorites.has(id)
   }
+  return withoutTitle(row, withheld.has(id))
 }
 
 export function registerCaptureTools(server: McpServer): void {
@@ -55,6 +57,7 @@ export function registerCaptureTools(server: McpServer): void {
     },
     ({ caseId, tagIds, selectorIds, favoritesOnly }) => {
       const favorites = new Set(captureRepo.listFavorites(caseId))
+      const withheld = withheldIn(caseId)
       let captures = captureRepo.listCaptures(caseId)
       if (tagIds?.length) {
         const tagged = new Set(tagRepo.getCapturesWithAnyTag(caseId, tagIds))
@@ -62,10 +65,10 @@ export function registerCaptureTools(server: McpServer): void {
       }
       if (selectorIds?.length) {
         const matched = new Set(selectorRepo.getCapturesMatchingSelectors(caseId, selectorIds))
-        captures = captures.filter((c) => matched.has(c.id))
+        captures = captures.filter((c) => matched.has(c.id) && !withheld.has(c.id))
       }
       if (favoritesOnly) captures = captures.filter((c) => favorites.has(c.id))
-      return json(captures.map((c) => summary(c, favorites)))
+      return json(captures.map((c) => summary(c, favorites, withheld)))
     }
   )
 
@@ -83,11 +86,12 @@ export function registerCaptureTools(server: McpServer): void {
     ({ captureId }) => {
       const capture = captureRepo.getCapture(captureId)
       if (!capture) return failure(`No Capture with id ${captureId}`)
+      const withheld = isWithheld(captureId)
       return json({
-        ...capture,
+        ...withoutTitle(capture, withheld),
         favorite: captureRepo.isFavorite(captureId),
         tags: tagRepo.getTagsForCapture(captureId),
-        matchingSelectors: selectorRepo.getCaptureMatchingSelectors(captureId),
+        matchingSelectors: withheld ? [] : selectorRepo.getCaptureMatchingSelectors(captureId),
         annotations: annotations.getAnnotations(captureId),
         waybackRefs: waybackRefRepo.listWaybackRefs(captureId)
       })
@@ -106,6 +110,7 @@ export function registerCaptureTools(server: McpServer): void {
     ({ captureId, offset, length }) => {
       const capture = captureRepo.getCapture(captureId)
       if (!capture) return failure(`No Capture with id ${captureId}`)
+      if (isWithheld(captureId)) return refuseContent(captureId)
       const text = defaultCaptureStore.readArtifact(capture.caseId, captureId, 'txt')
       if (!text) return failure(`Capture ${captureId} has no extracted text`)
       return json({ captureId, ...page(text.toString('utf-8'), offset, length) })
@@ -124,6 +129,7 @@ export function registerCaptureTools(server: McpServer): void {
     ({ captureId, offset, length }) => {
       const capture = captureRepo.getCapture(captureId)
       if (!capture) return failure(`No Capture with id ${captureId}`)
+      if (isWithheld(captureId)) return refuseContent(captureId)
       const html = readExtractionHtml(capture.caseId, captureId)
       if (html === null) return failure(`Capture ${captureId} has no stored page`)
       return json({ captureId, ...page(html, offset, length) })
@@ -142,6 +148,7 @@ export function registerCaptureTools(server: McpServer): void {
     ({ captureId }) => {
       const capture = captureRepo.getCapture(captureId)
       if (!capture) return failure(`No Capture with id ${captureId}`)
+      if (isWithheld(captureId)) return refuseContent(captureId)
       if (!capture.screenshotPath) return failure(`Capture ${captureId} has no screenshot`)
       const path = storedFilePath(capture.screenshotPath)
       const sizeBytes = statSync(path).size
@@ -167,7 +174,13 @@ export function registerCaptureTools(server: McpServer): void {
     },
     ({ caseId, query }) => {
       const favorites = new Set(captureRepo.listFavorites(caseId))
-      return json(captureRepo.searchCaptures(query, caseId).map((c) => summary(c, favorites)))
+      const withheld = withheldIn(caseId)
+      return json(
+        captureRepo
+          .searchCaptures(query, caseId)
+          .filter((c) => !withheld.has(c.id))
+          .map((c) => summary(c, favorites, withheld))
+      )
     }
   )
 }

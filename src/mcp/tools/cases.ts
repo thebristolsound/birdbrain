@@ -9,6 +9,7 @@ import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
 import { readCaseRevision } from '@main/services/caseRevision'
 import { READ_ONLY, failure, json } from '../results'
+import { withheldIn } from '../withheld'
 
 export function registerCaseTools(server: McpServer): void {
   server.registerTool(
@@ -35,13 +36,14 @@ export function registerCaseTools(server: McpServer): void {
     ({ caseId }) => {
       const found = caseRepo.getCase(caseId)
       if (!found) return failure(`No Case with id ${caseId}`)
+      const withheld = [...withheldIn(caseId)]
       return json({
         ...found,
         captureCount: captureRepo.getCaptureCountsByCase()[caseId] ?? 0,
         noteCount: noteRepo.getNoteCount(caseId),
         tagsInUse: Object.keys(tagRepo.getTagUsageCountsForCase(caseId)).length,
-        extractedDataCount: extractedDataRepo.getExtractedDataCountForCase(caseId),
-        selectorCoverage: selectorRepo.getSelectorCoverage(caseId)
+        extractedDataCount: extractedDataRepo.getExtractedDataCountForCase(caseId, withheld),
+        selectorCoverage: selectorRepo.getSelectorCoverage(caseId, withheld)
       })
     }
   )

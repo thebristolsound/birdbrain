@@ -19,7 +19,9 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import Database from 'better-sqlite3'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { insertCapture } from '@main/services/db/captureRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
+import { insertExtractedData } from '@main/services/db/extractedDataRepo'
 import { resetInstallationId } from '@main/services/installationId'
 import { resetSigningKey } from '@main/services/signingKey'
 import { getStorageRoot } from '@main/services/storage'
@@ -33,8 +35,11 @@ import {
   MCP_MHTML_BODY,
   MCP_PAGE_TEXT,
   MCP_TEXT_FILE,
+  clearWithheld,
   seedCaseAwaitingRenumber,
   seedMcpUserData,
+  withhold,
+  writeUserData,
   type McpCase
 } from '../helpers/mcpCase'
 
@@ -644,4 +649,195 @@ describe('Birdbrain MCP server inventory and the operator name (#2270)', () => {
       expect(row?.unnumberedReason).toBe(reason)
     })
   }
+})
+
+// An Exhibit Withheld from analysis is listed with its mark and gives none of its content, nor a
+// value drawn from it (#1827). Four Exhibits of the fixture are withheld, and three more Captures
+// hold no flag, a cleared one and another member's.
+describe('Birdbrain MCP server and Exhibits withheld from analysis (#1827)', () => {
+  let tempDir: string
+  let fixture: McpCase
+  let manifestBefore: unknown
+  let open: string
+  let cleared: string
+  let teammate: string
+  let withheldIds: string[]
+  const { call, data, start, stop } = mcpClient()
+  type Row = Record<string, unknown> & { id: string }
+
+  const addCapture = (caseId: string, name: string): string =>
+    insertCapture({
+      caseId,
+      url: `https://${name}.example.com/`,
+      title: `The ${name} page`,
+      hash: createHash('sha256').update(name).digest('hex'),
+      timestamp: '2026-04-05T12:40:00.000Z',
+      textContent: `extracted on the ${name} page`
+    }).id
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-mcp-withheld-'))
+    fixture = await seedMcpUserData(tempDir)
+    const { caseId, captureId, mhtmlCaptureId, image, textFileId } = fixture
+    await start(tempDir)
+    await writeUserData(tempDir, () => {
+      open = addCapture(caseId, 'open')
+      cleared = addCapture(caseId, 'cleared')
+      teammate = addCapture(caseId, 'teammate')
+      const shared = [{ category: 'email', subcategory: 'address', value: 'both@example.com' }]
+      insertExtractedData(captureId, caseId, 'https://example.com/page', [
+        ...shared,
+        { category: 'crypto', subcategory: 'bitcoin', value: 'bc1only' }
+      ])
+      insertExtractedData(open, caseId, 'https://open.example.com/', shared)
+    })
+    manifestBefore = await data('get_manifest', { caseId })
+    withheldIds = [captureId, mhtmlCaptureId, image.id, textFileId, teammate]
+    await writeUserData(tempDir, () => {
+      for (const id of [captureId, mhtmlCaptureId, image.id, textFileId]) withhold(caseId, id)
+      withhold(caseId, teammate, {
+        authorInstallationId: 'member-b',
+        holderInstallationId: 'member-b'
+      })
+      clearWithheld(withhold(caseId, cleared))
+    })
+  })
+
+  afterAll(async () => {
+    await stop()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  // The rows that carry the mark, whatever its value.
+  const marked = (rows: Row[]): string[] =>
+    rows.filter((row) => 'withheldFromAnalysis' in row).map((row) => row.id)
+
+  it('marks each withheld Capture in the list, and no other', async () => {
+    const { caseId, captureId, mhtmlCaptureId } = fixture
+    const rows = await data<Row[]>('list_captures', { caseId })
+
+    expect(marked(rows).sort()).toEqual([captureId, mhtmlCaptureId, teammate].sort())
+    expect(rows.find((row) => row.id === captureId)).toMatchObject({
+      withheldFromAnalysis: true,
+      title: null,
+      url: 'https://example.com/page',
+      contentHash: fixture.captureHash,
+      exhibitNumber: expect.any(Number)
+    })
+    expect(rows.find((row) => row.id === open)).toMatchObject({ title: 'The open page' })
+    expect(rows.find((row) => row.id === cleared)).toMatchObject({ title: 'The cleared page' })
+  })
+
+  it('marks each withheld Exhibit in the inventory, a Capture named by its address', async () => {
+    const { caseId, captureId, image, textFileId } = fixture
+    const { rows } = await data<{ rows: Row[] }>('list_exhibits', { caseId })
+
+    expect(marked(rows).sort()).toEqual([...withheldIds].sort())
+    const name = (id: string) => rows.find((row) => row.id === id)?.name
+    expect(name(captureId)).toBe('https://example.com/page')
+    expect(name(open)).toBe('The open page')
+    expect(name(image.id)).toBe('photo.png')
+    expect(name(textFileId)).toBe('statement.txt')
+  })
+
+  it('gives the record of a withheld Capture without its title or matching selectors', async () => {
+    const capture = await data('get_capture', { captureId: fixture.captureId })
+    expect(capture).toMatchObject({
+      withheldFromAnalysis: true,
+      title: null,
+      hash: fixture.captureHash,
+      matchingSelectors: [],
+      tags: [expect.objectContaining({ name: 'Lead' })],
+      waybackRefs: [expect.anything()]
+    })
+    expect(await data('get_capture', { captureId: open })).not.toHaveProperty(
+      'withheldFromAnalysis'
+    )
+  })
+
+  it('verifies a withheld Exhibit, with the mark and no title', async () => {
+    const { caseId, captureId, image, document } = fixture
+    const capture = { status: 'verified', title: null, withheldFromAnalysis: true }
+    expect(await data('verify_capture', { captureId })).toMatchObject(capture)
+    expect(await data('verify_exhibit', { caseId, exhibitId: captureId })).toMatchObject({
+      status: 'verified',
+      withheldFromAnalysis: true,
+      capture
+    })
+    expect(await data('verify_exhibit', { caseId, exhibitId: image.id })).toMatchObject({
+      status: 'verified',
+      withheldFromAnalysis: true
+    })
+    expect(await data('verify_exhibit', { caseId, exhibitId: document.id })).not.toHaveProperty(
+      'withheldFromAnalysis'
+    )
+    expect(await data('verify_capture', { captureId: open })).toMatchObject({
+      title: 'The open page'
+    })
+  })
+
+  it('refuses the content of a withheld Exhibit', async () => {
+    const { captureId, mhtmlCaptureId, image, textFileId } = fixture
+    const requests: Array<[string, Record<string, unknown>]> = [
+      ['get_capture_text', { captureId }],
+      ['get_capture_html', { captureId: mhtmlCaptureId }],
+      ['get_capture_screenshot', { captureId }],
+      ['get_exhibit_file', { exhibitId: image.id }],
+      ['get_exhibit_file', { exhibitId: textFileId }]
+    ]
+    for (const [name, args] of requests) {
+      const id = Object.values(args)[0]
+      expect(await call(name, args), name).toEqual({
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text:
+              `Exhibit ${id} is Withheld from analysis. It is listed, but none of its content ` +
+              'is returned.'
+          }
+        ]
+      })
+    }
+  })
+
+  it('finds no withheld Capture by its text or its selectors', async () => {
+    const { caseId, selectorId } = fixture
+    const found = await data<Row[]>('search_captures', { caseId, query: 'extracted' })
+    expect(found.map((row) => row.id).sort()).toEqual([open, cleared].sort())
+    expect(await data('list_captures', { caseId, selectorIds: [selectorId] })).toEqual([])
+    // A Tag is the Operator's, so its filter still finds the Capture.
+    expect(await data('list_captures', { caseId, tagIds: [fixture.tagId] })).toHaveLength(1)
+  })
+
+  it('leaves withheld Captures out of the values and counts drawn from content', async () => {
+    const { caseId } = fixture
+    expect(await data('list_selectors', { caseId })).toEqual([
+      expect.objectContaining({ pattern: 'extracted', matchCount: 0 })
+    ])
+    expect(await data('list_extracted_data', { caseId })).toEqual([
+      { category: 'email', count: 1, subcategories: [{ subcategory: 'address', count: 1 }] }
+    ])
+    const email = { caseId, category: 'email', subcategory: 'address' }
+    const both = {
+      value: 'both@example.com',
+      pageCount: 1,
+      sourceUrls: ['https://open.example.com/']
+    }
+    expect(await data('list_extracted_data', email)).toEqual([both])
+    expect(await data('search_extracted_data', { caseId, query: 'example.com' })).toEqual([
+      { ...both, category: 'email', subcategory: 'address' }
+    ])
+    expect(await data('search_extracted_data', { caseId, query: 'bc1only' })).toEqual([])
+    expect(await data('get_case', { caseId })).toMatchObject({
+      captureCount: 5,
+      tagsInUse: 1,
+      extractedDataCount: 1,
+      selectorCoverage: { matched: 0, total: 5 }
+    })
+  })
+
+  it('returns the Manifest as signed', async () => {
+    expect(await data('get_manifest', { caseId: fixture.caseId })).toEqual(manifestBefore)
+  })
 })

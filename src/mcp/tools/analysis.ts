@@ -5,6 +5,7 @@ import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
 import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
 import { READ_ONLY, json } from '../results'
+import { withheldIn } from '../withheld'
 
 // Tags, selectors, extracted data and pinned Wayback snapshots: the analysis
 // an investigator layers over a Case's Captures.
@@ -32,7 +33,7 @@ export function registerAnalysisTools(server: McpServer): void {
       annotations: READ_ONLY
     },
     ({ caseId }) => {
-      const counts = selectorRepo.getSelectorMatchCounts(caseId)
+      const counts = selectorRepo.getSelectorMatchCounts(caseId, [...withheldIn(caseId)])
       return json(
         selectorRepo.listSelectors(caseId).map((s) => ({ ...s, matchCount: counts[s.id] ?? 0 }))
       )
@@ -55,16 +56,17 @@ export function registerAnalysisTools(server: McpServer): void {
       annotations: READ_ONLY
     },
     ({ caseId, category, subcategory }) => {
+      const withheld = [...withheldIn(caseId)]
       if (category && subcategory) {
-        return json(extractedDataRepo.getExtractedItems(caseId, category, subcategory))
+        return json(extractedDataRepo.getExtractedItems(caseId, category, subcategory, withheld))
       }
       const categories = extractedDataRepo
-        .getExtractedCategories(caseId)
+        .getExtractedCategories(caseId, withheld)
         .filter((c) => !category || c.category === category)
       return json(
         categories.map((c) => ({
           ...c,
-          subcategories: extractedDataRepo.getExtractedSubcategories(caseId, c.category)
+          subcategories: extractedDataRepo.getExtractedSubcategories(caseId, c.category, withheld)
         }))
       )
     }
@@ -77,7 +79,8 @@ export function registerAnalysisTools(server: McpServer): void {
       inputSchema: z.object({ caseId: z.string(), query: z.string().min(1) }),
       annotations: READ_ONLY
     },
-    ({ caseId, query }) => json(extractedDataRepo.searchExtractedData(caseId, query))
+    ({ caseId, query }) =>
+      json(extractedDataRepo.searchExtractedData(caseId, query, [...withheldIn(caseId)]))
   )
 
   server.registerTool(

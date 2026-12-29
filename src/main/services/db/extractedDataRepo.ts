@@ -195,10 +195,9 @@ export function replaceExtractedDataForCapture(
 // --- Archive bulk ops ---
 
 export function collectExtractedDataForCase(caseId: string): Record<string, unknown>[] {
-  return getDb().prepare('SELECT * FROM extracted_data WHERE case_id = ?').all(caseId) as Record<
-    string,
-    unknown
-  >[]
+  return getDb()
+    .prepare('SELECT * FROM extracted_data WHERE case_id = ? ORDER BY rowid')
+    .all(caseId) as Record<string, unknown>[]
 }
 
 // extracted_data_fts is maintained by trigger.

@@ -269,7 +269,7 @@ test.describe('Image Exhibit', () => {
     expect(await caseFiles(page, caseId)).toEqual(before)
     await page.getByTestId('row-verify').click()
     await openNode(page, 'integrity-exceptions')
-    await expect(page.getByTestId('bucket-verified')).toHaveText('1 verified')
+    await expect(page.getByTestId('bucket-verified')).toHaveText('1 matched when last checked')
   })
 
   test('shows an error for a missing, damaged, oversized or replaced file', async ({

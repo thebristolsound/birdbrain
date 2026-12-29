@@ -21,7 +21,7 @@ export function getProvenanceColor(status: ProvenanceStatus): ProvenanceColorTok
         text: 'text-success-fg',
         bg: 'bg-emerald-500/10',
         dot: 'bg-emerald-400',
-        label: 'Verified'
+        label: 'Matches the recorded hash'
       }
     case 'tampered':
       return {
@@ -35,7 +35,7 @@ export function getProvenanceColor(status: ProvenanceStatus): ProvenanceColorTok
         text: 'text-danger-fg',
         bg: 'bg-red-500/10',
         dot: 'bg-red-400',
-        label: 'Chain broken'
+        label: 'Chain check failed'
       }
     case 'missing':
       return {

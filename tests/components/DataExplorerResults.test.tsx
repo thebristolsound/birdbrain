@@ -293,9 +293,9 @@ describe('DataExplorer results and tabs (#1150)', () => {
     const strip = within(await screen.findByTestId('integrity-strip'))
     // Persisted state: cap-a tampered, cap-legacy legacy; the thumbnail has no
     // state of its own and none is inferred.
-    expect(text(strip.getByTestId('bucket-verified'))).toBe('0 verified')
+    expect(text(strip.getByTestId('bucket-verified'))).toBe('0 matched when last checked')
     expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '1 integrity exception: changed since capture, missing, chain broken or repeated number'
+      '1 integrity exception: changed since capture, missing, chain check failed or repeated number'
     )
     expect(text(strip.getByTestId('bucket-unverified'))).toBe('2 unverified')
     expect(screen.getByTestId('artifact-row-cap-a')).toBeTruthy()
@@ -325,9 +325,11 @@ describe('DataExplorer results and tabs (#1150)', () => {
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(2))
     // One call per anchored Exhibit, in inventory order, never for the pool.
     expect(verify.mock.calls.map((c) => c[1])).toEqual(['cap-a', 'cap-legacy'])
-    await waitFor(() => expect(text(strip.getByTestId('bucket-verified'))).toBe('2 verified'))
+    await waitFor(() =>
+      expect(text(strip.getByTestId('bucket-verified'))).toBe('2 matched when last checked')
+    )
     expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '0 integrity exceptions: changed since capture, missing, chain broken or repeated number'
+      '0 integrity exceptions: changed since capture, missing, chain check failed or repeated number'
     )
     expect(text(strip.getByTestId('bucket-unverified'))).toBe('1 unverified')
     expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
@@ -347,14 +349,16 @@ describe('DataExplorer results and tabs (#1150)', () => {
     await select('integrity-exceptions')
     const strip = within(await screen.findByTestId('integrity-strip'))
     expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '1 integrity exception: changed since capture, missing, chain broken or repeated number'
+      '1 integrity exception: changed since capture, missing, chain check failed or repeated number'
     )
     fireEvent.click(strip.getByTestId('verify-all'))
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(text(strip.getByTestId('bucket-verified'))).toBe('1 verified'))
+    await waitFor(() =>
+      expect(text(strip.getByTestId('bucket-verified'))).toBe('1 matched when last checked')
+    )
     // cap-a's persisted "tampered" is not repeated and it is not verified either.
     expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '0 integrity exceptions: changed since capture, missing, chain broken or repeated number'
+      '0 integrity exceptions: changed since capture, missing, chain check failed or repeated number'
     )
     expect(text(strip.getByTestId('bucket-unverified'))).toBe('2 unverified')
   })

@@ -20,11 +20,11 @@ describe('VerifyBar', () => {
       .getAllByTestId(/^verify-legend-/)
       .map((el) => el.lastElementChild?.textContent)
     expect(labels).toEqual([
-      'Verified',
+      'Matched the recorded hash when last checked',
       'Unverified',
       'Changed since capture',
       'Missing',
-      'Chain broken'
+      'Chain check failed'
     ])
   })
 
@@ -37,12 +37,12 @@ describe('VerifyBar', () => {
     expect(legend('tampered')).toEqual({ count: '0', label: 'Changed since capture' })
   })
 
-  it('shows a chain-broken capture as Chain broken and draws no Changed since capture segment', () => {
+  it('shows a chain-broken capture as Chain check failed and draws no Changed since capture segment', () => {
     render(<VerifyBar {...NONE} verified={2} chainBroken={1} />)
 
-    expect(screen.getByTitle('Chain broken: 1')).toBeTruthy()
+    expect(screen.getByTitle('Chain check failed: 1')).toBeTruthy()
     expect(screen.queryByTitle(/^Changed since capture/)).toBeNull()
-    expect(legend('chainBroken')).toEqual({ count: '1', label: 'Chain broken' })
+    expect(legend('chainBroken')).toEqual({ count: '1', label: 'Chain check failed' })
     expect(legend('tampered')).toEqual({ count: '0', label: 'Changed since capture' })
   })
 
@@ -53,6 +53,17 @@ describe('VerifyBar', () => {
     expect(legend('tampered')).toEqual({ count: '1', label: 'Changed since capture' })
     expect(legend('missing').count).toBe('0')
     expect(legend('chainBroken').count).toBe('0')
+  })
+
+  it('draws a passed group in green and a failed chain check in red', () => {
+    render(<VerifyBar {...NONE} verified={2} chainBroken={1} />)
+
+    const passed = screen.getByTitle('Matched the recorded hash when last checked: 2')
+    const failed = screen.getByTitle('Chain check failed: 1')
+    const passedDot = screen.getByTestId('verify-legend-verified').children[0]
+    const failedDot = screen.getByTestId('verify-legend-chainBroken').children[0]
+    for (const el of [passed, passedDot]) expect(el.classList.contains('bg-emerald-400')).toBe(true)
+    for (const el of [failed, failedDot]) expect(el.classList.contains('bg-red-400')).toBe(true)
   })
 
   it('says there is nothing to verify when every count is zero', () => {

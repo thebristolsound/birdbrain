@@ -138,12 +138,16 @@ test.describe('Forensics tab', () => {
     await expect(custodyBody).toHaveCount(0)
     await page.getByTestId('forensics-reverify-btn').click()
     await expect(page.getByTestId('forensics-reverify-btn')).toBeEnabled({ timeout: 5000 })
-    await expect(page.getByTestId('capture-details-provenance-label')).toHaveText('Verified')
+    await expect(page.getByTestId('capture-details-provenance-label')).toHaveText(
+      'Matches the recorded hash'
+    )
     await expect(headerTime).toHaveText(/^Last verification: .+ UTC$/)
     await expect(custodyBody).toHaveCount(0)
 
     await custody.click()
-    await expect(page.getByTestId('forensics-chain-status-label')).toHaveText('Verified')
+    await expect(page.getByTestId('forensics-chain-status-label')).toHaveText(
+      'Matches the recorded hash'
+    )
     await expect(custodyTime).toHaveText((await headerTime.textContent())!)
 
     // Legacy path. The section stays as it was left, open, for the next Capture.

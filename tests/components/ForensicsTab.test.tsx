@@ -105,8 +105,8 @@ describe('ForensicsTab capture times', () => {
 
   // #491: a stored result says when its check ran, so an old one does not read as current.
   it.each([
-    ['verified', 'Verified'],
-    ['chain-broken', 'Chain broken']
+    ['verified', 'Matches the recorded hash'],
+    ['chain-broken', 'Chain check failed']
   ] as const)(
     'shows when the stored check ran in the Chain status row, in UTC (%s)',
     (lastVerifiedStatus, label) => {

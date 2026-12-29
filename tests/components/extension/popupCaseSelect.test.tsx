@@ -735,7 +735,7 @@ describe('popup page status', () => {
 
     expect(
       await screen.findByText(
-        'Not captured: a capture, Tag or Quote on this page is already running.'
+        'Not captured: a capture, Tag or Quote in this tab is already running.'
       )
     ).toBeTruthy()
     expect(screen.queryByText('Not captured: this tab has no page.')).toBeNull()

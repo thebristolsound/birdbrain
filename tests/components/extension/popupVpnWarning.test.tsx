@@ -615,7 +615,7 @@ describe('an answer whose press sent nothing', () => {
     [
       'a Capture already running',
       { ...REFUSED, alreadyRunning: true },
-      'Not captured: a capture, Tag or Quote on this page is already running.'
+      'Not captured: a capture, Tag or Quote in this tab is already running.'
     ],
     ['a tab with no page', REFUSED, 'Not captured: this tab has no page.'],
     ['no reply', undefined, 'Not captured: the extension did not answer. Try again.']

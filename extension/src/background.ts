@@ -252,7 +252,7 @@ const SELECTOR_CONTEXT_MENU_ID = 'birdbrain-create-selector'
 // ruling on #963 gives why.
 const captureRunningTabs = new Set<number>()
 const CAPTURE_RUNNING_NOTICE =
-  'Not captured: a capture, Tag or Quote on this page is already running.'
+  'Not captured: a capture, Tag or Quote in this tab is already running.'
 
 // Manual captures in flight, tabId:caseId: what STOP_CAPTURE and the popup's
 // "capturing" state read
@@ -1014,7 +1014,10 @@ async function manualCaptureTab(
     } else if (err && typeof err === 'object' && 'status' in err) {
       const apiErr = err as { status: number; detail: string }
       if (apiErr.status === 400) message = 'Capture rejected: ' + apiErr.detail
-      else if (apiErr.status === 403) message = 'Not captured: ' + ignoredDetail(apiErr.detail)
+      // A fixed text: the detail can hold the Operator's ignore rule, and the visited page can
+      // read this notice.
+      else if (apiErr.status === 403)
+        message = 'Not captured: the app refused the page. Check your ignore rules.'
       else if (apiErr.status === 404) message = 'Case not found'
       else if (apiErr.status === 409) {
         message = `Not captured: Birdbrain received this page less than ${MANUAL_DEDUPE_WINDOW_MS / 1000} seconds ago. Check the Case, then try again.`
@@ -1184,7 +1187,7 @@ async function handleSelectionAction(
   if (captureRunningTabs.has(tabId)) {
     return {
       ok: false,
-      error: 'Nothing attached: a capture, Tag or Quote on this page is already running.'
+      error: 'Nothing attached: a capture, Tag or Quote in this tab is already running.'
     }
   }
   captureRunningTabs.add(tabId)

@@ -54,6 +54,7 @@ export default defineConfig({
         'src/renderer/**/*.{ts,tsx}',
         'src/packages/**/*.{ts,mts,cts}',
         'scripts/coverage-badge.mjs',
+        'scripts/shared-case-session/lib/**/*.mjs',
         'scripts/ci/**/*.mjs',
         'scripts/slop-audit/**/*.mjs',
         'scripts/repo-health/**/*.mjs',

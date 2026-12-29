@@ -69,6 +69,20 @@ describe.each(FORMS)('switchesRefusal, arguments %s', (_, line) => {
     )
   })
 
+  it("passes Birdbrain's arguments in another order", async () => {
+    expect(await refusalOf(line([...SET].reverse()))).toMatchObject({ passed: true })
+  })
+
+  it.each([
+    ['a switch', '--no-sandbox', '--no-sandbox'],
+    ['an empty argument', '', 'text that is not a switch'],
+    ['a space', ' ', 'text that is not a switch']
+  ])("refuses %s added to Birdbrain's arguments in another order", async (_what, extra, said) => {
+    const reversed = [...SET].reverse()
+    const args = [...reversed.slice(0, 2), extra, ...reversed.slice(2)]
+    expect(await refusalOf(line(args))).toMatchObject(added(said))
+  })
+
   it.each([
     ['with the same value', '--proxy-server=socks5://127.0.0.1:9050'],
     ['with another value', '--proxy-server=http://op:hunter2@10.0.0.9:3128'],

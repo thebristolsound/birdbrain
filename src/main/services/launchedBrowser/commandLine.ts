@@ -68,7 +68,10 @@ function addedTo(args: readonly string[], line: CommandLine): string[] | null {
     if (at === -1) return null
     left = `${left.slice(0, at)} ${left.slice(at + arg.length + 2)}`
   }
-  // An added value that holds a space comes apart here. An added empty argument leaves nothing.
+  // Each argument leaves with one of the spaces beside it, so one space is left when nothing was
+  // added, whatever the order, and more when an empty argument was.
+  if (left === ' ') return []
+  // An added value that holds a space comes apart here.
   const words = left.split(' ').filter((word) => word !== '')
   return words.length > 0 ? words : ['']
 }

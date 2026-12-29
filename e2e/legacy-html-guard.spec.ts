@@ -1,12 +1,12 @@
 import { test, expect } from './fixtures/electronApp'
-import { serverToken } from './fixtures/seed'
+import { mhtmlPage, seedCapture, serverToken } from './fixtures/seed'
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { pathToFileURL } from 'url'
 import { readStoredZip } from '@main/services/zipRead'
 import { createStoredZip } from '@main/services/zip'
-import { LEGACY_HTML_PARTITION } from '@shared/constants'
+import { LEGACY_HTML_PARTITION, MHTML_PARTITION } from '@shared/constants'
 
 type Page = import('@playwright/test').Page
 type ElectronApplication = import('@playwright/test').ElectronApplication
@@ -310,4 +310,116 @@ test.describe('legacy HTML viewer guard', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  // #953: a stored page the app refuses, or whose file cannot be loaded, says so in both evidence
+  // viewers. Main answers the renderer with an address of the test's choosing, so what the guest
+  // then raises is Electron's own. The page's own file comes first: its blocked image and frame
+  // must not raise the message.
+  for (const { title, viewer, channel, partition } of [
+    {
+      title: 'MHTML page',
+      viewer: 'mhtml-viewer',
+      channel: 'captures:getMhtmlUrl',
+      partition: MHTML_PARTITION
+    },
+    {
+      title: 'Legacy page',
+      viewer: 'legacy-html-viewer',
+      channel: 'captures:getHtmlUrl',
+      partition: LEGACY_HTML_PARTITION
+    }
+  ]) {
+    test(`${title}: a page that is refused or cannot be loaded says so`, async ({
+      electronApp,
+      page
+    }) => {
+      test.setTimeout(180000)
+      const dir = await mkdtemp(join(tmpdir(), 'birdbrain-legacy-'))
+      try {
+        const archivePath = join(dir, 'legacy.birdbrain')
+        const parts =
+          '<html><body><p>stored page</p><img src="file:///elsewhere.png">' +
+          '<iframe src="sibling.html"></iframe><iframe src="data:text/html,inline"></iframe>' +
+          '</body></html>'
+
+        const sourceCaseId = await createCase(page, 'Unopenable pages')
+        await seedMhtmlCapture(page, sourceCaseId)
+        await electronApp.evaluate(({ dialog }, path) => {
+          dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath: path })
+        }, archivePath)
+        await page.evaluate(
+          (id) => (window as unknown as Bridge).birdbrain.cases.exportArchive(id),
+          sourceCaseId
+        )
+        await rewriteAsLegacy(archivePath, parts)
+        const { newCaseId } = await page.evaluate(
+          (path) => (window as unknown as Bridge).birdbrain.cases.importArchive(path, true),
+          archivePath
+        )
+        await seedCapture(page, newCaseId, await serverToken(page), {
+          slug: 'mhtml',
+          title: 'MHTML page',
+          mhtml: mhtmlPage('https://example.com/mhtml', parts)
+        })
+
+        const message = page.getByTestId('guest-load-failure')
+        const open = async () => {
+          // The renderer keeps the address it was given, so a reload is what asks main again.
+          await page.reload()
+          await page.waitForSelector('[data-testid="app-ready"]', { timeout: 15000 })
+          await page.evaluate((id) => {
+            window.location.hash = `/cases/${id}/captures`
+          }, newCaseId)
+          await page.getByTestId('capture-item').filter({ hasText: title }).click()
+          await page.getByRole('tab', { name: 'Page', exact: true }).click()
+          await expect(page.getByTestId(viewer)).toBeVisible({ timeout: 15000 })
+        }
+        const answerWith = (url: string) =>
+          electronApp.evaluate(
+            ({ ipcMain }, { channel, url }) => {
+              ipcMain.removeHandler(channel)
+              ipcMain.handle(channel, () => ({ ok: true, data: url }))
+            },
+            { channel, url }
+          )
+
+        await open()
+        await expect
+          .poll(async () => (await guestState(electronApp))?.frames ?? [], { timeout: 15000 })
+          .toContain('data:text/html,inline')
+        await expect
+          .poll(() =>
+            electronApp.evaluate(({ webContents }) =>
+              webContents
+                .getAllWebContents()
+                .some((wc) => wc.getType() === 'webview' && wc.isLoading())
+            )
+          )
+          .toBe(false)
+        const ownFile = (await guestState(electronApp))!.url
+        await expect(message).toHaveCount(0)
+
+        // The default storage root does not cover a share, so main refuses the guest.
+        await answerWith('file://nas/share/page')
+        await open()
+        await expect(message).toContainText("Couldn't open the stored page")
+
+        await answerWith(pathToFileURL(join(dir, 'missing.mhtml')).toString())
+        await open()
+        await expect(message).toContainText("Couldn't open the stored page")
+
+        // The page's own file again, with every request on the partition cancelled.
+        await answerWith(ownFile)
+        await electronApp.evaluate(({ session }, partition) => {
+          session
+            .fromPartition(partition)
+            .webRequest.onBeforeRequest((_details, callback) => callback({ cancel: true }))
+        }, partition)
+        await open()
+        await expect(message).toContainText("Couldn't open the stored page")
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+  }
 })

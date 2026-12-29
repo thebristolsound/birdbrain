@@ -386,6 +386,10 @@ prove and what they do not.
   capture pipeline self-test.
 - Database tools cover backup and restore, snapshots before upgrades, vacuum, and search index
   rebuilds.
+- The storage folder can be on a Windows network share. The share must be reachable when Birdbrain
+  starts: if it is not, Birdbrain stores new captures in its default folder until the next start.
+  You cannot open a saved page while the share is unreachable. Birdbrain does not make a PDF report
+  of a capture stored on a share.
 
 ## Limits
 

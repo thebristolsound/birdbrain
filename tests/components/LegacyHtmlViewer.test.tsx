@@ -25,6 +25,15 @@ function renderViewer(emptyLabel?: string) {
   return render(<LegacyHtmlViewer captureId="cap1" emptyLabel={emptyLabel} />, { wrapper: Wrapper })
 }
 
+// What Electron raises on the <webview> element for its guest's load (#953). The events and
+// their order are as a run of the built app on Electron 45.8.2 recorded them.
+function guestEvent(guest: HTMLElement, type: string, data: Record<string, unknown> = {}) {
+  fireEvent(guest, Object.assign(new Event(type), data))
+}
+const failLoad = (guest: HTMLElement, errorCode: number, isMainFrame = true) =>
+  guestEvent(guest, 'did-fail-load', { errorCode, isMainFrame, validatedURL: FILE_URL })
+const loadFailure = () => screen.queryByTestId('guest-load-failure')
+
 beforeEach(() => {
   fakeBridge({ captures: { getHtmlUrl: vi.fn().mockResolvedValue(FILE_URL) } })
 })
@@ -148,5 +157,105 @@ describe('LegacyHtmlViewer', () => {
     expect(second.getAttribute('src')).toBe(urlOf('cap2'))
     expect(second).not.toBe(first)
     expect(first.isConnected).toBe(false)
+  })
+
+  // #953. A page the app refuses, or whose file cannot be loaded, was a white pane.
+  describe('when the stored page does not load', () => {
+    const MESSAGE =
+      "Couldn't open the stored page" +
+      "Birdbrain couldn't load its file. If the storage folder is on a network share, check " +
+      'that the share can be reached, then open the Capture again.'
+
+    it('says so when the file cannot be loaded, and keeps the guest mounted', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('legacy-html-viewer')
+      expect(loadFailure()).toBeNull()
+
+      failLoad(guest, -6)
+      // The error page Chromium puts in the guest finishes its own load.
+      guestEvent(guest, 'did-stop-loading')
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+      expect(screen.getByTestId('legacy-html-viewer')).toBe(guest)
+    })
+
+    it('says so when the main process refuses the guest', async () => {
+      renderViewer()
+      guestEvent(await screen.findByTestId('legacy-html-viewer'), 'destroyed')
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+    })
+
+    it('says so when the load stops with nothing committed, as a cancelled request does', async () => {
+      renderViewer()
+      guestEvent(await screen.findByTestId('legacy-html-viewer'), 'did-stop-loading')
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+    })
+
+    it('clears the message for another Capture, and on the way back to the first', async () => {
+      const urlOf = (id: string) => `file:///store/case1/${id}.html`
+      fakeBridge({ captures: { getHtmlUrl: vi.fn((id: string) => Promise.resolve(urlOf(id))) } })
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      await client.prefetchQuery(captureHtmlUrlQueryOptions('cap2'))
+      const view = (captureId: string) => (
+        <QueryClientProvider client={client}>
+          <LegacyHtmlViewer captureId={captureId} />
+        </QueryClientProvider>
+      )
+      const { rerender } = render(view('cap1'))
+      const first = await screen.findByTestId('legacy-html-viewer')
+      failLoad(first, -6)
+      expect(loadFailure()).not.toBeNull()
+
+      rerender(view('cap2'))
+      expect(screen.getByTestId('legacy-html-viewer').getAttribute('src')).toBe(urlOf('cap2'))
+      expect(loadFailure()).toBeNull()
+      // The guest left behind is destroyed late, and says nothing about this one.
+      guestEvent(first, 'destroyed')
+      expect(loadFailure()).toBeNull()
+
+      rerender(view('cap1'))
+      expect(screen.getByTestId('legacy-html-viewer').getAttribute('src')).toBe(urlOf('cap1'))
+      expect(loadFailure()).toBeNull()
+    })
+
+    it('says so when a load fails after an earlier one was cancelled', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('legacy-html-viewer')
+
+      failLoad(guest, -3)
+      failLoad(guest, -6)
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+    })
+
+    it('stays quiet for a cancelled load', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('legacy-html-viewer')
+
+      failLoad(guest, -3)
+      guestEvent(guest, 'did-stop-loading')
+
+      expect(loadFailure()).toBeNull()
+    })
+
+    it('stays quiet for a part of the page that failed', async () => {
+      renderViewer()
+      failLoad(await screen.findByTestId('legacy-html-viewer'), -20, false)
+
+      expect(loadFailure()).toBeNull()
+    })
+
+    it('stays quiet for a page that loaded and was then cut off', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('legacy-html-viewer')
+
+      guestEvent(guest, 'did-navigate')
+      failLoad(guest, -354)
+      guestEvent(guest, 'did-stop-loading')
+
+      expect(loadFailure()).toBeNull()
+    })
   })
 })

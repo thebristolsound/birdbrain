@@ -100,6 +100,15 @@ function resizeWindowTo(width: number, height: number) {
   fireEvent(window, new Event('resize'))
 }
 
+// What Electron raises on the <webview> element for its guest's load (#953). The events and
+// their order are as a run of the built app on Electron 45.8.2 recorded them.
+function guestEvent(guest: HTMLElement, type: string, data: Record<string, unknown> = {}) {
+  fireEvent(guest, Object.assign(new Event(type), data))
+}
+const failLoad = (guest: HTMLElement, errorCode: number, isMainFrame = true) =>
+  guestEvent(guest, 'did-fail-load', { errorCode, isMainFrame, validatedURL: FILE_URL })
+const loadFailure = () => screen.queryByTestId('guest-load-failure')
+
 beforeEach(() => {
   fakeBridge({ captures: { getMhtmlUrl: vi.fn().mockResolvedValue(FILE_URL) } })
   Object.assign(window, { innerWidth: 1200, innerHeight: 800 })
@@ -912,5 +921,134 @@ describe('MhtmlViewer', () => {
     await act(async () => resolve(FILE_URL))
     expect(await screen.findByTestId('mhtml-viewer')).toBeDefined()
     expect(screen.queryByText('Loading MHTML...')).toBeNull()
+  })
+
+  // #953. A page the app refuses, or whose file cannot be loaded, was a white pane.
+  describe('when the stored page does not load', () => {
+    const MESSAGE =
+      "Couldn't open the stored page" +
+      "Birdbrain couldn't load its file. If the storage folder is on a network share, check " +
+      'that the share can be reached, then open the Capture again.'
+
+    it('says so when the file cannot be loaded, and keeps the guest mounted', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('mhtml-viewer')
+      expect(loadFailure()).toBeNull()
+
+      failLoad(guest, -6)
+      // The error page Chromium puts in the guest finishes its own load.
+      guestEvent(guest, 'did-stop-loading')
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+      expect(screen.getByTestId('mhtml-viewer')).toBe(guest)
+    })
+
+    it('says so when the main process refuses the guest', async () => {
+      renderViewer()
+      guestEvent(await screen.findByTestId('mhtml-viewer'), 'destroyed')
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+    })
+
+    it('says so when the load stops with nothing committed, as a cancelled request does', async () => {
+      renderViewer()
+      guestEvent(await screen.findByTestId('mhtml-viewer'), 'did-stop-loading')
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+    })
+
+    it('clears the message for another Capture, and on the way back to the first', async () => {
+      const urlOf = (id: string) => `file:///store/case1/${id}.mhtml`
+      fakeBridge({ captures: { getMhtmlUrl: vi.fn((id: string) => Promise.resolve(urlOf(id))) } })
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      await client.prefetchQuery(captureMhtmlUrlQueryOptions('cap2'))
+      const view = (captureId: string) => (
+        <QueryClientProvider client={client}>
+          <MhtmlViewer captureId={captureId} caseId="case1" linkClicks />
+        </QueryClientProvider>
+      )
+      const { rerender } = render(view('cap1'))
+      const first = await screen.findByTestId('mhtml-viewer')
+      failLoad(first, -6)
+      expect(loadFailure()).not.toBeNull()
+
+      rerender(view('cap2'))
+      expect(screen.getByTestId('mhtml-viewer').getAttribute('src')).toBe(urlOf('cap2'))
+      expect(loadFailure()).toBeNull()
+      // The guest left behind is destroyed late, and says nothing about this one.
+      guestEvent(first, 'destroyed')
+      expect(loadFailure()).toBeNull()
+
+      rerender(view('cap1'))
+      expect(screen.getByTestId('mhtml-viewer').getAttribute('src')).toBe(urlOf('cap1'))
+      expect(loadFailure()).toBeNull()
+    })
+
+    it('says so when a load fails after an earlier one was cancelled', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('mhtml-viewer')
+
+      failLoad(guest, -3)
+      failLoad(guest, -6)
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+    })
+
+    it('stays quiet for a cancelled load', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('mhtml-viewer')
+
+      failLoad(guest, -3)
+      guestEvent(guest, 'did-stop-loading')
+
+      expect(loadFailure()).toBeNull()
+    })
+
+    it('stays quiet for a part of the page that failed', async () => {
+      renderViewer()
+      failLoad(await screen.findByTestId('mhtml-viewer'), -20, false)
+
+      expect(loadFailure()).toBeNull()
+    })
+
+    it('stays quiet for a page that loaded and was then cut off', async () => {
+      renderViewer()
+      const guest = await screen.findByTestId('mhtml-viewer')
+
+      guestEvent(guest, 'did-navigate')
+      failLoad(guest, -354)
+      guestEvent(guest, 'did-stop-loading')
+
+      expect(loadFailure()).toBeNull()
+    })
+
+    // The share can go away while a page is open: the Reload button then replaces a page
+    // that did load with an empty error page.
+    it('says so when the Reload button cannot load the page again, until a load succeeds', async () => {
+      let report: (event: { guestWebContentsId: number }) => void = () => {}
+      fakeBridge({
+        captures: { getMhtmlUrl: vi.fn().mockResolvedValue(FILE_URL) },
+        onGuestFrameReplaced: (callback: typeof report) => {
+          report = callback
+          return () => {}
+        }
+      })
+      renderViewer()
+      const guest = await screen.findByTestId('mhtml-viewer')
+      Object.assign(guest, { getWebContentsId: () => 7, reload: vi.fn() })
+      guestEvent(guest, 'did-navigate')
+      act(() => report({ guestWebContentsId: 7 }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Reload' }))
+      expect(loadFailure()).toBeNull()
+
+      failLoad(guest, -6)
+
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
+      // The message covers the pane, so the notice under it must not keep a button in reach.
+      expect(screen.queryByTestId('frame-changed-notice')).toBeNull()
+
+      guestEvent(guest, 'did-navigate')
+      expect(loadFailure()).toBeNull()
+    })
   })
 })

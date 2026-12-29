@@ -72,7 +72,7 @@ describe('UpdatesConfig', () => {
     expect(stableText?.childElementCount).toBe(1)
   })
 
-  it('reports a failed update check in the danger token', async () => {
+  it('reports a failed check, download, or installation in the danger token', async () => {
     renderWithStatus({
       state: 'error',
       currentVersion: '1.0.1-beta.20',
@@ -81,7 +81,9 @@ describe('UpdatesConfig', () => {
       installOnQuit: false
     })
 
-    const message = await screen.findByText(/check for updates: feed unreachable/i)
+    const message = await screen.findByText(
+      'Couldn’t check for, download, or install an update: feed unreachable'
+    )
     expect(message.className).toContain('text-danger-fg')
   })
 
@@ -93,7 +95,11 @@ describe('UpdatesConfig', () => {
       installOnQuit: false
     })
 
-    await waitFor(() => expect(screen.getByText(/latest version/i)).toBeTruthy())
+    await waitFor(() =>
+      expect(
+        screen.getByText('The last check found no newer release to offer. You have 1.0.1-beta.20.')
+      ).toBeTruthy()
+    )
     expect(screen.queryByText(/reload the Birdbrain extension/i)).toBeNull()
   })
 })

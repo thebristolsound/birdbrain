@@ -204,9 +204,10 @@ export function DatabaseCopiesCard({
         <div className="mb-1 text-sm font-semibold text-text-primary">Database copies</div>
         <p className="text-xs text-text-muted">
           {snapshots?.length === 0
-            ? 'No copies yet. Birdbrain makes one before each update and before each restore.'
-            : 'Birdbrain keeps a copy before each update, up to three, and one before your ' +
-              'latest restore.'}
+            ? 'No copies yet. Birdbrain makes one before an update that changes the database, and ' +
+              'before a restore if a database is open.'
+            : 'Birdbrain keeps a copy before each update that changes the database, up to three, ' +
+              'and one before your latest restore if a database was open.'}
         </p>
       </div>
       {failure && <ReadFailed {...failure} compact className="px-4 pb-4" />}

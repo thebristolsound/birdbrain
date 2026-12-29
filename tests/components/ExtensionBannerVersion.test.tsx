@@ -16,8 +16,8 @@ beforeEach(() => {
 afterEach(cleanup)
 
 const ADVICE =
-  "The extension's version does not match this app. Reload it at chrome://extensions to run " +
-  'the copy this app installed.'
+  "The extension's version does not match this app. Reload it at chrome://extensions. If the " +
+  'versions still differ, load the extension folder below, then remove any other Birdbrain entry.'
 
 it('says the versions differ, names both, and links the extension folder', async () => {
   render(<ExtensionBanner connected versions={{ version: '0.9.2', appVersion: '0.9.4' }} />)

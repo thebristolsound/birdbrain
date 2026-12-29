@@ -209,6 +209,16 @@ time that `report.html`, `certification.html` and the PDF cover print, and the p
 timestamping switched off, which only the first two print. An edit there changes what an export
 says of a token or of its absence. The file matched no entry before this row.
 
+On the same day `src/renderer/components/captures/LegacyHtmlViewer.tsx` was added to Interpretation
+surfaces at blocking tier with #933. #906 added that viewer for a pre-v11 `format: 'html'`
+Capture, with the same rendering invariants as the listed `MhtmlViewer.tsx`, and it had matched no
+entry. The React Compiler skips every blocking renderer file (`scripts/react-compiler.ts`), so it
+now skips this one too. The same change removed the "AI analysis" section, whose three rows named
+`src/main/services/ai/**`, `AnalysisTab.tsx` and `AIConfig.tsx`, and the exclusion row for
+`src/main/services/openrouter.ts`. #1646 removed that feature, and none of the four paths exists.
+`tests/jevLens/backstop.test.ts` now fails while an include-list entry matches no tracked file, so
+a change that deletes or renames a listed file corrects its row too.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -220,6 +230,12 @@ person or an agent noticed while reading a diff.
 Whether that is the intended control or a gap worth closing with a check is open (#1410). Read
 this as an unresolved gap rather than a decision already taken. It has happened in practice:
 two further carve-outs from `src/main/index.ts` sat on neither list until 2026-11-09 (#1409).
+
+### New displays of stored evidence bring their own row
+
+A change that adds a component that displays stored evidence adds the component's row to
+"Interpretation surfaces (renderer)" in the same pull request. Nothing detects a missing row, so
+the author adds it and the reviewer looks for it.
 
 ## List format
 
@@ -472,14 +488,6 @@ independent of the Operator who holds it.
 | `src/renderer/components/export/AnnotationChoices.tsx` | blocking | The switches that choose which annotations the report draws, Redactions among them. Added 2026-12-18 |
 | `src/renderer/components/export/UndrawnPrompt.tsx` | blocking | Names the Captures whose annotations cannot be drawn and asks before the export goes on without them. Added 2026-12-18 |
 
-### AI analysis
-
-| Path | Tier | Why |
-|---|---|---|
-| `src/main/services/ai/**` | blocking | Analysis pipeline + chat client (truncation changes model input, hence output) |
-| `src/renderer/components/captures/AnalysisTab.tsx` | blocking | Triggers analysis, selects model/prompt, saves results |
-| `src/renderer/components/settings/AIConfig.tsx` | blocking | Writes `defaultModel` and `analysisSystemPrompt` — same rationale as AnalysisTab |
-
 ### Interpretation surfaces (renderer)
 
 | Path | Tier | Why |
@@ -487,6 +495,7 @@ independent of the Operator who holds it.
 | `src/renderer/components/captures/ForensicsTab.tsx` | blocking | Hash chain / chain status / trusted time / headers display |
 | `src/renderer/components/captures/getProvenanceColor.ts` | blocking | Status-to-meaning mapping |
 | `src/renderer/components/captures/MhtmlViewer.tsx` | blocking | Evidence rendering invariants (JS disabled, navigation blocked) |
+| `src/renderer/components/captures/LegacyHtmlViewer.tsx` | blocking | The sibling of `src/renderer/components/captures/MhtmlViewer.tsx`, for a pre-v11 `format: 'html'` Capture: the same guest shape, with scripts off and navigation blocked. Added 2026-12-29 (#933) |
 | `src/renderer/components/captures/LinksTab.tsx` | blocking | Shows the links a stored page holds, marks a link whose visible text names another host, and hands the chosen row's address to Capture link, which signs it as the new Capture's `linkHref` (ADR-0040) and prints it in the report. Added 2026-11-09 (#1728) |
 | `src/main/services/captureLinks.ts` | blocking | Reads the links out of a Capture's MHTML for the Links tab. The address it reports for a row is the one Capture link signs as `linkHref`, so a wrong resolution signs a claim that the source page named an address it did not. Added 2026-11-09 (#1728) |
 | `src/main/services/htmlParts.ts` | blocking | Reads a stored page's HTML parts under fixed ceilings and resolves each link's href, for `src/main/services/captureLinks.ts` and the Case search field index: the resolution that becomes a signed `linkHref`. Added 2026-11-09 |
@@ -573,7 +582,6 @@ It is *notable* exclusions, not an exhaustive complement of the include list.
 | `src/main/services/sessionLog.ts` | Operational logging |
 | `src/main/services/bugReport.ts` | Bug-report zip deliberately excludes captures and the DB |
 | `src/main/services/diagnostics.ts` | Operational telemetry |
-| `src/main/services/openrouter.ts` | API-key test + model catalog only; cannot alter analysis output. Distinct from the included `src/main/services/ai/openrouter.ts` chat client |
 | `src/main/services/deepLink.ts` | Navigation plumbing |
 | `src/main/services/extensionPath.ts` | Extension setup plumbing |
 | `src/main/windowSize.ts` | Main-window geometry, and the `BIRDBRAIN_WINDOW_SIZE` override read only in an unpackaged build. It holds none of the invariants `src/main/index.ts` is listed for: no capture, content hash, manifest entry, canonical JSON field or signature depends on the size of the window the evidence is later viewed in. Split out of the included `src/main/index.ts` by #478, and left off both lists until #515 |

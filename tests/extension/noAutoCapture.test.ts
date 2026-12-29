@@ -73,6 +73,8 @@ const MATCHES: SelectorMatchInfo[] = [
 // The mode the removed code would have captured under.
 const STATUS: CaptureServerStatus = {
   running: true,
+  paired: true,
+  protocol: 1,
   activeCase: { id: 'case-a', name: 'Case A' },
   sessionActive: true,
   captureCount: 4,

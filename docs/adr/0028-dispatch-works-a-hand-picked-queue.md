@@ -14,6 +14,11 @@ rule 4 exempts high-impact and waiting issues, and warns a week before it closes
 a non-blocking finding never starts a push, one table decides which findings an agent takes, and
 the PR body's Review findings section lists every finding with what happened to it.
 
+**Amended 2026-12-28:** the limit of two issues per PR in rule 1 does not count the issues an
+override record files. [ADR-0007](0007-merging-over-an-unresolved-verdict-requires-a-recorded-override.md)
+lets the maintainer defer a finding only with a filed issue linked, so a cap would leave the third
+deferred finding with no place to go. The maintainer chose the exemption.
+
 Amends [ADR-0014](0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md) (the slot
 count returns to one) and [ADR-0005](0005-unattended-agents-on-the-evidence-path.md) (the
 frontier definition). Withdraws the file-every-defect rule in `CLAUDE.md`. The evidence tiers,

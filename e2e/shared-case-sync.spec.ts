@@ -56,8 +56,10 @@ async function freePort(): Promise<number> {
   return port
 }
 
-async function statusCases(port: number): Promise<string[]> {
-  const response = await fetch(`http://127.0.0.1:${port}/api/status?includeCases=1`)
+async function statusCases(page: Page, port: number): Promise<string[]> {
+  const response = await fetch(`http://127.0.0.1:${port}/api/status?includeCases=1`, {
+    headers: { 'X-Birdbrain-Token': await serverToken(page) }
+  })
   expect(response.ok).toBe(true)
   const status = (await response.json()) as { cases: Array<{ name: string }> }
   return status.cases.map((c) => c.name)
@@ -128,8 +130,8 @@ test.describe('two instances share a Case', () => {
 
     // Which process answers on which port: the Owner's lists its Case on the
     // fixed port, and the second instance lists nothing on the override port.
-    expect(await statusCases(CAPTURE_SERVER_PORT)).toEqual([CASE_NAME])
-    expect(await statusCases(joinerPort)).toEqual([])
+    expect(await statusCases(ownerPage, CAPTURE_SERVER_PORT)).toEqual([CASE_NAME])
+    expect(await statusCases(joinerPage, joinerPort)).toEqual([])
 
     const { invite } = await ownerPage.evaluate(
       ([id, code]) => (window as unknown as Win).birdbrain.sharing.createInvite(id, code),

@@ -149,11 +149,22 @@ export interface CaptureServerCase extends CaptureServerCaseRef {
   captureCount: number
 }
 
-/** GET /api/status */
+/**
+ * GET /api/status to a caller with no token. Whatever can reach the port reads this, so it names
+ * no Case and nothing else of the Operator's (#2379).
+ */
+export interface CaptureServerUnpairedStatus {
+  running: true
+  paired: false
+  protocol: number
+  theme: BirdbrainSettings['theme']
+}
+
+/** GET /api/status to a caller with a token. */
 export interface CaptureServerStatus {
-  running: boolean
-  /** Only sent to the extension (or an origin-less caller); never cross-origin. */
-  serverToken?: string
+  running: true
+  paired: true
+  protocol: number
   activeCase: CaptureServerCaseRef | null
   sessionActive: boolean
   captureCount: number
@@ -369,11 +380,18 @@ export const VpnWarningCheckRequestSchema = z.object({
 })
 
 // POST /api/vpn-warning/answer. `network` is the reference the check returned, sent with a mute
-// so the mute applies to the network the Operator was shown.
+// so the mute applies to the network the Operator was shown. `answerId` names the answer for a
+// later withdrawal; an older extension sends none.
 export const VpnWarningAnswerRequestSchema = z.object({
   caseId: z.string().min(1),
   choice: z.enum(['continue', 'mute-network']),
-  network: z.string().min(1).optional()
+  network: z.string().min(1).optional(),
+  answerId: z.string().min(1).optional()
+})
+
+// POST /api/vpn-warning/withdraw. Takes back the answer of a press that sent nothing (#2428).
+export const VpnWarningWithdrawRequestSchema = z.object({
+  answerId: z.string().min(1)
 })
 
 // --- Zod → HTTP error formatting ------------------------------------------

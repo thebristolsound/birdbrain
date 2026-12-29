@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 
 // The unreviewed view (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md, D8): a Capture
 // no note names, listed under its From address on the Data screen, opens in the Text tab
@@ -29,9 +30,7 @@ test.describe('Unreviewed captures', () => {
     const caseId = page.url().match(/cases\/([^/]+)/)![1]
 
     const result = await page.evaluate(
-      async ({ caseId, text }) => {
-        const status = await fetch('http://127.0.0.1:19845/api/status')
-        const token = (await status.json()).serverToken ?? ''
+      async ({ caseId, text, token }) => {
         const form = new FormData()
         form.append('source', 'manual')
         form.append('caseId', caseId)
@@ -54,7 +53,7 @@ test.describe('Unreviewed captures', () => {
         })
         return r.json()
       },
-      { caseId, text: HEADER_TEXT }
+      { caseId, text: HEADER_TEXT, token: await serverToken(page) }
     )
     expect(result.status).toBe('ok')
     await page.evaluate((id) => {

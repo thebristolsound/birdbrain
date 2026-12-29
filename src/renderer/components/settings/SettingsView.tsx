@@ -8,6 +8,7 @@ import { AppearanceConfig } from '@renderer/components/settings/AppearanceConfig
 import { OperatorConfig } from '@renderer/components/settings/OperatorConfig'
 import { NetworkConfig } from '@renderer/components/settings/NetworkConfig'
 import { PersonasSection } from '@renderer/components/settings/PersonasSection'
+import { BrowserExtensionSection } from '@renderer/components/settings/BrowserExtensionSection'
 import { UpdatesConfig } from '@renderer/components/settings/UpdatesConfig'
 import { About } from '@renderer/components/settings/About'
 import { DiagnosticsPanel } from '@renderer/components/settings/DiagnosticsPanel'
@@ -18,6 +19,7 @@ import {
   Info,
   UserCircle,
   Network,
+  Puzzle,
   Users,
   Database,
   RefreshCw,
@@ -33,6 +35,7 @@ type SettingsTab =
   | 'operator'
   | 'network'
   | 'personas'
+  | 'extension'
   | 'database'
   | 'updates'
   | 'diagnostics'
@@ -45,6 +48,7 @@ const settingsTabs: { id: SettingsTab; label: string; icon: typeof Camera }[] = 
   { id: 'operator', label: 'Operator', icon: UserCircle },
   { id: 'network', label: 'Network', icon: Network },
   { id: 'personas', label: 'Personas', icon: Users },
+  { id: 'extension', label: 'Browser extension', icon: Puzzle },
   { id: 'database', label: 'Database', icon: Database },
   { id: 'updates', label: 'Updates', icon: RefreshCw },
   { id: 'diagnostics', label: 'Diagnostics', icon: Activity },
@@ -155,6 +159,9 @@ export function SettingsView({ section, onSectionShown }: SettingsViewProps = {}
         </TabsContent>
         <TabsContent value="personas" className="mt-0">
           <PersonasSection />
+        </TabsContent>
+        <TabsContent value="extension" className="mt-0">
+          <BrowserExtensionSection />
         </TabsContent>
         <TabsContent value="database" className="mt-0">
           <DatabaseAdmin />

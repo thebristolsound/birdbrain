@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Birdbrain Capture",
   "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvSC9Cn7BYYT4qR0CUg/zSPTeA9AqAW6XEzOd9aCcgUpo46CyThEbPLInK+gVsCkLUt/1j5TuyZeVWTv0UTRa9RAJpdMA9RqlhvxSDH9R23sAXZKi+dcd/uMYK8VKVRh0aD9WWriIiJnEguqnIl+ZC0i/xywth7yNb00MlymsAtqzBA+fMQhjdQXxXg/rS10lf7Tdbec3A0pm8uj0Cy7A3rlRFhHSAB++zJv5QGgzBx4o68jv+pa6Ti6MiYVrupeWX+ecG3ReAq7jwLKSVRZYguDgpCwQv5cbRheZ5hurnh/IW/C1+FuHvQ4PEFWleCeWmlsy/lYFjls44jcBh32h2QIDAQAB",
   "description": "Capture and preserve web pages for investigations",
   "permissions": [
     "activeTab",

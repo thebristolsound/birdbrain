@@ -16,7 +16,7 @@ export const NOTHING_MISSING_WORDING =
   'Page archive, screenshot, Transaction Record and PDF present.'
 export const NOT_RECORDED_WORDING = 'Not recorded by this Capture'
 export const WITHHELD_WORDING =
-  "Withheld. This Capture's hash chain did not verify, so these records cannot be shown as signed. The report withholds them too."
+  "Withheld. No verified Manifest Entry matches this Capture's database record, so these records cannot be shown as signed."
 
 export const TRANSACTION_RECORD_ABSENCE_WORDING: Record<
   (typeof TRANSACTION_RECORD_ABSENCE_REASONS)[number],

@@ -198,11 +198,15 @@ export function referenceEdgesForCase(caseId: string): NoteReferenceEdge[] {
  * exactly what this seam is for, and throwing halfway through would leave the
  * scanned notes rebuilt and the rest stale — worse than the index it
  * replaced. The transaction nests, so an outer caller still gets one unit.
+ *
+ * A note with no id (#689) is passed over: `note_references.note_id` is NOT
+ * NULL, so it can own no index row, and its Mentions would fail the rebuild of
+ * the whole case.
  */
 export function rebuildForCase(caseId: string): number {
   return withTransaction(() => {
     const rows = getDb()
-      .prepare('SELECT id, body_doc FROM notes WHERE case_id = ?')
+      .prepare('SELECT id, body_doc FROM notes WHERE case_id = ? AND id IS NOT NULL')
       .all(caseId) as Array<{ id: string; body_doc: string | null }>
     let written = 0
     for (const row of rows) {

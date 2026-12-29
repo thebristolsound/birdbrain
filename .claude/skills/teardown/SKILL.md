@@ -78,7 +78,10 @@ A worktree you create yourself goes under the scratch root, `~/worktrees/birdbra
 (`TEARDOWN_SCRATCH_ROOT`), on disk: `/tmp` on the maintainer's machine is a 7.5 GB shared
 tmpfs that two installed trees fill. Lock it with your session's process ID, so the sweep can
 find it and leaves it alone while you run. A tree that serves one PR checks out that PR's
-branch rather than a detached sha, so `merge.sh` closes it at the merge:
+branch rather than a detached sha, so `merge.sh` closes it at the merge. A read-only review
+pinned to a commit checks out that commit with `--detach <sha>` instead, and closes its tree
+when it finishes: `teardown.sh close` leaves a tree on an open PR's branch in place, and git
+refuses a branch another tree holds:
 
 ```shell
 git worktree add ~/worktrees/birdbrain/scratch/<purpose>-<n> <branch-or-ref>
@@ -86,8 +89,9 @@ git worktree lock ~/worktrees/birdbrain/scratch/<purpose>-<n> \
   --reason "birdbrain <purpose> pid=${CLAUDE_PID:-$PPID} created=$(date -u +%FT%TZ)"
 ```
 
-When the work is pushed, `teardown.sh close <path>` removes it, detached or not: a clean
-tree your session locked loses nothing. Trees under `/tmp/birdbrain-wt/` from before this
+When the work is pushed, `teardown.sh close <path>` removes a clean detached tree your
+session locked, and a tree on a branch once its PR has merged or closed: neither loses
+anything. Trees under `/tmp/birdbrain-wt/` from before this
 rule are still swept. t3code and Agent-tool trees keep their own roots and locks.
 
 A new tree has no `node_modules`. Run `scripts/setup-worktree.sh` in it before the first test,

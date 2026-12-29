@@ -15,6 +15,7 @@ vi.mock('@extension/utils/api', () => ({
   getCases: vi.fn(),
   activateCase: vi.fn(),
   stopSession: vi.fn(),
+  withdrawVpnAnswer: vi.fn(),
   checkVpnWarning: vi.fn(),
   answerVpnWarning: vi.fn()
 }))
@@ -39,6 +40,8 @@ const CLEAN_URL = 'https://cracked-forum.example.net/threads/88213'
 function status(overrides: Partial<CaptureServerStatus> = {}): CaptureServerStatus {
   return {
     running: true,
+    paired: true,
+    protocol: 1,
     activeCase: { id: 'case-a', name: 'Operation Nightjar' },
     sessionActive: false,
     captureCount: 12,
@@ -378,7 +381,8 @@ describe('a Case switch and the Capture after it', () => {
     expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith('case-b')
     expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledExactlyOnceWith({
       caseId: 'case-b',
-      choice: 'continue'
+      choice: 'continue',
+      answerId: expect.any(String)
     })
   })
 
@@ -1123,5 +1127,38 @@ describe('Stop capture and Stop session', () => {
 
       expect(stops()).toEqual(['Stop session'])
     })
+  })
+})
+
+// #2379, frame 5 of the accepted drawing on #1500.
+describe('a browser that is not paired', () => {
+  const NOT_PAIRED = { running: true, paired: false, protocol: 1, theme: 'light' } as const
+
+  it('shows how to pair, and nothing of any Case', async () => {
+    vi.mocked(getStatus).mockResolvedValue(NOT_PAIRED)
+    await renderPopup()
+
+    expect(await screen.findByText('Pair with Birdbrain')).toBeTruthy()
+    expect(
+      screen.getByText(
+        /In Birdbrain, open Settings, Browser extension, and enter the code it shows/
+      )
+    ).toBeTruthy()
+    expect(screen.getByRole('status', { name: 'Not paired' })).toBeTruthy()
+    expect(vi.mocked(getCases)).not.toHaveBeenCalled()
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open options' }))
+    expect(openOptionsPage).toHaveBeenCalledOnce()
+  })
+
+  it('shows it too when the pairing is removed while the popup is open', async () => {
+    await renderPopup()
+    fireEvent.click(await screen.findByRole('button', { name: /Operation Nightjar/ }))
+    vi.mocked(activateCase).mockRejectedValue(new Error('not paired'))
+    vi.mocked(getStatus).mockResolvedValue(NOT_PAIRED)
+    fireEvent.click(await screen.findByText('Kestrel'))
+
+    expect(await screen.findByText('Pair with Birdbrain')).toBeTruthy()
   })
 })

@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 import { createServer, type Server } from 'http'
 import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
@@ -146,9 +147,7 @@ function targetMhtml(url: string, title: string): string {
 
 async function seedCapture(page: Page, caseId: string, body: string, url: string, title = 'Links') {
   const result = await page.evaluate(
-    async ({ caseId, body, url, title }) => {
-      const status = await fetch('http://127.0.0.1:19845/api/status')
-      const token = (await status.json()).serverToken ?? ''
+    async ({ caseId, body, url, title, token }) => {
       const form = new FormData()
       form.append('source', 'manual')
       form.append('caseId', caseId)
@@ -167,7 +166,7 @@ async function seedCapture(page: Page, caseId: string, body: string, url: string
       })
       return r.json()
     },
-    { caseId, body, url, title }
+    { caseId, body, url, title, token: await serverToken(page) }
   )
   expect(result.status).toBe('ok')
 }

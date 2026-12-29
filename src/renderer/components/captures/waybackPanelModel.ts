@@ -329,14 +329,14 @@ export function summaryLine(input: {
 }): string {
   if (!input.hasResult) return input.hasFailed ? LOOKUP_FAILED : NOT_LOOKED_UP
   const count = input.snapshots.length
-  if (count === 0) return 'No snapshots found'
+  if (count === 0) return 'No successful snapshot'
   const closest = input.closestIndex !== null ? input.snapshots[input.closestIndex] : undefined
   const delta = closest ? formatSnapshotDelta(closest.timestamp, input.captureTimestamp) : null
   const plural = count === 1 ? 'snapshot' : 'snapshots'
   return delta ? `${count} ${plural} · closest ${delta}` : `${count} ${plural}`
 }
 
-/** `12 snapshots total · 4 in range · checked 2 min ago`, or why there is no result to count. */
+/** `12 snapshots listed · 4 in range · checked 2 min ago`, or why there is no result to count. */
 export function footerLine(input: {
   totalCount: number
   inRangeCount: number
@@ -345,10 +345,10 @@ export function footerLine(input: {
   hasResult: boolean
   hasFailed?: boolean
 }): string {
-  // With no result the counts are an empty list's, and "0 snapshots total" would read as
+  // With no result the counts are an empty list's, and "0 snapshots listed" would read as
   // archive.org holding nothing for a URL it has given no answer about (#889).
   if (!input.hasResult) return input.hasFailed ? LOOKUP_FAILED : NOT_LOOKED_UP
-  const head = `${input.totalCount} snapshot${input.totalCount === 1 ? '' : 's'} total · ${
+  const head = `${input.totalCount} snapshot${input.totalCount === 1 ? '' : 's'} listed · ${
     input.inRangeCount
   } in range`
   const checked = input.checkedAt ? formatCheckedAgo(input.checkedAt, input.now) : null

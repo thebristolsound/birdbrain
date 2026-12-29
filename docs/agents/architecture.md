@@ -139,8 +139,10 @@ Located in `extension/src/`:
 - **background.ts** - Service worker managing extension state and tab capture events
 - **content.ts** - Injected into pages for HTML/screenshot capture and selector detection
 - **popup/** - React-based popup UI with case selector and capture controls
-- **options/** - Read-only options page (`options.html`), opened in a tab by the popup footer gear
+- **options/** - Options page (`options.html`), opened in a tab by the popup footer gear; it pairs the
+  browser with the app, and the rest of it is read-only
 - **utils/api.ts** - HTTP client targeting `http://127.0.0.1:19845`
+- **utils/pairing.ts** - The extension's half of pairing, and the session token `utils/api.ts` sends
 
 Built separately via `pnpm build:extension` (uses `extension/vite.config.ts`). Both HTML entries
 (`popup`, `options`) are listed in `HTML_ENTRIES` there; the `closeBundle` fixup lifts each one

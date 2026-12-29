@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { ArrowRight, Camera, PanelRight, Trash2, TriangleAlert } from 'lucide-react'
-import type { Note } from '@shared/types'
+import type { Note, Tag } from '@shared/types'
 import type { MentionTargetType } from '@shared/noteDoc'
 import { captureDeletionsQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
 import { choosePin } from '@renderer/components/captures/annotation/openPin'
@@ -24,6 +24,7 @@ import {
   mentionSelection,
   noteLabel
 } from '@renderer/components/notes/mention/mentionModel'
+import { TagBadge } from '@renderer/components/tags/TagBadge'
 import { PinNumber } from '@renderer/components/notes/PinNumber'
 import { pinCaptureName } from '@shared/pinNoteLabel'
 
@@ -32,6 +33,7 @@ export interface NoteWorkspaceDetailProps {
   clearDeleteRequest?: () => void
   note: Note
   notes: Note[]
+  noteTagsRead: UseQueryResult<Record<string, Tag[]>>
   flushRef: MutableRefObject<(() => Promise<boolean>) | null>
   onDelete: (id: string) => Promise<void>
 }
@@ -39,6 +41,7 @@ export interface NoteWorkspaceDetailProps {
 export function NoteWorkspaceDetail({
   note,
   notes,
+  noteTagsRead,
   flushRef,
   onDelete,
   requestDelete,
@@ -64,6 +67,9 @@ export function NoteWorkspaceDetail({
   const deletions = deletionsRead.data
   // The notice stays, in its form for a deletion nobody recorded, so the failure shows under it.
   const deletionsFailure = failedRead(['who deleted the Capture and when', deletionsRead])
+  const noteTagsFailure = failedRead(["the note's tags", noteTagsRead])
+  // A pin's own copy is no Note, and a Note of another author can hold its id.
+  const tags = note.pin?.copy ? [] : (noteTagsRead.data?.[note.id] ?? [])
   const navigate = useNavigate()
   const resolve = useMentionResolver(note.caseId)
   const captureLink = useNoteCaptureLink(note, resolve)
@@ -209,6 +215,20 @@ export function NoteWorkspaceDetail({
             </button>
           )}
         </div>
+        {tags.length > 0 ? (
+          <ul
+            aria-label="Note tags"
+            data-testid="note-tags"
+            className="mt-2 flex flex-wrap items-center gap-1"
+          >
+            {tags.map((tag) => (
+              <li key={tag.id} className="flex">
+                <TagBadge tag={tag} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {noteTagsFailure ? <ReadFailed {...noteTagsFailure} compact className="mt-2" /> : null}
       </header>
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="min-w-0 flex-1 overflow-y-auto">

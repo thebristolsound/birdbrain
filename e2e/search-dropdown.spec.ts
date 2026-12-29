@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 
 type Page = import('@playwright/test').Page
 
@@ -49,10 +50,7 @@ test.describe('Global search dropdown', () => {
     await page.waitForURL(/#\/cases\/.+\/overview/, { timeout: 10000 })
     const caseId = page.url().match(/cases\/([^/]+)/)![1]
 
-    const token = await page.evaluate(async () => {
-      const r = await fetch('http://127.0.0.1:19845/api/status')
-      return (await r.json()).serverToken ?? ''
-    })
+    const token = await serverToken(page)
     for (const slug of ['alpha', 'bravo']) {
       await seedCapture(page, caseId, token, slug)
     }

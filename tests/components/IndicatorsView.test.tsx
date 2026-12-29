@@ -116,10 +116,9 @@ describe('IndicatorsView', () => {
     await waitFor(() => expect(notifyError).toHaveBeenCalledOnce())
     expect(openExternal).toHaveBeenCalledWith(SOURCE_URL)
     const [message, opts] = notifyError.mock.calls[0]
-    // Exact match, not a substring: the source URL names a page under
-    // investigation, and a fixed literal with nothing interpolated into it is
-    // what keeps it out of the durable log. A message that grew the URL would
-    // fail here.
+    // Exact match, not a substring: notify keys its toast id off the message so
+    // repeats collapse onto one, and a message that grew the URL would stack a
+    // separate toast per source URL. It would fail here.
     expect(message).toBe("Couldn't open the link in your browser")
     expect(opts.cause).toBe(cause)
   })

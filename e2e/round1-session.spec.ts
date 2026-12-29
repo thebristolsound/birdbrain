@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 import { _electron } from '@playwright/test'
 import { mkdtemp, rm } from 'fs/promises'
 import { existsSync, readFileSync } from 'fs'
@@ -36,9 +37,7 @@ async function capturePage(
   title: string
 ): Promise<string> {
   const captureId = await page.evaluate(
-    async ({ caseId, url, title, baseUrl }) => {
-      const status = await fetch(`${baseUrl}/api/status`).then((r) => r.json())
-      const token: string = status.serverToken ?? ''
+    async ({ caseId, url, title, baseUrl, token }) => {
       const form = new FormData()
       form.append('source', 'manual')
       form.append('caseId', caseId)
@@ -62,7 +61,7 @@ async function capturePage(
       const body = await r.json()
       return body.status === 'ok' ? (body.captureId as string) : ''
     },
-    { caseId, url, title, baseUrl: CAPTURE_SERVER_BASE_URL }
+    { caseId, url, title, baseUrl: CAPTURE_SERVER_BASE_URL, token: await serverToken(page) }
   )
   if (!captureId) throw new Error(`capture upload failed for ${title}`)
   return captureId

@@ -92,8 +92,9 @@ describe('HeadersTlsTab: Response headers', () => {
   const NONE_IN_ROW =
     'Not recorded here. A Transaction Record, when present, holds response headers, with Set-Cookie values replaced.'
 
-  it('says where the headers can be when the row holds none', () => {
-    renderTab(capture({ headers: undefined }))
+  // Background and launched-browser Captures store '{}' (captureRow.ts), not an absent value.
+  it.each([undefined, '{}'])('says where the headers can be when the row holds %s', (headers) => {
+    renderTab(capture({ headers }))
     expect(screen.getByText(NONE_IN_ROW)).toBeTruthy()
   })
 

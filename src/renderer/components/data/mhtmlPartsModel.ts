@@ -25,12 +25,14 @@ export const OFFSET_TITLE = 'Byte offset of the hashed span in the file'
 
 export const PARTS_CAPTION =
   'Only the whole file is anchored in the Manifest. Part hashes are computed now, over each ' +
-  'body before transfer decoding.'
+  "body before transfer decoding, or over the header lines too when a part's headers are " +
+  'unterminated.'
 
 // For a Capture whose Exhibit has no Manifest Entry, which the Data table badges unanchored.
 export const UNANCHORED_PARTS_CAPTION =
   'This file has no Manifest Entry, so neither it nor its parts are anchored. Part hashes are ' +
-  'computed now, over each body before transfer decoding.'
+  'computed now, over each body before transfer decoding, or over the header lines too when a ' +
+  "part's headers are unterminated."
 
 export const NO_STORED_MHTML = 'No stored MHTML'
 
@@ -116,7 +118,7 @@ export function partsBanners(listing: ListedParts): PartsBanner[] {
   if (listing.fieldsTruncated || listing.parts.some(({ fieldsTruncated }) => fieldsTruncated)) {
     banners.push({
       id: 'fields-cut',
-      text: 'Some header values are too long and are cut short.'
+      text: 'Some header values are too long and are cut short. A row with a cut value has no Location button.'
     })
   }
   return banners

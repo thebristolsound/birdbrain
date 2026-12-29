@@ -163,7 +163,8 @@ describe('partsBanners', () => {
   })
 
   it('says header values were cut, from the archive header or from any row', () => {
-    const text = 'Some header values are too long and are cut short.'
+    const text =
+      'Some header values are too long and are cut short. A row with a cut value has no Location button.'
     expect(partsBanners(listed({ fieldsTruncated: true }))).toEqual([{ id: 'fields-cut', text }])
     expect(partsBanners(listed({ parts: [row({ fieldsTruncated: true })] }))).toEqual([
       { id: 'fields-cut', text }
@@ -201,13 +202,13 @@ describe('the table labels', () => {
 
   it('states that only the whole file is anchored', () => {
     expect(PARTS_CAPTION).toBe(
-      'Only the whole file is anchored in the Manifest. Part hashes are computed now, over each body before transfer decoding.'
+      "Only the whole file is anchored in the Manifest. Part hashes are computed now, over each body before transfer decoding, or over the header lines too when a part's headers are unterminated."
     )
   })
 
   it('states that an unanchored file anchors nothing', () => {
     expect(UNANCHORED_PARTS_CAPTION).toBe(
-      'This file has no Manifest Entry, so neither it nor its parts are anchored. Part hashes are computed now, over each body before transfer decoding.'
+      "This file has no Manifest Entry, so neither it nor its parts are anchored. Part hashes are computed now, over each body before transfer decoding, or over the header lines too when a part's headers are unterminated."
     )
   })
 

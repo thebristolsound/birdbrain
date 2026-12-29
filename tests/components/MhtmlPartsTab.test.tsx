@@ -138,7 +138,15 @@ describe('MhtmlPartsTab, listed', () => {
 
   it('says verify nowhere, and shows no shield', () => {
     const { container } = renderTab(listed())
-    expect(text(screen.getByTestId('mhtml-parts-listed'))).not.toMatch(/verif/i)
+    const shown = screen.getByTestId('mhtml-parts-listed')
+    expect(text(shown)).not.toMatch(/verif/i)
+    const hints = [...shown.querySelectorAll('[title], [aria-label]')].flatMap((node) => [
+      node.getAttribute('title') ?? '',
+      node.getAttribute('aria-label') ?? ''
+    ])
+    expect(hints).toContain('Byte offset of the hashed span in the file')
+    expect(hints).toContain('Copy the SHA-256 of part 1')
+    expect(hints.join('\n')).not.toMatch(/verif/i)
     expect(container.querySelector('svg[class*="shield"]')).toBeNull()
   })
 

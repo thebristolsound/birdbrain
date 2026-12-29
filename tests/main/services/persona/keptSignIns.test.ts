@@ -41,7 +41,11 @@ vi.mock('electron', () => ({
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { createPersona, softDeletePersona } from '@main/services/db/personaRepo'
 import { listKeptSignIns } from '@main/services/persona/keptSignIns'
-import { clearRemovedPersona, openRenderSession } from '@main/services/persona/personaSessions'
+import {
+  clearPersona,
+  clearRemovedPersona,
+  openRenderSession
+} from '@main/services/persona/personaSessions'
 import { tagHandlers } from '@main/ipc/tagHandlers'
 
 const ID_A = '11111111-1111-4111-8111-111111111111'
@@ -197,6 +201,24 @@ describe('listKeptSignIns', () => {
     ])
   })
 
+  // A folder fails the read for every account, root included, where a file mode would not.
+  it('lists a store whose file cannot be read, with no date', () => {
+    mkdirSync(partitionStore(ID_A), { recursive: true })
+    expect(list()).toEqual([{ personaId: ID_A, lastUsedAt: null }])
+  })
+
+  it('lists an id whose browser profiles cannot be listed, with no date', () => {
+    writeStore(partitionStore(ID_A), [DAY_1])
+    for (const id of [ID_A, ID_B]) {
+      mkdirSync(dirname(browserFolder(id)), { recursive: true })
+      writeFileSync(browserFolder(id), 'a file, not a folder')
+    }
+    expect(list()).toEqual([
+      { personaId: ID_A, lastUsedAt: null },
+      { personaId: ID_B, lastUsedAt: null }
+    ])
+  })
+
   it.each(['-journal', '-wal'])(
     'counts a store with an unfinished %s file as unreadable',
     (end) => {
@@ -251,6 +273,18 @@ describe('listKeptSignIns', () => {
     addRow(ID_A)
     expect(list()).toEqual([])
     expect(filesOf()).toEqual(before)
+  })
+
+  // The store on disk can still hold the cookies when the restore comes: a delete does not flush.
+  it('leaves out a Persona deleted in this run, after a restore of a database without it', async () => {
+    const { id } = createPersona({ label: 'Deleted, then dropped' })
+    writeStore(partitionStore(id), [DAY_1])
+    ctl.clear = () => {}
+    expect(await clearPersona(id, { sessionDataPath: root })).toBe(true)
+    getDb().prepare('DELETE FROM personas WHERE id = ?').run(id)
+    expect(list()).toEqual([])
+    openRenderSession(id)
+    expect(list()).toEqual([{ personaId: id, lastUsedAt: DAY_1 }])
   })
 })
 

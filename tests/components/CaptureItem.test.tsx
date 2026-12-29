@@ -133,7 +133,7 @@ describe('CaptureItem — detailed view', () => {
   it('labels the provenance dot with the verification status', () => {
     renderItem({ capture: { ...capture, lastVerifiedStatus: 'verified' } })
     const dot = screen.getByTestId('capture-provenance-dot')
-    expect(dot.getAttribute('title')).toBe('Verified')
+    expect(dot.getAttribute('title')).toBe('Matches the recorded hash')
     expect(dot.className).toContain('bg-emerald-400')
   })
 
@@ -443,7 +443,9 @@ describe('CaptureItem - last verification (#491)', () => {
     (view) => {
       renderItem({ view, capture: { ...capture, lastVerifiedStatus: 'verified', lastVerifiedAt } })
 
-      const dot = screen.getByTitle('Verified. Last verification: Aug 1, 2026 21:04:05 UTC')
+      const dot = screen.getByTitle(
+        'Matches the recorded hash. Last verification: Aug 1, 2026 21:04:05 UTC'
+      )
       expect(dot.className).toContain('bg-emerald-400')
       expect(dot.getAttribute('aria-hidden')).toBe('true')
     }

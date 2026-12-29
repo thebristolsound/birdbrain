@@ -20,11 +20,11 @@ describe('VerifyBar', () => {
       .getAllByTestId(/^verify-legend-/)
       .map((el) => el.lastElementChild?.textContent)
     expect(labels).toEqual([
-      'Verified',
+      'Matched the recorded hash when last checked',
       'Unverified',
       'Changed since capture',
       'Missing',
-      'Chain broken'
+      'Chain check failed'
     ])
   })
 
@@ -37,12 +37,12 @@ describe('VerifyBar', () => {
     expect(legend('tampered')).toEqual({ count: '0', label: 'Changed since capture' })
   })
 
-  it('shows a chain-broken capture as Chain broken and draws no Changed since capture segment', () => {
+  it('shows a chain-broken capture as Chain check failed and draws no Changed since capture segment', () => {
     render(<VerifyBar {...NONE} verified={2} chainBroken={1} />)
 
-    expect(screen.getByTitle('Chain broken: 1')).toBeTruthy()
+    expect(screen.getByTitle('Chain check failed: 1')).toBeTruthy()
     expect(screen.queryByTitle(/^Changed since capture/)).toBeNull()
-    expect(legend('chainBroken')).toEqual({ count: '1', label: 'Chain broken' })
+    expect(legend('chainBroken')).toEqual({ count: '1', label: 'Chain check failed' })
     expect(legend('tampered')).toEqual({ count: '0', label: 'Changed since capture' })
   })
 

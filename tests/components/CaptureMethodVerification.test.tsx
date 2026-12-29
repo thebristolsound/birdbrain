@@ -133,7 +133,9 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
 
       fireEvent.click(screen.getByRole('button', { name: 'Re-verify' }))
       await waitFor(() =>
-        expect(screen.getByTestId('forensics-chain-status-label').textContent).toBe('Chain broken')
+        expect(screen.getByTestId('forensics-chain-status-label').textContent).toBe(
+          'Chain check failed'
+        )
       )
       await within(boundTls).findByText('Reading the signed record…')
       expect(within(section).getByTestId('capture-method-summary').textContent).toBe(

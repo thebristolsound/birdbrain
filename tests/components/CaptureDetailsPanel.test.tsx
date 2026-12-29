@@ -785,9 +785,9 @@ describe('CaptureDetailsPanel last verification (#491)', () => {
   const lastVerifiedAt = '2026-08-01T21:04:05.000Z'
 
   it.each([
-    ['verified', 'Verified'],
+    ['verified', 'Matches the recorded hash'],
     ['tampered', 'Changed since capture'],
-    ['chain-broken', 'Chain broken'],
+    ['chain-broken', 'Chain check failed'],
     ['missing', 'Missing'],
     ['legacy', 'Legacy HTML'],
     ['verifier-too-old', 'Verifier too old']
@@ -832,7 +832,7 @@ describe('CaptureDetailsPanel last verification (#491)', () => {
 
     renderPanel({ capture: { ...capture, lastVerifiedStatus: 'verified' } })
     expect((await screen.findByTestId('capture-details-provenance-label')).textContent).toBe(
-      'Verified'
+      'Matches the recorded hash'
     )
     expect(screen.queryByTestId('capture-details-last-verification')).toBeNull()
     expect(document.body.textContent).not.toMatch(/last verification|invalid date/i)

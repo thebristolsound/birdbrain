@@ -8,7 +8,7 @@ describe('getProvenanceColor', () => {
       text: 'text-success-fg',
       bg: 'bg-emerald-500/10',
       dot: 'bg-emerald-400',
-      label: 'Verified'
+      label: 'Matches the recorded hash'
     })
   })
 
@@ -19,7 +19,7 @@ describe('getProvenanceColor', () => {
     expect(tampered.dot).toBe('bg-red-400')
     expect(tampered.label).toBe('Changed since capture')
     expect(chainBroken.text).toBe('text-danger-fg')
-    expect(chainBroken.label).toBe('Chain broken')
+    expect(chainBroken.label).toBe('Chain check failed')
   })
 
   it('maps missing and legacy to amber tokens with distinct labels', () => {

@@ -45,7 +45,7 @@ it('gives the shield a text alternative that names each persisted outcome', () =
   )
   const labels = screen.getAllByRole('img').map((node) => node.getAttribute('aria-label'))
   expect(labels).toEqual([
-    'Verified',
+    'Matches the recorded hash',
     'Verification failed',
     'Verification failed',
     'Verification failed',
@@ -82,8 +82,13 @@ describe('RecentCapturesStrip last verification (#491)', () => {
       { ...capture('a', 'tampered'), lastVerifiedAt },
       'Verification failed. Last verification: Aug 1, 2026 21:04:05 UTC'
     ],
+    [
+      'a passed check with a time',
+      { ...capture('d', 'verified'), lastVerifiedAt },
+      'Matches the recorded hash. Last verification: Aug 1, 2026 21:04:05 UTC'
+    ],
     ['a time but no stored status', { ...capture('b'), lastVerifiedAt }, 'Not yet verified'],
-    ['a stored status but no time', capture('c', 'verified'), 'Verified']
+    ['a stored status but no time', capture('c', 'verified'), 'Matches the recorded hash']
   ])(
     'names the last verification time in the hover text of the shield: %s',
     (_title, shown, title) => {

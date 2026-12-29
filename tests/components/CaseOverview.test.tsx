@@ -174,7 +174,7 @@ describe('CaseOverview', () => {
     renderOverview()
 
     await waitFor(() => expect(screen.getByText('Evidence integrity')).toBeTruthy())
-    expect(screen.getByTitle('Verified: 1')).toBeTruthy()
+    expect(screen.getByTitle('Matched the recorded hash when last checked: 1')).toBeTruthy()
     expect(screen.getByTitle('Changed since capture: 1')).toBeTruthy()
   })
 
@@ -192,8 +192,8 @@ describe('CaseOverview', () => {
     renderOverview()
 
     await waitFor(() => expect(screen.getByTitle('Missing: 1')).toBeTruthy())
-    expect(screen.getByTitle('Chain broken: 1')).toBeTruthy()
-    expect(screen.getByTitle('Verified: 1')).toBeTruthy()
+    expect(screen.getByTitle('Chain check failed: 1')).toBeTruthy()
+    expect(screen.getByTitle('Matched the recorded hash when last checked: 1')).toBeTruthy()
     expect(screen.queryByTitle(/^Changed since capture/)).toBeNull()
   })
 

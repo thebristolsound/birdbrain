@@ -23,11 +23,11 @@ function isTampered(status?: Capture['lastVerifiedStatus']): boolean {
   return status === 'tampered' || status === 'chain-broken' || status === 'missing'
 }
 
-// Legacy HTML and Verifier too old match getProvenanceColor's words; tampered,
-// chain-broken and missing collapse to Verification failed, since the shield
-// has one failure colour. Only an absent status has never been checked.
+// A passed check, Legacy HTML and Verifier too old match getProvenanceColor's
+// words; tampered, chain-broken and missing collapse to Verification failed,
+// since the shield has one failure colour. Only an absent status has never been checked.
 function shieldLabelFor(status?: Capture['lastVerifiedStatus']): string {
-  if (status === 'verified') return 'Verified'
+  if (status === 'verified') return 'Matches the recorded hash'
   if (status === 'legacy') return 'Legacy HTML'
   if (status === 'verifier-too-old') return 'Verifier too old'
   if (isTampered(status)) return 'Verification failed'

@@ -23,11 +23,11 @@ export function IntegrityStrip({ counts, progress, onVerifyAll, disabled }: Inte
       data-testid="integrity-strip"
     >
       <span className="text-success-fg" data-testid="bucket-verified">
-        {counts.verified} verified
+        {counts.verified} matched when last checked
       </span>
       <span className="text-danger-fg" data-testid="bucket-exception">
         {counts.exception} integrity exception{counts.exception === 1 ? '' : 's'}: changed since
-        capture, missing, chain broken or repeated number
+        capture, missing, chain check failed or repeated number
       </span>
       <span className="text-text-muted" data-testid="bucket-unverified">
         {counts.unverified} unverified

@@ -1,5 +1,6 @@
 import type { HashVerification } from '@shared/types'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
+import { undatedStatusLabel } from '@renderer/components/captures/lastVerification'
 
 interface VerifyBarProps {
   verified: number
@@ -18,12 +19,12 @@ interface Segment {
 }
 
 function badgeSegment(key: SegmentKey, status: HashVerification['status']): Segment {
-  const { label, dot } = getProvenanceColor(status)
-  return { key, label, color: dot }
+  return { key, label: undatedStatusLabel(status), color: getProvenanceColor(status).dot }
 }
 
-// Each status takes the label and colour the capture's own views show, so a capture verification
-// reports as missing or chain-broken reads the same here and never as Changed since capture.
+// Each status takes the colour the capture's own views show, and each failed one their label, so a
+// capture verification reports as missing or chain-broken reads the same here and never as Changed
+// since capture. The card shows no time for a check, so a passed one is worded as a past result.
 // Unverified pools several statuses.
 const SEGMENTS: Segment[] = [
   badgeSegment('verified', 'verified'),

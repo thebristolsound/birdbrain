@@ -225,14 +225,20 @@ export function parseNoteAnchor(json: string): NoteAnchor {
  * the anchor silently resolves against *that* capture, and the note cites
  * evidence it was never written about.
  *
+ * `mapId` is given the type with the id, because the import asks per type whether the archive
+ * carries the target (#690).
+ *
  * The switch is exhaustive on purpose. A future anchor kind carrying an id
  * fails to compile here rather than importing subtly wrong.
  *
  * Spreading is safe here and not in `parseNoteAnchor` because the input is
  * already a validated `NoteAnchor` — there is no unlisted field to carry over.
  */
-export function remapAnchorIds(anchor: NoteAnchor, mapId: (id: string) => string): NoteAnchor {
-  const captureId = mapId(anchor.captureId)
+export function remapAnchorIds(
+  anchor: NoteAnchor,
+  mapId: (type: 'capture' | 'selector', id: string) => string
+): NoteAnchor {
+  const captureId = mapId('capture', anchor.captureId)
   switch (anchor.kind) {
     case 'capture':
     case 'region':
@@ -240,7 +246,7 @@ export function remapAnchorIds(anchor: NoteAnchor, mapId: (id: string) => string
       return { ...anchor, captureId }
     case 'finding':
       return anchor.finding === 'selectorMatch'
-        ? { ...anchor, captureId, selectorId: mapId(anchor.selectorId) }
+        ? { ...anchor, captureId, selectorId: mapId('selector', anchor.selectorId) }
         : { ...anchor, captureId }
   }
 }

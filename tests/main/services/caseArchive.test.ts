@@ -164,6 +164,17 @@ function rewriteDataJson(
   writeFileSync(archivePath, createStoredZip(rebuilt))
 }
 
+const mentionOfNote = (targetId: string): string =>
+  JSON.stringify({
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [{ type: 'mention', attrs: { targetType: 'note', targetId, label: '' } }]
+      }
+    ]
+  })
+
 const pooledFile = async (caseId: string, dir: string): Promise<string[]> => {
   const source = join(dir, 'pooled.txt')
   writeFileSync(source, 'pooled bytes')
@@ -1358,15 +1369,20 @@ describe('caseArchive import', () => {
   // Review finding on #1877: the collision remap covers only the ids an archive carries, so a
   // kept link to a deleted Capture would cite whatever this installation holds under that id.
   it.each([
-    ['an earlier archive is imported first', true],
-    ['an earlier archive is imported after it', false]
+    ['a Shared Case', 'an earlier archive is imported first', true, true],
+    ['a Shared Case', 'an earlier archive is imported after it', true, false],
+    ['a Case nobody shared', 'an earlier archive is imported first', false, true],
+    ['a Case nobody shared', 'an earlier archive is imported after it', false, false]
   ])(
-    "an imported note's link to a deleted Capture names none of another Case's Captures when %s",
-    async (_, earlierFirst) => {
-      deleteInSharedCase()
-      // A Mention of the id is held to the Case on its own (assertMentionsInCase): with the
-      // earlier Case holding it, that note alone refuses the whole import.
-      getDb().prepare('DELETE FROM notes WHERE id = ?').run(mentionNoteId)
+    "in %s, an imported note's link, Mention and anchor of a deleted Capture name none of another Case's Captures when %s",
+    async (_case, _order, shared, earlierFirst) => {
+      createNote({
+        caseId,
+        title: 'Anchored',
+        anchor: JSON.stringify({ kind: 'capture', captureId: mhtmlCaptureId })
+      })
+      if (shared) deleteInSharedCase()
+      else expect(deleteCapture(mhtmlCaptureId)).toBe(true)
       const afterPath = join(tempDir, 'after-deletion.birdbrain')
       await exportCaseArchive(caseId, afterPath)
       closeDatabase()
@@ -1377,10 +1393,55 @@ describe('caseArchive import', () => {
       const later = earlierFirst ? earlier! : await importCaseArchive(archivePath)
 
       expect(getCapture(mhtmlCaptureId)?.caseId).toBe(later.newCaseId)
-      const note = listNotes(newCaseId).find((n) => n.title === 'Note 1')!
+      const noteTitled = (title: string) => listNotes(newCaseId).find((n) => n.title === title)!
+      const note = noteTitled('Note 1')
       expect(note.captureId).toBeUndefined()
+
+      // #690: the Mention is kept as unresolved, under an id no row holds, and the note's other
+      // Mentions resolve in its own Case.
+      const mentions = noteTitled('Mentions')
+      const [missing, ...held] = referencesForNote(mentions.id)
+      expect(missing).toMatchObject({ targetType: 'capture', resolved: false, label: null })
+      expect(missing.targetId).not.toBe(mhtmlCaptureId)
+      expect(mentions.bodyDoc).toContain(
+        `{"targetType":"capture","targetId":"${missing.targetId}","label":"stale"}`
+      )
+      expect(mentions.body).toContain('stale')
+      expect(held.map((r) => [r.targetType, r.targetId, r.resolved])).toEqual([
+        ['selector', listSelectors(newCaseId)[0].id, true],
+        ['tag', listTags().find((t) => t.name === 'Evidence')!.id, true],
+        ['note', note.id, true]
+      ])
+      expect(noteTitled('Anchored').anchor).toEqual({
+        kind: 'capture',
+        captureId: missing.targetId
+      })
+
+      // The signed id map lists what the archive carries, so not the missing Capture.
+      const idMap = readFileSync(join(getStorageRoot(), newCaseId, 'import-id-map.json'), 'utf-8')
+      expect(idMap).not.toContain(mhtmlCaptureId)
+      expect(idMap).not.toContain(missing.targetId)
     }
   )
+
+  // A pin and its Note keep one id, and an earlier archive carries a pin with no Note, which the
+  // import writes after the notes. A Mention of that id names something the archive carries (#690).
+  it('resolves a Mention of a pin the archive carries without its Note', async () => {
+    createNote({ caseId, title: 'On the pin', bodyDoc: mentionOfNote('pin-1') })
+    const path = join(tempDir, 'pin-mention.birdbrain')
+    await exportCaseArchive(caseId, path)
+    const { notes } = JSON.parse(
+      readStoredZip(readFileSync(path)).get('data.json')!.toString('utf-8')
+    )
+    expect(notes.map((n: { id: string }) => n.id)).not.toContain('pin-1')
+
+    const { newCaseId } = await importCaseArchive(path)
+
+    const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
+    const [pin] = getAnnotations(restored.id).pins
+    const note = listNotes(newCaseId).find((n) => n.title === 'On the pin')!
+    expect(referencesForNote(note.id)).toMatchObject([{ targetId: pin.id, resolved: true }])
+  })
 
   it('refuses an archive whose annotations, pins or tag applications name a Capture it does not carry', async () => {
     const rows: Record<string, (data: Record<string, unknown>) => Record<string, unknown>> = {
@@ -4093,6 +4154,26 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
       'Gangway'
     ])
     expect(getAnnotationsOf(exhibitId, storageRoot).annotations?.shapes).toEqual([...SHAPES, drawn])
+  })
+
+  it('resolves a Mention of an image pin the archive carries without its Note (#690)', async () => {
+    const { caseId, exhibitId } = await annotatedImage()
+    const [{ id: pinId, body }] = getAnnotationsOf(exhibitId, storageRoot).pins
+    createNote({ caseId, title: 'On the pin', bodyDoc: mentionOfNote(pinId) })
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+    rewriteArchive(archive, (entries) => {
+      const data = JSON.parse(entries.get('data.json')!.toString('utf-8'))
+      data.notes = data.notes.filter((n: { id: string }) => n.id !== pinId)
+      entries.set('data.json', Buffer.from(JSON.stringify(data, null, 2)))
+    })
+
+    const { newCaseId } = await importCaseArchive(archive)
+
+    const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
+    const pin = getAnnotationsOf(image.id, storageRoot).pins.find((p) => p.body === body)!
+    const note = listNotes(newCaseId).find((n) => n.title === 'On the pin')!
+    expect(referencesForNote(note.id)).toMatchObject([{ targetId: pin.id, resolved: true }])
   })
 
   // A layer can draw a pin whose row a sync refused, so the archive restores. Kept as it is, the id

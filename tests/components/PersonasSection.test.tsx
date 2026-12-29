@@ -816,8 +816,8 @@ describe('PersonasSection fixed-key warning', () => {
     renderSection()
     await waitFor(async () =>
       expect((await warning()).textContent).toBe(
-        "The keyring on this computer was locked, so Harbor Desk's Google Chrome profile stores " +
-          'cookies under a key every copy of Chrome knows.'
+        'Birdbrain could not use a system keyring, so another program running as you may be able to ' +
+          "read the cookies in Harbor Desk's Google Chrome profile."
       )
     )
     expect((await cookieLine()).getAttribute('data-state')).toBe('held')
@@ -828,7 +828,7 @@ describe('PersonasSection fixed-key warning', () => {
     describePersona.mockResolvedValue({ count: 14, earliestExpiry: NOW_S + 3 * DAY_S + 3600 })
     renderSection()
     expect((await cookieLine()).getAttribute('data-state')).toBe('hint')
-    expect((await warning()).textContent).toMatch(/^The keyring on this computer was locked/)
+    expect((await warning()).textContent).toMatch(/^Birdbrain could not use a system keyring/)
   })
 
   it('shows nowhere when safeStorage reports a key', async () => {
@@ -849,8 +849,8 @@ describe('PersonasSection fixed-key warning', () => {
     renderSection()
     await waitFor(async () =>
       expect((await warning()).textContent).toBe(
-        "The keyring on this computer was locked, so Harbor Desk's Google Chrome, Brave Origin " +
-          'and Chromium profiles store cookies under a key every copy of Chrome knows.'
+        'Birdbrain could not use a system keyring, so another program running as you may be able to ' +
+          "read the cookies in Harbor Desk's Google Chrome, Brave Origin and Chromium profiles."
       )
     )
   })
@@ -867,8 +867,8 @@ describe('PersonasSection fixed-key warning', () => {
     renderSection()
     await waitFor(async () =>
       expect((await warning()).textContent).toBe(
-        "The keyring on this computer was locked, so Harbor Desk's launched browser profile " +
-          'stores cookies under a key every copy of Chrome knows.'
+        'Birdbrain could not use a system keyring, so another program running as you may be able to ' +
+          "read the cookies in Harbor Desk's launched browser profile."
       )
     )
   })

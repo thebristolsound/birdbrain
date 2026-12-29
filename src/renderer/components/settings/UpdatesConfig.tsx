@@ -43,7 +43,7 @@ function StatusLine({
     return (
       <p className="flex items-center gap-1.5 text-xs text-text-muted">
         <CheckCircle2 className="h-3.5 w-3.5 text-success-fg" />
-        You&rsquo;re on the latest version ({currentVersion}).
+        The last check found no newer release to offer. You have {currentVersion}.
       </p>
     )
   }
@@ -120,7 +120,8 @@ function StatusLine({
   return (
     <p className="flex items-center gap-1.5 text-xs text-danger-fg">
       <AlertCircle className="h-3.5 w-3.5" />
-      Couldn&rsquo;t check for updates{status.error ? `: ${status.error}` : '.'}
+      Couldn&rsquo;t check for, download, or install an update
+      {status.error ? `: ${status.error}` : '.'}
     </p>
   )
 }

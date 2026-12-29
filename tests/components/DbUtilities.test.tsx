@@ -315,7 +315,8 @@ describe('DbUtilities — database copies (#1740)', () => {
 
     expect(
       await screen.findByText(
-        'No copies yet. Birdbrain makes one before each update and before each restore.'
+        'No copies yet. Birdbrain makes one before an update that changes the database, and ' +
+          'before a restore if a database is open.'
       )
     ).toBeDefined()
     expect(within(copiesCard()).queryByRole('button')).toBeNull()
@@ -338,8 +339,8 @@ describe('DbUtilities — database copies (#1740)', () => {
     ).toBeTruthy()
     expect(
       within(card).getByText(
-        'Birdbrain keeps a copy before each update, up to three, and one before your latest ' +
-          'restore.'
+        'Birdbrain keeps a copy before each update that changes the database, up to three, and ' +
+          'one before your latest restore if a database was open.'
       )
     ).toBeDefined()
     expect(within(card).getByText('Before updates')).toBeDefined()
@@ -1033,7 +1034,8 @@ describe('DbUtilities — ages of database copies', () => {
 
     const { client } = renderUtilities()
     await screen.findByText(
-      'No copies yet. Birdbrain makes one before each update and before each restore.'
+      'No copies yet. Birdbrain makes one before an update that changes the database, and ' +
+        'before a restore if a database is open.'
     )
     act(() => {
       vi.advanceTimersByTime(3 * 60 * 60_000)

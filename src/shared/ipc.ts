@@ -176,6 +176,7 @@ export const IPC_CHANNELS = {
   TAGS_APPLY_TO_NOTE: 'tags:applyToNote',
   TAGS_REMOVE_FROM_NOTE: 'tags:removeFromNote',
   TAGS_GET_FOR_NOTE: 'tags:getForNote',
+  TAGS_NOTE_TAGS_FOR_CASE: 'tags:noteTagsForCase',
   TAGS_MERGE: 'tags:merge',
   TAGS_CAPTURES_WITH_ANY_TAG: 'tags:capturesWithAnyTag',
   // Personas (#1497). `persona:import` takes a persona id and opens the
@@ -1479,6 +1480,9 @@ export interface IpcInvokeContract {
   'tags:applyToNote': { args: [params: ApplyTagToNoteParams]; result: ApplyTagToNoteResult }
   'tags:removeFromNote': { args: [params: NoteTagParams]; result: void }
   'tags:getForNote': { args: [noteId: string]; result: Tag[] }
+  // noteId -> its tags, for every tagged note in the case (#859). A note with no
+  // tag is absent.
+  'tags:noteTagsForCase': { args: [caseId: string]; result: Record<string, Tag[]> }
   'tags:merge': { args: [params: MergeTagsParams]; result: MergeTagsResult }
   // Union, not intersection: the ids of every capture in the case carrying any
   // of these tags (#918). Unbounded, unlike `tags:captureMatrix`.

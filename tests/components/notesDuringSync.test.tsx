@@ -67,6 +67,7 @@ let finishRound: (payload: { caseId: string }) => void
 const update = vi.fn()
 const create = vi.fn()
 const listNotes = vi.fn()
+const noteTagsForCase = vi.fn()
 
 beforeEach(() => {
   stubMatchMedia(true)
@@ -76,6 +77,8 @@ beforeEach(() => {
   stored = []
   listNotes.mockReset()
   listNotes.mockImplementation(async () => [...stored])
+  noteTagsForCase.mockReset()
+  noteTagsForCase.mockResolvedValue({})
   update.mockReset()
   update.mockImplementation(async ({ id, ...change }: { id: string }) => ({
     ...stored.find((n) => n.id === id),
@@ -112,7 +115,8 @@ beforeEach(() => {
     tags: {
       list: vi.fn(async () => []),
       getForCapture: vi.fn(async () => []),
-      usageCountsForCase: vi.fn(async () => ({}))
+      usageCountsForCase: vi.fn(async () => ({})),
+      noteTagsForCase
     },
     selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
     captures: { listFavorites: vi.fn(async () => []), list: vi.fn(async () => []) },
@@ -275,6 +279,15 @@ describe('Notes opened after a sync round', () => {
     await waitFor(() =>
       expect(screen.getByTestId('note-body-input').textContent).toBe('Colleague text')
     )
+  })
+
+  it('reads the note tags again, so a tag a member applied shows', async () => {
+    stored = [MINE]
+    queryClient.setQueryData(queryKeys.noteTagsForCase('case1'), {})
+    noteTagsForCase.mockResolvedValue({ mine: [{ id: 't1', name: 'evidence' }] })
+    await show(<NotesOverview />)
+    await waitFor(() => expect(screen.getByTestId('note-tags').textContent).toBe('evidence'))
+    expect(noteTagsForCase).toHaveBeenCalledExactlyOnceWith('case1')
   })
 
   it('opens a note asked for while Notes is open, when a round brought it since', async () => {

@@ -333,7 +333,7 @@ function hardenWebviewSessions(): void {
       if (decideWebviewDownload() === 'block') event.preventDefault()
     })
     // Every request the guest issues, not only the navigations `will-navigate`
-    // sees (#886, #810). No filter argument, so subresources are in scope: that
+    // sees (#886, #810, ADR-0068). No filter argument, so subresources are in scope: that
     // is the whole gap, since an <img>, a font or a fetch from script raises no
     // navigation event. Denials are deliberately not logged one by one — one replay
     // page can issue hundreds and the fact worth keeping is the allow-list, which is

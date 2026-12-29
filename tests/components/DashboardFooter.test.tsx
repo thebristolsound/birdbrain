@@ -17,4 +17,13 @@ describe('DashboardFooter', () => {
     expect(link.getAttribute('href')).toBe(href)
     expect(link.getAttribute('target')).toBe('_blank')
   })
+
+  it('draws the GitHub mark beside the word, hidden from the link name', () => {
+    render(<DashboardFooter />)
+
+    const mark = screen.getByRole('link', { name: 'GitHub' }).querySelector('svg')
+    expect(mark?.dataset.testid).toBe('github-mark')
+    expect(mark?.getAttribute('aria-hidden')).toBe('true')
+    expect(mark?.getAttribute('fill')).toBe('currentColor')
+  })
 })

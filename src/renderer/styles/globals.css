@@ -371,8 +371,14 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.18); 
   border: 1px solid var(--color-border);
   box-shadow: none;
 }
+.neu-card-hover {
+  transition: border-color 150ms, box-shadow 150ms;
+}
+/* The hover tint is translucent, so it is laid over the card's own colour. */
 .neu-card-hover:hover {
+  background: linear-gradient(var(--color-hover), var(--color-hover)), var(--color-card);
   border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-menu);
 }
 .neu-overlay {
   background: var(--color-elevated);
@@ -423,6 +429,7 @@ html.dark .grid-bg {
 .new-case-card:hover {
   border-color: var(--color-accent);
   background: var(--color-accent-subtle);
+  box-shadow: var(--shadow-menu);
 }
 
 .case-tag { transition: all 0.15s ease; }

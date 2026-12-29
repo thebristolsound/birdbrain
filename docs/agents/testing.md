@@ -56,6 +56,29 @@ The swap is test-only by design. `src/main/services/thumbnails.ts` is a blocking
 
 Two approaches that look simpler do not work. Preloading the prebuilt `libvips-cpp.so` with `LD_PRELOAD` crashes Electron itself, and loading the addon with `RTLD_DEEPBIND` aborts in `free()` because Electron's allocator and the deep-bound library disagree.
 
+## Shared Case stress test
+
+`pnpm stress:shared-case` looks for Shared Case data that gets lost, comes back, or differs between members when several people work at once. It starts three copies of the built app, each with a throwaway profile, puts them in one Shared Case, and has every copy do something at the same moment for 60 steps: capture a page, write, edit or delete a note, add a tag or a pin, delete a capture, or sync. At one step in ten, on average, it kills one copy during a sync and starts it again. It then syncs until no copy fetches anything, and compares each copy with the list of writes the app accepted.
+
+Run `pnpm build` first. On Linux without a display, prefix the command with `xvfb-run -a`. The default run takes under a minute. Each copy uses about 750 MB of memory.
+
+A copy passes when it holds every accepted write with its latest text and nothing that was deleted, every Capture reads `verified`, every other member's pin carries a valid signature, its own Manifest chain is valid, and the standalone verifier's code exits 0 on an Evidence Package exported from it. The checks do not cover:
+
+- the real network: the copies reach each other through the end-to-end tests' loopback bridge, so the run needs no internet and tells you nothing about relays or address changes;
+- the screens: the script calls the same functions the screens call, so it does not see a button that fails or a list that does not refresh;
+- removing a tag, and editing or deleting a pin, which the script never does;
+- the pins a revoked member adds after its revocation, whose signatures no other copy reads;
+- a write that was in progress when the process died, because a kill lands during a sync only;
+- different app versions in one Case.
+
+The options that change what a run covers are `--copies`, `--steps`, `--kill <0-1>`, and `--revoke`, which has the Owner revoke one member halfway through and then checks that nothing crosses in either direction. `--seed` repeats most of an earlier run's choices, but not all, because some depend on what a copy had received by then. `--self-test` damages one copy after a clean run and fails unless the checker reports the damage. `--help` prints the rest.
+
+The command exits 0 with no problems, 1 with problems and 2 when the run could not start or finish. A copy that dies by itself, or does not open again after a kill, ends the run and counts as a problem. It prints the path of `report.json`, which holds the options, the seed, every action with its time and every problem. A run with problems also keeps the copies' profiles and prints their folder. Before you call a problem a defect, run the same options again and read the kept profiles.
+
+An idle Shared Case with two or more copies open keeps signing `merge` entries ([#2769](https://github.com/thebristolsound/birdbrain/issues/2769)). The report counts them in a note and not as a problem.
+
+Nothing starts this command on a schedule or in CI, and it calls no model and files no issue ([ADR-0029](../adr/0029-measure-before-expanding-agent-automation.md)).
+
 ## Test reliability probe
 
 Diff coverage shows that a changed line ran under a test. It does not show that any assertion depends on that line. `pnpm test:reliability` checks the second question for the unit tests, and `.github/workflows/test-reliability.yml` runs it on every pull request that changes `src/`, `extension/src/` or `tests/`. The job is advisory: it writes its report to the job summary and as warning annotations on the diff, exits 0 when it has findings, and fails only when the probe cannot run. It is not a required check, and the dispatch CI read (`.github/scripts/dispatch/checks.sh`) lists it as ignored, so a failed or running probe job neither holds the automated review nor sends the pull request to a fix round.
@@ -95,3 +118,26 @@ A test that reads source files as text fails the initial run, because each sandb
 The report lands in `.cache/stryker/report/mutation.html`, with every mutant shown in place and the tests that covered it. Each set of arguments keeps its results in its own `.cache/stryker/incremental-<hash>.json`, so a run reports only the mutants in its own scope. The next run with the same arguments retests only mutants whose code or covering tests changed; `--force` retests everything.
 
 Read survivors as you read the probe's: name the input that would expose the mutant, or the reason none exists. Two kinds are usually noise here. A mutated log or error-message string is only a gap when the wording is part of a contract, and a `>=` for `>` survives wherever the two values can never be equal.
+
+## Shared Case session
+
+`pnpm session:shared-case` gives two agents a copy of the app each, so that they can work one Shared Case through the app's own screens, as two colleagues would. Use it to find what a script cannot see: a control that misleads, a change that arrives and never shows, or an edit that disappears without a message. It is exploratory, so two runs differ, and it proves nothing by passing.
+
+The first trial, on 2026-12-29, took 16 minutes, 1,031 commands and about 520,000 tokens. It found [#2771](https://github.com/thebristolsound/birdbrain/issues/2771), [#2772](https://github.com/thebristolsound/birdbrain/issues/2772) and [#2773](https://github.com/thebristolsound/birdbrain/issues/2773).
+
+1. Run `pnpm build`, then `pnpm session:shared-case start` in a terminal of its own. On Linux it needs Xvfb, and a container that runs as root also needs `ELECTRON_DISABLE_SANDBOX=1`. It opens both copies with throwaway profiles, serves five made-up websites on this machine, and prints their addresses and the folder that holds the run.
+2. Start two agents, one as Rowan and one as Imani. Give each the [charter](../../e2e/charters/shared-case-two-people.md), the website addresses, and `<folder>/rowan` or `<folder>/imani` for the diary. Do not give either the answer to the case.
+3. When both have reported, and not before, run `pnpm session:shared-case check`. It verifies every capture in both copies, which records a result that the agents would otherwise see change on screen. It prints:
+   - every capture, note, tag, address or comment that differs between the copies;
+   - every capture that does not read `verified`;
+   - any Manifest chain that is not valid;
+   - the answer to the case, to compare with their conclusion.
+     It does not compare drawings, note links or saved searches, and work that was never saved looks the same in both copies. It waits up to 90 seconds for a sync to settle. It exits 0 when the copies agree, 1 when they differ or one could not be read, and 2 when no session answers.
+4. Run `pnpm session:shared-case stop`, or press Ctrl+C. The folder keeps the pictures, the diaries, the chat, each agent's commands and both profiles. Delete it when you have read them.
+5. Repeat every finding by hand, and file only what the maintainer approves.
+
+Each agent has 300 commands, and `start --limit <n>` changes that. The desk warns an agent that is running out and then refuses, because in the trial both agents went past the limit that their brief gave them. The limit does not count tokens, so watch those too.
+
+The copies reach each other through the end-to-end tests' loopback bridge and need no internet, so a session tells you nothing about the real network. On macOS and Windows the two copies share the desktop and its clipboard, and nobody has tried a session there.
+
+Nothing starts a session on a schedule or in CI, and the command itself calls no model ([ADR-0029](../adr/0029-measure-before-expanding-agent-automation.md)).

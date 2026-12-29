@@ -786,8 +786,9 @@ describe('a page that was not checked', () => {
   it.each<[string, (h: () => ReturnType<typeof harness>) => Options]>([
     ['a page still loading at the limit', () => ({ read: () => null })],
     [
-      'a page whose address changed before the read',
+      'a page whose address changed just as it was read',
       (h) => ({
+        // The session has not reported the move when the read runs.
         world: (tabId) => {
           h().page(tabId).href = 'https://a.test/elsewhere'
         }
@@ -881,6 +882,22 @@ describe('a page that was not checked', () => {
     expect(none.row(TAB).matchesNow).toEqual([])
     for (const h of [matched, unmatched, none]) {
       expect(h.row(TAB)).not.toHaveProperty('notChecked')
+    }
+  })
+
+  it('marks no page whose reported move inside the page came before the read', async () => {
+    const h: ReturnType<typeof harness> = harness({
+      world: (tabId) => h.move(tabId, 'https://a.test/elsewhere')
+    })
+    h.open(TAB)
+    h.open(OTHER)
+    h.commit(TAB, 'https://a.test/')
+    h.commit(OTHER, 'https://a.test/')
+    h.move(OTHER, 'https://a.test/just-after')
+    await flush()
+    for (const tabId of [TAB, OTHER]) {
+      expect(h.row(tabId).matchesNow).toHaveLength(2)
+      expect(h.row(tabId)).not.toHaveProperty('notChecked')
     }
   })
 

@@ -137,8 +137,9 @@ export interface LaunchedBrowserTab {
   // absent until a check of the page has answered. Live only: no Persisted Match stands behind it.
   matchesNow?: LaunchedTabSelector[]
   // The check of the tab's page ended with no answer, whatever the cause (#2433): the page was
-  // still loading at the check's limit or had changed its address, the Case excludes it, or the
-  // check failed. Absent while a check is still to end, and never beside `matchesNow` or `refusal`.
+  // still loading at the check's limit, its address changed just as the engine read it, the Case
+  // excludes it, or the check failed. Absent while a check is still to end, and never beside
+  // `matchesNow` or `refusal`.
   notChecked?: boolean
 }
 

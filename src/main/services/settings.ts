@@ -40,6 +40,7 @@ const DEFAULT_SETTINGS: BirdbrainSettings = {
   dedupeWindowSeconds: DEFAULT_DEDUPE_WINDOW_SECONDS,
   ignoredUrlPatterns: [],
   storagePath: '',
+  pendingStoragePath: '',
   theme: 'dark',
   reduceMotion: false,
   density: DEFAULT_UI_DENSITY,
@@ -350,6 +351,13 @@ export function recordLaunchedBrowserVersion(
   })
 }
 
+export type StorageFolders = Pick<BirdbrainSettings, 'storagePath' | 'pendingStoragePath'>
+
+// The storage folder and the one that waits for a restart, which the settings edit above strips.
+export function setStorageFolders(folders: StorageFolders): BirdbrainSettings {
+  return writeSettings(folders)
+}
+
 function writeSettings(supplied: Partial<BirdbrainSettings>): BirdbrainSettings {
   const before = getSettings()
   // Refuse to overwrite a settings file this process cannot read (#1169 round-2
@@ -377,9 +385,10 @@ function writeSettings(supplied: Partial<BirdbrainSettings>): BirdbrainSettings 
   return updated
 }
 
-export function resetSettings(): BirdbrainSettings {
+// `folders` stay as given: a change of storage folder waits for a restart (#2338).
+export function resetSettings(folders?: StorageFolders): BirdbrainSettings {
   const before = getSettings()
-  const defaults = { ...DEFAULT_SETTINGS }
+  const defaults = { ...DEFAULT_SETTINGS, ...folders }
   writeFileSync(settingsPath, JSON.stringify(defaults, null, 2), 'utf-8')
   unsavedChoices = {}
   notifyChanges(before, defaults)

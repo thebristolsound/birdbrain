@@ -2299,8 +2299,28 @@ describe('ipcHandlers — settings', () => {
     expect(identity.installationId).toBeTruthy()
     expect(identity.operatorName).toBe('Agent Smith')
 
+    // A reset checks the default folder against the one in use (#2338). The default is set once
+    // for the process, so here it is an earlier test's folder; make it the one in use, as it is
+    // in an app that never changed it.
+    storage.initStorage(settings.getDefaultSettings().storagePath)
     const reset = expectOk<{ operatorName?: string }>(await invoke(IPC_CHANNELS.SETTINGS_RESET))
     expect(reset).toBeDefined()
+  })
+
+  it('refuses a storage folder without the Case folders, and saves nothing (#2338)', async () => {
+    const empty = join(userDataPath, 'empty')
+    mkdirSync(empty)
+    const before = expectOk<{ storagePath: string }>(await invoke(IPC_CHANNELS.SETTINGS_GET))
+    const refused = await invoke(IPC_CHANNELS.SETTINGS_UPDATE, {
+      storagePath: empty,
+      operatorName: 'Someone else'
+    })
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'STORAGE_FOLDER_INCOMPLETE',
+      error: expect.stringContaining(`(${caseId}): not in the new folder`)
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.SETTINGS_GET))).toEqual(before)
   })
 
   it('reports a refused settings edit as a structured failure (#1522)', async () => {

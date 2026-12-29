@@ -52,6 +52,7 @@ Ruling X22, ADR-0023, and the issue settle these. This spec does not reopen them
 | Export format     | Docs and Slides as PDF, Sheets as `.xlsx`. The Operator can choose another format for each file                                       |
 | Dependency        | None. Plain HTTPS requests through `egressFetch`                                                                                      |
 | A pull that stops | Finished files stay pooled, the unfinished one leaves nothing, and the Operator sees a result for each file                           |
+| From an archive   | A pooled file that arrived in a Case Archive commits with Google's claims, no receipt, and the reason                                 |
 | Unattended pulls  | No. Interactive only                                                                                                                  |
 
 Three findings differ from what the issue assumed, and each needs the maintainer's attention:
@@ -70,6 +71,17 @@ Three findings differ from what the issue assumed, and each needs the maintainer
   none of the three to the `exhibit` entry or to the `exhibits` row, then deletes the pooled row.
   The entry's `timestamp` is the time of commit. So the entry does not say when Birdbrain
   received the bytes, which is one of the two things X22 says Birdbrain attests.
+- **The pool has no place for Birdbrain's own observations.** `staging_files` has no column for the
+  request made, the Egress, or a Persona. `source_claims` is not that place: the migration that
+  creates it defines it as what the Operator or an outside service said, unverified.
+- **A pooled file stays out of a Shared Case and travels in a Case Archive.**
+  `UNSYNCED_SUBDIRECTORIES` in `src/main/services/sharing/blobAcceptance.ts` keeps the pool out of
+  sync. `collectStagingFilesForCase` exports every column of a pooled row, and
+  `importStagingFileRows` restores `arrived_at`, `source_url`, and `source_claims` unchanged on the
+  installation that imports the archive.
+- **Committing has no dialog.** `onCommit` in
+  `src/renderer/components/dashboard/cases/DataExplorer.tsx` commits at once, and so does the
+  button in the row.
 - **Kind comes from the bytes.** `detectExhibitKind` returns `document` for a PDF, `image` for a
   raster image, and `attachment` for everything else. A kind is permanent once committed.
 - **Size has a ceiling.** The pool refuses a file over `MAX_MHTML_SIZE`, 200 MB.
@@ -115,6 +127,8 @@ Unverified, because no page read for this spec answers it:
 - Whether a client id added to an installer at release time, and kept out of the repository,
   counts as embedded in an open source project under F6.
 - What error `files.export` returns for a file over 10 MB.
+- Whether Google's token address accepts a code from a desktop app that sends PKCE and no client
+  secret. F8 rests on a paraphrase.
 
 ## Design
 
@@ -152,8 +166,15 @@ Google identifies the calling app by an OAuth client id that belongs to a Google
 
 **Recommendation: C for the first cut.** It is the only option that needs no reading of F6, and
 it keeps the name `Birdbrain` out of a third party's log. B can follow if Google confirms in
-writing that it is allowed. Because the client secret is optional (F8), Birdbrain asks for the
-client id only. The id is configuration and not a secret, so it lives in the settings store.
+writing that it is allowed.
+
+**Client id only, if measurement 8 allows it.** F8 says the client secret is optional in the token
+request. That is a paraphrase of one page, and nobody has tried it. If the exchange works without a
+secret, Birdbrain asks for the client id only. The id is configuration and not a secret, so it lives
+in the settings store. If Google refuses the exchange, the Operator pastes a client secret as well.
+The settings store is plaintext, so the secret goes in its own file for each Persona, wrapped with
+`safeStorage` and with no plaintext fallback. On a machine with no credential store, Birdbrain then
+asks for the secret at each pull.
 
 #### The flow
 
@@ -200,7 +221,7 @@ decision.
   and no copy of it remains on the machine. The next time the Operator opens
   **Add from Google Drive**, Birdbrain says the last pull did not finish and names the same
   page. It knows from a marker file that holds no token.
-- **Settings** has one action that forgets the client id.
+- **Settings** has one action that forgets the client id, and the client secret if one is kept.
 - Removing access deletes no pooled file and no Exhibit.
 
 ### 2. Export format
@@ -215,11 +236,20 @@ the format decides the kind under X43.
 | Docs   | HTML, zipped          | `attachment` | Several files in one                                              |
 | Sheets | **`.xlsx` (default)** | `attachment` | Every sheet. Whether every formula survives is unmeasured         |
 | Sheets | PDF                   | `document`   | Splits a wide sheet across pages                                  |
-| Sheets | CSV                   | `attachment` | The first sheet only (F11), so Birdbrain does not offer it        |
+| Sheets | `.ods`                | `attachment` | Editable. What survives of formulas is unmeasured                 |
 | Slides | **PDF (default)**     | `document`   | One page for each slide. Speaker notes and motion are unmeasured  |
 | Slides | `.pptx`, `.odp`       | `attachment` | Editable                                                          |
 
-**Recommendation: the three defaults in bold, with a choice for each file.** An Operator who
+**Not offered in the first cut:** Docs as RTF, plain text, EPUB, or Markdown, Sheets as HTML, CSV,
+or TSV, and Slides as plain text (F11). CSV and TSV hold the first sheet only. The others add nothing
+the table lacks for a reader of evidence, and each one offered needs its own measurement.
+`detectExhibitKind` gives an RTF or EPUB file `attachment`. It gives a text format `attachment` too,
+unless the text happens to begin with the bytes of a format it knows: text that starts with `BM`
+reads as a bitmap and becomes an `image`. An Operator who needs one of these exports it from Google
+and uploads it.
+
+**Recommendation: the three defaults in bold, with a choice for each file among the formats in the
+table.** An Operator who
 wants both a PDF and a `.docx` pulls the file twice, and each result is its own pooled file and
 its own Exhibit.
 
@@ -317,10 +347,12 @@ files nobody has judged. Watching a document for changes is a different feature 
 
 ## What the signed entry gains
 
-The `exhibit` entry gains two optional blocks, always together, and only for origin `google-drive`.
-They are separate so that no reader can mistake a claim for an observation.
+The `exhibit` entry gains two optional blocks and one optional field, only for origin `google-drive`.
+The blocks are separate so that no reader can mistake a claim for an observation. An entry of that
+origin carries `googleClaims` and exactly one of `receipt` and `receiptAbsent`. The verifier refuses
+any other combination.
 
-**`receipt`: what Birdbrain did and observed.**
+**`receipt`: what the installation that signed this entry did and observed.**
 
 | Field                       | Meaning                                                        |
 | --------------------------- | -------------------------------------------------------------- |
@@ -328,6 +360,9 @@ They are separate so that no reader can mistake a claim for an observation.
 | `method`                    | `export` or `download`                                         |
 | `requestedFormat`           | The MIME type Birdbrain asked for. Present for `export` only   |
 | `egressKind`, `egressLabel` | The Egress, as a `capture` entry records it. Absent for Direct |
+
+**`receiptAbsent`: why no receipt is there.** Its one value is `arrived-in-archive`. "A pooled file
+that arrived in a Case Archive" gives the rule.
 
 **`googleClaims`: what Google stated, unchecked.**
 
@@ -355,16 +390,61 @@ list, and the client id. The first and last could expose the Operator or a Perso
 others describe third parties, and an Operator who needs them can Capture the page that shows them.
 
 **The file id can be a way in.** When a document is shared with anyone who has the link, a reader can
-build that link from the id. Some files also need a resource key, which Birdbrain does not record. The id travels in every Evidence Package, Case Archive, and Shared Case
-that holds the Exhibit. The commit dialog says so.
+build that link from the id. Some files also need a resource key, which Birdbrain does not record.
+
+- **Before commit**, the id leaves the machine in any Case Archive, because an archive carries pooled
+  rows with their claims, receipt, and Persona label. When the pool holds a Drive file, the archive
+  export says so and asks before it writes. The Export dialog starts an archive export, and so does a
+  button on the Members tab where Shared Cases are unavailable. That button has no dialog today, so
+  the question covers both.
+- **After commit**, the id travels in every Evidence Package, Case Archive, and Shared Case that holds
+  the Exhibit. The commit dialog says so.
+
+**The commit dialog is new.** The build adds one for a `google-drive` row, and both ways to commit a
+row open it. A manual upload still commits without one.
+
+### Between pull and commit
+
+- `staging_files` gains columns for the receipt and for the Persona, separate from `source_claims`,
+  which holds `googleClaims`. `receivedAt` is the row's `arrived_at`. Commit reads all of them from
+  the row, and never the Egress setting, which can change after the pull.
+- **The claims, the receipt, and the Persona are unsigned in the database until commit.** Commit
+  re-hashes the bytes and has nothing to check those values against, so somebody who can write to the
+  database can change them before the entry signs them.
+
+### A pooled file that arrived in a Case Archive
+
+ADR-0024 lets pooled files travel, so one installation can import a file that another one pulled. The
+importer did not receive those bytes from Google, and no signature in the archive covers a pooled row.
+A receipt signed by the importer would state as its own observation something it only read in a file.
+
+- **A. Sign the other installation's receipt, with that installation's id in it.** It keeps the time.
+  It also puts an unsigned statement from an archive in the block that means "observed".
+- **B. Refuse to commit the row.** Moving a Case to a new machine would then strand every pooled Drive
+  file, which is the travel ADR-0024 protects.
+- **C. Commit with no receipt and say why.**
+
+**Recommendation: C.**
+
+- The import marks every `google-drive` row it writes as arrived in an archive. It sets the mark
+  itself and ignores any mark or installation id the archive states, because anyone can edit those. So
+  an installation that imports its own archive also loses the receipt for files still in the pool.
+- Committing a marked row writes `googleClaims` and `receiptAbsent: arrived-in-archive`. It writes no
+  `receipt` and no Persona, because the Persona was declared to another installation.
+- The claims in such an entry are what the archive says Google stated. The chain's signed `import`
+  entry names the installation the Case came from and the hash of the archive's contents.
+- The Data screen shows the time and Egress from the archive under "Stated by the archive, not
+  observed by this installation", and the commit dialog says the entry will not hold them.
+- An Operator who wants the receipt commits before exporting the archive. The archive export says so
+  beside the warning about the file id.
 
 ### Schema step and older verifiers
 
 - The blocks need the next free manifest schema version when they merge. The highest today is 8
   (`MANIFEST_SCHEMA_VERSION`). One new rule under `exhibit` in `FIELD_RULES`
-  (`src/shared/manifestEntryRules.ts`) covers both blocks.
+  (`src/shared/manifestEntryRules.ts`) covers both blocks and `receiptAbsent`.
 - The verifier learns them in a release before any build writes them, as ADR-0023 requires.
-- An `exhibit` entry without the blocks keeps the version it is stamped with today, so existing
+- An `exhibit` entry without any of them keeps the version it is stamped with today, so existing
   chains and new manual uploads verify as before.
 - **An older verifier that has the "too old" outcome** stops at the entry. The standalone verifier
   exits with code 3, which is neither a pass nor a fail. `verify.sh` reports the chain as
@@ -376,8 +456,9 @@ that holds the Exhibit. The commit dialog says so.
 
 - **A verifier from before that outcome existed** reports a broken chain. ADR-0023 accepts that
   nothing can recall those copies.
-- `exhibits` rows gain columns for both blocks, which takes a database migration and a Case Archive
-  schema version.
+- `exhibits` rows gain columns for both blocks, `receiptAbsent`, and the Persona. `staging_files` rows
+  gain the receipt and Persona columns and the archive mark. That takes a database migration and a
+  Case Archive schema version.
 
 **Rejected: no signed fields.** The claims could live only in the database. The entry would then say
 `google-drive` with nothing behind it, and the claims could be edited without breaking the chain.
@@ -428,12 +509,14 @@ receives these claims from Google. ADR-0063 rejects the same shape for its retri
 
 ### Shared Cases
 
-- The Staging Pool does not sync, so a pulled file stays on one machine until it is committed.
-- A commit sends the bytes and both blocks to every member, the file id included.
+- The Staging Pool does not sync, so no member receives a pulled file from the Shared Case until it is
+  committed. A Case Archive still carries it, claims included, to whoever gets the archive.
+- A commit sends the bytes and the claims to every member, the file id included, with the receipt when
+  the entry has one.
 - A member on an older build stops at the first entry that carries the blocks
   (`acceptEntrySegment`'s `newer-version` outcome) and receives nothing after it from that chain
-  until they update. The dialog says so in a Shared Case.
-- Tokens and client ids never sync, and no Case Archive holds one.
+  until they update. The commit dialog says so in a Shared Case.
+- Tokens, client ids, and client secrets never sync, and no Case Archive holds one.
 
 ## Wording
 
@@ -451,14 +534,25 @@ Text on screen and in documents names Google as the speaker for every claim.
 >
 > Revision id: Google supplied none for this type of file
 
-**Certification, one sentence added when the export holds such an Exhibit:**
+For a file that arrived in a Case Archive, the first line reads:
+
+> **Received by Birdbrain:** not by this installation. The file arrived in a Case Archive.
+
+**Certification, added when the export holds an Exhibit with a receipt. The count covers those only:**
 
 > 3 exhibits were received from Google Drive. For each, this tool recorded the bytes it received and
 > the time it received them. The file id, file name, version, and modification time are statements
 > made by Google and recorded as received. This tool did not check them, and they do not show who
 > wrote a document, when it was written, or what it said at an earlier time.
 
-**Added when any of them was an export:**
+**Added when any Exhibit has no receipt:**
+
+> 1 further exhibit is recorded as coming from Google Drive. It reached the installation that
+> committed it in a case archive, and that installation did not receive it from Google. Its file id,
+> file name, version, and modification time are as stated in that archive. This tool did not check
+> them.
+
+**Added when any Exhibit with a receipt was an export:**
 
 > 2 of these are files Google generated on request from an online document. The hash of each
 > identifies the generated file, not the online document.
@@ -486,19 +580,27 @@ This spec changes none of these. The pull request that ships the pull does.
 
 A build of this design is an Evidence-Affecting Change.
 
-- **What the record supports.** An installation with a stated signing key recorded that it received
-  these bytes at this time after asking Google for this file id, and recorded what Google said about
-  the file.
+- **What the record supports.** With a `receipt`: an installation with a stated signing key recorded
+  that it received these bytes at this time after asking Google for this file id, and recorded what
+  Google said about the file. With `receiptAbsent`: an installation recorded that it committed these
+  bytes from a Case Archive that said they came from this file id, and nothing about their receipt.
 - **What it does not support.** That Google's statements are true, who wrote the document, that the
   document said the same before or after, or that nobody changed it between `modifiedTime` and the
-  pull. The Operator holds the signing key and can write a consistent false entry, as
+  pull, or that nobody changed the row between the pull and the commit. The Operator holds the signing
+  key and can write a consistent false entry, as
   [`SECURITY.md`](../../SECURITY.md) says.
 - **Missing input fails.** An empty body, a missing `modifiedTime`, a response that does not match its
-  schema, or a commit whose claims cannot be parsed refuses the file.
+  schema, or a commit whose claims cannot be parsed refuses the file. So does a commit of an unmarked
+  row whose receipt is missing or incomplete: `receiptAbsent` never stands in for a lost receipt.
 - **Tests a build owes.** Known-answer tests for an entry with both blocks, with a stated revision id
-  and without one. A test that an older chain still verifies. A test that the claims and `receivedAt`
-  survive commit, archive export and import, and Shared Case sync. A test that no request leaves when
-  the proxy is down. All of them run against recorded or invented responses, never a real account.
+  and without one. A known-answer test for a Drive row pooled on one installation, carried in a Case
+  Archive, and committed on another: the entry holds the claims and `receiptAbsent`, and no receipt
+  and no Persona. The same result when the archive states the importing installation's id or leaves out
+  the mark. A test that the verifier refuses an entry with both `receipt` and `receiptAbsent`, and
+  one with neither. A test that an older chain still verifies. A test that a committed Exhibit's
+  claims, receipt, and Persona survive commit, archive export and import, and Shared Case sync. A test
+  that an archive export with a pooled Drive file asks first. A test that no request leaves when the
+  proxy is down. All of them run against recorded or invented responses, never a real account.
 
 ## What to measure before building
 
@@ -511,20 +613,22 @@ A build of this design is an Evidence-Affecting Change.
 5. Whether the loopback redirect works in the browsers an Operator behind Tor or a proxy would use.
 6. How long the setup takes an Operator who has never opened Google's console.
 7. What a file owner's log shows for a pull.
+8. Whether a client of type Desktop app completes the code exchange with PKCE and no client secret,
+   through the desktop picker's flow.
 
 ## Slice plan
 
 Each slice is its own pull request. Paths are at blocking tier in the
 [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md) unless marked.
 
-| Slice                     | What it does                                                                                                                        | Blocking-tier files                                                                                                                                                                                                                                        |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0. Measure                | The seven measurements, with test accounts, written up as a spike. No production code                                               | None                                                                                                                                                                                                                                                       |
-| 1. Record the decisions   | An ADR with the maintainer's answers, which amends ADR-0030 for the new origin. `CONTEXT.md` terms                                  | None                                                                                                                                                                                                                                                       |
-| 2. Verifier first         | Reads both blocks. Ships in a release before slice 4. Also changes `src/shared/schemas.ts` and `src/shared/constants.ts` (advisory) | `src/shared/manifestEntryRules.ts`. `src/shared/verify/**` and `src/main/services/verifyScript.ts` where a check or its output changes                                                                                                                     |
-| 3. Carry the claims       | Migration, commit, archive, sync, Data screen, report, and Certification. Nothing writes a Drive row yet                            | `src/main/services/staging.ts`, `src/main/services/db/**`, `src/main/services/caseArchive.ts`, `src/main/services/sharing/receivedEvidence.ts`, `src/renderer/components/data/**`, `src/main/services/reportHtml.ts`, `src/main/services/certification.ts` |
-| 4. Sign in and pull       | Client id setting, listener, picker, pull, result list, and the public text                                                         | `src/main/services/staging.ts`, `src/main/services/egress.ts` if the requests need a change there, `src/renderer/components/data/**`. The new module joins the list                                                                                        |
-| 5. Larger and older files | `files.download` above 10 MB, and a named revision where the account may read one                                                   | The slice 4 module                                                                                                                                                                                                                                         |
+| Slice                     | What it does                                                                                                                                                         | Blocking-tier files                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0. Measure                | The eight measurements, with test accounts, written up as a spike. No production code                                                                                | None                                                                                                                                                                                                                                                                                                                                                                      |
+| 1. Record the decisions   | An ADR with the maintainer's answers, which amends ADR-0030 for the new origin. `CONTEXT.md` terms                                                                   | None                                                                                                                                                                                                                                                                                                                                                                      |
+| 2. Verifier first         | Reads both blocks and `receiptAbsent`. Ships in a release before slice 4. Also changes `src/shared/schemas.ts` and `src/shared/constants.ts` (advisory)              | `src/shared/manifestEntryRules.ts`. `src/shared/verify/**` and `src/main/services/verifyScript.ts` where a check or its output changes                                                                                                                                                                                                                                    |
+| 3. Carry the claims       | Migration, commit and its new dialog, archive with its export question and import mark, sync, Data screen, report, and Certification. Nothing writes a Drive row yet | `src/main/services/staging.ts`, `src/main/services/db/**`, `src/main/services/caseArchive.ts`, `src/main/services/sharing/receivedEvidence.ts`, `src/renderer/components/data/**`, `src/renderer/components/dashboard/cases/DataExplorer.tsx`, `src/renderer/components/export/ExportDialog.tsx`, `src/main/services/reportHtml.ts`, `src/main/services/certification.ts` |
+| 4. Sign in and pull       | Client id setting, listener, picker, pull, result list, and the public text                                                                                          | `src/main/services/staging.ts`, `src/main/services/egress.ts` if the requests need a change there, `src/renderer/components/data/**`. The new module joins the list                                                                                                                                                                                                       |
+| 5. Larger and older files | `files.download` above 10 MB, and a named revision where the account may read one                                                                                    | The slice 4 module                                                                                                                                                                                                                                                                                                                                                        |
 
 Slices 3 and 4 change the screen and ship with screenshots.
 
@@ -541,7 +645,8 @@ Slices 3 and 4 change the screen and ship with screenshots.
 1. **May Birdbrain ask an Operator to sign in to Google?** Recommended: yes, as an optional feature,
    with `drive.file`, the picker, and a token kept in memory for one pull.
 2. **Whose client id?** Recommended: the Operator's own. The alternative, one held by the project and
-   added at release time, needs Google's written answer on F6 first.
+   added at release time, needs Google's written answer on F6 first. Whether the Operator also needs a
+   client secret waits for measurement 8.
 3. **Is a new dependency acceptable?** Recommended: add none, and send plain requests through
    `egressFetch`.
 4. **May the evidence path call an outside service to acquire a file?** Recommended: yes, only when the
@@ -549,6 +654,8 @@ Slices 3 and 4 change the screen and ship with screenshots.
 5. **Is an exported Sheet an `attachment`?** Recommended: yes. Keep X43 and record Google's type as a
    claim.
 6. **May a Google Doc's Exhibit carry no revision id?** Recommended: yes, with the absence recorded.
-7. **Does this ship?** Recommended: approve slice 0 only, then decide. Manual export and upload already
+7. **May a Drive file that arrived in a Case Archive be committed without a receipt?** Recommended:
+   yes, with the reason recorded.
+8. **Does this ship?** Recommended: approve slice 0 only, then decide. Manual export and upload already
    gets the bytes into a Case. What a pull adds is Google's statements and fewer steps, and the
    setup in question 2 may cost an Operator more steps than it saves.

@@ -95,7 +95,7 @@ describe('refusalFor', () => {
   )
 
   it('sends the Operator back to Settings for a browser that is gone', () => {
-    const message = 'Birdbrain no longer finds that browser. Choose it again in Settings.'
+    const message = 'Birdbrain no longer finds that browser. Choose it again in Settings → Capture.'
     expect(refusalFor(coded(message, 'BROWSER_NOT_FOUND'), 'Brave', DIRECT)).toEqual({
       state: 1,
       title: 'No supported browser found',
@@ -120,7 +120,9 @@ describe('refusalFor', () => {
     ['PERSONA_NOT_FOUND', 'Persona not found'],
     ['PERSONA_PROFILE_IN_USE', "The Persona's browser profile is in use"]
   ])('names the Persona refusal %s, with the reason main sent', (code, title) => {
-    const message = 'A Google Chrome left running from an earlier run holds the profile.'
+    const message =
+      "Harbor Desk's browser profile looks to be in use by a Google Chrome from an earlier " +
+      'launch. Close it if it is open, then launch again.'
     expect(refusalFor(coded(message, code), 'Google Chrome', DIRECT)).toEqual({
       title,
       detail: message

@@ -296,7 +296,7 @@ describe('checkChosenExecutable', () => {
       ok: false,
       code: 'unsupported',
       message:
-        '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not support yet. ' +
+        '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not run. ' +
         'It runs Google Chrome, Brave and Chromium.'
     })
     const edge: Array<[NodeJS.Platform, string]> = [
@@ -439,7 +439,7 @@ describe('savedChoiceRefusal', () => {
   it('gives the refusal of a saved Microsoft Edge choice', () => {
     const path = '/opt/microsoft/msedge/msedge'
     expect(linux(path, fakeFs([path]))).toBe(
-      '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not support yet. ' +
+      '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not run. ' +
         'It runs Google Chrome, Brave and Chromium.'
     )
   })

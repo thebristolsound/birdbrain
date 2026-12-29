@@ -115,12 +115,17 @@ prove and what they do not.
   persona, which defaults to none. A browser launched under a persona runs on that persona's own
   browser profile and keeps that persona until it closes, and every capture Birdbrain takes in it
   carries the persona.
+- Birdbrain looks for Google Chrome, Brave, and Chromium in their usual install folders. To use one
+  of them installed in another folder, choose its program in **Settings → Capture**. Birdbrain does
+  not look for a browser installed through Snap or Flatpak. Finding a browser starts nothing.
+  Birdbrain reads a browser's product and version when it launches it, and closes one it does not
+  recognize or one older than the oldest version it supports.
 - In a browser you start with **Launch browser**, capture a tab with **Capture** in
   the Capture Session panel, which names the tab's title and address before you click, or with
   the shortcut Ctrl+Shift+F9 while the browser has focus. When the shortcut finds more than one
   tab in front, or none, Birdbrain asks which tab to capture. Your desktop may not pass the
   shortcut to Birdbrain; the **Capture** button works either way. The launched browser and its
-  captures are not available on macOS yet.
+  captures are not available on macOS.
 - A capture in the launched browser saves the MHTML, a full-page screenshot at the width of the
   browser window, the page text, a Transaction Record, and a PDF, printed last. Birdbrain draws
   nothing into the page. Its signed entry names the browser product, version, and family, and the

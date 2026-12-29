@@ -1466,7 +1466,7 @@ describe('StartDialog (S2)', () => {
   })
 
   it('refuses before the launch where main offers none, and says why', async () => {
-    const reason = 'The launched browser is not available on macOS yet.'
+    const reason = 'Birdbrain has not validated the launched browser on macOS.'
     mount({ status: { state: 'none', launchUnavailable: reason } })
     open()
     const body = await dialog()
@@ -1476,7 +1476,7 @@ describe('StartDialog (S2)', () => {
   })
 
   it('gives that reason, not state 1, when it also found no browser', async () => {
-    const reason = 'The launched browser is not available on macOS yet.'
+    const reason = 'Birdbrain has not validated the launched browser on macOS.'
     mount({ browsers: [], status: { state: 'none', launchUnavailable: reason } })
     open()
     const body = await dialog()

@@ -15,6 +15,7 @@ import {
   CALL_STACK_POLICY,
   STACK_WAIT_MS,
   watchForHangs,
+  watchGuestForHangs,
   type HangLog,
   type HangTarget,
   type HeaderSession
@@ -245,6 +246,41 @@ describe('watchForHangs on a webview guest', () => {
     watchForHangs(guest, { window: 'guest', partition: null, log })
     guest.emit('unresponsive')
     expect(written[0].context).toEqual({ window: 'guest', partition: null })
+  })
+})
+
+describe('watchGuestForHangs', () => {
+  function contentsOfType(type: string) {
+    const target = fakeWindow()
+    const on = vi.spyOn(target, 'on')
+    return { ...target, on, getType: () => type, emit: target.emit }
+  }
+
+  it('watches a webview guest under the partition its resolver names', () => {
+    const guest = contentsOfType('webview')
+    const partitionOf = vi.fn(() => MHTML_PARTITION)
+    const { log, written } = fakeLog()
+    watchGuestForHangs(guest, partitionOf, log)
+    expect(partitionOf).toHaveBeenCalledWith(guest)
+    guest.emit('unresponsive')
+    expect(written).toEqual([
+      {
+        code: 'app.window_unresponsive',
+        context: { window: 'guest', partition: MHTML_PARTITION },
+        err: undefined
+      }
+    ])
+  })
+
+  it('leaves every other kind of web contents alone', () => {
+    const { log } = fakeLog()
+    for (const type of ['window', 'browserView', 'backgroundPage', 'offscreen']) {
+      const contents = contentsOfType(type)
+      const partitionOf = vi.fn(() => null)
+      watchGuestForHangs(contents, partitionOf, log)
+      expect(contents.on).not.toHaveBeenCalled()
+      expect(partitionOf).not.toHaveBeenCalled()
+    }
   })
 })
 

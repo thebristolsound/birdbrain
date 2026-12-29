@@ -111,6 +111,20 @@ export function watchForHangs(target: HangTarget, options: WatchHangsOptions): v
   })
 }
 
+export interface GuestContents extends HangTarget {
+  getType(): string
+}
+
+// Every created web contents passes through here; only a <webview> guest is watched.
+export function watchGuestForHangs<C extends GuestContents>(
+  contents: C,
+  partitionOf: (contents: C) => string | null,
+  log: HangLog
+): void {
+  if (contents.getType() !== 'webview') return
+  watchForHangs(contents, { window: 'guest', partition: partitionOf(contents), log })
+}
+
 export interface HeaderSession {
   webRequest: {
     onHeadersReceived(

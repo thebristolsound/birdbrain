@@ -71,7 +71,7 @@ import {
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
 import { forwardGuestCopyUrl } from '@main/guestCopyUrl'
 import { forwardGuestFindPins } from '@main/guestFindPins'
-import { allowCallStacksOnAppPages, watchForHangs } from '@main/windowHang'
+import { allowCallStacksOnAppPages, watchForHangs, watchGuestForHangs } from '@main/windowHang'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
@@ -792,7 +792,6 @@ app.on('web-contents-created', (_event, contents) => {
   })
   if (contents.getType() !== 'webview') return
   const partition = webviewPartitionOf(contents)
-  watchForHangs(contents, { window: 'guest', partition, log: hangLog })
   attachedUrls.bind(contents)
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   blockedRequests.watchGuest(contents)
@@ -820,6 +819,11 @@ app.on('web-contents-created', (_event, contents) => {
   // redirect to the nearest snapshot as a matter of course.
   contents.on('will-redirect', guard)
 })
+// A listener of its own: Node calls listeners in the order they were added, so this one runs
+// after the one above has set the guest's guards, and a throw here cannot leave them unset.
+app.on('web-contents-created', (_event, contents) =>
+  watchGuestForHangs(contents, webviewPartitionOf, hangLog)
+)
 
 // The evidence viewers' guard (#1708). `will-frame-navigate` rather than
 // `will-navigate`, which sees the main frame only, and the commit recorded from

@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  existsSync
+} from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -9,7 +17,7 @@ import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getCapture, insertCapture, listCaptures } from '@main/services/db/captureRepo'
 import { getExhibitSearchBuild } from '@main/services/db/searchFieldRepo'
-import { initManifest, verifyManifestChain } from '@main/services/manifest'
+import { appendManifestEntry, initManifest, verifyManifestChain } from '@main/services/manifest'
 import { createCaptureStore, defaultCaptureStore } from '@main/services/captureStore'
 import type { CaptureStore } from '@main/services/captureStore'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
@@ -27,6 +35,7 @@ import { ManifestEntrySchema } from '@shared/schemas'
 import { canonicalStringify } from '@shared/verify'
 import type { Capture } from '@shared/types'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
+import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import {
   ENGINE_FILES,
   ENGINE_HASHES,
@@ -53,16 +62,19 @@ vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
 const reconcileControl = vi.hoisted(() => ({ failOnDuplicateRows: false }))
 vi.mock('@main/services/trustedTime', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/trustedTime')>()
-  const reconcileCaptureTrustedTime = (capture: {
-    id: string
-    caseId: string
-    hash: string
-    method?: string
-  }) => {
+  const reconcileCaptureTrustedTime = (
+    capture: {
+      id: string
+      caseId: string
+      hash: string
+      method?: string
+    },
+    store?: CaptureStore
+  ) => {
     if (reconcileControl.failOnDuplicateRows && capture.method === 'duplicate') {
       throw new Error('mirror write failed')
     }
-    return actual.reconcileCaptureTrustedTime(capture)
+    return actual.reconcileCaptureTrustedTime(capture, store)
   }
   return { ...actual, reconcileCaptureTrustedTime }
 })
@@ -1080,6 +1092,58 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
       status: 'verified',
       trustedTime: 'pending'
     })
+  })
+
+  // #943. The storage root's manifest records the source of `beforeEach` only, so this body is
+  // one it holds no entry for.
+  it("resolves the copy's status from the injected store's manifest", async () => {
+    const otherRoot = join(tempDir, 'other-captures')
+    const store = createCaptureStore({ getRoot: () => otherRoot })
+    const otherCaseDir = store.caseDir(caseId)
+    expect(otherCaseDir).not.toBe(caseDir)
+    mkdirSync(otherCaseDir, { recursive: true })
+    initManifest(otherCaseDir)
+    const elsewhere = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle,
+      store
+    })
+    const { capture } = await elsewhere.ingest({
+      caseId,
+      url: 'https://example.com/elsewhere',
+      title: 'Elsewhere',
+      timestamp: '2026-04-05T12:00:00.000Z',
+      stream: Readable.from([
+        Buffer.from('a page in another store')
+      ]) as unknown as ReadableStream<Uint8Array>,
+      textContent: 'elsewhere',
+      headers: {},
+      browserVersion: 'Chrome/120',
+      userAgent: 'Mozilla/5.0',
+      httpStatus: 200,
+      operatorId: 'op-source',
+      operatorName: 'Original Operator',
+      toolVersion: '0.1.0'
+    })
+    const token = buildSyntheticToken({
+      contentHash: capture.hash,
+      genTime: new Date('2026-05-30T09:05:00.000Z'),
+      tsaDnsName: 'tsa.example.com'
+    })
+    appendManifestEntry(otherCaseDir, {
+      type: 'timestamp',
+      caseId,
+      captureContentHash: capture.hash,
+      timestamp: '2026-05-30T09:05:00.000Z',
+      tsaToken: token.toString('base64'),
+      operatorId: 'op-1',
+      operatorName: 'Op',
+      toolVersion: '0.1.0'
+    })
+
+    const result = await elsewhere.duplicate(capture.id)
+
+    if (result.status !== 'duplicated') throw new Error('expected a duplicate')
+    expect(getCapture(result.capture.id)?.trustedTimeStatus).toBe('rfc3161')
   })
 
   it('refuses a legacy html capture, which has no entry to copy provenance from', async () => {

@@ -305,8 +305,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'sharing.member_left_unreadable': "Couldn't read when a member left a shared case",
   'launchedBrowser.launch_failed': "Couldn't launch the browser",
   'launchedBrowser.egress_bypass':
-    'Ended the Capture Session: a response in the launched browser came from an address ' +
-    'Birdbrain did not find for the Egress proxy',
+    'Ended the Capture Session: a response in the launched browser did not come from an address ' +
+    'and port Birdbrain found for the Egress proxy',
   'launchedBrowser.target_unwatched':
     'Ended the Capture Session: a tab in the launched browser could not be watched',
   'launchedBrowser.egress_changed': 'Ended the Capture Session: the Egress changed',

@@ -69,8 +69,8 @@ export function noticeCard({ code, message }: LaunchedBrowserNotice): NoticeCard
     case 'EGRESS_BYPASS':
       return {
         title:
-          'Browser closed: a response came from an address Birdbrain did not find for the ' +
-          'Egress proxy',
+          'Browser closed: a response did not come from an address and port Birdbrain found for ' +
+          'the Egress proxy',
         detail: ENDED
       }
     case 'EGRESS_UNWATCHED':

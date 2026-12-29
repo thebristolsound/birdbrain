@@ -84,11 +84,11 @@ export function canonicalAddress(address: string): string | null {
 }
 
 /**
- * Whether a response came from an endpoint other than the proxy's: one that went around the
- * proxy, or one from a proxy whose host name has a new address since the launch. A response with
- * no endpoint passes (a service worker's own, P9), and so does one from loopback or link-local,
- * which Chromium's implicit bypass keeps on this machine or its link. Anything else passes only
- * as the proxy's address and port.
+ * Whether a response came from an endpoint other than the proxy's, comparing both the address and
+ * the port: one that went around the proxy, or one from a proxy whose host name has a new address
+ * since the launch. A response with no endpoint passes (a service worker's own, P9), and so does
+ * one from loopback or link-local, which Chromium's implicit bypass keeps on this machine or its
+ * link. Anything else passes only as the proxy's address and port.
  */
 export function bypassedProxy(response: NetworkResponse, proxy: ProxyEndpoint): boolean {
   const { remoteIPAddress, remotePort } = response
@@ -270,7 +270,8 @@ export async function prepareEgressChecks(
     if (!bypassedProxy(response, proxy)) return
     reportBypass(
       codedError(
-        `A response in ${label} came from an address Birdbrain did not find for the Egress proxy.`,
+        `A response in ${label} did not come from an address and port Birdbrain found for the ` +
+          'Egress proxy.',
         'EGRESS_BYPASS'
       )
     )

@@ -249,6 +249,7 @@ describe('the tab picker', () => {
     await screen.findByText('Capture will take')
     pickTab()
     const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Pick the tab to capture.')).toBeTruthy()
     const rows = within(dialog).getAllByRole('button', { name: /^\d · / })
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringMatching(/^1 · Harbor notices/),

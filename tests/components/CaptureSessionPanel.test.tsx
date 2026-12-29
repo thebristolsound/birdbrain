@@ -519,7 +519,7 @@ describe('state 11 and the other notices', () => {
     const status = await screen.findByRole('status')
     expect(
       within(status).getByText(
-        'Browser closed: a response came from an address Birdbrain did not find for the Egress proxy'
+        'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy'
       )
     ).toBeTruthy()
     expect(within(status).getByText('The Capture Session ended.')).toBeTruthy()

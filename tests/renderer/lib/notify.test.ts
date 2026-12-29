@@ -129,12 +129,13 @@ describe('labelForCode', () => {
     )
   })
 
-  // The endpoint check compares addresses and cannot tell why one differs, so the label gives none.
+  // The endpoint check compares the address and the port and cannot tell why one differs, so the
+  // label gives no reason.
   it('says what the Egress check found when it ends a Capture Session', async () => {
     const { labelForCode } = await import('@renderer/lib/notify')
     expect(labelForCode('launchedBrowser.egress_bypass')).toBe(
-      'Ended the Capture Session: a response in the launched browser came from an address ' +
-        'Birdbrain did not find for the Egress proxy'
+      'Ended the Capture Session: a response in the launched browser did not come from an ' +
+        'address and port Birdbrain found for the Egress proxy'
     )
   })
 

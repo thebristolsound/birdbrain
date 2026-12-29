@@ -560,7 +560,7 @@ describe('the Egress checks in a launch', () => {
     const [error, closing] = onBypass.mock.calls[0] as [Error, Promise<unknown>]
     expect(codeOf(error)).toBe('EGRESS_BYPASS')
     expect(error.message).toBe(
-      'A response in Google Chrome came from an address Birdbrain did not find for the Egress proxy.'
+      'A response in Google Chrome did not come from an address and port Birdbrain found for the Egress proxy.'
     )
     expect(browser.methods()).toContain('Browser.close')
     await expect(closing).resolves.toMatchObject({ code: 0 })
@@ -628,10 +628,14 @@ describe('the Egress checks in a launch', () => {
     ref.browser = browser
     const outcome = launching.then(
       () => 'launched',
-      (err: unknown) => codeOf(err)
+      (err: unknown) => err
     )
     await settle(30)
-    expect(await Promise.race([outcome, Promise.resolve('still checking')])).toBe('EGRESS_BYPASS')
+    const refusal = await Promise.race([outcome, Promise.resolve('still checking')])
+    expect(codeOf(refusal)).toBe('EGRESS_BYPASS')
+    expect((refusal as Error).message).toBe(
+      'A response in Google Chrome did not come from an address and port Birdbrain found for the Egress proxy.'
+    )
     expect(browser.signals).toEqual(['SIGKILL'])
   })
 

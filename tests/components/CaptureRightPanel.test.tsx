@@ -402,7 +402,7 @@ describe('the folded strip', () => {
     mountStrip({ state: 'none', notice }, false)
     expect(
       screen.getByTitle(
-        'Browser closed: a response came from an address Birdbrain did not find for the Egress proxy'
+        'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy'
       )
     ).toBeTruthy()
   })

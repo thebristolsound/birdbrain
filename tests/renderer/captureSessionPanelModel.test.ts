@@ -77,7 +77,7 @@ describe('noticeCard', () => {
       noticeCard({ code: 'EGRESS_BYPASS', message: 'A response in Google Chrome did not…' })
     ).toEqual({
       title:
-        'Browser closed: a response came from an address Birdbrain did not find for the Egress proxy',
+        'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy',
       detail: 'The Capture Session ended.'
     })
   })

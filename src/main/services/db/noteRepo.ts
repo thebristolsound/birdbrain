@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import { v4 as uuid } from 'uuid'
-import type { Note, NotePin } from '@shared/types'
+import type { Note, NoteAuthor, NotePin } from '@shared/types'
 import type { CreateNoteParams, UpdateNoteParams } from '@shared/ipc'
 import { hueFor } from '@shared/memberHues'
 import { textMatcher } from '@shared/textMatch'
@@ -234,6 +234,33 @@ export function listShownNotes(caseId: string): Note[] {
   return [...notes, ...pinCopies(caseId, pins.filter(showsOwnCopy))].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt)
   )
+}
+
+// The given notes of a Case, each of another member's with its author (#2771). `updateNote` refuses
+// those, so the app shows them read only. A pin's own copy names its author through its pin.
+export function withAuthors(caseId: string, notes: Note[]): Note[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT id, author_installation_id AS author FROM notes
+        WHERE case_id = ? AND author_installation_id IS NOT NULL AND deleted_at IS NULL`
+    )
+    .all(caseId) as Array<{ id: string; author: string }>
+  if (rows.length === 0) return notes
+  const members = listCaseMembers(caseId)
+  const self = getInstallationIdIfSet() ?? ''
+  const authors = new Map<string, NoteAuthor>(
+    rows.map(({ id, author }) => [
+      id,
+      {
+        name: members.find((m) => m.installationId === author)?.operatorName ?? null,
+        hue: hueFor(members, self, author)
+      }
+    ])
+  )
+  return notes.map((note) => {
+    const author = note.pin?.copy ? undefined : authors.get(note.id)
+    return author ? { ...note, author } : note
+  })
 }
 
 // The pins of a Case whose note holds the text, whatever its case (#2548). It searches what each

@@ -13,6 +13,7 @@ import {
   getNote,
   listNotes,
   listShownNotes,
+  withAuthors,
   searchNotes,
   searchPinNotes,
   searchShownNotes,
@@ -526,6 +527,35 @@ describe('pin notes (#2540)', () => {
         'belongs to another member'
       )
     })
+  })
+
+  // #2771: the notes list says which notes another member wrote, since updateNote refuses those.
+  it("names the author of another member's note, and of no other", () => {
+    const cap = makeCapture()
+    const mine = createNote({ caseId: cap.caseId, captureId: cap.id, title: 'Mine', body: 'x' })
+    expect(withAuthors(cap.caseId, listShownNotes(cap.caseId)).map((n) => n.author)).toEqual([
+      undefined
+    ])
+    const theirs = getDb().prepare(
+      `INSERT INTO notes (id, case_id, capture_id, title, body, created_at, updated_at, author_installation_id)
+       VALUES (?, ?, ?, '', 'Their Note', ?, ?, ?)`
+    )
+    theirs.run('known', cap.caseId, cap.id, OLDER, OLDER, 'member-b')
+    theirs.run('unknown', cap.caseId, cap.id, OLDER, OLDER, 'member-c')
+    getDb()
+      .prepare(
+        `INSERT INTO case_members (case_id, installation_id, public_key_pem, member_code,
+           operator_name, node_id, role, added_at_index)
+         VALUES (?, 'member-b', 'pem', 'B', 'J. Lind', 'node-b', 'member', 1)`
+      )
+      .run(cap.caseId)
+    const authors = new Map(
+      withAuthors(cap.caseId, listShownNotes(cap.caseId)).map((n) => [n.id, n.author])
+    )
+    expect(authors.get(mine.id)).toBeUndefined()
+    expect(authors.get('known')).toEqual({ name: 'J. Lind', hue: 1 })
+    expect(authors.get('unknown')).toMatchObject({ name: null })
+    expect(listShownNotes(cap.caseId).every((n) => n.author === undefined)).toBe(true)
   })
 
   // #2548: what the search may return is what each pin shows, and nothing a deleted row still holds.

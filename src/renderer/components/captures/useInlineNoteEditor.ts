@@ -225,7 +225,17 @@ export function useInlineNoteEditor({
   useEffect(() => {
     flushRef.current = flush
   }, [flush])
-  useEffect(() => cancelDebounce, [cancelDebounce])
+  // Leaving the Capture before the debounce stores what was typed on it. The text is read now,
+  // because the editor is gone by the time the write asks for it.
+  useEffect(
+    () => () => {
+      if (debounceRef.current === null) return
+      const doc = currentDoc()
+      readEditedRef.current = () => doc
+      void flushRef.current().catch(() => {})
+    },
+    [currentDoc]
+  )
 
   const change = useCallback(
     (readDoc: () => string) => {

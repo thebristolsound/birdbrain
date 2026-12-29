@@ -154,8 +154,9 @@ export function useServerStatus() {
       queryClient.invalidateQueries({ queryKey: queryKeys.sharingSyncState(caseId) })
       // An open Capture shows the members' annotations the round brought, as its report prints them.
       refetchAnnotationsAfterSync(queryClient)
-      // The notes list is not refetched: a Capture's quick note is its newest note, so a member's
-      // would take the place of one being typed, unsaved (#2540).
+      // A member's note that is open follows its author's edits (#2771). The note being typed is
+      // always this installation's own, and a round never takes its place (#2540).
+      invalidateNoteQueries(queryClient, caseId)
     })
 
     // Deep links (birdbrain://) from the extension popup route the window here. The one the window

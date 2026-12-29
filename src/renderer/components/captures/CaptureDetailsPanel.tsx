@@ -15,7 +15,6 @@ import {
   RefreshCcw,
   MoreHorizontal,
   Plus,
-  StickyNote,
   ChevronRight,
   ChevronDown,
   Pencil,
@@ -29,8 +28,7 @@ import {
   MenuSeparator,
   MenuShortcut,
   MenuTrigger,
-  ReadFailed,
-  failedRead
+  ReadFailed
 } from '@renderer/components/ui'
 import { MemberCodeChip } from '@renderer/components/sharing/MemberCodeChip'
 import {
@@ -38,7 +36,6 @@ import {
   useCaptureSharing
 } from '@renderer/components/sharing/useCaptureSharing'
 import { CaptureSharingDetails } from '@renderer/components/sharing/CaptureSharingDetails'
-import { notesQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
 import { annotationsQueryOptions } from '@renderer/lib/api/annotations'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
 import { captureContentQueryOptions, useVerifyCapture } from '@renderer/lib/api/captures'
@@ -57,10 +54,8 @@ import { accelerator } from '@renderer/lib/accelerator'
 import { TagBadge } from '@renderer/components/tags/TagBadge'
 import { TagEditorPopover } from '@renderer/components/captures/TagEditorPopover'
 import { useCaptureTagEditor } from '@renderer/components/captures/useCaptureTagEditor'
-import { useInlineNoteEditor } from '@renderer/components/captures/useInlineNoteEditor'
+import { CaptureNotesSection } from '@renderer/components/captures/CaptureNotesSection'
 import { UNREAD_FAVORITES_LABEL } from '@renderer/components/contextmenu/entityMenu'
-import { NoteEditor } from '@renderer/components/notes/NoteEditor'
-import { useNoteEditor } from '@renderer/components/notes/useNoteEditor'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
 import { ForensicsTab } from '@renderer/components/captures/ForensicsTab'
 import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
@@ -116,9 +111,6 @@ export function CaptureDetailsPanel({
   const sharing = useCaptureSharing(caseId, !!capture.exhibitCitation?.includes('-'))
   const author = captureAttribution(capture, sharing.members)
   const now = useTimeTick(60_000)
-  const notesRead = useQuery(notesQueryOptions(caseId))
-  const notesFailure = failedRead(['notes', notesRead])
-  const { create: createNote, update: updateNote } = useNotesMutations(caseId)
   const { favorites, favoritesUnread, toggleFavorite } = useFavorites(caseId)
   const { tags, captureTagsRead, captureTagsFailure } = useCaptureTagEditor(capture.id)
   const verify = useVerifyCapture(capture.id, caseId)
@@ -211,53 +203,6 @@ export function CaptureDetailsPanel({
     setTagPopoverOpen(false)
   }, [capture.id])
 
-  // Without the Notes of its pins (#2540): the field edits the latest note here, and typing in it
-  // would otherwise write over a pin's note.
-  const captureNotes = (notesRead.data ?? []).filter((n) => n.captureId === capture.id && !n.pin)
-  const noteCount = captureNotes.length
-
-  const inline = useInlineNoteEditor({
-    notes: captureNotes,
-    captureId: capture.id,
-    captureTitle: capture.title || '',
-    onCreate: async ({ title, bodyDoc }) => {
-      return createNote.mutateAsync({
-        caseId,
-        captureId: capture.id,
-        title,
-        bodyDoc,
-        sourceUrl: capture.url
-      })
-    },
-    onUpdate: async ({ id, bodyDoc }) => {
-      return updateNote.mutateAsync({ id, bodyDoc })
-    }
-  })
-
-  const noteEditor = useNoteEditor({
-    caseId,
-    noteId: inline.boundNoteId ?? undefined,
-    onChange: inline.change,
-    testId: 'inline-note-editor'
-  })
-
-  // Push the hook's document into the editor when it changes from outside —
-  // the bound note changes, a newer server copy lands, or Esc reverts. Moving
-  // between two captures that both have no note binds no new note, so the
-  // draft carries over. Typing does not change `loaded`, so this does not run
-  // per keystroke. The equality guard keeps a reload of the same document from
-  // resetting the cursor.
-  const { loaded } = inline
-  useEffect(() => {
-    if (!noteEditor) return
-    if (JSON.stringify(noteEditor.getJSON()) === loaded.doc) return
-    try {
-      noteEditor.commands.setContent(JSON.parse(loaded.doc), { emitUpdate: false })
-    } catch {
-      noteEditor.commands.clearContent()
-    }
-  }, [noteEditor, loaded])
-
   const isFavorite = favorites.has(capture.id)
   const provenance = getProvenanceColor(capture.lastVerifiedStatus)
   const lastVerification = lastVerificationLine(capture)
@@ -277,13 +222,6 @@ export function CaptureDetailsPanel({
         animate: presets.fadeUp.animate,
         transition: presets.fadeUp.transition
       }
-
-  async function handleAddNote() {
-    if (inline.isDirty()) {
-      await inline.flush()
-    }
-    onOpenAddNote()
-  }
 
   function startAnnotating() {
     const { setActiveViewerTab, setAnnotating } = useAppStore.getState()
@@ -644,69 +582,12 @@ export function CaptureDetailsPanel({
         )}
       </section>
 
-      {/* Notes */}
-      <section className="border-b border-border px-5 py-4 [&:last-child]:border-b-0">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-text-faint">
-              Notes
-            </span>
-            {noteCount > 1 && (
-              <span className="rounded-full bg-accent-subtle px-1.5 text-[10px] font-semibold text-accent">
-                {noteCount} notes
-              </span>
-            )}
-          </div>
-          <button
-            onClick={handleAddNote}
-            title="New note"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-text-muted hover:bg-elevated hover:text-text-secondary"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        {/* The editor writes a second note when it knows of none, so it waits for the read (#683). */}
-        {notesFailure && <ReadFailed {...notesFailure} compact />}
-        {notesRead.data && (
-          <NoteEditor
-            editor={noteEditor}
-            placeholder="Add a quick note…"
-            minHeightClass="min-h-20"
-            selectionActions={{
-              caseId,
-              // The inline editor autosaves, so the note may not exist yet when
-              // the Tag action fires; flushing first is what gives it one (#391).
-              resolveNoteId: async () => {
-                const id = await inline.flush()
-                if (!id) throw new Error('Write the note before tagging it')
-                return id
-              }
-            }}
-            onBlur={() => void inline.flush()}
-            onKeyDown={(e) => {
-              // An Escape the editor already handled — dismissing the Mention
-              // autocomplete — must not also throw the draft away.
-              if (e.defaultPrevented) return
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                inline.revert()
-                noteEditor?.commands.blur()
-              }
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault()
-                void inline.flush()
-                noteEditor?.commands.blur()
-              }
-            }}
-          />
-        )}
-        {inline.savedAt && (
-          <p className="mt-1.5 flex items-center gap-1 text-[10px] text-text-faint">
-            <StickyNote className="h-3 w-3" />
-            Saved {formatRelativeTime(inline.savedAt, now)}
-          </p>
-        )}
-      </section>
+      <CaptureNotesSection
+        capture={capture}
+        caseId={caseId}
+        now={now}
+        onOpenAddNote={onOpenAddNote}
+      />
     </motion.div>
   )
 }

@@ -36,6 +36,7 @@ import { useMentionResolver } from '@renderer/components/notes/mention/useMentio
 import {
   copyRowKey,
   filterNotes,
+  isReadOnlyNote,
   rowKey,
   usedNoteTags,
   type NoteSort,
@@ -448,8 +449,8 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
                   },
                   remove: () => {
                     void selectNote(note).then((selected) => {
-                      // Another member's pin note is theirs to delete.
-                      if (selected && !note.pin?.readOnly) setDeleteRequest(rowKey(note))
+                      // Another member's note is theirs to delete.
+                      if (selected && !isReadOnlyNote(note)) setDeleteRequest(rowKey(note))
                     })
                   }
                 }

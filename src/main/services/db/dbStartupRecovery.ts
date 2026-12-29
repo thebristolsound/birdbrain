@@ -177,17 +177,22 @@ async function compareWithLive(
   }
 }
 
-// The size and modification time of the file at `dbPath` and of each sidecar. A look that fails
-// gives its error code: a file that cannot be examined has not changed by that alone.
+/**
+ * Which file is at `dbPath` and at each sidecar's path (its device and file number), with its
+ * size, modification time and change time, or that none is there. The change time is there
+ * because a file system can give a new file the number of one just removed, and a program can
+ * set the modification time back. A file that cannot be examined throws, and no caller may
+ * take that for unchanged.
+ *
+ * Comparing two of these looks narrows the gap to another program and cannot close it: a file
+ * can still change or be replaced between the second look and what the caller does next (#2484).
+ */
 function liveStamps(dbPath: string): string {
   return ['', ...SIDECAR_SUFFIXES]
     .map((suffix) => {
-      try {
-        const found = statSync(`${dbPath}${suffix}`, { bigint: true, throwIfNoEntry: false })
-        return found ? `${found.size}@${found.mtimeNs}` : 'none'
-      } catch (err) {
-        return String((err as NodeJS.ErrnoException).code)
-      }
+      const found = statSync(`${dbPath}${suffix}`, { bigint: true, throwIfNoEntry: false })
+      if (!found) return 'none'
+      return [found.dev, found.ino, found.size, found.mtimeNs, found.ctimeNs].join(':')
     })
     .join()
 }
@@ -378,8 +383,9 @@ export async function keepUnreadableDatabase(
  *
  * With no log, or an empty one, nothing is written. `onKept` is called once a copy is stored. A
  * log that cannot be kept, or that changes once it is copied, goes to `onError` and leaves the
- * file `unreadable`. The disk is looked at again after the copy, and what that look throws is not
- * caught here.
+ * file `unreadable`. So does a file, log or index that cannot be examined, with its own error,
+ * and nothing is copied when the look before the copy finds it. The disk is looked at again after
+ * the copy, and what that look throws is not caught here.
  */
 export async function keepLogBeforeBuild(
   dbPath: string,
@@ -396,6 +402,8 @@ export async function keepLogBeforeBuild(
     const before = liveStamps(dbPath)
     await keepUnreadableDatabase(dbPath)
     onKept()
+    // This narrows the gap and cannot close it: another program can still write to the log
+    // before SQLite opens the file.
     if (liveStamps(dbPath) !== before) throw new Error('the log changed once it was copied')
   } catch (err) {
     onError(err)
@@ -576,11 +584,18 @@ export function createUnreadableDatabaseRecovery(
 
   // Compares what was kept with the live files. The answer is a last look, for the caller to
   // take with nothing awaited after it: whether they matched, and neither the file nor a
-  // sidecar has changed its size or modification time since before the comparison. The
-  // comparison waits on the disk for each file in turn, so one can be rewritten once it has
-  // been read.
+  // sidecar was replaced or changed since before the comparison. The comparison waits on the
+  // disk for each file in turn, so one can be rewritten once it has been read. The last look
+  // throws when a file cannot be examined, at the first look or at that one.
   const compareForReplace = async ({ path, main }: Kept): Promise<() => boolean> => {
-    const before = liveStamps(dbPath)
+    let before: string
+    try {
+      before = liveStamps(dbPath)
+    } catch (err) {
+      return () => {
+        throw err
+      }
+    }
     const matched = (await compareWithLive(path, dbPath, main)) === 'same'
     return () => matched && liveStamps(dbPath) === before
   }
@@ -633,7 +648,9 @@ export function createUnreadableDatabaseRecovery(
         // After the check, so a sidecar written while it ran is not removed uncopied.
         const stillMatches = await compareForReplace(kept)
         // Nothing is awaited from here to the replace. The comparison waits on the disk, so a
-        // log can have changed, or a file appeared, since it looked.
+        // log can have changed, or a file appeared, since it looked. Another program can still
+        // act between this look and the removal and rename in `restoreSnapshotFileAsync`: the
+        // look narrows that gap and cannot close it.
         if (!stillMatches()) {
           throw new Error('the database no longer matches the copy kept of it')
         }
@@ -690,10 +707,17 @@ export function createUnreadableDatabaseRecovery(
     }
     const stillMatches = await compareForReplace(kept)
     // Nothing is awaited from here on. A file that came back is answered first, because a log
-    // that no longer matches is then most likely its own.
+    // that no longer matches is then most likely its own. The look at the logs narrows the gap
+    // before their removal and cannot close it: another program can still act in between.
     const appeared = answerForFile()
     if (appeared) return appeared
-    if (!stillMatches() || isUnkeptFileThere(kept)) {
+    let changed: boolean
+    try {
+      changed = !stillMatches() || isUnkeptFileThere(kept)
+    } catch (err) {
+      return copyFailed(err)
+    }
+    if (changed) {
       return copyFailed(new Error('a leftover log no longer matches the copy kept of it'))
     }
     try {

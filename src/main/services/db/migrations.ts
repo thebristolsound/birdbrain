@@ -2098,4 +2098,19 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 50')
     })()
   }
+
+  if (version < 51) {
+    db.transaction(() => {
+      // The recent activity feed reads its newest Captures and notes through these indexes instead
+      // of sorting each table (#676). The feed breaks ties on id, so id is in each index: without
+      // it SQLite still sorts. SQLite walks an ascending index backwards for DESC, DESC.
+      //
+      // IF NOT EXISTS, because a restored copy marked one version back runs this block again.
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_captures_created_at ON captures(created_at, id);
+        CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at, id);
+      `)
+      db.pragma('user_version = 51')
+    })()
+  }
 }

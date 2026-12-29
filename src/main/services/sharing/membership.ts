@@ -15,7 +15,6 @@ import {
   appendManifestEntry,
   idsReachingMembers,
   readManifestSnapshot,
-  readMemberChainText,
   readSharedCaseSnapshot,
   withManifestEntry,
   type ManifestEntryInput
@@ -32,7 +31,7 @@ import {
   storedEntries,
   unstorableEntry
 } from '@main/services/sharing/entryAcceptance'
-import { unmergedHead } from '@main/services/sharing/mergeHeads'
+import { heldChain, unmergedHead } from '@main/services/sharing/mergeHeads'
 import { signOwnUnsignedRows } from '@main/services/sharing/workingRows'
 import { emptyDeletedPinText } from '@main/services/annotations'
 import { isChainInstallationId } from '../../../packages/evidence-package-layout/index'
@@ -266,11 +265,11 @@ export async function addMember(caseId: string, joiner: JoiningMember): Promise<
 // The walk accepts a revoked member's chain only to the head the Owner merged before the
 // `member-revoke`, so without this the Owner's own exports would report what it already stored as
 // entry-after-revocation. A chain holding an entry the next session will remove is not named.
-function mergeStoredHead(ctx: OwnerContext, installationId: string): void {
+function mergeStoredHead(ctx: OwnerContext, member: CaseMember): void {
   const { caseId, caseDir, self, operatorName } = ctx
-  const entries = storedEntries(Buffer.from(readMemberChainText(caseDir, installationId)))
-  if (unstorableEntry(entries, caseId)) return
-  const head = unmergedHead(ownEntries(caseDir), { installationId, entries })
+  const chain = heldChain(caseDir, member)
+  if (unstorableEntry(chain.entries, caseId)) return
+  const head = unmergedHead(ownEntries(caseDir), chain)
   if (head === undefined) return
   appendManifestEntry(caseDir, {
     type: 'merge',
@@ -289,7 +288,7 @@ export async function revokeMember(caseId: string, installationId: string): Prom
   if (member === undefined) throw new SharingError('not-a-member')
   if (member.revokedAtIndex !== null) throw new SharingError('already-revoked')
   if (member.role === 'owner') throw new SharingError('owner-not-revocable')
-  mergeStoredHead(ctx, installationId)
+  mergeStoredHead(ctx, member)
   await appendRosterEntry(ctx, {
     type: 'member-revoke',
     caseId,

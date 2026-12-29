@@ -60,8 +60,8 @@ import {
   rememberMemberTickets,
   writeMembersFile
 } from '@main/services/sharing/syncState'
-import { rebuildRosterCache } from '@main/services/sharing/rosterCache'
-import { owedMergeHeads } from '@main/services/sharing/mergeHeads'
+import { currentSegment, rebuildRosterCache } from '@main/services/sharing/rosterCache'
+import { heldChain, owedMergeHeads } from '@main/services/sharing/mergeHeads'
 import { isChainInstallationId } from '../../../packages/evidence-package-layout/index'
 import {
   TABLE_SYNCED_TABLES,
@@ -618,18 +618,24 @@ export async function pullFromPeer(
     // before revoking it, the bound the Shared Case walk accepts to
     // (sharedCase.ts); its later entries are reported by verification, not
     // stored (decision 11). Undefined for a member the Owner never merged, of
-    // which nothing is accepted.
+    // which nothing is accepted. Read from the current segment, as the walk
+    // reads it: a fork's history may name the same member's chain in the
+    // source Case.
     const acceptedBound = (member: CaseMember): number | undefined =>
       member.revokedAtIndex === null
         ? Number.POSITIVE_INFINITY
-        : acceptedHeadBefore(ownerEntries(), member.revokedAtIndex, member.installationId)
+        : acceptedHeadBefore(
+            currentSegment(ownerEntries()),
+            member.revokedAtIndex,
+            member.installationId
+          )
     const ownerFirst = [...heads].sort(
       (a, b) => Number(b.installationId === ownerId) - Number(a.installationId === ownerId)
     )
     for (const remote of ownerFirst) {
       const member = roster.find((m) => m.installationId === remote.installationId)
       if (!member || member.installationId === self) continue
-      const bound = acceptedBound(member)
+      let bound = acceptedBound(member)
       if (bound === undefined) continue
       if (!isChainInstallationId(member.installationId)) {
         result.errors.push({
@@ -655,6 +661,13 @@ export async function pullFromPeer(
           })
           const entries = await expectMessage(reader, 'entries')
           stopIfCaseDeleted(caseId)
+          // The Owner may have revoked the member while the page was on its
+          // way, which fixed the head accepted from it: storing past that head
+          // would leave this replica invalid, and so would cutting the chain
+          // back below it on a later page.
+          const current = listCaseMembers(caseId).find((m) => m.installationId === installationId)
+          bound = current && acceptedBound(current)
+          if (bound === undefined || storedCount > bound) break
           if (entries.installationId !== installationId || entries.fromIndex !== storedCount) {
             throw new ProtocolError(
               `entries answered for ${entries.installationId}@${entries.fromIndex}`
@@ -747,8 +760,7 @@ export async function pullFromPeer(
         if (installationId === self || !isChainInstallationId(installationId)) return []
         const bound = acceptedBound(member)
         if (bound === undefined) return []
-        const entries = storedEntries(Buffer.from(readMemberChainText(caseDir, installationId)))
-        return [{ installationId, entries, bound }]
+        return [heldChain(caseDir, member, bound)]
       })
     )
     if (mergeHeads.length > 0) {

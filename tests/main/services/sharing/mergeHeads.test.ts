@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { appendFileSync, mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { closeDatabase } from '@main/services/db/core'
@@ -14,9 +14,10 @@ import {
 } from '@main/services/manifest'
 import { createTimestampWorker } from '@main/services/timestampWorker'
 import { revokeMember } from '@main/services/sharing/membership'
-import { owedMergeHeads, unmergedHead } from '@main/services/sharing/mergeHeads'
+import { owedMergeHeads, unmergedHead, type HeldChain } from '@main/services/sharing/mergeHeads'
 import type { ManifestEntry } from '@shared/schemas'
 import type { SharedCaseVerifyResult } from '@shared/verify'
+import { memberChainPath } from '../../../../src/packages/evidence-package-layout/index'
 import { buildSyntheticToken } from '../../../helpers/timestampFixtures'
 import {
   TIME,
@@ -27,13 +28,15 @@ import {
   createPeer,
   memberAddBody,
   memberChainText,
+  memberRevokeBody,
   mergeEntries,
   ownChainText,
   parsedChain,
   pull,
   recordSource,
   seedSharedCase,
-  type Peer
+  type Peer,
+  type RecordedSource
 } from '../../../helpers/syncPeers'
 
 // When a sync session signs a `merge`, and what it names (#2769). Every session used to answer the
@@ -248,6 +251,67 @@ describe('merges between real replicas (#2769)', () => {
     expect(walk().findings.map((f) => f.outcome)).not.toContain('merge-head-mismatch')
   })
 
+  // A fork's chain opens with the source Case's history, whose merges may name the same members.
+  it('bounds a revoked member of a fork by the merges of the fork alone', async () => {
+    await activate(C)
+    for (const n of [1, 2]) addDocument(CASE_ID, C, n)
+    const fromCarol = recordSource(CASE_ID, C)
+    await activate(A)
+    const merge = (index: number, entryHash: string): void => {
+      appendOwnChainLine(CASE_ID, {
+        type: 'merge',
+        caseId: CASE_ID,
+        heads: [{ installationId: C.installationId, index, entryHash, entriesReceived: 1 }],
+        timestamp: TIME,
+        operatorId: A.installationId,
+        operatorName: A.operatorName,
+        toolVersion: '0.0.0',
+        schemaVersion: 4
+      })
+    }
+    merge(50, 'a'.repeat(64))
+    appendOwnChainLine(CASE_ID, {
+      type: 'import',
+      caseId: CASE_ID,
+      sourceCaseId: CASE_ID,
+      sourceInstallationId: A.installationId,
+      sourcePublicKeyPem: A.publicKeyPem,
+      packageHash: 'd'.repeat(64),
+      idMapSha256: 'e'.repeat(64),
+      verificationResult: {
+        overallValid: true,
+        chainValid: true,
+        artifactCount: 0,
+        artifactFailureCount: 0,
+        captureCount: 0,
+        captureHashFailureCount: 0
+      },
+      timestamp: TIME,
+      operatorId: A.installationId,
+      operatorName: A.operatorName,
+      toolVersion: '0.0.0',
+      schemaVersion: 2
+    })
+    for (const [peer, role] of [
+      [A, 'owner'],
+      [B, 'member'],
+      [C, 'member']
+    ] as const) {
+      appendOwnChainLine(CASE_ID, memberAddBody(CASE_ID, peer, role, A))
+    }
+    const [first] = fromCarol.chains.get(C.installationId)!
+    merge(0, (JSON.parse(first) as { entryHash: string }).entryHash)
+    appendOwnChainLine(CASE_ID, memberRevokeBody(CASE_ID, C, A))
+    const source = recordSource(CASE_ID, A)
+    source.chains.set(C.installationId, fromCarol.chains.get(C.installationId)!)
+
+    await activate(B)
+    await pull(CASE_ID, source)
+    expect(parsedChain(memberChainText(CASE_ID, C)).map((e) => e.index)).toEqual([0])
+    const heads = mergeEntries(CASE_ID).flatMap((m) => m.heads)
+    expect(heads.find((h) => h.installationId === C.installationId)?.index).toBe(0)
+  })
+
   describe('revoking a member', () => {
     it('first merges the receipts the Owner stored, so its own copy still verifies', async () => {
       await activate(B)
@@ -296,6 +360,74 @@ describe('merges between real replicas (#2769)', () => {
       expect(parsedChain(ownChainText(CASE_ID)).at(-1)?.type).toBe('member-revoke')
     })
 
+    // Alice revokes Carol while Carol's page from `fromIndex` on is on its way to her.
+    async function revokedAtPage(source: RecordedSource, fromIndex: number): Promise<void> {
+      const { chainLines } = source
+      let revoking: Promise<unknown> | undefined
+      source.chainLines = (installationId, from, maxBytes) => {
+        if (installationId === C.installationId && from === fromIndex) {
+          revoking ??= revokeMember(CASE_ID, C.installationId)
+        }
+        return chainLines(installationId, from, maxBytes)
+      }
+      await pull(CASE_ID, source, {}, { pageBytes: 1 })
+      expect(revoking).toBeDefined()
+      await revoking
+    }
+
+    const carolHeads = (): number[] =>
+      mergeEntries(CASE_ID)
+        .flatMap((m) => m.heads)
+        .filter((h) => h.installationId === C.installationId)
+        .map((h) => h.index)
+
+    it('stores nothing of a page that was on its way when the member was revoked', async () => {
+      await activate(C)
+      for (const n of [1, 2, 3]) addDocument(CASE_ID, C, n)
+      const source = recordSource(CASE_ID, C)
+      await activate(A)
+      await revokedAtPage(source, 2)
+      expect(parsedChain(memberChainText(CASE_ID, C)).map((e) => e.index)).toEqual([0, 1])
+      expect(carolHeads()).toEqual([1])
+      expect(walk().findings).toEqual([])
+    })
+
+    it('keeps the chain it named when a later page would have it cut back', async () => {
+      await activate(C)
+      addDocument(CASE_ID, C, 1)
+      appendOwnChainLine(
+        CASE_ID,
+        memberAddBody('0196f7a2-aaaa-bbbb-cccc-00000000ffff', C, 'owner', C)
+      )
+      const source = recordSource(CASE_ID, C)
+      await activate(A)
+      await revokedAtPage(source, 1)
+      expect(parsedChain(memberChainText(CASE_ID, C)).map((e) => e.index)).toEqual([0])
+      expect(carolHeads()).toEqual([0])
+      expect(walk().findings).toEqual([])
+    })
+
+    it('signs for no entry of a stored chain that does not verify', async () => {
+      await activate(B)
+      addDocument(CASE_ID, B, 1)
+      await sync(A, B)
+      await activate(B)
+      const source = recordSource(CASE_ID, B)
+      await activate(A)
+      const path = join(caseDirOf(CASE_ID), memberChainPath(B.installationId))
+      const [line] = memberChainText(CASE_ID, B).trim().split('\n')
+      const { entryHash, ...rest } = JSON.parse(line) as Record<string, unknown>
+      appendFileSync(
+        path,
+        JSON.stringify({ ...rest, index: 1, prevHash: entryHash, entryHash: 'f'.repeat(64) }) + '\n'
+      )
+      const merges = mergeEntries(CASE_ID)
+      expect(parsedChain(memberChainText(CASE_ID, B))).toHaveLength(2)
+      expect((await pull(CASE_ID, source)).mergeIndex).toBeNull()
+      await revokeMember(CASE_ID, B.installationId)
+      expect(mergeEntries(CASE_ID)).toEqual(merges)
+    })
+
     it('names no chain that holds an entry of another Case', async () => {
       await activate(B)
       appendOwnChainLine(CASE_ID, {
@@ -323,10 +455,17 @@ describe('mergeHeads (#2769)', () => {
       heads: heads.map(([installationId, at]) => ({ installationId, index: at }))
     })
 
+  const bob = (entries: ManifestEntry[], more: Partial<HeldChain> = {}): HeldChain => ({
+    installationId: 'bob',
+    entries,
+    verifies: () => true,
+    ...more
+  })
+
   it('owes nothing for merges and receipt stamps alone', () => {
     const entries = [merge(0), receipt(1)]
-    expect(owedMergeHeads([], [{ installationId: 'bob', entries }])).toEqual([])
-    expect(unmergedHead([], { installationId: 'bob', entries })).toMatchObject({
+    expect(owedMergeHeads([], [bob(entries)])).toEqual([])
+    expect(unmergedHead([], bob(entries))).toMatchObject({
       index: 1,
       entriesReceived: 2
     })
@@ -338,28 +477,44 @@ describe('mergeHeads (#2769)', () => {
     ['with the content subject', { subject: 'content' }]
   ])('owes a merge for a timestamp %s', (_label, subject) => {
     const entries = [entry(0, { type: 'timestamp', ...subject })]
-    expect(owedMergeHeads([], [{ installationId: 'bob', entries }])).toHaveLength(1)
+    expect(owedMergeHeads([], [bob(entries)])).toHaveLength(1)
   })
 
   it('owes nothing for work a merge already names', () => {
-    const chain = { installationId: 'bob', entries: [work(0), merge(1), receipt(2)] }
+    const chain = bob([work(0), merge(1), receipt(2)])
     expect(owedMergeHeads([merge(0, [['bob', 0]])], [chain])).toEqual([])
     // Named by the chain's own head only: another member's head at that index says nothing.
     expect(owedMergeHeads([merge(0, [['carol', 0]])], [chain])).toHaveLength(1)
   })
 
   it('reads no merge of the source Case a fork came from', () => {
-    const chain = { installationId: 'bob', entries: [work(0)] }
+    const chain = bob([work(0)])
     const own = [merge(0, [['bob', 5]]), entry(1, { type: 'import' })]
     expect(owedMergeHeads(own, [chain]).map((h) => h.index)).toEqual([0])
   })
 
+  it('leaves out a chain that does not verify, and asks only when it would sign', () => {
+    const verifies = vi.fn(() => false)
+    const broken = bob([work(0)], { verifies })
+    const carol = (entries: ManifestEntry[]): HeldChain => bob(entries, { installationId: 'carol' })
+    expect(unmergedHead([], broken)).toBeUndefined()
+    expect(owedMergeHeads([], [broken, carol([receipt(0)])])).toEqual([])
+    expect(owedMergeHeads([], [broken, carol([work(0)])]).map((h) => h.installationId)).toEqual([
+      'carol'
+    ])
+    verifies.mockClear()
+    const receipts = bob([receipt(0)], { verifies })
+    expect(owedMergeHeads([], [receipts])).toEqual([])
+    expect(verifies).not.toHaveBeenCalled()
+    expect(owedMergeHeads([], [receipts, carol([work(0)])])).toHaveLength(1)
+  })
+
   it('stops at the bound of a revoked member', () => {
     const entries = [work(0), work(1)]
-    expect(owedMergeHeads([], [{ installationId: 'bob', entries, bound: 0 }])).toEqual([
+    expect(owedMergeHeads([], [bob(entries, { bound: 0 })])).toEqual([
       { installationId: 'bob', index: 0, entryHash: 'hash-0', entriesReceived: 1 }
     ])
     const own = [merge(0, [['bob', 0]])]
-    expect(owedMergeHeads(own, [{ installationId: 'bob', entries, bound: 0 }])).toEqual([])
+    expect(owedMergeHeads(own, [bob(entries, { bound: 0 })])).toEqual([])
   })
 })

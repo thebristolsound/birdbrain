@@ -1376,8 +1376,8 @@ const ManifestMergeHeadSchema = z
   })
   .strict()
 
-// One sync session that brought at least one new remote entry (design decision
-// 14). Any member writes it. Verification checks that every head it names
+// The receipt for work received from other members (design decision 14). Any
+// member writes it. Verification checks that every head it names
 // exists in that member's chain with that hash; a head that is absent or
 // differs is `merge-head-mismatch`.
 const ManifestMergeEntrySchema = z

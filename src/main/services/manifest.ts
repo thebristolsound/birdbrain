@@ -892,10 +892,11 @@ export type ManifestEntryInput =
       toolVersion: string
     }
   | {
-      // One sync session that brought at least one new remote entry (design
-      // decision 14, #1512): the head this installation now holds for each
-      // member whose chain advanced, bound by index AND hash. Written by the
-      // session after the entries step, never on a session that brought none.
+      // The receipt for other members' work (design decision 14, #1512): the
+      // head this installation now holds for each member whose chain moved past
+      // the last one named, bound by index AND hash. Written by a session after
+      // the entries step, never for receipts alone (mergeHeads.ts, #2769), and
+      // by the Owner before a `member-revoke`.
       type: 'merge'
       caseId: string
       heads: Array<{

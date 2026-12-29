@@ -149,13 +149,19 @@ tree's build, and `--theme light` changes the popup and options pages from dark.
 
 `--answer <route>=<value>` changes what the stand-in replies, and repeats. The value is `hold`
 (never answer), `drop` (close the connection), an error status, or JSON merged over the default
-answer. A run fails, and writes no image, when the scenario never asks for the route you name:
+answer. `popup` and `options` take none, because the app is closed there. A scenario fails, and
+writes no image, when it never asks for the route you name. In `selection-tag` the answers change
+just before the click on **Tag**, and only a request after that counts:
 
 ```bash
 --answer '/api/status={"activeCase":null}' menu-capture   # "no case is active in Birdbrain"
 --answer /api/status=drop selection-tag                   # "Birdbrain did not answer"
 --answer /api/captures=hold menu-capture                  # the "Capturing page..." message
+--answer /api/tags/apply=hold selection-tag               # the "Tagging page..." message
 ```
+
+`selection-bar` fails when the bar is greyed out, unless you change `/api/status`. Every scenario
+fails when its message has gone by the time the image is taken; run it again.
 
 For another state, add a scenario to that file instead of writing a new harness. The browser's own
 menu, the toolbar badge and the frame around the popup are not part of any page, so no scenario

@@ -131,6 +131,13 @@ export async function serve(table, offline, pairing) {
     port: server.address().port,
     unknown,
     requested,
+    // Requests answered before this were served the other table, so they say nothing of this one.
+    override(table) {
+      served.table = table
+      requested.clear()
+    },
+    unused: (overrides) =>
+      overrides.map((override) => override.split('=')[0]).filter((path) => !requested.has(path)),
     async waitFor(path) {
       const limit = Date.now() + 20_000
       while (!requested.has(path)) {
@@ -206,31 +213,56 @@ async function openPopup(h) {
   return page
 }
 
-// A toast with a spinner is still working, and is the final state only when its request is held.
+// Every scenario returns its page and `shown`, which is asked again once the shot is taken: the
+// extension takes some messages away after a few seconds.
+async function whenVisible(page, locator) {
+  await locator.waitFor()
+  return { page, shown: () => locator.isVisible() }
+}
+
+// Runs in the page. A toast with a spinner is still working, and is the final state only when its
+// request is held.
+const toastSettled = (held) => {
+  const toast = document.getElementById('birdbrain-capture-toast')?.shadowRoot
+  return !!toast?.querySelector('.toast.visible') && (held || !toast.querySelector('.spinner'))
+}
+
 async function menuResult(h, menuItemId, route, info) {
   const page = await openSite(h)
   await fireMenu(h, menuItemId, info)
   const held = h.table[route] === 'hold'
   // Only a changed status may keep the request from being sent.
   if (held || !h.statusOverridden) await h.server.waitFor(route)
-  await page.waitForFunction((held) => {
-    const toast = document.getElementById('birdbrain-capture-toast')?.shadowRoot
-    return toast?.querySelector('.toast.visible') && (held || !toast.querySelector('.spinner'))
-  }, held)
-  return page
+  await page.waitForFunction(toastSettled, held)
+  return { page, shown: () => page.evaluate(toastSettled, held) }
 }
 
-async function openSelectionBar(h) {
+// A bar the extension greys out is what an unpaired or closed app looks like, so only a changed
+// status may show one.
+async function openSelectionBar(h, buttons = 'button:enabled') {
   const page = await openSite(h)
   await page.locator('#name').dblclick()
   await page.locator('#birdbrain-selection-bar').waitFor({ state: 'attached' })
+  const shown = () => barShows(h, buttons)
+  if (!(await shown())) {
+    throw new Error('the selection bar is greyed out: the extension did not accept the stand-in')
+  }
   await settleBar(h)
-  return page
+  return { page, shown }
 }
 
 // Runs in the content script's world, the only page code that can open the bar's closed root.
 const barRoot = `const host = document.getElementById('birdbrain-selection-bar')
   const root = host && chrome.dom.openOrClosedShadowRoot(host)`
+
+const barShows = (h, selector) =>
+  inTab(
+    h,
+    `() => {
+      ${barRoot}
+      return !!root?.querySelector(${JSON.stringify(selector)})
+    }`
+  )
 
 // Playwright's `animations: 'disabled'` does not reach a closed root, so the bar would be shot
 // part way through fading in.
@@ -250,8 +282,8 @@ const SCENARIOS = {
     offline: true,
     async open(h) {
       const page = await openPopup(h)
-      await page.getByRole('button', { name: 'Retry connection', exact: true }).waitFor()
-      return page
+      const name = 'Retry connection'
+      return whenVisible(page, page.getByRole('button', { name, exact: true }))
     }
   },
   options: {
@@ -259,8 +291,7 @@ const SCENARIOS = {
     async open(h) {
       const page = await h.newPage(POPUP_SIZE)
       await page.goto(`chrome-extension://${h.id}/options.html`)
-      await page.getByRole('heading', { name: 'Birdbrain', exact: true }).waitFor()
-      return page
+      return whenVisible(page, page.getByRole('heading', { name: 'Birdbrain', exact: true }))
     }
   },
   'popup-connected': {
@@ -269,8 +300,7 @@ const SCENARIOS = {
       const page = await openPopup(h)
       // Every settled popup has the options button. Only a connected one has the other.
       const name = h.statusOverridden ? 'Extension options' : 'Switch in app'
-      await page.getByRole('button', { name, exact: true }).waitFor()
-      return page
+      return whenVisible(page, page.getByRole('button', { name, exact: true }))
     }
   },
   'popup-capturing': {
@@ -280,8 +310,7 @@ const SCENARIOS = {
       await fireMenu(h, 'birdbrain-capture-full-page')
       await h.server.waitFor('/api/captures')
       const page = await openPopup(h)
-      await page.getByRole('button', { name: 'Stop capture', exact: true }).waitFor()
-      return page
+      return whenVisible(page, page.getByRole('button', { name: 'Stop capture', exact: true }))
     }
   },
   'menu-capture': {
@@ -291,13 +320,15 @@ const SCENARIOS = {
     open: (h) =>
       menuResult(h, 'birdbrain-create-selector', '/api/selectors', { selectionText: 'Marisol' })
   },
-  'selection-bar': { open: openSelectionBar },
+  'selection-bar': {
+    open: (h) => openSelectionBar(h, h.statusOverridden ? 'button' : 'button:enabled')
+  },
   'selection-tag': {
     // The bar is raised on a working connection, so an override shows as the button's result.
     overrideLate: true,
     async open(h) {
-      const page = await openSelectionBar(h)
-      h.override()
+      const { page } = await openSelectionBar(h)
+      h.server.override(h.table)
       const box = await inTab(
         h,
         `() => {
@@ -306,22 +337,21 @@ const SCENARIOS = {
         }`
       )
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-      for (const limit = Date.now() + 20_000; ;) {
-        const settled = await inTab(
-          h,
-          `() => {
-            ${barRoot}
-            return !!root?.querySelector('.message') && !root.querySelector('.spinner')
-          }`
-        )
-        if (settled) {
-          if (!h.statusOverridden) await h.server.waitFor('/api/tags/apply')
-          await settleBar(h)
-          return page
-        }
+      // The bar keeps its spinner while a request the tag waits for is held. It does not wait for
+      // the selector list.
+      const held = Object.keys(h.table).filter(
+        (path) => h.table[path] === 'hold' && path !== '/api/selectors/active'
+      )
+      for (const path of held) await h.server.waitFor(path)
+      const shown = () => barShows(h, held.length > 0 ? '.spinner' : '.result .message')
+      for (const limit = Date.now() + 20_000; !(await shown());) {
         if (Date.now() > limit) throw new Error('the selection bar never showed a result')
         await new Promise((done) => setTimeout(done, 100))
       }
+      // A changed answer may end the tag before it is sent.
+      if (!h.overridden) await h.server.waitFor('/api/tags/apply')
+      await settleBar(h)
+      return { page, shown }
     }
   }
 }
@@ -380,13 +410,13 @@ async function shoot(name, { repo, output, label, theme, overrides }) {
       await page.evaluate(() => chrome.runtime.sendMessage({ type: 'CASE_ACTIVATED' }))
       await page.close()
     }
-    const page = await scenario.open({
+    const { page, shown } = await scenario.open({
       worker,
       server,
       id,
       table,
+      overridden: overrides.length > 0,
       statusOverridden: table['/api/status'] !== defaults['/api/status'],
-      override: () => (server.table = table),
       async newPage(viewport) {
         const page = await context.newPage()
         await page.setViewportSize(viewport)
@@ -394,12 +424,10 @@ async function shoot(name, { repo, output, label, theme, overrides }) {
       }
     })
     const image = await page.screenshot({ animations: 'disabled' })
+    if (!(await shown())) throw new Error(`${name} was gone before its shot was taken`)
     if (server.unknown.length) throw new Error('the extension asked for an unknown route')
-    for (const path of overrides.map((override) => override.split('=')[0])) {
-      if (!server.requested.has(path)) {
-        throw new Error(`--answer ${path} had no effect: ${name} never asked for it`)
-      }
-    }
+    const [unused] = server.unused(overrides)
+    if (unused) throw new Error(`--answer ${unused} had no effect: ${name} never asked for it`)
     writeFileSync(file, image)
     process.stdout.write(`${file}\n`)
   } catch (error) {
@@ -441,6 +469,10 @@ export async function main(argv) {
     throw new Error(USAGE)
   }
   withOverrides(answers(theme), overrides)
+  const closed = positionals.find((name) => SCENARIOS[name].offline)
+  if (closed && overrides.length > 0) {
+    throw new Error(`--answer cannot change ${closed}: it shows the app closed`)
+  }
   const repo = resolve(values.repo)
   for (const file of ['background.js', 'content.js']) {
     if (!existsSync(join(repo, 'extension/dist', file))) {

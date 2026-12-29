@@ -34,18 +34,26 @@ gh api --paginate "repos/$R/issues?state=closed&labels=agent-pr&per_page=100" \
   --jq '.[] | select(.pull_request) | .number'
 ```
 
-For each, read the final pre-pass verdict and whether a record exists:
+For each, read the final pre-pass verdict and whether a record exists. Each command prints one line
+per match, oldest first, across every page of comments:
 
 ```shell
+# Verdicts, in each heading the pre-pass has used. The last line is the final verdict.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | select(test("Review verdict:|Reviewer pre-pass"))] | last'
-                                # verdict line: match `request changes` / `approve for human review`
+  --jq '.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0:8])
+    | select(.[0]|test("^(\\*\\*|#{2,3} )`?(Review verdict|Reviewer (pre|re)-pass|agent/pre-pass)"; "i"))
+    | [.[0], (.[1:]|map(select(test("Verdict:"; "i")))|.[0] // "")] | join(" ") | .[0:240]'
+# Override records. No output means there is none.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | test("Override record"))] | length'
+  --jq '.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | select(test("Override record"))'
 ```
 
-Debt exists when the PR merged, the final verdict is `request changes`, and the record count
-is zero. Report anything else and stop — a PR that merged on an approving verdict needs no
+Check that each command exited 0 before reading its output as an absence. When the last verdict line
+says neither `request changes` nor an approval, or a merged PR prints no verdict, read its comments
+by hand.
+
+Debt exists when the PR merged, the final verdict is `request changes`, and no record
+is printed. Report anything else and stop — a PR that merged on an approving verdict needs no
 record, and one that already has a record needs no second.
 
 ## 2. Enumerate the findings
@@ -117,11 +125,11 @@ The record must satisfy the hygiene check mechanically, so these are not stylist
 Post with `gh pr comment <n> --body-file <path>` — a file, never an inline `--body`, so the
 markdown survives — after `.claude/skills/post-comment/scripts/check.sh <path>` exits 0.
 
-Then verify it landed and conforms:
+Then verify it landed and conforms. This prints the record's first line:
 
 ```shell
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | test("Override record"))] | length'
+  --jq '.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | select(test("Override record"))'
 ```
 
 ## What this skill will not do

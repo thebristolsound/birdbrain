@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import {
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import fs, {
   copyFileSync,
   mkdtempSync,
   mkdirSync,
@@ -9,6 +9,7 @@ import {
   existsSync,
   readdirSync
 } from 'fs'
+import { syncBuiltinESMExports } from 'module'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
@@ -69,6 +70,7 @@ import {
   importCaseArchive,
   CASE_ARCHIVE_SCHEMA_VERSION
 } from '@main/services/caseArchive'
+import { decryptArchive } from '@main/services/archiveEncryption'
 import { UNDATED_TAG_CREATED_AT } from '@main/services/db/migrations'
 import { canonicalStringify } from '@shared/verify'
 import type { AnnotationShape } from '@shared/types'
@@ -572,6 +574,89 @@ describe('caseArchive export', () => {
     await expect(exportCaseArchive(id, out)).rejects.toThrow('ENOENT')
     expect(existsSync(caseDir)).toBe(false)
     expect(existsSync(out)).toBe(false)
+  })
+
+  describe('with a passphrase (#418)', () => {
+    const PASSPHRASE = '  brass anchor  tidal maple '
+    const manifestPath = (): string => join(getStorageRoot(), caseId, 'manifest.jsonl')
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+      syncBuiltinESMExports()
+    })
+
+    it('encrypts the archive it would have written, and signs the same entry', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-06T12:00:00.000Z') })
+      const before = readFileSync(manifestPath())
+      const plain = join(tempDir, 'plain.birdbrain')
+      await exportCaseArchive(caseId, plain)
+      const signed = readFileSync(manifestPath())
+
+      // The same Case at the same moment, with the first export's entry taken off its chain.
+      writeFileSync(manifestPath(), before)
+      const locked = join(tempDir, 'locked.birdbrain.age')
+      await exportCaseArchive(caseId, locked, undefined, PASSPHRASE)
+
+      const written = readFileSync(locked)
+      expect(written.toString('latin1', 0, 22)).toBe('age-encryption.org/v1\n')
+      expect((await decryptArchive(written, PASSPHRASE)).equals(readFileSync(plain))).toBe(true)
+      expect(readFileSync(manifestPath()).equals(signed)).toBe(true)
+    })
+
+    it('hands no unencrypted archive to the disk, and leaves the passphrase nowhere', async () => {
+      const writes: Buffer[] = []
+      const real = fs.writeFileSync
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+        writes.push(Buffer.from(data as Buffer))
+        real(file, data, options)
+      })
+      syncBuiltinESMExports()
+      const steps: string[] = []
+      const locked = join(tempDir, 'locked.birdbrain.age')
+      await exportCaseArchive(caseId, locked, (step) => steps.push(step), PASSPHRASE)
+
+      // The archive is a zip that names package.json, which its encrypted form does not show.
+      expect(writes.some((bytes) => bytes.equals(readFileSync(locked)))).toBe(true)
+      const onDisk = readdirSync(tempDir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => readFileSync(join(entry.parentPath, entry.name)))
+      for (const bytes of [...writes, ...onDisk]) {
+        expect(bytes.includes('package.json')).toBe(false)
+        expect(bytes.includes(PASSPHRASE.trim())).toBe(false)
+      }
+      expect(getDb().serialize().includes(PASSPHRASE.trim())).toBe(false)
+      expect(steps.join()).not.toContain(PASSPHRASE.trim())
+    })
+
+    it('refuses an empty passphrase, writing no file and no entry', async () => {
+      const before = readFileSync(manifestPath())
+      const out = join(tempDir, 'empty.birdbrain.age')
+      await expect(exportCaseArchive(caseId, out, undefined, '')).rejects.toThrow(
+        'Enter a passphrase to encrypt the Case Archive.'
+      )
+      expect(existsSync(out)).toBe(false)
+      expect(readFileSync(manifestPath()).equals(before)).toBe(true)
+    })
+
+    it('leaves no file and no entry when the write fails', async () => {
+      const before = readFileSync(manifestPath())
+      const out = join(tempDir, 'no-such-folder', 'locked.birdbrain.age')
+      await expect(exportCaseArchive(caseId, out, undefined, PASSPHRASE)).rejects.toThrow('ENOENT')
+      expect(existsSync(out)).toBe(false)
+      expect(readFileSync(manifestPath()).equals(before)).toBe(true)
+    })
+
+    it('writes nothing for a Case deleted while its archive was being encrypted', async () => {
+      const out = join(tempDir, 'deleted.birdbrain.age')
+      const exporting = exportCaseArchive(caseId, out, undefined, PASSPHRASE)
+      deleteCase(caseId)
+      rmSync(join(getStorageRoot(), caseId), { recursive: true })
+
+      await expect(exporting).rejects.toThrow('Case not found')
+      expect(existsSync(out)).toBe(false)
+      expect(existsSync(join(getStorageRoot(), caseId))).toBe(false)
+    })
   })
 })
 

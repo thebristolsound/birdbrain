@@ -1,4 +1,5 @@
 import type { WaybackSnapshot, WaybackLookupResult } from '@shared/types'
+import { parseSnapshotUrl } from '@shared/wayback'
 
 export type { WaybackSnapshot, WaybackLookupResult }
 
@@ -120,13 +121,10 @@ export function isPersistableSnapshot(snapshot: WaybackSnapshot, checkedAt: stri
   if (typeof snapshot.originalUrl !== 'string' || snapshot.originalUrl.length === 0) return false
   // snapshotUrl must be a well-formed web.archive.org replay URL whose embedded
   // 14-digit timestamp and original URL match the snapshot's own fields.
-  const match = /^https:\/\/web\.archive\.org\/web\/(\d{14})\/(.+)$/.exec(
-    snapshot.snapshotUrl ?? ''
-  )
-  if (!match) return false
-  const [, ts, original] = match
-  if (original !== snapshot.originalUrl) return false
-  return cdxTimestampToEpoch(ts) === Date.parse(snapshot.timestamp)
+  const link = parseSnapshotUrl(snapshot.snapshotUrl ?? '')
+  if (!link) return false
+  if (link.originalUrl !== snapshot.originalUrl) return false
+  return cdxTimestampToEpoch(link.cdxTimestamp) === Date.parse(snapshot.timestamp)
 }
 
 function closestIndexTo(snapshots: WaybackSnapshot[], captureTimestamp: string): number | null {

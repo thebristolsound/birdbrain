@@ -547,6 +547,125 @@ describe('report citation invariants', () => {
       expect(report).not.toMatch(/HTTP (?!status\b)/)
     })
 
+    describe('whose address is not the captured one (#867)', () => {
+      const APART = 'references not shown to be of the captured URL'
+      const linkOf = (cdx: string, address: string): string =>
+        `<span class="mono">https://web.archive.org/web/${cdx}/${address}</span>`
+
+      /** The corroboration notes of the one exhibit, in document order. */
+      function notesOf(entries: Map<string, Buffer>): string[] {
+        const report = entries.get('report.html')!.toString('utf-8')
+        return [...report.matchAll(/<div class="note">[\s\S]*?<\/div>/g)]
+          .map(([note]) => note)
+          .filter((note) => note.includes('archive.org references'))
+      }
+
+      function importRow(captureId: string, originalUrl: string, snapshotUrl: string): void {
+        importWaybackRefRows(
+          [
+            {
+              id: 'imported-ref',
+              capture_id: captureId,
+              snapshot_timestamp: '2025-01-01T12:00:00.000Z',
+              snapshot_url: snapshotUrl,
+              original_url: originalUrl,
+              digest: null,
+              status_code: 200,
+              mime_type: 'text/html',
+              checked_at: '2026-04-06T09:00:00.000Z',
+              pinned_at: '2026-04-06T09:00:00.000Z'
+            }
+          ],
+          { newCaseId: caseId, mapId: (id) => id, mapTag: (id) => id, getText: () => '' }
+        )
+      }
+
+      it('counts only the matching snapshot as of this URL and lists the www. one apart', async () => {
+        const { capture } = await ingest('<html>m</html>', 'https://example.com/m', 'M')
+        pinSnapshot(capture.id, '20250101120000', 'https://example.com/m')
+        pinSnapshot(capture.id, '20250601120000', 'https://www.example.com/m')
+        const notes = notesOf(await exportZip(FULL, 'wayback-mixed'))
+
+        expect(notes).toHaveLength(2)
+        const [matching, apart] = notes
+        expect(matching).toContain('The operator pinned 1 archive.org snapshot of this URL')
+        expect(matching).toContain(linkOf('20250101120000', 'https://example.com/m'))
+        expect(matching).not.toContain('www.example.com')
+
+        expect(apart).toContain(APART)
+        expect(apart).toContain('The operator pinned 1 archive.org reference that')
+        expect(apart).not.toContain('of this URL')
+        expect(apart).not.toContain('20250101120000')
+        // The same facts as a matching item: time, interval, link, status, type and lookup.
+        expect(apart).toContain(
+          '<li><span class="mono">2025-06-01T12:00:00Z</span> — 308d before capture<br>' +
+            linkOf('20250601120000', 'https://www.example.com/m') +
+            '<br><span class="sub">HTTP 200 · text/html · looked up 2026-04-06T09:00:00Z</span></li>'
+        )
+      })
+
+      it('makes no claim about this URL when every snapshot is of another path', async () => {
+        const { capture } = await ingest('<html>o</html>', 'https://example.com/o', 'O')
+        pinSnapshot(capture.id, '20250601120000', 'https://example.com/other', {})
+        pinSnapshot(capture.id, '20250101120000', 'https://example.com/another')
+        const entries = await exportZip(FULL, 'wayback-all-apart')
+        const report = entries.get('report.html')!.toString('utf-8')
+        const notes = notesOf(entries)
+
+        expect(report).not.toContain('of this URL')
+        expect(report).not.toContain('pinned 0')
+        expect(notes).toHaveLength(1)
+        expect(notes[0]).toContain('The operator pinned 2 archive.org references that')
+        const first = notes[0].indexOf(linkOf('20250101120000', 'https://example.com/another'))
+        const second = notes[0].indexOf(linkOf('20250601120000', 'https://example.com/other'))
+        expect(first).toBeGreaterThan(-1)
+        expect(second).toBeGreaterThan(first)
+        // A fact the reference does not hold is left out.
+        expect(notes[0]).toContain('<span class="sub">looked up 2026-04-06T09:00:00Z</span>')
+        assertEveryCitationResolves('report.html', report, entries)
+      })
+
+      it.each([
+        [
+          'a link to another address',
+          'https://web.archive.org/web/20250101120000/https://b.example/'
+        ],
+        ['a link that is not a snapshot link', 'https://example.com/i']
+      ])('lists an imported row apart when it holds %s', async (_, snapshotUrl) => {
+        const { capture } = await ingest('<html>i</html>', 'https://example.com/i', 'I')
+        importRow(capture.id, 'https://example.com/i', snapshotUrl)
+        const notes = notesOf(await exportZip(FULL, 'wayback-imported-apart'))
+
+        expect(notes).toHaveLength(1)
+        expect(notes[0]).toContain(APART)
+        expect(notes[0]).not.toContain('of this URL')
+        expect(notes[0]).toContain(`<span class="mono">${snapshotUrl}</span>`)
+      })
+
+      it('counts a snapshot that differs only by what the comparison ignores', async () => {
+        const { capture } = await ingest('<html>v</html>', 'https://example.com/v', 'V')
+        pinSnapshot(capture.id, '20250101120000', 'http://EXAMPLE.com:80/v/#top')
+        const notes = notesOf(await exportZip(FULL, 'wayback-ignored-differences'))
+
+        expect(notes).toHaveLength(1)
+        // The whole block, so a capture whose references all match reads as it always has.
+        expect(notes[0].replace(/\s+/g, ' ')).toBe(
+          '<div class="note"> <p class="note-title">Corroboration only — archive.org references, ' +
+            'not bound to the capture</p> <p>The operator pinned 1 archive.org snapshot of this ' +
+            'URL as corroboration. It was recorded by the Internet Archive, independently of this ' +
+            'capture and at the time stated below. This exhibit holds no copy of the archived ' +
+            "content: what follows is a reference to a third party's record. A pinned reference " +
+            'establishes that archive.org listed a snapshot at the stated time when the operator ' +
+            'looked the URL up. It does not establish what the archived page contained, nor that ' +
+            'the archived page is the page reproduced in this exhibit.</p> <ul><li><span ' +
+            'class="mono">2025-01-01T12:00:00Z</span> — 459d before capture<br>' +
+            linkOf('20250101120000', 'http://EXAMPLE.com:80/v/#top') +
+            '<br><span class="sub">HTTP 200 · text/html · looked up 2026-04-06T09:00:00Z</span>' +
+            '</li></ul></div>'
+        )
+      })
+    })
+
     it('leaves a package with no pins exactly as it was', async () => {
       // The backward case in its testable form: nothing about the report or the
       // package changes for a case that has pinned nothing, so packages produced

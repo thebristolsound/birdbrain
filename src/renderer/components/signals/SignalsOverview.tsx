@@ -11,6 +11,7 @@ import { SIGNAL_COVERAGE_CAPTURES } from '@shared/constants'
 import { capturesQueryOptions } from '@renderer/lib/api/captures'
 import {
   exportSelectorMatches,
+  listMatchingCaptureIds,
   selectorCaptureMatrixQueryOptions,
   selectorMatchCountsQueryOptions,
   selectorsQueryOptions,
@@ -327,6 +328,23 @@ export function SignalsOverview() {
     }
   }
 
+  // Read from main on each export: the rows hold only a count and the matches
+  // among the most recent captures. An empty list opens no dialog, because main
+  // refuses to export an empty selection.
+  async function exportSelectorCaptures(signal: Signal) {
+    try {
+      const captureIds = await listMatchingCaptureIds(caseId, [signal.id])
+      if (exportCaseRef.current !== caseId) return
+      if (captureIds.length === 0) {
+        notify.info('This selector has no matched captures in this case')
+        return
+      }
+      setExportCaptureIds(captureIds)
+    } catch (cause) {
+      notify.error("Couldn't export the selector's captures", { cause })
+    }
+  }
+
   async function duplicateTag(signal: Signal) {
     try {
       const created = await createTag.mutateAsync({
@@ -408,6 +426,7 @@ export function SignalsOverview() {
         onShowMatches={() => showSelectorMatches(signal)}
         onDuplicate={() => duplicateSelector(signal)}
         onCopyPattern={() => void copyValue(signal.sub, 'pattern')}
+        onExportCaptures={() => void exportSelectorCaptures(signal)}
         onExportMatches={() => void exportSignalMatches(signal)}
         onFilterCaptures={() => filterCapturesByTag(signal)}
         onDuplicateTag={() => void duplicateTag(signal)}

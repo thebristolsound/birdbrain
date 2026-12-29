@@ -11,8 +11,9 @@ import { useAppStore } from '@renderer/stores/appStore'
 // One spy for the whole file, so a test can assert where a menu action sent
 // the operator rather than only what it wrote to the store.
 const navigate = vi.hoisted(() => vi.fn())
+const routeParams = vi.hoisted(() => ({ caseId: 'case-1' }))
 vi.mock('@tanstack/react-router', () => ({
-  useParams: () => ({ caseId: 'case-1' }),
+  useParams: () => routeParams,
   useNavigate: () => navigate
 }))
 
@@ -62,7 +63,7 @@ vi.mock('@renderer/components/export/ExportDialog', () => ({
     selectedCaptureIds?: string[]
     onClose: () => void
   }) => (
-    <div data-testid="tag-export-dialog">
+    <div data-testid="scoped-export-dialog">
       {selectedCaptureIds?.join(',')}
       <button onClick={onClose}>Close scoped export</button>
     </div>
@@ -139,10 +140,11 @@ function renderScreen() {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  render(<SignalsOverview />, { wrapper: Wrapper })
+  return render(<SignalsOverview />, { wrapper: Wrapper })
 }
 
 beforeEach(() => {
+  routeParams.caseId = 'case-1'
   install()
   navigate.mockReset()
   notifyError.mockReset()
@@ -613,6 +615,7 @@ describe('SignalsOverview row context menus', () => {
     fireEvent.contextMenu(await screen.findByTestId('signal-row-s1'))
     await screen.findByRole('menu')
     fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
+    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-csv'))
 
     await waitFor(() => expect(exportMatches).toHaveBeenCalledWith('case-1', 's1'))
     expect(notifyError).not.toHaveBeenCalled()
@@ -630,6 +633,7 @@ describe('SignalsOverview row context menus', () => {
     fireEvent.contextMenu(await screen.findByTestId('signal-row-s1'))
     await screen.findByRole('menu')
     fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
+    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-csv'))
 
     await waitFor(() => expect(notifyError).toHaveBeenCalled())
     expect(String(notifyError.mock.calls[0][0])).toContain('export')
@@ -891,6 +895,83 @@ describe('SignalsOverview layout against the mock (#1549)', () => {
   })
 })
 
+describe('a Selector’s Evidence Package (#830)', () => {
+  async function exportEvidence() {
+    fireEvent.contextMenu(await screen.findByTestId('signal-row-s1'))
+    await screen.findByRole('menu')
+    fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Evidence Package…' }))
+  }
+
+  it('exports every matched capture, past the coverage strip, and only this selector’s', async () => {
+    const ids = Array.from({ length: 30 }, (_, index) => `cap-${index}`)
+    const matchingCaptures = vi.fn().mockResolvedValue(ids)
+    install({ selectors: { matchingCaptures } })
+    renderScreen()
+    await exportEvidence()
+    const dialog = await screen.findByTestId('scoped-export-dialog')
+    expect(matchingCaptures).toHaveBeenCalledExactlyOnceWith('case-1', ['s1'])
+    expect(dialog.textContent).toContain(ids.join(','))
+    fireEvent.click(screen.getByRole('button', { name: 'Close scoped export' }))
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
+  })
+
+  it('reads the matches again on each export', async () => {
+    const matchingCaptures = vi.fn().mockResolvedValueOnce(['c1']).mockResolvedValueOnce(['c2'])
+    install({ selectors: { matchingCaptures } })
+    renderScreen()
+    await exportEvidence()
+    expect((await screen.findByTestId('scoped-export-dialog')).textContent).toContain('c1')
+    fireEvent.click(screen.getByRole('button', { name: 'Close scoped export' }))
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    await exportEvidence()
+    expect((await screen.findByTestId('scoped-export-dialog')).textContent).toContain('c2')
+  })
+
+  it('says so, and opens no whole-case export, when the matches are gone', async () => {
+    install({ selectors: { matchingCaptures: vi.fn().mockResolvedValue([]) } })
+    renderScreen()
+    await exportEvidence()
+    await waitFor(() =>
+      expect(notifyInfo).toHaveBeenCalledWith('This selector has no matched captures in this case')
+    )
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
+  })
+
+  it('reports a rejected read of the matches', async () => {
+    const cause = new Error('DB unavailable')
+    install({ selectors: { matchingCaptures: vi.fn().mockRejectedValue(cause) } })
+    renderScreen()
+    await exportEvidence()
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith("Couldn't export the selector's captures", { cause })
+    )
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
+  })
+
+  it.each([
+    ['matches', ['c1']],
+    ['no matches', []]
+  ])(
+    'opens no dialog and shows no notice when the case changes while %s are read',
+    async (_, ids) => {
+      let answer: (ids: string[]) => void = () => {}
+      const matchingCaptures = vi.fn(() => new Promise<string[]>((resolve) => (answer = resolve)))
+      install({ selectors: { matchingCaptures } })
+      const { rerender } = renderScreen()
+      await exportEvidence()
+      await waitFor(() => expect(matchingCaptures).toHaveBeenCalledOnce())
+
+      routeParams.caseId = 'case-2'
+      rerender(<SignalsOverview />)
+      await act(async () => answer(ids))
+
+      expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
+      expect(notifyInfo).not.toHaveBeenCalled()
+    }
+  )
+})
+
 describe('tag menu additions', () => {
   async function openTagMenu() {
     fireEvent.contextMenu(await screen.findByTestId('signal-row-t1'))
@@ -917,12 +998,12 @@ describe('tag menu additions', () => {
     await openTagMenu()
     fireEvent.click(screen.getByTestId('context-menu-item-tag-export'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Evidence Package…' }))
-    const dialog = await screen.findByTestId('tag-export-dialog')
+    const dialog = await screen.findByTestId('scoped-export-dialog')
     expect(capturesWithAnyTag).toHaveBeenCalledWith('case-1', ['t1'])
     expect(dialog.textContent).toContain(ids.join(','))
     expect(dialog.textContent).not.toContain('cap-0,')
     fireEvent.click(screen.getByRole('button', { name: 'Close scoped export' }))
-    expect(screen.queryByTestId('tag-export-dialog')).toBeNull()
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
   })
 
   it('copies a scoped Markdown reference list without opening an evidence export', async () => {
@@ -935,7 +1016,7 @@ describe('tag menu additions', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     expect(writeText.mock.calls[0][0]).toContain('Page A')
     expect(writeText.mock.calls[0][0]).toContain('not a verified evidence package')
-    expect(screen.queryByTestId('tag-export-dialog')).toBeNull()
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
   })
 
   it('never falls back to whole-case export when a tag has no captures', async () => {
@@ -945,7 +1026,7 @@ describe('tag menu additions', () => {
     fireEvent.click(screen.getByTestId('context-menu-item-tag-export'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Evidence Package…' }))
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-    expect(screen.queryByTestId('tag-export-dialog')).toBeNull()
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
   })
 
   it('reports a rejected export read', async () => {
@@ -957,7 +1038,7 @@ describe('tag menu additions', () => {
     fireEvent.click(screen.getByTestId('context-menu-item-tag-export'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Evidence Package…' }))
     await waitFor(() => expect(notifyError).toHaveBeenCalled())
-    expect(screen.queryByTestId('tag-export-dialog')).toBeNull()
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
   })
 
   it('reports a rejected duplicate', async () => {

@@ -72,12 +72,14 @@ import {
   type IndicatorCategoryNode
 } from '@renderer/components/data/dataTreeModel'
 import {
+  countUnfinishedChecks,
   exhibitLabel,
   filterRows,
   integrityCounts,
   rowsForNode,
   stripBreadcrumb,
   toArtifactRow,
+  VERIFY_DID_NOT_COMPLETE,
   type CaptureFacts,
   type RowContext
 } from '@renderer/components/data/dataTableModel'
@@ -116,6 +118,14 @@ function nodeTitle(key: DataNodeKey, rows: InventoryRow[]): { title: string; sub
       : { title: 'Derived File', subtitle: '' }
   }
   return { title: key, subtitle: '' }
+}
+
+// The empty Integrity Exceptions table. A check that did not finish takes its
+// row out of the exceptions without clearing it, so the message says so.
+function noExceptionsMessage(unfinishedChecks: number): string {
+  if (unfinishedChecks === 0) return 'No exceptions among the rows checked so far.'
+  const count = unfinishedChecks === 1 ? '1 row' : `${unfinishedChecks} rows`
+  return `No exceptions among the rows whose check finished. A check did not finish for ${count}.`
 }
 
 // Module-level so `useQueries` sees one `combine` and keeps its result stable
@@ -294,6 +304,10 @@ export function DataExplorer() {
     [captureFacts, verifications, keywordMatches]
   )
   const buckets = useMemo(() => integrityCounts(rows, context), [rows, context])
+  const unfinishedChecks = useMemo(
+    () => countUnfinishedChecks(rows, verifications),
+    [rows, verifications]
+  )
 
   const tree = useMemo(
     () =>
@@ -420,7 +434,7 @@ export function DataExplorer() {
         caseId,
         kind: row?.entity === 'exhibit' ? row.kind : 'unknown',
         status: 'unsupported',
-        reason: 'Verify did not complete'
+        reason: VERIFY_DID_NOT_COMPLETE
       })
     },
     [rows, caseId, recordVerification]
@@ -921,7 +935,7 @@ export function DataExplorer() {
                       node === 'staging'
                         ? 'Nothing in the pool.'
                         : node === 'integrity-exceptions' && !query.trim()
-                          ? 'No exceptions among the rows checked so far.'
+                          ? noExceptionsMessage(unfinishedChecks)
                           : keywordSelectorId && keywordRead.isFetching
                             ? 'Loading matches…'
                             : query

@@ -1332,6 +1332,63 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
     expect(await press('row-verify')).toEqual(['cap-a'])
   })
 
+  describe('the empty Integrity Exceptions table after a check that did not finish', () => {
+    const ALL_CHECKED = 'No exceptions among the rows checked so far.'
+    const unfinished = (count: string) =>
+      `No exceptions among the rows whose check finished. A check did not finish for ${count}.`
+
+    // Rejects the check of each named Exhibit; every other one verifies.
+    function throwFor(...ids: string[]) {
+      verify.mockImplementation(async (_caseId: string, exhibitId: string) => {
+        if (ids.includes(exhibitId)) throw new Error('EBUSY')
+        return { exhibitId, caseId: 'case1', kind: 'capture', status: 'verified' }
+      })
+    }
+
+    it('says a check did not finish for 1 row when the only exception’s recheck throws', async () => {
+      throwFor('cap-a')
+      renderExplorer()
+      await select('integrity-exceptions')
+      expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+      expect(screen.queryByTestId('artifact-row-cap-legacy')).toBeNull()
+
+      expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
+      expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
+      expect(screen.getByText(unfinished('1 row'))).toBeTruthy()
+      expect(screen.queryByText(ALL_CHECKED)).toBeNull()
+    })
+
+    it('says a check did not finish for 2 rows when the rechecks of both exceptions throw', async () => {
+      vi.mocked(window.birdbrain.captures.list).mockResolvedValue(
+        CAPTURES.map((capture) => ({ ...capture, lastVerifiedStatus: 'tampered' }))
+      )
+      throwFor('cap-a', 'cap-legacy')
+      renderExplorer()
+      await select('integrity-exceptions')
+      expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+      expect(screen.getByTestId('artifact-row-cap-legacy')).toBeTruthy()
+
+      expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
+      expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
+      expect(screen.getByText(unfinished('2 rows'))).toBeTruthy()
+      expect(screen.queryByText(ALL_CHECKED)).toBeNull()
+    })
+
+    it('drops the unfinished count once a later check of that row verifies it', async () => {
+      throwFor('cap-a')
+      renderExplorer()
+      await select('integrity-exceptions')
+      await press('verify-all')
+      expect(screen.getByText(unfinished('1 row'))).toBeTruthy()
+
+      verify.mockClear()
+      throwFor()
+      expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
+      expect(screen.getByText(ALL_CHECKED)).toBeTruthy()
+      expect(screen.queryByText(/A check did not finish/)).toBeNull()
+    })
+  })
+
   // A verify that does not settle until released, to hold a run in flight.
   function holdVerify() {
     let release = () => {}

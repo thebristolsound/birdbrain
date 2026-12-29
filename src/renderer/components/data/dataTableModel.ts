@@ -229,6 +229,24 @@ export function integrityCounts(
   return counts
 }
 
+// The reason on the session result of a verify that threw. An `unsupported`
+// result with any other reason is a check that finished.
+export const VERIFY_DID_NOT_COMPLETE = 'Verify did not complete'
+
+// How many anchored Exhibit rows hold a check that did not finish. Such a row
+// leaves the exception bucket, so an empty Integrity Exceptions table states
+// this count. A result for a row no longer in the inventory is not counted.
+export function countUnfinishedChecks(
+  rows: InventoryRow[],
+  verifications: ReadonlyMap<string, ExhibitVerification>
+): number {
+  return rows.filter((row) => {
+    if (row.rowType !== 'anchored' || row.entity !== 'exhibit') return false
+    const result = verifications.get(row.id)
+    return result?.status === 'unsupported' && result.reason === VERIFY_DID_NOT_COMPLETE
+  }).length
+}
+
 // The rows a tree node selects. Pooled rows appear ONLY under Staging (X16):
 // every other node reads the anchored list, so a consumer that forgets the
 // discriminator still cannot show a pooled file beside evidence.

@@ -125,12 +125,8 @@ The record must satisfy the hygiene check mechanically, so these are not stylist
 Post with `gh pr comment <n> --body-file <path>` — a file, never an inline `--body`, so the
 markdown survives — after `.claude/skills/post-comment/scripts/check.sh <path>` exits 0.
 
-Then verify it landed and conforms. This prints the record's first line:
-
-```shell
-gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | select(test("Override record"))'
-```
+Then verify it landed and conforms: run step 1's override record query again. It prints the first
+line of the record you posted.
 
 ## What this skill will not do
 

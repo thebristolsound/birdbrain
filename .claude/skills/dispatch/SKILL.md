@@ -271,10 +271,12 @@ missed its release step: remove the label with a note, and count the slot once, 
     --jq '[.[] | select(.pull_request) | .number]'
   ```
 
-  If it merged and its final pre-pass verdict was `request changes`, verify an override
-  record per ADR-0007 exists (first line after any disclosure note containing
-  `Override record`, posted after that verdict and at or before the merge, each finding
-  dispositioned). If it closed without
+  If it merged, find its result with the queries and the table in step 1 of the
+  `override-record` skill, which ignore a verdict posted after the merge. Report debt, whether the
+  record is missing or leaves a finding out, and report an unclear result as unclear. Where a
+  record exists, also check it against ADR-0007: first line after any disclosure note containing
+  `Override record`, posted after the `request changes` verdict and at or before the merge, each
+  finding dispositioned. If it closed without
   merging, verify give-up hygiene: the linked issue carries a findings comment and a
   `needs-info`/`ready-for-human` relabel. Report any gap in the end-of-cycle report —
   report-only, and it re-fires every empty-queue cycle until the record appears. Then dispatch

@@ -43,13 +43,6 @@ async function shareCase([owner, ...members]) {
 const describeOutcomes = (last) =>
   last.map(({ code, outcomes }) => `${code} ${JSON.stringify(outcomes)}`).join('; ')
 
-async function entryCounts(copies, caseId) {
-  const counts = await Promise.all(
-    copies.map(async (copy) => (await copy.api('manifest.snapshot', caseId)).entries.length)
-  )
-  return counts.reduce((sum, count) => sum + count, 0)
-}
-
 // Proves on this very run that the checker is not blind: changes a stored Capture's bytes and
 // deletes a note on one copy behind the model's back, then asks whether both are reported there,
 // and nothing on the other copies.
@@ -161,11 +154,6 @@ export async function stress({
         JSON.stringify(revokedSync)
     )
 
-  const before = await entryCounts(syncing, caseId)
-  const idleRounds = 2
-  for (let round = 0; round < idleRounds; round++) for (const copy of syncing) await sync(copy)
-  const idleEntries = (await entryCounts(syncing, caseId)) - before
-
   const replicas = await Promise.all(
     copies.map(async (copy) => ({
       copy,
@@ -191,8 +179,6 @@ export async function stress({
     problems,
     counts,
     settledAfterRounds: settled.quiet ? settled.rounds : null,
-    idleEntries,
-    idleRounds,
     revokedSync,
     selfTest: selfTestProblems === undefined ? 'not run' : problems.length ? 'failed' : 'passed',
     copies: replicas.map(({ view }) => ({

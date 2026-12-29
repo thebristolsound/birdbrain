@@ -13,8 +13,8 @@ export type Faults = {
   forgetsOnKill?: string
   // Peers go on serving a member the Owner revoked.
   servesRevoked?: boolean
-  // Every sync claims to have fetched a row.
-  neverQuiet?: boolean
+  // Every sync claims to have fetched one of these.
+  neverQuiet?: 'rowsApplied' | 'entries'
   // This call rejects on the copy of this code.
   refuses?: { code: string; method: string }
   // Changing a stored page goes unnoticed by the integrity check.
@@ -63,7 +63,6 @@ export function fakeCopies(count: number, faults: Faults = {}): FakeCopy[] {
     const damaged = new Set<string>()
     let openSyncs = 0
     let notesWritten = 0
-    let merges = 0
     const underfoot = (captureId?: string) => {
       if (faults.deletesUnderfoot !== code || captureId === undefined) return
       if (store.captures.get(captureId)?.by === code) return
@@ -81,10 +80,11 @@ export function fakeCopies(count: number, faults: Faults = {}): FakeCopy[] {
 
     const pull = (from: string) => {
       const none = { installationId: from, outcome: 'synced', entries: 0, blobs: 0, rowsApplied: 0 }
+      const claimed = (kind: Faults['neverQuiet']) => (faults.neverQuiet === kind ? 1 : 0)
       const turnedAway = revoked.get(from)!.has(code)
       if (turnedAway && !faults.servesRevoked) return { ...none, errors: 1 }
       if (!turnedAway) for (const member of revoked.get(from)!) known.add(member)
-      let rowsApplied = faults.neverQuiet ? 1 : 0
+      let rowsApplied = claimed('rowsApplied')
       for (const table of TABLES) {
         if (faults.drops?.code === code && faults.drops.table === table) continue
         for (const row of stores.get(from)![table].values()) {
@@ -93,7 +93,7 @@ export function fakeCopies(count: number, faults: Faults = {}): FakeCopy[] {
           rowsApplied++
         }
       }
-      return { ...none, rowsApplied, errors: 0 }
+      return { ...none, entries: claimed('entries'), rowsApplied, errors: 0 }
     }
 
     const doubts = (what: 'pins' | 'chain') =>
@@ -123,7 +123,6 @@ export function fakeCopies(count: number, faults: Faults = {}): FakeCopy[] {
         openSyncs++
         await Promise.resolve()
         openSyncs--
-        merges++
         if (faults.dialsNobody && revoked.get('AX')!.has(code)) return []
         return [...members].filter((other) => other !== code && !known.has(other)).map(pull)
       },
@@ -160,7 +159,7 @@ export function fakeCopies(count: number, faults: Faults = {}): FakeCopy[] {
       },
       'manifest.snapshot': () => ({
         chain: doubts('chain') ? { valid: false, brokenAt: 1 } : { valid: true },
-        entries: [...live('captures'), ...Array.from({ length: merges }, () => 'merge')]
+        entries: live('captures')
       })
     }
 

@@ -36,17 +36,12 @@ function printProblems(problems) {
   for (const problem of problems) console.log(`  - ${problem}`)
 }
 
-function printReport({ problems, counts, idleEntries, idleRounds, copies, memoryMb, selfTest }) {
+function printReport({ problems, counts, copies, memoryMb, selfTest }) {
   for (const { code, captures, notes, pins, entries } of copies)
     console.log(`  ${code}: ${captures} captures, ${notes} notes, ${pins} pins, ${entries} entries`)
   console.log(`  actions: ${JSON.stringify(counts)}`)
   console.log(`  memory per copy, MB: ${memoryMb.join(', ')}`)
   if (selfTest !== 'not run') console.log(`  self-test: ${selfTest}`)
-  if (idleEntries > 0)
-    console.log(
-      `  note: ${idleRounds} sync rounds with nothing to fetch still signed ${idleEntries} ` +
-        'entries. Known, #2769; not counted as a problem.'
-    )
   if (problems.length === 0) console.log('No problems found.')
 }
 

@@ -1,8 +1,9 @@
 // Runs sync rounds until no copy has anything left to fetch.
 
-// `entries` is left out: with two or more copies open, each round signs a `merge` entry that the
-// others then fetch, so an otherwise idle Case never reaches zero new entries (#2769).
-const nothingReceived = (outcome) => outcome.rowsApplied === 0 && outcome.blobs === 0
+// New entries count too: copies that sign one for each entry they fetch give each other something
+// to fetch for ever, and an idle Case grows (#2769).
+const nothingReceived = (outcome) =>
+  outcome.entries === 0 && outcome.rowsApplied === 0 && outcome.blobs === 0
 
 const nothingFetched = (outcome) =>
   outcome.outcome === 'synced' && nothingReceived(outcome) && outcome.errors === 0
@@ -16,11 +17,7 @@ export function isTurnedAway(outcomes, expectedPeers) {
   return (
     outcomes.length === expectedPeers &&
     outcomes.every(
-      (outcome) =>
-        outcome.outcome === 'synced' &&
-        outcome.errors > 0 &&
-        outcome.entries === 0 &&
-        nothingReceived(outcome)
+      (outcome) => outcome.outcome === 'synced' && outcome.errors > 0 && nothingReceived(outcome)
     )
   )
 }
@@ -32,7 +29,8 @@ export function isQuiet(outcomes, expectedPeers) {
 
 /**
  * Syncs each copy in turn until a whole round is quiet. Every copy pulls from every other one, so
- * two rounds are enough when nothing is wrong; the limit is there to end a run that never settles.
+ * a few rounds are enough when nothing is wrong: one brings the work, the next the `merge` entries
+ * signed for it. The limit is there to end a run that never settles.
  */
 export async function settle(copies, sync, { maxRounds = 6 } = {}) {
   let last = []

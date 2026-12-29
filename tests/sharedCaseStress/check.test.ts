@@ -161,11 +161,10 @@ describe('reading a sync outcome', () => {
 
   it('is quiet only when every other member was reached and gave nothing new', () => {
     expect(isQuiet([synced, synced], 2)).toBe(true)
-    // Merge entries alone, #2769.
-    expect(isQuiet([{ ...synced, entries: 3 }], 1)).toBe(true)
     expect(isQuiet([synced], 2)).toBe(false)
     expect(isQuiet([], 1)).toBe(false)
-    for (const over of [{ blobs: 1 }, { rowsApplied: 1 }, { errors: 1 }, { outcome: 'failed' }])
+    const loud = [{ entries: 1 }, { blobs: 1 }, { rowsApplied: 1 }]
+    for (const over of [...loud, { errors: 1 }, { outcome: 'failed' }])
       expect(isQuiet([{ ...synced, ...over }], 1)).toBe(false)
   })
 

@@ -60,6 +60,22 @@ describe('the committed overrides file', () => {
     }
   )
 
+  // No iroh package ships a licence file, and an installed one with no entry here stops
+  // packaging. The names come from the installed manifest, so an update that adds a desktop
+  // build fails here and not on the release runner for that system.
+  it('covers the iroh build for every desktop system a package can be made on', () => {
+    const manifest = JSON.parse(
+      readFileSync(join(ROOT, 'node_modules/@number0/iroh/package.json'), 'utf8')
+    ) as { optionalDependencies: Record<string, string> }
+    const desktop = Object.keys(manifest.optionalDependencies).filter((name) =>
+      /-(darwin-(x64|arm64)|linux-(x64|arm64)-gnu|win32-(x64|arm64)-msvc)$/.test(name)
+    )
+    expect(desktop).toHaveLength(6)
+    for (const name of ['@number0/iroh', ...desktop]) {
+      expect(overrides.packages[name]?.texts ?? [], name).toContain('iroh-ffi-LICENSE-MIT.txt')
+    }
+  })
+
   it('covers the production packages that ship no licence file on Linux', () => {
     for (const name of [
       '@electron-internal/extract-zip',

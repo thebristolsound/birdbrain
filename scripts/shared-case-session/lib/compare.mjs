@@ -1,8 +1,9 @@
 // Compares what the two copies hold. It finds work that one copy has and the other lacks; work that
 // never got saved, or that both copies lost, looks equal here. A part that could not be read is a
-// problem of its own and never counts as a match.
+// problem of its own and never counts as a match. An empty Manifest (no entries) is one of those,
+// because the app calls an empty chain valid.
 
-const PARTS = ['caseId', 'captures', 'notes', 'comments', 'chain']
+const PARTS = ['caseId', 'captures', 'notes', 'comments', 'entries', 'chain']
 
 /** What a clean comparison covers, for the message that reports one. */
 export const COMPARED = 'captures, notes, tags and comments'

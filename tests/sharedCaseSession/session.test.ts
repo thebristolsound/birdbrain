@@ -11,6 +11,7 @@ import { createSites, SITE_NAMES } from '../../scripts/shared-case-session/lib/s
 const copy = (name: string, over: Record<string, unknown> = {}) => ({
   name,
   caseId: 'case-1',
+  entries: 3,
   chain: { valid: true },
   captures: [
     { id: 'c1', title: 'Contact', url: 'http://a/', tags: ['b', 'a'], status: 'verified' }
@@ -73,6 +74,10 @@ describe('comparing the two copies', () => {
       expect(problems({ [part]: undefined })).toEqual([`imani returned no ${part}`])
     }
   )
+
+  it('fails when a Manifest is empty, whose chain counts as valid', () => {
+    expect(problems({ entries: 0 })).toEqual(['imani returned no entries'])
+  })
 
   it('fails when a copy is closed, or when neither copy captured anything', () => {
     const closed = compareCopies(copy('rowan'), { name: 'imani', error: 'the app is closed' })

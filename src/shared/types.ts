@@ -1819,8 +1819,10 @@ export interface ExportContentsSummary {
     // The Captures with a screenshot. A Working Copy holds an image for each.
     captureCount: number
     // An Evidence Package holds one file for the screenshots with the same bytes. `stored` is of
-    // all of them. `recorded` is of those with a recorded hash, which the package holds with
-    // Screenshots off as well (#1986).
+    // all of them, told apart by recorded hash: one with no recorded hash is counted on its own,
+    // so `stored` is above what the package holds when its bytes are also another screenshot's.
+    // `recorded` is of those with a recorded hash, which the package holds with Screenshots off
+    // as well (#1986).
     stored: FileTally
     recorded: FileTally
   }

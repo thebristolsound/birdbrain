@@ -4,9 +4,10 @@
 # --cli agh runs every GitHub write as the machine account (ADR-0027); the dispatcher uses it.
 # --dry-run stops after composing the subject and body.
 # --admin merges through the ruleset bypass. While the main-merge-authority ruleset
-# (2026-10-24) keeps its update rule on main, the plain merge is refused with "the base branch
-# policy prohibits the merge" and the `merge` label's auto-merge (ADR-0041) never fires, so
-# under gh the bypass is the maintainer's path until that rule changes. agh never takes it.
+# (2026-10-24) keeps its update rule on main, the plain merge is refused under gh with "the base
+# branch policy prohibits the merge", so the bypass is the maintainer's path until that rule
+# changes. The rule exempts the machine account, so agh never takes the flag and the `merge`
+# label's auto-merge (ADR-0041) fires.
 # --wait polls the merge-gate runs this script re-runs or finds running, and the merge-gate
 # status it asks for (15 minutes unless a number follows), then re-reads every check once, so
 # one call carries a stale gate through.

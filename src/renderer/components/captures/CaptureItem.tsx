@@ -52,6 +52,8 @@ interface CaptureItemProps {
   // The Selectors the list is filtered by. A row names the one it matches, so
   // the filter's effect shows on the row.
   filterSelectorIds?: string[]
+  // The engine and words of a search results page, given only while the list shows searches only.
+  searchText?: string
   sharing?: CaptureSharing
 }
 
@@ -69,6 +71,7 @@ export function CaptureItem({
   matchingSelectors = [],
   selectorsReading = false,
   filterSelectorIds = [],
+  searchText,
   sharing
 }: CaptureItemProps) {
   const { thumbnail } = useCaptureThumbnail(capture.id)
@@ -192,6 +195,8 @@ export function CaptureItem({
     }
   }
 
+  const title = capture.title || hostname
+
   if (view === 'list') {
     return (
       <div {...rowProps} className={`${rowClass} flex items-center gap-2 px-2.5 py-[5px]`}>
@@ -206,9 +211,10 @@ export function CaptureItem({
         {exclusion}
         <span
           className="min-w-0 flex-1 truncate text-xs font-medium text-text-primary"
-          title={capture.title || hostname}
+          // This narrow span cuts long words, so the tooltip gives them whole, then the title.
+          title={searchText ? `${searchText}\n${title}` : title}
         >
-          {capture.title || hostname}
+          {searchText ?? title}
         </span>
         {isFavorite && (
           <Star aria-hidden="true" className="h-2.5 w-2.5 shrink-0 fill-amber-400 text-amber-600" />
@@ -285,9 +291,9 @@ export function CaptureItem({
           {citation}
           <span
             className="min-w-0 flex-1 truncate text-xs font-semibold text-text-primary"
-            title={capture.title || hostname}
+            title={title}
           >
-            {capture.title || hostname}
+            {title}
           </span>
           {onToggleFavorite && (
             <button
@@ -309,8 +315,11 @@ export function CaptureItem({
           )}
         </div>
         <div className="mt-[3px] flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate text-[11px] leading-[1.5] text-text-muted">
-            {hostname}
+          <span
+            className="min-w-0 flex-1 truncate text-[11px] leading-[1.5] text-text-muted"
+            title={searchText}
+          >
+            {searchText ?? hostname}
           </span>
           {capture.method === 'background' && (
             <span

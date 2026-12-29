@@ -12,7 +12,7 @@ import { createSelector, matchSelectorsForCapture } from '@main/services/db/sele
 import { createNote } from '@main/services/db/noteRepo'
 import { insertExtractedData } from '@main/services/db/extractedDataRepo'
 import { createWaybackRef } from '@main/services/db/waybackRefRepo'
-import { saveAnnotations } from '@main/services/annotations'
+import { saveAnnotations, upsertPin } from '@main/services/annotations'
 import { closeDatabase, initDatabase } from '@main/services/db/core'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
@@ -35,19 +35,45 @@ export const MCP_PAGE_TEXT = 'extracted text'
 export const MCP_TEXT_FILE = 'Witness statement, taken 2026-04-05.\n'
 export const MCP_MHTML_BODY = '<html><body><p>The quoted claim</p></body></html>'
 
-const MHTML = [
-  'From: <Saved by Chrome>',
-  'MIME-Version: 1.0',
-  'Content-Type: multipart/related; boundary="BOUNDARY"; type="text/html"',
-  '',
-  '--BOUNDARY',
-  'Content-Type: text/html; charset=utf-8',
-  'Content-Location: https://forum.example.com/post',
-  '',
-  MCP_MHTML_BODY,
-  '--BOUNDARY--',
-  ''
-].join('\r\n')
+const mhtml = (url: string, html: string): string =>
+  [
+    'From: <Saved by Chrome>',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/related; boundary="BOUNDARY"; type="text/html"',
+    '',
+    '--BOUNDARY',
+    'Content-Type: text/html; charset=utf-8',
+    `Content-Location: ${url}`,
+    '',
+    html,
+    '--BOUNDARY--',
+    ''
+  ].join('\r\n')
+
+const ingestPage = (page: {
+  caseId: string
+  url: string
+  title: string
+  timestamp: string
+  html: string
+  textContent: string
+}) => {
+  const { html, ...rest } = page
+  return ingestMhtmlCapture({
+    ...rest,
+    stream: Readable.from([
+      Buffer.from(mhtml(page.url, html))
+    ]) as unknown as ReadableStream<Uint8Array>,
+    headers: {},
+    browserVersion: '',
+    userAgent: '',
+    httpStatus: 200,
+    extensionVersion: '',
+    operatorId: 'op',
+    operatorName: 'Test Operator',
+    toolVersion: '0.1.0'
+  })
+}
 
 export interface McpCase extends MixedKindCase {
   tagId: string
@@ -116,21 +142,13 @@ export async function seedMcpCase(tempDir: string): Promise<McpCase> {
 
   saveAnnotations({ captureId, shapes: [], imageWidth: 24, imageHeight: 24 })
 
-  const { capture: mhtmlCapture } = await ingestMhtmlCapture({
+  const { capture: mhtmlCapture } = await ingestPage({
     caseId,
     url: 'https://forum.example.com/post',
     title: 'Forum post',
     timestamp: '2026-04-05T12:20:00.000Z',
-    stream: Readable.from([Buffer.from(MHTML)]) as unknown as ReadableStream<Uint8Array>,
-    textContent: 'The quoted claim',
-    headers: {},
-    browserVersion: '',
-    userAgent: '',
-    httpStatus: 200,
-    extensionVersion: '',
-    operatorId: 'op',
-    operatorName: 'Test Operator',
-    toolVersion: '0.1.0'
+    html: MCP_MHTML_BODY,
+    textContent: 'The quoted claim'
   })
 
   return {
@@ -231,4 +249,126 @@ export function withhold(
 
 export function clearWithheld({ caseId, exhibitId, id }: WithheldFlag): WithheldFlag {
   return insertWithheldFlag({ ...MARK, caseId, exhibitId, action: 'clear', replaces: [id] })
+}
+
+// One invented word for each piece of content an Exhibit withheld from analysis must not give.
+export const MARKERS = {
+  title: 'zqtitle',
+  text: 'zqtext',
+  html: 'zqhtml',
+  file: 'zqfile',
+  value: 'zqvalue',
+  quote: 'zqquote',
+  prefix: 'zqprefix',
+  suffix: 'zqsuffix'
+}
+
+export interface MarkedExhibits {
+  captureId: string
+  fileId: string
+  // The notes on the Capture: a text anchor, a finding anchor of each kind, one Birdbrain titled
+  // from the page, one the extension's Quote action titled, and the Note of the Capture's pin.
+  quoted: string
+  extracted: string
+  matched: string
+  titled: string
+  quoteTitled: string
+  pin: string
+  // A pin on the fixture's own Capture and a Note linked to no Capture, which both mention the
+  // marked one, its pin, its titled Note and a Note since deleted.
+  mentioningPin: string
+  mentioning: string
+}
+
+const paragraph = (...content: object[]): string =>
+  JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content }] })
+const mention = (targetType: string, targetId: string, label: string) => ({
+  type: 'mention',
+  attrs: { targetType, targetId, label }
+})
+
+// A Capture and an uploaded text file whose content holds the markers, with the Notes, pins and
+// Mentions the app and the extension write about such a Capture, as they write them.
+export async function seedMarkedExhibits(
+  tempDir: string,
+  { caseId, captureId: otherId }: McpCase
+): Promise<MarkedExhibits> {
+  await initDatabase(join(tempDir, 'birdbrain.db'))
+  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  const title = `The ${MARKERS.title} page`
+  const url = 'https://marked.example.com/a'
+  const { capture } = await ingestPage({
+    caseId,
+    url,
+    title,
+    timestamp: '2026-04-05T12:50:00.000Z',
+    html: `<html><body><p>${MARKERS.html}</p></body></html>`,
+    textContent: `${MARKERS.prefix} ${MARKERS.quote} ${MARKERS.suffix} ${MARKERS.text}`
+  })
+  const captureId = capture.id
+  const filePath = join(tempDir, 'marked.txt')
+  writeFileSync(filePath, MARKERS.file)
+  const staged = await uploadToStaging(caseId, [filePath])
+  await commitStagedFiles(
+    caseId,
+    staged.map((row) => row.id)
+  )
+  const fileId = listExhibits(caseId).find((e) => e.name === 'marked.txt')!.id
+
+  const datum = { category: 'handle', subcategory: 'forum', value: MARKERS.value }
+  insertExtractedData(captureId, caseId, url, [datum])
+  const selector = createSelector({ caseId, pattern: 'suffix', label: 'Suffix' })
+  matchSelectorsForCapture(captureId, caseId, MARKERS.suffix)
+
+  const noteOn = (noteTitle: string, anchor?: object): string =>
+    createNote({
+      caseId,
+      captureId,
+      title: noteTitle,
+      body: 'My reading',
+      sourceUrl: url,
+      ...(anchor ? { anchor: JSON.stringify({ captureId, ...anchor }) } : {})
+    }).id
+  const { quote, prefix, suffix } = MARKERS
+  const quoted = noteOn('Quoted', { kind: 'text', quote, prefix, suffix, textOffset: 9 })
+  const extracted = noteOn('Extracted', { kind: 'finding', finding: 'extractedData', ...datum })
+  const matched = noteOn('Matched', {
+    kind: 'finding',
+    finding: 'selectorMatch',
+    selectorId: selector.id
+  })
+  const titled = noteOn(title)
+  const quoteTitled = noteOn(`Quote - ${title}`)
+  const pin = upsertPin({ captureId, body: 'Look here' }).id
+
+  const mentions = paragraph(
+    { type: 'text', text: 'Compare ' },
+    mention('capture', captureId, title),
+    { type: 'text', text: ', ' },
+    mention('note', pin, `Pin 1 \u00b7 ${title}`),
+    { type: 'text', text: ' and ' },
+    mention('note', titled, title),
+    { type: 'text', text: '; once ' },
+    mention('note', 'a-deleted-note', `Quote - ${title}`)
+  )
+  const mentioningPin = upsertPin({
+    captureId: otherId,
+    body: '',
+    bodyDoc: mentions
+  }).id
+  const mentioning = createNote({ caseId, title: 'Comparison', bodyDoc: mentions }).id
+  closeDatabase()
+  resetSigningKey()
+  return {
+    captureId,
+    fileId,
+    quoted,
+    extracted,
+    matched,
+    titled,
+    quoteTitled,
+    pin,
+    mentioningPin,
+    mentioning
+  }
 }

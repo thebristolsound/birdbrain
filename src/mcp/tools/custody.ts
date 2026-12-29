@@ -19,7 +19,14 @@ import {
   pageInput,
   storedFilePath
 } from '../results'
-import { WITHHELD_MARK, isWithheld, refuseContent, withheldIn, withoutTitle } from '../withheld'
+import {
+  WITHHELD_MARK,
+  WITHHELD_RULE,
+  isWithheld,
+  refuseContent,
+  withheldIn,
+  withoutTitle
+} from '../withheld'
 
 const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png',
@@ -45,7 +52,7 @@ export function registerCustodyTools(server: McpServer, userDataPath: string): v
       description:
         "A Case's Exhibit inventory: every Capture and uploaded file with its Exhibit " +
         'Number, content hash and Derived Files, plus files still in the Staging Pool ' +
-        '(not yet anchored in the manifest).',
+        `(not yet anchored in the manifest). ${WITHHELD_RULE}`,
       inputSchema: z.object({ caseId: z.string() }),
       annotations: READ_ONLY
     },
@@ -66,7 +73,7 @@ export function registerCustodyTools(server: McpServer, userDataPath: string): v
       description:
         'The stored file of a non-Capture Exhibit: images inline, text paged, anything ' +
         'else (PDF, archives) as its metadata and path on disk. Use the capture tools for ' +
-        'a Capture Exhibit.',
+        `a Capture Exhibit. ${WITHHELD_RULE}`,
       inputSchema: z.object({ exhibitId: z.string(), ...pageInput }),
       annotations: READ_ONLY
     },

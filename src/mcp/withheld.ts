@@ -8,6 +8,10 @@ import { failure } from './results'
 // content or a value drawn from it: its page title, a Selector match, a quoted passage, or a count
 // that includes one (#1827). Every tool asks here which Exhibits those are.
 
+export const WITHHELD_RULE =
+  'An Exhibit withheld from analysis is listed with withheldFromAnalysis: true, and its content ' +
+  'is not returned.'
+
 export const WITHHELD_MARK = { withheldFromAnalysis: true } as const
 
 export function withheldIn(caseId: string): ReadonlySet<string> {

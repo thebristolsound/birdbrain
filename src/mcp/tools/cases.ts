@@ -9,7 +9,8 @@ import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
 import { readCaseRevision } from '@main/services/caseRevision'
 import { READ_ONLY, failure, json } from '../results'
-import { withheldIn } from '../withheld'
+import { withheldIn, withoutTitle } from '../withheld'
+import { noteReader } from '../withheldNotes'
 
 export function registerCaseTools(server: McpServer): void {
   server.registerTool(
@@ -29,7 +30,8 @@ export function registerCaseTools(server: McpServer): void {
     {
       description:
         'One Case with the counts its overview shows: Captures, Notes, Tags in use, ' +
-        'extracted data items and selector coverage.',
+        'extracted data items and selector coverage. The last two leave out Captures withheld ' +
+        'from analysis.',
       inputSchema: z.object({ caseId: z.string() }),
       annotations: READ_ONLY
     },
@@ -57,7 +59,20 @@ export function registerCaseTools(server: McpServer): void {
       inputSchema: z.object({ limit: z.number().int().min(1).max(200).default(50) }),
       annotations: READ_ONLY
     },
-    ({ limit }) => json(activityRepo.listRecentActivity(limit))
+    ({ limit }) => {
+      const events = activityRepo.listRecentActivity(limit)
+      const readers = new Map(
+        [...new Set(events.map((event) => event.caseId))].map((id) => [id, noteReader(id)])
+      )
+      return json(
+        events.map((event) => {
+          const read = readers.get(event.caseId)!
+          return event.kind === 'capture'
+            ? withoutTitle(event, read.withheld.has(event.captureId))
+            : { ...event, title: read.name(event.noteId) ?? event.title }
+        })
+      )
+    }
   )
 
   server.registerTool(

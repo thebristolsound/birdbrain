@@ -21,25 +21,30 @@ import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { insertCapture } from '@main/services/db/captureRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
+import { listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { insertExtractedData } from '@main/services/db/extractedDataRepo'
 import { resetInstallationId } from '@main/services/installationId'
 import { resetSigningKey } from '@main/services/signingKey'
 import { getStorageRoot } from '@main/services/storage'
 import { createBirdbrainServer } from '../../src/mcp/server'
 import { MAX_IMAGE_BYTES, page, storedFilePath } from '../../src/mcp/results'
+import { WITHHELD_RULE } from '../../src/mcp/withheld'
 import { startReadOnly, withReadConnection } from '../../src/mcp/session'
 import { readCaseRevision } from '@main/services/caseRevision'
 import { getCaseInventory } from '@main/services/exhibits'
 import type { CaseInventory, InventoryExhibitRow } from '@shared/types'
 import {
+  MARKERS,
   MCP_MHTML_BODY,
   MCP_PAGE_TEXT,
   MCP_TEXT_FILE,
   clearWithheld,
   seedCaseAwaitingRenumber,
+  seedMarkedExhibits,
   seedMcpUserData,
   withhold,
   writeUserData,
+  type MarkedExhibits,
   type McpCase
 } from '../helpers/mcpCase'
 
@@ -232,7 +237,7 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
       "One Capture's acquisition record (headers, TLS chain, operator, tool versions, " +
         'manifest position), Tags, matching selectors, favourite, annotations and pinned ' +
         'Wayback snapshots. Notes and extracted data have their own tools. Page content is ' +
-        'read with get_capture_text, get_capture_html and get_capture_screenshot.'
+        `read with get_capture_text, get_capture_html and get_capture_screenshot. ${WITHHELD_RULE}`
     )
     expect(description('get_manifest')).toContain(
       'its entries, the chain verdict and the key that applies to each segment. No ' +
@@ -839,5 +844,257 @@ describe('Birdbrain MCP server and Exhibits withheld from analysis (#1827)', () 
 
   it('returns the Manifest as signed', async () => {
     expect(await data('get_manifest', { caseId: fixture.caseId })).toEqual(manifestBefore)
+  })
+})
+
+// The audit the issue asks for: every registered tool, called with arguments that reach a
+// withheld Capture and a withheld file, their Notes and each piece of their content.
+describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit (#1827)', () => {
+  let tempDir: string
+  let fixture: McpCase
+  let marked: MarkedExhibits
+  let rpc: Awaited<ReturnType<typeof connect>>
+  const { call, data, start, stop } = mcpClient()
+  const address = 'https://marked.example.com/a'
+  type Row = Record<string, unknown>
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-mcp-marked-'))
+    fixture = await seedMcpUserData(tempDir)
+    marked = await seedMarkedExhibits(tempDir, fixture)
+    rpc = await start(tempDir)
+    await writeUserData(tempDir, () => {
+      withhold(fixture.caseId, marked.captureId)
+      withhold(fixture.caseId, marked.fileId)
+    })
+  })
+
+  afterAll(async () => {
+    await stop()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  // Every tool's answers as one text, by tool name.
+  async function answers(): Promise<Record<string, string>> {
+    const { caseId, captureId: otherId } = fixture
+    const { captureId, fileId, ...notes } = marked
+    const targets = [
+      { targetType: 'capture', targetId: captureId },
+      { targetType: 'note', targetId: marked.pin },
+      { targetType: 'note', targetId: marked.titled }
+    ]
+    const queries = Object.values(MARKERS).map((query) => ({ caseId, query }))
+    const requests: Record<string, Array<Record<string, unknown>>> = {
+      get_capture: [{ captureId }, { captureId: otherId }],
+      get_capture_html: [{ captureId }],
+      get_capture_screenshot: [{ captureId }],
+      get_capture_text: [{ captureId }],
+      get_case: [{ caseId }],
+      get_case_revision: [{ caseId }],
+      get_exhibit_file: [{ exhibitId: fileId }, { exhibitId: captureId }],
+      get_manifest: [{ caseId }],
+      get_note: Object.values(notes).map((noteId) => ({ noteId })),
+      list_captures: [{ caseId }],
+      list_cases: [{}],
+      list_exhibits: [{ caseId }],
+      list_extracted_data: [
+        { caseId },
+        { caseId, category: 'handle' },
+        { caseId, category: 'handle', subcategory: 'forum' }
+      ],
+      list_notes: [{ caseId }],
+      list_selectors: [{ caseId }],
+      list_tags: [{ caseId }],
+      list_wayback_refs: [{ caseId }],
+      note_backlinks: targets.map((target) => ({ caseId, ...target })),
+      note_graph: [{ caseId }],
+      recent_activity: [{ limit: 200 }],
+      search_captures: queries,
+      search_extracted_data: queries,
+      search_notes: [...queries, { caseId, query: 'Compare' }, { caseId, query: 'reading' }],
+      verify_capture: [{ captureId }],
+      verify_exhibit: [
+        { caseId, exhibitId: captureId },
+        { caseId, exhibitId: fileId }
+      ]
+    }
+    expect(Object.keys(requests).sort()).toEqual(TOOLS)
+    const out: Record<string, string> = {}
+    for (const [name, calls] of Object.entries(requests)) {
+      const results: string[] = []
+      for (const args of calls) results.push(JSON.stringify(await call(name, args)))
+      out[name] = results.join('\n')
+    }
+    return out
+  }
+
+  const holding = (given: Record<string, string>, marker: string): string[] =>
+    Object.keys(given).filter((name) => given[name].includes(marker))
+
+  it('returns no marker from any tool', async () => {
+    const given = await answers()
+    for (const [content, marker] of Object.entries(MARKERS)) {
+      expect(holding(given, marker), content).toEqual([])
+    }
+  })
+
+  it('takes the passage and the finding out of an anchor, and keeps the Note', async () => {
+    const { caseId } = fixture
+    const { captureId, quoted, extracted, matched } = marked
+    const notes = await data<Row[]>('list_notes', { caseId })
+    const note = (id: string) => notes.find((row) => row.id === id)
+    const finding = { kind: 'finding', captureId }
+
+    expect(note(quoted)).toMatchObject({ title: 'Quoted', body: 'My reading' })
+    expect(note(quoted)?.anchor).toEqual({ kind: 'text', captureId, textOffset: 9 })
+    expect(note(extracted)?.anchor).toEqual({
+      ...finding,
+      finding: 'extractedData',
+      category: 'handle',
+      subcategory: 'forum'
+    })
+    expect(note(matched)?.anchor).toEqual({ ...finding, finding: 'selectorMatch' })
+    expect(await data('get_note', { noteId: quoted })).toMatchObject({
+      anchor: { kind: 'text', captureId, textOffset: 9 }
+    })
+  })
+
+  it('names the Capture by its address in a Note title Birdbrain copied from the page', async () => {
+    const { titled, quoteTitled } = marked
+    expect(await data('get_note', { noteId: titled })).toMatchObject({ title: address })
+    expect(await data('get_note', { noteId: quoteTitled })).toMatchObject({
+      title: `Quote - ${address}`
+    })
+  })
+
+  it('prints the citation for a Mention of it, in every text that holds one', async () => {
+    const { caseId, captureId: otherId } = fixture
+    const { captureId, pin, titled, mentioning, mentioningPin } = marked
+    const { exhibitCitation } = await data('get_capture', { captureId })
+    const text =
+      `Compare @Exhibit ${String(exhibitCitation)}, @Pin 1 \u00b7 marked.example.com ` +
+      `and @${address}; once @note`
+
+    const note = await data<{ body: string; references: Row[] }>('get_note', {
+      noteId: mentioning
+    })
+    expect(note.body).toBe(text)
+    expect(note.references).toEqual([
+      expect.objectContaining({
+        targetId: captureId,
+        label: null,
+        resolved: true,
+        withheldFromAnalysis: true
+      }),
+      expect.objectContaining({ targetId: pin, label: '' }),
+      expect.objectContaining({ targetId: titled, label: address }),
+      expect.objectContaining({ resolved: false, label: null })
+    ])
+    expect(note.references.filter((row) => 'withheldFromAnalysis' in row)).toHaveLength(1)
+
+    const backlinks = await data<Row[]>('note_backlinks', {
+      caseId,
+      targetType: 'capture',
+      targetId: captureId
+    })
+    expect(backlinks.map((row) => [row.noteId, row.snippet]).sort()).toEqual(
+      [
+        [mentioning, text],
+        [mentioningPin, text]
+      ].sort()
+    )
+
+    const { annotations } = await data<{ annotations: { pins: Row[] } }>('get_capture', {
+      captureId: otherId
+    })
+    expect(annotations.pins).toEqual([
+      expect.objectContaining({ id: mentioningPin, body: text, bodyDoc: expect.any(String) })
+    ])
+  })
+
+  it('names it by its address in recent activity', async () => {
+    const events = await data<Row[]>('recent_activity', { limit: 200 })
+    const { captureId, pin, titled, mentioningPin } = marked
+    expect(events.filter((event) => 'withheldFromAnalysis' in event)).toEqual([
+      expect.objectContaining({
+        captureId,
+        title: null,
+        url: address,
+        withheldFromAnalysis: true
+      })
+    ])
+    const noteTitle = (id: string) => events.find((event) => event.noteId === id)?.title
+    expect(noteTitle(pin)).toBe('Pin 1 \u00b7 marked.example.com')
+    expect(noteTitle(titled)).toBe(address)
+    // A pin on a Capture that is not withheld keeps that Capture's title.
+    expect(noteTitle(mentioningPin)).toBe('Pin 1 \u00b7 Page')
+  })
+
+  it('tells the agent the rule, in the instructions and with each content tool', async () => {
+    expect(rpc.instructions).toContain(WITHHELD_RULE)
+    const { result } = await rpc.request('tools/list', {})
+    const tools = (result?.tools ?? []) as Array<{ name: string; description: string }>
+    const stating = tools.filter((t) => t.description.includes(WITHHELD_RULE)).map((t) => t.name)
+    expect(stating.sort()).toEqual([
+      'get_capture',
+      'get_capture_html',
+      'get_capture_screenshot',
+      'get_capture_text',
+      'get_exhibit_file',
+      'list_captures',
+      'list_exhibits',
+      'list_extracted_data',
+      'search_captures',
+      'search_extracted_data',
+      'search_notes'
+    ])
+  })
+
+  // A stored body this build cannot read may still name the page, so its text is not given.
+  it('gives no text for a Note whose stored body it cannot check', async () => {
+    const { mentioning } = marked
+    const damage = (bodyDoc: string) =>
+      writeUserData(tempDir, () => {
+        getDb().prepare('UPDATE notes SET body_doc = ? WHERE id = ?').run(bodyDoc, mentioning)
+      })
+    const stored = await writeUserData(
+      tempDir,
+      () =>
+        getDb().prepare('SELECT body_doc FROM notes WHERE id = ?').pluck().get(mentioning) as string
+    )
+    await damage(stored.slice(0, -1))
+    const { body } = await data('get_note', { noteId: mentioning })
+    await damage(stored)
+
+    expect(body).toBe(
+      '[Text not shown: this version of Birdbrain cannot check it for Exhibits withheld from ' +
+        'analysis]'
+    )
+  })
+
+  // Last, since it clears the flags: the requests above reach everything they are to guard.
+  it('returns every marker once the flags are cleared', async () => {
+    await writeUserData(tempDir, () => {
+      for (const flag of listWithheldFlags(fixture.caseId)) clearWithheld(flag)
+    })
+    const given = await answers()
+    for (const [content, marker] of Object.entries(MARKERS)) {
+      expect(holding(given, marker), content).not.toEqual([])
+    }
+    expect(holding(given, MARKERS.title)).toEqual(
+      expect.arrayContaining([
+        'get_capture',
+        'get_note',
+        'list_captures',
+        'list_exhibits',
+        'list_notes',
+        'note_backlinks',
+        'recent_activity',
+        'search_captures',
+        'search_notes',
+        'verify_capture',
+        'verify_exhibit'
+      ])
+    )
   })
 })

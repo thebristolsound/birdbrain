@@ -212,6 +212,38 @@ describe('adding a tag', () => {
     expect(applyToNote).not.toHaveBeenCalled()
   })
 
+  it.each([1, 2])(
+    'adds nothing for a name this Operator has on the note, with %i more tags of that name listed',
+    async (count) => {
+      onNote = [tag('evidence')]
+      const twins = ['t-dana', 't-lind'].slice(0, count)
+      allTags.push(...twins.map((id) => ({ id, name: 'evidence' })))
+      renderRow()
+      await waitFor(() => expect(pills()).toEqual(['evidence']))
+      await typeAndEnter('evidence')
+      expect(screen.getByText('evidence is already on this Note.')).toBeTruthy()
+      expect(applyToNote).not.toHaveBeenCalled()
+
+      // A listed one can still be picked.
+      expect(options()).toEqual(twins.map(() => 'evidence'))
+      fireEvent.click(screen.getAllByTestId('note-tag-option')[0])
+      await waitFor(() =>
+        expect(applyToNote).toHaveBeenCalledExactlyOnceWith({ noteId: 'n1', tagId: 't-dana' })
+      )
+    }
+  )
+
+  it('applies a listed tag spelled as typed over one on the note in another case', async () => {
+    onNote = [tag('evidence')]
+    allTags.push({ id: 't-upper', name: 'Evidence' })
+    renderRow()
+    await waitFor(() => expect(pills()).toEqual(['evidence']))
+    await typeAndEnter('Evidence')
+    await waitFor(() =>
+      expect(applyToNote).toHaveBeenCalledExactlyOnceWith({ noteId: 'n1', tagId: 't-upper' })
+    )
+  })
+
   it('says that the Capture gets the tag too, only when the note has one', async () => {
     const { unmount } = renderRow()
     await openPicker()

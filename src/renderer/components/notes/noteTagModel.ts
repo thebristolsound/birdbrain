@@ -23,10 +23,11 @@ export type TypedTag =
   | { do: 'apply'; params: { tagId: string } | { name: string } }
 
 /**
- * Main looks a name up among this installation's tags only, so a name that one listed tag has is
- * sent as that tag's id: by name, another member's tag would get a second one beside it. Several
- * tags of the name go by name, which takes this installation's own first. An exact spelling comes
- * before one that differs in case, as in main.
+ * A name this Operator has on the note already is refused, also when another listed tag has it: that
+ * one can still be picked. Main looks a name up among this installation's tags only, so a name that
+ * one listed tag has is sent as that tag's id: by name, another member's tag would get a second one
+ * beside it. Several tags of the name go by name: main takes this installation's own, and creates
+ * one when none of them is. An exact spelling comes before one that differs in case, as in main.
  */
 export function typedTag(typed: string, listed: Tag[], applied: Tag[]): TypedTag {
   const name = typed.trim()
@@ -34,11 +35,11 @@ export function typedTag(typed: string, listed: Tag[], applied: Tag[]): TypedTag
   const exact = (tag: Tag) => tag.name === name
   const loose = (tag: Tag) => tag.name.toLowerCase() === name.toLowerCase()
   for (const same of [exact, loose]) {
+    const held = applied.find(same)
+    if (held) return { do: 'refuse', tag: held }
     const matches = listed.filter(same)
     if (matches.length === 1) return { do: 'apply', params: { tagId: matches[0].id } }
     if (matches.length > 1) return { do: 'apply', params: { name } }
-    const held = applied.find(same)
-    if (held) return { do: 'refuse', tag: held }
   }
   return { do: 'apply', params: { name } }
 }

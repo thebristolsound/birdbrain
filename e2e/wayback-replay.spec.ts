@@ -1,5 +1,5 @@
 import type { ElectronApplication, Page } from '@playwright/test'
-import { mkdtemp, rm } from 'fs/promises'
+import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { BirdbrainAPI } from '@shared/birdbrainApi'
@@ -9,6 +9,7 @@ import { createCase, mhtmlPage, seedCapture, serverToken } from './fixtures/seed
 import {
   archivedTitle,
   MOVES,
+  OFF_LIST_IMAGE,
   replayUrl,
   SNAPSHOTS,
   startWaybackFixture,
@@ -156,6 +157,72 @@ async function clickInReplay(
   )
 }
 
+// Reports that it ran by message, because a sandboxed preload has no `fs`.
+const PROBE_PRELOAD = `require('electron').ipcRenderer.send('probe-preload-ran')`
+
+interface GuestRecord {
+  /** The guests that were asked for with unsafe preferences. */
+  asked: number
+  /** How many times the probe preload ran in one. */
+  preloadRan: number
+  /** How each request for the off-list image ended: its error, or null when it was answered. */
+  imageRequests: (string | null)[]
+}
+
+/**
+ * Asks for every guest from now on with a preload and with Node in reach, ahead of the app's own
+ * handler, and records what comes of it. The app sets no completion listener on the replay
+ * session, so the two below replace none. It does set `onBeforeRequest`, the filter under test,
+ * and Electron keeps one listener for each event: setting that here would switch the filter off.
+ */
+async function recordGuests(app: ElectronApplication, preload: string): Promise<void> {
+  await app.evaluate(
+    ({ BrowserWindow, ipcMain, session }, { partition, image, preload }) => {
+      const record: GuestRecord = { asked: 0, preloadRan: 0, imageRequests: [] }
+      Object.assign(globalThis, { guestRecord: record })
+      const [{ webContents: host }] = BrowserWindow.getAllWindows()
+      host.prependListener('will-attach-webview', (_event, preferences) => {
+        record.asked += 1
+        Object.assign(preferences, {
+          preload,
+          nodeIntegration: true,
+          contextIsolation: false,
+          sandbox: false
+        })
+      })
+      ipcMain.on('probe-preload-ran', () => {
+        record.preloadRan += 1
+      })
+      const { webRequest } = session.fromPartition(partition)
+      webRequest.onCompleted(({ url }) => {
+        if (url === image) record.imageRequests.push(null)
+      })
+      webRequest.onErrorOccurred(({ url, error }) => {
+        if (url === image) record.imageRequests.push(error)
+      })
+    },
+    { partition: WAYBACK_PARTITION, image: OFF_LIST_IMAGE, preload }
+  )
+}
+
+const guestRecord = (app: ElectronApplication): Promise<GuestRecord> =>
+  app.evaluate(() => (globalThis as unknown as { guestRecord: GuestRecord }).guestRecord)
+
+/** Runs `script` in the archived page's own world and returns its value. */
+async function runInReplay(app: ElectronApplication, script: string): Promise<unknown> {
+  return app.evaluate(
+    async ({ webContents, session }, { partition, script }) => {
+      const replay = session.fromPartition(partition)
+      const guest = webContents
+        .getAllWebContents()
+        .find((wc) => wc.getType() === 'webview' && wc.session === replay)
+      if (!guest) throw new Error('No replay guest')
+      return guest.executeJavaScript(script)
+    },
+    { partition: WAYBACK_PARTITION, script }
+  )
+}
+
 test.describe('Wayback lookup and replay', () => {
   test('looks up, compares two live guests and pins the chosen snapshot', async ({
     electronApp,
@@ -224,5 +291,52 @@ test.describe('Wayback lookup and replay', () => {
       (url) => !url.startsWith('https://web.archive.org/web/') && !url.endsWith('/favicon.ico')
     )
     expect(outside).toEqual([])
+  })
+
+  test('gives the archived page no preload, no Node and no other host', async ({
+    electronApp,
+    page,
+    archive
+  }) => {
+    test.setTimeout(90000)
+    const dir = await mkdtemp(join(tmpdir(), 'birdbrain-probe-preload-'))
+    try {
+      const preload = join(dir, 'probe.js')
+      await writeFile(preload, PROBE_PRELOAD)
+      await recordGuests(electronApp, preload)
+      await selectOlderSnapshot(electronApp, page, archive)
+
+      const globals = `({
+        heading: document.querySelector('h1').textContent,
+        process: typeof process,
+        birdbrain: typeof window.birdbrain
+      })`
+      expect(await runInReplay(electronApp, globals)).toEqual({
+        heading: archivedTitle(OLDER),
+        process: 'undefined',
+        birdbrain: 'undefined'
+      })
+
+      // The image of each of the two snapshots opened, refused inside the app: the fixture answers
+      // for that host too, and would have recorded it.
+      const imageRequests = async () => (await guestRecord(electronApp)).imageRequests
+      const refused = 'net::ERR_BLOCKED_BY_CLIENT'
+      await expect.poll(imageRequests).toEqual([refused, refused])
+
+      // The count can leave out a refusal that comes as the page commits (#2453), so the page asks
+      // once more now that it has loaded. That one always counts.
+      await runInReplay(electronApp, `void (new Image().src = '${OFF_LIST_IMAGE}')`)
+      await expect.poll(imageRequests).toEqual([refused, refused, refused])
+      await expect(page.getByTestId('wayback-blocked-count')).toContainText(
+        /Birdbrain blocked at least (1 request|2 requests)/
+      )
+      expect(archive.pageRequests).not.toContain(OFF_LIST_IMAGE)
+
+      const { asked, preloadRan } = await guestRecord(electronApp)
+      expect(asked).toBeGreaterThanOrEqual(3)
+      expect(preloadRan).toBe(0)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -12,8 +12,9 @@ import {
 } from '../../helpers/streamedExportCase'
 
 // The export's peak memory stays well below the size of the file it writes, for page archives
-// (#932) and for the screenshots the report and a Working Copy show (#2304). The measure is Linux's high-water mark of this process's resident memory, restarted just before
-// the export, so a peak the process reached earlier is not counted as the export's.
+// (#932) and for the screenshots the report and a Working Copy show (#2304). The measure is
+// Linux's high-water mark of this process's resident memory, restarted just before the export,
+// so a peak the process reached earlier is not counted as the export's.
 
 // One memory figure of this process, in bytes: VmRSS is what is resident now, VmHWM the most
 // that has been resident since the mark was last restarted.
@@ -74,6 +75,7 @@ describe('streamed export memory', () => {
     expect(packageBytes).toBeGreaterThan(4 * 32 * MiB)
     expect(grewBytes).toBeLessThan(packageBytes / 3)
   })
+
   onLinux.each([
     ['an Evidence Package', { format: 'zip', exportClass: 'evidence' }],
     ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }],

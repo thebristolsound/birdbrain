@@ -7,10 +7,16 @@ import {
   type CdpClientOptions
 } from '@main/services/launchedBrowser/cdpClient'
 import type { CdpResult, CookieParam } from '@main/services/launchedBrowser/commands'
+import {
+  commandLineReader,
+  switchesRefusal,
+  type ReadCommandLine
+} from '@main/services/launchedBrowser/commandLine'
 import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
 import { identifyBrowser } from '@main/services/launchedBrowser/identify'
 import { buildLaunchArgs, type LaunchArgsInput } from '@main/services/launchedBrowser/launchArgs'
 import {
+  closeRefused,
   defaultSpawn,
   isReadable,
   isWritable,
@@ -23,9 +29,10 @@ import { openPersonaProfile, type PersonaProfile } from '@main/services/launched
 // The seeding launch (spec, "Cookie seeding from the Persona import"; #1833), the one launch the
 // ruling of 2026-10-11 lets run outside a Capture Session. It starts the browser on the Persona's
 // profile with the launch list for the Egress and `--no-startup-window`, so it opens no window and
-// loads no page, writes the cookies with `Storage.setCookies`, and ends with `Browser.close`, which
-// writes them to disk (probe P14). It sends no command that reads a cookie, and it puts no cookie
-// value in an error, a log line or a file.
+// loads no page, checks on Linux that nothing added a switch (commandLine.ts), writes the cookies
+// with `Storage.setCookies`, and ends with `Browser.close`, which writes them to disk (probe P14).
+// It sends no command that reads a cookie, and it puts no cookie value in an error, a log line or
+// a file.
 
 export const SEEDING_TIMEOUTS = {
   connectMs: LAUNCHER_TIMEOUTS.connectMs,
@@ -53,6 +60,8 @@ export interface SeedingDeps {
   spawn?: SpawnBrowser
   // The known-answer suite passes its own builder.
   buildArgs?: (input: LaunchArgsInput) => string[]
+  // Reads the browser process's command line; null leaves it unchecked, as on Windows.
+  readCommandLine?: ReadCommandLine | null
   openPersonaProfile?: (
     sessionDataPath: string,
     personaId: string,
@@ -131,6 +140,7 @@ export async function seedPersonaProfile(
   const {
     spawn = defaultSpawn,
     buildArgs = buildLaunchArgs,
+    readCommandLine = commandLineReader(),
     openPersonaProfile: openPersona = openPersonaProfile,
     connect = createCdpClient
   } = deps
@@ -201,6 +211,26 @@ export async function seedPersonaProfile(
         identification.message,
         identification.code === 'unrecognized' ? 'BROWSER_UNRECOGNIZED' : 'BROWSER_BELOW_FLOOR'
       )
+    }
+
+    if (readCommandLine) {
+      const refusal = await switchesRefusal({
+        label,
+        args,
+        askProcesses: async () => {
+          const { processInfo } = await client.send(
+            'SystemInfo.getProcessInfo',
+            {},
+            { timeoutMs: timeouts.connectMs }
+          )
+          return processInfo
+        },
+        readCommandLine
+      })
+      if (refusal) {
+        await closeRefused(client, exited, timeouts.closeMs)
+        throw refusal
+      }
     }
 
     // One cookie per command, so a refusal names its line: the browser answers a command with an

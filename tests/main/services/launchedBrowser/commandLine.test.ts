@@ -1,0 +1,215 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { spawn, type ChildProcess } from 'child_process'
+import { readFileSync, realpathSync } from 'fs'
+import {
+  commandLineReader,
+  readProcCommandLine,
+  switchesRefusal,
+  type CommandLine
+} from '@main/services/launchedBrowser/commandLine'
+
+const PID = 4242
+const SET = [
+  '--user-data-dir=/home/op/Birdbrain Data/session/chromium',
+  '--remote-debugging-pipe',
+  '--no-first-run',
+  '--proxy-server=socks5://127.0.0.1:9050',
+  'about:blank'
+]
+const ADVICE =
+  'Birdbrain closed it. Choose the browser program itself in Settings → Capture, not a launcher ' +
+  'that adds switches.'
+
+// The refusal for a browser process whose command line is `line`, or that throws it.
+async function refusalOf(line: CommandLine | Error, processInfo?: unknown) {
+  const asked: number[] = []
+  const refusal = await switchesRefusal({
+    label: 'Chromium',
+    args: SET,
+    askProcesses: async () => processInfo ?? [{ type: 'browser', id: PID, cpuTime: 0 }],
+    readCommandLine: (pid) => {
+      asked.push(pid)
+      if (line instanceof Error) throw line
+      return line
+    }
+  })
+  const code = (refusal as { code?: unknown } | null)?.code
+  return { code, message: refusal?.message, passed: refusal === null, asked }
+}
+
+// The two forms a running browser shows: its arguments apart, and joined by spaces once it has
+// named its process after them.
+const FORMS: Array<[string, (args: string[]) => CommandLine]> = [
+  ['apart', (args) => ({ args })],
+  ['joined', (args) => ({ joined: args.join(' ') })]
+]
+
+const added = (said: string) => ({
+  code: 'BROWSER_SWITCHES_ADDED',
+  message: `Chromium started with more than the switches Birdbrain set: ${said}. ${ADVICE}`
+})
+
+describe.each(FORMS)('switchesRefusal, arguments %s', (_, line) => {
+  it("passes a command line that holds Birdbrain's arguments and nothing else", async () => {
+    expect(await refusalOf(line(SET))).toMatchObject({ passed: true, asked: [PID] })
+  })
+
+  it.each([
+    ['in front', ['--load-extension=/home/op/secret-ext', ...SET]],
+    ['behind', [...SET, '--load-extension=/home/op/secret-ext']],
+    ['between', [...SET.slice(0, 2), '--load-extension=/home/op/secret-ext', ...SET.slice(2)]]
+  ])('refuses a switch added %s, naming it without its value', async (_where, args) => {
+    expect(await refusalOf(line(args))).toMatchObject(added('--load-extension'))
+  })
+
+  it('names each added switch once, in the order found', async () => {
+    const extra = ['--password-store=basic', '-incognito', '--password-store=gnome-libsecret']
+    expect(await refusalOf(line([...extra, ...SET]))).toMatchObject(
+      added('--password-store, -incognito')
+    )
+  })
+
+  it.each([
+    ['with the same value', '--proxy-server=socks5://127.0.0.1:9050'],
+    ['with another value', '--proxy-server=http://op:hunter2@10.0.0.9:3128'],
+    ['with a longer value', '--proxy-server=socks5://127.0.0.1:90501']
+  ])("counts a repeat of Birdbrain's own switch %s as added", async (_value, repeat) => {
+    expect(await refusalOf(line([repeat, ...SET]))).toMatchObject(added('--proxy-server'))
+  })
+
+  it.each([
+    [['https://a.test/?token=hunter2'], 'text that is not a switch'],
+    [['about:blank'], 'text that is not a switch'],
+    [['--'], 'text that is not a switch'],
+    [[''], 'text that is not a switch'],
+    [['--no-sandbox', 'https://a.test/?token=hunter2'], '--no-sandbox, text that is not a switch']
+  ])('describes added text that is no switch, and does not quote it: %j', async (extra, said) => {
+    expect(await refusalOf(line([...SET, ...extra]))).toMatchObject(added(said))
+  })
+
+  it.each([
+    ["one of Birdbrain's own arguments missing", SET.slice(1)],
+    ['one missing and one added', ['--no-sandbox', ...SET.slice(1)]],
+    ['one cut short', [...SET.slice(0, -1), 'about:blan']],
+    ['no argument', []]
+  ])('does not pass a command line with %s', async (_what, args) => {
+    expect(await refusalOf(line(args))).toMatchObject({
+      code: 'BROWSER_SWITCHES_UNCHECKED',
+      message:
+        'Birdbrain could not check the switches Chromium started with: its command line lacks ' +
+        `a switch Birdbrain set. ${ADVICE}`
+    })
+  })
+})
+
+describe('switchesRefusal', () => {
+  it('does not show any part of an added value that holds a space', async () => {
+    const extra = '--load-extension=/home/op/case notes/ext'
+    expect(await refusalOf({ args: [extra, ...SET] })).toMatchObject(added('--load-extension'))
+    expect(await refusalOf({ joined: [extra, ...SET].join(' ') })).toMatchObject(
+      added('--load-extension, text that is not a switch')
+    )
+  })
+
+  it('does not pass a command line it cannot read', async () => {
+    expect(await refusalOf(new Error('EACCES: permission denied'))).toMatchObject({
+      code: 'BROWSER_SWITCHES_UNCHECKED',
+      message:
+        'Birdbrain could not check the switches Chromium started with: its command line could ' +
+        'not be read (EACCES: permission denied). Birdbrain closed it.'
+    })
+  })
+
+  it.each([
+    ['no browser entry', [{ type: 'renderer', id: PID }]],
+    ['a list that is not one', {}],
+    ['an empty list', []],
+    ['an id that is no process id', [{ type: 'browser', id: 0 }]],
+    ['an id that is text', [{ type: 'browser', id: '../1' }]]
+  ])('does not pass a reply with %s, and reads nothing', async (_, processInfo) => {
+    expect(await refusalOf({ args: SET }, processInfo)).toMatchObject({
+      code: 'BROWSER_SWITCHES_UNCHECKED',
+      message:
+        'Birdbrain could not check the switches Chromium started with: it named no browser ' +
+        'process. Birdbrain closed it.',
+      asked: []
+    })
+  })
+
+  it('does not pass a browser that does not answer the question', async () => {
+    const refusal = await switchesRefusal({
+      label: 'Chromium',
+      args: SET,
+      askProcesses: async () => {
+        throw new Error('SystemInfo.getProcessInfo was not answered within 20 ms')
+      },
+      readCommandLine: () => ({ args: SET })
+    })
+    expect(refusal).toMatchObject({
+      code: 'BROWSER_SWITCHES_UNCHECKED',
+      message:
+        'Birdbrain could not check the switches Chromium started with: ' +
+        'SystemInfo.getProcessInfo was not answered within 20 ms. Birdbrain closed it.'
+    })
+  })
+})
+
+describe('commandLineReader', () => {
+  it('reads the command line on Linux alone', () => {
+    expect(commandLineReader('linux')).toBe(readProcCommandLine)
+    expect(commandLineReader('win32')).toBeNull()
+    expect(commandLineReader('darwin')).toBeNull()
+  })
+})
+
+describe.skipIf(process.platform !== 'linux')('readProcCommandLine', () => {
+  let child: ChildProcess | undefined
+
+  afterEach(() => {
+    child?.kill('SIGKILL')
+    child = undefined
+  })
+
+  // A shell that waits for its input, under the arguments given. `argv0` is the program name its
+  // command line starts with.
+  async function running(args: string[], argv0?: string): Promise<number> {
+    child = spawn('/bin/sh', args, { argv0, stdio: ['pipe', 'pipe', 'ignore'] })
+    // Its first output comes from the program itself, so the command line is the final one.
+    child.stdin?.write('echo up\n')
+    await new Promise((resolve) => child?.stdout?.once('data', resolve))
+    return child.pid as number
+  }
+
+  it("reads a running process's arguments as they were passed", async () => {
+    const args = ['-s', '--', '--name=two words', '', 'ünïcode', '']
+    expect(readProcCommandLine(await running(args))).toEqual({ args })
+  })
+
+  // Chromium 149 and 159 overwrite their arguments with one text, the path of the program file and
+  // the arguments joined by spaces, wherever the environment names a session bus.
+  it('reads the arguments of a process that named itself after them as one text', async () => {
+    const program = realpathSync('/bin/sh')
+    expect(readProcCommandLine(await running([], `${program} --name=two words --last`))).toEqual({
+      joined: '--name=two words --last'
+    })
+  })
+
+  it('reads no argument from a process with none, or with a name it cannot place', async () => {
+    expect(readProcCommandLine(await running([]))).toEqual({ args: [] })
+    child?.kill('SIGKILL')
+    expect(readProcCommandLine(await running([], 'other --name'))).toEqual({ args: [] })
+  })
+
+  it('throws for an empty command line, as a process that has exited shows', async () => {
+    const pid = await running([])
+    // Stopped by a signal while this process has not yet collected it, it is a zombie.
+    process.kill(pid, 'SIGKILL')
+    const deadline = Date.now() + 5_000
+    while (readFileSync(`/proc/${pid}/cmdline`, 'utf8') !== '' && Date.now() < deadline);
+    expect(() => readProcCommandLine(pid)).toThrow('it is empty')
+  })
+
+  it('throws for a process that does not exist', () => {
+    expect(() => readProcCommandLine(2 ** 30)).toThrow('ENOENT')
+  })
+})

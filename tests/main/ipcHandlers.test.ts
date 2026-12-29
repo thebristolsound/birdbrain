@@ -4939,7 +4939,10 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
       sessionDataPath: userDataPath,
       readSettings: () => ({ operatorName: 'Matt', egress: { kind: 'direct' } }),
       saveVersion: () => {},
-      launch: (request) => launchBrowser(request, { spawn: fakeBrowser().spawn }),
+      launch: (request) => {
+        const { spawn, readCommandLine } = fakeBrowser()
+        return launchBrowser(request, { spawn, readCommandLine })
+      },
       prepareEgress: (setting, label) =>
         prepareEgressChecks(setting, label, { connect: async () => {} }),
       subscribeEgressChange: () => () => {}

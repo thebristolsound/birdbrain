@@ -859,9 +859,10 @@ it. Recover in this order, and stop at the first step that fails:
    re-apply them through the write path and go to step 3, since a `labeled` event will not
    re-run `ci.yml` but the next push will.
 2. Have the implementer push to the head branch to re-drive CI, over the git credential the
-   checkout carries (ADR-0026). With no fix owed, it pushes one empty commit
-   (`git commit --allow-empty -F <file>`) and regenerates the Verification block at the new head
-   (ADR-0018). You do not push it yourself (ADR-0006). If the push fails, report the failure and
+   checkout carries (ADR-0026). With no fix owed, it makes one empty commit
+   (`git commit --allow-empty -F <file>`), runs `pnpm preflight` at it, because its stop hook
+   takes no carried block, and pushes. You put the new Verification block in the PR body, and you
+   do not push the branch yourself (ADR-0006). If the push fails, report the failure and
    stop. A branch that never landed means the old all-`skipping` result is still the only result,
    and acting on it is what this whole section exists to prevent.
 3. Re-read head: `gh api repos/thebristolsound/birdbrain/pulls/<n> --jq .head.sha`. It must

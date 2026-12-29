@@ -38,10 +38,10 @@ For each, read the final pre-pass verdict and whether a record exists. Each comm
 per match, oldest first, across every page of comments:
 
 ```shell
-# Verdicts, in each heading the pre-pass has used. The last line is the final verdict.
+# Verdicts, by heading. The last line is the final verdict.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
   --jq '.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0:8])
-    | select(.[0]|test("^(\\*\\*|#{2,3} )`?(Review verdict|Reviewer (pre|re)-pass|agent/pre-pass)"; "i"))
+    | select(.[0]|test("^(\\*\\*|#{1,3} )`?((Second )?pre-pass|Review verdict|Reviewer (pre|re)-pass|agent/pre-pass)"; "i"))
     | [.[0], (.[1:]|map(select(test("Verdict:"; "i")))|.[0] // "")] | join(" ") | .[0:240]'
 # Override records. No output means there is none.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \

@@ -83,11 +83,14 @@ const entriesOf = (path: string): Promise<Dirent[]> =>
   read(path, readdir(path, { withFileTypes: true }))
 
 // Whether a file is anywhere under `path`. Empty folders say nothing about what a Case stored.
+// A link counts as what it leads to, and one that leads nowhere is a refusal, not an absence.
 async function holdsFile(path: string): Promise<boolean> {
   if (!(await isFolder(path))) return false
   for (const entry of await entriesOf(path)) {
     if (entry.isFile()) return true
-    if (await holdsFile(join(path, entry.name))) return true
+    const inside = join(path, entry.name)
+    if (!(await read(inside, stat(inside))).isDirectory()) return true
+    if (await holdsFile(inside)) return true
   }
   return false
 }

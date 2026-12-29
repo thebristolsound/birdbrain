@@ -288,6 +288,59 @@ describe('checkStorageFolder', () => {
     )
   })
 
+  // A Case whose every file is a link still holds files (#2338).
+  describe('a Case that holds only linked files', () => {
+    const linkedCase = (): string => {
+      const { id } = createCase({ name: 'Linked' })
+      captureRow(id)
+      const folder = ensureCaseDir(id)
+      for (const name of ['cap-1.mhtml', 'cap-2.mhtml']) {
+        writeFileSync(join(dir, name), 'page')
+        symlinkSync(join(dir, name), join(folder, name))
+      }
+      return id
+    }
+
+    it('refuses a copy that lacks one of them', async () => {
+      const id = linkedCase()
+      mkdirSync(join(next, id))
+      writeFileSync(join(next, id, 'cap-1.mhtml'), 'page')
+      expect((await refusal()).message).toContain(
+        `Linked (${id}): cap-2.mhtml is missing or different`
+      )
+    })
+
+    it('accepts a copy that has them, as files or as links', async () => {
+      const id = linkedCase()
+      copyAll()
+      expect(await checkStorageFolder(next)).toBe(false)
+      rmSync(join(next, id, 'cap-1.mhtml'))
+      writeFileSync(join(next, id, 'cap-1.mhtml'), 'page')
+      expect(await checkStorageFolder(next)).toBe(false)
+    })
+
+    it('finds them when only the new folder has them', async () => {
+      const id = linkedCase()
+      copyAll()
+      rmSync(join(current, id), { recursive: true })
+      expect(await checkStorageFolder(next)).toBe(false)
+    })
+
+    it.each([
+      ['in use', () => current],
+      ['in the new place', () => next]
+    ])('refuses when a link %s leads nowhere', async (_name, root) => {
+      const id = linkedCase()
+      copyAll()
+      const other = root() === current ? next : current
+      rmSync(join(other, id), { recursive: true })
+      for (const name of ['cap-1.mhtml', 'cap-2.mhtml']) rmSync(join(dir, name))
+      const { code, message } = await refusal()
+      expect(code).toBe('STORAGE_FOLDER_UNREADABLE')
+      expect(message).toContain(join(root(), id))
+    })
+  })
+
   it('finds the one bad file among more than one batch', async () => {
     const id = storedCase('Harbour')
     for (let i = 0; i < 80; i++) writeFileSync(join(current, id, `cap-${i}.png`), 'image')
@@ -366,6 +419,16 @@ describe('checkStorageFolder', () => {
     symlinkSync(current, join(dir, 'link'))
     expect(await checkStorageFolder(`${current}/`)).toBe(true)
     expect(await checkStorageFolder(join(dir, 'link'))).toBe(true)
+  })
+
+  it('takes a configured folder that it cannot read for one that did not open', async () => {
+    const id = storedCase('Harbour')
+    rmSync(join(current, id), { recursive: true })
+    const configured = join(dir, 'configured')
+    symlinkSync(configured, configured)
+    await expect(checkStorageFolder(current, configured)).rejects.toThrow(
+      `These can be in ${configured}, which did not open.`
+    )
   })
 
   it('refuses the original folder after a new Capture until it is copied back', async () => {

@@ -42,7 +42,7 @@ export function removeInjectedBirdbrainUi(): void {
   // An embedded frame has a selection of its own (#2168). The walk is the one readableDocuments in
   // selectionBar.ts makes, kept in step by hand: a frame from another site is passed over, not the
   // frames inside it. Chrome does not report an error thrown here to the background, so the capture
-  // would go on with whatever was not cleared yet.
+  // can go on and show what was not cleared.
   const shadowRootsUnder = (root: Document | ShadowRoot): ShadowRoot[] =>
     Array.from(root.querySelectorAll('*')).flatMap((element) => {
       const isHtml = element.namespaceURI === 'http://www.w3.org/1999/xhtml'

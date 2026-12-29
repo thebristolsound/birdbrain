@@ -61,6 +61,7 @@ export default defineConfig({
         'scripts/roadmap/**/*.mjs',
         'scripts/test-reliability/**/*.mjs',
         'scripts/jev-lens/**/*.mjs',
+        'scripts/shared-case-stress/lib/**/*.mjs',
         'scripts/third-party-notices/**/*.mjs'
       ],
       exclude: [

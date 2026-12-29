@@ -56,6 +56,29 @@ The swap is test-only by design. `src/main/services/thumbnails.ts` is a blocking
 
 Two approaches that look simpler do not work. Preloading the prebuilt `libvips-cpp.so` with `LD_PRELOAD` crashes Electron itself, and loading the addon with `RTLD_DEEPBIND` aborts in `free()` because Electron's allocator and the deep-bound library disagree.
 
+## Shared Case stress test
+
+`pnpm stress:shared-case` looks for Shared Case data that gets lost, comes back, or differs between members when several people work at once. It starts three copies of the built app, each with a throwaway profile, puts them in one Shared Case, and has every copy do something at the same moment for 60 steps: capture a page, write, edit or delete a note, add a tag or a pin, delete a capture, or sync. At one step in ten, on average, it kills one copy during a sync and starts it again. It then syncs until no copy fetches anything, and compares each copy with the list of writes the app accepted.
+
+Run `pnpm build` first. On Linux without a display, prefix the command with `xvfb-run -a`. The default run takes under a minute. Each copy uses about 750 MB of memory.
+
+A copy passes when it holds every accepted write with its latest text and nothing that was deleted, every Capture reads `verified`, every other member's pin carries a valid signature, its own Manifest chain is valid, and the standalone verifier's code exits 0 on an Evidence Package exported from it. The checks do not cover:
+
+- the real network: the copies reach each other through the end-to-end tests' loopback bridge, so the run needs no internet and tells you nothing about relays or address changes;
+- the screens: the script calls the same functions the screens call, so it does not see a button that fails or a list that does not refresh;
+- removing a tag, and editing or deleting a pin, which the script never does;
+- the pins a revoked member adds after its revocation, whose signatures no other copy reads;
+- a write that was in progress when the process died, because a kill lands during a sync only;
+- different app versions in one Case.
+
+The options that change what a run covers are `--copies`, `--steps`, `--kill <0-1>`, and `--revoke`, which has the Owner revoke one member halfway through and then checks that nothing crosses in either direction. `--seed` repeats most of an earlier run's choices, but not all, because some depend on what a copy had received by then. `--self-test` damages one copy after a clean run and fails unless the checker reports the damage. `--help` prints the rest.
+
+The command exits 0 with no problems, 1 with problems and 2 when the run could not start or finish. A copy that dies by itself, or does not open again after a kill, ends the run and counts as a problem. It prints the path of `report.json`, which holds the options, the seed, every action with its time and every problem. A run with problems also keeps the copies' profiles and prints their folder. Before you call a problem a defect, run the same options again and read the kept profiles.
+
+An idle Shared Case with two or more copies open keeps signing `merge` entries ([#2769](https://github.com/thebristolsound/birdbrain/issues/2769)). The report counts them in a note and not as a problem.
+
+Nothing starts this command on a schedule or in CI, and it calls no model and files no issue ([ADR-0029](../adr/0029-measure-before-expanding-agent-automation.md)).
+
 ## Test reliability probe
 
 Diff coverage shows that a changed line ran under a test. It does not show that any assertion depends on that line. `pnpm test:reliability` checks the second question for the unit tests, and `.github/workflows/test-reliability.yml` runs it on every pull request that changes `src/`, `extension/src/` or `tests/`. The job is advisory: it writes its report to the job summary and as warning annotations on the diff, exits 0 when it has findings, and fails only when the probe cannot run. It is not a required check, and the dispatch CI read (`.github/scripts/dispatch/checks.sh`) lists it as ignored, so a failed or running probe job neither holds the automated review nor sends the pull request to a fix round.

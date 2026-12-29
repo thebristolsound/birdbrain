@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query'
 import {
   invalidateAfterTagApply,
   invalidateTagCounts,
+  noteTagsForCaseQueryOptions,
   tagCapturesWithAnyQueryOptions,
   tagsQueryOptions
 } from '@renderer/lib/api/tags'
@@ -49,20 +50,45 @@ describe('tag cache invalidation', () => {
 
   // Read off the cache rather than the call list, so this holds whichever keys
   // the function names (#876).
-  it('stales an unrelated capture and every note after an extension apply', () => {
+  it('stales an unrelated capture and the note tags after an extension apply', () => {
     const client = new QueryClient()
     const isStale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
     const keys = [
       tagsQueryOptions.queryKey,
       queryKeys.tagsForCapture('cap-1'),
       queryKeys.tagsForCapture('cap-2'),
-      queryKeys.tagsForNote('note-1')
+      queryKeys.noteTagsForCase('case-1')
     ]
     for (const key of keys) client.setQueryData<unknown>(key, [])
 
     invalidateAfterTagApply(client, 'cap-1')
 
     expect(keys.map(isStale)).toEqual([true, true, true, true])
+  })
+})
+
+describe('noteTagsForCaseQueryOptions (#859)', () => {
+  it('keys by case, under the prefix a note tag write clears', () => {
+    const { queryKey } = noteTagsForCaseQueryOptions('case1')
+
+    expect(queryKey).toEqual(['tags', 'noteTags', 'case1'])
+    expect(queryKey.slice(0, 2)).toEqual([...queryKeys.noteTagsAll])
+  })
+
+  it('is disabled without a case', () => {
+    expect(noteTagsForCaseQueryOptions('').enabled).toBe(false)
+    expect(noteTagsForCaseQueryOptions('case1').enabled).toBe(true)
+  })
+
+  it('asks main for the note tags of the case', async () => {
+    const byNote = { n1: [{ id: 't1', name: 'evidence', color: '#336699' }] }
+    const noteTagsForCase = vi.fn(async () => byNote)
+    fakeBridge({ tags: { noteTagsForCase } })
+
+    await expect(
+      new QueryClient().fetchQuery(noteTagsForCaseQueryOptions('case1'))
+    ).resolves.toEqual(byNote)
+    expect(noteTagsForCase).toHaveBeenCalledExactlyOnceWith('case1')
   })
 })
 

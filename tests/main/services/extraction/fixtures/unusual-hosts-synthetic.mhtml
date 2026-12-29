@@ -1,0 +1,45 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://www.example.net/unusual-hosts
+Subject: Unusual Host Forms
+Date: Tue, 29 Dec 2026 10:00:00 -0000
+MIME-Version: 1.0
+Content-Type: multipart/related;
+	type="text/html";
+	boundary="----=_NextPart_000_0001"
+
+
+------=_NextPart_000_0001
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://www.example.net/unusual-hosts
+
+<!DOCTYPE html>
+<html lang=3D"en">
+<head>
+<meta charset=3D"UTF-8">
+<title>Unusual Host Forms - Synthetic Log</title>
+</head>
+<body>
+<article>
+<h1>Unusual host forms seen in a synthetic log</h1>
+<p>A host with a letter before the xn-- prefix, in text only: axn--quill.ex=
+ample.net.</p>
+<p>Another with one, in a link only: <a href=3D"https://bxn--heron.example.=
+net/">mirror</a>.</p>
+<p>A host of 267 characters: <a href=3D"https://qqqqqqqqqqqqqqqqqqqqqqqqqqq=
+qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr=
+rrrrrrrrrrrrrrrrrrrrrrrrr.sssssssssssssssssssssssssssssssssssssssssssssssss=
+ssssssssssssss.tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt=
+ttt.example.net/">qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq=
+qqqqqq.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.ssss=
+sssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.ttttttttttttttt=
+tttttttttttttttttttttttttttttttttttttttttttttttt.example.net</a>.</p>
+<p>A public suffix on its own: <a href=3D"https://me.bw/">me.bw</a>.</p>
+<p>Short forms of a loopback address: <a href=3D"http://127.1/">127.1</a> a=
+nd
+<a href=3D"http://0x7f.1/">0x7f.1</a>.</p>
+<p>An ordinary host: depot.example.net.</p>
+</article>
+</body>
+</html>
+------=_NextPart_000_0001--

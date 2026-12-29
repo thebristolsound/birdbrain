@@ -1,8 +1,10 @@
 import type { Dirent, Stats } from 'fs'
 import { readdir, readFile, realpath, stat } from 'fs/promises'
 import { extname, join, resolve } from 'path'
+import { z } from 'zod'
 import { hasStoredRecord, listAllCases } from '@main/services/db/caseRepo'
 import { isPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
+import { SYNC_STATE_FILENAME } from '@main/services/sharing/syncState'
 import { getStorageRoot } from '@main/services/storage'
 
 // Whether another folder can take the place of the storage folder in use (#2338). Birdbrain
@@ -30,6 +32,9 @@ const COMPARED_AT_ONCE = 32
 // Birdbrain writes these again in place, so one can change and keep its size: the Manifest and
 // the other chains, and a Shared Case's sync state, whose version mark must not go back.
 const RECORD_EXTENSIONS: ReadonlySet<string> = new Set(['.json', '.jsonl'])
+
+// The one field of the sync state that this reads.
+const SyncMarkSchema = z.object({ localVersionHighWater: z.number() })
 
 function unreadable(path: string, err: unknown): StorageFolderRefusal {
   const reason = err instanceof Error ? err.message : String(err)
@@ -106,19 +111,68 @@ async function firstDifference(current: string, next: string, inside = ''): Prom
   return null
 }
 
+// The chain of the Case folder that has lines in `next` which `current` lacks, or null when there
+// is none. Birdbrain appends to the Manifest and to the other members' chains, so an older copy
+// is the start of the file in use. A chain that is not holds lines that a copy would write over,
+// as after the Case was used in both folders.
+async function chainOnlyInNext(current: string, next: string): Promise<string | null> {
+  for (const { name } of await entriesOf(next)) {
+    if (extname(name).toLowerCase() !== '.jsonl') continue
+    const [inUse, inNext] = [join(current, name), join(next, name)]
+    const copy = await read(inNext, readFile(inNext))
+    if (copy.length === 0) continue
+    const held = (await statOrNull(inUse)) ? await read(inUse, readFile(inUse)) : Buffer.alloc(0)
+    if (!held.subarray(0, copy.length).equals(copy)) return name
+  }
+  return null
+}
+
+// The mark in a Shared Case's sync state, which must not go back. 0 when there is no file.
+async function syncMark(caseDir: string): Promise<number> {
+  const path = join(caseDir, SYNC_STATE_FILENAME)
+  if (!(await statOrNull(path))) return 0
+  const text = await read(path, readFile(path, 'utf-8'))
+  try {
+    return SyncMarkSchema.parse(JSON.parse(text)).localVersionHighWater
+  } catch (err) {
+    throw unreadable(path, err)
+  }
+}
+
+// The file through which `next` is ahead of `current`, so that a copy would lose records.
+async function recordAhead(current: string, next: string): Promise<string | null> {
+  const chain = await chainOnlyInNext(current, next)
+  if (chain) return chain
+  return (await syncMark(next)) > (await syncMark(current)) ? SYNC_STATE_FILENAME : null
+}
+
+// What the Operator has to do about a Case: copy its folder, keep both folders as they are, or
+// find a folder that is in neither place.
+interface Problem {
+  remedy: 'copy' | 'keep' | 'find'
+  text: string
+}
+
 // Why the Case is not wholly in `next`, or null when it is or has nothing stored.
-async function problemWith(caseId: string, current: string, next: string): Promise<string | null> {
+async function problemWith(caseId: string, current: string, next: string): Promise<Problem | null> {
   const [held, copy] = [join(current, caseId), join(next, caseId)]
   if (await isFolder(held)) {
-    if (!(await isFolder(copy))) return 'not in the new folder'
+    if (!(await isFolder(copy))) return { remedy: 'copy', text: 'not in the new folder' }
     const different = await firstDifference(held, copy)
-    return different && `${different} is missing or different`
+    if (!different) return null
+    const ahead = await recordAhead(held, copy)
+    return ahead
+      ? {
+          remedy: 'keep',
+          text: `the new folder has records in ${ahead} that the folder in use lacks`
+        }
+      : { remedy: 'copy', text: `${different} is missing or different` }
   }
   // An interrupted self-test leaves a Case with rows whose files were never stored here.
   if (!hasStoredRecord(caseId) || isPipelineSelfTestResidue(caseId)) return null
   // Nothing in use to compare with, so an empty folder is no sign of a copy.
   if ((await isFolder(copy)) && (await entriesOf(copy)).length > 0) return null
-  return 'in neither folder. Restore its folder or delete the Case'
+  return { remedy: 'find', text: 'in neither folder' }
 }
 
 // Whether both paths lead to one folder, by a link too. A `next` that is not there yet is
@@ -146,18 +200,22 @@ export async function checkStorageFolder(next: string): Promise<boolean> {
   // A drive that went away would otherwise read as Cases that have no folder.
   await entriesOf(current)
 
-  const missing: string[] = []
+  const missing: Record<Problem['remedy'], string[]> = { copy: [], keep: [], find: [] }
   for (const { id, name } of cases) {
     const problem = await problemWith(id, current, next)
-    if (problem) missing.push(`${name.replace(/\s+/g, ' ').trim()} (${id}): ${problem}`)
+    if (!problem) continue
+    missing[problem.remedy].push(`${name.replace(/\s+/g, ' ').trim()} (${id}): ${problem.text}`)
   }
-  if (missing.length === 0) return false
+  const list = (remedy: Problem['remedy'], instruction: string): string[] =>
+    missing[remedy].length > 0 ? [instruction, ...missing[remedy]] : []
+  const lines = [
+    ...list('copy', `Copy these from ${current}, then choose the new folder again:`),
+    ...list('keep', 'Do not copy these, because a copy would destroy records. Keep both folders:'),
+    ...list('find', 'Restore the folders of these, or delete the Cases:')
+  ]
+  if (lines.length === 0) return false
   throw new StorageFolderRefusal(
-    [
-      'The new folder does not hold every Case folder.',
-      `Copy these from ${current}, then choose the new folder again:`,
-      ...missing
-    ].join('\n'),
+    ['The new folder does not hold every Case folder.', ...lines].join('\n'),
     'STORAGE_FOLDER_INCOMPLETE'
   )
 }

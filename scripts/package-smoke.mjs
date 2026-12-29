@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global window */
 // Launch smoke for the artifact electron-builder just wrote under dist/.
 //
 // The pre-ship gate (docs/agents/pre-ship-validation.md, section 3)
@@ -31,8 +32,14 @@
 // What it still does not prove: that Chrome's loaded extension keeps working, which
 // no headless probe can show and which stays a human gate step.
 //
-// It proves launch, nothing more beyond that: the rest of section 3 (capture, view,
-// export) stays with the human checklist and the Playwright suite.
+// A third launch proves one Capture (#2285). Playwright drives the packaged app's own window
+// through one background Capture of a page this script serves, and exports the Case. The
+// launch passes only if the Case's Manifest holds the `capture` entry, the page archive on disk
+// matches it (scripts/package-smoke-manifest.mjs) and the standalone verifier passes the
+// exported package. An installed app refuses a background Capture of a local address, on
+// purpose, and that stays so: the page has a made-up name that only this launch's Chromium
+// resolves, to this machine (PAGE_HOST). The extension and viewing a Capture stay with the human
+// checklist and the Playwright suite.
 //
 // Two facts about the environment this leans on: BIRDBRAIN_USER_DATA relocates
 // the app's data directory, and a plaintext signing key, seeded by
@@ -41,15 +48,26 @@
 // safeStorage is unavailable, as it is on a headless runner) never opens.
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { _electron } from '@playwright/test'
+import { build as bundle } from 'esbuild'
 import { prepareProfile } from './dev-seed/profile.mjs'
+import { checkCaptureRecord, unpackPackage } from './package-smoke-manifest.mjs'
 
 // CAPTURE_SERVER_PORT in src/shared/constants.ts; this script cannot import TypeScript.
 const PORT = 19845
 const STATUS_URL = `http://127.0.0.1:${PORT}/api/status`
 const BUDGET_MS = 90_000
 const POLL_MS = 500
+// From the window opening to the verifier's answer.
+const CAPTURE_BUDGET_MS = 90_000
+
+// The app reads the address's text, so a dotted name outside the private suffixes passes its
+// check (src/shared/localAddress.ts). `.test` is reserved (RFC 6761): no public name server
+// answers for it, so the request cannot leave this machine if the mapping below stops working.
+const PAGE_HOST = 'page.birdbrain-smoke.test'
 
 const root = process.cwd()
 const { version, build } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8'))
@@ -67,7 +85,9 @@ function scratchDir(prefix) {
 }
 
 function clearScratch() {
-  while (scratch.length) rmSync(scratch.pop(), { recursive: true, force: true })
+  // Retries: Windows holds a file for a moment after the process that had it open is killed.
+  const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }
+  while (scratch.length) rmSync(scratch.pop(), options)
 }
 
 function fail(message) {
@@ -251,16 +271,173 @@ function assertRanFromDifferentDirectories(first, second) {
   console.log(`package-smoke: ran from ${firstDir}, then ${secondDir}`)
 }
 
-// The port the first launch held is released by the OS asynchronously, and a
-// second launch that bound nothing would otherwise be "proved" by the first
-// instance's own answer.
+// The port the previous launch held is released by the OS asynchronously, and a
+// launch that bound nothing would otherwise be "proved" by that instance's own answer.
 async function waitForPortFree() {
   const deadline = Date.now() + 15_000
   while (Date.now() < deadline) {
     if (!(await statusAnswers())) return
     await new Promise((r) => setTimeout(r, POLL_MS))
   }
-  fail(`${STATUS_URL} still answers after the first launch was stopped`)
+  fail(`${STATUS_URL} still answers after the previous launch was stopped`)
+}
+
+async function servePage() {
+  const requests = []
+  const server = createServer((req, res) => {
+    requests.push(req.url)
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<!doctype html><title>Package smoke page</title><h1>Package smoke page</h1>')
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  return { url: `http://${PAGE_HOST}:${server.address().port}/page`, requests, server }
+}
+
+const tail = (text) => text.split('\n').slice(-40).join('\n')
+
+// Takes one background Capture of `url` through the app's window and returns its Case's id.
+async function captureThroughWindow(page, url) {
+  await page.getByTestId('app-ready').waitFor()
+  await page.evaluate(() => {
+    window.location.hash = '/cases/new?blank=true'
+  })
+  await page.getByTestId('case-name-input').fill('Package smoke')
+  await page.getByTestId('case-create-btn').click()
+  await page.waitForURL(/#\/cases\/.+\/overview/)
+  const caseId = page.url().match(/cases\/([^/]+)/)[1]
+  await page.evaluate((id) => {
+    window.smokeActivity = []
+    window.birdbrain.onCaptureActivity((event) => window.smokeActivity.push(event))
+    window.location.hash = `/cases/${id}/captures`
+  }, caseId)
+  await page.getByTestId('capture-menu-btn').click()
+  await page.getByTestId('add-urls-input').fill(url)
+  await page.getByTestId('add-urls-submit').click()
+
+  // An installed app ignores the e2e VPN switch, so on a machine with no VPN the warning opens.
+  const warning = page.getByTestId('vpn-warning-continue')
+  const refusal = page.getByTestId('add-urls-refused').or(page.getByTestId('add-urls-rejections'))
+  const ended = page.waitForFunction(
+    (target) =>
+      window.smokeActivity.find(
+        (event) => event.url === target && event.type !== 'queued' && event.type !== 'received'
+      ),
+    url,
+    { timeout: CAPTURE_BUDGET_MS }
+  )
+  const refused = refusal
+    .waitFor({ timeout: CAPTURE_BUDGET_MS })
+    .then(async () => Promise.reject(new Error(`not queued: ${await refusal.innerText()}`)))
+  const answered = warning
+    .waitFor({ timeout: CAPTURE_BUDGET_MS })
+    .then(() => warning.click())
+    .then(() => ended)
+  const event = await (await Promise.race([ended, refused, answered])).jsonValue()
+  if (event.type !== 'stored') throw new Error(`the Capture ended as ${JSON.stringify(event)}`)
+  return caseId
+}
+
+// Exports the Case on screen as an Evidence Package. The save dialog is the system's own, which
+// nothing here can press, so the main process answers it with `packagePath`.
+async function exportThroughWindow(app, page, packagePath) {
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath })
+  }, packagePath)
+  await page.getByTestId('topbar-case-name').click()
+  await page.getByRole('menuitem', { name: 'Export…', exact: true }).click()
+  await page.getByTestId('export-submit').click()
+  await page.getByText(`· ${packagePath}`).waitFor()
+}
+
+// The standalone verifier, bundled from the source and with the target of
+// scripts/build-verifier.mjs and run by Node. Not that script's single-file binary: on Windows it
+// starts postject through a .cmd launcher, which Node refuses to do without a shell.
+async function verifyPackage(packagePath, dir, captureId) {
+  const verifier = join(dir, 'verifier.cjs')
+  const unpacked = join(dir, 'package')
+  await bundle({
+    entryPoints: [join(root, 'src', 'verifier', 'cli.ts')],
+    outfile: verifier,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node20',
+    alias: { '@shared': join(root, 'src', 'shared') }
+  })
+  unpackPackage(packagePath, unpacked)
+  const { status, stdout, stderr } = spawnSync(process.execPath, [verifier, unpacked], {
+    encoding: 'utf8',
+    timeout: 30_000
+  })
+  if (status !== 0 || !stdout.includes('RESULT: PASS') || !stdout.includes(captureId)) {
+    throw new Error(`the verifier did not pass the package (exit ${status}):\n${stdout}${stderr}`)
+  }
+}
+
+async function proveCapture(app, page, { url, requests }, userData) {
+  page.setDefaultTimeout(30_000)
+  const caseId = await captureThroughWindow(page, url)
+  if (requests.length === 0) throw new Error(`the app never asked this script for ${url}`)
+  const entry = checkCaptureRecord(join(userData, 'captures', caseId), url)
+  const dir = scratchDir('birdbrain-smoke-export-')
+  const packagePath = join(dir, 'evidence.zip')
+  await exportThroughWindow(app, page, packagePath)
+  await verifyPackage(packagePath, dir, entry.captureId)
+  return entry
+}
+
+// The third launch. Playwright starts it, since driving the window needs its debugging
+// arguments; they come before ours, where the AppImage runtime no longer sees
+// --appimage-extract-and-run, so the variable it reads instead stands in.
+async function captureOnce(command, args, userData, appTmp) {
+  const started = Date.now()
+  const served = await servePage()
+  console.log(`package-smoke: capture launch ${command}, serving ${served.url}`)
+  const app = await _electron
+    .launch({
+      executablePath: command,
+      args: [
+        ...args.filter((arg) => arg !== '--appimage-extract-and-run'),
+        `--user-data-dir=${userData}`,
+        `--host-resolver-rules=MAP ${PAGE_HOST} 127.0.0.1`
+      ],
+      env: {
+        ...process.env,
+        BIRDBRAIN_USER_DATA: userData,
+        ...(appTmp ? { TMPDIR: appTmp, APPIMAGE_EXTRACT_AND_RUN: '1' } : {})
+      },
+      timeout: BUDGET_MS
+    })
+    // Its message carries everything the app printed.
+    .catch((err) => Promise.reject(new Error(`capture launch: ${tail(err.message)}`)))
+  const child = app.process()
+  const output = []
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (chunk) => output.push(chunk.toString()))
+  }
+  let timer
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`not finished within ${CAPTURE_BUDGET_MS}ms`)),
+      CAPTURE_BUDGET_MS
+    )
+  })
+  try {
+    const page = await Promise.race([app.firstWindow(), deadline])
+    const entry = await Promise.race([proveCapture(app, page, served, userData), deadline])
+    return { entry, url: served.url, elapsed: Date.now() - started }
+  } catch (err) {
+    console.error('--- app output (capture launch, tail) ---')
+    console.error(tail(output.join('')))
+    throw new Error(`capture launch: ${err.message}`, { cause: err })
+  } finally {
+    clearTimeout(timer)
+    await stop(child)
+    served.server.close()
+  }
 }
 
 async function main() {
@@ -283,8 +460,12 @@ async function main() {
   const second = await launchOnce(command, args, userData, 'second', secondTmp)
   assertLaunchPassed(second, userData)
   assertRanFromDifferentDirectories(first, second)
+  await waitForPortFree()
+  if (secondTmp) rmSync(secondTmp, { recursive: true, force: true })
+  const captureTmp = process.platform === 'linux' ? scratchDir('birdbrain-smoke-tmp-') : null
+  const capture = await captureOnce(command, args, userData, captureTmp)
   console.log(
-    `package-smoke: pass in ${first.elapsed}ms + ${second.elapsed}ms; status keys: ${Object.keys(second.status).sort().join(', ')}; database created; extension folder and version stamp present after both launches`
+    `package-smoke: pass in ${first.elapsed}ms + ${second.elapsed}ms + ${capture.elapsed}ms; status keys: ${Object.keys(second.status).sort().join(', ')}; database created; extension folder and version stamp present after both launches; Capture ${capture.entry.captureId} of ${capture.url} matches its Manifest entry and the verifier passed the export`
   )
   clearScratch()
   // Explicit: a pipe left open by a grandchild that survived stop() must not turn

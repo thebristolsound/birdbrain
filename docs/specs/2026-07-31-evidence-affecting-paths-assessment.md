@@ -449,7 +449,7 @@ independent of the Operator who holds it.
 | `src/main/services/storage.ts` | blocking | Storage root and case directory layout |
 | `src/main/services/mhtmlDecoder.ts` | blocking | MHTML parsing feeding text extraction |
 | `src/main/services/mhtmlParts.ts` | blocking | Reads a Capture's stored MHTML and states its parts: the boundaries, types, byte offsets, sizes and per-part SHA-256 it returns over IPC, for the MHTML Parts tab planned in #991. Added 2026-11-10 with #991 |
-| `src/main/services/mhtmlPartsClient.ts` | blocking | Sends a Capture's stored MHTML to the process that lists its parts, and decides which answer is passed on as the listing and which is a failure. Added 2026-12-29 with #2183 |
+| `src/main/services/mhtmlPartsClient.ts` | blocking | Sends the path of a Capture's stored MHTML to the process that reads it and lists its parts, and decides which answer is passed on as the listing and which is a failure. Added 2026-12-29 with #2183 |
 | `src/main/services/mhtmlPartsHandler.ts` | blocking | Runs the reader of `mhtmlParts.ts` in that process and turns a read error into an answer the main process rejects on. Added 2026-12-29 with #2183 |
 | `src/main/services/mhtmlPartsProcess.ts` | blocking | The entry of that process: passes the request to the handler and the answer back. Added 2026-12-29 with #2183 |
 | `src/main/services/dataExtractor.ts` | blocking | IOC extraction pipeline entry |

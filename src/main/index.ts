@@ -22,6 +22,7 @@ import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
 import {
   createUnreadableDatabaseRecovery,
+  keepLogBeforeBuild,
   startupDatabaseState,
   startupRecoveryFailure,
   type RecoveryLaunch
@@ -70,6 +71,13 @@ import {
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
 import { forwardGuestCopyUrl } from '@main/guestCopyUrl'
 import { forwardGuestFindPins } from '@main/guestFindPins'
+import {
+  allowCallStacksOnAppPages,
+  appPageLocations,
+  type AppPageLocations,
+  watchGuestsForHangs,
+  watchMainWindowForHangs
+} from '@main/windowHang'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
@@ -96,6 +104,11 @@ import {
 import { initInstallationId, getInstallationId } from '@main/services/installationId'
 import { initSigningKey, SigningKeyUnacknowledgedError } from '@main/services/signingKey'
 import { initServerToken } from '@main/services/serverToken'
+import {
+  createPairingService,
+  pairingFileStore,
+  PAIRINGS_FILENAME
+} from '@main/services/companionPairing'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createExtractionProcess } from '@main/services/extraction/processClient'
 import { SharingService } from '@main/services/sharing/sharingService'
@@ -197,6 +210,16 @@ function sendToAppWindows<C extends IpcEventChannel>(
 function sessionLogDir(): string {
   return join(process.env.BIRDBRAIN_USER_DATA || app.getPath('userData'), 'logs')
 }
+
+function appPages(): AppPageLocations {
+  return appPageLocations({
+    dev: is.dev,
+    devServerUrl: process.env['ELECTRON_RENDERER_URL'],
+    appPath: app.getAppPath(),
+    rendererDir: join(__dirname, '../renderer')
+  })
+}
+const hangLog = { warn: logger.warn, flushSync }
 
 // Registered before whenReady so a failure during startup is still captured.
 // logger.* is a no-op until initLogger runs, which is safe by construction.
@@ -328,7 +351,7 @@ function hardenWebviewSessions(): void {
       if (decideWebviewDownload() === 'block') event.preventDefault()
     })
     // Every request the guest issues, not only the navigations `will-navigate`
-    // sees (#886, #810). No filter argument, so subresources are in scope: that
+    // sees (#886, #810, ADR-0068). No filter argument, so subresources are in scope: that
     // is the whole gap, since an <img>, a font or a fetch from script raises no
     // navigation event. Denials are deliberately not logged one by one — one replay
     // page can issue hundreds and the fact worth keeping is the allow-list, which is
@@ -383,6 +406,9 @@ function createWindow(): BrowserWindow {
 
   mainWindow = win
   appWindows.add(win)
+
+  const pages = appPages()
+  watchMainWindowForHangs(win, hangLog, pages.stackRoots)
 
   // Not a bare ready-to-show handler: that event can never fire under Wayland on
   // Electron 38+, which strands the window hidden forever (#643).
@@ -465,10 +491,11 @@ function createWindow(): BrowserWindow {
     return { action: 'deny' }
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  const { mainPage } = pages
+  if ('url' in mainPage) {
+    win.loadURL(mainPage.url)
   } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+    win.loadFile(mainPage.file)
   }
 
   return win
@@ -787,6 +814,9 @@ app.on('web-contents-created', (_event, contents) => {
   // redirect to the nearest snapshot as a matter of course.
   contents.on('will-redirect', guard)
 })
+// After the listener above: Node calls listeners in the order they were added, so the hang
+// watcher runs once the guest's guards are set, and a throw in it cannot leave them unset.
+watchGuestsForHangs(app, webviewPartitionOf, hangLog)
 
 // The evidence viewers' guard (#1708). `will-frame-navigate` rather than
 // `will-navigate`, which sees the main frame only, and the commit recorded from
@@ -926,14 +956,31 @@ if (!gotSingleInstanceLock) {
         installFormat: tag(session.installFormat, 'installFormat'),
         packaged: app.isPackaged
       })
+      // Before any window loads a page, so the first main window can give its call stack.
+      allowCallStacksOnAppPages(electronSession, appPages().pageRoots)
 
       // A file that is present and is not a database never reaches initDatabase, which
       // would migrate an empty schema into it (#1739). Nor does a missing file of which a copy
-      // is stored (#429): only a first launch may create a database without being asked.
+      // is stored (#429): only a first launch may create a database without being asked, and
+      // one that stopped before its first table is finished here (#2391).
       const dbPath = join(userDataPath, 'birdbrain.db')
       let recoveryWindow: BrowserWindow | null = null
-      const startupState = startupDatabaseState(dbPath)
-      if (startupState !== 'intact' && startupState !== 'first_launch') {
+      let startupState = startupDatabaseState(dbPath)
+      if (startupState === 'unfinished_first_launch') {
+        startupState = await keepLogBeforeBuild(
+          dbPath,
+          (err) => {
+            const { errorCode, error } = startupRecoveryFailure('copy', err)
+            logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
+          },
+          () => logger.info('db', 'db.startup_log_kept')
+        )
+      }
+      if (
+        startupState !== 'intact' &&
+        startupState !== 'first_launch' &&
+        startupState !== 'unfinished_first_launch'
+      ) {
         const stopCodes = {
           unreadable: 'db.startup_unreadable',
           missing: 'db.startup_missing',
@@ -947,6 +994,9 @@ if (!gotSingleInstanceLock) {
       // Awaited: initDatabase takes the pre-migration snapshot (#413) before it
       // migrates, and the snapshot is an async online backup.
       await initDatabase(dbPath)
+      if (startupState === 'unfinished_first_launch') {
+        logger.info('db', 'db.startup_first_launch_finished')
+      }
       // Before any launch, so every throwaway browser profile found is an earlier run's. One a
       // browser still holds stays, and the check it returns backs state 13.
       const checkLeftoverBrowsers = sweepLaunchedBrowsersAtStartup(app.getPath('sessionData'))
@@ -1054,6 +1104,12 @@ if (!gotSingleInstanceLock) {
         },
         // A Capture Session that stops closes its launched browser (D20).
         onSessionEnded: () => launchedBrowserService?.sessionEnded()
+      })
+
+      // The browsers paired with this app (#2379), for the Capture Server and Settings.
+      const pairing = createPairingService({
+        store: pairingFileStore(join(userDataPath, PAIRINGS_FILENAME)),
+        onChange: (state) => sendToAppWindows(IPC_CHANNELS.PAIRING_CHANGED, state)
       })
 
       // The Capture Lifecycle admits every extension route into a case, so it
@@ -1210,6 +1266,7 @@ if (!gotSingleInstanceLock) {
           install: () => saveBeforeQuit.beforeInstall(updater.install)
         },
         sessionService,
+        pairing,
         launchedBrowser: launchedBrowserService,
         checkLeftoverBrowsers,
         popOut: { open: openPopOut, show: showPopOut, dock: dockPopOut, isOpen: popOutIsOpen },
@@ -1227,7 +1284,7 @@ if (!gotSingleInstanceLock) {
       // the extension has into a case, so a window opened without it would
       // present as ready to capture while silently receiving nothing.
       await startCaptureServer(
-        { selectorLifecycle, captureLifecycle, sessionService, vpnWarning },
+        { selectorLifecycle, captureLifecycle, sessionService, vpnWarning, pairing },
         resolveCaptureServerPort(process.env[CAPTURE_SERVER_PORT_OVERRIDE], !app.isPackaged)
       )
       startExtensionConnectionCheck()

@@ -227,11 +227,11 @@ describe('hues', () => {
     expect(hueFor([AR, NK, MB], 'inst-ar', 'inst-mb')).toBe(2)
   })
 
-  it('on a member’s replica, self is the accent and the Owner takes the slot after the members', () => {
+  it('on a member’s replica, self is the accent and the Owner takes the hue self leaves unused', () => {
     expect(hueFor(ROSTER, 'inst-nk', 'inst-nk')).toBe('accent')
     expect(hueFor(ROSTER, 'inst-nk', 'inst-si')).toBe(4)
-    expect(hueFor(ROSTER, 'inst-nk', 'inst-ar')).toBe(1)
-    expect(hueFor([AR, NK, MB], 'inst-nk', 'inst-ar')).toBe(3)
+    expect(hueFor(ROSTER, 'inst-nk', 'inst-ar')).toBe(2)
+    expect(hueFor([AR, NK, MB], 'inst-nk', 'inst-ar')).toBe(1)
   })
 
   it('maps every hue to literal classes a token backs', () => {
@@ -446,7 +446,7 @@ describe('memberRows', () => {
     const tv = rows.find((r) => r.code === 'TV')
     expect(nk).toMatchObject({ role: 'Member · you', hue: 'accent', action: null })
     expect(nk?.connection.label).toBe('This machine')
-    expect(ar).toMatchObject({ role: 'Owner', action: null })
+    expect(ar).toMatchObject({ role: 'Owner', hue: 2, action: null })
     expect(ar?.connection.label).toBe('Not reached')
     expect(tv?.connection.label).toBe('Revoked · keeps their copy')
     expect(tv?.lastSynced).toBe('—')

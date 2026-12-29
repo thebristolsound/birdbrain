@@ -36,8 +36,10 @@ const SharedCaseRowError = vi.hoisted(
       }
     }
 )
+const BackupOverDatabaseError = vi.hoisted(() => class extends Error {})
 const dbAdmin = vi.hoisted(() => ({
   SharedCaseRowError,
+  BackupOverDatabaseError,
   getDbStats: vi.fn(),
   getTableRows: vi.fn(),
   createRow: vi.fn(),
@@ -49,6 +51,8 @@ const dbAdmin = vi.hoisted(() => ({
   purgeArchived: vi.fn(),
   findOrphans: vi.fn(),
   cleanOrphans: vi.fn(),
+  findDriftedNotes: vi.fn(),
+  repairDriftedNotes: vi.fn(),
   backupDatabase: vi.fn(),
   exportTableData: vi.fn()
 }))
@@ -159,6 +163,44 @@ describe('dbAdminHandlers', () => {
     expect(readFileSync(join(outDir, 'export.csv'), 'utf-8')).toBe('id,name\n1,Case\n')
   })
 
+  it('answers db:backup only once the backup is written', async () => {
+    const { handlers, showSaveDialog } = setup()
+    const filePath = join(outDir, 'backup.db')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+    let finish = () => {}
+    dbAdmin.backupDatabase.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    )
+    const answered = vi.fn()
+
+    const call = Promise.resolve(handlers['db:backup'](caller)).then(answered)
+    await vi.waitFor(() =>
+      expect(dbAdmin.backupDatabase).toHaveBeenCalledWith('/user-data/birdbrain.db', filePath)
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(answered).not.toHaveBeenCalled()
+
+    finish()
+    await call
+    expect(answered).toHaveBeenCalledWith({ path: filePath })
+  })
+
+  it('fails db:backup when the backup fails, and names a backup over the database', async () => {
+    const { handlers } = setup()
+    dbAdmin.backupDatabase.mockRejectedValueOnce(new Error('disk full'))
+    await expect(handlers['db:backup'](caller)).rejects.toThrow('disk full')
+
+    dbAdmin.backupDatabase.mockRejectedValueOnce(new BackupOverDatabaseError())
+    const refused = Promise.resolve(handlers['db:backup'](caller))
+    await expect(refused).rejects.toBeInstanceOf(IpcFailure)
+    await expect(refused).rejects.toMatchObject({
+      code: 'DB_BACKUP_SAME_FILE',
+      message: 'The chosen file is the database Birdbrain is already using. Nothing was changed.'
+    })
+  })
+
   it('maps restoreDatabase rejection and in_use outcomes on db:restore', async () => {
     const { showOpenDialog, handlers } = setup()
 
@@ -206,7 +248,7 @@ describe('a restore that drops the Persona of a running job', () => {
   const B = 'https://example.org/b'
   const C = 'https://example.net/c'
   const STOPPED =
-    'Harbor Desk was deleted while this job was rendering, so the job was stopped. Nothing was stored.'
+    'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
   let userData: string
   let dbPath: string
   let caseId: string

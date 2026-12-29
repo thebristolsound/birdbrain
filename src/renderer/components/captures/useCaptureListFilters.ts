@@ -2,9 +2,11 @@ import { useCallback, useMemo, useState } from 'react'
 import {
   countActiveFilters,
   describeNarrowings,
+  isNarrowed,
   type CaptureListFilters,
   type DateFilter,
   type FormatFilter,
+  type NarrowingInput,
   type SortOption
 } from '@renderer/components/captures/captureListModel'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -31,15 +33,16 @@ export function useCaptureListFilters() {
     [query, sortBy, formatFilter, dateFilter, favoritesOnly]
   )
   const activeFilterCount = countActiveFilters(filters, activeTagFilters.length)
-  const narrowings = useMemo(
-    () =>
-      describeNarrowings({
-        filters,
-        selectorFilterCount: activeSelectorFilters.length,
-        tagFilterCount: activeTagFilters.length
-      }),
-    [filters, activeSelectorFilters, activeTagFilters]
+  // One input for both, so the labels and the flag cannot describe different filters.
+  const narrowingInput: NarrowingInput = useMemo(
+    () => ({
+      filters,
+      selectorFilterCount: activeSelectorFilters.length,
+      tagFilterCount: activeTagFilters.length
+    }),
+    [filters, activeSelectorFilters.length, activeTagFilters.length]
   )
+  const narrowings = useMemo(() => describeNarrowings(narrowingInput), [narrowingInput])
 
   // One handler behind every clear affordance, so the operator can never clear
   // one narrowing and be left staring at a list still hidden by another.
@@ -64,7 +67,7 @@ export function useCaptureListFilters() {
     filters,
     activeFilterCount,
     narrowings,
-    isNarrowed: narrowings.length > 0,
+    isNarrowed: isNarrowed(narrowingInput),
     clearNarrowing,
     activeTagFilters,
     toggleTagFilter,

@@ -143,8 +143,8 @@ async function seedUnchainedCapture(caseId: string) {
 // certification's summary counts must reconcile against.
 const REPORT_SIGNATURE_LABELS = {
   signed: 'Present',
-  'unsigned-legacy': 'Absent (pre-signing tool version)',
-  'no-entry': 'No manifest entry'
+  'unsigned-legacy': 'Absent',
+  'no-entry': 'No Manifest Entry found'
 } as const
 
 function countReportSignatureRows(report: string, status: keyof typeof REPORT_SIGNATURE_LABELS) {
@@ -267,6 +267,13 @@ describe('certification', () => {
     const artifact = evidence.artifacts.find((a) => a.path === 'certification.html')
     expect(artifact).toBeDefined()
     expect(artifact!.sha256).toBe(createHash('sha256').update(cert).digest('hex'))
+  })
+
+  it('holds no nowrap rule for the exhibit tag, which only the report prints', async () => {
+    await ingest(caseId, '<html><body>One</body></html>', 'https://example.com/a', 'Page A')
+    const cert = (await exportZip()).get('certification.html')!.toString('utf-8')
+    expect(cert).toMatch(/\.exhibit-tag\s*\{/)
+    expect(cert).not.toMatch(/\.exhibit-tag\s*\{[^}]*white-space:\s*nowrap/)
   })
 
   it('populates certifier fields, tool name/version, hash algorithm, and TSA url', async () => {
@@ -481,7 +488,9 @@ describe('certification', () => {
     expect(cert).toContain('tsa.example.com')
     expect(cert).not.toContain('Local clock — no RFC 3161 token')
 
-    expect(report).toContain('RFC 3161 token retained')
+    // The scope section prints the label in every report, so read the exhibit's sheet.
+    const [, sheet] = report.match(/<section class="sheet exhibit">([\s\S]*?)<\/section>/)!
+    expect(sheet).toContain('RFC 3161 token retained')
     expect(report).not.toContain('Local clock — no RFC 3161 token')
 
     expect(evidence.captures).toHaveLength(1)
@@ -645,7 +654,7 @@ describe('certification', () => {
 
       const report = (await exportZip()).get('report.html')!.toString('utf-8')
 
-      expect(report).toContain("No RFC 3161 token attesting this capture's content digest")
+      expect(report).toContain("No RFC 3161 token attesting this exhibit's Content Hash")
       expect(report).not.toMatch(/timestamp was requested but/i)
     })
 

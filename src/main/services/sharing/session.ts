@@ -27,8 +27,7 @@ import {
   linesWithinBytes,
   nonEmptyLines,
   storedEntries,
-  unstorableEntry,
-  type ChainHeadRef
+  unstorableEntry
 } from '@main/services/sharing/entryAcceptance'
 import {
   applyReceivedEvidence,
@@ -61,7 +60,8 @@ import {
   rememberMemberTickets,
   writeMembersFile
 } from '@main/services/sharing/syncState'
-import { rebuildRosterCache } from '@main/services/sharing/rosterCache'
+import { currentSegment, rebuildRosterCache } from '@main/services/sharing/rosterCache'
+import { heldChain, owedMergeHeads } from '@main/services/sharing/mergeHeads'
 import { isChainInstallationId } from '../../../packages/evidence-package-layout/index'
 import {
   TABLE_SYNCED_TABLES,
@@ -179,7 +179,7 @@ export interface SyncSessionResult {
   exhibitsApplied: number
   removed: number
   // Index of the `merge` entry this session wrote, or null on a session that
-  // brought no new entry.
+  // owed none (mergeHeads.ts).
   mergeIndex: number | null
   errors: SyncError[]
 }
@@ -604,12 +604,6 @@ export async function pullFromPeer(
     // installation the roster does not name has no key to verify it under
     // and is not asked for; the verify walk reports it as unknown-member.
     options.onPhase?.('entries')
-    const advanced: Array<{
-      installationId: string
-      index: number
-      entryHash: string
-      entriesReceived: number
-    }> = []
     // The Owner's chain as this replica holds it: the roster and every
     // revocation bound are read from it, so it is accepted before any other.
     const ownerEntries = (): ManifestEntry[] =>
@@ -620,21 +614,29 @@ export async function pullFromPeer(
               ? readManifestSnapshot(caseDir).jsonl
               : Buffer.from(readMemberChainText(caseDir, ownerId))
           )
+    // A revoked member's chain is accepted only to the head the Owner merged
+    // before revoking it, the bound the Shared Case walk accepts to
+    // (sharedCase.ts); its later entries are reported by verification, not
+    // stored (decision 11). Undefined for a member the Owner never merged, of
+    // which nothing is accepted. Read from the current segment, as the walk
+    // reads it: a fork's history may name the same member's chain in the
+    // source Case.
+    const acceptedBound = (member: CaseMember): number | undefined =>
+      member.revokedAtIndex === null
+        ? Number.POSITIVE_INFINITY
+        : acceptedHeadBefore(
+            currentSegment(ownerEntries()),
+            member.revokedAtIndex,
+            member.installationId
+          )
     const ownerFirst = [...heads].sort(
       (a, b) => Number(b.installationId === ownerId) - Number(a.installationId === ownerId)
     )
     for (const remote of ownerFirst) {
       const member = roster.find((m) => m.installationId === remote.installationId)
       if (!member || member.installationId === self) continue
-      // A revoked member's chain is accepted only to the head the Owner
-      // merged before revoking it, the bound the Shared Case walk accepts to
-      // (sharedCase.ts); its later entries are reported by verification, not
-      // stored (decision 11). A member the Owner never merged has no bound.
-      let bound: number | undefined
-      if (member.revokedAtIndex !== null) {
-        bound = acceptedHeadBefore(ownerEntries(), member.revokedAtIndex, member.installationId)
-        if (bound === undefined) continue
-      }
+      let bound = acceptedBound(member)
+      if (bound === undefined) continue
       if (!isChainInstallationId(member.installationId)) {
         result.errors.push({
           kind: 'rejected-entry',
@@ -647,12 +649,11 @@ export async function pullFromPeer(
       let storedCount = nonEmptyLines(readMemberChainText(caseDir, installationId)).length
       const storedBefore = storedCount
       let received = 0
-      let head: ChainHeadRef | null = null
       // One request per page, from the stored head, until the peer's head or
       // the bound is reached. A page that is refused, or that stops the
       // chain, ends this member's loop; the next session asks again.
       try {
-        while (storedCount <= remote.index && (bound === undefined || storedCount <= bound)) {
+        while (storedCount <= remote.index && storedCount <= bound) {
           await writeMessage(stream, {
             t: 'entries-request',
             installationId,
@@ -660,6 +661,13 @@ export async function pullFromPeer(
           })
           const entries = await expectMessage(reader, 'entries')
           stopIfCaseDeleted(caseId)
+          // The Owner may have revoked the member while the page was on its
+          // way, which fixed the head accepted from it: storing past that head
+          // would leave this replica invalid, and so would cutting the chain
+          // back below it on a later page.
+          const current = listCaseMembers(caseId).find((m) => m.installationId === installationId)
+          bound = current && acceptedBound(current)
+          if (bound === undefined || storedCount > bound) break
           if (entries.installationId !== installationId || entries.fromIndex !== storedCount) {
             throw new ProtocolError(
               `entries answered for ${entries.installationId}@${entries.fromIndex}`
@@ -674,7 +682,7 @@ export async function pullFromPeer(
             caseId,
             member,
             fromIndex: storedCount,
-            lines: bound === undefined ? offered : offered.slice(0, bound - storedCount + 1)
+            lines: offered.slice(0, bound - storedCount + 1)
           })
           if (acceptance.outcome === 'rejected') {
             result.errors.push({
@@ -697,9 +705,8 @@ export async function pullFromPeer(
               index: acceptance.index
             })
           }
-          if (acceptance.appended > 0 && acceptance.head !== null) {
+          if (acceptance.appended > 0) {
             received += acceptance.appended
-            head = acceptance.head
             storedCount += acceptance.appended
           }
           if (acceptance.outcome === 'newer-version' || acceptance.appended === 0) break
@@ -712,7 +719,7 @@ export async function pullFromPeer(
         // because the `import` may arrive on a later page and a session may
         // end before it: a chain holding an entry this replica does not store
         // (unstorableEntry) is cut back to what this session found and is
-        // never counted as advanced, so neither the file step nor the apply
+        // never counted as received, so neither the file step nor the apply
         // step reads it. When what was stored before already holds one (an
         // older build, or a session killed between a page and this check),
         // the chain is removed whole. A deleted Case has no chain to judge.
@@ -733,26 +740,35 @@ export async function pullFromPeer(
               index: refused.index
             })
             received = 0
-            head = null
           }
         }
         // The roster follows the Owner's chain as stored once it is judged,
         // on every way out: a chain cut back changes no membership.
         if (installationId === ownerId && !deleted) rebuildRoster()
       }
-      if (received === 0 || head === null) continue
       result.entriesReceived += received
-      advanced.push({ installationId, ...head, entriesReceived: received })
     }
 
-    // 6. One `merge` per session that brought at least one new entry
-    // (decision 14), naming the head now held for each chain that advanced.
-    if (advanced.length > 0) {
+    // 6. One `merge` when the stored chains hold an entry past the heads this
+    // chain already names, unless every such entry only records a receipt
+    // (decision 14, mergeHeads.ts). The roster is read again: a revocation
+    // written while a page was on its way bounds what may be named.
+    const mergeHeads = owedMergeHeads(
+      storedEntries(readManifestSnapshot(caseDir).jsonl),
+      listCaseMembers(caseId).flatMap((member) => {
+        const { installationId } = member
+        if (installationId === self || !isChainInstallationId(installationId)) return []
+        const bound = acceptedBound(member)
+        if (bound === undefined) return []
+        return [heldChain(caseDir, member, bound)]
+      })
+    )
+    if (mergeHeads.length > 0) {
       options.onPhase?.('merge')
       const merge = appendManifestEntry(caseDir, {
         type: 'merge',
         caseId,
-        heads: advanced,
+        heads: mergeHeads,
         timestamp: new Date().toISOString(),
         operatorId: self,
         operatorName,
@@ -825,7 +841,7 @@ export async function pullFromPeer(
       fail('local', `received evidence could not be applied: ${(err as Error).message}`)
     }
     // A stamp can arrive in a later session than the Capture it stamps, and only with new entries.
-    if (advanced.length > 0 || inserted > 0) reconcileCaseMirrors(caseId)
+    if (result.entriesReceived > 0 || inserted > 0) reconcileCaseMirrors(caseId)
 
     // 5. Rows: every other member's working-layer rows above the version this
     // replica holds or explicitly refused, applied only under that member's signature and

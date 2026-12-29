@@ -32,7 +32,7 @@ Write each claim as one sentence that names the behaviour said to be tested.
 Read the `Test reliability` check on the PR first. `gh pr checks <n> --json name,state,link`
 gives the `probe` job's state and its link, which ends in the job id;
 `gh run view --job <id> --log` prints the same report the job summary shows, after the install
-output: `gh run view --job <id> --log | sed -n '/## Test reliability probe/,$p' | cut -f3-`
+output: `gh run view --job <id> --log | cut -f3- | cut -d' ' -f2- | awk '/^## Test reliability probe/{p=1} /^Post job cleanup/{exit} p'`
 prints only the report. The commit the
 report names is the merge commit GitHub builds from the head and `main`, not the head itself,
 so match the job to the pinned sha through `gh pr checks`. Use the job only when its `state` is `SUCCESS`: a pending
@@ -47,7 +47,12 @@ every file it edits. Its two experiments:
 - **Mutation probe.** A surviving mutant is a changed line where a flipped comparison, a
   swapped boolean, a dropped call or an emptied return left every related test green. Decide
   for each whether the mutant is equivalent (no input the code can see behaves differently;
-  say why) or a real gap (name the input that would expose it).
+  say why) or a real gap (name the input that would expose it). The collapsed list under the
+  survivors names every other mutant the probe selected and its outcome; the log shows it in
+  full. Read it before you edit the source by hand. `caught` means at least one related test
+  failed under that exact edit, not which test, so do not repeat the edit to learn whether the
+  line is pinned. Repeat it only to check that one particular test can fail. Spend your other
+  edits on what the list marks not run or skipped, or does not name.
 
 The probe does not run end-to-end specs, and it samples at most 40 mutants. Both gaps are
 yours to cover in the next section.
@@ -88,6 +93,9 @@ ADR-0064), a test that cannot fail on a hashing, signing, manifest or verificati
 blocking: the gate's known-answer test requirement leans on that test.
 
 ## 4. Report
+
+Your final message is the report. Do not write the report to a file, even when your brief names
+a path for one: the session that spawned you reads the message.
 
 Return a report with:
 

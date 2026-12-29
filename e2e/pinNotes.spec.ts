@@ -219,6 +219,8 @@ test.describe('The pin note search', () => {
     await empty.getByRole('button', { name: /^Search the whole case/ }).click()
     await expect(page.getByTestId('global-search-input')).toHaveValue('tern refit')
     await expect(page.getByTestId('global-search-input')).toBeFocused()
-    await expect(page.getByText('No matches in this case')).toBeVisible()
+    await expect(
+      page.getByText("No matches in this case's capture text, links or notes")
+    ).toBeVisible()
   })
 })

@@ -34,19 +34,53 @@ gh api --paginate "repos/$R/issues?state=closed&labels=agent-pr&per_page=100" \
   --jq '.[] | select(.pull_request) | .number'
 ```
 
-For each, read the final pre-pass verdict and whether a record exists:
+For each, read when it merged, the pre-pass result at its head, and whether a record exists.
+The comment queries print one line per match, oldest first, across every page:
 
 ```shell
+# Merge time, or `not-merged`, then the head.
+gh api "repos/$R/pulls/<n>" --jq '[.merged_at // "not-merged", .head.sha] | join(" ")'
+# Pre-pass statuses on that head, newest first. The two accounts are the ones that post a verdict;
+# the seeding workflow's `Not an agent PR` success is not one.
+gh api --paginate "repos/$R/commits/<head>/statuses?per_page=100" \
+  --jq '.[] | select(.context == "agent/pre-pass")
+    | select(.creator.login | IN("thebristolsound", "birdbrain-agent"))
+    | [.created_at, .state, .description] | join(" ")'
+# Verdicts, by heading.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|split("\n")[0]) | test("Reviewer pre-pass"))] | last | .body' \
-  | head -1                     # verdict text: match `request changes` / `approve for human review`
+  --jq '.[] | .created_at as $t | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0:8])
+    | select(.[0]|test("^(\\*\\*|#{1,3} )`?((Second )?pre-pass|Review verdict|Reviewer (pre|re)-pass|agent/pre-pass)"; "i"))
+    | [$t, .[0], (.[1:]|map(select(test("Verdict:"; "i")))|.[0] // "")] | join(" ") | .[0:260]'
+# Override records. No output means there is none.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|sub("^> \\[!NOTE\\]\n> [^\n]*\n+"; "")|split("\n")[0]) | test("Override record"))] | length'
+  --jq '.[] | .created_at as $t | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0])
+    | select(test("Override record")) | [$t, .] | join(" ")'
 ```
 
-Debt exists when the PR merged, the final verdict is `request changes`, and the record count
-is zero. Report anything else and stop — a PR that merged on an approving verdict needs no
-record, and one that already has a record needs no second.
+Check that each command exited 0 before reading its output as an absence. On a merged PR, ignore
+every status and verdict later than the merge time, because the merge did not override it. Keep a
+later record: late is still a record. Then take the first row that matches:
+
+| What is left | Result |
+| --- | --- |
+| The newest status is `success` | No debt. An approval can carry forward as a status with no new comment (ADR-0021). |
+| No status, and the last verdict approves | No debt. |
+| The last verdict is `request changes`, and a record posted after it accounts for every `blocking` and `gate` finding in it as deferred, disputed or fixed | No debt. It needs no second. |
+| The last verdict is `request changes`, and one or more records posted after it still leave a finding out | Debt, for the findings left out. |
+| The newest status is `failure`, and the last verdict is `request changes` on that head | Debt, for every finding. |
+| Anything else | Unclear. Read the comments by hand, and report the PR as unclear when they do not settle it. |
+
+Read the record and the verdict in full for the third and fourth rows: the marker alone proves
+nothing, because a comment that only asks for a record carries it too. Three states land in the
+last row by design:
+
+- A `failure` with no verdict on that head is a review that did not finish.
+- No status with a last verdict of `request changes` can hide a later approval, because GitHub
+  returns no statuses for some older heads.
+- When every verdict came after the merge, the merge overrode none of them.
+
+Continue for a PR with debt, and for an unmerged PR the maintainer is about to merge over a
+`failure`. Report anything else and stop.
 
 ## 2. Enumerate the findings
 
@@ -54,8 +88,9 @@ Read the **final** pre-pass in full — not an earlier round's, and not a summar
 finding in it is outstanding by definition: the pre-pass that requested changes is the one
 being overridden, and no fix round followed it or the verdict would have been re-run.
 
-Take findings from the blocking and should-fix sections. Nits are optional; include them if
-they are cheap to file, and say which you skipped rather than silently dropping them.
+Take every `blocking` and `gate` finding, less any that step 1 found covered by an earlier record.
+`advisory` findings are optional; include them if they are cheap to file, and say which you skipped
+rather than silently dropping them.
 
 For each finding capture: its number and one-line summary, the `file:line` it cites, and its
 severity band.
@@ -117,12 +152,8 @@ The record must satisfy the hygiene check mechanically, so these are not stylist
 Post with `gh pr comment <n> --body-file <path>` — a file, never an inline `--body`, so the
 markdown survives — after `.claude/skills/post-comment/scripts/check.sh <path>` exits 0.
 
-Then verify it landed and conforms:
-
-```shell
-gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|sub("^> \\[!NOTE\\]\n> [^\n]*\n+"; "")|split("\n")[0]) | test("Override record"))] | length'
-```
+Then verify it landed and conforms: run step 1's override record query again. It prints the time
+and the first line of the record you posted.
 
 ## What this skill will not do
 

@@ -15,15 +15,19 @@ vi.mock('@extension/utils/api', () => ({
   getCases: vi.fn(),
   activateCase: vi.fn(),
   stopSession: vi.fn(),
+  withdrawVpnAnswer: vi.fn(),
   checkVpnWarning: vi.fn(),
   answerVpnWarning: vi.fn()
 }))
+
+vi.mock('@extension/utils/pairing', () => ({ sessionToken: async () => 'popup-token' }))
 
 import {
   getStatus,
   getCases,
   activateCase,
   stopSession,
+  withdrawVpnAnswer,
   checkVpnWarning,
   answerVpnWarning
 } from '@extension/utils/api'
@@ -42,6 +46,8 @@ const WARNING_TEXT =
 const NO_MUTE_TEXT = 'This network cannot be identified, so it cannot be muted.'
 const UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
 const NOT_SENT = 'Not captured. Nothing was sent.'
+const NOT_WITHDRAWN =
+  'Birdbrain did not confirm that it withdrew your answer, so it may not warn again.'
 
 const DUE: VpnWarningCheck = { caseId: 'case-a', warn: true, canMute: true, network: 'net-1' }
 const QUIET: VpnWarningCheck = { caseId: 'case-a', warn: false, canMute: false }
@@ -49,6 +55,8 @@ const QUIET: VpnWarningCheck = { caseId: 'case-a', warn: false, canMute: false }
 function status(overrides: Partial<CaptureServerStatus> = {}): CaptureServerStatus {
   return {
     running: true,
+    paired: true,
+    protocol: 1,
     activeCase: { id: 'case-a', name: 'Operation Nightjar' },
     sessionActive: false,
     captureCount: 12,
@@ -82,6 +90,8 @@ let sessionStore: Record<string, unknown> = {}
 // MANUAL_CAPTURE, until it runs them.
 let heldTabQueries: Array<() => void> | null = null
 let heldCaptureReplies: Array<() => void> | null = null
+// The background's reply to MANUAL_CAPTURE.
+let captureReply: ManualCaptureResponse | undefined = STARTED
 
 function stubChrome(): void {
   vi.stubGlobal('chrome', {
@@ -94,7 +104,7 @@ function stubChrome(): void {
         calls.push(message.type as string)
         const replies: Record<string, unknown> = {
           GET_PAGE_STATUS: PAGE_STATUS,
-          MANUAL_CAPTURE: STARTED
+          MANUAL_CAPTURE: captureReply
         }
         const reply = () => callback?.(replies[message.type as string])
         if (message.type === 'MANUAL_CAPTURE' && heldCaptureReplies) heldCaptureReplies.push(reply)
@@ -111,7 +121,10 @@ function stubChrome(): void {
     },
     storage: {
       session: {
-        get: async (key: string) => (key in sessionStore ? { [key]: sessionStore[key] } : {}),
+        get: async (key: string | null) => {
+          if (key === null) return { ...sessionStore }
+          return key in sessionStore ? { [key]: sessionStore[key] } : {}
+        },
         set: async (items: Record<string, unknown>) => {
           Object.assign(sessionStore, items)
         },
@@ -121,6 +134,15 @@ function stubChrome(): void {
       }
     }
   })
+}
+
+// The id each answer carried, and the ids the app was asked to withdraw, in order.
+const answerIds = () => vi.mocked(answerVpnWarning).mock.calls.map(([answer]) => answer.answerId)
+const withdrawnIds = () => vi.mocked(withdrawVpnAnswer).mock.calls.map(([answerId]) => answerId)
+
+function expectOneAnswerWithdrawn(): void {
+  expect(answerIds()).toEqual([expect.any(String)])
+  expect(withdrawnIds()).toEqual(answerIds())
 }
 
 const manualCaptures = () => sentMessages.filter((m) => m.type === 'MANUAL_CAPTURE')
@@ -171,6 +193,7 @@ beforeEach(() => {
   sessionStore = {}
   heldTabQueries = null
   heldCaptureReplies = null
+  captureReply = STARTED
   stubChrome()
   vi.mocked(getStatus).mockResolvedValue(status())
   vi.mocked(getCases).mockResolvedValue(CASES)
@@ -189,6 +212,7 @@ beforeEach(() => {
     calls.push('answer')
     return { ok: true }
   })
+  vi.mocked(withdrawVpnAnswer).mockResolvedValue({ ok: true })
 })
 
 afterEach(() => {
@@ -247,7 +271,8 @@ describe('the VPN warning in the popup', () => {
     await waitFor(() => expect(manualCaptures()).toHaveLength(1))
     expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledExactlyOnceWith({
       caseId: 'case-a',
-      choice: 'continue'
+      choice: 'continue',
+      answerId: expect.any(String)
     })
     expect(manualCaptures()[0]).toEqual({ type: 'MANUAL_CAPTURE', tabId: TAB_ID, caseId: 'case-a' })
     expect(calls.filter((c) => c !== 'GET_PAGE_STATUS')).toEqual([
@@ -268,7 +293,8 @@ describe('the VPN warning in the popup', () => {
     expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledExactlyOnceWith({
       caseId: 'case-a',
       choice: 'mute-network',
-      network: 'net-1'
+      network: 'net-1',
+      answerId: expect.any(String)
     })
   })
 
@@ -345,6 +371,8 @@ describe('the VPN warning in the popup', () => {
       )
     ).toBeTruthy()
     expect(manualCaptures()).toEqual([])
+    await settle()
+    expectOneAnswerWithdrawn()
   })
 
   it('offers Capture now again after the app did not answer the check', async () => {
@@ -475,11 +503,14 @@ describe('one Capture now at a time, for the case it was pressed in', () => {
       await screen.findByRole('button', { name: 'Checking' })
 
       await pickKestrel()
+      // Withdrawn at once, before the app has said anything about the answer.
+      expectOneAnswerWithdrawn()
       await act(async () => (outcome instanceof Error ? fail(outcome) : recorded(outcome)))
       await settle()
 
       expect(screen.getByRole('alert').textContent).toBe(NOT_SENT)
       expect(manualCaptures()).toEqual([])
+      expectOneAnswerWithdrawn()
     }
   )
 
@@ -535,6 +566,348 @@ describe('one Capture now at a time, for the case it was pressed in', () => {
   })
 })
 
+// An answer whose press sent nothing is withdrawn, so the Case warns again (#2428). That the app
+// then warns is pinned in captureServer.test.ts.
+describe('an answer whose press sent nothing', () => {
+  const REFUSED: ManualCaptureResponse = { started: false, blocked: null, notReady: false }
+
+  async function answerContinue(): Promise<void> {
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+  }
+
+  // Answers Continue and picks Kestrel while the answer is on its way, which ends the press.
+  async function endWhileAnswering(): Promise<void> {
+    vi.mocked(answerVpnWarning).mockReturnValue(new Promise(() => {}))
+    await answerContinue()
+    await screen.findByRole('button', { name: 'Checking' })
+    await pickKestrel()
+  }
+
+  function holdWithdrawals(): { confirm: () => void; fail: () => void } {
+    const held: Array<{ resolve: (value: { ok: true }) => void; reject: (error: Error) => void }> =
+      []
+    vi.mocked(withdrawVpnAnswer).mockImplementation(
+      () => new Promise((resolve, reject) => held.push({ resolve, reject }))
+    )
+    return {
+      confirm: () => held.forEach(({ resolve }) => resolve({ ok: true })),
+      fail: () => held.forEach(({ reject }) => reject(new Error('offline')))
+    }
+  }
+
+  it.each<[string, ManualCaptureResponse | undefined, string]>([
+    [
+      'an ignore rule',
+      { ...REFUSED, blocked: { reason: 'user', pattern: '*.example' } },
+      'Not captured: ignored by your rule *.example'
+    ],
+    [
+      'a built-in rule',
+      { ...REFUSED, blocked: { reason: 'default', pattern: null } },
+      "This page can't be captured."
+    ],
+    [
+      'rules still loading',
+      { ...REFUSED, notReady: true },
+      'Not captured: your ignore rules are still loading. Try again.'
+    ],
+    [
+      'a Capture already running',
+      { ...REFUSED, alreadyRunning: true },
+      'Not captured: a capture of this page is already running.'
+    ],
+    ['a tab with no page', REFUSED, 'Not captured: this tab has no page.'],
+    ['no reply', undefined, 'Not captured: the extension did not answer. Try again.']
+  ])('is withdrawn when the background refuses with %s', async (_reason, reply, notice) => {
+    captureReply = reply
+    await answerContinue()
+
+    expect(await screen.findByText(notice)).toBeTruthy()
+    await settle()
+    expect(manualCaptures()).toHaveLength(1)
+    expectOneAnswerWithdrawn()
+    expect(sessionStore).toEqual({})
+    expect(screen.queryByText(NOT_WITHDRAWN)).toBeNull()
+  })
+
+  it('is withdrawn for the mute as for Continue', async () => {
+    captureReply = REFUSED
+    await pressCaptureNow()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Continue, and stop warning on this network' })
+    )
+
+    await screen.findByText('Not captured: this tab has no page.')
+    await settle()
+    expectOneAnswerWithdrawn()
+  })
+
+  it('is kept once the Capture has started', async () => {
+    await answerContinue()
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+    await settle()
+
+    expect(answerIds()).toHaveLength(1)
+    expect(vi.mocked(withdrawVpnAnswer)).not.toHaveBeenCalled()
+    expect(sessionStore).toEqual({})
+  })
+
+  it('is kept when the popup closes after the Capture went out and opens again', async () => {
+    heldCaptureReplies = []
+    await answerContinue()
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+    cleanup()
+
+    render(<Popup />)
+    await screen.findByRole('button', { name: 'Capture now' })
+    await settle()
+    expect(answerIds()).toHaveLength(1)
+    expect(vi.mocked(withdrawVpnAnswer)).not.toHaveBeenCalled()
+  })
+
+  // The reply is never released: cleanup() does not stop the closed popup's code as Chrome does.
+  it('is withdrawn at the next open when the popup closed while it was on its way', async () => {
+    vi.mocked(answerVpnWarning).mockReturnValue(new Promise(() => {}))
+    await answerContinue()
+    await waitFor(() => expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledTimes(1))
+    cleanup()
+    expect(vi.mocked(withdrawVpnAnswer)).not.toHaveBeenCalled()
+
+    render(<Popup />)
+    await screen.findByRole('button', { name: 'Capture now' })
+    await settle()
+    expectOneAnswerWithdrawn()
+    expect(sessionStore).toEqual({})
+    expect(screen.queryByText(NOT_WITHDRAWN)).toBeNull()
+  })
+
+  it('stays in the store for the next open when the app does not confirm the withdrawal', async () => {
+    captureReply = REFUSED
+    vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    await answerContinue()
+    await screen.findByText(NOT_WITHDRAWN)
+    cleanup()
+
+    render(<Popup />)
+    expect(await screen.findByText(NOT_WITHDRAWN)).toBeTruthy()
+    expect(withdrawnIds()).toEqual([answerIds()[0], answerIds()[0]])
+
+    // The next press asks once more, and a confirmed withdrawal takes the sentence away.
+    vi.mocked(withdrawVpnAnswer).mockResolvedValue({ ok: true })
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+    await screen.findByRole('alertdialog')
+    expect(screen.queryByText(NOT_WITHDRAWN)).toBeNull()
+    expect(withdrawnIds()).toHaveLength(3)
+    expect(sessionStore).toEqual({ [OPEN_WARNING_KEY]: TAB_ID })
+  })
+
+  it.each([
+    ['is confirmed', 'confirm' as const],
+    ['fails', 'fail' as const]
+  ])('holds the next check until its withdrawal %s', async (_outcome, end) => {
+    captureReply = REFUSED
+    const withdrawals = holdWithdrawals()
+    await answerContinue()
+    await screen.findByText('Not captured: this tab has no page.')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+    await settle()
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(1)
+
+    await act(async () => withdrawals[end]())
+    await waitFor(() => expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(2))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    expect(screen.queryByText(NOT_WITHDRAWN) !== null).toBe(end === 'fail')
+  })
+
+  it('carries a new id at each press', async () => {
+    captureReply = REFUSED
+    await answerContinue()
+    await screen.findByText('Not captured: this tab has no page.')
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(manualCaptures()).toHaveLength(2))
+    await settle()
+
+    expect(new Set(answerIds()).size).toBe(2)
+    expect(withdrawnIds()).toEqual(answerIds())
+  })
+
+  it('is withdrawn at the next open with any other the app has not confirmed', async () => {
+    captureReply = REFUSED
+    vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    await answerContinue()
+    await screen.findByText(NOT_WITHDRAWN)
+    fireEvent.click(screen.getByRole('button', { name: 'Capture now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(manualCaptures()).toHaveLength(2))
+    await screen.findByText(NOT_WITHDRAWN)
+    await settle()
+    expect(Object.keys(sessionStore)).toHaveLength(2)
+    cleanup()
+
+    vi.mocked(withdrawVpnAnswer).mockClear()
+    vi.mocked(withdrawVpnAnswer).mockResolvedValue({ ok: true })
+    render(<Popup />)
+    await screen.findByRole('button', { name: 'Capture now' })
+    await settle()
+    expect(withdrawnIds()).toHaveLength(2)
+    expect(new Set(withdrawnIds())).toEqual(new Set(answerIds()))
+    expect(sessionStore).toEqual({})
+  })
+
+  // The popup can close while it reads the page status again, so the withdrawal goes out first.
+  it('is withdrawn before the popup reads the page status after a refusal', async () => {
+    captureReply = REFUSED
+    await pressCaptureNow()
+    const proceed = await screen.findByRole('button', { name: 'Continue' })
+    const queries: Array<() => void> = []
+    heldTabQueries = queries
+    fireEvent.click(proceed)
+
+    await screen.findByText('Not captured: this tab has no page.')
+    await settle()
+    expect(queries).toHaveLength(1)
+    expectOneAnswerWithdrawn()
+  })
+
+  it('takes the sentence away at the next press, before the withdrawal is settled', async () => {
+    captureReply = REFUSED
+    vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    await answerContinue()
+    await screen.findByText(NOT_WITHDRAWN)
+
+    holdWithdrawals()
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+    await settle()
+    expect(screen.queryByText(NOT_WITHDRAWN)).toBeNull()
+  })
+
+  it('says nothing of a first attempt that fails after a second one was confirmed', async () => {
+    captureReply = REFUSED
+    let failFirst!: (error: Error) => void
+    vi.mocked(withdrawVpnAnswer).mockReturnValueOnce(
+      new Promise((_resolve, reject) => (failFirst = reject))
+    )
+    await answerContinue()
+    await screen.findByText('Not captured: this tab has no page.')
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+    await screen.findByRole('alertdialog')
+    expect(withdrawnIds()).toEqual([answerIds()[0], answerIds()[0]])
+
+    await act(async () => failFirst(new Error('offline')))
+    await settle()
+    expect(screen.queryByText(NOT_WITHDRAWN)).toBeNull()
+  })
+
+  it('sends no check for a press that ended while it waited for the withdrawal', async () => {
+    captureReply = REFUSED
+    const withdrawals = holdWithdrawals()
+    await answerContinue()
+    await screen.findByText('Not captured: this tab has no page.')
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+    await settle()
+
+    await pickKestrel()
+    await act(async () => withdrawals.confirm())
+    await settle()
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(NOT_SENT)).toBeTruthy()
+  })
+
+  it.each([
+    ['says so when the app does not confirm its withdrawal', false],
+    ['adds nothing when the app confirms its withdrawal', true]
+  ])('%s', async (_title, confirmed) => {
+    if (!confirmed) vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    await endWhileAnswering()
+    await settle()
+
+    expect(screen.getByText(NOT_SENT)).toBeTruthy()
+    expect(screen.queryByText(NOT_WITHDRAWN) !== null).toBe(!confirmed)
+    expect(Object.keys(sessionStore)).toHaveLength(confirmed ? 0 : 1)
+  })
+
+  it('says so in the offline view when the app has quit', async () => {
+    vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    vi.mocked(answerVpnWarning).mockReturnValue(new Promise(() => {}))
+    await answerContinue()
+    await screen.findByRole('button', { name: 'Checking' })
+    vi.mocked(activateCase).mockRejectedValue(new Error('offline'))
+    vi.mocked(getStatus).mockRejectedValue(new Error('offline'))
+    await pickKestrel()
+
+    expect(await screen.findByText("Can't reach the Birdbrain app")).toBeTruthy()
+    expect(await screen.findByText(NOT_WITHDRAWN)).toBeTruthy()
+  })
+
+  it('says so in the view with no Case selected', async () => {
+    vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    vi.mocked(answerVpnWarning).mockReturnValue(new Promise(() => {}))
+    await answerContinue()
+    await screen.findByRole('button', { name: 'Checking' })
+    vi.mocked(activateCase).mockRejectedValue(new Error('gone'))
+    vi.mocked(getStatus).mockResolvedValue(status({ activeCase: null }))
+    await pickKestrel()
+
+    expect(await screen.findByText('No case selected')).toBeTruthy()
+    expect(await screen.findByText(NOT_WITHDRAWN)).toBeTruthy()
+  })
+
+  // A store that is missing, cannot be written or cannot be read is not a finished withdrawal.
+  it.each<[string, () => void]>([
+    ['is missing', () => Reflect.deleteProperty(chrome, 'storage')],
+    [
+      'cannot be written',
+      () => {
+        chrome.storage.session.set = () => Promise.reject(new Error('quota'))
+      }
+    ],
+    [
+      'cannot be read',
+      () => {
+        chrome.storage.session.get = () => Promise.reject(new Error('unreadable'))
+      }
+    ]
+  ])('is still withdrawn, and a failure still said, when the store %s', async (_what, breakIt) => {
+    await pressCaptureNow()
+    const proceed = await screen.findByRole('button', { name: 'Continue' })
+    breakIt()
+    captureReply = REFUSED
+    vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    fireEvent.click(proceed)
+
+    expect(await screen.findByText(NOT_WITHDRAWN)).toBeTruthy()
+    expectOneAnswerWithdrawn()
+  })
+
+  it('says so when the popup opens on a store it cannot read', async () => {
+    const readOne = chrome.storage.session.get
+    chrome.storage.session.get = ((key: string | null) => {
+      if (key === null) return Promise.reject(new Error('unreadable'))
+      return readOne<Record<string, unknown>>(key)
+    }) as typeof readOne
+    render(<Popup />)
+
+    expect(await screen.findByText(NOT_WITHDRAWN)).toBeTruthy()
+  })
+
+  it("does not exist after Don't capture, or after the popup closed before a choice", async () => {
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: "Don't capture" }))
+    await screen.findByText(NOT_SENT)
+    fireEvent.click(screen.getByRole('button', { name: 'Capture now' }))
+    await screen.findByRole('alertdialog')
+    cleanup()
+    render(<Popup />)
+    await screen.findByText('Not captured. The popup closed before you chose, so nothing was sent.')
+    await settle()
+
+    expect(vi.mocked(withdrawVpnAnswer)).not.toHaveBeenCalled()
+  })
+})
+
 // The popup waits 30 s for the app, then reads the silence as no answer.
 describe('an app that does not answer in time', () => {
   afterEach(() => {
@@ -573,10 +946,53 @@ describe('an app that does not answer in time', () => {
     await act(() => vi.advanceTimersByTimeAsync(1))
     expect(screen.getByText(UNANSWERED)).toBeTruthy()
 
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expectOneAnswerWithdrawn()
+
     await act(async () => recorded({ ok: true }))
     await act(() => vi.advanceTimersByTimeAsync(0))
     expect(manualCaptures()).toEqual([])
+    expectOneAnswerWithdrawn()
     expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
+  })
+
+  it('stops waiting at 30 s on a withdrawal that holds the check, and sends no check', async () => {
+    captureReply = { started: false, blocked: null, notReady: false }
+    vi.mocked(withdrawVpnAnswer).mockReturnValue(new Promise(() => {}))
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByText('Not captured: this tab has no page.')
+    const press = await screen.findByRole('button', { name: 'Capture now' })
+    vi.useFakeTimers()
+
+    fireEvent.click(press)
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
+    expect(screen.getByRole('button', { name: 'Checking' })).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText(UNANSWERED)).toBeTruthy()
+
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(1)
+    expect(manualCaptures()).toHaveLength(1)
+  })
+
+  it('stops waiting on a withdrawal at 30 s, and says it was not confirmed', async () => {
+    vi.mocked(answerVpnWarning).mockReturnValue(new Promise(() => {}))
+    vi.mocked(withdrawVpnAnswer).mockReturnValue(new Promise(() => {}))
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByRole('button', { name: 'Checking' })
+    vi.useFakeTimers()
+
+    // Picking another Case ends the press.
+    fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
+    expect(screen.getByText(NOT_SENT)).toBeTruthy()
+    expect(screen.queryByText(NOT_WITHDRAWN)).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText(NOT_WITHDRAWN)).toBeTruthy()
+    expectOneAnswerWithdrawn()
   })
 })
 
@@ -589,12 +1005,7 @@ describe('a body the app does not send', () => {
       'fetch',
       vi.fn(async (url: string) => {
         const path = new URL(url).pathname
-        const body =
-          path === '/api/status'
-            ? { running: true, serverToken: 'popup-token' }
-            : path === '/api/vpn-warning/check'
-              ? bodies.check
-              : bodies.answer
+        const body = path === '/api/vpn-warning/check' ? bodies.check : bodies.answer
         return { ok: true, status: 200, statusText: 'OK', json: async () => body } as Response
       })
     )
@@ -637,5 +1048,7 @@ describe('a body the app does not send', () => {
 
     expect(await screen.findByText(UNANSWERED)).toBeTruthy()
     expect(manualCaptures()).toEqual([])
+    await settle()
+    expectOneAnswerWithdrawn()
   })
 })

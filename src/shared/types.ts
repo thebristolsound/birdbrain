@@ -1127,6 +1127,8 @@ export const LOG_SOURCES = [
   'captureLifecycle',
   'backgroundRenderer',
   'serverToken',
+  'companionPairing',
+  'companionRelay',
   'settings',
   'thumbnails',
   'selectorLifecycle',
@@ -1260,9 +1262,17 @@ export const LOG_CODES = [
   'backgroundRenderer.job_view_failed',
   'consentBlocker.filter_engine_failed',
   'selectorLifecycle.retroactive_match_failed',
-  'serverToken.token_invalid',
-  'serverToken.token_read_failed',
   'serverToken.token_persist_failed',
+  'companionPairing.read_failed',
+  'companionPairing.file_invalid',
+  'companionPairing.last_used_write_failed',
+  'companionPairing.request_failed',
+  // How each relay session with the Companion ended (#2379). `errorCode` is the reason the
+  // Companion gave, or the code of what failed in the app. No line holds an address.
+  'companionRelay.finished',
+  'companionRelay.failed',
+  'companionRelay.closed_by_companion',
+  'companionRelay.timed_out',
   'settings.schema_invalid',
   'thumbnails.generate_failed',
   'timestampWorker.stamp_failed',
@@ -1335,7 +1345,11 @@ export const LOG_CODES = [
   // then chose to start with an empty one.
   'db.startup_missing',
   'db.startup_started_empty',
-  // `isIntactDatabase` (#2403) could not build the replica it reads, or the files changed
+  // A first launch had stopped before its first table (#2391), and this one built the database.
+  'db.startup_first_launch_finished',
+  // Before that build, the log beside the file held bytes, and a copy of it was stored.
+  'db.startup_log_kept',
+  // `databaseContents` (#2403) could not build the replica it reads, or the files changed
   // while it did, and opened the database in place. The entry carries the error.
   'db.intact_check_in_place',
   // Fallback for notify.error() with no explicit code. Its presence in a log
@@ -1512,7 +1526,12 @@ export const LOG_CODES = [
   'launchedBrowser.capture_part_failed',
   'launchedBrowser.shortcut_failed',
   // A live Selector check (#2423) of a page that is still open, which failed.
-  'launchedBrowser.selector_check_failed'
+  'launchedBrowser.selector_check_failed',
+  // The main window or a <webview> guest stopped responding (#2727), the JavaScript call stack
+  // collected from the main window, and the end of the hang.
+  'app.window_unresponsive',
+  'app.window_call_stack',
+  'app.window_responsive'
 ] as const
 export type LogCode = (typeof LOG_CODES)[number]
 
@@ -1572,8 +1591,12 @@ export const LOG_CONTEXT_KEYS = [
   'transactionRecordMs',
   'pdfMs',
   'ingestMs',
-  // The <webview> partition whose allow-list refused the requests a line counts (#898).
-  'partition'
+  // The <webview> partition whose allow-list refused the requests a line counts (#898), or the
+  // one a guest that stopped responding runs on (#2727).
+  'partition',
+  // Which window stopped responding, and what became of its call stack (#2727).
+  'window',
+  'callStack'
 ] as const
 export type LogContextKey = (typeof LOG_CONTEXT_KEYS)[number]
 
@@ -1617,7 +1640,10 @@ export const ERROR_NAMES = [
   'TransactionRecordWriteTimeout',
   'PrintTimeout',
   // Thrown before a render's first step, so the name is all its failed line says of the cause.
-  'EgressUnavailableError'
+  'EgressUnavailableError',
+  // No class: the name of the call stack the main window was running when it stopped
+  // responding (#2727).
+  'JavaScriptCallStack'
 ] as const
 
 export interface LoggedError {

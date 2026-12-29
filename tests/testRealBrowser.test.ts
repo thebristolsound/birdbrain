@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   SUITE_DIR,
+  SUITE_DIRS,
   preconditionProblem,
   realBrowserSuites,
   runSuites,
@@ -16,7 +17,7 @@ let root: string
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'real-browser-'))
-  mkdirSync(join(root, SUITE_DIR), { recursive: true })
+  for (const dir of SUITE_DIRS) mkdirSync(join(root, dir), { recursive: true })
 })
 
 afterEach(() => rmSync(root, { recursive: true, force: true }))
@@ -39,6 +40,7 @@ describe('realBrowserSuites', () => {
     expect(suites).toContain(join(SUITE_DIR, 'captureKnownAnswer.test.ts'))
     expect(suites).toContain(join(SUITE_DIR, 'knownAnswer.test.ts'))
     expect(suites).toContain(join(SUITE_DIR, 'egressNetns.test.ts'))
+    expect(suites).toContain('tests/main/services/companionRelay/relayBrowser.test.ts')
   })
 })
 

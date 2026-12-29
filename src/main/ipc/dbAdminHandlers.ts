@@ -117,6 +117,8 @@ type DbAdminChannel =
   | 'db:purgeArchived'
   | 'db:findOrphans'
   | 'db:cleanOrphans'
+  | 'db:findDriftedNotes'
+  | 'db:repairDriftedNotes'
   | 'db:backup'
   | 'db:restore'
   | 'db:snapshots'
@@ -175,13 +177,25 @@ export function dbAdminHandlers({
     'db:purgeArchived': () => dbAdmin.purgeArchived(),
     'db:findOrphans': () => dbAdmin.findOrphans(),
     'db:cleanOrphans': (_, report) => dbAdmin.cleanOrphans(report),
+    'db:findDriftedNotes': () => dbAdmin.findDriftedNotes(),
+    'db:repairDriftedNotes': () => dbAdmin.repairDriftedNotes(),
     'db:backup': async () => {
       const { canceled, filePath } = await dialog.showSaveDialog({
         defaultPath: 'birdbrain-backup.db',
         filters: [{ name: 'SQLite Database', extensions: ['db'] }]
       })
       if (canceled || !filePath) return null
-      dbAdmin.backupDatabase(resolveDbPath(), filePath)
+      try {
+        await dbAdmin.backupDatabase(resolveDbPath(), filePath)
+      } catch (err) {
+        if (err instanceof dbAdmin.BackupOverDatabaseError) {
+          throw new IpcFailure(
+            RESTORE_REJECTED_MESSAGES.same_file + ' Nothing was changed.',
+            'DB_BACKUP_SAME_FILE'
+          )
+        }
+        throw err
+      }
       return { path: filePath }
     },
     'db:restore': async () => {

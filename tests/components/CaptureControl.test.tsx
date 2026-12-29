@@ -152,7 +152,15 @@ describe('the Capture control', () => {
   it('says an abandoned Capture stored nothing', async () => {
     mount(summary({ capture: { state: 'abandoned', targetId: 't1' } }))
     expect(await screen.findByText('Capture abandoned')).toBeTruthy()
-    expect(screen.getByText('The page changed mid-capture; try again.')).toBeTruthy()
+    expect(
+      screen.getByText('The page changed or the tab crashed mid-capture; try again.')
+    ).toBeTruthy()
+  })
+
+  it('says only Not captured when a refusal gives no reason', async () => {
+    mount(summary({ capture: { state: 'refused', targetId: 't1', message: '' } }))
+    const line = (await screen.findByText('Not captured')).closest('[role="status"]')
+    expect(line?.textContent).toBe('Not captured')
   })
 
   it('offers the shortcut to try and never says it works', async () => {

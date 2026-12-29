@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 
 type Page = import('@playwright/test').Page
 type Locator = import('@playwright/test').Locator
@@ -8,8 +9,7 @@ type Locator = import('@playwright/test').Locator
 
 async function seedCapture(page: Page, caseId: string, slug: string, text: string) {
   const result = await page.evaluate(
-    async ({ caseId, slug, text }) => {
-      const status = await fetch('http://127.0.0.1:19845/api/status').then((r) => r.json())
+    async ({ caseId, slug, text, token }) => {
       const form = new FormData()
       form.append('source', 'manual')
       form.append('caseId', caseId)
@@ -28,11 +28,11 @@ async function seedCapture(page: Page, caseId: string, slug: string, text: strin
       const r = await fetch('http://127.0.0.1:19845/api/captures', {
         method: 'POST',
         body: form,
-        headers: { 'X-Birdbrain-Token': status.serverToken ?? '' }
+        headers: { 'X-Birdbrain-Token': token }
       })
       return r.json()
     },
-    { caseId, slug, text }
+    { caseId, slug, text, token: await serverToken(page) }
   )
   expect(result.status).toBe('ok')
 }

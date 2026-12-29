@@ -171,7 +171,7 @@ test.describe('Shared Case members flows', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/data`
     }, caseId)
-    await page.getByRole('treeitem', { name: /Manifest Ledger/ }).click()
+    await page.getByRole('treeitem', { name: /^Manifest\s*\d/ }).click()
     const selector = page.getByTestId('ledger-chain-selector')
     await expect(selector).toBeVisible()
     const row = page.getByTestId(`ledger-row-${entry?.index}`)

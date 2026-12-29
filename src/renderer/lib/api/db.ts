@@ -71,16 +71,11 @@ export function dbAdminMutationOptions(queryClient: QueryClient) {
       onSuccess: invalidateStats,
       meta: { action: 'rebuild the search index' }
     },
-    // backup resolves to null and restore to { restored: false } when the user
-    // cancels the native dialog, so the invalidation has to be guarded on the
-    // result — otherwise cancelling a restore fires an unfiltered, app-wide
-    // refetch. Only the committed backup path checkpoints the WAL, which is
-    // what moves the file sizes in the stats panel.
+    // No invalidation, as for exportTable below: the backup reads the database,
+    // its write-ahead log included, and writes a file outside it, so nothing
+    // db.stats() reports can move.
     backup: {
       mutationFn: () => birdbrain.db.backup(),
-      onSuccess: (result: { path: string } | null) => {
-        if (result) invalidateStats()
-      },
       meta: { action: 'back up the database' }
     },
     // No invalidation at all: the handler SELECTs the table and writes a file
@@ -104,8 +99,20 @@ export function dbAdminMutationOptions(queryClient: QueryClient) {
       onSuccess: invalidateAll,
       meta: { action: 'clean up orphaned records' }
     },
+    findDriftedNotes: {
+      mutationFn: () => birdbrain.db.findDriftedNotes(),
+      meta: { action: 'check the notes' }
+    },
+    // onSettled, as for restoreSnapshot below: the repair commits one Case at a
+    // time, so a failure in a later Case leaves earlier Cases changed.
+    repairDriftedNotes: {
+      mutationFn: () => birdbrain.db.repairDriftedNotes(),
+      onSettled: invalidateAll,
+      meta: { action: 'repair the notes' }
+    },
     // onSettled for the reason given at restoreSnapshot below. Only a cancelled
-    // dialog skips it: that resolves with `restored: false` and changed nothing.
+    // dialog skips it: that resolves with `restored: false` and changed nothing,
+    // and would otherwise fire an unfiltered, app-wide refetch.
     restore: {
       mutationFn: () => birdbrain.db.restore(),
       onSettled: (result: DbRestoreResult | { restored: false } | undefined) => {
@@ -154,6 +161,8 @@ export function useDbAdminMutations() {
     purgeArchived: useMutation(opts.purgeArchived),
     findOrphans: useMutation(opts.findOrphans),
     cleanOrphans: useMutation(opts.cleanOrphans),
+    findDriftedNotes: useMutation(opts.findDriftedNotes),
+    repairDriftedNotes: useMutation(opts.repairDriftedNotes),
     backup: useMutation(opts.backup),
     restore: useMutation(opts.restore),
     restoreSnapshot: useMutation(opts.restoreSnapshot),

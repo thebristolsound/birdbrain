@@ -186,6 +186,23 @@ because each reads, resolves or sends the address Capture link signs (#1728).
 `src/renderer/components/signals/**` joined the exclusions beside
 `src/renderer/components/selectors/**` (#1083).
 
+On 2026-12-28 three files were added to Acquisition at blocking tier with #2379, in the change that
+creates them: `src/shared/companionPairing.ts`, `src/main/services/companionPairing.ts` and
+`extension/src/utils/pairing.ts`. The extension used to read the app's token from
+`/api/status`, so `serverToken.ts` alone decided who could write a Capture. A paired browser's
+session token now admits an upload as well, and these files issue it. None of the three matched an
+entry before these rows. The two screens that show and take the code, `BrowserExtensionSection.tsx`
+and `PairingSection.tsx`, carry no row, because the checks run in the listed files whatever the
+screens say.
+
+On the same day three more files were added to Acquisition at blocking tier with #2379, in the change
+that creates them: `src/shared/companionRelay.ts`, `src/main/services/companionRelay.ts` and
+`extension/src/relay.ts`. No Capture passes through them yet, so nothing they do reaches a signed
+entry. The capture step of the
+[Companion design](2026-10-17-capture-engine-companion-design.md) (#2380) takes its artifacts
+through them, and what the list allows and what ends a session are decided here, in the step
+before. None of the three matched an entry before these rows.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -333,6 +350,12 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/shared/waybackLinkBatch.ts` | advisory | Decides which link addresses a Wayback batch discloses to archive.org (#1738): the list the confirmation shows after de-duplication and the 50-address cap, and main's refusal of a confirmed list that names an address twice or one its own address check rejects. Advisory, because the answers are not stored, anchored or exported, so it changes no evidentiary result; the refusal rule it calls stays in `src/shared/localAddress.ts`, and the single-link refusal sits in `src/main/ipcHandlers.ts`, also advisory. Added 2026-10-26 |
 | `src/main/services/exclusionPolicy.ts` | blocking | Resolves the per-case exclusion list into the answer the acquisition routes check before ingest, so it decides what those routes refuse. Not every route asks: the pipeline self-test (`POST /api/captures/test`) is a documented exception, so read the call sites rather than assuming coverage is total |
 | `src/main/services/serverToken.ts` | blocking | Authenticates ingest; weakening admits spoofed captures into the evidence chain |
+| `src/main/services/companionPairing.ts` | blocking | Decides which browser is paired and which session tokens the Capture Server accepts; the same reasoning as `serverToken.ts`. Added 2026-12-28 (#2379) |
+| `src/shared/companionPairing.ts` | blocking | The key exchange, proofs and session token both ends of a pairing run; a proof that accepts too much admits spoofed captures. Added 2026-12-28 (#2379) |
+| `extension/src/utils/pairing.ts` | blocking | The extension's half of pairing: checks that Birdbrain is what answers before a Capture is sent to it. Added 2026-12-28 (#2379) |
+| `src/shared/companionRelay.ts` | blocking | The fixed list of commands, parameters and scripts that may cross the Companion relay, the check both ends apply, and the proof on each message. Added 2026-12-28 (#2379) |
+| `src/main/services/companionRelay.ts` | blocking | The app's end of the relay: decides what is sent to a tab of the Operator's browser and accepts what comes back. Added 2026-12-28 (#2379) |
+| `extension/src/relay.ts` | blocking | The Companion's end: holds each command to the list whatever the app asks for, and ends the session when the tab leaves its page or the Operator stops it. Added 2026-12-28 (#2379) |
 | `src/main/services/session.ts` | blocking | Active-case state deciding which case a capture is filed under |
 | `src/main/services/recapture.ts` | blocking | Recapture queue re-acquiring URLs as new evidence |
 | `src/main/services/backgroundJobPool.ts` | blocking | The rules `recapture.ts` applies to decide how many background renders run at once, which jobs share a site and so are not started side by side, and when free memory holds a second render (#2132). Added 2026-11-09 |
@@ -477,18 +500,19 @@ independent of the Operator who holds it.
 
 The sync session (#1512) is the one path by which another installation's chain entries, Exhibit
 bytes and working-layer rows enter a Case directory and database. What it accepts is decided in
-five modules, and who is a member in three more (#1810); the rest of the directory moves bytes or
+six modules, and who is a member in three more (#1810); the rest of the directory moves bytes or
 records state.
 
 | Path | Tier | Why |
 |---|---|---|
 | `src/main/services/sharing/session.ts` | blocking | Runs the pull: proves the peer's key against the roster, asks for entries, files and rows, and writes the `merge` entry that names the heads received. A defect here stores something the acceptance modules never saw, or signs a `merge` for a head this replica does not hold |
+| `src/main/services/sharing/mergeHeads.ts` | blocking | Decides when a session owes a `merge` and which heads it names, from the chains as stored (#2769). A defect here leaves received work with no signed record of its receipt, names a head past the one accepted for a revoked member, or has idle copies sign entries without end. Added 2026-12-29 |
 | `src/main/services/sharing/entryAcceptance.ts` | blocking | Appends a received chain segment only when the stored chain plus the segment verifies under the member's key and continues the stored head; stops before an entry from a newer schema. Decides which remote entries exist on this replica |
 | `src/main/services/sharing/blobAcceptance.ts` | blocking | Writes a received file beside its path, hashes it from disk and renames it in only when the hash is the one a verified entry anchors; refuses paths outside the Case directory. Decides which remote bytes become visible |
 | `src/main/services/sharing/workingRows.ts` | blocking | Signs this installation's rows on every write, tombstones instead of deleting in a Shared Case, and applies a received row only under its author's roster key and above the stored version. When a Capture of a Shared Case is deleted, keeps every other author's rows on it as signed and touches only this installation's: it tombstones them when the Capture reaches members and removes them when no member can hold it (a legacy html or imported Capture) (#1877). When a Case is first shared, signs only this installation's unsigned rows of it that are provably its own (#1910): never an older tag; a tag application only when its tag and its note or Exhibit reach members; no row that needs a Capture or Exhibit no member can hold; and, in a Case imported from any archive, this installation's own included, only rows that need a Capture or Exhibit created since the import. Later writes on an older tag sign it as before #1910. Decides what another member's notes, tags and annotations say here |
 | `src/main/services/sharing/receivedEvidence.ts` | blocking | Writes the `captures`, `exhibits` and `derived_files` rows for another member's evidence only once every file its entry anchors is on disk with the anchored hash, and applies that member's `deletion` by removing the Capture and its files (#1811). Records a deletion of a Capture this replica never held when the same chain's current segment also created it, keeps the record whatever another chain claims, and refuses a `capture` or `exhibit` entry naming a deleted Capture (#1877). Decides which received Captures and Exhibits this replica lists and which it removes, and whether other members' rows on a deleted Capture are accepted |
 | `src/main/services/sharing/messages.ts` | advisory | The CBOR codec and frame reader: parses every frame against a strict schema at the trust boundary and passes it on. It admits nothing by itself, since each message is checked by the module above that consumes it |
-| `src/main/services/sharing/membership.ts` | blocking | Writes the Owner's signed `member-add`, `member-revoke` and `exclude` entries (#1810), and refuses before writing any roster the Shared Case walk would call invalid. On the first share, signs the Owner's older rows of the Case that are provably its own, in the same transaction (#1910), and none when the Owner's chain records an `archive-export` or holds a line that does not parse as an entry. Decides which installation and key become a member, and which Exhibits the Owner marks excluded, which exports list |
+| `src/main/services/sharing/membership.ts` | blocking | Writes the Owner's signed `member-add`, `member-revoke` and `exclude` entries (#1810), and refuses before writing any roster the Shared Case walk would call invalid. Before a `member-revoke`, signs a `merge` for what the Owner stores of that chain and has not named (#2769). On the first share, signs the Owner's older rows of the Case that are provably its own, in the same transaction (#1910), and none when the Owner's chain records an `archive-export` or holds a line that does not parse as an entry. Decides which installation and key become a member, and which Exhibits the Owner marks excluded, which exports list |
 | `src/main/services/sharing/rosterCache.ts` | blocking | Rebuilds `case_members` from the current segment of the Owner's chain, and keeps an empty chain file for each member in good standing (#1810). Decides which keys every session checks a peer against |
 | `src/main/services/sharing/joinHandshake.ts` | blocking | The join handshake (#1810): verifies the join signature over this Owner's node id before the invite is claimed, and on the joiner checks the `welcome` before it writes the roster that the first session trusts |
 | `src/main/services/sharing/base32.ts` | advisory | Base32 for the invite string (#1810). A defect here makes an invite unreadable, never admits a member |

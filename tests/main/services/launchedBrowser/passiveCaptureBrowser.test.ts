@@ -322,7 +322,10 @@ function passiveSuite(rule: PassiveCaptureRule): void {
 
       it('skips a page the Case excludes', async () => {
         const event = await visit('/excluded')
-        expect(event).toMatchObject({ type: 'skipped', skipReason: 'Blacklisted: /excluded' })
+        expect(event).toMatchObject({
+          type: 'skipped',
+          skipReason: 'Ignored by your rule /excluded'
+        })
       }, 60_000)
 
       it('skips a page that loads in a tab behind another, and brings no tab to the front', async () => {

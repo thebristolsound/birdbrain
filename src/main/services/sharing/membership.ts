@@ -12,6 +12,7 @@ import { getSettings } from '@main/services/settings'
 import { ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import {
+  appendManifestEntry,
   idsReachingMembers,
   readManifestSnapshot,
   readSharedCaseSnapshot,
@@ -25,7 +26,12 @@ import {
   rebuildRosterCache,
   writeRosterFiles
 } from '@main/services/sharing/rosterCache'
-import { nonEmptyLines, storedEntries } from '@main/services/sharing/entryAcceptance'
+import {
+  nonEmptyLines,
+  storedEntries,
+  unstorableEntry
+} from '@main/services/sharing/entryAcceptance'
+import { heldChain, unmergedHead } from '@main/services/sharing/mergeHeads'
 import { signOwnUnsignedRows } from '@main/services/sharing/workingRows'
 import { emptyDeletedPinText } from '@main/services/annotations'
 import { isChainInstallationId } from '../../../packages/evidence-package-layout/index'
@@ -254,6 +260,25 @@ export async function addMember(caseId: string, joiner: JoiningMember): Promise<
   return listCaseMembers(caseId).find((m) => m.installationId === joiner.installationId)!
 }
 
+// Signs a `merge` naming the head this replica stores of a member's chain, when no `merge` names
+// it yet: a session leaves receipts unmerged, and a killed one anything it stored (mergeHeads.ts).
+// The walk accepts a revoked member's chain only to the head the Owner merged before the
+// `member-revoke`, so without this the Owner's own exports would report what it already stored as
+// entry-after-revocation. A chain holding an entry the next session will remove is not named.
+function mergeStoredHead(ctx: OwnerContext, member: CaseMember): void {
+  const { caseId, caseDir, self, operatorName } = ctx
+  const chain = heldChain(caseDir, member)
+  if (unstorableEntry(chain.entries, caseId)) return
+  const head = unmergedHead(ownEntries(caseDir), chain)
+  if (head === undefined) return
+  appendManifestEntry(caseDir, {
+    type: 'merge',
+    caseId,
+    heads: [head],
+    ...stamp(self, operatorName)
+  })
+}
+
 // Ends a member's participation. The listener re-reads the roster before
 // every request (session.ts), so a session with that member ends at its next
 // request.
@@ -263,6 +288,7 @@ export async function revokeMember(caseId: string, installationId: string): Prom
   if (member === undefined) throw new SharingError('not-a-member')
   if (member.revokedAtIndex !== null) throw new SharingError('already-revoked')
   if (member.role === 'owner') throw new SharingError('owner-not-revocable')
+  mergeStoredHead(ctx, member)
   await appendRosterEntry(ctx, {
     type: 'member-revoke',
     caseId,

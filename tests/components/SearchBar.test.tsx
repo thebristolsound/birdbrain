@@ -34,6 +34,7 @@ let fieldResult: FieldSearchResult
 let captureSearchFails: boolean
 let noteSearchFails: boolean
 
+const NO_MATCHES = "No matches in this case's capture text, links or notes"
 const EXHIBIT_ID = '3d1f6c2e-5b7a-4c9d-8e0f-1a2b3c4d5e6f'
 
 function fieldHit(overrides: Partial<FieldHit>): FieldHit {
@@ -106,7 +107,7 @@ describe('the top-bar search', () => {
     type('kestrel')
 
     expect(screen.getByTestId('global-search-results').textContent).toBe('Searching...')
-    expect(await screen.findByText('No matches in this case')).toBeTruthy()
+    expect(await screen.findByText(NO_MATCHES)).toBeTruthy()
     expect(screen.queryByText('Searching...')).toBeNull()
   })
 
@@ -117,7 +118,7 @@ describe('the top-bar search', () => {
     type('example.com')
 
     expect(await screen.findByText('Search could not run on this text')).toBeTruthy()
-    expect(screen.queryByText('No matches in this case')).toBeNull()
+    expect(screen.queryByText(NO_MATCHES)).toBeNull()
   })
 
   it('withholds the empty row when only the note search failed', async () => {
@@ -126,7 +127,7 @@ describe('the top-bar search', () => {
     type('kestrel')
 
     expect(await screen.findByText('Search could not run on this text')).toBeTruthy()
-    expect(screen.queryByText('No matches in this case')).toBeNull()
+    expect(screen.queryByText(NO_MATCHES)).toBeNull()
   })
 
   it('lists capture and note hits without the empty row', async () => {
@@ -146,7 +147,7 @@ describe('the top-bar search', () => {
 
     expect(await screen.findByText('Kestrel page')).toBeTruthy()
     expect(screen.getByText('Kestrel note')).toBeTruthy()
-    expect(screen.queryByText('No matches in this case')).toBeNull()
+    expect(screen.queryByText(NO_MATCHES)).toBeNull()
     expect(screen.getByTitle('Exhibit Number').textContent).toBe('3')
     expect(screen.getByTitle('Content Hash').textContent).toBe('f00dfeed1234')
   })
@@ -185,7 +186,7 @@ describe('the top-bar search', () => {
     expect(groups[0].textContent).toContain('×3')
     expect(groups[1].textContent).toContain('ab12cd34ef56')
     expect(groups[1].textContent).not.toContain('ab12cd34ef560')
-    expect(screen.queryByText('No matches in this case')).toBeNull()
+    expect(screen.queryByText(NO_MATCHES)).toBeNull()
   })
 
   it('opens a header hit in the Text tab and a link hit in the Links tab', async () => {
@@ -250,7 +251,7 @@ describe('the top-bar search', () => {
     expect((await screen.findByTestId('global-search-unavailable')).textContent).toBe(
       'Link and header matches unavailable, changed after indexing: Exhibit 7, NK-12'
     )
-    expect(screen.queryByText('No matches in this case')).toBeNull()
+    expect(screen.queryByText(NO_MATCHES)).toBeNull()
   })
 
   it('says when the link and header hits were cut short', async () => {

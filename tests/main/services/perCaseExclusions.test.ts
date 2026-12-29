@@ -102,6 +102,9 @@ describe('per-case auto-capture exclusions (#400)', () => {
   type JsonBody = Record<string, any>
   const readJson = async (res: Response): Promise<JsonBody> => (await res.json()) as JsonBody
 
+  const readStatus = async (): Promise<JsonBody> =>
+    readJson(await fetch(`${baseUrl}/api/status`, { headers: { 'X-Birdbrain-Token': TEST_TOKEN } }))
+
   function postCapture(fields: Record<string, string>): Promise<Response> {
     const form = new FormData()
     for (const [k, v] of Object.entries(fields)) form.append(k, v)
@@ -408,7 +411,7 @@ describe('per-case auto-capture exclusions (#400)', () => {
 
     const skipped = captureEvents.filter((e) => e.type === 'skipped')
     expect(skipped).toHaveLength(1)
-    expect(skipped[0].skipReason).toBe('Blacklisted: caseonly.com')
+    expect(skipped[0].skipReason).toBe('Ignored by your rule caseonly.com')
     expect(skipped[0].source).toBe('manual')
   })
 
@@ -443,7 +446,7 @@ describe('per-case auto-capture exclusions (#400)', () => {
     it('is the global list when no case is active', async () => {
       updateSettings({ ignoredUrlPatterns: ['g1', 'g2'] })
 
-      const data = await readJson(await fetch(`${baseUrl}/api/status`))
+      const data = await readStatus()
 
       expect(data.effectiveIgnoredUrlPatterns).toEqual(['g1', 'g2'])
       expect(data.ignoredUrlPatterns).toEqual(['g1', 'g2'])
@@ -453,7 +456,7 @@ describe('per-case auto-capture exclusions (#400)', () => {
       await seedCase('No Policy')
       updateSettings({ ignoredUrlPatterns: ['g1'] })
 
-      const data = await readJson(await fetch(`${baseUrl}/api/status`))
+      const data = await readStatus()
 
       expect(data.effectiveIgnoredUrlPatterns).toEqual(['g1'])
     })
@@ -463,7 +466,7 @@ describe('per-case auto-capture exclusions (#400)', () => {
       updateSettings({ ignoredUrlPatterns: ['g1'] })
       setAutoCapturePolicy(caseId, { exclusions: ['c1'], mode: 'stack' })
 
-      const data = await readJson(await fetch(`${baseUrl}/api/status`))
+      const data = await readStatus()
 
       expect(data.effectiveIgnoredUrlPatterns).toEqual(['g1', 'c1'])
       expect(data.ignoredUrlPatterns).toEqual(['g1'])
@@ -474,7 +477,7 @@ describe('per-case auto-capture exclusions (#400)', () => {
       updateSettings({ ignoredUrlPatterns: ['g1'] })
       setAutoCapturePolicy(caseId, { exclusions: ['c1'], mode: 'override' })
 
-      const data = await readJson(await fetch(`${baseUrl}/api/status`))
+      const data = await readStatus()
 
       expect(data.effectiveIgnoredUrlPatterns).toEqual(['c1'])
       expect(data.ignoredUrlPatterns).toEqual(['g1'])

@@ -820,6 +820,7 @@ function isoUtc(iso: string): string {
   return d.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
+// Keeps text from a Capture from adding a remote reference to the document (ADR-0068).
 function esc(str: string): string {
   return str
     .replace(/&/g, '&amp;')

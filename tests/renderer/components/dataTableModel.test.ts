@@ -7,6 +7,7 @@ import type {
 } from '@shared/types'
 import {
   bucketForRow,
+  countUnfinishedChecks,
   exhibitLabel,
   capturedTitle,
   filterRows,
@@ -18,6 +19,7 @@ import {
   shortHash,
   stripBreadcrumb,
   toArtifactRow,
+  VERIFY_DID_NOT_COMPLETE,
   type CaptureFacts,
   type CaptureFactsById
 } from '@renderer/components/data/dataTableModel'
@@ -321,6 +323,56 @@ describe('bucketForRow', () => {
       exception: 1,
       unverified: 2
     })
+  })
+})
+
+describe('countUnfinishedChecks', () => {
+  const result = (
+    exhibitId: string,
+    overrides: Partial<ExhibitVerification> = {}
+  ): [string, ExhibitVerification] => [
+    exhibitId,
+    {
+      exhibitId,
+      caseId: 'case1',
+      kind: 'capture',
+      status: 'unsupported',
+      reason: VERIFY_DID_NOT_COMPLETE,
+      ...overrides
+    }
+  ]
+
+  it('counts each anchored Exhibit whose check did not finish, and not its Derived Files', () => {
+    expect(countUnfinishedChecks(INVENTORY, new Map())).toBe(0)
+    expect(countUnfinishedChecks(INVENTORY, new Map([result('cap-a')]))).toBe(1)
+    expect(countUnfinishedChecks(INVENTORY, new Map([result('cap-a'), result('cap-legacy')]))).toBe(
+      2
+    )
+    expect(countUnfinishedChecks(INVENTORY, new Map([result('thumb-a')]))).toBe(0)
+  })
+
+  it('does not count a result for a row id that is not in the rows', () => {
+    expect(countUnfinishedChecks(INVENTORY, new Map([result('gone'), result('cap-a')]))).toBe(1)
+    expect(countUnfinishedChecks([CAPTURE_LEGACY], new Map([result('cap-a')]))).toBe(0)
+  })
+
+  it('does not count a pooled row', () => {
+    expect(countUnfinishedChecks(INVENTORY, new Map([result(STAGED_PDF.id)]))).toBe(0)
+  })
+
+  it('does not count an unsupported result with another reason, or with none', () => {
+    const tooOld = result('cap-a', { reason: 'Verifier too old for this chain' })
+    expect(countUnfinishedChecks(INVENTORY, new Map([tooOld]))).toBe(0)
+    const unexplained = result('cap-a', { reason: undefined })
+    expect(countUnfinishedChecks(INVENTORY, new Map([unexplained]))).toBe(0)
+  })
+
+  it('does not count a check that finished with another status, whatever its reason', () => {
+    const finished = [
+      result('cap-a', { status: 'verified' }),
+      result('cap-legacy', { status: 'tampered' })
+    ]
+    expect(countUnfinishedChecks(INVENTORY, new Map(finished))).toBe(0)
   })
 })
 

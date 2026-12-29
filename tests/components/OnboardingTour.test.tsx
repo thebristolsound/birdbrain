@@ -183,7 +183,7 @@ describe('the intro chapter', () => {
     expect(screen.queryByTestId('tour-install-steps')).toBeNull()
 
     fireEvent.click(screen.getByTestId('tour-install-toggle'))
-    expect(screen.getAllByTestId('tour-install-step')).toHaveLength(3)
+    expect(screen.getAllByTestId('tour-install-step')).toHaveLength(4)
     expect(screen.getByText(/chrome:\/\/extensions/)).toBeTruthy()
 
     fireEvent.click(screen.getByTestId('tour-install-toggle'))
@@ -219,7 +219,7 @@ describe('replay', () => {
     act(() => startTour('ext'))
 
     expect(await screen.findByTestId('tour-mark')).toBeTruthy()
-    expect(screen.getAllByTestId('tour-install-step')).toHaveLength(3)
+    expect(screen.getAllByTestId('tour-install-step')).toHaveLength(4)
     expect(screen.getByTestId('tour-count').textContent).toContain('1 of 1')
   })
 
@@ -235,7 +235,8 @@ describe('replay', () => {
     expect(steps).toEqual([
       '1Open chrome://extensions and switch on Developer mode (top right).',
       '2Click Load unpacked in the toolbar that appears.',
-      '3Use Open extension folder on the dashboard, then pick the folder holding manifest.json.'
+      '3Use Open extension folder on the dashboard, then pick the folder holding manifest.json.',
+      "4In Birdbrain, open Settings, Browser extension and show a code, then enter it in the extension's options."
     ])
   })
 

@@ -119,7 +119,7 @@ The record that a background Recapture pointed each image it displayed from a se
 _Avoid_: `srcset` rewrite, image fix.
 
 **Egress**:
-The network path Birdbrain's outbound traffic takes: Direct from the Operator's own connection, through a Proxy, or through Tor. Set once for the installation; while it is not Direct, nothing Birdbrain sends leaves directly, and a Capture that Birdbrain renders records which Egress it used and the Operator's label for it. It hides where the Operator is, not what browser is looking. A VPN on the Operator's machine or network leaves the Egress Direct: Birdbrain still sends directly and the VPN carries the traffic.
+The network path Birdbrain's outbound traffic takes: Direct from the Operator's own connection, through a Proxy, or through Tor. Set once for the installation; while it is not Direct, nothing Birdbrain sends leaves directly except Shared Case sync, and a Capture that Birdbrain renders records which Egress it used and the Operator's label for it. It hides where the Operator is, not what browser is looking. A VPN on the Operator's machine or network leaves the Egress Direct: Birdbrain still sends directly and the VPN carries the traffic.
 _Avoid_: route, VPN mode, anonymous mode.
 
 **Scroll-to-load**:
@@ -189,7 +189,7 @@ An installation in a Shared Case's roster, added by the Owner's `member-add` and
 _Avoid_: peer, user (as the term).
 
 **Invite**:
-The single-use string (`bbinvite1` and base32) the Owner creates to admit one installation to a Shared Case. It names the Owner's node and relay, never a direct address, carries a one-time secret, and expires after 24 hours. Using it sends a join request that the Owner approves, assigning a Member Code, or declines.
+The single-use string (`bbinvite1` and base32) the Owner creates to admit one installation to a Shared Case. It names the Owner's node and relay, never a direct address, carries a one-time secret, and stops working after 24 hours, or sooner if the Owner cancels it or quits Birdbrain. Using it sends a join request that the Owner approves, assigning a Member Code, or declines.
 _Avoid_: invitation code, ticket (the transport ticket is one field inside it).
 
 **Member Code**:
@@ -218,7 +218,7 @@ _Avoid_: time server, timestamp service.
 
 **Integrity Status**:
 The axis recording whether a Capture's bytes and chain position survived intact: `verified`, `tampered`, `missing`, `chain-broken`, or `legacy`.
-`tampered` displays as "Changed since capture" ("Changed" where space is tight): the tool observes that the bytes changed, not who changed them. The stored and exported value stays `tampered`, because existing packages and older verifiers read it. On the Data screen `tampered`, `missing`, `chain-broken` and a repeated Exhibit Number count together as Integrity exceptions.
+`verified` displays as "Matches the recorded hash" in report.html and as "Verified" in the app. `tampered` displays as "Changed since capture" ("Changed" where space is tight): the tool observes that the bytes changed, not who changed them. The stored and exported value stays `tampered`, because existing packages and older verifiers read it. On the Data screen `tampered`, `missing`, `chain-broken` and a repeated Exhibit Number count together as Integrity exceptions.
 _Avoid_: verify status, health; "tampered" or "altered" as the displayed name of this state.
 
 ### Corroboration

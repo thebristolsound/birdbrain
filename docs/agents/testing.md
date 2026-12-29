@@ -3,7 +3,7 @@
 Paths in this document are repository-root relative.
 
 - **Unit tests** (`tests/`) - Vitest running via Electron runtime (`ELECTRON_RUN_AS_NODE=1`). Config in `vitest.config.ts` (node environment, globals enabled). Covers database, services, store, types.
-- **E2E tests** (`e2e/`) - Playwright with Electron. Config in `playwright.config.ts` (30s timeout, 1 worker, trace on-first-retry). Requires `pnpm build` first (handled by `pretest:e2e` script). New specs seed through `e2e/fixtures/seed.ts`: `createCase` drives the New Case form, and `serverToken` plus `seedCapture` post a manual capture to the local capture server the way the extension does. Older specs keep their own copies of these helpers.
+- **E2E tests** (`e2e/`) - Playwright with Electron. Config in `playwright.config.ts` (30s timeout, 1 worker, trace on-first-retry). Requires `pnpm build` first (handled by `pretest:e2e` script). New specs seed through `e2e/fixtures/seed.ts`: `createCase` drives the New Case form, and `serverToken` plus `seedCapture` post a manual capture to the local capture server with the app's own token, read from the profile's `server-token` file. `e2e/companion-pairing.spec.ts` covers the path a paired extension takes. Older specs keep their own copies of these helpers.
 
 **A flaky E2E spec is a finding.** CI retries a failed spec twice, so a spec that fails and then passes leaves the job green. The E2E job's last step, `scripts/e2e-flaky-summary.mjs`, writes the counts to the job summary and a warning annotation for each spec that needed a retry. Fix the spec in the change that saw it, or list it in that PR body's findings, rather than reading the green job as a pass. It becomes an issue only when the flake is user-visible or evidence-affecting, and the PR has not already filed two (ADR-0028).
 
@@ -31,14 +31,18 @@ A failed coverage run can leave an earlier `coverage/coverage-final.json` in pla
 
 ## Real-browser suites
 
-The suites under `tests/main/services/launchedBrowser/` that launch the pinned Chrome for
-Testing skip unless they run under `xvfb-run`, so `pnpm test` on a desktop opens no browser
+The suites under `tests/main/services/launchedBrowser/` and `companionRelay/` that launch the pinned
+Chrome for Testing skip unless they run under `xvfb-run`, so `pnpm test` on a desktop opens no browser
 window. Run them with `pnpm test:real-browser`. It gives each file an `xvfb-run` of its own,
 puts the Egress suite inside the loopback-only network namespace it requires, refuses to start
 when the pinned build is not on disk, and fails when a suite skipped any test or ran none. Vitest runs files in
 parallel, so two of these files under one `xvfb-run` share one display, where a browser from
 one file can sit in front of the other's while it captures. To run one file, pass it:
 `pnpm test:real-browser <file>`.
+
+The relay suite, `tests/main/services/companionRelay/relayBrowser.test.ts`, also needs the built
+extension (`pnpm build:extension`), `xdotool`, and port 19845, so quit Birdbrain first. It is the one
+real-browser suite CI runs, in the `relay-browser` job.
 
 ## sharp under Electron on Linux
 
@@ -56,6 +60,27 @@ The swap is test-only by design. `src/main/services/thumbnails.ts` is a blocking
 
 Two approaches that look simpler do not work. Preloading the prebuilt `libvips-cpp.so` with `LD_PRELOAD` crashes Electron itself, and loading the addon with `RTLD_DEEPBIND` aborts in `free()` because Electron's allocator and the deep-bound library disagree.
 
+## Shared Case stress test
+
+`pnpm stress:shared-case` looks for Shared Case data that gets lost, comes back, or differs between members when several people work at once. It starts three copies of the built app, each with a throwaway profile, puts them in one Shared Case, and has every copy do something at the same moment for 60 steps: capture a page, write, edit or delete a note, add a tag or a pin, delete a capture, or sync. At one step in ten, on average, it kills one copy during a sync and starts it again. It then syncs until no copy fetches anything, new `merge` entries included, and compares each copy with the list of writes the app accepted.
+
+Run `pnpm build` first. On Linux without a display, prefix the command with `xvfb-run -a`. The default run takes under a minute. Each copy uses about 750 MB of memory.
+
+A copy passes when it holds every accepted write with its latest text and nothing that was deleted, every Capture reads `verified`, every other member's pin carries a valid signature, its own Manifest chain is valid, and the standalone verifier's code exits 0 on an Evidence Package exported from it. The checks do not cover:
+
+- the real network: the copies reach each other through the end-to-end tests' loopback bridge, so the run needs no internet and tells you nothing about relays or address changes;
+- the screens: the script calls the same functions the screens call, so it does not see a button that fails or a list that does not refresh;
+- removing a tag, and editing or deleting a pin, which the script never does;
+- the pins a revoked member adds after its revocation, whose signatures no other copy reads;
+- a write that was in progress when the process died, because a kill lands during a sync only;
+- different app versions in one Case.
+
+The options that change what a run covers are `--copies`, `--steps`, `--kill <0-1>`, and `--revoke`, which has the Owner revoke one member halfway through and then checks that nothing crosses in either direction. `--seed` repeats most of an earlier run's choices, but not all, because some depend on what a copy had received by then. `--self-test` damages one copy after a clean run and fails unless the checker reports the damage. `--help` prints the rest.
+
+The command exits 0 with no problems, 1 with problems and 2 when the run could not start or finish. A copy that dies by itself, or does not open again after a kill, ends the run and counts as a problem. It prints the path of `report.json`, which holds the options, the seed, every action with its time and every problem. A run with problems also keeps the copies' profiles and prints their folder. Before you call a problem a defect, run the same options again and read the kept profiles.
+
+Nothing starts this command on a schedule or in CI, and it calls no model and files no issue ([ADR-0029](../adr/0029-measure-before-expanding-agent-automation.md)).
+
 ## Test reliability probe
 
 Diff coverage shows that a changed line ran under a test. It does not show that any assertion depends on that line. `pnpm test:reliability` checks the second question for the unit tests, and `.github/workflows/test-reliability.yml` runs it on every pull request that changes `src/`, `extension/src/` or `tests/`. The job is advisory: it writes its report to the job summary and as warning annotations on the diff, exits 0 when it has findings, and fails only when the probe cannot run. It is not a required check, and the dispatch CI read (`.github/scripts/dispatch/checks.sh`) lists it as ignored, so a failed or running probe job neither holds the automated review nor sends the pull request to a fix round.
@@ -63,7 +88,7 @@ Diff coverage shows that a changed line ran under a test. It does not show that 
 The probe runs two experiments against the merge base with `origin/main` (`--base <ref>` for another):
 
 - **Revert probe.** It restores every changed TypeScript source file under `src/` and `extension/src/` to its merge-base content, except the files the unit runner never loads (listed in `scripts/test-reliability/lib/changes.mjs`), keeps the branch's tests, and reruns the test files the branch added or edited. A test the branch added or edited that still passes did not need the change. For a fix or a feature, that test does not pin the change. For a refactor that should preserve behaviour, it is the expected result.
-- **Mutation probe.** For each changed source file it runs `vitest related` once as a baseline, then makes one change at a time on the lines the branch added: it flips a comparison, logical or arithmetic operator, swaps `true` and `false`, drops a `!`, negates an `if` condition, returns `undefined` in place of a value, or deletes a call statement. Each mutant reruns the baseline's test files with `--bail=1`. A mutant that leaves every test green has survived, and the line it changed is one no assertion depends on. A file whose baseline is red is not probed, and a file no unit test imports is listed as such.
+- **Mutation probe.** For each changed source file it runs `vitest related` once as a baseline, then makes one change at a time on the lines the branch added: it flips a comparison, logical or arithmetic operator, swaps `true` and `false`, drops a `!`, negates an `if` condition, returns `undefined` in place of a value, or deletes a call statement. Each mutant reruns the baseline's test files with `--bail=1`. A mutant that leaves every test green has survived, and the line it changed is one no assertion depends on. A file whose baseline is red is not probed, and a file no unit test imports is listed as such. The report names every mutant the probe selected by `path:line:column`, with the edit and what became of it: survivors in a table, and the rest (caught, not run for time or skipped) in a collapsed list below it. It cuts code longer than 60 characters.
 
 A surviving mutant is not always a gap. An equivalent mutant changes nothing any input can observe, for example `>=` in place of `>` where the two values can never be equal. Read each survivor and name the input that would expose it, or the reason none exists.
 
@@ -95,3 +120,26 @@ A test that reads source files as text fails the initial run, because each sandb
 The report lands in `.cache/stryker/report/mutation.html`, with every mutant shown in place and the tests that covered it. Each set of arguments keeps its results in its own `.cache/stryker/incremental-<hash>.json`, so a run reports only the mutants in its own scope. The next run with the same arguments retests only mutants whose code or covering tests changed; `--force` retests everything.
 
 Read survivors as you read the probe's: name the input that would expose the mutant, or the reason none exists. Two kinds are usually noise here. A mutated log or error-message string is only a gap when the wording is part of a contract, and a `>=` for `>` survives wherever the two values can never be equal.
+
+## Shared Case session
+
+`pnpm session:shared-case` gives two agents a copy of the app each, so that they can work one Shared Case through the app's own screens, as two colleagues would. Use it to find what a script cannot see: a control that misleads, a change that arrives and never shows, or an edit that disappears without a message. It is exploratory, so two runs differ, and it proves nothing by passing.
+
+The first trial, on 2026-12-29, took 16 minutes, 1,031 commands and about 520,000 tokens. It found [#2771](https://github.com/thebristolsound/birdbrain/issues/2771), [#2772](https://github.com/thebristolsound/birdbrain/issues/2772) and [#2773](https://github.com/thebristolsound/birdbrain/issues/2773).
+
+1. Run `pnpm build`, then `pnpm session:shared-case start` in a terminal of its own. On Linux it needs Xvfb, and a container that runs as root also needs `ELECTRON_DISABLE_SANDBOX=1`. It opens both copies with throwaway profiles, serves five made-up websites on this machine, and prints their addresses and the folder that holds the run.
+2. Start two agents, one as Rowan and one as Imani. Give each the [charter](../../e2e/charters/shared-case-two-people.md), the website addresses, and `<folder>/rowan` or `<folder>/imani` for the diary. Do not give either the answer to the case.
+3. When both have reported, and not before, run `pnpm session:shared-case check`. It verifies every capture in both copies, which records a result that the agents would otherwise see change on screen. It prints:
+   - every capture, note, tag, address or comment that differs between the copies;
+   - every capture that does not read `verified`;
+   - any Manifest chain that is not valid;
+   - the answer to the case, to compare with their conclusion.
+     It does not compare drawings, note links or saved searches, and work that was never saved looks the same in both copies. It waits up to 90 seconds for a sync to settle. It exits 0 when the copies agree, 1 when they differ or one could not be read, and 2 when no session answers.
+4. Run `pnpm session:shared-case stop`, or press Ctrl+C. The folder keeps the pictures, the diaries, the chat, each agent's commands and both profiles. Delete it when you have read them.
+5. Repeat every finding by hand, and file only what the maintainer approves.
+
+Each agent has 300 commands, and `start --limit <n>` changes that. The desk warns an agent that is running out and then refuses, because in the trial both agents went past the limit that their brief gave them. The limit does not count tokens, so watch those too.
+
+The copies reach each other through the end-to-end tests' loopback bridge and need no internet, so a session tells you nothing about the real network. On macOS and Windows the two copies share the desktop and its clipboard, and nobody has tried a session there.
+
+Nothing starts a session on a schedule or in CI, and the command itself calls no model ([ADR-0029](../adr/0029-measure-before-expanding-agent-automation.md)).

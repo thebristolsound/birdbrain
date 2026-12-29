@@ -143,8 +143,10 @@ export interface LaunchRequest {
   connection?: BrowserConnection
   sessionDataPath: string
   // The browser runs on this Persona's profile, which stays once it exits. Without one it runs
-  // on a throwaway profile.
+  // on a throwaway profile: `sessionProfile`, or else one the launcher makes and removes.
   personaId?: string
+  // A throwaway profile the caller made, and the caller removes. Never given with `personaId`.
+  sessionProfile?: SessionProfile
   signal?: AbortSignal
   hooks?: LaunchHooks
 }
@@ -171,7 +173,8 @@ export interface LauncherDeps {
 export interface BrowserExit {
   code: number | null
   signal: NodeJS.Signals | null
-  // The throwaway profile stays; the startup sweep removes it once no browser holds it.
+  // A throwaway profile the launcher made stays; the startup sweep removes it once no browser
+  // holds it.
   profileError?: unknown
 }
 
@@ -183,7 +186,8 @@ export interface LaunchedBrowser {
   profile: SessionProfile | PersonaProfile
   client: CdpClient
   firstTab: FirstTab
-  // Settles once the process has exited, for any reason, and a throwaway profile is removed.
+  // Settles once the process has exited, for any reason, and a throwaway profile the launcher
+  // made is removed. One the caller made is the caller's to remove.
   exited: Promise<BrowserExit>
   stop: () => Promise<BrowserExit>
   // SIGKILL with nothing to await, for quitting: Electron does not await before-quit.
@@ -302,6 +306,7 @@ export async function launchBrowser(
     egress,
     sessionDataPath,
     personaId,
+    sessionProfile,
     signal,
     hooks = {},
     connection = 'pipe'
@@ -325,12 +330,14 @@ export async function launchBrowser(
   if (signal?.aborted) throw cancelled()
   let profile: SessionProfile | PersonaProfile
   let discardProfile = (): void => {}
-  if (personaId === undefined) {
+  if (personaId !== undefined) {
+    profile = openPersona(sessionDataPath, personaId, browser.family)
+  } else if (sessionProfile) {
+    profile = sessionProfile
+  } else {
     const throwaway = createProfile(sessionDataPath, browser.family)
     profile = throwaway
     discardProfile = () => removeProfile(sessionDataPath, throwaway)
-  } else {
-    profile = openPersona(sessionDataPath, personaId, browser.family)
   }
   let child: BrowserChild
   try {

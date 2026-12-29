@@ -102,6 +102,10 @@ asked for it in the same T3 Code session once those runs and the check below had
   and succeeded (runs 48717394561, 48717398551 and 48717408510). That check covered a label
   event. No scheduled run with the switch off existed to check before this change merged.
 
+**Amended 2026-12-28:** a full review asks for changes on a `gate` finding as well as a `blocking`
+one, because the reviewer now files every failed mechanical control as `gate`. The state label table
+says so. The light review has only the `blocking` tier and is unchanged.
+
 ## Context
 
 The `pr-sweep` skill reviews, fixes and merges the open PRs, and it does so on the strength of
@@ -137,8 +141,8 @@ machine-account PRs. The 61 PRs he opened that merged on 2026-10-01 or later, re
 
    | Label | Set by | Meaning |
    |---|---|---|
-   | `review:passed` | the job | No blocking finding at the reviewed commit. |
-   | `review:changes` | the job | At least one blocking finding. |
+   | `review:passed` | the job | No `blocking` or `gate` finding at the reviewed commit. |
+   | `review:changes` | the job | At least one `blocking` or `gate` finding. |
    | `review:stale` | the job, without starting Claude | A push landed after the verdict. |
    | `review:failed` | the job | The run ended without a usable verdict. |
    | `review:skipped` | the maintainer, or the job | Opted out, or a process-doc diff. |

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, cleanup, waitFor, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { Capture, CaptureDeletion, Note, NotePin } from '@shared/types'
+import type { Editor } from '@tiptap/react'
+import type { Capture, CaptureDeletion, Note, NotePin, Tag } from '@shared/types'
 import { useAppStore } from '@renderer/stores/appStore'
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), blocker: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
@@ -36,10 +37,13 @@ let create: ReturnType<typeof vi.fn>
 let list: ReturnType<typeof vi.fn>
 let search: ReturnType<typeof vi.fn>
 let deletions: CaptureDeletion[]
-function renderNotes() {
-  const client = new QueryClient({
+let noteTags: Record<string, Tag[]>
+let noteTagsForCase: ReturnType<typeof vi.fn>
+function renderNotes(
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
   })
+) {
   return render(
     <QueryClientProvider client={client}>
       <NotesOverview />
@@ -57,6 +61,8 @@ beforeEach(() => {
   captures = []
   heldElsewhere = []
   deletions = []
+  noteTags = {}
+  noteTagsForCase = vi.fn(async () => ({ ...noteTags }))
   useAppStore.getState().setSelectedNoteId(null)
   list = vi.fn(async () => [...notes])
   search = vi.fn(async (_caseId, query: string) =>
@@ -90,7 +96,11 @@ beforeEach(() => {
       getThumbnail: vi.fn(async () => 'thumb')
     },
     selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
-    tags: { list: vi.fn(async () => []), usageCountsForCase: vi.fn(async () => ({})) }
+    tags: {
+      list: vi.fn(async () => []),
+      usageCountsForCase: vi.fn(async () => ({})),
+      noteTagsForCase
+    }
   })
 })
 afterEach(cleanup)
@@ -538,7 +548,11 @@ describe('NotesOverview density', () => {
       },
       captures: { list: vi.fn(async () => []) },
       selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
-      tags: { list: vi.fn(async () => []), usageCountsForCase: vi.fn(async () => ({})) }
+      tags: {
+        list: vi.fn(async () => []),
+        usageCountsForCase: vi.fn(async () => ({})),
+        noteTagsForCase
+      }
     })
     renderNotes()
 
@@ -787,5 +801,129 @@ describe('pin notes in Notes', () => {
         '@Pin 2 · Gull Ferry booking page J. Lind deleted this Capture on Dec 13, 2026. The note is kept.'
       )
     )
+  })
+})
+
+// #859: a tag on a note that has no Capture shows nowhere else in the app.
+describe('the tags of the open note', () => {
+  const EVIDENCE: Tag = { id: 't1', name: 'evidence', color: '#336699' }
+  const WIRE: Tag = { id: 't2', name: 'wire-transfer', color: '#996633' }
+  const shownTags = () =>
+    within(screen.getByTestId('note-tags'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+
+  it('shows them in its header, and not in the list rows', async () => {
+    notes = [makeNote('a', 'First'), makeNote('b', 'Second')]
+    noteTags = { a: [EVIDENCE, WIRE], b: [WIRE] }
+    useAppStore.getState().setSelectedNoteId('a')
+    renderNotes()
+    await screen.findByTestId('note-tags')
+    expect(shownTags()).toEqual(['evidence', 'wire-transfer'])
+    expect(screen.getByTestId('note-tags').closest('header')).toBeTruthy()
+    expect(within(screen.getByTestId('note-tags')).queryByRole('button')).toBeNull()
+    expect(screen.getByTestId('notes-list').textContent).not.toContain('evidence')
+
+    fireEvent.click(screen.getByTestId('note-row-b'))
+    await waitFor(() => expect(shownTags()).toEqual(['wire-transfer']))
+  })
+
+  it('shows no tag row over a note that carries none', async () => {
+    notes = [makeNote('a', 'First'), makeNote('b', 'Second')]
+    noteTags = { b: [WIRE] }
+    useAppStore.getState().setSelectedNoteId('a')
+    renderNotes()
+    await screen.findByLabelText('Note title')
+    await waitFor(() => expect(noteTagsForCase).toHaveBeenCalled())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.queryByTestId('note-tags')).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('reads them once for the case, however many notes it holds and are opened', async () => {
+    notes = Array.from({ length: 25 }, (_, i) => makeNote(`n${i}`, `Note ${i}`))
+    noteTags = Object.fromEntries(notes.map((n) => [n.id, [{ ...EVIDENCE, name: `tag-${n.id}` }]]))
+    const getForNote = vi.fn(async () => [])
+    window.birdbrain.tags.getForNote = getForNote
+    useAppStore.getState().setSelectedNoteId('n0')
+    renderNotes()
+    await waitFor(() => expect(shownTags()).toEqual(['tag-n0']))
+    for (const id of ['n7', 'n24']) {
+      fireEvent.click(screen.getByTestId(`note-row-${id}`))
+      await waitFor(() => expect(shownTags()).toEqual([`tag-${id}`]))
+    }
+    expect(noteTagsForCase).toHaveBeenCalledExactlyOnceWith('case-1')
+    expect(getForNote).not.toHaveBeenCalled()
+  })
+
+  it('shows a tag applied from the selection bar while the same editor stays open', async () => {
+    notes = [makeNote('a', 'First', { body: 'wire transfer' })]
+    window.birdbrain.tags.applyToNote = vi.fn(async ({ noteId }) => {
+      noteTags = { [noteId]: [WIRE] }
+      return { tag: WIRE }
+    })
+    // The cached list holds the tag, so the apply stales the note tags and not every tag read.
+    window.birdbrain.tags.list = vi.fn(async () => [WIRE])
+    renderNotes()
+    const body = (await screen.findByTestId('note-body-input')) as HTMLElement & { editor?: Editor }
+    await waitFor(() => expect(body.editor).toBeTruthy())
+    await waitFor(() => expect(noteTagsForCase).toHaveBeenCalledTimes(1))
+    expect(screen.queryByTestId('note-tags')).toBeNull()
+    const { editor } = body
+
+    const range = document.createRange()
+    range.selectNodeContents(editor!.view.dom.querySelector('p')!)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    fireEvent.mouseUp(editor!.view.dom)
+    fireEvent.click(await screen.findByTestId('note-selection-tag'))
+    fireEvent.click(await screen.findByTestId('note-selection-confirm-submit'))
+
+    await screen.findByTestId('note-tags')
+    expect(shownTags()).toEqual(['wire-transfer'])
+    expect(window.birdbrain.tags.applyToNote).toHaveBeenCalledWith({
+      noteId: 'a',
+      name: 'wire-transfer'
+    })
+    expect((screen.getByTestId('note-body-input') as typeof body).editor).toBe(editor)
+  })
+
+  it('says when they could not be read, and shows them after a Retry', async () => {
+    notes = [makeNote('a', 'First')]
+    noteTags = { a: [EVIDENCE] }
+    noteTagsForCase.mockRejectedValueOnce(new Error('database is locked'))
+    renderNotes()
+    const failure = await screen.findByTestId('read-failed')
+    expect(failure.textContent).toContain("Failed to load the note's tags: database is locked")
+
+    fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(shownTags()).toEqual(['evidence']))
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  // The copy is listed under the pin's id, which a Note of another author can hold.
+  it("does not show another author's note tags over a pin's own copy", async () => {
+    const pin: NotePin = {
+      number: 2,
+      captureId: 'cap-1',
+      captureTitle: 'Schedule change notice',
+      authorName: null,
+      authorHue: 'accent',
+      captureDeleted: false,
+      readOnly: true,
+      copy: true
+    }
+    // The list shows the newest first, so the Note opens and the copy is the second row.
+    notes = [
+      makeNote('same', 'Their note', { createdAt: '2026-12-18T10:00:00.000Z' }),
+      makeNote('same', '', { body: 'Pin text', pin, createdAt: '2026-12-18T09:00:00.000Z' })
+    ]
+    noteTags = { same: [EVIDENCE] }
+    renderNotes()
+    const rows = await screen.findAllByTestId('note-row-same')
+    await waitFor(() => expect(shownTags()).toEqual(['evidence']))
+    fireEvent.click(rows[1])
+    await waitFor(() => expect(screen.getByTestId('note-body-input').textContent).toBe('Pin text'))
+    expect(screen.queryByTestId('note-tags')).toBeNull()
   })
 })

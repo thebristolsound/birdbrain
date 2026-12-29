@@ -6,6 +6,7 @@ import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
 import { createNote, deleteNote } from '@main/services/db/noteRepo'
 import {
   createTag,
+  getNoteTagsForCase,
   getTagsForNote,
   getTagsForCapture,
   listTags,
@@ -98,6 +99,74 @@ describe('note_tags schema (v32)', () => {
 
     removeTagFromNote({ noteId: note.id, tagId: tag.id })
     expect(getTagsForNote(note.id)).toEqual([])
+  })
+})
+
+describe('getNoteTagsForCase (#859)', () => {
+  it('maps each tagged note of the case to its tags, by name', () => {
+    const first = createNote({ caseId, title: 'A', body: 'text' })
+    const second = createNote({ caseId, title: 'B', body: 'text' })
+    createNote({ caseId, title: 'Untagged', body: 'text' })
+    // Ids and insertion both run against the names, so only the sort puts evidence first.
+    const wire = { id: 'tag-1', name: 'wire-transfer', color: '#336699' }
+    const evidence = { id: 'tag-2', name: 'evidence', color: '#996633' }
+    const insert = getDb().prepare(
+      "INSERT INTO tags (id, name, color, created_at) VALUES (?, ?, ?, '2026-01-01T00:00:00Z')"
+    )
+    for (const tag of [wire, evidence]) insert.run(tag.id, tag.name, tag.color)
+    addTagToNote({ noteId: first.id, tagId: wire.id })
+    addTagToNote({ noteId: first.id, tagId: evidence.id })
+    addTagToNote({ noteId: second.id, tagId: wire.id })
+
+    expect(getNoteTagsForCase(caseId)).toEqual({
+      [first.id]: [evidence, wire],
+      [second.id]: [wire]
+    })
+  })
+
+  it('is empty for a case whose notes carry no tag', () => {
+    createNote({ caseId, title: 'N', body: 'text' })
+    createTag({ name: 'evidence' })
+    expect(getNoteTagsForCase(caseId)).toEqual({})
+  })
+
+  it('leaves out the notes of another case', () => {
+    const otherCaseId = createCase({ name: 'Other', description: '', type: 'custom' }).id
+    const other = createNote({ caseId: otherCaseId, title: 'N', body: 'text' })
+    addTagToNote({ noteId: other.id, tagId: createTag({ name: 'evidence' }).id })
+
+    expect(getNoteTagsForCase(caseId)).toEqual({})
+    expect(Object.keys(getNoteTagsForCase(otherCaseId))).toEqual([other.id])
+  })
+
+  it('shows a tag two members applied to one note once', () => {
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    addTagToNote({ noteId: note.id, tagId: tag.id })
+    getDb()
+      .prepare('INSERT INTO note_tags (note_id, tag_id, author_installation_id) VALUES (?, ?, ?)')
+      .run(note.id, tag.id, 'member-1')
+
+    expect(getNoteTagsForCase(caseId)[note.id].map((t) => t.name)).toEqual(['evidence'])
+  })
+
+  it.each(['notes', 'note_tags', 'tags'])('leaves out a row deleted in %s', (table) => {
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    addTagToNote({ noteId: note.id, tagId: createTag({ name: 'evidence' }).id })
+    expect(Object.keys(getNoteTagsForCase(caseId))).toEqual([note.id])
+
+    // A Shared Case keeps a deleted row as a tombstone, so the deletion syncs.
+    getDb().prepare(`UPDATE ${table} SET deleted_at = '2026-01-02T00:00:00Z'`).run()
+    expect(getNoteTagsForCase(caseId)).toEqual({})
+  })
+
+  it('writes nothing', () => {
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    addTagToNote({ noteId: note.id, tagId: createTag({ name: 'evidence' }).id })
+    const before = getDb().serialize()
+
+    getNoteTagsForCase(caseId)
+    expect(getDb().serialize().equals(before)).toBe(true)
   })
 })
 

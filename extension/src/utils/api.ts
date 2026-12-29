@@ -1,16 +1,19 @@
 // The wire contract lives in the shared source tree, next to the Zod schemas
 // that validate the requests these responses answer. Those imports are
-// type-only, so no schema is bundled; the one runtime import from @shared is
-// extensionVersionOf, which reads the version from the extension's own
-// manifest. The extension trusts the server's bodies, apart from the VPN
-// warning's two answers below, which decide whether the popup sends a Capture.
+// type-only, so no schema is bundled. The extension trusts the server's bodies,
+// apart from the VPN warning's two answers below, which decide whether the
+// popup sends a Capture.
+import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
 import { extensionVersionOf } from '@shared/extensionVersion'
+import { protocolDiffers } from '@shared/companionPairing'
+import { ProtocolMismatchError, sessionToken } from '@extension/utils/pairing'
 import type {
   ActiveSelectorsResult,
   CaptureCardDetails,
   CaptureServerCase,
   CaptureServerCaseRef,
   CaptureServerStatus,
+  CaptureServerUnpairedStatus,
   CaptureUploadResult,
   CaptureUploadSource,
   ExtensionNoteCreateResult,
@@ -22,14 +25,8 @@ import type {
 } from '@shared/schemas'
 import type { VpnWarningAnswer, VpnWarningCheck } from '@shared/ipc'
 
-/** Mirrors CAPTURE_SERVER_PORT. Exported so the options page displays the one
- *  address the extension actually talks to rather than a second literal. */
-export const BASE_URL = 'http://127.0.0.1:19845'
-const STORAGE_KEY = 'birdbrainServerToken'
-
-let cachedServerToken: string | null = null
-let hydrationPromise: Promise<void> | null = null
-let refreshPromise: Promise<string | null> | null = null
+/** Exported so the options page displays the one address the extension actually talks to. */
+export const BASE_URL = CAPTURE_SERVER_BASE_URL
 
 export class ApiError extends Error {
   status: number
@@ -66,43 +63,32 @@ export class ApiError extends Error {
   }
 }
 
-function hasChromeStorage(): boolean {
-  return typeof chrome !== 'undefined' && !!chrome.storage?.local
+// Nothing is sent without a token, so a request from an unpaired browser fails here.
+function notPairedError(): ApiError {
+  return new ApiError(401, 'Unauthorized', 'This browser is not paired with Birdbrain')
 }
 
-async function hydrateFromStorage(): Promise<void> {
-  if (cachedServerToken) return
-  if (!hydrationPromise) {
-    hydrationPromise = (async () => {
-      try {
-        if (hasChromeStorage()) {
-          const result = await chrome.storage.local.get(STORAGE_KEY)
-          const stored = result[STORAGE_KEY]
-          if (typeof stored === 'string' && stored) {
-            cachedServerToken = stored
-          }
-        }
-      } catch {
-        //
-      }
-    })()
-  }
-  await hydrationPromise
+// Not the 409 the app gives, which on the upload route means a duplicate.
+function mismatchError(): ApiError {
+  return new ApiError(
+    426,
+    'Upgrade Required',
+    "The Companion's version does not match Birdbrain. " +
+      'Reload Birdbrain Capture at chrome://extensions'
+  )
 }
 
-export async function setServerToken(token: string): Promise<void> {
-  cachedServerToken = token
+// The token for a request that has to have one.
+async function requiredToken(refused?: string): Promise<string> {
+  let token: string | null
   try {
-    if (hasChromeStorage()) {
-      await chrome.storage.local.set({ [STORAGE_KEY]: token })
-    }
-  } catch {
-    //
+    token = await sessionToken(refused)
+  } catch (err) {
+    if (err instanceof ProtocolMismatchError) throw mismatchError()
+    throw err
   }
-}
-
-export function getServerToken(): string | null {
-  return cachedServerToken
+  if (!token) throw notPairedError()
+  return token
 }
 
 async function throwIfNotOk(res: Response): Promise<void> {
@@ -121,6 +107,8 @@ async function throwIfNotOk(res: Response): Promise<void> {
   throw new ApiError(res.status, res.statusText, detail, captureId, captured)
 }
 
+export type StatusAnswer = CaptureServerStatus | CaptureServerUnpairedStatus
+
 export interface StatusOptions {
   /** Pass false to skip the case list the server would otherwise enumerate. */
   includeCases?: boolean
@@ -134,81 +122,64 @@ function reportedVersion(): string | null {
     : null
 }
 
-async function fetchStatus(options?: StatusOptions): Promise<CaptureServerStatus> {
+export async function getStatus(options?: StatusOptions): Promise<StatusAnswer> {
   const params = new URLSearchParams()
   if (options?.includeCases === false) params.set('includeCases', '0')
   const version = reportedVersion()
   if (version) params.set('extensionVersion', version)
   const query = params.toString()
-  const res = await fetch(`${BASE_URL}/api/status${query ? `?${query}` : ''}`)
+  const path = `/api/status${query ? `?${query}` : ''}`
+  // An app that refused this copy's version still says which version it speaks, to no token.
+  const token = await sessionToken().catch((err: unknown) => {
+    if (err instanceof ProtocolMismatchError) return null
+    throw err
+  })
+  let status = await readStatusAnswer(path, token)
+  if (token && !status.paired && !protocolDiffers(status)) {
+    // The app has restarted since this session opened, or the pairing was removed there.
+    const renewed = await sessionToken(token)
+    if (renewed) status = await readStatusAnswer(path, renewed)
+  }
+  return status
+}
+
+async function readStatusAnswer(path: string, token: string | null): Promise<StatusAnswer> {
+  const res = await doFetch(path, token)
   await throwIfNotOk(res)
-  const data = (await res.json()) as CaptureServerStatus
-  if (data.serverToken) {
-    await setServerToken(data.serverToken)
-  }
-  return data
+  const status = (await res.json()) as StatusAnswer
+  // An app from before pairing does not say, and it holds no pairing with this browser. An answer
+  // to a request with no token is from something that has not shown it is the paired app.
+  return token && status.paired === true && !protocolDiffers(status)
+    ? status
+    : { ...status, paired: false }
 }
 
-async function refreshServerToken(): Promise<string | null> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const status = await fetchStatus()
-        return status.serverToken ?? cachedServerToken
-      } catch {
-        return null
-      } finally {
-        refreshPromise = null
-      }
-    })()
-  }
-  return refreshPromise
-}
-
-async function ensureTokenForMutation(): Promise<void> {
-  if (cachedServerToken) return
-  await hydrateFromStorage()
-  if (!cachedServerToken) {
-    await refreshServerToken()
-  }
-}
-
-async function doFetch(path: string, options?: RequestInit): Promise<Response> {
+async function doFetch(
+  path: string,
+  token: string | null,
+  options?: RequestInit
+): Promise<Response> {
   const headers: Record<string, string> = {
     ...(options?.headers as Record<string, string>)
   }
   if (typeof options?.body === 'string' && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json'
   }
-  if (cachedServerToken) {
-    headers['X-Birdbrain-Token'] = cachedServerToken
-  }
-  return fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers
-  })
+  if (token) headers['X-Birdbrain-Token'] = token
+  return fetch(`${BASE_URL}${path}`, { ...options, headers })
+}
+
+/** A request with this browser's token, sent once more when the app has restarted since. */
+export async function pairedFetch(path: string, options?: RequestInit): Promise<Response> {
+  const token = await requiredToken()
+  const res = await doFetch(path, token, options)
+  return res.status === 401 ? doFetch(path, await requiredToken(token), options) : res
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const method = (options?.method ?? 'GET').toUpperCase()
-  const isMutating = method !== 'GET' && method !== 'HEAD'
-
-  if (isMutating) await ensureTokenForMutation()
-
-  let res = await doFetch(path, options)
-  if (res.status === 401 && isMutating) {
-    const refreshed = await refreshServerToken()
-    if (refreshed) {
-      res = await doFetch(path, options)
-    }
-  }
-
+  const res = await pairedFetch(path, options)
   await throwIfNotOk(res)
   return res.json() as Promise<T>
-}
-
-export async function getStatus(options?: StatusOptions): Promise<CaptureServerStatus> {
-  return fetchStatus(options)
 }
 
 export async function getCases(): Promise<CaptureServerCase[]> {
@@ -257,7 +228,7 @@ export async function checkVpnWarning(caseId: string): Promise<VpnWarningCheck> 
  * `ok: true` throws, as no answer does.
  */
 export async function answerVpnWarning(
-  answer: Omit<VpnWarningAnswer, 'occasion'>
+  answer: Omit<VpnWarningAnswer, 'occasion'> & { answerId: string }
 ): Promise<{ ok: true }> {
   const recorded = await request<unknown>('/api/vpn-warning/answer', {
     method: 'POST',
@@ -265,6 +236,18 @@ export async function answerVpnWarning(
   })
   if ((recorded as { ok?: unknown } | null)?.ok !== true) {
     throw new Error('Unconfirmed VPN warning answer')
+  }
+  return { ok: true }
+}
+
+/** Takes back the answer with that id, whose press sent nothing (#2428). */
+export async function withdrawVpnAnswer(answerId: string): Promise<{ ok: true }> {
+  const withdrawn = await request<unknown>('/api/vpn-warning/withdraw', {
+    method: 'POST',
+    body: JSON.stringify({ answerId })
+  })
+  if ((withdrawn as { ok?: unknown } | null)?.ok !== true) {
+    throw new Error('Unconfirmed VPN warning withdrawal')
   }
   return { ok: true }
 }

@@ -16,6 +16,7 @@ import {
   pendingReceiptStamp,
   reconcileCaptureTrustedTime,
   reconcileAllMirrors,
+  reconcileCaseMirrors,
   resolveReceiptStamps
 } from '@main/services/trustedTime'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
@@ -23,6 +24,8 @@ import { createCase, listCases } from '@main/services/db/caseRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { insertCapture, getCapture, setCaptureTrustedTime } from '@main/services/db/captureRepo'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
+import { createCaptureStore } from '@main/services/captureStore'
+import type { CaptureStore } from '@main/services/captureStore'
 import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
@@ -35,6 +38,15 @@ import {
 } from '@shared/verify/trustedTime'
 import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
+
+// The committed DigiCert token and the digest it attests.
+const DIGICERT_IMPRINT = readFileSync(
+  join(process.cwd(), 'tests/fixtures/timestamp/content-hash.txt'),
+  'utf-8'
+).trim()
+const DIGICERT_TOKEN = readFileSync(
+  join(process.cwd(), 'tests/fixtures/timestamp/digicert-token.der')
+)
 
 function hashOf(input: string): string {
   return createHash('sha256').update(input).digest('hex')
@@ -298,6 +310,82 @@ describe('reconcileCaptureTrustedTime / reconcileAllMirrors (DB mirror reconcili
 
     expect(getCapture(cap.id)?.trustedTimeStatus).toBe('pending')
   })
+
+  // #943. A second root beside the storage root, with an empty manifest for each Case.
+  function storeAtOtherRoot(...caseIds: string[]): CaptureStore {
+    const otherRoot = join(tempDir, 'other-captures')
+    const store = createCaptureStore({ getRoot: () => otherRoot })
+    for (const caseId of caseIds) {
+      mkdirSync(store.caseDir(caseId), { recursive: true })
+      initManifest(store.caseDir(caseId))
+    }
+    return store
+  }
+
+  it('reads the Case directory of the store it is given, not the storage root', () => {
+    const { caseId, caseDir } = caseWithManifest('Two roots')
+    const store = storeAtOtherRoot(caseId)
+    expect(store.caseDir(caseId)).not.toBe(caseDir)
+    const { id } = insertCapture({
+      caseId,
+      url: 'https://example.com/known-answer',
+      title: 'Known answer',
+      hash: DIGICERT_IMPRINT,
+      timestamp: '2026-05-30T09:00:00.000Z',
+      format: 'mhtml'
+    })
+    const capture = { id, caseId, hash: DIGICERT_IMPRINT }
+    appendCapture(store.caseDir(caseId), DIGICERT_IMPRINT)
+    appendTimestamp(store.caseDir(caseId), DIGICERT_IMPRINT, DIGICERT_TOKEN.toString('base64'))
+    const synthetic = buildSyntheticToken({
+      contentHash: DIGICERT_IMPRINT,
+      genTime: new Date('2026-05-30T09:05:00.000Z'),
+      tsaDnsName: 'tsa.example.com'
+    })
+    appendCapture(caseDir, DIGICERT_IMPRINT)
+    appendTimestamp(caseDir, DIGICERT_IMPRINT, synthetic.toString('base64'))
+
+    expect(reconcileCaptureTrustedTime(capture, store)).toEqual({
+      trustedTime: 'rfc3161',
+      tsaName: 'DigiCert SHA256 RSA4096 Timestamp Responder 2025 1',
+      stampedAt: '2026-05-30T19:31:07.000Z'
+    })
+    expect(getCapture(id)?.trustedTimeStatus).toBe('rfc3161')
+    expect(reconcileCaptureTrustedTime(capture)).toEqual({
+      trustedTime: 'rfc3161',
+      tsaName: 'tsa.example.com',
+      stampedAt: '2026-05-30T09:05:00.000Z'
+    })
+  })
+
+  it('reconcileAllMirrors and reconcileCaseMirrors read the store they are given', () => {
+    const first = caseWithManifest('First')
+    const second = caseWithManifest('Second')
+    const store = storeAtOtherRoot(first.caseId, second.caseId)
+    expect(store.caseDir(first.caseId)).not.toBe(first.caseDir)
+    const stamped = seedMhtmlCapture(first.caseId, 'other-root-stamped')
+    const pending = seedMhtmlCapture(second.caseId, 'other-root-pending')
+    appendCapture(store.caseDir(first.caseId), stamped.hash)
+    const token = buildSyntheticToken({
+      contentHash: stamped.hash,
+      genTime: new Date('2026-05-30T09:05:00.000Z'),
+      tsaDnsName: 'tsa.example.com'
+    })
+    appendTimestamp(store.caseDir(first.caseId), stamped.hash, token.toString('base64'))
+    appendCapture(store.caseDir(second.caseId), pending.hash)
+    for (const { id } of [stamped, pending]) setCaptureTrustedTime(id, 'none')
+    const statuses = (): unknown[] =>
+      [stamped, pending].map(({ id }) => getCapture(id)?.trustedTimeStatus)
+
+    reconcileCaseMirrors(first.caseId, store)
+    expect(statuses()).toEqual(['rfc3161', 'none'])
+
+    reconcileAllMirrors(store)
+    expect(statuses()).toEqual(['rfc3161', 'pending'])
+
+    reconcileAllMirrors()
+    expect(statuses()).toEqual(['none', 'none'])
+  })
 })
 
 // #1713. A member writes its stamps to its own chain, so in a Shared Case the
@@ -308,15 +396,6 @@ describe('trusted time in a Shared Case', () => {
   const OWNER_ID = 'installation-owner-0001'
   const PEER_ID = 'installation-peer-0001'
   const TIME = '2026-09-27T10:00:00.000Z'
-  // The committed DigiCert token and the digest it attests: the known answer
-  // for a stamp read off another member's chain.
-  const DIGICERT_IMPRINT = readFileSync(
-    join(process.cwd(), 'tests/fixtures/timestamp/content-hash.txt'),
-    'utf-8'
-  ).trim()
-  const DIGICERT_TOKEN = readFileSync(
-    join(process.cwd(), 'tests/fixtures/timestamp/digicert-token.der')
-  )
   const keyPair = (): { publicKey: string; privateKey: string } =>
     generateKeyPairSync('rsa', {
       modulusLength: 2048,

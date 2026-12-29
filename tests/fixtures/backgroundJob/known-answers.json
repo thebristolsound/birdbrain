@@ -260,7 +260,7 @@
         "url": "https://example.com/page",
         "timestamp": "2026-11-16T10:00:00.000Z",
         "durationMs": 0,
-        "warning": "Page looks like a login wall — the clean background session is not signed in",
+        "warning": "This may be a sign-in page. The job used no Persona, so it ran signed out.",
         "jobId": "<uuid 2>",
         "batchId": "<uuid 1>"
       }
@@ -284,7 +284,7 @@
         "startedAt": "2026-11-16T10:00:00.000Z",
         "finishedAt": "2026-11-16T10:00:00.000Z",
         "captureId": "<uuid 3>",
-        "warning": "Page looks like a login wall — the clean background session is not signed in"
+        "warning": "This may be a sign-in page. The job used no Persona, so it ran signed out."
       }
     ],
     "entries": [
@@ -858,7 +858,7 @@
         "source": "recapture",
         "url": "https://blocked.example/x",
         "timestamp": "2026-11-16T10:00:00.000Z",
-        "skipReason": "Blacklisted: blocked.example",
+        "skipReason": "Ignored by your rule blocked.example",
         "jobId": "<uuid 4>",
         "batchId": "<uuid 3>",
         "linkedFrom": {
@@ -898,7 +898,7 @@
         "startedAt": "2026-11-16T10:00:00.000Z",
         "finishedAt": "2026-11-16T10:00:00.000Z",
         "failureKind": "excluded",
-        "error": "Blacklisted: blocked.example",
+        "error": "Ignored by your rule blocked.example",
         "linkedFrom": {
           "captureId": "<uuid 5>",
           "linkHref": "https://example.com/linked"
@@ -969,7 +969,7 @@
         "rejected": [
           {
             "url": "https://secret.example.com/a",
-            "reason": "Blacklisted: secret.example.com"
+            "reason": "Ignored by your rule secret.example.com"
           }
         ]
       }
@@ -980,7 +980,7 @@
         "source": "recapture",
         "url": "https://secret.example.com/a",
         "timestamp": "2026-11-16T10:00:00.000Z",
-        "skipReason": "Blacklisted: secret.example.com"
+        "skipReason": "Ignored by your rule secret.example.com"
       },
       {
         "type": "queued",
@@ -1143,7 +1143,7 @@
         "source": "recapture",
         "url": "https://later.example/b",
         "timestamp": "2026-11-16T10:00:00.000Z",
-        "skipReason": "Blacklisted: later.example",
+        "skipReason": "Ignored by your rule later.example",
         "jobId": "<uuid 3>",
         "batchId": "<uuid 1>"
       }
@@ -1179,7 +1179,7 @@
         "startedAt": "2026-11-16T10:00:00.000Z",
         "finishedAt": "2026-11-16T10:00:00.000Z",
         "failureKind": "excluded",
-        "error": "Blacklisted: later.example"
+        "error": "Ignored by your rule later.example"
       }
     ],
     "entries": [
@@ -1268,7 +1268,7 @@
         "source": "recapture",
         "url": "https://blocked.example/landing",
         "timestamp": "2026-11-16T10:00:00.000Z",
-        "skipReason": "Blacklisted: blocked.example",
+        "skipReason": "Ignored by your rule blocked.example",
         "jobId": "<uuid 2>",
         "batchId": "<uuid 1>"
       }
@@ -1286,7 +1286,7 @@
         "startedAt": "2026-11-16T10:00:00.000Z",
         "finishedAt": "2026-11-16T10:00:00.000Z",
         "failureKind": "excluded",
-        "error": "Blacklisted: blocked.example"
+        "error": "Ignored by your rule blocked.example"
       }
     ],
     "entries": [],
@@ -1383,7 +1383,7 @@
         "source": "recapture",
         "url": "https://blocked.example/landing",
         "timestamp": "2026-11-16T10:00:00.000Z",
-        "skipReason": "Blacklisted: blocked.example",
+        "skipReason": "Ignored by your rule blocked.example",
         "jobId": "<uuid 2>",
         "batchId": "<uuid 1>"
       }
@@ -1401,7 +1401,7 @@
         "startedAt": "2026-11-16T10:00:00.000Z",
         "finishedAt": "2026-11-16T10:00:00.000Z",
         "failureKind": "excluded",
-        "error": "Blacklisted: blocked.example"
+        "error": "Ignored by your rule blocked.example"
       }
     ],
     "entries": [],

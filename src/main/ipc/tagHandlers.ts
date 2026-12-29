@@ -48,6 +48,7 @@ type TagChannel =
   | 'tags:applyToNote'
   | 'tags:removeFromNote'
   | 'tags:getForNote'
+  | 'tags:noteTagsForCase'
   | 'tags:addToCaptures'
   | 'tags:removeFromCaptures'
   | 'tags:countsForCaptures'
@@ -142,6 +143,7 @@ export function tagHandlers({
       tagRepo.removeTagFromNote({ noteId: p.noteId, tagId: p.tagId })
     },
     'tags:getForNote': (_, noteId) => tagRepo.getTagsForNote(noteId),
+    'tags:noteTagsForCase': (_, caseId) => tagRepo.getNoteTagsForCase(caseId),
     'tags:addToCaptures': (_, payload) => {
       const { caseId, captureIds } = validateBatchPayload(payload)
       if (typeof payload.tagId !== 'string') {

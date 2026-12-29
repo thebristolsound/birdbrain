@@ -21,7 +21,7 @@ A body is a plain-language top layer plus collapsed detail:
   checks those as proxies for jargon.
 - **Detail.** Everything else, inside `<details>` blocks: a one-line `<summary>` in plain
   words, a blank line, then the content written however is most effective. The file-group
-  bullets, the Evidence impact fields and the preflight block are all detail. Blocks do not
+  bullets and the preflight block are all detail. Blocks do not
   nest and hold no `##` heading; the `<summary>` text is visible, so it is checked as top layer.
 
 ## The shape

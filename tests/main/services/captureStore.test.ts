@@ -105,7 +105,7 @@ describe('captureStore', () => {
           stream as unknown as ReadableStream<Uint8Array>,
           2 * 1024 * 1024
         )
-      ).rejects.toThrow(/size.*exceed/i)
+      ).rejects.toThrow(/^The page archive is over the 2 MB limit\.$/)
       expect(existsSync(join(tempDir, 'case-x', 'cap-big.mhtml'))).toBe(false)
     })
 

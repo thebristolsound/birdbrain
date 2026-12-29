@@ -128,29 +128,21 @@ export function exclusionSummary(count: number, mode: AutoCaptureExclusionMode):
  *    global list lives under Settings → Capture Preferences, and a pointer to a
  *    screen the operator cannot find is worse than none.
  *  - The design says matching pages are "never captured, even by selectors".
- *    The maintainer ruled on 2026-08-21 that the list blocks every capture
- *    route including manual, so the copy names every route rather than
- *    singling out the one the design happened to mention.
+ *    The maintainer ruled on 2026-08-21 that the list applies to every capture
+ *    route including manual, so the copy singles out none. It states two limits:
+ *    a pattern that is invalid or times out admits a clicked Capture
+ *    (`exclusionPolicy.ts`), and Shared Case sync reads no exclusion list.
  *
  * The entry count is live, not the design's seeded 12.
  *
  * The pipeline self-test (`POST /api/captures/test`) is exempt from the list
- * (#766), and the string is deliberately not qualified for it: it captures no
- * page. The list matches URLs, and a catch-all pattern does match the fixed
- * `birdbrain://pipeline-test` sentinel — `captureServer.test.ts` pins `/./`
- * matching it — but that sentinel fetches nothing, so the promise the operator
- * relies on is about pages and not URL strings: a page they excluded never
- * enters the case, and that holds absolutely. Since #614 the self-test ingests
- * into a throwaway sandbox rather than a real case, so no residue of it can
- * reach an investigation. A failed teardown can leave the sandbox case, which
- * is an ordinary case and renders this footer too — the promise holds there
- * for the same reason it holds anywhere: the sentinel fetches nothing, so no
- * page ever entered. The exemption is documented at the call site.
+ * because it captures no page (#766).
  */
 export function exclusionFooter(mode: AutoCaptureExclusionMode, globalCount: number): string {
   const entries = `${globalCount} ${globalCount === 1 ? 'entry' : 'entries'}`
   const scope =
-    'Matching pages are never captured for this case, by any route, including manual capture.'
+    'Birdbrain refuses to capture a matching page on this computer, unless the check fails or ' +
+    "runs too long. In a Shared Case, other members' Captures still arrive."
   return mode === 'override'
     ? `Only these patterns are excluded for this case; the global ignore list ` +
         `(${entries}, Settings → Capture Preferences) is bypassed. ${scope}`

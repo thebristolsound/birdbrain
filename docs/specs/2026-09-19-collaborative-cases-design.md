@@ -55,7 +55,7 @@ Birdbrain.
 | 11  | Revocation                            | `member-revoke` entry. Peers stop syncing with the member. The member keeps its replica; the UI says so.                                    |
 | 12  | At-rest encryption                    | None added. Full-disk encryption stays the documented prerequisite. Transport encryption only.                                              |
 | 13  | Sync trigger                          | Automatic while the app is open and a peer is reachable, plus **Sync now**. Pull-only.                                                       |
-| 14  | `merge` granularity                   | One entry per sync session that brought at least one new remote entry.                                                                      |
+| 14  | `merge` granularity                   | One entry per sync session that leaves new remote work unmerged. Receipts alone get none (Sync session, step 6; amended 2026-12-29, #2769). |
 | 15  | Trusted Time on receipt               | The receiver submits the `merge` entry's Entry Hash to its TSA. On by default when a TSA is configured.                                      |
 | 16  | Share granularity                     | Whole Case. Partial sharing is an Evidence Package export, which exists.                                                                     |
 | 17  | Local-only state                      | Staging Pool, Selectors, to-do items, and TSA settings do not sync.                                                                          |
@@ -114,7 +114,7 @@ schema-3 entry:
   Owner's Member Code.
 - `member-revoke`: `memberInstallationId`. Only the Owner writes it.
 - `merge`: `heads`, an array of `{ installationId, index, entryHash, entriesReceived }`, one
-  per remote member whose chain advanced in this sync session. Any member writes it.
+  per remote member whose chain moved past the head the writer last named. Any member writes it.
 - `exclude`: `exhibitId`, `authorInstallationId`, optional `reason`. Only the Owner writes it.
   Exports keep the Exhibit's entry and list the exclusion; they do not omit it.
 
@@ -207,8 +207,13 @@ Pull-only, over one Iroh bidirectional stream per session, messages CBOR-encoded
    `authorInstallationId` matches the connected peer's installation or a member the peer holds
    rows for (transitive sync lets two peers exchange a third's rows; each row still carries
    its author's signature over its canonical JSON, checked on apply).
-6. After any new entry landed, the receiver writes `merge` to its own chain and, when a TSA is
-   configured, queues the `merge` Entry Hash for a `timestamp` entry with `subject: 'entry'`.
+6. When a stored chain holds an entry past the head the receiver last named, the receiver writes
+   `merge` to its own chain and, when a TSA is configured, queues the `merge` Entry Hash for a
+   `timestamp` entry with `subject: 'entry'`. Entries that only record a receipt, a `merge` or the
+   stamp over one, do not make a `merge` due, or the members would answer each other's receipts
+   for as long as two copies are open (#2769). The next `merge` names them. Before `member-revoke`,
+   the Owner writes a `merge` for whatever it stores of that member's chain and has not named,
+   because verification accepts a revoked member's chain only to the head the Owner named.
 
 Every peer runs the session against every member in good standing at app start, every 60 seconds
 while the app is open, and on **Sync now**. A member that does not answer is dialed again at the

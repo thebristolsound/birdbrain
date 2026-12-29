@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import type {
   ActiveSelectorsResult,
   CaptureServerStatus,
+  CaptureServerUnpairedStatus,
   CaptureUploadResult,
   ExtensionNoteCreateResult,
   ExtensionTagApplyResult,
@@ -55,6 +56,7 @@ const CREATE_SELECTOR = {
 }
 
 const runtimeListeners: Listener[] = []
+const menusEnabled: Record<string, boolean> = {}
 let menuListener: MenuListener | undefined
 // Every message the worker sends a tab, toasts included.
 const tabMessages: Array<{ type: string; status?: string; message?: string }> = []
@@ -62,6 +64,8 @@ const tabMessages: Array<{ type: string; status?: string; message?: string }> = 
 function status(overrides: Partial<CaptureServerStatus> = {}): CaptureServerStatus {
   return {
     running: true,
+    paired: true,
+    protocol: 1,
     activeCase: { id: 'case-a', name: 'Case A' },
     sessionActive: false,
     captureCount: 0,
@@ -81,6 +85,12 @@ function status(overrides: Partial<CaptureServerStatus> = {}): CaptureServerStat
 const CASE_A = status()
 const CASE_B = status({ activeCase: { id: 'case-b', name: 'Case B' } })
 const NO_CASE = status({ activeCase: null })
+const NOT_PAIRED: CaptureServerUnpairedStatus = {
+  running: true,
+  paired: false,
+  protocol: 1,
+  theme: 'dark'
+}
 
 const UPLOAD_RESULT = {
   captureId: 'cap-manual',
@@ -129,13 +139,14 @@ function selectionAction(action: string, text = 'evil@example.com'): Promise<unk
 }
 
 // What the app answers from here on; the worker's copy changes only when it asks.
-function appAnswers(answer: CaptureServerStatus | Error): void {
+type Answer = CaptureServerStatus | CaptureServerUnpairedStatus | Error
+function appAnswers(answer: Answer): void {
   if (answer instanceof Error) vi.mocked(getStatus).mockRejectedValue(answer)
   else vi.mocked(getStatus).mockResolvedValue(answer)
 }
 
 // Sets the worker's copy from one status check, as the alarm would.
-async function poll(answer: CaptureServerStatus | Error): Promise<void> {
+async function poll(answer: Answer): Promise<void> {
   appAnswers(answer)
   await new Promise((resolve) => {
     for (const listener of runtimeListeners) {
@@ -200,7 +211,10 @@ beforeAll(async () => {
     },
     contextMenus: {
       create: () => {},
-      update: () => Promise.resolve(),
+      update: (id: string, { enabled }: { enabled: boolean }) => {
+        menusEnabled[id] = enabled
+        return Promise.resolve()
+      },
       onClicked: { addListener: (fn: MenuListener) => (menuListener = fn) }
     },
     alarms: {
@@ -239,7 +253,8 @@ describe('a worker that has not heard from the app yet', () => {
 describe('a worker whose copy names no Case (#2516)', () => {
   const copies = [
     { copy: 'says the app is not running', answer: new TypeError('Failed to fetch') },
-    { copy: 'has no Active Case', answer: NO_CASE }
+    { copy: 'has no Active Case', answer: NO_CASE },
+    { copy: 'says this browser is not paired', answer: NOT_PAIRED }
   ]
 
   it.each(copies)(
@@ -370,7 +385,12 @@ describe('the right-click Selector after a switch in the app (#2516)', () => {
       answer: new TypeError('Failed to fetch'),
       why: 'Birdbrain did not answer'
     },
-    { state: 'has no Active Case', answer: NO_CASE, why: 'no case is active in Birdbrain' }
+    { state: 'has no Active Case', answer: NO_CASE, why: 'no case is active in Birdbrain' },
+    {
+      state: 'does not know this browser',
+      answer: NOT_PAIRED,
+      why: 'this browser is not paired with Birdbrain'
+    }
   ])('creates nothing and says why when the app $state', async ({ answer, why }) => {
     appAnswers(answer)
     await menuListener?.(CREATE_SELECTOR, TAB)
@@ -437,5 +457,72 @@ describe('the selection bar after a switch in the app (#2516)', () => {
 
     expect(response).toEqual({ ok: false, error: 'Not connected to Birdbrain with an active case' })
     expect(vi.mocked(lookupCaptureByUrl)).not.toHaveBeenCalled()
+  })
+})
+
+// #2379: the app is running, and it takes nothing from a browser it does not know.
+describe('a browser that is not paired', () => {
+  beforeEach(pollCaseA)
+
+  it('turns the menu items off and forgets the Case until it is paired', async () => {
+    const state = () =>
+      new Promise((resolve) => {
+        for (const listener of runtimeListeners) {
+          listener({ type: 'GET_STATE' }, { id: EXTENSION_ID }, resolve)
+        }
+      })
+    expect(Object.values(menusEnabled)).toEqual([true, true])
+    await poll(NOT_PAIRED)
+    expect(Object.values(menusEnabled)).toEqual([false, false])
+    expect(await state()).toMatchObject({
+      connected: false,
+      sessionActive: false,
+      activeCaseId: null,
+      availableCases: []
+    })
+
+    await pollCaseA()
+    expect(Object.values(menusEnabled)).toEqual([true, true])
+  })
+
+  it('does nothing from the selection bar and says why', async () => {
+    appAnswers(NOT_PAIRED)
+    expect(await selectionAction('tag')).toEqual({
+      ok: false,
+      error: 'This browser is not paired with Birdbrain; nothing was done'
+    })
+    expect(vi.mocked(lookupCaptureByUrl)).not.toHaveBeenCalled()
+  })
+})
+
+// D4 (#2379): an app of another version answers this copy of the Companion nothing.
+describe('when the app speaks another version', () => {
+  const MISMATCHED = { ...NOT_PAIRED, protocol: 2 }
+
+  it('captures nothing, creates no Selector, and asks for a reload', async () => {
+    appAnswers(MISMATCHED)
+    await menuListener?.(CAPTURE_FULL_PAGE, TAB)
+    await menuListener?.(CREATE_SELECTOR, TAB)
+    expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
+    expect(vi.mocked(createSelector)).not.toHaveBeenCalled()
+    const errors = tabMessages.filter(({ status }) => status === 'error')
+    expect(errors).toHaveLength(2)
+    for (const { message } of errors) {
+      expect(message).toContain(
+        "the Companion's version does not match Birdbrain. " +
+          'Reload Birdbrain Capture at chrome://extensions'
+      )
+    }
+    expect(Object.values(menusEnabled)).toEqual([false, false])
+  })
+
+  it('does nothing from the selection bar and says the same', async () => {
+    appAnswers(MISMATCHED)
+    expect(await selectionAction('tag')).toEqual({
+      ok: false,
+      error:
+        "Nothing was done: the Companion's version does not match Birdbrain. " +
+        'Reload Birdbrain Capture at chrome://extensions'
+    })
   })
 })

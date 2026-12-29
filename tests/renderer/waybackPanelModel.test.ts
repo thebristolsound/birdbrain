@@ -305,7 +305,7 @@ describe('summary and footer lines', () => {
         captureTimestamp: CAPTURE_AT,
         hasResult: true
       })
-    ).toBe('No snapshots found')
+    ).toBe('No successful snapshot')
     expect(
       summaryLine({
         snapshots: SNAPSHOTS,
@@ -334,10 +334,10 @@ describe('summary and footer lines', () => {
         now,
         hasResult: true
       })
-    ).toBe('14 snapshots total · 4 in range · checked 2 min ago')
+    ).toBe('14 snapshots listed · 4 in range · checked 2 min ago')
     expect(
       footerLine({ totalCount: 1, inRangeCount: 1, checkedAt: null, now, hasResult: true })
-    ).toBe('1 snapshot total · 1 in range')
+    ).toBe('1 snapshot listed · 1 in range')
   })
 
   it('claims no snapshot count before a lookup (#889)', () => {
@@ -387,7 +387,7 @@ describe('summary and footer lines', () => {
         hasResult: true,
         hasFailed: true
       })
-    ).toBe('14 snapshots total · 4 in range · checked 2 min ago')
+    ).toBe('14 snapshots listed · 4 in range · checked 2 min ago')
   })
 
   it('reports zero snapshots with the lookup age once a lookup found none', () => {
@@ -399,7 +399,7 @@ describe('summary and footer lines', () => {
         now: Date.parse('2026-06-16T12:00:00.000Z'),
         hasResult: true
       })
-    ).toBe('0 snapshots total · 0 in range · checked 2 min ago')
+    ).toBe('0 snapshots listed · 0 in range · checked 2 min ago')
   })
 
   it.each([

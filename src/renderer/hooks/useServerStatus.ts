@@ -6,6 +6,7 @@ import { queryKeys } from '@renderer/lib/api/keys'
 import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
 import { invalidateNoteQueries } from '@renderer/lib/api/notes'
+import { followPairing } from '@renderer/lib/api/pairing'
 import { sessionQueryOptions } from '@renderer/lib/api/session'
 import {
   followLaunchedBrowserPopOut,
@@ -81,6 +82,7 @@ export function useServerStatus() {
 
     const unsubLaunchedBrowser = followLaunchedBrowserStatus(queryClient)
     const unsubPopOut = followLaunchedBrowserPopOut(queryClient)
+    const unsubPairing = followPairing(queryClient)
     const unsubWaitingJobs = followWaitingJobs(queryClient)
 
     const unsubCapture = window.birdbrain.onCaptureActivity((event) => {
@@ -168,6 +170,7 @@ export function useServerStatus() {
       unsubSession()
       unsubLaunchedBrowser()
       unsubPopOut()
+      unsubPairing()
       unsubWaitingJobs()
       unsubCapture()
       unsubNewCapture()

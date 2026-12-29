@@ -20,11 +20,11 @@ with an empty body. This skill supplies it and then checks the result instead of
 ```
 
 **Under `gh`, pass `--admin`.** The main-merge-authority ruleset (2026-10-24) has an `update`
-rule on `main` whose bypass covers only the admin role and the machine account, and
-auto-merge exercises no bypass. So the plain call fails with "the base branch policy
-prohibits the merge" on every PR, the `merge` label's auto-merge arms and never fires, and
-the bypass is the maintainer's path until that rule is changed or dropped. The script never
-adds the flag itself, and `agh` refuses it.
+rule on `main` whose bypass covers only the admin role and the machine account. So the plain
+call fails with "the base branch policy prohibits the merge" on every PR, and the bypass is the
+maintainer's path under `gh` until that rule is changed or dropped. The `merge` label does
+merge: the machine account enables its auto-merge, and the ruleset exempts that account. The
+script never adds the flag itself, and `agh` refuses it.
 
 `--cli agh` defines `agh` from `BIRDBRAIN_AGENT_GH_TOKEN` and refuses to continue unless it
 authenticates as the machine account.
@@ -66,7 +66,7 @@ separate GitHub operations.
 
 For fleet PRs, the `merge` label path disables auto-merge and refuses. For other PRs,
 `.github/workflows/merge-on-label.yml` composes the same message with `scripts/compose.mjs`
-and enables auto-merge as the machine account; the ruleset above keeps it from firing today.
+and enables auto-merge as the machine account, which the ruleset above exempts.
 
 The dispatcher's other conditions (a `success` pre-pass verdict on this sha, slot state) stay
 the dispatcher's to establish. The script reads no `evidence-affecting` label: it gates nothing

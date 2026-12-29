@@ -266,7 +266,7 @@ describe('matchIgnoredUrl', () => {
 // the capture server, while the extension's platform RegExp has no budget and
 // eventually reports the match. The server's direction is fail-open: the
 // operator wrote a rule that matches, and the capture is accepted, hashed,
-// manifest-chained and filed with no `Blacklisted: <pattern>` skip record.
+// manifest-chained and filed with no `Ignored by your rule <pattern>` skip record.
 //
 // What that costs used to depend on the route. The extension pre-filters with
 // this matcher on the context-menu capture handler and on checkSelectorsOnTab,

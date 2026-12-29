@@ -120,7 +120,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'app.session_start': 'Session started',
   'app.uncaught_exception': 'Birdbrain hit an unexpected error',
   'app.unhandled_rejection': 'A background task failed',
-  'app.render_process_gone': 'The window stopped responding',
+  // A process ending, beside app.window_unresponsive's process that is alive and stuck.
+  'app.render_process_gone': 'A page process stopped',
   'app.child_process_gone': 'A helper process stopped',
   'app.storage_init_failed': "Couldn't open the storage folder. Using the default location.",
   'app.egress_apply_failed': "Couldn't send the Wayback pane through the Egress",
@@ -202,9 +203,15 @@ const CODE_LABELS: Record<LogCode, string> = {
   'consentBlocker.filter_engine_failed': "Couldn't load the cookie-notice filter lists",
   'selectorLifecycle.retroactive_match_failed':
     "Couldn't match a Selector against existing Captures",
-  'serverToken.token_invalid': 'Extension connection token was invalid',
-  'serverToken.token_read_failed': "Couldn't read the extension connection token",
   'serverToken.token_persist_failed': "Couldn't save the extension connection token",
+  'companionPairing.read_failed': "Couldn't read the paired browsers. Pair each one again.",
+  'companionPairing.file_invalid': 'The list of paired browsers was invalid. Pair each one again.',
+  'companionPairing.last_used_write_failed': "Couldn't save when a paired browser was last used",
+  'companionPairing.request_failed': "Couldn't answer a browser's pairing request",
+  'companionRelay.finished': "The Companion read a tab's address and title",
+  'companionRelay.failed': 'A Companion session failed',
+  'companionRelay.closed_by_companion': 'The Companion ended a session early',
+  'companionRelay.timed_out': 'A Companion session stopped answering',
   'settings.schema_invalid':
     'Saved settings were invalid. Using defaults, except the Egress and timestamping choice.',
   'thumbnails.generate_failed': "Couldn't generate a thumbnail",
@@ -237,6 +244,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.startup_started_as_is': 'Started on the database as it is after a failed restore',
   'db.startup_missing': 'The database file was missing at startup',
   'db.startup_started_empty': 'Started with an empty database after the file went missing',
+  'db.startup_first_launch_finished': 'Finished a first launch that had stopped early',
+  'db.startup_log_kept': 'Kept a copy of the database log in the db-snapshots folder at startup',
   'db.intact_check_in_place': "Checked the database in place: it couldn't be copied for the check",
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest. See Settings → Diagnostics.",
@@ -313,7 +322,10 @@ const CODE_LABELS: Record<LogCode, string> = {
     'A Capture in the launched browser was stored without its Transaction Record or PDF',
   'launchedBrowser.shortcut_failed': 'The capture shortcut could not be registered',
   'launchedBrowser.selector_check_failed':
-    "Couldn't check a page in the launched browser against the Case's Selectors"
+    "Couldn't check a page in the launched browser against the Case's Selectors",
+  'app.window_unresponsive': 'The window, or a page shown in it, stopped responding',
+  'app.window_call_stack': 'Recorded the code the window was running when it stopped responding',
+  'app.window_responsive': 'The window, or a page shown in it, is responding again'
 }
 
 export function labelForCode(code: LogCode): string {

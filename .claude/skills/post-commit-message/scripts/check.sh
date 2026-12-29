@@ -48,7 +48,9 @@ lint() {
 }
 
 if [ $# -ge 1 ]; then
-  lint "$1"
+  # lint() runs commitlint from $root, where a path relative to the caller names another file.
+  case "$1" in /*) path="$1" ;; *) path="$PWD/$1" ;; esac
+  lint "$path"
   exit $?
 fi
 

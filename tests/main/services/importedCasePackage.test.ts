@@ -138,10 +138,11 @@ function signatureStep(dir: string): string {
   return step![1]
 }
 
-// The step a chain with no `import` before its entries prints, as it did before #1657.
+// The step a chain with no `import` before its entries prints.
 const NATIVE_SIGNATURE_STEP =
-  'Verify each signed manifest entry against <code>signing-public-key.pem</code>. This binds ' +
-  'the entries to the installation identified on the cover — not to any named person.'
+  'Verify each signed entry of <code>manifest.jsonl</code> against ' +
+  '<code>signing-public-key.pem</code>. A pass shows that the holder of that key signed the ' +
+  `entry, not who that was. ${KEY_COMPARISON}`
 
 // The step a chain that continues an import prints: the rule verify.sh step 2 applies.
 const IMPORTED_SIGNATURE_STEP =
@@ -152,9 +153,10 @@ const IMPORTED_SIGNATURE_STEP =
   'entry follows it. <code>VERIFY.md</code> step 2 gives the commands for one entry and ' +
   '<code>verify.sh</code> step 2 runs the same check over every signed entry. A key an ' +
   "<code>import</code> entry carries is only as trustworthy as that entry's signature, which " +
-  'is checked under the next key along. This binds the entries from the last ' +
-  '<code>import</code> entry on to the installation identified on the cover, and each earlier ' +
-  'entry only to the key an <code>import</code> entry carries for it, never to any named person.'
+  'is checked under the next key along. A pass shows that the holder of the key in ' +
+  '<code>signing-public-key.pem</code> signed the entries from the last <code>import</code> ' +
+  'entry on, and that the holder of each carried key signed the signed entries checked under ' +
+  `it, not who any of them was. ${KEY_COMPARISON}`
 
 describe('an Evidence Package exported from an imported Case (#1657)', () => {
   let tsa: LocalTsa | null = null
@@ -981,7 +983,7 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
       .filter((section) => section.includes(exhibitId))
     expect(sections).toHaveLength(1)
     expect(sections[0]).toMatch(
-      /Integrity at verification<\/div>\s*<div class="rail-value"><span class="strong">Verified</
+      /Integrity at verification<\/div>\s*<div class="rail-value"><span class="strong">Matches the recorded hash</
     )
   }
 

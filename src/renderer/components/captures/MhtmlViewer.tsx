@@ -37,7 +37,7 @@ function closeOpenMenu(): void {
     ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 }
 
-// Renders MHTML via an Electron <webview> with JavaScript disabled.
+// Renders MHTML via an Electron <webview> with JavaScript disabled, under ADR-0068.
 //
 // Two surfaces mount it: the Page tab's mhtml branch in CaptureViewer, and the Wayback
 // tab's stored-capture pane via CapturePane in WaybackCompare (asserted there by

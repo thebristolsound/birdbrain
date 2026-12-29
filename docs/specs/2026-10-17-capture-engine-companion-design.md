@@ -2,7 +2,8 @@
 
 **Date:** 2026-10-17
 
-**Status:** Approved on 2026-12-05. Nothing here is implemented. In a T3 Code chat on 2026-12-05
+**Status:** Approved on 2026-12-05. The relay and pairing step is built (#2379); see
+[What the relay step settled](#what-the-relay-step-settled). No Capture goes through it yet. In a T3 Code chat on 2026-12-05
 the maintainer approved decisions D1 to D17 and answered questions Q1 to Q4 with this spec's
 recommendations; the "Design input" section of
 [#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records it. The text below is the spec
@@ -893,6 +894,20 @@ message shape.
 
 Answered 2026-12-05: (b). Answered 2026-12-06: (d) ships with (b), in step 4.
 
+Settled 2026-12-28, when step 4 (#2379) started. Step 4 is two pull requests: pairing and the
+pinned ID first, then the relay. A caller that is not paired gets three things from `/api/status`:
+that the app is running, its protocol number and the theme. The pinned ID comes from a key
+generated for the unpacked extension, not from a Chrome Web Store draft, so a store launch may
+change the ID, and each browser would then pair again. The app lists a pairing by browser name, the
+time it was paired and the time it was last used.
+
+Two statements in option (d) did not hold when step 4 measured them. The extension's `GET` requests
+carried no `Origin` header on Chrome for Testing 149, Chromium 155 or Brave 157, so `/api/status`
+cannot tell the Companion by its origin; its `POST` requests did carry one. And a second extension
+with host permissions set the pinned `Origin` on its own request through
+`chrome.declarativeNetRequest`, so pinning alone does not close the other-extension case. Pairing
+closes it.
+
 **Q2. Does the stage-2 verifier step also teach `companion`?** If this spec is approved before that
 step merges, `companion` and its absence reasons can ride the same release and schema number. A
 released verifier cannot be recalled, and each verifier release asks Shared Case members to upgrade
@@ -1120,6 +1135,44 @@ Ruled 2026-12-22: accepted.
   not allowed. Chrome for Testing 159 loaded the extension with the switch and
   `--disable-features=DisableLoadExtensionCommandLineSwitch` together, and the probe did not try it
   without that second switch or on the build [Validation](#validation) pins.
+
+## What the relay step settled
+
+**Status of this section:** written on 2026-12-28 with step 4 of the split (#2379). The text above
+is unchanged. These are the choices that step made inside the approved decisions, and one
+measurement that the capture step (#2380) has to use.
+
+- **The list (D3).** It holds the four commands a session needs to read a page's address, title and
+  `devicePixelRatio` (A1): `Page.getFrameTree`, `Page.createIsolatedWorld`, `Runtime.evaluate` and
+  `Page.getNavigationHistory`. Each names the parameters it may carry, so `uniqueContextId` or
+  `includeCommandLineAPI` is refused as an unlisted command is. The artifact commands join it with
+  the capture step.
+- **Signatures (Q1).** A proof covers the side, the kind of message, the session, the turn's number
+  and the SHA-256 of the body. The app refuses a proof made for another turn, so no step or close
+  is taken twice. It also refuses a copy of an opening while it runs. After a restart a copy needs
+  a live token of its own, and its sender cannot sign the next message.
+- **Protocol (D4).** The request that opens a pairing session states the version too, so an app
+  refuses a mismatched Companion before it gives it a token. Every capture route is closed to that
+  Companion as a result.
+- **Time limits.** The Companion gives the browser 20 seconds for the commands of one turn. The app
+  gives up on a session, or on a command, 30 seconds after an answer that nothing followed.
+- **What crosses.** `Page.getNavigationHistory` answers with every page in the tab's back and
+  forward list. The Companion passes the answer on whole, and the app keeps the current page's
+  address and title.
+- **Logs.** The Companion's console names a refused command. The app's log gives the reason a
+  session ended and not the method, because its context keys admit closed vocabularies only.
+- **A navigation does not always give one of A7's errors.** On Chrome for Testing 149, a
+  `Runtime.evaluate` that waited on a busy page failed with `Inspected target navigated or closed`
+  when the tab navigated to another site. A `Page.createIsolatedWorld` that waited in the same way
+  was answered with no error, and the commands after it read the new page. The relay ends the
+  session on the two errors. The capture step cannot rely on them alone, and has to compare the
+  page's identity, such as the frame's `loaderId`, before it admits a Capture.
+- **A navigation also ends the isolation (D3).** The Companion knows an isolated world by its
+  context number, and a new page can give that number to another world. On Chrome for Testing 149,
+  a tab with 12 isolated worlds moved to another site, and the Companion then accepted the listed
+  script for each of the 12 numbers. Six ran in the new page's own frames and returned a value that
+  the page had chosen. This step's session runs no script. The capture step has to check the page's
+  identity before it trusts a script's answer too.
 
 ## Proposed PR split
 

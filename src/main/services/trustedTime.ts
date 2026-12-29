@@ -1,4 +1,4 @@
-import { basename, join } from 'path'
+import { basename } from 'path'
 import {
   resolveTrustedTimeFromEntries,
   buildTrustedTimeIndexFromEntries,
@@ -11,7 +11,8 @@ import * as captureRepo from '@main/services/db/captureRepo'
 import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import { readManifestSnapshot, readSharedCaseSnapshot } from '@main/services/manifest'
 import type { ManifestSnapshot, SharedCaseSnapshot } from '@main/services/manifest'
-import { getStorageRoot } from '@main/services/storage'
+import { defaultCaptureStore } from '@main/services/captureStore'
+import type { CaptureStore } from '@main/services/captureStore'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
 
@@ -209,14 +210,19 @@ export function pendingReceiptStamp(
 // the full result. This is the one place the "manifest is authoritative; the
 // mirror is refreshed whenever it is read" rule lives for a single capture —
 // callers (verify, the stamp guard) self-heal a stale mirror by calling this
-// instead of re-implementing resolve + setCaptureTrustedTime.
-export function reconcileCaptureTrustedTime(capture: {
-  id: string
-  caseId: string
-  hash: string
-}): TrustedTimeResult {
+// instead of re-implementing resolve + setCaptureTrustedTime. The manifest is
+// read from the Case directory of the store the caller reads the Capture's
+// files through.
+export function reconcileCaptureTrustedTime(
+  capture: {
+    id: string
+    caseId: string
+    hash: string
+  },
+  store: CaptureStore = defaultCaptureStore
+): TrustedTimeResult {
   const result = resolveTrustedTime(
-    join(getStorageRoot(), capture.caseId),
+    store.caseDir(capture.caseId),
     capture.hash,
     getExhibit(capture.id)?.authorInstallationId
   )
@@ -229,14 +235,17 @@ export function reconcileCaptureTrustedTime(capture: {
 // column (#120 AC). Builds a one-pass index per case (O(captures), not
 // O(captures²)) before writing. Non-MHTML captures have no manifest entry and
 // are skipped.
-export function reconcileAllMirrors(): void {
-  for (const c of caseRepo.listCases()) reconcileCaseMirrors(c.id)
+export function reconcileAllMirrors(store: CaptureStore = defaultCaptureStore): void {
+  for (const c of caseRepo.listCases()) reconcileCaseMirrors(c.id, store)
 }
 
 // The same refresh for one Case. A sync session runs it after new entries land, because another
 // member's stamp can arrive in a later session than the Capture it stamps (#1811).
-export function reconcileCaseMirrors(caseId: string): void {
-  const index = buildTrustedTimeIndex(join(getStorageRoot(), caseId), listExhibits(caseId))
+export function reconcileCaseMirrors(
+  caseId: string,
+  store: CaptureStore = defaultCaptureStore
+): void {
+  const index = buildTrustedTimeIndex(store.caseDir(caseId), listExhibits(caseId))
   for (const cap of captureRepo.listCaptures(caseId)) {
     if (cap.format !== 'mhtml') continue
     captureRepo.setCaptureTrustedTime(cap.id, index.get(cap.hash)?.trustedTime ?? 'none')

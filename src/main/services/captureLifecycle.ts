@@ -770,7 +770,7 @@ async function computeVerification(
   // Reconcile here so the DB mirror self-heals on read, e.g. a stamp landed in
   // the manifest but the worker hasn't refreshed the column yet.
   const tt = record
-    ? reconcileCaptureTrustedTime(capture)
+    ? reconcileCaptureTrustedTime(capture, store)
     : resolveTrustedTime(
         store.caseDir(capture.caseId),
         capture.hash,
@@ -1273,7 +1273,7 @@ async function readScreenshot(
   if (field === undefined) return {}
   const bytes = Buffer.isBuffer(field) ? field.byteLength : field.size
   if (bytes > MAX_SCREENSHOT_SIZE) {
-    const screenshotWarning = `Screenshot too large: ${(bytes / (1024 * 1024)).toFixed(1)}MB exceeds ${MAX_SCREENSHOT_SIZE / (1024 * 1024)}MB limit`
+    const screenshotWarning = `Screenshot not stored: ${(bytes / (1024 * 1024)).toFixed(1)} MB is over the ${MAX_SCREENSHOT_SIZE / (1024 * 1024)} MB limit`
     logger.warn('captureLifecycle', 'capture.screenshot_dropped', {
       reason: tag('too_large', 'screenshotDropReason'),
       bytes
@@ -1807,7 +1807,13 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       return { ok: true, capture, contentHash, screenshotStatus: 'saved' }
     } catch (err) {
       logger.error('captureLifecycle', 'capture.failed', undefined, err)
-      emitCaptureEvent({ type: 'failed', source, url, timestamp: now(), error: String(err) })
+      emitCaptureEvent({
+        type: 'failed',
+        source,
+        url,
+        timestamp: now(),
+        error: err instanceof Error ? err.message : String(err)
+      })
       return { ok: false, refusal: { kind: 'failed', error: err } }
     }
   }
@@ -1900,7 +1906,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         source: 'launched',
         url,
         timestamp: new Date().toISOString(),
-        error: 'Capture abandoned: a new page loaded in the tab while it was being captured'
+        error: 'Capture abandoned: the page changed or the tab crashed while it was being captured'
       })
     },
 
@@ -2036,7 +2042,13 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         }
       } catch (err) {
         logger.error('captureLifecycle', 'capture.failed', undefined, err)
-        emitCaptureEvent({ type: 'failed', source, url, timestamp: now(), error: String(err) })
+        emitCaptureEvent({
+          type: 'failed',
+          source,
+          url,
+          timestamp: now(),
+          error: err instanceof Error ? err.message : String(err)
+        })
         return { ok: false, refusal: { kind: 'failed', error: err } }
       }
     },
@@ -2345,7 +2357,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           // in the retry queue. Whichever row is stamped, the entry anchors
           // both.
           try {
-            reconcileCaptureTrustedTime(capture)
+            reconcileCaptureTrustedTime(capture, store)
           } catch (reconcileErr) {
             // Rebuildable mirror only — it self-heals on the next read
             // (computeVerification reconciles), so a failure here must not

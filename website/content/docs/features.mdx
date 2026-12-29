@@ -246,7 +246,8 @@ prove and what they do not.
 
 ## Analysis
 
-- Birdbrain extracts indicators from every capture and lists the pages each one appeared on:
+- Birdbrain extracts values from captured pages, and shows how many captures hold each one and the
+  addresses of their pages:
   - IPv4 (public only) and IPv6 addresses, domains, email addresses, MAC addresses, and ASNs
   - MD5, SHA-1, SHA-256, and SHA-512 hashes, and CVE identifiers
   - Bitcoin, Ethereum, and Monero addresses
@@ -279,8 +280,8 @@ prove and what they do not.
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a
   part outside Birdbrain, run `tail -c +$((offset+1)) <file> | head -c <size> | sha256sum` with
   its offset and size.
-- Indicators have their own group in the Data screen's rail, with an entry for each category
-  and subcategory. Picking one in the rail or in the indicator browser selects it in both.
+- Extracted Data has its own group in the Data screen's rail, with an entry for each category
+  and subcategory. Picking a subcategory in the rail or in the view beside it selects it in both.
 - Unreviewed Captures, under Views in the Data screen's rail, lists the captures that no note
   names and no selector matched. It groups them by the `From` and `Reply-To` addresses of mail
   headers in their text, by link host, and by email addresses and accounts found in at most two
@@ -305,10 +306,10 @@ prove and what they do not.
 - After each HTTPS capture, Birdbrain fetches the site's TLS certificate chain and records it in
   the signed entry as corroboration. If the fetch fails, the entry has no chain.
 - Re-verify a capture, a branch of the case, or the whole manifest from inside the app.
-- In a shared case, **Manifest Ledger** on the Data screen lists this installation's own chain.
+- In a shared case, **Manifest** on the Data screen lists this installation's own chain.
   **Seq** is an entry's index in that chain, and **Timeline** orders the same entries by their
   asserted time. A `merge` entry names each member whose chain advanced in a sync and how many
-  entries arrived. The ledger row shows only how many chains advanced, such as `2 heads`.
+  entries arrived. The entry's row shows only how many chains advanced, such as `2 heads`.
 
 ## Export
 

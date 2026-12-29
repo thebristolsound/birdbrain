@@ -149,11 +149,22 @@ export interface CaptureServerCase extends CaptureServerCaseRef {
   captureCount: number
 }
 
-/** GET /api/status */
+/**
+ * GET /api/status to a caller with no token. Whatever can reach the port reads this, so it names
+ * no Case and nothing else of the Operator's (#2379).
+ */
+export interface CaptureServerUnpairedStatus {
+  running: true
+  paired: false
+  protocol: number
+  theme: BirdbrainSettings['theme']
+}
+
+/** GET /api/status to a caller with a token. */
 export interface CaptureServerStatus {
-  running: boolean
-  /** Only sent to the extension (or an origin-less caller); never cross-origin. */
-  serverToken?: string
+  running: true
+  paired: true
+  protocol: number
   activeCase: CaptureServerCaseRef | null
   sessionActive: boolean
   captureCount: number
@@ -363,17 +374,24 @@ export interface ExtensionNoteCreateResult {
 // --- Capture server: the VPN warning before a popup Capture (#2060) -------
 
 // POST /api/vpn-warning/check. A POST behind the token guard, like URL lookup: the check holds
-// the network a warning was raised on until the answer arrives.
+// the network a warning was raised on until the next check that warns replaces it.
 export const VpnWarningCheckRequestSchema = z.object({
   caseId: z.string().min(1)
 })
 
 // POST /api/vpn-warning/answer. `network` is the reference the check returned, sent with a mute
-// so the mute applies to the network the Operator was shown.
+// so the mute applies to the network the Operator was shown. `answerId` names the answer for a
+// later withdrawal; an older extension sends none.
 export const VpnWarningAnswerRequestSchema = z.object({
   caseId: z.string().min(1),
   choice: z.enum(['continue', 'mute-network']),
-  network: z.string().min(1).optional()
+  network: z.string().min(1).optional(),
+  answerId: z.string().min(1).optional()
+})
+
+// POST /api/vpn-warning/withdraw. Takes back the answer of a press that sent nothing (#2428).
+export const VpnWarningWithdrawRequestSchema = z.object({
+  answerId: z.string().min(1)
 })
 
 // --- Zod → HTTP error formatting ------------------------------------------
@@ -1358,8 +1376,8 @@ const ManifestMergeHeadSchema = z
   })
   .strict()
 
-// One sync session that brought at least one new remote entry (design decision
-// 14). Any member writes it. Verification checks that every head it names
+// The receipt for work received from other members (design decision 14). Any
+// member writes it. Verification checks that every head it names
 // exists in that member's chain with that hash; a head that is absent or
 // differs is `merge-head-mismatch`.
 const ManifestMergeEntrySchema = z

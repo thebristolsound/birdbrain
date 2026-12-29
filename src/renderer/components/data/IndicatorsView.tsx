@@ -66,10 +66,10 @@ export function IndicatorsView({
   const subcategories = subcategoriesRead.data
   const items = itemsRead.data
   const totalCount = countRead.data
-  const categoriesFailure = failedRead(['indicator categories', categoriesRead])
+  const categoriesFailure = failedRead(['Extracted Data categories', categoriesRead])
   const subcategoriesFailure = failedRead(['subcategories', subcategoriesRead])
   const itemsFailure = failedRead(['items', itemsRead])
-  const countFailure = failedRead(['the indicator count', countRead])
+  const countFailure = failedRead(['the Extracted Data count', countRead])
   const { reprocess } = useExtractedDataMutations(caseId)
 
   async function handleReprocess() {
@@ -108,15 +108,15 @@ export function IndicatorsView({
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-border bg-canvas px-6 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Database size={16} className="shrink-0 text-text-muted" />
+          {(countFailure || !!totalCount) && (
+            <Database size={16} className="shrink-0 text-text-muted" />
+          )}
           {countFailure ? (
             <ReadFailed {...countFailure} compact />
           ) : (
-            totalCount !== undefined && (
+            !!totalCount && (
               <span className="text-sm text-text-muted">
-                {totalCount === 0
-                  ? 'No extracted data yet'
-                  : `${totalCount.toLocaleString()} indicator${totalCount !== 1 ? 's' : ''} extracted`}
+                {`${totalCount.toLocaleString()} value${totalCount !== 1 ? 's' : ''} extracted`}
               </span>
             )
           )}
@@ -129,7 +129,7 @@ export function IndicatorsView({
           <Input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search indicators..."
+            placeholder="Search Extracted Data…"
             className="pl-8"
           />
         </div>
@@ -156,7 +156,7 @@ export function IndicatorsView({
             </div>
           ) : searchResults.length === 0 ? (
             <div className="flex h-full items-center justify-center text-sm text-text-muted">
-              No indicators match “{debouncedQuery}”.
+              No values match “{debouncedQuery}”.
             </div>
           ) : (
             <ScrollArea className="h-full">
@@ -178,14 +178,14 @@ export function IndicatorsView({
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <span className="text-xs text-text-muted">
-                          {r.pageCount} page{r.pageCount !== 1 ? 's' : ''}
+                          {r.pageCount} Capture{r.pageCount !== 1 ? 's' : ''}
                         </span>
                         <div className="relative">
                           <button
                             type="button"
                             onClick={() => setPopoverFor((cur) => (cur === key ? null : key))}
                             className="flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-1 text-xs text-text-muted hover:text-accent"
-                            title="Create selector from this indicator"
+                            title="Create a Selector from this value"
                           >
                             <Crosshair size={12} strokeWidth={1.8} />
                             To selector
@@ -234,7 +234,7 @@ export function IndicatorsView({
         </div>
       ) : !selectedCategory ? (
         <div className="flex flex-1 items-center justify-center p-6 text-sm text-text-muted">
-          Select a category in the Indicators tree
+          Select a category under Extracted Data
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 divide-x divide-border">
@@ -288,7 +288,7 @@ export function IndicatorsView({
                   <div className="flex items-start justify-between gap-3">
                     <span className="break-all font-mono text-sm text-text-primary">{value}</span>
                     <span className="shrink-0 text-xs text-text-muted">
-                      {pageCount} page{pageCount !== 1 ? 's' : ''}
+                      {pageCount} Capture{pageCount !== 1 ? 's' : ''}
                     </span>
                   </div>
                   {sourceUrls.length > 0 && (

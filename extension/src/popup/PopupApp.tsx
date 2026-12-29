@@ -4,14 +4,17 @@ import {
   getCases,
   activateCase,
   stopSession,
+  withdrawVpnAnswer,
   checkVpnWarning,
   answerVpnWarning,
+  type StatusAnswer,
   type StatusOptions
 } from '@extension/utils/api'
 import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
-import type { CaptureServerCase, CaptureServerCaseRef, CaptureServerStatus } from '@shared/schemas'
+import type { CaptureServerCase, CaptureServerCaseRef } from '@shared/schemas'
 import type { VpnWarningCheck, VpnWarningChoice } from '@shared/ipc'
+import { protocolDiffers } from '@shared/companionPairing'
 import { extensionVersionOf } from '@shared/extensionVersion'
 import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
 import { derivePageStatus, deriveMatchSummary } from '@extension/popup/pageStatus'
@@ -50,11 +53,15 @@ type VpnPrompt =
 // How far a Capture now has got. Until it is sending, picking a case ends it with nothing sent.
 interface Press {
   step: 'checking' | 'warning' | 'answering' | 'sending'
+  // The answer to its warning, until its Capture has started or the answer is withdrawn (#2428).
+  answerId?: string
 }
 
 const NOT_SENT = 'Not captured. Nothing was sent.'
 const CHECK_UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
 const CLOSED_UNANSWERED = 'Not captured. The popup closed before you chose, so nothing was sent.'
+const NOT_WITHDRAWN =
+  'Birdbrain did not confirm that it withdrew your answer, so it may not warn again.'
 
 const CASE_MENU_NOTE = "Also sets the app's Active Case, except while a launched browser is open."
 
@@ -79,6 +86,58 @@ function withinAnswerTime<T>(answer: Promise<T>, ms = APP_ANSWER_MS): Promise<T>
 // Holds the tab id while the warning shows. Closing the popup counts as Don't capture, as
 // closing the app's warning does, and its next open on that tab says so.
 const OPEN_WARNING_KEY = 'birdbrainOpenVpnWarning'
+
+// One key for each answer whose Capture has not been sent, so that the next open withdraws the
+// answer of a popup that closed on it (#2428).
+const ANSWER_KEY_PREFIX = 'birdbrainVpnAnswer:'
+
+// Whether the app no longer holds the answer. The key stays in the store until the app confirms.
+async function withdrawAnswer(answerId: string): Promise<boolean> {
+  const store = chrome.storage?.session
+  const key = ANSWER_KEY_PREFIX + answerId
+  let stored = false
+  try {
+    if (store) {
+      await store.set({ [key]: true })
+      stored = true
+    }
+  } catch {
+    //
+  }
+  try {
+    await withinAnswerTime(withdrawVpnAnswer(answerId))
+  } catch {
+    // A stored key that has gone means another attempt got through meanwhile. A key that was
+    // never stored, or cannot be read, says nothing.
+    if (!store || !stored) return false
+    try {
+      return !(key in (await store.get(key)))
+    } catch {
+      return false
+    }
+  }
+  try {
+    await store?.remove(key)
+  } catch {
+    // The app confirmed. The next open asks again, which changes nothing.
+  }
+  return true
+}
+
+// Whether every answer in the store was withdrawn. With no store, none was kept there.
+async function withdrawStoredAnswers(): Promise<boolean> {
+  const store = chrome.storage?.session
+  if (!store) return true
+  try {
+    const keys = Object.keys(await store.get(null)).filter((k) => k.startsWith(ANSWER_KEY_PREFIX))
+    const withdrawn = await Promise.all(
+      keys.map((key) => withdrawAnswer(key.slice(ANSWER_KEY_PREFIX.length)))
+    )
+    return withdrawn.every(Boolean)
+  } catch {
+    return false
+  }
+}
 
 // ---------- Icons ----------
 // Geometry copied from the prototype's symbol set so the popup and the app
@@ -182,10 +241,12 @@ const CASE_COLORS = { crypto: '#f59e0b', malware: '#0ea5e9', fraud: '#ec4899', c
 
 // ---------- Chrome ----------
 
-type ConnectionState = 'offline' | 'nocase' | 'recording' | 'connected'
+type ConnectionState = 'offline' | 'mismatched' | 'unpaired' | 'nocase' | 'recording' | 'connected'
 
 const DOT: Record<ConnectionState, { label: string; className: string }> = {
   offline: { label: 'Offline', className: 'bg-text-faint' },
+  mismatched: { label: 'Reload needed', className: 'bg-amber-500' },
+  unpaired: { label: 'Not paired', className: 'bg-text-faint' },
   nocase: { label: 'No case', className: 'bg-amber-500' },
   recording: { label: 'Session running', className: 'bg-red-500 status-recording' },
   connected: { label: 'Connected', className: 'bg-emerald-500' }
@@ -399,6 +460,8 @@ const STOP_BUTTON =
 export function Popup(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [connected, setConnected] = useState(false)
+  const [paired, setPaired] = useState(true)
+  const [mismatched, setMismatched] = useState(false)
   const [sessionActive, setSessionActive] = useState(false)
   const [activeCase, setActiveCase] = useState<CaptureServerCaseRef | null>(null)
   const [cases, setCases] = useState<CaptureServerCase[]>([])
@@ -406,6 +469,7 @@ export function Popup(): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
   const [blockedNotice, setBlockedNotice] = useState<string | null>(null)
   const [vpnPrompt, setVpnPrompt] = useState<VpnPrompt | null>(null)
+  const [notWithdrawn, setNotWithdrawn] = useState(false)
   // The Capture now in progress, from the press until its Capture is sent or nothing is. A ref
   // set before the first await, so a second press or a second click on the warning starts
   // nothing, and each step goes on only while its press is still this one.
@@ -436,10 +500,11 @@ export function Popup(): React.JSX.Element {
   }, [])
 
   // A status asked for before Stop session was confirmed cannot bring the session back.
-  const readStatus = useCallback(async (options?: StatusOptions): Promise<CaptureServerStatus> => {
+  const readStatus = useCallback(async (options?: StatusOptions): Promise<StatusAnswer> => {
     const stops = sessionStopsRef.current
     const status = await getStatus(options)
-    return stops === sessionStopsRef.current ? status : { ...status, sessionActive: false }
+    if (!status.paired || stops === sessionStopsRef.current) return status
+    return { ...status, sessionActive: false }
   }, [])
 
   const checkStatus = useCallback(
@@ -447,7 +512,10 @@ export function Popup(): React.JSX.Element {
       try {
         const status = await readStatus()
         setConnected(status.running)
+        setPaired(status.paired)
+        setMismatched(protocolDiffers(status))
         if (status.theme) applyExtensionTheme(status.theme)
+        if (!status.paired) return
         setSessionActive(status.sessionActive)
         setActiveCase(status.activeCase)
         if (status.running) {
@@ -468,9 +536,14 @@ export function Popup(): React.JSX.Element {
     checkStatus()
   }, [checkStatus])
 
+  const withdrawStored = useCallback(async (): Promise<void> => {
+    setNotWithdrawn(!(await withdrawStoredAnswers()))
+  }, [])
+
   useEffect(() => {
     const store = chrome.storage?.session
     if (!store) return
+    void withdrawStored()
     void (async () => {
       const { [OPEN_WARNING_KEY]: openOnTab } = await store.get(OPEN_WARNING_KEY)
       if (openOnTab === undefined) return
@@ -478,7 +551,7 @@ export function Popup(): React.JSX.Element {
       const tab = await currentTab()
       if (tab?.id !== undefined && tab.id === openOnTab) setBlockedNotice(CLOSED_UNANSWERED)
     })()
-  }, [])
+  }, [withdrawStored])
 
   // A capture in flight is the one thing that changes without the operator
   // touching the popup, so it is also the only thing worth polling for.
@@ -539,19 +612,20 @@ export function Popup(): React.JSX.Element {
     } catch {
       request.abort()
     }
-    let status: CaptureServerStatus | null = null
+    let status: StatusAnswer
     try {
       status = await withinAnswerTime(readStatus({ includeCases: false }), SWITCH_ANSWER_MS)
     } catch {
-      //
-    }
-    switchingRef.current = false
-    setSwitching(false)
-    if (!status) {
       // Nothing says which Case the app holds, so the popup names none until Retry reads it.
       setConnected(false)
       return
+    } finally {
+      switchingRef.current = false
+      setSwitching(false)
     }
+    setPaired(status.paired)
+    setMismatched(protocolDiffers(status))
+    if (!status.paired) return
     const held = status.activeCase
     setActiveCase(held)
     setSessionActive(status.sessionActive)
@@ -602,8 +676,20 @@ export function Popup(): React.JSX.Element {
     chrome.runtime.sendMessage({ type: 'SESSION_STOPPED' })
   }
 
+  // Withdraws the answer a press still holds when it ends with nothing sent. The app may record
+  // the answer later than this, and then refuses it.
+  function withdrawAnswerOf(press: Press | null): void {
+    if (press?.answerId === undefined) return
+    const { answerId } = press
+    press.answerId = undefined
+    void withdrawAnswer(answerId).then((withdrawn) => {
+      if (!withdrawn) setNotWithdrawn(true)
+    })
+  }
+
   // Ends the press in progress: the action row comes back, with the notice when there is one.
   function endPress(notice: string | null): void {
+    withdrawAnswerOf(pressRef.current)
     pressRef.current = null
     void chrome.storage?.session?.remove(OPEN_WARNING_KEY)
     setVpnPrompt(null)
@@ -617,6 +703,7 @@ export function Popup(): React.JSX.Element {
     pressRef.current = press
     const caseId = activeCase.id
     setBlockedNotice(null)
+    setNotWithdrawn(false)
     setSessionNotice(null)
     setSwitchNotice(null)
     const tab = await currentTab()
@@ -631,7 +718,14 @@ export function Popup(): React.JSX.Element {
     setVpnPrompt({ step: 'checking' })
     let check: VpnWarningCheck
     try {
-      check = await withinAnswerTime(checkVpnWarning(caseId))
+      // After what is stored is withdrawn, so the app does not answer from the old record. A
+      // withdrawal that fails holds nothing up, and a press that ended meanwhile asks nothing.
+      check = await withinAnswerTime(
+        withdrawStored().then(() => {
+          if (pressRef.current !== press) throw new Error('The press has ended')
+          return checkVpnWarning(caseId)
+        })
+      )
     } catch {
       if (pressRef.current === press) endPress(CHECK_UNANSWERED)
       return
@@ -659,11 +753,15 @@ export function Popup(): React.JSX.Element {
     const { tabId, caseId, network } = vpnPrompt
     press.step = 'answering'
     void chrome.storage?.session?.remove(OPEN_WARNING_KEY)
+    const answerId = crypto.randomUUID()
+    press.answerId = answerId
+    // A failed write is withdrawAnswer's to meet: it writes the key again.
+    chrome.storage?.session?.set({ [ANSWER_KEY_PREFIX + answerId]: true }).catch(() => {})
     setVpnPrompt({ step: 'checking' })
     try {
       // The mute names the network this warning was raised on.
       const mute = choice === 'mute-network' ? { network } : {}
-      await withinAnswerTime(answerVpnWarning({ caseId, choice, ...mute }))
+      await withinAnswerTime(answerVpnWarning({ caseId, choice, ...mute, answerId }))
     } catch {
       if (pressRef.current === press) endPress(CHECK_UNANSWERED)
       return
@@ -674,6 +772,11 @@ export function Popup(): React.JSX.Element {
 
   async function sendCapture(press: Press, tabId: number, caseId: string): Promise<void> {
     press.step = 'sending'
+    // Before the send and in the same turn, so a popup that closes after it cannot withdraw the
+    // answer of a Capture that went out.
+    if (press.answerId !== undefined) {
+      void chrome.storage?.session?.remove(ANSWER_KEY_PREFIX + press.answerId)
+    }
     // The background owns the decision: it re-reads the tab's URL and runs the
     // same ignore rules the context-menu route runs, so the popup never matches
     // patterns itself and a capture it cannot make is never sent.
@@ -697,6 +800,8 @@ export function Popup(): React.JSX.Element {
     } else if (!response.started) {
       setBlockedNotice('Not captured: this tab has no page.')
     }
+    if (response?.started === true) press.answerId = undefined
+    else withdrawAnswerOf(press)
     await refreshPageStatus()
     endPress(null)
   }
@@ -732,6 +837,56 @@ export function Popup(): React.JSX.Element {
             className="mt-[11px] h-7 w-full cursor-pointer rounded border-none bg-accent font-body text-xs font-semibold text-white hover:bg-accent-hover"
           >
             Retry connection
+          </button>
+          {notWithdrawn && <Notice>{NOT_WITHDRAWN}</Notice>}
+        </div>
+        <Footer version={version} />
+      </Shell>
+    )
+  }
+
+  // Ahead of pairing: a pairing with an app of another version would not hold.
+  if (mismatched) {
+    return (
+      <Shell state="mismatched">
+        <div className="min-h-0 flex-1 px-[13px] py-[15px]">
+          <div className="flex items-center gap-[7px]">
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 shrink-0 rounded-full border-[1.5px] border-amber-500"
+            />
+            <span className="text-xs font-semibold text-text-primary">
+              Reload Birdbrain Capture
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] leading-[16px] text-text-secondary">
+            The Companion&apos;s version does not match Birdbrain. Reload Birdbrain Capture at{' '}
+            <span className="font-mono">chrome://extensions</span>. Captures are refused until then.
+          </p>
+        </div>
+        <Footer version={version} />
+      </Shell>
+    )
+  }
+
+  if (!paired) {
+    return (
+      <Shell state="unpaired">
+        <div className="min-h-0 flex-1 px-[13px] py-[15px]">
+          <div className="text-xs font-semibold text-text-primary">Pair with Birdbrain</div>
+          <p className="mt-1 text-[11px] leading-[1.5] text-text-muted">
+            This browser is not paired with the Birdbrain app on this computer. In Birdbrain, open
+            Settings, Browser extension, and enter the code it shows in the Companion&apos;s
+            options.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void chrome.runtime.openOptionsPage()
+            }}
+            className="mt-[11px] h-7 w-full cursor-pointer rounded border-none bg-accent font-body text-xs font-semibold text-white hover:bg-accent-hover"
+          >
+            Open options
           </button>
         </div>
         <Footer version={version} />
@@ -777,6 +932,7 @@ export function Popup(): React.JSX.Element {
             </div>
           )}
           {switchNotice && <Notice>{switchNotice}</Notice>}
+          {notWithdrawn && <Notice>{NOT_WITHDRAWN}</Notice>}
           <div className="mt-[9px] flex items-start gap-[7px] rounded-md border border-border bg-canvas px-[10px] py-2">
             <Lock className="mt-px shrink-0 text-text-faint" />
             <span className="text-[11px] leading-[1.5] text-text-faint">
@@ -881,6 +1037,7 @@ export function Popup(): React.JSX.Element {
         )}
         {switchNotice && <Notice>{switchNotice}</Notice>}
         {blockedNotice && <Notice>{blockedNotice}</Notice>}
+        {notWithdrawn && <Notice>{NOT_WITHDRAWN}</Notice>}
         {sessionActive && sessionNotice && <Notice>{sessionNotice}</Notice>}
       </div>
 

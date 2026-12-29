@@ -12,7 +12,7 @@ import {
   UNREADABLE_CODE,
   type RestoreNotice
 } from '@renderer/components/settings/db/DatabaseCopies'
-import type { OrphanReport } from '@shared/ipc'
+import type { NoteDriftReport, OrphanReport } from '@shared/ipc'
 import { Button, failedRead } from '@renderer/components/ui'
 import {
   dbIsOpenQueryOptions,
@@ -53,7 +53,8 @@ const CONFIRM_LABELS: Record<string, string> = {
   restore: 'Choose file...',
   'restore-snapshot': 'Restore',
   purge: 'Purge',
-  'orphans-clean': 'Clean'
+  'orphans-clean': 'Clean',
+  'notes-repair': 'Repair'
 }
 
 // How a restore's confirmation starts: a restore copies the open database first, and with none
@@ -73,6 +74,28 @@ function copyNote(databaseOpen: boolean | undefined): string {
 
 function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+// Null when nothing differs, which is the only state "No Notes need repair." may describe.
+function driftFound({ drifted, unrepairable, inSharedCases }: NoteDriftReport): string | null {
+  const parts: string[] = []
+  if (drifted.length > 0) parts.push(`Found ${plural(drifted.length, 'Note')} to repair.`)
+  if (unrepairable.length > 0) {
+    const ids = unrepairable.map(({ id }) => id || 'a row with no id').join(', ')
+    parts.push(`${plural(unrepairable.length, 'Note')} cannot be repaired: ${ids}.`)
+  }
+  if (inSharedCases === 1) parts.push('1 Note in a Shared Case differs and is left as it is.')
+  if (inSharedCases > 1) {
+    parts.push(`${inSharedCases} Notes in Shared Cases differ and are left as they are.`)
+  }
+  return parts.length > 0 ? parts.join(' ') : null
+}
+
+function skippedCases(n: number): string {
+  if (n === 0) return ''
+  return n === 1
+    ? ' 1 Case was left unchanged, because it holds a Note that cannot be repaired.'
+    : ` ${n} Cases were left unchanged, because each holds a Note that cannot be repaired.`
 }
 
 function UtilCard({
@@ -121,6 +144,8 @@ export function DbUtilities() {
     purgeArchived,
     findOrphans,
     cleanOrphans,
+    findDriftedNotes,
+    repairDriftedNotes,
     backup,
     restore,
     restoreSnapshot,
@@ -154,6 +179,9 @@ export function DbUtilities() {
 
   // Orphan state
   const [orphanReport, setOrphanReport] = useState<OrphanReport | null>(null)
+
+  // What the last check of the Notes found
+  const [noteReport, setNoteReport] = useState<NoteDriftReport | null>(null)
 
   // Export state
   const [exportTable, setExportTable] = useState('cases')
@@ -258,6 +286,47 @@ export function DbUtilities() {
     } catch (err) {
       setResult('orphans', {
         message: err instanceof Error ? err.message : 'Clean failed',
+        type: 'error'
+      })
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  async function handleCheckNotes() {
+    setLoading('notes')
+    try {
+      const report = await findDriftedNotes.mutateAsync()
+      setNoteReport(report)
+      const found = driftFound(report)
+      setResult('notes', {
+        message: found ?? 'No Notes need repair.',
+        type: found ? 'error' : 'success'
+      })
+    } catch (err) {
+      setNoteReport(null)
+      setResult('notes', {
+        message: err instanceof Error ? err.message : 'Check failed',
+        type: 'error'
+      })
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  async function handleRepairNotes() {
+    setLoading('notes-repair')
+    try {
+      const result = await repairDriftedNotes.mutateAsync()
+      setNoteReport(null)
+      setResult('notes', {
+        message:
+          `Repaired ${plural(result.notesRepaired, 'Note')}.` + skippedCases(result.casesSkipped),
+        type: result.casesSkipped === 0 ? 'success' : 'error'
+      })
+    } catch (err) {
+      setResult('notes', {
+        message: err instanceof Error ? err.message : 'Repair failed',
         type: 'error'
       })
     } finally {
@@ -443,6 +512,36 @@ export function DbUtilities() {
               {loading === 'orphans-clean' ? 'Cleaning...' : 'Clean'}
             </button>
           )}
+      </UtilCard>
+
+      <UtilCard
+        title="Repair Notes"
+        description="Finds Notes whose stored plain text or Mentions no longer match the Note."
+        result={results.notes}
+      >
+        <Button variant="outline" size="sm" onClick={handleCheckNotes} disabled={loading !== null}>
+          {loading === 'notes' ? 'Checking...' : 'Check Notes'}
+        </Button>
+        {noteReport && noteReport.drifted.length > 0 && (
+          <button
+            onClick={() =>
+              setConfirm({
+                open: true,
+                key: 'notes-repair',
+                title: 'Repair Notes',
+                message:
+                  `Rewrites the stored plain text and Mentions of ${plural(noteReport.drifted.length, 'Note')} ` +
+                  `from the ${noteReport.drifted.length === 1 ? 'Note itself' : 'Notes themselves'}. ` +
+                  'Words that are only in the stored plain text are lost. This cannot be undone.',
+                action: handleRepairNotes
+              })
+            }
+            disabled={loading !== null}
+            className="rounded-lg border border-danger-line px-3 py-1.5 text-xs text-danger-fg hover:bg-danger-surface disabled:opacity-50"
+          >
+            {loading === 'notes-repair' ? 'Repairing...' : 'Repair'}
+          </button>
+        )}
       </UtilCard>
 
       <UtilCard

@@ -16,6 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { PinNoteSearch } from '@renderer/components/notes/PinNoteSearch'
 import { SearchBar } from '@renderer/components/search/SearchBar'
+import { pinNoteSearchQueryOptions } from '@renderer/lib/api/notes'
 
 const pinNote = (
   id: string,
@@ -58,6 +59,7 @@ const HITS = [
   )
 ]
 
+let client: QueryClient
 let searchPins: ReturnType<typeof vi.fn>
 let searchCase: ReturnType<typeof vi.fn>
 // The keys pressed inside a stored page or a Wayback page, which the main process reports.
@@ -65,7 +67,7 @@ let guestFindPins: (() => void) | null
 
 // The Case's own search is mounted beside it, as in the top bar, since both listen for the keys.
 function renderSearch() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <button>Behind</button>
@@ -320,7 +322,9 @@ describe('its results', () => {
     await search()
     press('Escape')
     await waitFor(() => expect(screen.queryByTestId('pin-note-search')).toBeNull())
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // The closed panel's rows leave the cache on a timer of their own, after its last render.
+    const { queryKey } = pinNoteSearchQueryOptions('case1', 'inspection')
+    await waitFor(() => expect(client.getQueryState(queryKey)).toBeUndefined())
     searchPins.mockReturnValueOnce(new Promise(() => {}))
     act(() => useAppStore.getState().openPinSearch('inspection'))
     expect(field().value).toBe('inspection')
@@ -400,7 +404,9 @@ describe('with nothing to show', () => {
       expect(useAppStore.getState().pinSearch).toBeNull()
       expect(caseField().value).toBe('tern refit')
       expect(document.activeElement).toBe(caseField())
-      expect(await screen.findByText('No matches in this case')).toBeTruthy()
+      expect(
+        await screen.findByText("No matches in this case's capture text, links or notes")
+      ).toBeTruthy()
       fireEvent.click(screen.getByLabelText('Clear search'))
     }
     expect(useAppStore.getState().caseSearchRequest).toBeNull()

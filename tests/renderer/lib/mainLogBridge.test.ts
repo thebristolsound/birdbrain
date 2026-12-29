@@ -69,6 +69,19 @@ describe('mainLogBridge', () => {
     expect(toastFns.warning).not.toHaveBeenCalled()
   })
 
+  it('does not toast a window that stopped responding, which leaves nothing to do', async () => {
+    const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
+    subscribeToMainLog()
+    for (const [i, code] of [
+      'app.window_unresponsive',
+      'app.window_call_stack',
+      'app.window_responsive'
+    ].entries()) {
+      listener?.({ ...entry('warn'), id: `h${i}`, source: 'app', code })
+    }
+    expect(toastFns.warning).not.toHaveBeenCalled()
+  })
+
   it('does not toast a failed Staging Pool upload, which the mutation already shows', async () => {
     const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
     subscribeToMainLog()

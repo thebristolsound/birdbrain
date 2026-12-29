@@ -135,4 +135,19 @@ describe('labelForCode', () => {
     const { labelForCode } = await import('@renderer/lib/notify')
     expect(labelForCode('db.reopen_failed')).toBe("Couldn't reopen the database.")
   })
+
+  // A process that ended and one that is alive and stuck read differently in the Log tab (#2727).
+  it('labels a renderer crash apart from a window that stopped responding', async () => {
+    const { labelForCode } = await import('@renderer/lib/notify')
+    expect(labelForCode('app.render_process_gone')).toBe('A page process stopped')
+    expect(labelForCode('app.window_unresponsive')).toBe(
+      'The window, or a page shown in it, stopped responding'
+    )
+    expect(labelForCode('app.window_call_stack')).toBe(
+      'Recorded the code the window was running when it stopped responding'
+    )
+    expect(labelForCode('app.window_responsive')).toBe(
+      'The window, or a page shown in it, is responding again'
+    )
+  })
 })

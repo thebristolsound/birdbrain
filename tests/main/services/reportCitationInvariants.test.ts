@@ -88,7 +88,7 @@ const ARTIFACT_CITATION =
 const ABSOLUTE_URL = /https?:\/\/[^\s"'<>]+/g
 
 /**
- * Companion files. Named as a closed set rather than scraped, because a
+ * Files the report names. A closed set rather than scraped, because a
  * document naming a file it invented should fail rather than be tolerated by a
  * pattern loose enough to match it.
  */
@@ -471,7 +471,7 @@ describe('report citation invariants', () => {
       // What it establishes, and the two things it does not.
       expect(report).toContain('archive.org listed a snapshot at the stated time')
       expect(report).toContain('does not establish what the archived')
-      expect(report).toContain('Birdbrain did not')
+      expect(report).toContain('This exhibit holds no copy of the archived content')
     })
 
     it('lists a snapshot pinned twice once (#913)', async () => {
@@ -482,6 +482,7 @@ describe('report citation invariants', () => {
       const report = entries.get('report.html')!.toString('utf-8')
 
       expect(report).toContain('The operator pinned 1 archive.org snapshot of this URL')
+      expect(report).toMatch(/at the\s+time stated below\./)
       const item = '<li><span class="mono">2025-01-01T12:00:00Z</span>'
       expect(report.split(item)).toHaveLength(2)
       expect(

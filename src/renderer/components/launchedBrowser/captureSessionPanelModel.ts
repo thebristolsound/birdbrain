@@ -259,7 +259,7 @@ export function progressLine(
       return {
         kind: 'abandoned',
         text: 'Capture abandoned',
-        detail: 'The page changed mid-capture; try again.'
+        detail: 'The page changed or the tab crashed mid-capture; try again.'
       }
     case 'refused':
     case 'failed':

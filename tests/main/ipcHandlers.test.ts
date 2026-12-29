@@ -3350,6 +3350,58 @@ describe('ipcHandlers — database admin', () => {
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
     const backup = expectOk<{ path: string }>(await invoke(IPC_CHANNELS.DB_BACKUP))
     expect(backup.path).toBe(target)
+    expect(caseNamesIn(target)).toEqual(
+      getDb().prepare('SELECT name FROM cases').pluck().all() as string[]
+    )
+    expect(caseNamesIn(target)).not.toEqual([])
+  })
+
+  // #90: the reader comes first, since one that starts after the commit does not hold it back.
+  it('backs up a commit that another reader keeps in the log', async () => {
+    getDb().pragma('wal_checkpoint(TRUNCATE)')
+    getDb().pragma('wal_autocheckpoint = 0')
+    const reader = new Database(dbPath, { readonly: true, fileMustExist: true })
+    try {
+      reader.exec('BEGIN')
+      reader.prepare('SELECT COUNT(*) FROM cases').get()
+      expectOk(await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Held in the log' }))
+      // A checkpoint would wait this long for the reader.
+      getDb().pragma('busy_timeout = 100')
+      const target = join(userDataPath, 'backup-while-read.db')
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+
+      expect(expectOk(await invoke(IPC_CHANNELS.DB_BACKUP))).toEqual({ path: target })
+      expect(caseNamesIn(target)).toContain('Held in the log')
+    } finally {
+      reader.close()
+    }
+  })
+
+  it('finds a Note whose stored text drifted, and repairs it', async () => {
+    const { id: caseId } = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Drifted' })
+    )
+    const bodyDoc = JSON.stringify({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'What it says' }] }]
+    })
+    const { id } = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, title: 'Note', bodyDoc })
+    )
+    getDb().prepare("UPDATE notes SET body = 'Old text' WHERE id = ?").run(id)
+
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_FIND_DRIFTED_NOTES))).toEqual({
+      drifted: [{ id, caseId }],
+      unrepairable: [],
+      inSharedCases: 0
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.DB_REPAIR_DRIFTED_NOTES))).toEqual({
+      notesRepaired: 1,
+      casesSkipped: 0
+    })
+    expect(getDb().prepare('SELECT body FROM notes WHERE id = ?').pluck().get(id)).toBe(
+      'What it says'
+    )
   })
 
   // #2430: what a restore's confirmation asks before it promises a copy.
@@ -5005,7 +5057,8 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
       mutedNetworks: () => settings.getSettings().vpnWarningMutedNetworks,
       muteNetwork: (hash) => {
         settings.updateSettings({ vpnWarningMutedNetworks: [hash] })
-      }
+      },
+      unmuteNetwork: () => {}
     })
     registerIpcHandlers({
       selectorLifecycle: createSelectorLifecycle({ emitRematched: vi.fn() }),

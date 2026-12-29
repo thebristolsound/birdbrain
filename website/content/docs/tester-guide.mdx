@@ -203,8 +203,21 @@ The short version:
    a copy downloaded or unzipped from somewhere else, so the extension and the desktop app
    stay the same version.
 4. Click **Load unpacked** and select that folder, the one containing `manifest.json`.
-5. The Birdbrain icon appears in your Chrome toolbar. Back in the app, the extension
-   card on the dashboard reads **Browser Extension Connected**.
+5. The Birdbrain icon appears in your Chrome toolbar. Click it, then click **Open options**.
+6. In the app, open **Settings → Browser extension** and click **Show a code**. Type the code into
+   the extension's options page, which pairs when the last digit goes in. The code works once and
+   lasts ten minutes. If it runs out, show another one.
+7. Back in the app, the extension card on the dashboard reads **Browser Extension Connected**.
+
+The extension needs Chrome 118 or later. Its details page in Chrome lists the permission **Access the
+page debugger backend**. Birdbrain will use it to capture pages from this browser, and no button uses
+it yet. While it is in use, Chrome shows a bar that says "Birdbrain Capture" started debugging this
+browser, and you can stop it from that bar.
+
+Pairing lets this browser read your case names and send captures. Birdbrain refuses both to other
+extensions and to other accounts on the computer. You pair once for each browser profile.
+**Settings → Browser extension** lists the browsers you paired, and **Remove** ends a browser's
+access.
 
 Chrome keeps running the copy it loaded until you reload it, so an app update needs one
 more step from you (see [Updating](#updating)).
@@ -314,7 +327,21 @@ from the app.
 After every app update, also reload the extension: `chrome://extensions` → click the
 reload icon on the Birdbrain card. Chrome does not pick up changed extension files on
 its own, so until you reload, the extension is still the previous version, and captures it
-makes may not match what the app expects.
+makes may not match what the app expects. When the two no longer work together, the extension's
+popup says **Reload Birdbrain Capture** and takes no captures until you do.
+
+The first version with pairing also gives the extension a new, fixed ID, so this one update takes
+three steps:
+
+1. Reload the extension at `chrome://extensions` before you close Chrome. Until you do, the old copy
+   says that Birdbrain isn't running, even when it is.
+2. Chrome may then show two Birdbrain entries, the new one and the old one switched off. Remove the
+   old one at once. If you leave it, both can be gone the next time Chrome starts.
+3. [Pair the new one](#install-the-chrome-extension). Until you do, the extension takes no captures.
+
+If Chrome shows no Birdbrain entry at all, load the extension again: click **Open extension
+folder** on the Birdbrain dashboard, click **Load unpacked** in Chrome and select that folder, then
+pair. Your cases are not affected.
 
 The folder **Open extension folder** opens is a copy the app keeps in its user data
 directory and refreshes whenever the app version changes. The path stays the same across

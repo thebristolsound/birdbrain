@@ -108,6 +108,16 @@ module.exports = {
       severity: 'error',
       from: { path: `^${R}/tool-report/`, pathNot: `^${R}/tool-report/tests/` },
       to: { pathNot: `^${R}/tool-report/(?!tests/)` }
+    },
+    {
+      name: 'not-to-unresolvable',
+      comment:
+        'Every import resolves to a file, a package or a Node built-in. The rules above match on ' +
+        'the resolved path, so an unresolved import would pass all of them unseen. An alias goes ' +
+        'in tsconfig.boundaries.json.',
+      severity: 'error',
+      from: {},
+      to: { couldNotResolve: true }
     }
 
     // --- Layering (optional, off by default) ----------------------------------
@@ -129,11 +139,18 @@ module.exports = {
     tsPreCompilationDeps: true,
     // dependency-cruiser reads one tsconfig, and no per-process project carries every alias, so
     // the cruise gets its own: tsconfig.boundaries.json maps @main, @renderer, @shared and
-    // @extension. An alias missing there leaves its edge unresolved, which no rule can see.
-    tsConfig: { fileName: 'tsconfig.boundaries.json' }
+    // @extension. An alias missing there leaves its edge unresolved, which `not-to-unresolvable`
+    // refuses.
+    tsConfig: { fileName: 'tsconfig.boundaries.json' },
+    // Packages that publish through an `exports` map resolve only when the cruise reads that map.
+    // `types` is there for entries that hold nothing else, such as `vite/client`.
+    enhancedResolveOptions: {
+      exportsFields: ['exports'],
+      conditionNames: ['import', 'require', 'node', 'default', 'types']
+    }
     // No `enhancedResolveOptions.extensions` override: dependency-cruiser derives the list from
     // the transpilers it finds (.ts/.tsx/.mts/.cts with typescript installed) and maps an import
     // by emitted name (`./impl.js`, `./impl.mjs`) back to its TypeScript source. An explicit list
-    // that omits .mts/.cts leaves such an edge unresolved, and no rule can see an unresolved edge.
+    // that omits .mts/.cts leaves such an edge unresolved.
   }
 }

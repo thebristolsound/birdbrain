@@ -21,7 +21,7 @@ export const CAPTURE_METHOD_DOCS_URL = 'https://docs.birdbrain.cc/docs/features#
 export const NOT_RECORDED_TEXT = 'Not recorded by this Capture'
 
 export const WITHHELD_TEXT =
-  "Withheld. This Capture's hash chain did not verify, so these records cannot be shown as signed. The report withholds them too."
+  "Withheld. No verified Manifest Entry matches this Capture's database record, so these records cannot be shown as signed."
 
 export const READING_TEXT = 'Reading the signed record…'
 export const UNREADABLE_TEXT = 'The signed record could not be read.'

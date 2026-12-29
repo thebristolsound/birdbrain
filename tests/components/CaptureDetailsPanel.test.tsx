@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { BirdbrainSettings, Capture, Note } from '@shared/types'
 import type { EnqueueResult, RecaptureEnqueuePayload } from '@shared/ipc'
+import type { NoteSelectionContext } from '@renderer/components/notes/selection/NoteSelectionOverlay'
+import type { UseNoteEditorArgs } from '@renderer/components/notes/useNoteEditor'
 
 // The panel's own chrome is what is under test. The custody section's body, the
 // tag popover and the inline note editor each drag in their own data graph and
@@ -24,11 +26,15 @@ vi.mock('@renderer/components/captures/TagEditorPopover', () => ({
   TagEditorPopover: () => null
 }))
 vi.mock('@renderer/components/notes/NoteEditor', () => ({
-  NoteEditor: () => <div data-testid="note-editor-stub" />
+  NoteEditor: ({ selectionActions }: { selectionActions?: NoteSelectionContext }) => {
+    editorSelectionActions(selectionActions)
+    return <div data-testid="note-editor-stub" />
+  }
 }))
-const editorArgs = vi.hoisted(() => vi.fn<(args: { noteId?: string }) => void>())
+const editorSelectionActions = vi.hoisted(() => vi.fn<(actions?: NoteSelectionContext) => void>())
+const editorArgs = vi.hoisted(() => vi.fn<(args: UseNoteEditorArgs) => void>())
 vi.mock('@renderer/components/notes/useNoteEditor', () => ({
-  useNoteEditor: (args: { noteId?: string }) => {
+  useNoteEditor: (args: UseNoteEditorArgs) => {
     editorArgs(args)
     return null
   }
@@ -37,6 +43,7 @@ vi.mock('@renderer/components/notes/useNoteEditor', () => ({
 import { CaptureDetailsPanel } from '@renderer/components/captures/CaptureDetailsPanel'
 import { useAppStore } from '@renderer/stores/appStore'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { plainTextToNoteDoc } from '@shared/noteDoc'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 import {
@@ -882,6 +889,88 @@ describe('CaptureDetailsPanel How it was taken (#1816)', () => {
     expect((await screen.findByText(/MHTML Archive/)).textContent).toMatch(
       / · MHTML Archive · Launched browser$/
     )
+  })
+})
+
+// #874: the note a tag from the inline editor attaches to.
+describe('CaptureDetailsPanel note for the Tag action', () => {
+  const NOTE_AT = '2026-08-02T00:00:00.000Z'
+  const ownNote: Note = {
+    id: 'own-note',
+    caseId: 'case1',
+    captureId: 'cap1',
+    title: 'Example',
+    body: 'wire transfer',
+    createdAt: NOTE_AT,
+    updatedAt: NOTE_AT
+  }
+
+  async function openEditor(notes: Note[]) {
+    editorArgs.mockClear()
+    editorSelectionActions.mockClear()
+    const create = vi.fn(async (params: Partial<Note>) => ({ ...ownNote, ...params, id: 'new' }))
+    const update = vi.fn(async (params: Partial<Note>) => ({ ...ownNote, ...params }))
+    fakeBridge({
+      notes: { list: vi.fn(async () => notes), create, update },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: { listFavorites: vi.fn(async () => []), toggleFavorite },
+      settings: { get: settingsGet, update: settingsUpdate }
+    })
+    renderPanel()
+    await screen.findByTestId('note-editor-stub')
+    return { create, update }
+  }
+
+  const typeDraft = (text: string): string => {
+    const bodyDoc = JSON.stringify(plainTextToNoteDoc(text))
+    act(() => editorArgs.mock.lastCall![0].onChange!(() => bodyDoc))
+    return bodyDoc
+  }
+
+  const resolveNoteId = () => editorSelectionActions.mock.lastCall![0]!.resolveNoteId()
+
+  it("is the Capture's own note where it has one, and creates none", async () => {
+    const { create } = await openEditor([ownNote])
+
+    expect(await act(resolveNoteId)).toBe('own-note')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('is the own note, with an unsaved edit saved to it', async () => {
+    const { create, update } = await openEditor([ownNote])
+    const bodyDoc = typeDraft('second wire transfer')
+    expect(update).not.toHaveBeenCalled()
+
+    expect(await act(resolveNoteId)).toBe('own-note')
+    expect(update).toHaveBeenCalledExactlyOnceWith({ id: 'own-note', bodyDoc })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('is refused when the unsaved edit cannot be saved', async () => {
+    const { create, update } = await openEditor([ownNote])
+    update.mockRejectedValue(new Error('disk full'))
+    typeDraft('second wire transfer')
+
+    await expect(act(resolveNoteId)).rejects.toThrow('disk full')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('is a new note on the Capture, written from the draft', async () => {
+    const { create } = await openEditor([])
+    const bodyDoc = typeDraft('wire transfer')
+    expect(create).not.toHaveBeenCalled()
+
+    expect(await act(resolveNoteId)).toBe('new')
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ caseId: 'case1', captureId: 'cap1', bodyDoc })
+    )
+  })
+
+  it('is refused while the editor is blank', async () => {
+    const { create } = await openEditor([])
+
+    await expect(act(resolveNoteId)).rejects.toThrow('Write the note before tagging it')
+    expect(create).not.toHaveBeenCalled()
   })
 })
 

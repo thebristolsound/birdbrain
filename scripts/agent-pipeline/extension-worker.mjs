@@ -26,7 +26,7 @@ const PAGE = `<!doctype html><title>Port notice</title>
 <style>body{font:18px/1.6 sans-serif;margin:80px auto;max-width:640px}</style>
 <h1>Port notice</h1><p>The vessel <b id="name">Marisol</b> left berth 4 at 06:10.</p>`
 const CASE = { id: 'case-1', name: 'Lisbon port notices' }
-const PAIRING = {
+export const PAIRING = {
   pairingId: 'stand-in',
   secret: 'A'.repeat(43) + '=',
   pairedAt: '2026-01-01T00:00:00.000Z'
@@ -34,10 +34,11 @@ const PAIRING = {
 const POPUP_SIZE = { width: 480, height: 700 }
 const SESSION_ROUTE = '/api/pairing/session'
 
-const answers = (theme) => ({
+const answers = (theme, protocol) => ({
   '/api/status': {
     running: true,
     paired: true,
+    protocol,
     serverToken: 'stand-in',
     activeCase: CASE,
     sessionActive: false,
@@ -148,15 +149,19 @@ export async function serve(table, offline, pairing) {
   return served
 }
 
-// The app's half of the paired session (#2379), from the module both sides share in that tree.
-async function pairingFor(repo) {
+// What the app in that tree answers, and its half of the paired session (#2379), both from the module
+// the app and the extension share there. A tree from before pairing has neither.
+export async function appOf(repo, theme) {
   const file = join(repo, 'src/shared/companionPairing.ts')
-  if (!existsSync(file)) return null
+  if (!existsSync(file)) return { defaults: answers(theme), session: null }
   const shared = await import(pathToFileURL(file).href)
   const key = await shared.importPairingSecret(PAIRING.secret)
-  return async ({ pairingId, nonce }) => {
-    const nonces = { pairingId, companionNonce: nonce, appNonce: shared.randomNonce() }
-    return { nonce: nonces.appNonce, proof: await shared.proveSession(key, 'app', nonces) }
+  return {
+    defaults: answers(theme, shared.COMPANION_PROTOCOL),
+    async session({ pairingId, nonce }) {
+      const nonces = { pairingId, companionNonce: nonce, appNonce: shared.randomNonce() }
+      return { nonce: nonces.appNonce, proof: await shared.proveSession(key, 'app', nonces) }
+    }
   }
 }
 
@@ -335,12 +340,11 @@ function copyBuild(repo, target) {
 async function shoot(name, { repo, output, label, theme, overrides }) {
   const { chromium } = createRequire(join(repo, 'package.json'))('@playwright/test')
   const scenario = SCENARIOS[name]
-  const defaults = answers(theme)
+  const { defaults, session } = await appOf(repo, theme)
   const table = withOverrides(defaults, [...(scenario.answers ?? []), ...overrides])
   const file = join(output, `${name}-${label}.png`)
   rmSync(file, { force: true })
-  const pairing = await pairingFor(repo)
-  const server = await serve(scenario.overrideLate ? defaults : table, scenario.offline, pairing)
+  const server = await serve(scenario.overrideLate ? defaults : table, scenario.offline, session)
   const temporary = mkdtempSync(join(tmpdir(), 'birdbrain-extension-'))
   const dist = copyBuild(repo, join(temporary, 'dist'))
   let context
@@ -365,7 +369,7 @@ async function shoot(name, { repo, output, label, theme, overrides }) {
       context.serviceWorkers()[0] ??
       (await context.waitForEvent('serviceworker', { timeout: 15_000 }))
     const id = new URL(worker.url()).host
-    if (pairing) {
+    if (session) {
       await worker.evaluate((p) => chrome.storage.local.set({ birdbrainPairing: p }), PAIRING)
     }
     // The worker's first poll can run before the pairing is stored, and the next is 30 s away.

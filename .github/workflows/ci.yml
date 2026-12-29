@@ -262,6 +262,16 @@ jobs:
           native: 'true'
           save-electron-cache: ${{ matrix.shard == 1 && 'true' || 'false' }}
 
+      # The standalone verifier is built from source and is in no release, so nothing else
+      # would notice a broken build (#847). Every shard builds it: the sequencer decides which
+      # shard holds tests/verifier/binary.test.ts, and that changes as test files are added.
+      # BIRDBRAIN_REQUIRE_VERIFIER_BINARY=1 below makes those tests fail without the program.
+      - name: Build the standalone verifier
+        run: pnpm build:verifier
+
+      - name: Run the verifier self-check
+        run: dist/verifier/birdbrain-verify --self-check
+
       # Under coverage, so the merged report can be scored. BIRDBRAIN_VITEST_SHARD marks a shard
       # run for vitest.config.ts; `test` merges without it.
       #
@@ -274,6 +284,7 @@ jobs:
           pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob
         env:
           BIRDBRAIN_REQUIRE_OPENSSL: '1'
+          BIRDBRAIN_REQUIRE_VERIFIER_BINARY: '1'
           BIRDBRAIN_VITEST_SHARD: '1'
 
       # A shard whose tests failed still uploads, so the merged report names the failures. The

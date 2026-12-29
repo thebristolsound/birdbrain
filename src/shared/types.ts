@@ -809,6 +809,14 @@ export type PersonaProfilesResult =
   | { state: 'not-seeded'; reason: 'no-cookies' }
   | { state: 'not-seeded'; reason: 'not-started'; message: string }
 
+// A sign-in left on this computer by a Persona that has no row in the open database, live or
+// deleted (#1628). Its label was on the row, and no cookie's name or value is here.
+export interface KeptSignIn {
+  personaId: string
+  // Null when a cookie store of it could not be read, so its last use is not known.
+  lastUsedAt: string | null
+}
+
 // Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
 // does not protect the partition's cookie store, which the build writes
 // unencrypted either way (ADR-0030). False means the import UI requires

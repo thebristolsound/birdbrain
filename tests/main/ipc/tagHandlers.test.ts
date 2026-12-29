@@ -61,10 +61,12 @@ const personaRepo = vi.hoisted(() => ({
 const personaSessions = vi.hoisted(() => ({
   PersonaNotFoundError,
   clearPersona: vi.fn(),
+  clearRemovedPersona: vi.fn(),
   importCookies: vi.fn(),
   getPersonaStorageState: vi.fn(),
   describePersona: vi.fn()
 }))
+const listKeptSignIns = vi.hoisted(() => vi.fn())
 const applyTagToNote = vi.hoisted(() => vi.fn())
 const refuseHeldPersonaProfiles = vi.hoisted(() => vi.fn())
 const listLaunchableBrowsers = vi.hoisted(() => vi.fn())
@@ -74,6 +76,7 @@ vi.mock('@main/services/db/tagRepo', () => tagRepo)
 vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/personaRepo', () => personaRepo)
 vi.mock('@main/services/persona/personaSessions', () => personaSessions)
+vi.mock('@main/services/persona/keptSignIns', () => ({ listKeptSignIns }))
 vi.mock('@main/services/noteTags', () => ({ applyTagToNote, NoteNotFoundError }))
 vi.mock('@main/services/launchedBrowser/profiles', () => ({
   PERSONA_PROFILE_IN_USE: 'PERSONA_PROFILE_IN_USE',
@@ -110,7 +113,8 @@ describe('tagHandlers', () => {
       dialog: { showOpenDialog },
       launchedBrowser,
       recaptureService,
-      sessionDataPath: '/session-data'
+      sessionDataPath: '/session-data',
+      getUserDataPath: () => '/user-data'
     })
     return { showOpenDialog, release, launchedBrowser, recaptureService, handlers }
   }
@@ -293,6 +297,86 @@ describe('tagHandlers', () => {
     expect(failure).toBe(late)
     expect(failure).not.toBeInstanceOf(IpcFailure)
     expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  describe('persona:clearKeptSignIn', () => {
+    const KEPT = [{ personaId: 'gone', lastUsedAt: null }]
+
+    function keptSetup() {
+      listKeptSignIns.mockReturnValue(KEPT)
+      return setup()
+    }
+
+    async function expectRefusedUntouched(
+      { handlers, launchedBrowser, recaptureService }: ReturnType<typeof setup>,
+      id: string,
+      code: string
+    ): Promise<void> {
+      const refusal = await Promise.resolve(handlers['persona:clearKeptSignIn'](caller, id)).catch(
+        (err: unknown) => err
+      )
+      expect(refusal).toBeInstanceOf(IpcFailure)
+      expect(refusal).toMatchObject({ code })
+      expect(launchedBrowser.holdForDeletion).not.toHaveBeenCalled()
+      expect(recaptureService.withPersonaStopped).not.toHaveBeenCalled()
+      expect(personaSessions.clearRemovedPersona).not.toHaveBeenCalled()
+    }
+
+    it('lists from the session folders and the folder of the database', () => {
+      const { handlers } = keptSetup()
+      expect(handlers['persona:keptSignIns'](caller)).toBe(KEPT)
+      expect(listKeptSignIns).toHaveBeenCalledWith({
+        sessionDataPath: '/session-data',
+        userDataPath: '/user-data'
+      })
+    })
+
+    it('refuses an id that is not on the list, before it looks at the browser', async () => {
+      const parts = keptSetup()
+      await expectRefusedUntouched(parts, 'has-a-row', 'PERSONA_SIGN_IN_NOT_KEPT')
+      expect(refuseHeldPersonaProfiles).not.toHaveBeenCalled()
+    })
+
+    it('refuses while the browser launched under the id is open', async () => {
+      const parts = keptSetup()
+      parts.launchedBrowser.launchedPersona.mockReturnValueOnce({ id: 'gone', label: 'Analyst' })
+      await expectRefusedUntouched(parts, 'gone', 'PERSONA_BROWSER_OPEN')
+    })
+
+    it('refuses while a browser holds a profile of the id', async () => {
+      const parts = keptSetup()
+      refuseHeldPersonaProfiles.mockImplementationOnce(() => {
+        throw Object.assign(new Error('held'), { code: 'PERSONA_PROFILE_IN_USE' })
+      })
+      await expectRefusedUntouched(parts, 'gone', 'PERSONA_PROFILE_IN_USE')
+    })
+
+    it('holds launches off and stops the jobs before it clears, and releases once it is done', async () => {
+      const { handlers, launchedBrowser, recaptureService, release } = keptSetup()
+      personaSessions.clearRemovedPersona.mockImplementationOnce(async () => {
+        expect(launchedBrowser.holdForDeletion).toHaveBeenCalledWith('gone')
+        expect(recaptureService.withPersonaStopped).toHaveBeenCalledWith(
+          'gone',
+          expect.any(Function)
+        )
+        expect(release).not.toHaveBeenCalled()
+        return true
+      })
+      await expect(handlers['persona:clearKeptSignIn'](caller, 'gone')).resolves.toBeUndefined()
+      expect(personaSessions.clearRemovedPersona).toHaveBeenCalledWith('gone', {
+        sessionDataPath: '/session-data'
+      })
+      expect(release).toHaveBeenCalledTimes(1)
+    })
+
+    it('refuses when the row came back in the meantime, and releases the hold', async () => {
+      const { handlers, release } = keptSetup()
+      personaSessions.clearRemovedPersona.mockResolvedValueOnce(false)
+      await expect(handlers['persona:clearKeptSignIn'](caller, 'gone')).rejects.toMatchObject({
+        code: 'PERSONA_SIGN_IN_NOT_KEPT'
+      })
+      expect(release).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('opens the cookie file dialog on persona:import and maps cookie/not-found errors', async () => {

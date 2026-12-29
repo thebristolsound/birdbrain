@@ -5,6 +5,7 @@ import {
   seedingBrowsers,
   type CookieRejection,
   type CookieRejectionReason,
+  type KeptSignIn,
   type Persona,
   type PersonaImportResult,
   type PersonaProfileStore,
@@ -15,9 +16,11 @@ import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { cn } from '@renderer/lib/utils'
 import {
+  keptSignInsQueryOptions,
   personaCookiesQueryOptions,
   personasQueryOptions,
   personaStorageStateQueryOptions,
+  useClearKeptSignIn,
   usePersonasMutations
 } from '@renderer/lib/api/personas'
 import {
@@ -250,6 +253,8 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
         )
       )}
 
+      <KeptSignIns />
+
       {pendingDelete && (
         <DeletePersonaDialog
           open
@@ -260,6 +265,116 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
         />
       )}
     </div>
+  )
+}
+
+// The sign-ins that a Persona missing from the open database left on this computer (#1628, #2637).
+// Nothing shows while there is none.
+function KeptSignIns() {
+  const { data: kept, isError } = useQuery(keptSignInsQueryOptions)
+  const [pendingClear, setPendingClear] = useState<KeptSignIn | null>(null)
+  const idPrefix = useId()
+
+  return (
+    <>
+      {isError ? (
+        <p
+          role="alert"
+          data-testid="kept-sign-ins-unreadable"
+          className="flex items-center gap-2 text-[11px] text-danger-fg"
+        >
+          <AlertTriangle size={12} className="shrink-0" aria-hidden />
+          Could not check for sign-ins kept from removed Personas.
+        </p>
+      ) : (
+        kept &&
+        kept.length > 0 && (
+          <ul className="space-y-2" data-testid="kept-sign-ins">
+            {kept.map((entry) => {
+              const dateId = `${idPrefix}-${entry.personaId}`
+              return (
+                <li
+                  key={entry.personaId}
+                  data-testid={`kept-sign-in-${entry.personaId}`}
+                  className="flex items-center gap-2 rounded-md border border-border bg-surface p-3"
+                >
+                  <div className="flex-1">
+                    <p className="text-xs text-text-primary">Sign-in kept from a removed Persona</p>
+                    <p id={dateId} className="mt-1 text-[11px] text-text-muted">
+                      {entry.lastUsedAt === null
+                        ? 'Its last use could not be read.'
+                        : `Last used ${DATE_FMT.format(new Date(entry.lastUsedAt))}.`}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    aria-describedby={dateId}
+                    onClick={() => setPendingClear(entry)}
+                  >
+                    Clear
+                  </Button>
+                </li>
+              )
+            })}
+          </ul>
+        )
+      )}
+      {pendingClear && (
+        <ClearKeptSignInDialog
+          personaId={pendingClear.personaId}
+          onClose={() => setPendingClear(null)}
+        />
+      )}
+    </>
+  )
+}
+
+// Confirmed as a Persona's delete is: the sign-in was kept so that a restore could bring it back,
+// and a clear gives that up.
+function ClearKeptSignInDialog({ personaId, onClose }: { personaId: string; onClose: () => void }) {
+  const clear = useClearKeptSignIn()
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent onClose={onClose} data-testid="clear-kept-sign-in-dialog">
+        <DialogHeader>
+          <DialogTitle>Clear this sign-in?</DialogTitle>
+          <DialogDescription>
+            Its cookies and other browser data are cleared from this computer. Restoring a newer
+            database will no longer bring the sign-in back. This cannot be undone.
+          </DialogDescription>
+        </DialogHeader>
+        {clear.data === 'browser-in-use' && (
+          <p role="alert" className="text-[11px] text-danger-fg">
+            A browser is still using this sign-in. Close it and try again.
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            data-testid="clear-kept-sign-in-confirm"
+            disabled={clear.isPending}
+            onClick={() =>
+              clear.mutate(personaId, {
+                onSuccess: (result) => {
+                  if (result === 'cleared') onClose()
+                }
+              })
+            }
+          >
+            {clear.isPending ? 'Clearing…' : 'Clear sign-in'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

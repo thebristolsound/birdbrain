@@ -4,10 +4,11 @@ import type {
   MergeTagsParams,
   NoteTagParams
 } from '@shared/ipc'
-import { seedingBrowsers } from '@shared/types'
+import { seedingBrowsers, type KeptSignIn } from '@shared/types'
 import * as settings from '@main/services/settings'
 import * as tagRepo from '@main/services/db/tagRepo'
 import * as personaRepo from '@main/services/db/personaRepo'
+import { listKeptSignIns } from '@main/services/persona/keptSignIns'
 import * as personaSessions from '@main/services/persona/personaSessions'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import { applyTagToNote, NoteNotFoundError } from '@main/services/noteTags'
@@ -31,6 +32,7 @@ export interface TagPorts {
   >
   recaptureService: Pick<RecaptureService, 'withPersonaStopped'>
   sessionDataPath: string
+  getUserDataPath: () => string
 }
 
 type TagChannel =
@@ -61,26 +63,29 @@ type TagChannel =
   | 'persona:import'
   | 'persona:storageState'
   | 'persona:describe'
+  | 'persona:keptSignIns'
+  | 'persona:clearKeptSignIn'
 
 export function tagHandlers({
   dialog,
   launchedBrowser,
   recaptureService,
-  sessionDataPath
+  sessionDataPath,
+  getUserDataPath
 }: TagPorts): IpcHandlers<TagChannel> {
   // A Persona whose launched browser holds the slot keeps its browser profile.
-  const refuseWhileLaunched = (personaId: string): void => {
+  const refuseWhileLaunched = (personaId: string, before: string): void => {
     const persona = launchedBrowser.launchedPersona()
     if (persona?.id !== personaId) return
     throw new IpcFailure(
-      `${persona.label}'s browser is open. End the Capture Session before deleting this Persona.`,
+      `${persona.label}'s browser is open. End the Capture Session before ${before}.`,
       'PERSONA_BROWSER_OPEN'
     )
   }
 
-  // For the delete's check before anything changes, and only there: `clearPersona` can refuse with
-  // the same code after the Persona's jobs were stopped, and that failure must not read as this
-  // refusal.
+  // For the check before anything changes, of the delete and of the clear of a kept sign-in, and
+  // only there: `clearPersona` can refuse with the same code after the Persona's jobs were stopped,
+  // and that failure must not read as this refusal.
   const refuseWhileHeld = (personaId: string): void => {
     try {
       refuseHeldPersonaProfiles(sessionDataPath, personaId)
@@ -91,6 +96,15 @@ export function tagHandlers({
       throw err
     }
   }
+
+  const keptSignIns = (): KeptSignIn[] =>
+    listKeptSignIns({ sessionDataPath, userDataPath: getUserDataPath() })
+
+  const notKept = (): IpcFailure =>
+    new IpcFailure(
+      'This is not a sign-in kept from a removed Persona. Nothing changed.',
+      'PERSONA_SIGN_IN_NOT_KEPT'
+    )
 
   return {
     // Tags
@@ -219,7 +233,7 @@ export function tagHandlers({
     // starts none until the browser profiles are removed, the session is cleared and the row is
     // deleted, in that order (#2451).
     'persona:delete': async (_, id) => {
-      refuseWhileLaunched(id)
+      refuseWhileLaunched(id, 'deleting this Persona')
       refuseWhileHeld(id)
       const release = launchedBrowser.holdForDeletion(id)
       try {
@@ -286,6 +300,22 @@ export function tagHandlers({
           throw new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
         }
         throw err
+      }
+    },
+    'persona:keptSignIns': () => keptSignIns(),
+    // Refused, held and stopped as a delete is. The id must be on the list, so no Persona that has
+    // a row is cleared here, and no path from the renderer reaches the folders.
+    'persona:clearKeptSignIn': async (_, id) => {
+      if (!keptSignIns().some(({ personaId }) => personaId === id)) throw notKept()
+      refuseWhileLaunched(id, 'clearing this sign-in')
+      refuseWhileHeld(id)
+      const release = launchedBrowser.holdForDeletion(id)
+      try {
+        await recaptureService.withPersonaStopped(id, async () => {
+          if (!(await personaSessions.clearRemovedPersona(id, { sessionDataPath }))) throw notKept()
+        })
+      } finally {
+        release()
       }
     }
   }

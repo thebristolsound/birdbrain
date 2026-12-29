@@ -55,7 +55,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx}\" \"tests/**/*.{ts,tsx}\" \"extension/**/*.{ts,tsx}\" \"e2e/**/*.{ts,tsx}\" \"scripts/**/*.{mjs,js,ts}\" \"*.{ts,mjs,js}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"tests/**/*.{ts,tsx}\" \"extension/**/*.{ts,tsx}\" \"e2e/**/*.{ts,tsx}\" \"scripts/**/*.{mjs,js,ts}\" \"*.{ts,mjs,js}\"",
     "pretest:e2e": "pnpm build",
-    "test:e2e": "npx playwright test",
+    "test:e2e": "node scripts/test-e2e.mjs",
     "test:e2e:debug": "npx playwright test --debug",
     "pretest:e2e:debug": "pnpm build",
     "package": "pnpm build:extension && electron-vite build && pnpm build:notices && electron-builder --publish never",

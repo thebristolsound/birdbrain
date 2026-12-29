@@ -24,9 +24,9 @@ const MAX_REVEALABLE_PATHS = 64
 
 type Permission = 'open' | 'reveal'
 
-// Whether two names reach one file: Windows and macOS ignore letter case, and a folder can be
-// reached through a link. The stat runs only for names that could match, because one on an
-// unreachable network folder blocks.
+// Whether two names reach one file: Windows and macOS ignore letter case, macOS also ignores which
+// Unicode form an accented letter has, and a folder can be reached through a link. The stat runs
+// only for names that could match, because one on an unreachable network folder blocks.
 function sameFile(a: string, b: string): boolean {
   const name = (path: string): string => basename(path).normalize('NFC').toLowerCase()
   if (name(a) !== name(b)) return false
@@ -65,8 +65,9 @@ export function createRevealFiles(shell: RevealShell): RevealFiles {
     // Map.set on an already-present key keeps its original insertion position,
     // which would let a just-rewritten path be evicted by newer unrelated exports.
     permissions.delete(resolved)
-    // The last write decides, under every name the file was recorded by: a copy saved over an
-    // export must not open by the export's spelling of the path.
+    // The last write recorded here decides, under every name the file was recorded by: a copy
+    // saved over an export must not open by the export's spelling of the path. A Capture download
+    // is not recorded, so one saved over an export keeps that path openable.
     for (const known of permissions.keys()) {
       if (sameFile(known, resolved)) permissions.set(known, permission)
     }

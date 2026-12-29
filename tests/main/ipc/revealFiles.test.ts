@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { IpcFailure } from '@main/ipcWrap'
@@ -152,12 +160,16 @@ describe('createRevealFiles', () => {
       await expect(open(path)).resolves.toBeUndefined()
     })
 
-    // A hard link stands in for a disk that ignores letter case: two names, one file.
-    it('takes the last write as well when the two names differ in letter case', async () => {
+    // Two names, one file. On a disk that keeps the names apart, a hard link makes them one file;
+    // on one that does not, the second name exists already.
+    it.each([
+      ['letter case', 'evidence.zip', 'Evidence.ZIP'],
+      ['the Unicode form of an accent', 'caf\u00e9.zip', 'cafe\u0301.zip']
+    ])('takes the last write as well when the two names differ in %s', async (_, first, second) => {
       const { files, show, open } = setup()
-      const exported = written('evidence.zip')
-      const copied = join(dir, 'Evidence.ZIP')
-      linkSync(exported, copied)
+      const exported = written(first)
+      const copied = join(dir, second)
+      if (!existsSync(copied)) linkSync(exported, copied)
 
       files.remember(exported)
       files.rememberRevealOnly(copied)

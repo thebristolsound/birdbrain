@@ -11,7 +11,7 @@ interface Props {
 
 // Renders a pre-v11 `format: 'html'` capture via an Electron <webview> with
 // JavaScript disabled, on a partition whose policy allows no request host at all
-// (#906). It replaced an `<iframe sandbox="" srcDoc={content}>`, which denied those
+// (#906, ADR-0068). It replaced an `<iframe sandbox="" srcDoc={content}>`, which denied those
 // subresource fetches by accident rather than by design: `sandbox=""` stops scripts,
 // forms and popups and governs no fetch at all. Shipped builds issued none of them —
 // measured 0, in both the dev `http://` and packaged `file://` shapes — but what

@@ -27,7 +27,6 @@ import {
 import type { SeedingRequest } from '@main/services/launchedBrowser/seeding'
 import {
   createLaunchedBrowserService,
-  MACOS_UNAVAILABLE,
   type LaunchedBrowserService,
   type LaunchedBrowserServiceDeps
 } from '@main/services/launchedBrowser/service'
@@ -417,8 +416,8 @@ describe('launching under a Persona', () => {
       .catch((err: unknown) => err)
     expect(codeOf(error)).toBe('PERSONA_PROFILE_IN_USE')
     expect((error as Error).message).toBe(
-      "A Google Chrome left running from an earlier run holds Harbor Desk's browser profile. " +
-        'Close it, then launch again.'
+      "Harbor Desk's browser profile looks to be in use by a Google Chrome from an earlier " +
+        'launch. Close it if it is open, then launch again.'
     )
     expect(asked).toEqual([personaProfileDir(sessionData, HARBOR.id, 'chrome')])
     expect(h.fakes).toEqual([])
@@ -468,10 +467,7 @@ describe('refusing a launch before the browser starts', () => {
     h.session.activateCase('case-1')
     const error = await h.service.launch(CHROME).catch((err: unknown) => err)
     expect(codeOf(error)).toBe('NO_OPERATOR_NAME')
-    expect((error as Error).message).toBe(
-      'Operator name required. Configure your name in Birdbrain settings before launching ' +
-        'a browser.'
-    )
+    expect((error as Error).message).toBe('No Operator name. Set one in Settings → Operator.')
     expect(h.fakes).toEqual([])
     expect(h.session.snapshot().sessionActive).toBe(false)
     expect(h.statuses).toEqual([])
@@ -1646,7 +1642,7 @@ describe('seeding Persona profiles from an import', () => {
     expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)).toEqual({
       state: 'not-seeded',
       reason: 'not-started',
-      message: MACOS_UNAVAILABLE
+      message: 'Birdbrain has not validated the launched browser on macOS.'
     })
     expect(seed).not.toHaveBeenCalled()
   })
@@ -1787,8 +1783,8 @@ describe('seeding Persona profiles from an import', () => {
           label: 'Google Chrome',
           state: 'failed',
           message:
-            "A Google Chrome left running from an earlier run holds Harbor Desk's browser " +
-            'profile. Close it, then import again.'
+            "Harbor Desk's browser profile looks to be in use by a Google Chrome from an " +
+            'earlier launch. Close it if it is open, then import again.'
         },
         { family: 'brave', label: 'Brave', state: 'seeded', accepted: 1, rejected: [] }
       ]

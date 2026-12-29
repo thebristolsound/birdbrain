@@ -14,6 +14,7 @@ import type {
   PersonaProfileStore,
   PersonaProfilesResult
 } from '@shared/types'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { logger, type Logger } from '@main/services/logger'
 import type { SessionService } from '@main/services/session'
@@ -118,8 +119,7 @@ export const CAPTURE_SHORTCUT = 'CommandOrControl+Shift+F9'
 
 // The maintainer's ruling of 2026-11-05 on P7: no launched browser, and so no launched Capture,
 // on macOS until a macOS run and the known-answer validation pass there.
-export const MACOS_UNAVAILABLE =
-  'The launched browser is not available on macOS yet: Birdbrain has not validated it there.'
+export const MACOS_UNAVAILABLE = 'Birdbrain has not validated the launched browser on macOS.'
 
 export interface LaunchedBrowserService {
   status: () => LaunchedBrowserStatus
@@ -763,8 +763,8 @@ export function createLaunchedBrowserService(
     // A launch on a profile another browser holds exits without answering (probe spike, P14).
     if (profileHeld(personaProfileDir(sessionDataPath, persona.id, found.family))) {
       throw codedError(
-        `A ${found.label} left running from an earlier run holds ${persona.label}'s browser ` +
-          'profile. Close it, then launch again.',
+        `${persona.label}'s browser profile looks to be in use by a ${found.label} from an ` +
+          'earlier launch. Close it if it is open, then launch again.',
         'PERSONA_PROFILE_IN_USE'
       )
     }
@@ -819,11 +819,7 @@ export function createLaunchedBrowserService(
     // Read the way the Capture Lifecycle's operator gate reads it (trimmedOperatorName).
     const { operatorName, egress } = readSettings()
     if (!(operatorName?.trim() ?? '')) {
-      throw codedError(
-        'Operator name required. Configure your name in Birdbrain settings before launching ' +
-          'a browser.',
-        'NO_OPERATOR_NAME'
-      )
+      throw codedError(NO_OPERATOR_NAME, 'NO_OPERATOR_NAME')
     }
     const { activeCaseId: caseId } = session.snapshot()
     if (!caseId) {
@@ -891,7 +887,7 @@ export function createLaunchedBrowserService(
     const run = { controller: new AbortController(), egressChanged: false }
     seeding = run
     try {
-      const personaLabel = readPersona(personaId)?.label ?? 'the Persona'
+      const personaLabel = readPersona(personaId)?.label ?? 'The Persona'
       const { signal } = run.controller
       const stopped = (): string =>
         run.egressChanged
@@ -925,8 +921,8 @@ export function createLaunchedBrowserService(
             label,
             state: 'failed',
             message:
-              `A ${label} left running from an earlier run holds ${personaLabel}'s browser ` +
-              'profile. Close it, then import again.'
+              `${personaLabel}'s browser profile looks to be in use by a ${label} from an ` +
+              'earlier launch. Close it if it is open, then import again.'
           })
           continue
         }

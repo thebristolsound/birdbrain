@@ -130,7 +130,7 @@ export function launchedBrowserHandlers({
       const browser = launchableBrowsers().find((found) => found.executablePath === executablePath)
       if (!browser) {
         throw new IpcFailure(
-          'Birdbrain no longer finds that browser. Choose it again in Settings.',
+          'Birdbrain no longer finds that browser. Choose it again in Settings → Capture.',
           'BROWSER_NOT_FOUND'
         )
       }

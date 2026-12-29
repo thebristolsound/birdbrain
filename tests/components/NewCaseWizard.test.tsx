@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import {
   NewCaseWizard,
   validateNewCaseSearch
@@ -14,6 +14,7 @@ import { fakeBridge } from '../renderer/fakeBridge'
 // Hoisted so the wizard's own module graph shares the instances the
 // assertions read, and so `create` can resolve to a case with an id.
 const createCase = vi.hoisted(() => vi.fn(async () => ({ id: 'case-1' })))
+const listCases = vi.hoisted(() => vi.fn(async (): Promise<{ id: string; name: string }[]> => []))
 const createSelector = vi.hoisted(() => vi.fn())
 const navigate = vi.hoisted(() => vi.fn())
 const notifySuccess = vi.hoisted(() => vi.fn())
@@ -28,6 +29,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('@renderer/lib/api/cases', () => ({
   inspectCaseArchive,
+  casesQueryOptions: { queryKey: ['cases'], queryFn: listCases },
   useCasesMutations: () => ({ create: { mutateAsync: createCase } })
 }))
 vi.mock('@renderer/components/dashboard/cases/ImportCaseDialog', () => ({
@@ -93,6 +95,7 @@ function mount({ operatorName = 'A. Marsh', getSettings, saveSettings }: MountOp
 afterEach(() => {
   cleanup()
   createCase.mockClear()
+  listCases.mockReset().mockResolvedValue([])
   search.current = { blank: true }
   inspectCaseArchive.mockReset()
   createSelector.mockReset()
@@ -117,11 +120,9 @@ describe('NewCaseWizard accessibility (#1537)', () => {
     expect(screen.getByRole('group', { name: 'Initial Selectors' }).contains(chip)).toBe(true)
   })
 
-  it('keeps the progress dots decorative', () => {
+  it('draws no progress dots', () => {
     const { container } = mount()
-    const dots = container.querySelector('[aria-hidden="true"]')
-    expect(dots).toBeTruthy()
-    expect(dots!.querySelectorAll('div').length).toBe(3)
+    expect(container.querySelector('.rounded-full')).toBeNull()
   })
 })
 
@@ -141,32 +142,33 @@ describe('NewCaseWizard', () => {
     expect(scroller?.contains(screen.getByTestId('case-name-input'))).toBe(true)
   })
 
-  // cn() runs twMerge, so a rounded-* at the call site replaces the primitive's own.
-  // The screen notes ask for a 6px description textarea only (#425 N1; rounded-xl aliases
-  // to 6px via the globals.css radius collapse), which is the whole reason the two fields
-  // differ — assert both halves so a sweep that "harmonises" them has to revisit the note
-  // rather than silently win.
-  it('rounds the name input from the primitive base and the description to rounded-xl', () => {
+  // cn() runs twMerge, so each class here replaced one of the primitive's own. The border colour
+  // is the only focus mark of both fields, so the bottom border has to stay on each.
+  it.each([
+    ['name', 'case-name-input', 'text-xl', 'Name the case…'],
+    [
+      'description',
+      'case-description-input',
+      'text-xs',
+      'Optional — scope, subjects, the tip that opened this case'
+    ]
+  ])('draws the %s as text over a bottom border that marks focus', (_, testId, size, hint) => {
     mount()
 
-    const name = screen.getByTestId('case-name-input')
-    expect(name.className).toContain('rounded-md')
-    expect(name.className).not.toMatch(/\brounded-(sm|lg|xl|2xl|full)\b/)
-
-    const description = screen.getByTestId('case-description-input')
-    expect(description.className).toContain('rounded-xl')
-    expect(description.className).not.toMatch(/\brounded-md\b/)
+    const field = screen.getByTestId<HTMLInputElement | HTMLTextAreaElement>(testId)
+    const classes = field.className.split(' ')
+    expect(classes).toEqual(
+      expect.arrayContaining(['border-0', 'border-b', 'focus:border-accent', 'bg-transparent'])
+    )
+    expect(classes).toContain(size)
+    expect(classes).not.toContain('border')
+    expect(classes).not.toContain('bg-canvas')
+    expect(field.placeholder).toBe(hint)
   })
 
-  // The V2 handoff bundle rules this field "6px, recessed fill" — bg-canvas +
-  // border-border-strong — superseding the V1 note's bg-elevated (#563). Pin the fill so a
-  // sweep that raises the field has to revisit the note rather than silently win.
-  it('keeps the description textarea on the recessed bg-canvas fill', () => {
+  it('sets the name in the display font', () => {
     mount()
-
-    const description = screen.getByTestId('case-description-input')
-    expect(description.className).toContain('bg-canvas')
-    expect(description.className).not.toMatch(/\bbg-elevated\b/)
+    expect(screen.getByTestId('case-name-input').className).toContain('font-display')
   })
 
   it('creates the case with the description typed into the form', async () => {
@@ -187,11 +189,15 @@ describe('NewCaseWizard', () => {
     )
   })
 
-  it('goes back to the dashboard on Cancel', () => {
+  it('goes back to the dashboard on Cancel, and creates nothing', async () => {
     mount()
 
+    fireEvent.change(screen.getByTestId('case-name-input'), { target: { value: 'Nightjar' } })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(navigate).toHaveBeenLastCalledWith({ to: '/' })
+    // Long enough for a create to have started, were Cancel to submit the form.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(createCase).not.toHaveBeenCalled()
   })
 
   // Presets are picked by the operator during case creation, so the selectors
@@ -239,6 +245,134 @@ describe('NewCaseWizard', () => {
     expect(notifySuccess.mock.calls[0][1].description).toBe(
       '“Nightjar” is ready — 1 selector armed.'
     )
+  })
+})
+
+describe('NewCaseWizard name checks (#1526)', () => {
+  const IN_USE = 'A case with this name already exists.'
+  const EMPTY = 'Enter a case name.'
+  const nameField = () => screen.getByTestId<HTMLInputElement>('case-name-input')
+  const createButton = () => screen.getByTestId<HTMLButtonElement>('case-create-btn')
+  const typeName = (value: string) => fireEvent.change(nameField(), { target: { value } })
+  const describedBy = () =>
+    document.getElementById(nameField().getAttribute('aria-describedby') ?? '')?.textContent
+
+  it('warns that a name is in use, in any letter case and spacing, and still creates the Case', async () => {
+    listCases.mockResolvedValue([{ id: 'case-0', name: ' Nightjar' }])
+    mount()
+
+    typeName('  nightJAR ')
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(IN_USE))
+    expect(describedBy()).toBe(IN_USE)
+    expect(nameField().getAttribute('aria-invalid')).toBeNull()
+
+    fireEvent.click(createButton())
+    await waitFor(() => expect(createCase).toHaveBeenCalledOnce())
+    expect(createCase).toHaveBeenCalledWith(expect.objectContaining({ name: 'nightJAR' }))
+  })
+
+  it('says nothing about a new name, or about a blank one', async () => {
+    listCases.mockResolvedValue([
+      { id: 'case-0', name: 'Nightjar' },
+      { id: 'case-1', name: ' ' }
+    ])
+    mount()
+
+    // The first name shows that the list is read, so silence after it is an answer.
+    typeName('Nightjar')
+    await screen.findByText(IN_USE)
+    typeName('Nightjar 2')
+    expect(screen.getByRole('status').textContent).toBe('')
+    typeName('  ')
+    expect(screen.getByRole('status').textContent).toBe('')
+  })
+
+  it('gives no warning when the Case list cannot be read, and still creates the Case', async () => {
+    listCases.mockRejectedValue(new Error('database is locked'))
+    const { client } = mount()
+
+    typeName('Nightjar')
+    await waitFor(() => expect(client.getQueryState(['cases'])?.status).toBe('error'))
+    expect(screen.queryByText(IN_USE)).toBeNull()
+    fireEvent.click(createButton())
+    await waitFor(() => expect(createCase).toHaveBeenCalledOnce())
+  })
+
+  // The create refetches the Case list before the form leaves the screen.
+  it('gives no warning about the Case it is creating', async () => {
+    let finishCreate: () => void = () => {}
+    createCase.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCreate = () => resolve({ id: 'case-1' })
+        })
+    )
+    const { client } = mount()
+    await waitFor(() => expect(client.getQueryData(['cases'])).toEqual([]))
+
+    typeName('Nightjar')
+    fireEvent.click(createButton())
+    await waitFor(() => expect(createCase).toHaveBeenCalledOnce())
+    listCases.mockResolvedValue([{ id: 'case-1', name: 'Nightjar' }])
+    await act(() => client.refetchQueries({ queryKey: ['cases'] }))
+    expect(client.getQueryData(['cases'])).toHaveLength(1)
+    // The cache has the new list before the form draws it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.queryByText(IN_USE)).toBeNull()
+
+    finishCreate()
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+  })
+
+  it.each([
+    ['an empty name', ''],
+    ['a name made only of spaces', '   ']
+  ])('refuses %s with a message, and creates and saves nothing', async (_, typed) => {
+    const { update } = mount({ operatorName: '' })
+    fireEvent.change(await screen.findByLabelText('Operator Name'), {
+      target: { value: 'A. Marsh' }
+    })
+    typeName(typed)
+
+    expect(createButton().disabled).toBe(false)
+    createButton().focus()
+    fireEvent.click(createButton())
+
+    expect(screen.getByRole('alert').textContent).toBe(EMPTY)
+    expect(describedBy()).toBe(EMPTY)
+    expect(nameField().getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(nameField())
+    // Long enough for a save or a create to have started, were the press not refused.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(createCase).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+
+    typeName('N')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(nameField().getAttribute('aria-invalid')).toBeNull()
+  })
+
+  // jsdom turns no Enter key press into a submit; `e2e/cases.spec.ts` presses the key.
+  it('creates one Case when the form is submitted twice', async () => {
+    mount()
+
+    typeName('Nightjar')
+    const form = nameField().closest('form')
+    expect(form).not.toBeNull()
+    fireEvent.submit(form!)
+    expect(createButton().disabled).toBe(true)
+    fireEvent.submit(form!)
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledOnce())
+    expect(createCase).toHaveBeenCalledOnce()
+  })
+
+  it('shows the empty-name message when the form is submitted without a name', () => {
+    mount()
+
+    fireEvent.submit(nameField().closest('form')!)
+    expect(screen.getByRole('alert').textContent).toBe(EMPTY)
+    expect(createCase).not.toHaveBeenCalled()
   })
 })
 

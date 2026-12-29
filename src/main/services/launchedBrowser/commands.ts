@@ -194,6 +194,11 @@ export interface CdpCommandMap {
     result: { data: string }
   }
   'Storage.setCookies': { params: { cookies: CookieParam[] }; result: NoResult }
+  // The Companion relay's alone (companionRelay.ts). The launched browser's list leaves it out.
+  'Page.getNavigationHistory': {
+    params: NoParams
+    result: { currentIndex: number; entries: Array<{ url: string; title: string }> }
+  }
 }
 
 export type CdpMethod = keyof CdpCommandMap

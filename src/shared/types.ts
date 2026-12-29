@@ -1128,6 +1128,7 @@ export const LOG_SOURCES = [
   'backgroundRenderer',
   'serverToken',
   'companionPairing',
+  'companionRelay',
   'settings',
   'thumbnails',
   'selectorLifecycle',
@@ -1266,6 +1267,12 @@ export const LOG_CODES = [
   'companionPairing.file_invalid',
   'companionPairing.last_used_write_failed',
   'companionPairing.request_failed',
+  // How each relay session with the Companion ended (#2379). `errorCode` is the reason the
+  // Companion gave, or the code of what failed in the app. No line holds an address.
+  'companionRelay.finished',
+  'companionRelay.failed',
+  'companionRelay.closed_by_companion',
+  'companionRelay.timed_out',
   'settings.schema_invalid',
   'thumbnails.generate_failed',
   'timestampWorker.stamp_failed',

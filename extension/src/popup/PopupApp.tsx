@@ -14,6 +14,7 @@ import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
 import type { CaptureServerCase, CaptureServerCaseRef } from '@shared/schemas'
 import type { VpnWarningCheck, VpnWarningChoice } from '@shared/ipc'
+import { protocolDiffers } from '@shared/companionPairing'
 import { extensionVersionOf } from '@shared/extensionVersion'
 import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
 import { derivePageStatus, deriveMatchSummary } from '@extension/popup/pageStatus'
@@ -240,10 +241,11 @@ const CASE_COLORS = { crypto: '#f59e0b', malware: '#0ea5e9', fraud: '#ec4899', c
 
 // ---------- Chrome ----------
 
-type ConnectionState = 'offline' | 'unpaired' | 'nocase' | 'recording' | 'connected'
+type ConnectionState = 'offline' | 'mismatched' | 'unpaired' | 'nocase' | 'recording' | 'connected'
 
 const DOT: Record<ConnectionState, { label: string; className: string }> = {
   offline: { label: 'Offline', className: 'bg-text-faint' },
+  mismatched: { label: 'Reload needed', className: 'bg-amber-500' },
   unpaired: { label: 'Not paired', className: 'bg-text-faint' },
   nocase: { label: 'No case', className: 'bg-amber-500' },
   recording: { label: 'Session running', className: 'bg-red-500 status-recording' },
@@ -459,6 +461,7 @@ export function Popup(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [connected, setConnected] = useState(false)
   const [paired, setPaired] = useState(true)
+  const [mismatched, setMismatched] = useState(false)
   const [sessionActive, setSessionActive] = useState(false)
   const [activeCase, setActiveCase] = useState<CaptureServerCaseRef | null>(null)
   const [cases, setCases] = useState<CaptureServerCase[]>([])
@@ -510,6 +513,7 @@ export function Popup(): React.JSX.Element {
         const status = await readStatus()
         setConnected(status.running)
         setPaired(status.paired)
+        setMismatched(protocolDiffers(status))
         if (status.theme) applyExtensionTheme(status.theme)
         if (!status.paired) return
         setSessionActive(status.sessionActive)
@@ -620,6 +624,7 @@ export function Popup(): React.JSX.Element {
       setSwitching(false)
     }
     setPaired(status.paired)
+    setMismatched(protocolDiffers(status))
     if (!status.paired) return
     const held = status.activeCase
     setActiveCase(held)
@@ -834,6 +839,30 @@ export function Popup(): React.JSX.Element {
             Retry connection
           </button>
           {notWithdrawn && <Notice>{NOT_WITHDRAWN}</Notice>}
+        </div>
+        <Footer version={version} />
+      </Shell>
+    )
+  }
+
+  // Ahead of pairing: a pairing with an app of another version would not hold.
+  if (mismatched) {
+    return (
+      <Shell state="mismatched">
+        <div className="min-h-0 flex-1 px-[13px] py-[15px]">
+          <div className="flex items-center gap-[7px]">
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 shrink-0 rounded-full border-[1.5px] border-amber-500"
+            />
+            <span className="text-xs font-semibold text-text-primary">
+              Reload Birdbrain Capture
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] leading-[16px] text-text-secondary">
+            The Companion&apos;s version does not match Birdbrain. Reload Birdbrain Capture at{' '}
+            <span className="font-mono">chrome://extensions</span>. Captures are refused until then.
+          </p>
         </div>
         <Footer version={version} />
       </Shell>

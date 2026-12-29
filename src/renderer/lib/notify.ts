@@ -207,6 +207,10 @@ const CODE_LABELS: Record<LogCode, string> = {
   'companionPairing.file_invalid': 'The list of paired browsers was invalid. Pair each one again.',
   'companionPairing.last_used_write_failed': "Couldn't save when a paired browser was last used",
   'companionPairing.request_failed': "Couldn't answer a browser's pairing request",
+  'companionRelay.finished': "The Companion read a tab's address and title",
+  'companionRelay.failed': 'A Companion session failed',
+  'companionRelay.closed_by_companion': 'The Companion ended a session early',
+  'companionRelay.timed_out': 'A Companion session stopped answering',
   'settings.schema_invalid':
     'Saved settings were invalid. Using defaults, except the Egress and timestamping choice.',
   'thumbnails.generate_failed': "Couldn't generate a thumbnail",

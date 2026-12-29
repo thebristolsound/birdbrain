@@ -494,3 +494,35 @@ describe('a browser that is not paired', () => {
     expect(vi.mocked(lookupCaptureByUrl)).not.toHaveBeenCalled()
   })
 })
+
+// D4 (#2379): an app of another version answers this copy of the Companion nothing.
+describe('when the app speaks another version', () => {
+  const MISMATCHED = { ...NOT_PAIRED, protocol: 2 }
+
+  it('captures nothing, creates no Selector, and asks for a reload', async () => {
+    appAnswers(MISMATCHED)
+    await menuListener?.(CAPTURE_FULL_PAGE, TAB)
+    await menuListener?.(CREATE_SELECTOR, TAB)
+    expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
+    expect(vi.mocked(createSelector)).not.toHaveBeenCalled()
+    const errors = tabMessages.filter(({ status }) => status === 'error')
+    expect(errors).toHaveLength(2)
+    for (const { message } of errors) {
+      expect(message).toContain(
+        "the Companion's version does not match Birdbrain. " +
+          'Reload Birdbrain Capture at chrome://extensions'
+      )
+    }
+    expect(Object.values(menusEnabled)).toEqual([false, false])
+  })
+
+  it('does nothing from the selection bar and says the same', async () => {
+    appAnswers(MISMATCHED)
+    expect(await selectionAction('tag')).toEqual({
+      ok: false,
+      error:
+        "Nothing was done: the Companion's version does not match Birdbrain. " +
+        'Reload Birdbrain Capture at chrome://extensions'
+    })
+  })
+})

@@ -785,7 +785,12 @@ describe('no Operator name saved', () => {
     return new Promise((resolve) => {
       for (const listener of runtimeListeners)
         listener(
-          { type: 'CAPTURE_CARD_ACTION', captureId: 'cap-1', action: 'recapture', scrolling: false },
+          {
+            type: 'CAPTURE_CARD_ACTION',
+            captureId: 'cap-1',
+            action: 'recapture',
+            scrolling: false
+          },
           { id: EXTENSION_ID, tab: { ...CARD_TAB, url } },
           resolve
         )
@@ -899,7 +904,10 @@ describe('no Operator name saved', () => {
     const answers = [recapture(), recapture()]
     held.forEach((answer) => answer(STATUS))
 
-    expect(await Promise.all(answers)).toEqual([{ ok: true }, { ok: false, error: ALREADY_RUNNING }])
+    expect(await Promise.all(answers)).toEqual([
+      { ok: true },
+      { ok: false, error: ALREADY_RUNNING }
+    ])
     await flush()
     expect(taken()).toEqual({ archives: before.archives + 1, prepared: before.prepared + 1 })
     await finish()

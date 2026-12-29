@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ExhibitVerification } from '@shared/types'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { notify } from '@renderer/lib/notify'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 // The Exhibit model's read paths (ADR-0023, X36/X37). The renderer never
@@ -33,6 +34,13 @@ export const storedImageQueryOptions = (caseId: string, id: string) =>
     gcTime: 0
   })
 
+// A refusal is a whole sentence, which can name Verify; any other failure is the disk's reason.
+function copyFailure(err: unknown): string {
+  if (!(err instanceof Error)) return "Couldn't save a copy."
+  const refused = 'code' in err && err.code === 'EXHIBIT_COPY_REFUSED'
+  return refused ? err.message : `Couldn't save a copy. ${err.message}`
+}
+
 export function useExhibitsMutations(caseId: string) {
   const queryClient = useQueryClient()
 
@@ -52,7 +60,15 @@ export function useExhibitsMutations(caseId: string) {
     meta: { action: 'verify exhibit' }
   })
 
-  return { verify }
+  // Resolves with the path written, or null when the dialog was canceled. It writes one file
+  // outside the Case and records nothing, so no query goes stale.
+  const saveCopy = useMutation<string | null, unknown, string>({
+    mutationFn: (exhibitId) => birdbrain.exhibits.saveCopy(caseId, exhibitId),
+    onError: (err) => notify.error(copyFailure(err), { code: 'mutation.failed', cause: err }),
+    meta: { toast: false }
+  })
+
+  return { verify, saveCopy }
 }
 
 export interface VerifyAllProgress {

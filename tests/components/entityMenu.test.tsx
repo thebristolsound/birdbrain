@@ -487,7 +487,14 @@ describe('data screen kinds', () => {
       entity: 'exhibit',
       canOpen: true,
       hasPath: true,
-      actions: { open: vi.fn(), copyHash: vi.fn(), copyPath: vi.fn(), verify: vi.fn() },
+      canSaveCopy: true,
+      actions: {
+        open: vi.fn(),
+        copyHash: vi.fn(),
+        copyPath: vi.fn(),
+        saveCopy: vi.fn(),
+        verify: vi.fn()
+      },
       ...overrides
     }
   }
@@ -518,22 +525,25 @@ describe('data screen kinds', () => {
     return entry
   }
 
-  it('exhibit: Open in viewer, Copy SHA-256, Copy relative path, Verify — and nothing else', () => {
+  it('exhibit: Open in viewer, Copy SHA-256, Copy relative path, Save a copy, Verify — and nothing else', () => {
     const target = exhibitTarget()
     const entries = exhibitMenuEntries(target)
     expect(labels(entries)).toEqual([
       'Open in viewer',
       'Copy SHA-256',
       'Copy relative path',
+      'Save a copy…',
       'Verify'
     ])
     run(entries, 'exhibit-open')
     run(entries, 'exhibit-copy-hash')
     run(entries, 'exhibit-copy-path')
+    run(entries, 'exhibit-save-copy')
     run(entries, 'exhibit-verify')
     expect(target.actions.open).toHaveBeenCalledOnce()
     expect(target.actions.copyHash).toHaveBeenCalledOnce()
     expect(target.actions.copyPath).toHaveBeenCalledOnce()
+    expect(target.actions.saveCopy).toHaveBeenCalledOnce()
     expect(target.actions.verify).toHaveBeenCalledOnce()
     expect(entityMenuEntries(target)).toEqual(entries)
   })
@@ -546,6 +556,8 @@ describe('data screen kinds', () => {
     // No stored path, nothing to copy: the item is off, like the Properties button.
     const pathless = exhibitMenuEntries(exhibitTarget({ hasPath: false }))
     expect((pathless[2] as MenuAction).disabled).toBe(true)
+    const uncopied = exhibitMenuEntries(exhibitTarget({ canSaveCopy: false }))
+    expect((uncopied[3] as MenuAction).disabled).toBe(true)
     expect(entityMenuHeader(exhibitTarget({ entity: 'derived-file' }))).toMatchObject({
       subtitle: 'derived file',
       ariaLabel: 'Exhibit actions: Example page'

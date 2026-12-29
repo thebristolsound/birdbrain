@@ -282,6 +282,11 @@ prove and what they do not.
 - The Data screen lists every file in a case with its properties, extracted text, headers,
   TLS details, and manifest entries, and verifies any branch of the tree. Local files can be
   staged and then added to the evidence record or discarded.
+- To get a capture or an added file out of the Data screen, right-click it and choose
+  **Save a copy…**, or press the same button in its Properties tab. Birdbrain checks the stored
+  file against its recorded SHA-256 as it copies, and saves nothing when they differ. **Show in
+  folder** on the notice leads to the copy. Birdbrain does not open the copy, and never shows the
+  stored original in its folder. The manifest records nothing about the copy.
 - An image among those files shows in the Data screen's Image tab, read from the stored file,
   with the zoom and pan of a capture's screenshot. PNG, JPEG, GIF, WebP, and BMP images display.
   For a TIFF, a file over 100 MB, or an image over 100 million pixels, the tab says why it shows

@@ -12,7 +12,12 @@ import {
   type DataNodeKey,
   type DataTreeNode
 } from '@renderer/components/data/dataTreeModel'
-import { filterRows, rowsForNode, toArtifactRow } from '@renderer/components/data/dataTableModel'
+import {
+  canSaveCopy,
+  filterRows,
+  rowsForNode,
+  toArtifactRow
+} from '@renderer/components/data/dataTableModel'
 import { copyCaptureHash } from '@renderer/components/captures/useCopyCaptureHash'
 import { copyDigest, copyValue } from '@renderer/components/data/copy'
 
@@ -30,6 +35,7 @@ interface DataContextMenuOptions {
   captureIds: ReadonlySet<string>
   onOpenCapture: (captureId: string) => void
   onVerify: (exhibitIds: string[]) => void
+  onSaveCopy: (exhibitId: string) => void
   onSelectNode: (key: DataNodeKey) => void
   onSetExpanded: (keys: DataNodeKey[], expanded: boolean) => void
   onCommit: (stagingId: string) => void
@@ -55,6 +61,7 @@ export function useDataContextMenu({
   captureIds,
   onOpenCapture,
   onVerify,
+  onSaveCopy,
   onSelectNode,
   onSetExpanded,
   onCommit,
@@ -83,18 +90,22 @@ export function useDataContextMenu({
         entity: row.entity === 'derived-file' ? 'derived-file' : 'exhibit',
         canOpen: captureIds.has(parentId),
         hasPath: row.path !== null,
+        canSaveCopy: canSaveCopy(row.raw),
         actions: {
           open: () => onOpenCapture(parentId),
           copyHash: () => void copyCaptureHash(row.hash),
           copyPath: () => {
             if (row.path) void copyValue(row.path, 'relative path')
           },
+          // The row's own id, not the parent's: off on a Derived File, whose parent is another
+          // file than the one the row shows.
+          saveCopy: () => onSaveCopy(row.id),
           verify: () => onVerify([parentId])
         }
       }
       return target
     },
-    [captureIds, onOpenCapture, onVerify, onCommit, onDiscard]
+    [captureIds, onOpenCapture, onVerify, onSaveCopy, onCommit, onDiscard]
   )
 
   const matchedIds = useMemo(

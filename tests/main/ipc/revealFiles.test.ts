@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { IpcFailure } from '@main/ipcWrap'
@@ -121,5 +121,94 @@ describe('createRevealFiles', () => {
 
     await expect(open(first)).resolves.toBeUndefined()
     expect((await refusal(() => open(second))).code).toBe('FORBIDDEN_PATH')
+  })
+
+  // #1194: a saved copy of a stored evidence file.
+  describe('a file permitted for reveal only', () => {
+    it('reveals it and refuses to open it, without calling the shell', async () => {
+      const { shell, files, show, open } = setup()
+      const path = written('copy.pdf')
+      files.rememberRevealOnly(path)
+
+      show(path)
+      expect(shell.showItemInFolder).toHaveBeenCalledWith(path)
+      expect(await refusal(() => open(path))).toEqual({
+        message: 'Path not permitted',
+        code: 'FORBIDDEN_PATH'
+      })
+      expect(shell.openPath).not.toHaveBeenCalled()
+    })
+
+    it('takes the permission of the last write to a path', async () => {
+      const { files, show, open } = setup()
+      const path = written('evidence.zip')
+
+      files.remember(path)
+      files.rememberRevealOnly(path)
+      expect((await refusal(() => open(path))).code).toBe('FORBIDDEN_PATH')
+      expect(() => show(path)).not.toThrow()
+
+      files.remember(path)
+      await expect(open(path)).resolves.toBeUndefined()
+    })
+
+    // A hard link stands in for a disk that ignores letter case: two names, one file.
+    it('takes the last write as well when the two names differ in letter case', async () => {
+      const { files, show, open } = setup()
+      const exported = written('evidence.zip')
+      const copied = join(dir, 'Evidence.ZIP')
+      linkSync(exported, copied)
+
+      files.remember(exported)
+      files.rememberRevealOnly(copied)
+      for (const path of [exported, copied]) {
+        expect((await refusal(() => open(path))).code).toBe('FORBIDDEN_PATH')
+        expect(() => show(path)).not.toThrow()
+      }
+
+      files.remember(exported)
+      await expect(open(exported)).resolves.toBeUndefined()
+      await expect(open(copied)).resolves.toBeUndefined()
+    })
+
+    it('takes the last write as well when a folder is reached through a link', async () => {
+      const { files, open } = setup()
+      mkdirSync(join(dir, 'real'))
+      symlinkSync(join(dir, 'real'), join(dir, 'link'), 'junction')
+      const exported = written(join('real', 'evidence.zip'))
+
+      files.remember(exported)
+      files.rememberRevealOnly(join(dir, 'link', 'evidence.zip'))
+      expect((await refusal(() => open(exported))).code).toBe('FORBIDDEN_PATH')
+    })
+
+    it('leaves another file alone whose name differs only in letter case or folder', async () => {
+      const { files, open } = setup()
+      const exported = written('evidence.zip')
+      mkdirSync(join(dir, 'other'))
+      const elsewhere = written(join('other', 'Evidence.zip'))
+
+      files.remember(exported)
+      files.rememberRevealOnly(elsewhere)
+      await expect(open(exported)).resolves.toBeUndefined()
+      expect((await refusal(() => open(elsewhere))).code).toBe('FORBIDDEN_PATH')
+    })
+
+    it('shares the limit of 64 paths with the files that open', async () => {
+      const { files, show, open } = setup()
+      const copy = written('copy.pdf')
+      const exported = written('evidence.zip')
+      files.rememberRevealOnly(copy)
+      files.remember(exported)
+      for (let i = 0; i < 31; i++) {
+        files.remember(join(dir, `export-${i}.zip`))
+        files.rememberRevealOnly(join(dir, `copy-${i}.pdf`))
+      }
+      expect(() => show(copy)).not.toThrow()
+
+      files.rememberRevealOnly(join(dir, 'one-more.pdf'))
+      expect((await refusal(() => show(copy))).code).toBe('FORBIDDEN_PATH')
+      await expect(open(exported)).resolves.toBeUndefined()
+    })
   })
 })

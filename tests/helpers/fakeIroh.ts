@@ -117,7 +117,7 @@ class FakeSend {
 }
 
 class FakeRecv {
-  private held = new Uint8Array(0)
+  private held: Uint8Array = new Uint8Array(0)
   constructor(
     private readonly from: Queue<Uint8Array>,
     private readonly connection: FakeConnection

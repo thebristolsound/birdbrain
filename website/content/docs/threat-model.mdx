@@ -248,6 +248,9 @@ label, and so does the app's database.
 Restoring a database that predates a Persona removes the Persona from the app
 but not its stores. The background session and the browser profiles stay on disk,
 cookies included, because a later restore can bring the Persona back.
+**Settings**, under **Personas**, lists each sign-in kept this way. **Clear**
+removes its cookies and browser profiles, and a later restore then no longer
+brings the sign-in back.
 
 ### Where a Persona's id and label go
 
@@ -284,8 +287,9 @@ hide the account. The saved page, its screenshot, and the response bodies in the
 Transaction Record can show the account name, because the site sent it.
 
 The record can also hold a working credential. A token in a URL, in a request or
-response body, or in any other header stays in it, so an export of a signed-in
-page can let whoever receives it use the account.
+response body, or in any other header stays in it. An export of a signed-in page,
+or a Shared Case that holds the Capture, can therefore let whoever receives it
+use the account.
 
 ### What Birdbrain does not promise
 

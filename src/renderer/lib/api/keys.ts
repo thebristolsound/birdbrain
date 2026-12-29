@@ -52,6 +52,7 @@ export const queryKeys = {
   noteTagsForCase: (caseId: string) => ['tags', 'noteTags', caseId] as const,
   personas: ['persona'] as const,
   personaStorageState: ['persona', 'storageState'] as const,
+  keptSignIns: ['persona', 'keptSignIns'] as const,
   // The launched browser (#1831).
   launchedBrowserStatus: ['launchedBrowser', 'status'] as const,
   launchedBrowsers: ['launchedBrowser', 'list'] as const,

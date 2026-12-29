@@ -283,6 +283,10 @@ A Transaction Record replaces the values of the `Cookie`, `Set-Cookie`,
 hide the account. The saved page, its screenshot, and the response bodies in the
 Transaction Record can show the account name, because the site sent it.
 
+The record can also hold a working credential. A token in a URL, in a request or
+response body, or in any other header stays in it, so an export of a signed-in
+page can let whoever receives it use the account.
+
 ### What Birdbrain does not promise
 
 - **Isolation at the operating system.** The stores of all Personas sit in one

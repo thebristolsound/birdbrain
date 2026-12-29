@@ -62,6 +62,8 @@ export class AppCopy {
   constructor({ code, root, workDir, bridge, verifier, onTrouble }) {
     Object.assign(this, { code, root, workDir, bridge, verifier, onTrouble })
     this.exports = 0
+    this.opened = false
+    this.lost = false
   }
 
   async prepare() {
@@ -73,6 +75,7 @@ export class AppCopy {
     })
   }
 
+  /** Opens the profile, giving up on a copy that is not ready in time. */
   async start() {
     const { args, env } = profileLaunch(this.dir)
     this.app = await _electron.launch({
@@ -89,7 +92,9 @@ export class AppCopy {
     })
     this.ending = false
     this.app.once('close', () => {
-      if (!this.ending) this.onTrouble(`${this.code} closed by itself`)
+      if (this.ending) return
+      this.lost = this.opened
+      this.onTrouble(`${this.code} closed by itself`)
     })
     this.page = await this.app.firstWindow()
     this.page.on('pageerror', (error) =>
@@ -98,6 +103,7 @@ export class AppCopy {
     this.page.on('crash', () => this.onTrouble(`the window of ${this.code} crashed`))
     await this.page.waitForSelector('[data-testid="app-ready"]', { timeout: 60_000 })
     this.token = (await readFile(join(this.dir, 'server-token'), 'utf-8')).trim()
+    this.opened = true
   }
 
   api(method, ...args) {
@@ -144,7 +150,13 @@ export class AppCopy {
     const closed = new Promise((done) => this.app.once('close', done))
     this.app.process().kill('SIGKILL')
     await closed
-    await this.start()
+    try {
+      await this.start()
+    } catch (error) {
+      this.lost = true
+      this.onTrouble(`${this.code} did not open again after it was killed: ${error.message}`)
+      throw error
+    }
   }
 
   /** Exports the Case as an Evidence Package and runs the standalone verifier's code on it. */
@@ -196,8 +208,23 @@ export class AppCopy {
     return Math.round(kilobytes / 1024)
   }
 
+  /** Quits the app, or kills it when it does not quit, as with a native dialog open. */
   async close() {
     this.ending = true
-    await this.app?.close().catch(() => {})
+    if (!this.app) return
+    const closed = this.app.close().then(
+      () => true,
+      () => true
+    )
+    if (!(await Promise.race([closed, wait(10_000)]))) this.kill()
+  }
+
+  kill() {
+    this.ending = true
+    try {
+      this.app?.process().kill('SIGKILL')
+    } catch {
+      // Already gone: Playwright drops its handle on a closed app.
+    }
   }
 }

@@ -4,14 +4,14 @@ import { checkReplica, checkRun } from '../../scripts/shared-case-stress/lib/che
 // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 import { createModel } from '../../scripts/shared-case-stress/lib/model.mjs'
 // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
-import { isQuiet, isRefused } from '../../scripts/shared-case-stress/lib/settle.mjs'
+import { isQuiet, isTurnedAway } from '../../scripts/shared-case-stress/lib/settle.mjs'
 // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 import { parseArgs } from '../../scripts/shared-case-stress/lib/args.mjs'
 
 const model = () => {
   const made = createModel()
   made.captures.set('c1', { slug: 'page', by: 'AX' })
-  made.notes.set('n1', { title: 'note', body: 'text', by: 'AX' })
+  made.notes.set('n1', { title: 'note', body: 'text', captureId: 'c1', by: 'AX' })
   made.tags.set('c1', new Set(['money']))
   made.pins.set('p1', { captureId: 'c1', body: 'pin', by: 'AX' })
   return made
@@ -20,7 +20,7 @@ const view = (over: Record<string, unknown> = {}) => ({
   code: 'BX',
   captures: [{ id: 'c1', status: 'verified' }],
   notes: [
-    { id: 'n1', title: 'note', body: 'text' },
+    { id: 'n1', title: 'note', body: 'text', captureId: 'c1' },
     { id: 'p1', title: 'pin', body: 'pin' }
   ],
   tags: [{ captureId: 'c1', names: ['money'] }],
@@ -54,13 +54,28 @@ describe('checkReplica', () => {
     ],
     [
       'an old note text',
-      { notes: [{ id: 'n1', title: 'note', body: 'old' }] },
+      { notes: [{ ...view().notes[0], body: 'old' }, view().notes[1]] },
       'BX has "old" in note "note", expected "text"'
     ],
     [
       'a note that came back',
       { notes: [...view().notes, { id: 'n9', title: 'gone', body: '' }] },
       'BX lists note "gone", which should not be there'
+    ],
+    [
+      'a note title that changed',
+      { notes: [{ ...view().notes[0], title: 'other' }, view().notes[1]] },
+      'BX has the title "other" on note "note"'
+    ],
+    [
+      'a note taken off its capture',
+      { notes: [{ ...view().notes[0], captureId: undefined }, view().notes[1]] },
+      'BX does not show note "note" on the capture it was written on'
+    ],
+    [
+      'a pin whose text has no note',
+      { notes: [view().notes[0]] },
+      'BX is missing the note that holds the text of pin "pin" by AX'
     ],
     ['a tag that is not there', { tags: [] }, 'BX is missing tag "money" on "page"'],
     [
@@ -98,10 +113,11 @@ describe('checkReplica', () => {
     expect(checkReplica(model(), view(over))).toEqual([problem])
   })
 
-  it('does not compare the tags and pins of a deleted capture', () => {
+  it('does not compare the tags, pins and note link of a deleted capture', () => {
     const deleted = model()
     deleted.captures.delete('c1')
-    expect(checkReplica(deleted, view({ captures: [], tags: [], pins: [] }))).toEqual([])
+    const notes = [{ id: 'n1', title: 'note', body: 'text' }]
+    expect(checkReplica(deleted, view({ captures: [], tags: [], pins: [], notes }))).toEqual([])
   })
 
   it.each(['captures', 'notes', 'tags', 'pins', 'chain', 'evidencePackage'])(
@@ -153,12 +169,14 @@ describe('reading a sync outcome', () => {
       expect(isQuiet([{ ...synced, ...over }], 1)).toBe(false)
   })
 
-  it('is a refusal only when the session ended in an error with nothing received', () => {
-    expect(isRefused({ outcome: 'unreachable' })).toBe(true)
-    expect(isRefused({ ...synced, errors: 1 })).toBe(true)
-    expect(isRefused(synced)).toBe(false)
-    for (const over of [{ entries: 1 }, { blobs: 1 }, { rowsApplied: 1 }])
-      expect(isRefused({ ...synced, errors: 1, ...over })).toBe(false)
+  it('is turned away only when every member answered, ended it and gave nothing', () => {
+    const refused = { ...synced, errors: 1 }
+    expect(isTurnedAway([refused, refused], 2)).toBe(true)
+    expect(isTurnedAway([refused], 2)).toBe(false)
+    expect(isTurnedAway([], 1)).toBe(false)
+    expect(isTurnedAway([synced], 1)).toBe(false)
+    const others = [{ entries: 1 }, { blobs: 1 }, { rowsApplied: 1 }, { outcome: 'unreachable' }]
+    for (const over of others) expect(isTurnedAway([{ ...refused, ...over }], 1)).toBe(false)
   })
 })
 

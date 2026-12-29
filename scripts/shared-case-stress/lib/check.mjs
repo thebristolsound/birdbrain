@@ -33,11 +33,19 @@ function captureProblems(model, view) {
 function noteProblems(model, view) {
   const problems = []
   const held = new Map(view.notes.map((note) => [note.id, note]))
-  for (const [id, { title, body, by }] of model.notes) {
+  for (const [id, { title, body, captureId, by }] of model.notes) {
     const note = held.get(id)
-    if (!note) problems.push(`is missing note ${quoted(title)} by ${by}`)
-    else if (note.body !== body)
+    if (!note) {
+      problems.push(`is missing note ${quoted(title)} by ${by}`)
+      continue
+    }
+    if (note.title !== title)
+      problems.push(`has the title ${quoted(note.title)} on note ${quoted(title)}`)
+    if (note.body !== body)
       problems.push(`has ${quoted(note.body)} in note ${quoted(title)}, expected ${quoted(body)}`)
+    // Deleting a Capture takes it off its notes, so only a live one has to be named.
+    if ((captureId === undefined || model.captures.has(captureId)) && note.captureId !== captureId)
+      problems.push(`does not show note ${quoted(title)} on the capture it was written on`)
   }
   for (const { id, title } of view.notes) {
     // A pin's text is a Note under the pin's own id (#2540).
@@ -66,6 +74,7 @@ function tagProblems(model, view) {
 function pinProblems(model, view) {
   const problems = []
   const held = new Map(view.pins.map((pin) => [pin.id, pin]))
+  const notes = new Map(view.notes.map((note) => [note.id, note]))
   for (const [id, { captureId, body, by }] of model.pins) {
     const capture = model.captures.get(captureId)
     if (!capture) continue
@@ -75,6 +84,8 @@ function pinProblems(model, view) {
       problems.push(`has ${quoted(pin.body)} in a pin by ${by}, expected ${quoted(body)}`)
     else if (pin.signed !== true)
       problems.push(`cannot verify the signature on pin ${quoted(body)} by ${by}`)
+    else if (notes.get(id)?.body !== body)
+      problems.push(`is missing the note that holds the text of pin ${quoted(body)} by ${by}`)
   }
   for (const { id, body } of view.pins)
     if (!model.pins.has(id)) problems.push(`shows pin ${quoted(body)}, which nobody added`)

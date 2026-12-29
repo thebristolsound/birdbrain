@@ -2,11 +2,12 @@
 //
 // A copy is an object with `code` (its Member Code), `api(method, ...args)`, `capture(caseId,
 // slug)`, `killAndRestart(delayMs)`, `verifyExport(caseId)` and `damageCapture(caseId, captureId)`.
+// Its `lost` is true once it has died by itself or has not started again after a kill.
 // app.mjs makes them from the built app; the unit tests make them in memory.
 
 import { checkRun } from './check.mjs'
 import { createModel, forkModel, seededRandom } from './model.mjs'
-import { isRefused, settle } from './settle.mjs'
+import { isTurnedAway, settle } from './settle.mjs'
 import { readView } from './view.mjs'
 import { createWalk } from './walk.mjs'
 
@@ -81,8 +82,23 @@ async function selfTest({ target, replicas, caseId, expectedCopies }) {
   ]
 }
 
-export async function stress({ copies, options, record = () => {}, log = () => {} }) {
-  const problems = []
+/**
+ * 0 no problems, 1 problems, 2 the run could not start or finish. A copy that died, or did not
+ * open again after a kill, is what the run exists to find, so it is 1 although it ends the run.
+ */
+export function exitCodeOf({ copies, problems, failure }) {
+  if (failure) return copies.some((copy) => copy.lost) ? 1 : 2
+  return problems.length === 0 ? 0 : 1
+}
+
+/** Adds what it finds to `problems` as it goes, so a run that throws has still reported it. */
+export async function stress({
+  copies,
+  options,
+  problems = [],
+  record = () => {},
+  log = () => {}
+}) {
   const counts = {}
   const tally = (entry) => {
     if (entry.outcome === 'done') counts[entry.action] = (counts[entry.action] ?? 0) + 1
@@ -132,15 +148,18 @@ export async function stress({ copies, options, record = () => {}, log = () => {
       log(`${revoked.code} is revoked`)
     }
     await walk.step(copies, modelOf, options.kill)
+    const lost = copies.find((copy) => copy.lost)
+    if (lost) throw new Error(`${lost.code} is gone, so the run stopped at step ${step + 1}`)
   }
   log(`walk done: ${JSON.stringify(counts)}`)
 
   const settled = await settleOrReport('at the end')
-  if (revoked) {
-    const outcomes = await sync(revoked)
-    if (!outcomes.every(isRefused))
-      problems.push(`${revoked.code} still syncs after its revocation: ${JSON.stringify(outcomes)}`)
-  }
+  const revokedSync = revoked ? await sync(revoked) : undefined
+  if (revoked && !isTurnedAway(revokedSync, copies.length - 1))
+    problems.push(
+      `${revoked.code} was not turned away by every member after its revocation: ` +
+        JSON.stringify(revokedSync)
+    )
 
   const before = await entryCounts(syncing, caseId)
   const idleRounds = 2
@@ -174,6 +193,7 @@ export async function stress({ copies, options, record = () => {}, log = () => {
     settledAfterRounds: settled.quiet ? settled.rounds : null,
     idleEntries,
     idleRounds,
+    revokedSync,
     selfTest: selfTestProblems === undefined ? 'not run' : problems.length ? 'failed' : 'passed',
     copies: replicas.map(({ view }) => ({
       code: view.code,

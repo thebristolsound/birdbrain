@@ -14,7 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AppCopy } from './app.mjs'
 import { parseArgs, USAGE } from './lib/args.mjs'
-import { stress } from './lib/run.mjs'
+import { exitCodeOf, stress } from './lib/run.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -31,6 +31,11 @@ async function buildVerifier(outfile) {
   })
 }
 
+function printProblems(problems) {
+  if (problems.length > 0) console.log(`${problems.length} problem(s):`)
+  for (const problem of problems) console.log(`  - ${problem}`)
+}
+
 function printReport({ problems, counts, idleEntries, idleRounds, copies, memoryMb, selfTest }) {
   for (const { code, captures, notes, pins, entries } of copies)
     console.log(`  ${code}: ${captures} captures, ${notes} notes, ${pins} pins, ${entries} entries`)
@@ -42,8 +47,7 @@ function printReport({ problems, counts, idleEntries, idleRounds, copies, memory
       `  note: ${idleRounds} sync rounds with nothing to fetch still signed ${idleEntries} ` +
         'entries. Known, #2769; not counted as a problem.'
     )
-  console.log(problems.length === 0 ? 'No problems found.' : `${problems.length} problem(s):`)
-  for (const problem of problems) console.log(`  - ${problem}`)
+  if (problems.length === 0) console.log('No problems found.')
 }
 
 async function main() {
@@ -59,12 +63,16 @@ async function main() {
   const seconds = () => Number(((Date.now() - started) / 1000).toFixed(1))
   const log = (text) => console.log(`[${seconds()}s] ${text}`)
   const workDir = await mkdtemp(join(tmpdir(), 'birdbrain-stress-'))
-  // On 'exit' rather than in a finally: Playwright answers Ctrl-C by ending the apps and the
-  // process, and the profiles must not outlive that either.
-  let keep = true
-  process.once('SIGINT', () => (keep = options.keep))
+  const copies = []
+  let keep = options.keep
+  let interrupted = false
+  // On 'exit' rather than in a finally: Playwright answers Ctrl-C by ending the process, which a
+  // finally does not see. The apps go first, or one could write into the folder being removed.
+  process.once('SIGINT', () => (interrupted = true))
   process.on('exit', () => {
-    if (!keep) rmSync(workDir, { recursive: true, force: true })
+    if (interrupted ? options.keep : keep) return
+    for (const copy of copies) copy.kill()
+    rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
 
   const bridge = join(workDir, 'bridge')
@@ -72,29 +80,39 @@ async function main() {
   await Promise.all([mkdir(bridge), buildVerifier(verifier)])
 
   const steps = []
-  const trouble = []
-  const copies = Array.from(
-    { length: options.copies },
-    (_, i) =>
+  const problems = []
+  for (let i = 0; i < options.copies; i++)
+    copies.push(
       new AppCopy({
         code: `${String.fromCharCode(65 + i)}X`,
         root: ROOT,
         workDir,
         bridge,
         verifier,
-        onTrouble: (text) => trouble.push(text)
+        onTrouble: (text) => problems.push(text)
       })
-  )
+    )
   log(`seed ${options.seed}, profiles in ${workDir}`)
 
   let result
   let failure
   let memoryMb = []
   try {
-    await Promise.all(copies.map(async (copy) => (await copy.prepare(), copy.start())))
+    // All of them have to have started or failed before any is closed: an app that is still
+    // launching has no handle to close it by, and would keep running.
+    const starts = await Promise.allSettled(
+      copies.map(async (copy) => {
+        await copy.prepare()
+        await copy.start()
+      })
+    )
+    const failed = starts.findIndex(({ status }) => status === 'rejected')
+    if (failed >= 0)
+      throw new Error(`${copies[failed].code} did not start: ${starts[failed].reason.message}`)
     result = await stress({
       copies,
       options,
+      problems,
       log,
       record: (entry) => steps.push({ at: seconds(), ...entry })
     })
@@ -105,7 +123,8 @@ async function main() {
     await Promise.all(copies.map((copy) => copy.close()))
   }
 
-  const problems = [...(result?.problems ?? []), ...trouble]
+  if (interrupted) return 130
+
   const report = {
     ...result,
     options,
@@ -123,16 +142,22 @@ async function main() {
   await writeFile(reportFile, JSON.stringify(report, null, 2))
 
   if (result) printReport(report)
+  printProblems(problems)
+  // The first line says it; Playwright adds its whole log, which the report keeps.
+  if (failure) console.log(`The run did not finish: ${failure.message.split('\n')[0]}`)
   console.log(`Report: ${reportFile}`)
   keep = options.keep || failure !== undefined || problems.length > 0
-  if (keep) console.log(`Profiles kept in ${workDir}`)
-  if (failure) throw failure
-  return problems.length === 0 ? 0 : 1
+  if (keep && !interrupted) console.log(`Profiles kept in ${workDir}`)
+  return exitCodeOf({ copies, problems, failure })
 }
 
-try {
-  process.exitCode = await main()
-} catch (error) {
-  console.error(`The stress test did not finish: ${error.message}`)
-  process.exitCode = 2
+const giveUp = (error) => {
+  console.error(`The stress test could not run: ${error?.message ?? error}`)
+  process.exit(2)
 }
+// Playwright can reject outside any call this file awaits when an app dies while launching.
+process.on('uncaughtException', giveUp)
+process.on('unhandledRejection', giveUp)
+
+// Exits rather than waiting for the event loop to empty, which a stuck app would hold open.
+main().then((code) => process.exit(code), giveUp)

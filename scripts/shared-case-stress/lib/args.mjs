@@ -10,7 +10,8 @@ export const USAGE = `usage: pnpm stress:shared-case [options]
   --keep            keep the throwaway profiles; a run that finds problems always keeps them
   --out <dir>       where report.json goes (default: a new folder in the temporary directory)
 
-Exit codes: 0 no problems, 1 problems found, 2 the run could not start or finish.`
+Exit codes: 0 no problems; 1 problems found, a copy that died or did not open again included;
+2 the run could not start or finish.`
 
 const number = (name, text, { min, max, whole = true }) => {
   const value = text === undefined || text.trim() === '' ? NaN : Number(text)

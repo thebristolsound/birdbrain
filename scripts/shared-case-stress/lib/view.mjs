@@ -12,16 +12,18 @@ export async function readView(copy, caseId) {
     ])
     captures.push({ id, status: verification?.status })
     tags.push({ captureId: id, names: captureTags.map((tag) => tag.name) })
-    // The app gives a verdict on other members' pins only; the exported package covers its own.
+    // The app gives a verdict on other members' pins only, so a copy's own are checked where the
+    // others read them. Nobody reads the ones a revoked member adds afterwards.
     for (const pin of bundle.pins) pins.push({ id: pin.id, body: pin.body, signed: true })
     for (const other of bundle.others ?? [])
       for (const pin of other.pins)
         pins.push({ id: pin.id, body: pin.body, signed: other.verified })
   }
-  const notes = (await copy.api('notes.list', caseId)).map(({ id, title, body }) => ({
+  const notes = (await copy.api('notes.list', caseId)).map(({ id, title, body, captureId }) => ({
     id,
     title,
-    body
+    body,
+    captureId
   }))
   const manifest = await copy.api('manifest.snapshot', caseId)
   return {

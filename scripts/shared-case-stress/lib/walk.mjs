@@ -27,6 +27,18 @@ export function createWalk({ caseId, random, record }) {
   const own = (rows, copy) => [...rows].filter(([, row]) => row.by === copy.code)
   const heldCapture = async (copy) => pick(await copy.api('captures.list', caseId))
 
+  // The app also syncs by itself, so another member's deletion can take the Capture away between
+  // the choice and the write. Refusing that write is right; refusing any other is a problem.
+  async function onCapture(copy, capture, write) {
+    try {
+      return await write()
+    } catch (error) {
+      const held = await copy.api('captures.list', caseId)
+      if (held.some(({ id }) => id === capture.id)) throw error
+      return SKIPPED
+    }
+  }
+
   const actions = {
     async capture(copy, model) {
       const slug = `${copy.code}-page-${++serial}`
@@ -47,13 +59,11 @@ export function createWalk({ caseId, random, record }) {
       const title = `${copy.code} note ${number}`
       const body = `body ${number}`
       const capture = random() < 0.5 ? await heldCapture(copy) : undefined
-      const note = await copy.api('notes.create', {
-        caseId,
-        title,
-        body,
-        ...(capture ? { captureId: capture.id } : {})
-      })
-      model.notes.set(note.id, { title, body, by: copy.code })
+      const fields = { caseId, title, body, ...(capture ? { captureId: capture.id } : {}) }
+      const create = () => copy.api('notes.create', fields)
+      const note = capture ? await onCapture(copy, capture, create) : await create()
+      if (note === SKIPPED) return SKIPPED
+      model.notes.set(note.id, { title, body, captureId: capture?.id, by: copy.code })
       return title
     },
     async editNote(copy, model) {
@@ -78,7 +88,10 @@ export function createWalk({ caseId, random, record }) {
       if (!capture) return SKIPPED
       const name = pick(TAG_NAMES)
       const { id: tagId } = await copy.api('tags.findOrCreate', { name })
-      await copy.api('tags.addToCapture', { captureId: capture.id, tagId })
+      const added = await onCapture(copy, capture, () =>
+        copy.api('tags.addToCapture', { captureId: capture.id, tagId })
+      )
+      if (added === SKIPPED) return SKIPPED
       if (!model.tags.has(capture.id)) model.tags.set(capture.id, new Set())
       model.tags.get(capture.id).add(name)
       return `${name} on ${capture.title}`
@@ -87,8 +100,11 @@ export function createWalk({ caseId, random, record }) {
       const capture = await heldCapture(copy)
       if (!capture) return SKIPPED
       const body = `${copy.code} pin ${++serial}`
-      const { id } = await copy.api('annotations.upsertPin', { captureId: capture.id, body })
-      model.pins.set(id, { captureId: capture.id, body, by: copy.code })
+      const pin = await onCapture(copy, capture, () =>
+        copy.api('annotations.upsertPin', { captureId: capture.id, body })
+      )
+      if (pin === SKIPPED) return SKIPPED
+      model.pins.set(pin.id, { captureId: capture.id, body, by: copy.code })
       return `${body} on ${capture.title}`
     },
     async sync(copy) {
@@ -115,14 +131,15 @@ export function createWalk({ caseId, random, record }) {
     }
   }
 
-  // The victim is ended mid-sync, a moment picked anew each time. What the sync itself reports is
+  // The victim is ended mid-sync, a moment picked anew each time (a sync takes about 200 ms). What the sync itself reports is
   // moot, since the process that ran it is gone. Its earlier writes are all in the model: the app
   // accepted them, so they have to survive.
   async function kill(copy) {
-    const syncing = copy.api('sharing.syncNow', caseId).catch(() => {})
-    await copy.killAndRestart(Math.floor(random() * 120))
-    await syncing
+    // Recorded first, so a copy that does not start again still has the kill in its history.
     record({ copy: copy.code, action: 'kill', outcome: 'done' })
+    const syncing = copy.api('sharing.syncNow', caseId).catch(() => {})
+    await copy.killAndRestart(Math.floor(random() * 200))
+    await syncing
   }
 
   /**

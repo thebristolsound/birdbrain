@@ -8,12 +8,21 @@ const nothingFetched = (outcome) =>
   outcome.outcome === 'synced' && nothingReceived(outcome) && outcome.errors === 0
 
 /**
- * Whether a member turned the caller away. The app calls a session the other side ended `synced`
- * too, with that ending counted under `errors` and nothing received.
+ * Whether every other member answered one copy's sync and turned it away. The app calls a session
+ * the other side ended `synced` too, with that ending counted under `errors` and nothing received.
+ * A member that was not reached, or not asked, turned nobody away.
  */
-export function isRefused(outcome) {
-  if (outcome.outcome !== 'synced') return true
-  return outcome.errors > 0 && outcome.entries === 0 && nothingReceived(outcome)
+export function isTurnedAway(outcomes, expectedPeers) {
+  return (
+    outcomes.length === expectedPeers &&
+    outcomes.every(
+      (outcome) =>
+        outcome.outcome === 'synced' &&
+        outcome.errors > 0 &&
+        outcome.entries === 0 &&
+        nothingReceived(outcome)
+    )
+  )
 }
 
 /** Whether one copy reached every other member and fetched nothing. */

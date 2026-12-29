@@ -34,27 +34,43 @@ gh api --paginate "repos/$R/issues?state=closed&labels=agent-pr&per_page=100" \
   --jq '.[] | select(.pull_request) | .number'
 ```
 
-For each, read the final pre-pass verdict and whether a record exists. Each command prints one line
-per match, oldest first, across every page of comments:
+For each, read when it merged, the pre-pass result at its head, and whether a record exists.
+The comment queries print one line per match, oldest first, across every page:
 
 ```shell
-# Verdicts, by heading. The last line is the final verdict.
+# Merge time, or `not-merged`, then the head.
+gh api "repos/$R/pulls/<n>" --jq '[.merged_at // "not-merged", .head.sha] | join(" ")'
+# Pre-pass statuses on that head, newest first. The two accounts are the ones that post a verdict;
+# the seeding workflow's `Not an agent PR` success is not one.
+gh api --paginate "repos/$R/commits/<head>/statuses?per_page=100" \
+  --jq '.[] | select(.context == "agent/pre-pass")
+    | select(.creator.login | IN("thebristolsound", "birdbrain-agent"))
+    | [.created_at, .state, .description] | join(" ")'
+# Verdicts, by heading.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0:8])
+  --jq '.[] | .created_at as $t | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0:8])
     | select(.[0]|test("^(\\*\\*|#{1,3} )`?((Second )?pre-pass|Review verdict|Reviewer (pre|re)-pass|agent/pre-pass)"; "i"))
-    | [.[0], (.[1:]|map(select(test("Verdict:"; "i")))|.[0] // "")] | join(" ") | .[0:240]'
+    | [$t, .[0], (.[1:]|map(select(test("Verdict:"; "i")))|.[0] // "")] | join(" ") | .[0:260]'
 # Override records. No output means there is none.
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | select(test("Override record"))'
+  --jq '.[] | .created_at as $t | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0])
+    | select(test("Override record")) | [$t, .] | join(" ")'
 ```
 
-Check that each command exited 0 before reading its output as an absence. When the last verdict line
-says neither `request changes` nor an approval, or a merged PR prints no verdict, read its comments
-by hand.
+Check that each command exited 0 before reading its output as an absence. On a merged PR, ignore
+every status and verdict later than the merge time, because the merge did not override it. Then
+take the first row that matches:
 
-Debt exists when the PR merged, the final verdict is `request changes`, and no record
-is printed. Report anything else and stop — a PR that merged on an approving verdict needs no
-record, and one that already has a record needs no second.
+| What is left | Result |
+| --- | --- |
+| A record posted after the last `request changes` verdict | No debt. It needs no second. |
+| The newest status is `success` | No debt. An approval can carry forward as a status with no new comment (ADR-0021). |
+| The newest status is `failure`, and its description does not start with `Dispatch run ended` | Debt. |
+| No status, and the last verdict approves | No debt. |
+| Anything else, such as no status and a last verdict of `request changes`, or no verdict | Unclear. GitHub returns no statuses for some older heads, so a later approval may be missing. Read the comments by hand, and report the PR as unclear when they do not settle it. |
+
+Continue for a PR with debt, and for an unmerged PR the maintainer is about to merge over a
+`failure`. Report anything else and stop.
 
 ## 2. Enumerate the findings
 
@@ -125,8 +141,8 @@ The record must satisfy the hygiene check mechanically, so these are not stylist
 Post with `gh pr comment <n> --body-file <path>` — a file, never an inline `--body`, so the
 markdown survives — after `.claude/skills/post-comment/scripts/check.sh <path>` exits 0.
 
-Then verify it landed and conforms: run step 1's override record query again. It prints the first
-line of the record you posted.
+Then verify it landed and conforms: run step 1's override record query again. It prints the time
+and the first line of the record you posted.
 
 ## What this skill will not do
 

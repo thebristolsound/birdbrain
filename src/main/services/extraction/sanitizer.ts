@@ -41,11 +41,6 @@ export function sanitizeHtml(html: string): SanitizedHtml {
 
   // Remove noise subtrees
   $('script, style, svg, template, noscript, iframe').remove()
-  // Remove HTML comments
-  $('*')
-    .contents()
-    .filter((_, el) => el.type === 'comment')
-    .remove()
 
   // Harvest attrs
   const hrefs: string[] = []
@@ -94,7 +89,8 @@ export function sanitizeHtml(html: string): SanitizedHtml {
     if (filtered) keep(actions, filtered)
   })
 
-  // Extract visible text
+  // Extract visible text. `.text()` leaves comments out, and the reads above select only
+  // elements, so no step removes them.
   const bodyEl = $('body')
   const rawText = bodyEl.length ? bodyEl.text() : $.root().text()
   const text = rawText.replace(/[\s\u00a0]+/g, ' ').trim()

@@ -1,3 +1,4 @@
+import { app } from 'electron'
 import type { WaybackSnapshot, WaybackLookupResult } from '@shared/types'
 
 export type { WaybackSnapshot, WaybackLookupResult }
@@ -11,6 +12,21 @@ export type { WaybackSnapshot, WaybackLookupResult }
 // the target URL to a third party) and never alters the capture hash chain.
 
 const CDX_BASE = 'https://web.archive.org/cdx/search/cdx'
+
+// The replay e2e spec answers the lookup from a fixture on 127.0.0.1, so that it does not depend
+// on archive.org. Only an unpackaged build reads this switch, so no installed copy of
+// Birdbrain can turn it on (ruling on #862). A value that is not a plain
+// `http://127.0.0.1:<port>/<path>` is ignored. It moves the query alone: a result still names
+// its snapshots at web.archive.org.
+export const E2E_CDX_BASE_SWITCH = 'BIRDBRAIN_E2E_CDX_BASE'
+
+function cdxBase(): string {
+  if (app?.isPackaged !== false) return CDX_BASE
+  const value = process.env[E2E_CDX_BASE_SWITCH] ?? ''
+  const isLoopback = /^http:\/\/127\.0\.0\.1:\d+\/[^\s?#]*$/.test(value) && URL.canParse(value)
+  return isLoopback ? value : CDX_BASE
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000
 const DEFAULT_LIMIT = 200
 
@@ -53,7 +69,7 @@ function buildCdxUrl(url: string, limit: number, captureTimestamp: string): stri
     params.set('sort', 'closest')
     params.set('closest', closest)
   }
-  return `${CDX_BASE}?${params.toString()}`
+  return `${cdxBase()}?${params.toString()}`
 }
 
 export async function lookupSnapshots(

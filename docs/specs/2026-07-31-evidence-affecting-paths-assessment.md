@@ -543,7 +543,7 @@ records state.
 | `src/shared/schemas.ts` | advisory | Zod validation at trust boundaries (upload, manifest entry, settings) |
 | `src/shared/constants.ts` | advisory | Manifest filename/schema version, TSA URL, size caps, default analysis prompt |
 | `src/main/services/settings.ts` | advisory | Persists TSA URL, operator identity, capture prefs, key encryption |
-| `src/main/services/waybackMachine.ts` | blocking | Corroboration lookups pinned as evidence references |
+| `src/main/services/waybackMachine.ts` | blocking | Corroboration lookups pinned as evidence references, and holds the test-only switch for the lookup's address, which a packaged build ignores (#862) |
 
 ### Software distribution
 

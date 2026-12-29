@@ -314,7 +314,8 @@ describe('activityRepo.listRecentActivity', () => {
     })
   })
 
-  // Inside the bounded subquery the count would run for every Capture the source reads.
+  // Inside the bounded subquery, a plan that sorts the source would run the count for more
+  // Captures than fit the limit.
   it('counts matches only for the Captures that fit the limit', () => {
     const matches = readOf(recentActivityPlan(3), 'LEFT', 'm')
 

@@ -37,7 +37,8 @@ interface ActivityRow {
 // refetch.
 //
 // The match count sits outside the captures source's LIMIT, so it runs once per
-// listed Capture. Inside, it would run for every Capture the source reads.
+// Capture that fits the limit, whatever plan SQLite picks. Inside, a plan that
+// sorts the source would run it for more Captures than that.
 const RECENT_ACTIVITY_SQL = `
   SELECT
     r.*,

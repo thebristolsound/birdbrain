@@ -81,7 +81,7 @@ describe('toolReportOutcome (decision 3)', () => {
     })
     expect(outcome(refused('unknown-format'))).toEqual({
       place: 'properties',
-      reason: 'No adapter reads this format. Birdbrain reads Maigret JSON and Sherlock CSV.'
+      reason: "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
     })
   })
 

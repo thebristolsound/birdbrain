@@ -576,7 +576,7 @@ test.describe('Recapture on a Persona session', () => {
     await expect(picker).toHaveValue('none')
     await picker.selectOption({ label: 'Harbor Desk' })
     await expect(page.getByTestId('add-urls-persona-consequence')).toContainText(
-      'Harbor Desk’s cookies'
+      'the cookies Harbor Desk holds for it'
     )
     await page.click('[data-testid="add-urls-submit"]')
 
@@ -630,7 +630,8 @@ test.describe('Recapture on a Persona session', () => {
     )
     await dialog.getByRole('radio', { name: /^Harbor Desk/ }).check()
     await expect(dialog.getByTestId('recapture-persona-consequence')).toHaveText(
-      '127.0.0.1 receives Harbor Desk’s cookies, and a sent request cannot be taken back.'
+      'Each site, and any site it embeds or redirects to, can receive the cookies Harbor Desk ' +
+        'holds for it. A sent request cannot be taken back.'
     )
     await dialog.getByRole('button', { name: 'Recapture as Harbor Desk' }).click()
     await expect(dialog.getByTestId('recapture-persona-result')).toHaveText(

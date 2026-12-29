@@ -30,5 +30,26 @@ export function elementsSearched(run: () => unknown): number {
   return searched
 }
 
+/**
+ * How many elements `run` copies with `Array.prototype.concat`, the added ones not counted. A list
+ * built by a `concat` for each item is copied whole each time, so the count grows with the square
+ * of the list. Kept apart from `elementsSearched`, whose callers hold it to fixed bounds.
+ */
+export function elementsCopiedByConcat(run: () => unknown): number {
+  const proto = Array.prototype
+  const { concat } = proto
+  let copied = 0
+  proto.concat = function (this: unknown[], ...items: unknown[]) {
+    copied += this.length
+    return concat.apply(this, items)
+  } as typeof concat
+  try {
+    run()
+  } finally {
+    proto.concat = concat
+  }
+  return copied
+}
+
 /** Ordinary markup that parses to more nodes than one page may hold (`MAX_PAGE_NODES`). */
 export const pagePastNodeLimit = (): string => '<br>x'.repeat(500_001)

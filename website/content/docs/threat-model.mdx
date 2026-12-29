@@ -264,11 +264,14 @@ An evidence package encloses the Case's whole Manifest, so a package of one tag'
 Captures also names the Personas of the Captures it leaves out.
 
 The label is the one the Persona had when the background render started or the
-browser was launched; renaming the Persona changes no earlier entry. The id never changes and is the same in every
-Case on the installation, so anyone who holds two packages can link them by it,
-also after a rename. Two packages that name different Personas can be linked too,
-because the Certification of each prints the installation id and the fingerprint
-of the signing key.
+browser was launched; renaming the Persona changes no earlier entry. The id
+never changes and is the same in every Case on the installation, so anyone who
+holds two packages can link them by it, also after a rename. Two packages that
+name different Personas can be linked too, because the Certification of each
+prints the installation id and the fingerprint of the signing key.
+
+A database backup copies the app's whole database, so it holds the id, label,
+and notes of every Persona in the app, deleted ones included.
 
 The browser stores themselves are in no evidence package, case archive, or
 database backup.

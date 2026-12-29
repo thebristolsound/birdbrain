@@ -130,7 +130,6 @@ export async function serve(table, offline, pairing) {
     table,
     port: server.address().port,
     unknown,
-    requested,
     // Requests answered before this were served the other table, so they say nothing of this one.
     override(table) {
       served.table = table

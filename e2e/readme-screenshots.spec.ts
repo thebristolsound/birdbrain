@@ -471,15 +471,16 @@ test.describe('README screenshots', () => {
     await page.getByTestId('custody-section-toggle').click()
     await expect(page.getByTestId('custody-section-body')).toBeVisible()
 
-    // Verify every capture first so status chips read "Verified" everywhere.
+    // Verify every capture first so status chips read "Matches the recorded hash" everywhere.
     const itemCount = await page.getByTestId('capture-item').count()
     for (let i = 0; i < itemCount; i++) {
       await page.getByTestId('capture-item').nth(i).click()
       await page.getByTestId('forensics-reverify-btn').waitFor({ timeout: 10000 })
       await page.getByTestId('forensics-reverify-btn').click()
-      await expect(page.getByTestId('forensics-chain-status-label')).toHaveText('Verified', {
-        timeout: 10000
-      })
+      await expect(page.getByTestId('forensics-chain-status-label')).toHaveText(
+        'Matches the recorded hash',
+        { timeout: 10000 }
+      )
     }
 
     await page
@@ -527,9 +528,10 @@ test.describe('README screenshots', () => {
 
     // --- 3. Verify: chain of custody (clean capture, no annotations) -------
     await page.getByTestId('capture-item').filter({ hasText: 'Contact and Pay' }).first().click()
-    await expect(page.getByTestId('forensics-chain-status-label')).toHaveText('Verified', {
-      timeout: 10000
-    })
+    await expect(page.getByTestId('forensics-chain-status-label')).toHaveText(
+      'Matches the recorded hash',
+      { timeout: 10000 }
+    )
     await page.waitForTimeout(800)
     await shootBothThemes(page, 'screenshot-verify')
 

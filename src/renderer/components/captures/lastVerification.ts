@@ -1,4 +1,8 @@
 import type { Capture } from '@shared/types'
+import {
+  getProvenanceColor,
+  type ProvenanceStatus
+} from '@renderer/components/captures/getProvenanceColor'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
 
 type StoredVerification = Pick<Capture, 'lastVerifiedStatus' | 'lastVerifiedAt'>
@@ -16,4 +20,11 @@ export function lastVerificationLine(capture: StoredVerification): string | null
 export function withLastVerification(label: string, capture: StoredVerification): string {
   const line = lastVerificationLine(capture)
   return line ? `${label}. ${line}` : label
+}
+
+/** The label for a place that shows no time for the check, where a pass is worded as a past result. */
+export function undatedStatusLabel(status: ProvenanceStatus): string {
+  return status === 'verified'
+    ? 'Matched the recorded hash when last checked'
+    : getProvenanceColor(status).label
 }

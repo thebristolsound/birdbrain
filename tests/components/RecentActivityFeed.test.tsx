@@ -97,10 +97,29 @@ describe('RecentActivityFeed', () => {
     renderFeed([captureEvent, noteEvent])
 
     const dots = await screen.findAllByTestId('recent-activity-provenance')
-    expect(dots[0].getAttribute('title')).toBe('Verified')
+    expect(dots[0].getAttribute('title')).toBe('Matched the recorded hash when last checked')
     expect(dots[0].className).toContain('bg-emerald-400')
     expect(dots[1].getAttribute('title')).toBeNull()
     expect(dots[1].className).toContain('bg-transparent')
+  })
+
+  it('names a failed chain check on a capture row', async () => {
+    renderFeed([{ ...captureEvent, lastVerifiedStatus: 'chain-broken' }])
+
+    const dot = await screen.findByTestId('recent-activity-provenance')
+    expect(dot.getAttribute('title')).toBe('Chain check failed')
+    expect(dot.className).toContain('bg-red-400')
+  })
+
+  it.each([
+    [undefined, 'Not verified'],
+    ['legacy', 'Legacy HTML'],
+    ['verifier-too-old', 'Verifier too old']
+  ] as const)('does not say that a capture row with status %s matched', async (status, label) => {
+    renderFeed([{ ...captureEvent, lastVerifiedStatus: status }])
+
+    const dot = await screen.findByTestId('recent-activity-provenance')
+    expect(dot.getAttribute('title')).toBe(label)
   })
 
   it('shows the empty state once the query resolves with nothing', async () => {

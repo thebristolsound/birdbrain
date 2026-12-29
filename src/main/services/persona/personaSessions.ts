@@ -169,19 +169,19 @@ export interface ClearPersonaDeps extends PersonaSessionDeps {
   removeBrowserProfiles?: (sessionDataPath: string, personaId: string) => void
 }
 
-// Clearing the partition is the security action and always runs first
-// (ADR-0030): a delete that soft-deleted the row and then failed to clear
-// would hide a Persona whose cookies were still on disk. The launched
-// browser's profiles go next, before the soft delete, so a failed removal
-// leaves the row live too. Nothing here refuses the delete: the delete
-// handler refuses one whose Persona's browser is launched before anything
-// changes, and holds every launch off the Persona until this settles.
+// The launched browser's profiles go first, by the maintainer's ruling on
+// #2451: their removal is the step that can be refused, by a browser that
+// holds one, and a failure there must leave the imported cookies. The soft
+// delete goes last: a hidden Persona whose cookies are still on disk is the
+// worse outcome. The delete handler refuses one whose Persona's browser is
+// launched before anything changes, and holds every launch off the Persona
+// until this settles.
 export function clearPersona(personaId: string, deps: ClearPersonaDeps = {}): Promise<boolean> {
   const { removeBrowserProfiles = removePersonaProfiles } = deps
   return serialised(personaId, async () => {
     if (!personaRepo.getPersona(personaId)) return false
-    await resolveSession(personaId, deps).clearStorageData()
     removeBrowserProfiles(deps.sessionDataPath ?? app.getPath('sessionData'), personaId)
+    await resolveSession(personaId, deps).clearStorageData()
     return personaRepo.softDeletePersona(personaId)
   })
 }

@@ -74,6 +74,11 @@ describe('parseIncludeList', () => {
     expect(matchEntry(entries, 'src/renderer/components/signals/AutoCaptureCard.tsx')).toBeNull()
   })
 
+  it('matches the trusted-time wording registered on 2026-12-29', () => {
+    const entries: Entry[] = loadIncludeList()
+    expect(matchEntry(entries, 'src/shared/trustedTimeDisclosure.ts')?.tier).toBe('blocking')
+  })
+
   it('records the two carve-outs left off the include list on the exclusion list', () => {
     const markdown = readFileSync(INCLUDE_LIST_DOC, 'utf8')
     const start = markdown.indexOf('\n## Notable exclusions')

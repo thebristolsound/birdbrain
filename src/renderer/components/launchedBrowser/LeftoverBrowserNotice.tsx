@@ -32,8 +32,8 @@ export function LeftoverBrowserNotice() {
       <div className="flex items-center gap-1.5">
         <span className="font-semibold text-text-primary">
           {single
-            ? 'An old launched browser is still open'
-            : `${leftovers.length} old launched browsers are still open`}
+            ? 'An old launched browser may still be open'
+            : `${leftovers.length} old launched browsers may still be open`}
         </span>
         <InfoTip
           text={
@@ -46,7 +46,7 @@ export function LeftoverBrowserNotice() {
         />
       </div>
       <p className="text-text-muted">
-        {names}. Close {single ? 'that browser' : 'those browsers'}, then select Check again.
+        {names}. Close {single ? 'that browser if it is open' : 'those browsers if they are open'}.
       </p>
       <div className="mt-1.5 flex gap-1.5">
         <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>

@@ -46,25 +46,25 @@ function row(label: string) {
 afterEach(cleanup)
 
 describe('FoundBrowsers', () => {
-  it('shows no version for a browser Birdbrain has not launched', async () => {
+  it('shows a browser with no version recorded', async () => {
     mount({ list: vi.fn(async () => [BRAVE]) })
     await screen.findByText('Brave')
     const brave = row('Brave')
-    expect(within(brave).getByText('not launched yet')).toBeDefined()
+    expect(within(brave).getByText('no version recorded')).toBeDefined()
     expect(brave.textContent).not.toMatch(/\d+\.\d+/)
+    expect(screen.getByRole('region', { name: 'Browsers for a Capture Session' }).textContent).toBe(
+      'Browsers for a Capture SessionBraveno version recordedChoose an executable…'
+    )
+    expect(screen.queryByRole('img')).toBeNull()
   })
 
-  it('shows the version from the last launch, and says so', async () => {
+  it('shows the last version recorded, and says so', async () => {
     mount({ list: vi.fn(async () => [CHROME]) })
     await screen.findByText('Google Chrome')
     const chrome = row('Google Chrome')
     expect(within(chrome).getByText('149.0.7827.55')).toBeDefined()
-    expect(within(chrome).getByText('from its last launch')).toBeDefined()
-    expect(
-      within(chrome).getByRole('img', {
-        name: 'The version Google Chrome reported at the last launch that passed its checks.'
-      })
-    ).toBeDefined()
+    expect(within(chrome).getByText('last version recorded')).toBeDefined()
+    expect(within(chrome).queryByRole('img')).toBeNull()
   })
 
   it('shows the path of the executable the Operator chose', async () => {
@@ -132,7 +132,7 @@ describe('FoundBrowsers', () => {
 
   it('shows on load why the saved choice is not listed', async () => {
     const message =
-      '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not support yet. ' +
+      '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not run. ' +
       'It runs Google Chrome, Brave and Chromium.'
     mount({ list: vi.fn(async () => [CHROME]), chosenRefusal: vi.fn(async () => message) })
     expect((await screen.findByRole('alert')).textContent).toBe(message)

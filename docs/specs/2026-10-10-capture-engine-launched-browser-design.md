@@ -21,6 +21,13 @@ middle-click), one adds a requirement (a service worker attaches twice), and one
 worker belongs to no tab). Merging the change that folded them in is the maintainer's ruling;
 "Probe findings on attach" under [Decisions and rulings](#decisions-and-rulings) gives each.
 
+**Amended 2026-12-27 by the maintainer's ruling on
+[#2451](https://github.com/thebristolsound/birdbrain/issues/2451):** deleting a Persona removes its
+browser profiles first, then clears the partition, then hides the Persona. When the profiles cannot
+be removed, the imported cookies stay and the Persona stays listed. Its running jobs are recorded as
+stopped for a deleted Persona only after all three succeed. "Deleting a Persona deletes its browser
+profiles" says so.
+
 **Decisions this rests on:**
 [ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) (the app acquires,
 the extension is a Companion; this stage is the second step of its order of work),
@@ -759,11 +766,12 @@ Serves E5, S2, S3.
   at startup, the way the background renderer uses a fresh `recapture-<uuid>` partition per
   render. If the Operator signs in by hand there, no Persona is recorded, and the record still
   shows that a `Cookie` header was sent, with its value replaced (ADR-0036).
-- **Deleting a Persona deletes its browser profiles** after clearing the partition, in the same
-  serialized step as `clearPersona` (`personaSessions.ts:113-119`), before the soft delete
-  (ADR-0030:43-45). While the Persona's browser runs, Birdbrain asks the Operator to end the
-  Capture Session first. A `launched-browsers/persona-*` folder whose Persona row is gone stays in
-  place, and no sweep removes it (#1628). A control to clear one by hand is a later change (#2637).
+- **Deleting a Persona deletes its browser profiles** before clearing the partition and before the
+  soft delete, in the same serialized step, `clearPersona` in `personaSessions.ts` (ADR-0030,
+  "Deletion is soft"; #2451). A removal that fails leaves the cookies and the Persona. While the
+  Persona's browser runs, Birdbrain asks the Operator to end the Capture Session first. A
+  `launched-browsers/persona-*` folder whose Persona row is gone stays in place, and no sweep
+  removes it (#1628). A control to clear one by hand is a later change (#2637).
 - **Browser profiles stay out of exports.** No browser profile is part of an Evidence Package, a
   Case Archive, or a database snapshot.
 - **What is not isolated.** Two Personas share the machine (screen, fonts, hardware, time zone),

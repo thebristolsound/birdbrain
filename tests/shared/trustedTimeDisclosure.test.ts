@@ -49,13 +49,15 @@ describe('trusted-time disclosure vocabulary (#519)', () => {
     expect(who).not.toContain('configured')
   })
 
-  // #1169. The not-contacted note sits under the endpoint in the packaged
+  // #1169. The switched-off note sits under the endpoint in the packaged
   // documents' configured-authority field, so it has to be a statement about this
   // installation's configuration and nothing else. A package can hold tokens
   // obtained before the operator switched timestamping off, so any claim here
   // about what was or was not submitted would be false for that package.
   it('says only that the installation switched it off, never what was submitted', () => {
     expect(TRUSTED_TIME_AUTHORITY_NOT_CONTACTED).toContain('switched off for this installation')
+    // The setting can change later, so the note says when it was so.
+    expect(TRUSTED_TIME_AUTHORITY_NOT_CONTACTED).toMatch(/when this was generated$/)
     expect(TRUSTED_TIME_AUTHORITY_NOT_CONTACTED).not.toMatch(/submitted|sent|requested|no capture/i)
     // The note carries no identity of its own; the endpoint above it is the only
     // authority the field names.

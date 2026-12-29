@@ -26,16 +26,17 @@ describe('LeftoverBrowserNotice', () => {
     const checkLeftovers = vi.fn(async () => [])
     mount(checkLeftovers)
     await waitFor(() => expect(checkLeftovers).toHaveBeenCalledOnce())
-    expect(screen.queryByText(/still open/)).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it('names a throwaway profile and says what to do, without refusing a launch', async () => {
     mount(async () => [THROWAWAY])
     const notice = await screen.findByRole('status')
-    expect(notice.textContent).toContain('An old launched browser is still open')
+    expect(notice.textContent).toContain('An old launched browser may still be open')
     expect(notice.textContent).toContain(
-      'Google Chrome on a throwaway browser profile. Close that browser, then select Check again.'
+      'Google Chrome on a throwaway browser profile. Close that browser if it is open.'
     )
+    expect(notice.textContent).not.toContain('Check again.')
     expect(
       screen.getByRole('img', {
         name:
@@ -50,15 +51,16 @@ describe('LeftoverBrowserNotice', () => {
     mount(async () => [{ label: 'Brave', profile: 'persona' }])
     const notice = await screen.findByRole('status')
     expect(notice.textContent).toContain(
-      "Brave on a Persona's browser profile. Close that browser, then select Check again."
+      "Brave on a Persona's browser profile. Close that browser if it is open."
     )
   })
 
   it('counts more than one', async () => {
     mount(async () => [THROWAWAY, { label: 'Chromium', profile: 'session' }])
     const notice = await screen.findByRole('status')
-    expect(notice.textContent).toContain('2 old launched browsers are still open')
+    expect(notice.textContent).toContain('2 old launched browsers may still be open')
     expect(notice.textContent).toContain('Chromium on a throwaway browser profile.')
+    expect(notice.textContent).toContain('Close those browsers if they are open.')
   })
 
   it('checks again and goes once the browser has closed', async () => {

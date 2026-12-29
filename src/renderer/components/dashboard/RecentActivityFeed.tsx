@@ -9,6 +9,7 @@ import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { ReadFailed, failedRead } from '@renderer/components/ui'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
+import { undatedStatusLabel } from '@renderer/components/captures/lastVerification'
 import { getCaseTypeStyle } from '@renderer/components/dashboard/caseTypeStyle'
 import { useAppStore } from '@renderer/stores/appStore'
 
@@ -49,7 +50,7 @@ function ActivityRow({ event, now, onOpen }: ActivityRowProps) {
         {event.caseName}
       </span>
       <span
-        title={provenance?.label}
+        title={event.kind === 'capture' ? undatedStatusLabel(event.lastVerifiedStatus) : undefined}
         data-testid="recent-activity-provenance"
         className={`h-1.5 w-1.5 shrink-0 rounded-full ${provenance ? provenance.dot : 'bg-transparent'}`}
       />

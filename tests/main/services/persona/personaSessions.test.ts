@@ -11,6 +11,7 @@ import {
 } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import type { Session } from 'electron'
 
 // A fake Chromium cookie store per partition: `set` records what Electron
 // would be handed and `get` reads it back, so the fields the import maps can
@@ -440,7 +441,7 @@ describe('clearPersona', () => {
 describe('clearPersona and the launched browser profiles', () => {
   const live = (id: string) => getPersona(id) !== undefined
 
-  it("removes the Persona's launched-browsers folder after the partition clear, before the soft delete", async () => {
+  it("removes the Persona's launched-browsers folder before the partition clear and the soft delete", async () => {
     const p = createPersona({ label: 'profiled' })
     await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
     const { profileDir } = openPersonaProfile(userData, p.id, 'chrome')
@@ -453,7 +454,8 @@ describe('clearPersona and the launched browser profiles', () => {
       }
     })
     expect(result).toBe(true)
-    expect(seen).toEqual([{ cleared: [partitionForPersona(p.id)], live: true, folder: true }])
+    expect(seen).toEqual([{ cleared: [], live: true, folder: true }])
+    expect(ctl.cleared).toEqual([partitionForPersona(p.id)])
     expect(existsSync(join(userData, 'launched-browsers', `persona-${p.id}`))).toBe(false)
     expect(live(p.id)).toBe(false)
   })
@@ -467,8 +469,9 @@ describe('clearPersona and the launched browser profiles', () => {
     expect(existsSync(join(userData, 'launched-browsers', `persona-${p.id}`))).toBe(false)
   })
 
-  it('keeps the row live when the folder cannot be removed', async () => {
+  it('keeps the cookies and the row when the folder cannot be removed', async () => {
     const p = createPersona({ label: 'stuck' })
+    await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
     const { profileDir } = openPersonaProfile(userData, p.id, 'chrome')
     const busy = new Error('EBUSY: resource busy or locked')
     const deleting = clearPersona(p.id, {
@@ -478,9 +481,49 @@ describe('clearPersona and the launched browser profiles', () => {
       }
     })
     await expect(deleting).rejects.toBe(busy)
-    expect(ctl.cleared).toEqual([partitionForPersona(p.id)])
+    expect(ctl.cleared).toEqual([])
+    expect(await cookiesOn(p.id)).toHaveLength(3)
     expect(existsSync(profileDir)).toBe(true)
     expect(listPersonas().map(({ id }) => id)).toEqual([p.id])
+  })
+
+  it('keeps the cookies and the row when the clear fails, and a second delete finishes', async () => {
+    const p = createPersona({ label: 'unclearable' })
+    await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
+    const { profileDir } = openPersonaProfile(userData, p.id, 'chrome')
+    const broke = new Error('clear broke')
+    const failing = {
+      clearStorageData: () => Promise.reject(broke)
+    } as unknown as Session
+
+    await expect(
+      clearPersona(p.id, { ...underUserData(), fromPartition: () => failing })
+    ).rejects.toBe(broke)
+    expect(existsSync(profileDir)).toBe(false)
+    expect(await cookiesOn(p.id)).toHaveLength(3)
+    expect(listPersonas().map(({ id }) => id)).toEqual([p.id])
+
+    await expect(clearPersona(p.id, underUserData())).resolves.toBe(true)
+    expect(await cookiesOn(p.id)).toEqual([])
+    expect(live(p.id)).toBe(false)
+  })
+
+  it('keeps the row listed when only the soft delete fails, and a second delete finishes', async () => {
+    const p = createPersona({ label: 'unhideable' })
+    await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
+    const { profileDir } = openPersonaProfile(userData, p.id, 'chrome')
+    getDb().exec(`CREATE TEMP TRIGGER refuse_soft_delete BEFORE UPDATE OF deleted_at ON personas
+      BEGIN SELECT RAISE(ABORT, 'soft delete refused'); END`)
+
+    await expect(clearPersona(p.id, underUserData())).rejects.toThrow('soft delete refused')
+    // Both earlier steps ran, so a row hidden before either of them would show here.
+    expect(existsSync(profileDir)).toBe(false)
+    expect(await cookiesOn(p.id)).toEqual([])
+    expect(listPersonas().map(({ id }) => id)).toEqual([p.id])
+
+    getDb().exec('DROP TRIGGER refuse_soft_delete')
+    await expect(clearPersona(p.id, underUserData())).resolves.toBe(true)
+    expect(live(p.id)).toBe(false)
   })
 })
 

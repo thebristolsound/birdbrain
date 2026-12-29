@@ -447,7 +447,8 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                   >
                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
                     <span>
-                      Demonstration Case: fixture data, not evidence. The package says so.
+                      Demonstration Case: the Captures it was seeded with are fixture data, not
+                      evidence. An Evidence Package and a Working Copy say so.
                     </span>
                   </p>
                 )}

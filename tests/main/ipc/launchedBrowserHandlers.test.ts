@@ -178,7 +178,7 @@ describe('launchedBrowserHandlers', () => {
     const edgePath = executable('msedge')
     settings.setLaunchedBrowserExecutable(edgePath)
     expect(handlers['launchedBrowser:chosenRefusal'](caller)).toBe(
-      `${edgePath} is Microsoft Edge, which Birdbrain does not support yet. ` +
+      `${edgePath} is Microsoft Edge, which Birdbrain does not run. ` +
         'It runs Google Chrome, Brave and Chromium.'
     )
     const listed = await handlers['launchedBrowser:list'](caller)
@@ -306,7 +306,10 @@ describe('launchedBrowserHandlers', () => {
         handlers['launchedBrowser:launch'](caller, path as string, PIPE)
       ).catch((e: unknown) => e)
       expect(err).toBeInstanceOf(IpcFailure)
-      expect(err).toMatchObject({ code: 'BROWSER_NOT_FOUND' })
+      expect(err).toMatchObject({
+        code: 'BROWSER_NOT_FOUND',
+        message: 'Birdbrain no longer finds that browser. Choose it again in Settings → Capture.'
+      })
     }
     expect(service.launch).not.toHaveBeenCalled()
   })
@@ -364,7 +367,7 @@ describe('launchedBrowserHandlers', () => {
     ).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(IpcFailure)
     expect(err).toMatchObject({ code: 'NO_OPERATOR_NAME' })
-    expect((err as Error).message).toContain('Operator name required')
+    expect((err as Error).message).toBe('No Operator name. Set one in Settings → Operator.')
     expect(launch).not.toHaveBeenCalled()
     expect(sessionService.snapshot().sessionActive).toBe(false)
   })

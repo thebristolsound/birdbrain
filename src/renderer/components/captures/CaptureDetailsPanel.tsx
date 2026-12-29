@@ -331,7 +331,7 @@ export function CaptureDetailsPanel({
     >
       {/* Header: title + provenance chip + actions menu */}
       <section className="border-b border-border px-5 py-4 [&:last-child]:border-b-0">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold tracking-tight text-text-primary">Capture</h2>
           {capture.exhibitCitation && author ? (
             <MemberCodeChip
@@ -358,7 +358,7 @@ export function CaptureDetailsPanel({
             <ShieldCheck className={`h-3 w-3 ${provenance.text}`} />
             <span
               data-testid="capture-details-provenance-label"
-              className={`text-[11px] font-semibold ${provenance.text}`}
+              className={`whitespace-nowrap text-[11px] font-semibold ${provenance.text}`}
             >
               {provenance.label}
             </span>

@@ -78,7 +78,7 @@ export function ExtensionBanner({ connected, versions = null }: ExtensionBannerP
               />
               <span>
                 <SignalText
-                  text={`The extension's version does not match this app. Reload it at ${EXTENSIONS_PAGE} to run the copy this app installed.`}
+                  text={`The extension's version does not match this app. Reload it at ${EXTENSIONS_PAGE}. If the versions still differ, load the extension folder below, then remove any other Birdbrain entry.`}
                 />
               </span>
             </p>

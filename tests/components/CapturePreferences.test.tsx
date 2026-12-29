@@ -113,7 +113,7 @@ describe('CapturePreferences launched browsers', () => {
 
   it('holds the launched browsers group', async () => {
     renderPanel()
-    expect(screen.getByText('Launched browsers')).toBeDefined()
+    expect(screen.getByText('Browsers for a Capture Session')).toBeDefined()
     expect(await screen.findByText(/found no supported browser/)).toBeDefined()
   })
 })

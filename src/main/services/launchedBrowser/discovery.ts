@@ -224,8 +224,7 @@ export function checkChosenExecutable(
       ok: false,
       code: 'unsupported',
       message:
-        `${executablePath} is Microsoft Edge, which Birdbrain does not support yet. ` +
-        BROWSERS_IT_RUNS
+        `${executablePath} is Microsoft Edge, which Birdbrain does not run. ` + BROWSERS_IT_RUNS
     }
   }
   const start = fs.isExecutableFile(executablePath) ? fs.readStart(executablePath, 2) : null

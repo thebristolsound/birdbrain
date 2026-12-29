@@ -463,13 +463,11 @@ function andList(items: readonly string[]): string {
 function fixedKeyWarning(personaLabel: string, profileLabels: readonly string[]): string {
   const profiles =
     profileLabels.length === 0
-      ? 'launched browser profile stores'
-      : profileLabels.length === 1
-        ? `${profileLabels[0]} profile stores`
-        : `${andList(profileLabels)} profiles store`
+      ? 'launched browser profile'
+      : `${andList(profileLabels)} profile${profileLabels.length === 1 ? '' : 's'}`
   return (
-    `The keyring on this computer was locked, so ${personaLabel}'s ${profiles} cookies under a ` +
-    'key every copy of Chrome knows.'
+    'Birdbrain could not use a system keyring, so another program running as you may be able to ' +
+    `read the cookies in ${personaLabel}'s ${profiles}.`
   )
 }
 

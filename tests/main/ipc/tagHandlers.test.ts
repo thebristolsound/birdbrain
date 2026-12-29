@@ -21,6 +21,14 @@ const NoteNotFoundError = vi.hoisted(
       }
     }
 )
+const TagNotFoundError = vi.hoisted(
+  () =>
+    class extends Error {
+      constructor(id: string) {
+        super(`Tag ${id} not found`)
+      }
+    }
+)
 const PersonaNotFoundError = vi.hoisted(
   () =>
     class extends Error {
@@ -43,7 +51,6 @@ const tagRepo = vi.hoisted(() => ({
   getTagUsageCountsForCase: vi.fn(),
   getTagCaptureMatrix: vi.fn(),
   getCapturesWithAnyTag: vi.fn(),
-  removeTagFromNote: vi.fn(),
   getTagsForNote: vi.fn(),
   getNoteTagsForCase: vi.fn(),
   addTagToCaptures: vi.fn(),
@@ -67,7 +74,11 @@ const personaSessions = vi.hoisted(() => ({
   describePersona: vi.fn()
 }))
 const listKeptSignIns = vi.hoisted(() => vi.fn())
-const applyTagToNote = vi.hoisted(() => vi.fn())
+const noteTags = vi.hoisted(() => ({
+  applyTagToNote: vi.fn(),
+  removeTagFromNote: vi.fn(),
+  restoreTagToNote: vi.fn()
+}))
 const refuseHeldPersonaProfiles = vi.hoisted(() => vi.fn())
 const listLaunchableBrowsers = vi.hoisted(() => vi.fn())
 const getSettings = vi.hoisted(() => vi.fn())
@@ -77,7 +88,11 @@ vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/personaRepo', () => personaRepo)
 vi.mock('@main/services/persona/personaSessions', () => personaSessions)
 vi.mock('@main/services/persona/keptSignIns', () => ({ listKeptSignIns }))
-vi.mock('@main/services/noteTags', () => ({ applyTagToNote, NoteNotFoundError }))
+vi.mock('@main/services/noteTags', () => ({
+  ...noteTags,
+  NoteNotFoundError,
+  TagNotFoundError
+}))
 vi.mock('@main/services/launchedBrowser/profiles', () => ({
   PERSONA_PROFILE_IN_USE: 'PERSONA_PROFILE_IN_USE',
   refuseHeldPersonaProfiles
@@ -147,52 +162,70 @@ describe('tagHandlers', () => {
     }
   })
 
-  it('validates note-tag payloads and maps NoteNotFoundError', () => {
+  // The three writes of a note's tags (#391, #2284) share one shape check and the same refusals.
+  const INVALID_NOTE_TAGS: unknown[] = [
+    null,
+    undefined,
+    {},
+    { tagId: 't1' },
+    { noteId: 'n1' },
+    { noteId: 1, tagId: 't1' },
+    { noteId: 'n1', tagId: 1 }
+  ]
+  it.each([
+    ...INVALID_NOTE_TAGS.flatMap((payload) => [
+      ['tags:applyToNote', payload] as const,
+      ['tags:removeFromNote', payload] as const,
+      ['tags:restoreToNote', payload] as const
+    ]),
+    ['tags:applyToNote', { noteId: 'n1', name: '   ' }] as const,
+    ['tags:applyToNote', { noteId: 'n1', name: 1 }] as const,
+    ['tags:applyToNote', { name: 'alpha' }] as const,
+    ['tags:applyToNote', { noteId: 'n1', name: 'alpha', tagId: 't1' }] as const,
+    ['tags:applyToNote', { noteId: 'n1', name: 'alpha', tagId: 1 }] as const
+  ])('%s rejects malformed payload %j without reaching the service', (channel, payload) => {
     const { handlers } = setup()
-    expect(() => handlers['tags:applyToNote'](caller, { noteId: 'n1', name: '   ' })).toThrow(
-      IpcFailure
-    )
 
-    applyTagToNote.mockImplementationOnce(() => {
-      throw new NoteNotFoundError('n1')
-    })
-    try {
-      handlers['tags:applyToNote'](caller, { noteId: 'n1', name: 'alpha' })
-    } catch (err) {
-      expect(err).toMatchObject({ code: 'NOTE_NOT_FOUND' })
-    }
+    expect(() => handlers[channel](caller, payload as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_NOTE_TAG_PAYLOAD' })
+    )
+    for (const write of Object.values(noteTags)) expect(write).not.toHaveBeenCalled()
   })
 
   it.each([
-    [null],
-    [undefined],
-    [{}],
-    [{ tagId: 't1' }],
-    [{ noteId: 'n1' }],
-    [{ noteId: 1, tagId: 't1' }],
-    [{ noteId: 'n1', tagId: 1 }]
-  ])('tags:removeFromNote rejects malformed payload %j without reaching the repo', (payload) => {
-    const { handlers } = setup()
+    ['tags:applyToNote', 'applyTagToNote', { noteId: 'n1', name: 'alpha' }],
+    ['tags:applyToNote', 'applyTagToNote', { noteId: 'n1', tagId: 't1' }],
+    ['tags:removeFromNote', 'removeTagFromNote', { noteId: 'n1', tagId: 't1' }],
+    ['tags:restoreToNote', 'restoreTagToNote', { noteId: 'n1', tagId: 't1' }]
+  ] as const)(
+    '%s passes a valid payload to %s and maps what it refuses',
+    (channel, name, params) => {
+      const { handlers } = setup()
+      const answer = { answered: channel }
+      noteTags[name].mockReturnValueOnce(answer)
 
-    expect(() => handlers['tags:removeFromNote'](caller, payload as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_NOTE_TAG_PAYLOAD' })
-    )
-    expect(tagRepo.removeTagFromNote).not.toHaveBeenCalled()
-  })
+      const extra = { ...params, caseId: 'ignored' }
+      const result = handlers[channel](caller, extra as never)
+      expect(noteTags[name]).toHaveBeenCalledExactlyOnceWith(params)
+      if (channel !== 'tags:restoreToNote') expect(result).toBe(answer)
 
-  it('tags:removeFromNote passes both ids of a valid payload to the repo', () => {
-    const { handlers } = setup()
-
-    handlers['tags:removeFromNote'](caller, { noteId: 'n1', tagId: 't1' })
-    expect(tagRepo.removeTagFromNote).toHaveBeenCalledExactlyOnceWith({
-      noteId: 'n1',
-      tagId: 't1'
-    })
-  })
+      for (const [error, code] of [
+        [new NoteNotFoundError('n1'), 'NOTE_NOT_FOUND'],
+        [new TagNotFoundError('t1'), 'TAG_NOT_FOUND']
+      ] as const) {
+        noteTags[name].mockImplementationOnce(() => {
+          throw error
+        })
+        expect(() => handlers[channel](caller, params as never)).toThrow(
+          expect.objectContaining({ code })
+        )
+      }
+    }
+  )
 
   it('tags:noteTagsForCase answers with the note tags of the case asked for', () => {
     const { handlers } = setup()
-    const byNote = { n1: [{ id: 't1', name: 'evidence', color: '#336699' }] }
+    const byNote = { n1: [{ id: 't1', name: 'evidence', own: true, others: [] }] }
     tagRepo.getNoteTagsForCase.mockReturnValueOnce(byNote)
 
     expect(handlers['tags:noteTagsForCase'](caller, 'case-1')).toBe(byNote)

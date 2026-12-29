@@ -1933,6 +1933,19 @@ export interface NoteAuthor {
   hue: RosterHue
 }
 
+/** Another member who applied a tag to a note (#2284). */
+export interface NoteTagMember extends NoteAuthor {
+  /** Their Member Code; null when the roster does not hold them. */
+  code: string | null
+}
+
+/** A tag on a note and who applied it: each member can remove only their own application. */
+export interface NoteTag extends Tag {
+  /** This installation applied it. */
+  own: boolean
+  others: NoteTagMember[]
+}
+
 /**
  * A pin's Note as Notes lists it (#2540). A pin of another member whose installation has not
  * written its Note yet is listed from the pin's own row, read only, with nothing stored.

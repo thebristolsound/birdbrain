@@ -49,6 +49,8 @@ import type {
   LogLevel,
   MentionTargetType,
   Note,
+  NoteTag,
+  NoteTagMember,
   NoteBacklink,
   NoteBacklinkCount,
   NoteReference,
@@ -176,6 +178,7 @@ export const IPC_CHANNELS = {
   TAGS_FIND_OR_CREATE: 'tags:findOrCreate',
   TAGS_APPLY_TO_NOTE: 'tags:applyToNote',
   TAGS_REMOVE_FROM_NOTE: 'tags:removeFromNote',
+  TAGS_RESTORE_TO_NOTE: 'tags:restoreToNote',
   TAGS_GET_FOR_NOTE: 'tags:getForNote',
   TAGS_NOTE_TAGS_FOR_CASE: 'tags:noteTagsForCase',
   TAGS_MERGE: 'tags:merge',
@@ -749,15 +752,16 @@ export interface NoteTagParams {
 }
 
 /**
- * Apply a tag to a note by NAME rather than by id (#391): the selection flow
- * derives a name from the passage and has no way to know whether that tag
- * already exists. Main resolves it create-or-reuse (ruling R15), so the
- * renderer never races two lookups against a UNIQUE constraint.
+ * Apply a tag to a note by NAME (#391): the selection flow derives a name from
+ * the passage and has no way to know whether that tag already exists. Main
+ * resolves it create-or-reuse (ruling R15), so the renderer never races two
+ * lookups against a UNIQUE constraint. The note header's picker sends the id of
+ * a tag it lists instead (#2284): main looks a name up among this installation's
+ * tags only, so another member's tag sent by name would become a second tag.
  */
-export interface ApplyTagToNoteParams {
-  noteId: string
-  name: string
-}
+export type ApplyTagToNoteParams = { noteId: string } & (
+  { name: string; tagId?: undefined } | { tagId: string; name?: undefined }
+)
 
 /**
  * `captureId` is the capture the tag ALSO landed on (ruling R15), or undefined
@@ -769,6 +773,18 @@ export interface ApplyTagToNoteParams {
 export interface ApplyTagToNoteResult {
   tag: Tag
   captureId?: string
+}
+
+/** What `tags:removeFromNote` did, for the notice that says it (#2284). */
+export interface RemoveTagFromNoteResult {
+  /** False when this installation had no application of the tag on the note. */
+  removed: boolean
+  /** The members whose own application keeps the tag on the note. */
+  others: NoteTagMember[]
+  /** The note's Capture, when it still carries the tag. Removing never changes it. */
+  captureId?: string
+  /** The Capture the note names is gone. */
+  captureDeleted: boolean
 }
 
 /**
@@ -1482,11 +1498,13 @@ export interface IpcInvokeContract {
   // client-side lookup (#811).
   'tags:findOrCreate': { args: [params: CreateTagParams]; result: Tag }
   'tags:applyToNote': { args: [params: ApplyTagToNoteParams]; result: ApplyTagToNoteResult }
-  'tags:removeFromNote': { args: [params: NoteTagParams]; result: void }
+  'tags:removeFromNote': { args: [params: NoteTagParams]; result: RemoveTagFromNoteResult }
+  // Undo of a removal: this installation's application again, and nothing on the Capture (#2284).
+  'tags:restoreToNote': { args: [params: NoteTagParams]; result: void }
   'tags:getForNote': { args: [noteId: string]; result: Tag[] }
-  // noteId -> its tags, for every tagged note in the case (#859). A note with no
-  // tag is absent.
-  'tags:noteTagsForCase': { args: [caseId: string]; result: Record<string, Tag[]> }
+  // noteId -> its tags and who applied each, for every tagged note in the case
+  // (#859, #2284). A note with no tag is absent.
+  'tags:noteTagsForCase': { args: [caseId: string]; result: Record<string, NoteTag[]> }
   'tags:merge': { args: [params: MergeTagsParams]; result: MergeTagsResult }
   // Union, not intersection: the ids of every capture in the case carrying any
   // of these tags (#918). Unbounded, unlike `tags:captureMatrix`.

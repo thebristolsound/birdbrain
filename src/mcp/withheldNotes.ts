@@ -1,10 +1,11 @@
 import type { JSONContent } from '@tiptap/core'
 import { getCapture } from '@main/services/db/captureRepo'
+import { getExhibit } from '@main/services/db/exhibitRepo'
 import { getNote, listNotes } from '@main/services/db/noteRepo'
 import type { NoteAnchor } from '@shared/noteAnchor'
 import { noteDocToText } from '@shared/noteDoc'
 import { pinNoteLabel } from '@shared/pinNoteLabel'
-import type { Capture, Note, NoteBacklink, NoteReference } from '@shared/types'
+import type { AnnotationPin, Capture, Note, NoteBacklink, NoteReference } from '@shared/types'
 import { WITHHELD_MARK, withheldIn } from './withheld'
 
 // A Note is the Operator's text, and an AI client reads it whole. Birdbrain itself writes page
@@ -12,6 +13,9 @@ import { WITHHELD_MARK, withheldIn } from './withheld'
 // copies into a Mention's label, a pin's name and the title of a Note made on a Capture. For a
 // Capture Withheld from analysis those are left out, or give way to its citation or address
 // (#1827). Stored text does not change.
+//
+// Once such a Capture is deleted its title is gone too, so a title Birdbrain copied into the title
+// of a Note can no longer be told from the Operator's words, and is returned.
 
 const UNCHECKED_TEXT =
   '[Text not shown: this version of Birdbrain cannot check it for Exhibits withheld from analysis]'
@@ -22,8 +26,8 @@ const SNIPPET_LENGTH = 240
 // The title the extension's Quote action gives its Note (`quoteNoteTitle` in its background.ts).
 const quoteTitle = (page: string): string => `Quote - ${page}`.slice(0, 160)
 
-// A Note title or a Mention label that is `capture`'s page title as Birdbrain copied it, with the
-// address in its place; any other text as it is.
+// A Note title that is `capture`'s page title as Birdbrain copied it, with the address in its
+// place; any other title as it is.
 function withAddress(text: string, { title, url }: Capture): string {
   const page = title?.trim()
   if (!page) return text
@@ -60,47 +64,46 @@ export function noteReader(caseId: string) {
     const capture = getCapture(id)
     if (capture) captures.set(id, capture)
   }
+  const deleted = [...withheld].some((id) => !getExhibit(id))
+  // Whether a text in this Case can hold the title of a withheld Capture.
+  const guarded = captures.size > 0 || deleted
 
   function title(note: Note): string {
     const capture = captures.get(note.captureId ?? '') ?? captures.get(note.anchor?.captureId ?? '')
     return capture ? withAddress(note.title, capture) : note.title
   }
 
-  // The Notes whose name in a list or a Mention would hold a withheld page title, by id, with the
-  // name to give instead. A pin's Note is named after its pin and Capture.
+  // What each Note of a guarded Case is called now, by id, with no withheld page title Birdbrain
+  // can recognise. A pin's Note is named after its pin and Capture.
   let names: Map<string, string> | undefined
   function name(noteId: string): string | undefined {
-    if (captures.size === 0) return undefined
+    if (!guarded) return undefined
     names ??= new Map(
-      listNotes(caseId).flatMap((note): Array<[string, string]> => {
-        const pinned = note.pin && captures.get(note.pin.captureId)
-        if (note.pin && pinned) {
-          const pin = { number: note.pin.number, captureTitle: null }
-          return [[note.id, pinNoteLabel({ pin, sourceUrl: pinned.url })]]
-        }
-        const shown = title(note)
-        return shown === note.title ? [] : [[note.id, shown]]
+      listNotes(caseId).map((note): [string, string] => {
+        if (!note.pin) return [note.id, title(note)]
+        const pinned = captures.get(note.pin.captureId)
+        const { number, captureTitle } = note.pin
+        const pin = { number, captureTitle: pinned ? null : captureTitle }
+        return [note.id, pinNoteLabel({ pin, sourceUrl: pinned?.url ?? note.sourceUrl })]
       })
     )
     return names.get(noteId)
   }
 
-  // A Mention keeps the label of the day it was written, so one of a Note renamed or deleted since
-  // can still hold the page title. With no label it reads `@note`.
+  // A Mention keeps the label of the day it was written, which can hold the page title long after
+  // the Note it names was renamed or deleted, so it takes the Note's present name instead. With no
+  // label it reads `@note` or `@capture`.
   function mentionLabel({ targetType, targetId, label }: Record<string, unknown>): unknown {
-    const capture = targetType === 'capture' ? captures.get(String(targetId)) : undefined
-    if (capture) return `Exhibit ${capture.exhibitCitation ?? capture.id}`
-    if (targetType !== 'note') return label
-    const named = name(String(targetId))
-    if (named !== undefined || typeof label !== 'string') return named ?? label
-    const unpinned = label.replace(/^Pin \d+ · /, '')
-    const copied = [...captures.values()].some((c) => withAddress(unpinned, c) !== unpinned)
-    return copied ? '' : label
+    const id = String(targetId)
+    if (targetType === 'note') return name(id) ?? ''
+    if (targetType !== 'capture' || !withheld.has(id)) return label
+    const capture = captures.get(id)
+    return capture ? `Exhibit ${capture.exhibitCitation ?? id}` : ''
   }
 
   // A text derived from a Note's document, and the document, with the Mentions relabelled.
   function text<T extends { body: string; bodyDoc?: string }>(given: T): T {
-    if (captures.size === 0 || !given.bodyDoc) return given
+    if (!guarded || !given.bodyDoc) return given
     let changed = false
     const relabel = (node: JSONContent): JSONContent => {
       if (node.type === 'mention' && node.attrs) {
@@ -123,17 +126,23 @@ export function noteReader(caseId: string) {
   return {
     withheld,
     name,
-    text,
+    // A pin with no Note of its author's here shows its own plain copy, where a Mention is only its
+    // label after an `@`.
+    pin(given: AnnotationPin): AnnotationPin {
+      const copy = given.noteState === 'pin' || given.noteState === 'taken'
+      if (guarded && copy && given.body.includes('@')) return { ...given, body: UNCHECKED_TEXT }
+      return text(given)
+    },
     note(note: Note): ReadNote {
       const { anchor } = note
       return {
         ...text(note),
         title: title(note),
-        anchor: anchor && captures.has(anchor.captureId) ? withoutContent(anchor) : anchor
+        anchor: anchor && withheld.has(anchor.captureId) ? withoutContent(anchor) : anchor
       }
     },
     reference(row: NoteReference) {
-      if (row.targetType === 'capture' && captures.has(row.targetId)) {
+      if (row.targetType === 'capture' && withheld.has(row.targetId)) {
         return { ...row, label: null, ...WITHHELD_MARK }
       }
       // A pin's Note has no title, and keeps the empty label.
@@ -141,7 +150,7 @@ export function noteReader(caseId: string) {
       return { ...row, label: name(row.targetId) ?? row.label }
     },
     backlink(row: NoteBacklink): NoteBacklink {
-      const note = captures.size > 0 ? getNote(row.noteId) : undefined
+      const note = guarded ? getNote(row.noteId) : undefined
       if (!note) return row
       const { body } = text(note)
       const snippet = body === note.body ? row.snippet : [...body].slice(0, SNIPPET_LENGTH).join('')

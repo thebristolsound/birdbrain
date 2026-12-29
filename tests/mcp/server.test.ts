@@ -19,12 +19,13 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import Database from 'better-sqlite3'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
-import { insertCapture } from '@main/services/db/captureRepo'
+import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import { listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { insertExtractedData } from '@main/services/db/extractedDataRepo'
+import { updateNote } from '@main/services/db/noteRepo'
 import { resetInstallationId } from '@main/services/installationId'
-import { resetSigningKey } from '@main/services/signingKey'
+import { initSigningKey, resetSigningKey } from '@main/services/signingKey'
 import { getStorageRoot } from '@main/services/storage'
 import { createBirdbrainServer } from '../../src/mcp/server'
 import { MAX_IMAGE_BYTES, page, storedFilePath } from '../../src/mcp/results'
@@ -856,6 +857,9 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
   let rpc: Awaited<ReturnType<typeof connect>>
   const { call, data, start, stop } = mcpClient()
   const address = 'https://marked.example.com/a'
+  const UNCHECKED =
+    '[Text not shown: this version of Birdbrain cannot check it for Exhibits withheld from ' +
+    'analysis]'
   type Row = Record<string, unknown>
 
   beforeAll(async () => {
@@ -973,7 +977,7 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     const { exhibitCitation } = await data('get_capture', { captureId })
     const text =
       `Compare @Exhibit ${String(exhibitCitation)}, @Pin 1 \u00b7 marked.example.com ` +
-      `and @${address}; once @note`
+      `and @${address}; once @note and @note`
 
     const note = await data<{ body: string; references: Row[] }>('get_note', {
       noteId: mentioning
@@ -988,6 +992,7 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
       }),
       expect.objectContaining({ targetId: pin, label: '' }),
       expect.objectContaining({ targetId: titled, label: address }),
+      expect.objectContaining({ resolved: false, label: null }),
       expect.objectContaining({ resolved: false, label: null })
     ])
     expect(note.references.filter((row) => 'withheldFromAnalysis' in row)).toHaveLength(1)
@@ -1066,13 +1071,33 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     const { body } = await data('get_note', { noteId: mentioning })
     await damage(stored)
 
-    expect(body).toBe(
-      '[Text not shown: this version of Birdbrain cannot check it for Exhibits withheld from ' +
-        'analysis]'
-    )
+    expect(body).toBe(UNCHECKED)
   })
 
-  // Last, since it clears the flags: the requests above reach everything they are to guard.
+  // As it reads while a member's Note has not arrived: the plain copy holds each Mention's label.
+  it('gives no text for a pin whose plain copy may name the page', async () => {
+    const { captureId, pin, mentioningPin } = marked
+    const moveNote = (from: string, to: string) =>
+      writeUserData(tempDir, () => {
+        getDb().pragma('foreign_keys = OFF')
+        getDb().prepare('UPDATE notes SET id = ? WHERE id = ?').run(to, from)
+      })
+    const pinsOn = async (id: string) =>
+      (await data<{ annotations: { pins: Row[] } }>('get_capture', { captureId: id })).annotations
+        .pins
+    await moveNote(mentioningPin, 'away-1')
+    await moveNote(pin, 'away-2')
+    const [mentioningCopy] = await pinsOn(fixture.captureId)
+    const [plainCopy] = await pinsOn(captureId)
+    await moveNote('away-1', mentioningPin)
+    await moveNote('away-2', pin)
+
+    expect(mentioningCopy).toMatchObject({ noteState: 'pin', body: UNCHECKED })
+    expect(plainCopy).toMatchObject({ noteState: 'pin', body: 'Look here' })
+  })
+
+  // The last two change the flags and the Capture. This one shows that the requests above reach
+  // everything they are to guard.
   it('returns every marker once the flags are cleared', async () => {
     await writeUserData(tempDir, () => {
       for (const flag of listWithheldFlags(fixture.caseId)) clearWithheld(flag)
@@ -1096,5 +1121,40 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
         'verify_exhibit'
       ])
     )
+  })
+
+  // The flag outlives the Capture. The two titles Birdbrain copied are replaced first: once the
+  // page title is gone they cannot be told from the Operator's words, but the Mentions of those
+  // Notes still hold them.
+  it('returns no marker once the withheld Capture is deleted', async () => {
+    const { caseId } = fixture
+    const { captureId, quoted, extracted, matched, titled, quoteTitled, mentioning } = marked
+    await writeUserData(tempDir, () => {
+      initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+      withhold(caseId, captureId)
+      withhold(caseId, marked.fileId)
+      for (const id of [titled, quoteTitled]) updateNote({ id, title: 'My title' })
+      expect(deleteCapture(captureId)).toBe(true)
+      resetSigningKey()
+    })
+    const given = await answers()
+    for (const [content, marker] of Object.entries(MARKERS)) {
+      expect(holding(given, marker), content).toEqual([])
+    }
+
+    const notes = await data<Row[]>('list_notes', { caseId })
+    const anchor = (id: string) => notes.find((row) => row.id === id)?.anchor
+    expect(anchor(quoted)).toEqual({ kind: 'text', captureId, textOffset: 9 })
+    expect(anchor(extracted)).toEqual({
+      kind: 'finding',
+      finding: 'extractedData',
+      captureId,
+      category: 'handle',
+      subcategory: 'forum'
+    })
+    expect(anchor(matched)).toEqual({ kind: 'finding', finding: 'selectorMatch', captureId })
+    expect(await data('get_note', { noteId: mentioning })).toMatchObject({
+      body: 'Compare @capture, @note and @My title; once @note and @note'
+    })
   })
 })

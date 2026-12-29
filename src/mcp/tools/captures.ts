@@ -94,7 +94,7 @@ export function registerCaptureTools(server: McpServer): void {
         favorite: captureRepo.isFavorite(captureId),
         tags: tagRepo.getTagsForCapture(captureId),
         matchingSelectors: withheld ? [] : selectorRepo.getCaptureMatchingSelectors(captureId),
-        annotations: { ...layer, pins: pins.map(noteReader(capture.caseId).text) },
+        annotations: { ...layer, pins: pins.map(noteReader(capture.caseId).pin) },
         waybackRefs: waybackRefRepo.listWaybackRefs(captureId)
       })
     }

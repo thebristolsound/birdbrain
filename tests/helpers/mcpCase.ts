@@ -275,7 +275,7 @@ export interface MarkedExhibits {
   quoteTitled: string
   pin: string
   // A pin on the fixture's own Capture and a Note linked to no Capture, which both mention the
-  // marked one, its pin, its titled Note and a Note since deleted.
+  // marked one, its pin, its titled Note, and a Note and a pin's Note since deleted.
   mentioningPin: string
   mentioning: string
 }
@@ -349,7 +349,9 @@ export async function seedMarkedExhibits(
     { type: 'text', text: ' and ' },
     mention('note', titled, title),
     { type: 'text', text: '; once ' },
-    mention('note', 'a-deleted-note', `Quote - ${title}`)
+    mention('note', 'a-deleted-note', `Quote - ${title}`),
+    { type: 'text', text: ' and ' },
+    mention('note', 'a-deleted-pin', `Pin 3 \u00b7 ${title}`)
   )
   const mentioningPin = upsertPin({
     captureId: otherId,

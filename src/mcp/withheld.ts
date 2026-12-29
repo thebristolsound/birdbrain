@@ -1,5 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import { withheldExhibitIds } from '@main/services/db/exhibitMarkRepo'
+import { listWithheldFlags, withheldExhibitIds } from '@main/services/db/exhibitMarkRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import { failure } from './results'
 
@@ -14,8 +14,16 @@ export const WITHHELD_RULE =
 
 export const WITHHELD_MARK = { withheldFromAnalysis: true } as const
 
+// `withheldExhibitIds` names only Exhibits the Case still holds. A flag outlives a deleted Capture,
+// and so do the Notes that hold its content, so by the same rule its id is in the set too.
 export function withheldIn(caseId: string): ReadonlySet<string> {
-  return new Set(withheldExhibitIds(caseId))
+  const live = listWithheldFlags(caseId).filter((flag) => flag.deletedAt === null)
+  const replaced = new Set(live.flatMap((flag) => flag.replaces))
+  const deleted = live
+    .filter((flag) => flag.action === 'set' && !replaced.has(flag.id))
+    .map((flag) => flag.exhibitId)
+    .filter((id) => !getExhibit(id))
+  return new Set([...withheldExhibitIds(caseId), ...deleted])
 }
 
 export function isWithheld(exhibitId: string): boolean {

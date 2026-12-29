@@ -69,7 +69,7 @@ export function registerCaseTools(server: McpServer): void {
           const read = readers.get(event.caseId)!
           return event.kind === 'capture'
             ? withoutTitle(event, read.withheld.has(event.captureId))
-            : { ...event, title: read.name(event.noteId) ?? event.title }
+            : { ...event, title: read.name(event.noteId) || event.title }
         })
       )
     }

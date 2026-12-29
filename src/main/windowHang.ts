@@ -135,14 +135,21 @@ export interface GuestContents extends HangTarget {
   getType(): string
 }
 
-// Every created web contents passes through here; only a <webview> guest is watched.
-export function watchGuestForHangs<C extends GuestContents>(
-  contents: C,
+export interface ContentsSource<C> {
+  on(event: 'web-contents-created', listener: (event: unknown, contents: C) => void): unknown
+}
+
+// Adds a listener of its own for every web contents the app creates; only a <webview> guest is
+// watched.
+export function watchGuestsForHangs<C extends GuestContents>(
+  app: ContentsSource<C>,
   partitionOf: (contents: C) => string | null,
   log: HangLog
 ): void {
-  if (contents.getType() !== 'webview') return
-  watchForHangs(contents, { window: 'guest', partition: partitionOf(contents), log })
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') return
+    watchForHangs(contents, { window: 'guest', partition: partitionOf(contents), log })
+  })
 }
 
 export interface RendererSource {

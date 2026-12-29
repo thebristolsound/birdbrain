@@ -17,7 +17,7 @@ import {
   CALL_STACK_POLICY,
   STACK_WAIT_MS,
   watchForHangs,
-  watchGuestForHangs,
+  watchGuestsForHangs,
   watchMainWindowForHangs,
   type HangLog,
   type HangTarget,
@@ -274,18 +274,36 @@ describe('watchMainWindowForHangs', () => {
   })
 })
 
-describe('watchGuestForHangs', () => {
+describe('watchGuestsForHangs', () => {
+  type Contents = ReturnType<typeof contentsOfType>
+
   function contentsOfType(type: string) {
     const target = fakeWindow()
     const on = vi.spyOn(target, 'on')
     return { ...target, on, getType: () => type, emit: target.emit }
   }
 
+  // The app, as far as the helper uses it: one listener for each created web contents.
+  function watchApp(partitionOf: (contents: Contents) => string | null) {
+    const created: Array<(event: unknown, contents: Contents) => void> = []
+    const fake = fakeLog()
+    watchGuestsForHangs<Contents>(
+      { on: (_event, listener) => created.push(listener) },
+      partitionOf,
+      fake.log
+    )
+    const create = (contents: Contents): void => {
+      for (const listener of created) listener({}, contents)
+    }
+    return { created, create, ...fake }
+  }
+
   it('watches a webview guest under the partition its resolver names', () => {
-    const guest = contentsOfType('webview')
     const partitionOf = vi.fn(() => MHTML_PARTITION)
-    const { log, written } = fakeLog()
-    watchGuestForHangs(guest, partitionOf, log)
+    const { created, create, written } = watchApp(partitionOf)
+    expect(created).toHaveLength(1)
+    const guest = contentsOfType('webview')
+    create(guest)
     expect(partitionOf).toHaveBeenCalledWith(guest)
     guest.emit('unresponsive')
     expect(written).toEqual([
@@ -298,14 +316,14 @@ describe('watchGuestForHangs', () => {
   })
 
   it('leaves every other kind of web contents alone', () => {
-    const { log } = fakeLog()
+    const partitionOf = vi.fn(() => null)
+    const { create } = watchApp(partitionOf)
     for (const type of ['window', 'browserView', 'backgroundPage', 'offscreen']) {
       const contents = contentsOfType(type)
-      const partitionOf = vi.fn(() => null)
-      watchGuestForHangs(contents, partitionOf, log)
+      create(contents)
       expect(contents.on).not.toHaveBeenCalled()
-      expect(partitionOf).not.toHaveBeenCalled()
     }
+    expect(partitionOf).not.toHaveBeenCalled()
   })
 })
 

@@ -74,7 +74,7 @@ import {
   allowCallStacksOnAppPages,
   appPageLocations,
   type AppPageLocations,
-  watchGuestForHangs,
+  watchGuestsForHangs,
   watchMainWindowForHangs
 } from '@main/windowHang'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
@@ -813,11 +813,9 @@ app.on('web-contents-created', (_event, contents) => {
   // redirect to the nearest snapshot as a matter of course.
   contents.on('will-redirect', guard)
 })
-// A listener of its own: Node calls listeners in the order they were added, so this one runs
-// after the one above has set the guest's guards, and a throw here cannot leave them unset.
-app.on('web-contents-created', (_event, contents) =>
-  watchGuestForHangs(contents, webviewPartitionOf, hangLog)
-)
+// After the listener above: Node calls listeners in the order they were added, so the hang
+// watcher runs once the guest's guards are set, and a throw in it cannot leave them unset.
+watchGuestsForHangs(app, webviewPartitionOf, hangLog)
 
 // The evidence viewers' guard (#1708). `will-frame-navigate` rather than
 // `will-navigate`, which sees the main frame only, and the commit recorded from

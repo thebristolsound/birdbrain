@@ -1562,7 +1562,8 @@
         "url": "https://example.com/page",
         "timestamp": "2026-11-16T10:00:00.000Z",
         "jobId": "<uuid 2>",
-        "batchId": "<uuid 1>"
+        "batchId": "<uuid 1>",
+        "personaLabel": "Harbor Desk"
       },
       {
         "type": "received",
@@ -1570,7 +1571,8 @@
         "url": "https://example.com/page",
         "timestamp": "2026-11-16T10:00:00.000Z",
         "jobId": "<uuid 2>",
-        "batchId": "<uuid 1>"
+        "batchId": "<uuid 1>",
+        "personaLabel": "Harbor Desk"
       },
       {
         "type": "stored",
@@ -1581,7 +1583,8 @@
         "durationMs": 0,
         "warning": "This may be a sign-in page. Harbor Desk's cookies may have expired or may not cover this site.",
         "jobId": "<uuid 2>",
-        "batchId": "<uuid 1>"
+        "batchId": "<uuid 1>",
+        "personaLabel": "Harbor Desk"
       }
     ],
     "newCaptures": [

@@ -1439,7 +1439,8 @@ export const LOG_CODES = [
   // installation's annotations still open.
   'db.member_annotations_unreadable',
   // An imported row whose path the startup repair (#1610) could not point at
-  // a file: none or several carry its id, or the directory could not be read.
+  // a file: none or several carry its id, the directory could not be read, or
+  // the one file could not be resolved or is outside the Case folder (#2119).
   // The row keeps the bare Case id as its path and is retried next launch.
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',
@@ -2220,6 +2221,11 @@ export interface CaptureEvent {
   // the launched browser run no job, so their events carry neither.
   jobId?: string
   batchId?: string
+  // The name of the job's Persona, on every event of a job that has one. For the capture log
+  // alone: a Capture's stamp comes from the ingest. Absent when the database has no row for it.
+  personaLabel?: string
+  // Set on the event that ends a job whose Persona was gone before the job started.
+  personaGone?: boolean
 }
 
 export interface OperatorIdentity {

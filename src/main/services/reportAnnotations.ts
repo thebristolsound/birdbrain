@@ -16,6 +16,7 @@ import type {
   UndrawnAgreement,
   UndrawnAnnotation
 } from '@shared/types'
+import type { PackageFile } from '../../packages/evidence-package-contents/index'
 
 // What an export draws on one Capture's screenshot, and what its documents say about it (#2549,
 // #2550).
@@ -227,22 +228,29 @@ export function mayHoldRedaction(
  *
  * When some cannot be drawn and the Operator has not agreed to go without them, or agreed before a
  * Redaction was among them, nothing is drawn and the answer says why. When they have, the
- * Redactions that can be drawn still are, and `image` is null when one cannot be.
+ * Redactions that can be drawn still are, and `image` is null when one cannot be. It is `stored`
+ * when there is nothing to draw, for the screenshot as it is, which is then not read (#2304).
  */
 export async function annotateScreenshot(
-  screenshot: Buffer,
+  screenshot: Pick<PackageFile, 'bytes'>,
   authors: readonly AuthorAnnotations[],
   operatorName: string,
   { without, agreed }: AnnotationChoice
 ): Promise<
-  { undrawn: UndrawnAnnotation } | { image: Buffer | null; annotations: ExhibitAnnotations }
+  | { undrawn: UndrawnAnnotation }
+  | { image: Buffer | 'stored' | null; annotations: ExhibitAnnotations }
 > {
   const plan = planAnnotations(authors, operatorName, without)
   const { layers, legend, leftOut } = plan
   let { undrawn } = plan
+  // Read outside the `try` blocks: a screenshot that changed on disk stops the export, and is not
+  // one that could not be drawn on.
+  const bytes = layers.length > 0 ? screenshot.bytes() : null
+  const draw = async (on: DrawnLayer[]): Promise<Buffer | 'stored'> =>
+    bytes && on.some(({ shapes }) => shapes.length > 0) ? burnAnnotations(bytes, ...on) : 'stored'
   if (!undrawn) {
     try {
-      const image = await burnAnnotations(screenshot, ...layers)
+      const image = await draw(layers)
       return { image, annotations: { drawn: plan.drawn, legend, leftOut } }
     } catch {
       undrawn = { reason: DRAWING_FAILED, redaction: false }
@@ -253,10 +261,10 @@ export async function annotateScreenshot(
     ...layer,
     shapes: layer.shapes.filter((shape) => shape.kind === 'redact')
   }))
-  let image: Buffer | null = null
+  let image: Buffer | 'stored' | null = null
   if (!undrawn.redaction) {
     try {
-      image = await burnAnnotations(screenshot, ...redactionsOnly)
+      image = await draw(redactionsOnly)
     } catch {
       undrawn = { reason: DRAWING_FAILED, redaction: true }
     }

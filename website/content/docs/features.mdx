@@ -193,6 +193,11 @@ prove and what they do not.
   lists selectors and tags with their counts; you add and edit them on the Signals screen.
 - Filter the capture list by text, format, date, tag, or favourite, and act on a selection in
   bulk: tag, favourite, recapture, export, or delete.
+- To see the search results pages in a case, choose **Searches only** in the capture list's
+  **Filter** menu. Each row then shows the search engine and the search words, read from the page's
+  address. The filter knows the web results pages of Google, Bing, DuckDuckGo, Yahoo, Baidu,
+  Yandex, Brave Search, Startpage, and Ecosia. It covers only results pages that were captured, so
+  an empty list does not mean that no search was made.
 - View each capture as a screenshot, as the archived page with scripts turned off, as extracted
   text, or alongside Wayback Machine snapshots.
 - Right-click a link in a stored page's **Page** tab to copy its address or text, open the case's
@@ -388,6 +393,11 @@ prove and what they do not.
   capture pipeline self-test.
 - Database tools cover backup and restore, snapshots before upgrades, vacuum, and search index
   rebuilds.
+- The storage folder can be on a Windows network share. The share must be reachable when Birdbrain
+  starts: if it is not, Birdbrain stores new captures in its default folder until the next start.
+  It does not move those captures, and does not find them once the share is the storage folder again.
+  You cannot open a saved page while the share is unreachable. Birdbrain does not make a PDF report
+  when the path of the storage folder starts with a server name, as in `\\server\share`.
 
 ## Limits
 

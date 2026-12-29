@@ -184,7 +184,11 @@ describe('CaptureSessionDock', () => {
     mount({ status: { state: 'none', notice } })
     report(FITS - 1)
     const strip = await screen.findByTestId('capture-session-strip')
-    expect(within(strip).getByTitle('Browser closed: traffic went around the proxy')).toBeTruthy()
+    expect(
+      within(strip).getByTitle(
+        'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy'
+      )
+    ).toBeTruthy()
     report(FITS)
     const rail = await screen.findByTestId('capture-session-rail')
     expect(within(rail).getByRole('status').textContent).toContain('The Capture Session ended.')

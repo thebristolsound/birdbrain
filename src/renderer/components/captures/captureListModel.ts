@@ -1,4 +1,5 @@
 import type { Capture } from '@shared/types'
+import { readSearchPage } from '@renderer/components/captures/searchPage'
 
 export type SortOption = 'newest' | 'oldest' | 'title-az' | 'url-az'
 export type FormatFilter = 'all' | 'html' | 'mhtml'
@@ -44,6 +45,8 @@ export interface CaptureListFilters {
   formatFilter: FormatFilter
   dateFilter: DateFilter
   favoritesOnly: boolean
+  /** Only Captures of search results pages, as `readSearchPage` reads their addresses. */
+  searchesOnly: boolean
 }
 
 export interface DisplayInput {
@@ -84,13 +87,14 @@ export function sortCaptures(captures: Capture[], sort: SortOption): Capture[] {
 // counted because the menu grew a Tags section (#918) — each picked tag is one
 // tick in the menu, so it is one on the badge.
 export function countActiveFilters(
-  { formatFilter, dateFilter, favoritesOnly }: CaptureListFilters,
+  { formatFilter, dateFilter, favoritesOnly, searchesOnly }: CaptureListFilters,
   tagFilterCount: number
 ) {
   return (
     (formatFilter !== 'all' ? 1 : 0) +
     (dateFilter !== 'all' ? 1 : 0) +
     (favoritesOnly ? 1 : 0) +
+    (searchesOnly ? 1 : 0) +
     tagFilterCount
   )
 }
@@ -120,7 +124,7 @@ export function describeNarrowings({
   selectorFilterCount,
   tagFilterCount
 }: NarrowingInput): string[] {
-  const { query, formatFilter, dateFilter, favoritesOnly } = filters
+  const { query, formatFilter, dateFilter, favoritesOnly, searchesOnly } = filters
   const labels: string[] = []
   const trimmed = query.trim()
   if (trimmed) labels.push(`Search "${trimmed}"`)
@@ -140,6 +144,7 @@ export function describeNarrowings({
     labels.push(DATE_OPTIONS.find((o) => o.value === dateFilter)?.label ?? dateFilter)
   }
   if (favoritesOnly) labels.push('Favorites only')
+  if (searchesOnly) labels.push('Searches only')
   return labels
 }
 
@@ -153,7 +158,7 @@ export function computeDisplayedCaptures(
   { captures, filteredCaptureIds, tagFilteredCaptureIds, favorites, filters }: DisplayInput,
   now = Date.now()
 ): Capture[] {
-  const { query, sortBy, formatFilter, dateFilter, favoritesOnly } = filters
+  const { query, sortBy, formatFilter, dateFilter, favoritesOnly, searchesOnly } = filters
   const filterIdSet = filteredCaptureIds ? new Set(filteredCaptureIds) : null
   const tagIdSet = tagFilteredCaptureIds ? new Set(tagFilteredCaptureIds) : null
   return sortCaptures(
@@ -163,6 +168,7 @@ export function computeDisplayedCaptures(
       .filter((c) => {
         if (formatFilter !== 'all' && c.format !== formatFilter) return false
         if (favoritesOnly && !favorites.has(c.id)) return false
+        if (searchesOnly && !readSearchPage(c.url)) return false
         return true
       })
       .filter((c) => {

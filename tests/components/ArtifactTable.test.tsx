@@ -187,9 +187,11 @@ describe('ArtifactTable keyboard reach (#1537)', () => {
 
   it('declares grid semantics, since rows are selectable', () => {
     render(<ArtifactTable rows={rows} selectedId={null} onSelect={vi.fn()} emptyMessage="none" />)
-    const table = screen.getByRole('grid', { name: 'Artifacts' })
+    const table = screen.getByRole('grid', { name: 'Files' })
     expect(within(table).getAllByRole('columnheader').length).toBe(6)
     expect(within(table).getAllByRole('row').length).toBe(3)
+    // Two files and the header row.
+    expect(table.getAttribute('aria-rowcount')).toBe('3')
     expect(screen.getByTestId('artifact-row-cap-a').tabIndex).toBe(0)
   })
 })

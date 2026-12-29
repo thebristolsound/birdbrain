@@ -238,15 +238,14 @@ function renameWithRetrySync(from: string, to: string): void {
 }
 
 /**
- * The bytes `createStoredZip` returns for the same entries, written to
- * `outputPath` one chunk at a time. They are written under a temporary name
+ * Writes a file whole or not at all. Its bytes are written under a temporary name
  * beside it, flushed to disk after the last byte and only then renamed onto
  * it; a rename refused while another program holds the file is retried a
  * bounded number of times. A write, flush or rename that fails removes the
  * temporary file, or names it in its error when it cannot, and leaves
  * `outputPath` as it was.
  */
-export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): void {
+function writeWhole(outputPath: string, write: (sink: ZipSink) => void): void {
   const partialPath = join(
     dirname(outputPath),
     `.${basename(outputPath)}.${randomBytes(6).toString('hex')}.partial`
@@ -255,7 +254,7 @@ export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): vo
   try {
     try {
       let position = 0
-      emitStoredZip(entries, {
+      write({
         append: (bytes) => {
           writeAt(fd, bytes, position)
           position += bytes.length
@@ -280,4 +279,19 @@ export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): vo
     }
     throw err
   }
+}
+
+/**
+ * The bytes `createStoredZip` returns for the same entries, written to
+ * `outputPath` one chunk at a time, whole or not at all.
+ */
+export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): void {
+  writeWhole(outputPath, (sink) => emitStoredZip(entries, sink))
+}
+
+/** Writes `chunks` to `outputPath` in order, one at a time, whole or not at all. */
+export function writeChunks(outputPath: string, chunks: Iterable<Buffer>): void {
+  writeWhole(outputPath, ({ append }) => {
+    for (const chunk of chunks) append(chunk)
+  })
 }

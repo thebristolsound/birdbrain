@@ -1,7 +1,10 @@
 # Chain head anchoring: design
 
 Date: 2026-10-02
-Status: design, not implemented. Nothing below ships today.
+Status: approved on 2026-12-29. Slice 1 is built: the checking tools read anchors and the
+`timestamping` entry. The only anchors a build writes are the stamps over `merge` entries that
+predate this design, and no build writes a `timestamping` entry. Slices 2 to 4 are not built.
+"Build slices" says what each holds.
 Issue: #586 (review recommendation R3). Complements #588, which hardens the signing key.
 
 Three decisions came from the maintainer on 2026-10-02: anchor with the RFC 3161 Timestamp
@@ -22,6 +25,11 @@ The property wanted: a verifier can establish that this chain, up to entry N, ex
 than time T, per a party the operator does not control. Then a rewrite of anything up to N fails
 verification for as long as the package still carries that anchor. An operator who removes the
 anchor removes the proof with it; "What A gives up" states what follows from that.
+
+Anchoring also answers #585, which asked for the trusted timestamp to cover the whole manifest
+entry and not only a page's content hash. An anchor's token attests an `entryHash`, which covers
+the content of that entry and, through `prevHash`, every entry before it. A second timestamp for
+each capture would date the same content, and is not planned.
 
 ## Decision: which party anchors the chain
 
@@ -76,10 +84,14 @@ anchor entry needs no covering, because the TSA's signature is its proof of time
 it is the dropped-anchor case already conceded. Every statement below about "the last entry"
 or "pending entries" means non-anchor entries.
 
-The Shared Case design's `merge` stamp (collaborative cases design, step 6 of the sync
-session) is the same entry over a `merge` head. Once anchoring ships, a merge needs no
-separate stamp: it is an unanchored entry, and the next anchor covers it. The build ticket
-for merge stamping should take this form instead of a merge-specific queue.
+The `merge` stamp of a Shared Case is the same entry, and builds in use today write it (#1515).
+After a sync session writes a `merge`, and again on each retry pass, `stampMerge` in
+`src/main/services/timestampWorker.ts` requests a token over the newest `merge` after the chain's
+last `import`, and appends a `timestamp` entry with `subject: 'entry'` that names it. The verifier
+counts such a stamp as an anchor: it covers every entry up to that `merge`. A chain can
+therefore hold anchors before slice 2 ships, and entries after its last `merge` stamp do not by
+themselves mean that an anchor is owed. In slice 2 the anchoring pass replaces `stampMerge`: a
+`merge` is then an unanchored entry like any other, and the next anchor covers it.
 
 ## Cadence
 
@@ -167,8 +179,11 @@ per case, so a case nobody touches while the switch is off gets no entry, and ne
 has no entries to explain.
 
 The verifier resolves an unanchored entry to `none` when the nearest preceding `timestamping`
-entry says off, and to `pending` otherwise. The report names each off span as `timestamping was
-off for entries J to K`, and says whether an anchor covers the record that opened the span.
+entry says off, and to `pending` otherwise. An off span starts at the off record itself and ends
+before the next record that says on, or before the next `import`: a record speaks for the
+installation that wrote it, and the installation that imported the case writes the entries from
+the `import` on. The report names each off span as `timestamping was off for entries J to K`, and
+says whether an anchor covers the record that opened the span.
 
 The record is the operator's statement, and it limits a rewrite only where an anchor fixes it.
 An off record that an anchor in the package covers cannot have been inserted after that anchor's
@@ -178,9 +193,9 @@ who rebuilds the chain and drops every anchor can also forge one, together with 
 `toolVersion`, so that a rewritten chain reads as written with timestamping off. The verifier
 cannot tell that chain from an honest one; the threat model change below says so.
 
-The new type is a schema change, to `MANIFEST_SCHEMA_VERSION` 5. A schema-4 verifier meeting
-the entry reports the too-old verdict, not a broken chain (X25), as every type added since
-schema 3 has.
+The new type belongs to `MANIFEST_SCHEMA_VERSION` 8. No release had read schema 8 when slice 1
+added the type. A schema-7 verifier meeting the entry reports the too-old verdict, not a broken
+chain (X25), as every type added since schema 3 has.
 
 ## Package format
 
@@ -208,19 +223,22 @@ schema 3 has.
 A new check after chain verification (§7.1 in the standalone verifier design) and before the
 per-capture binding:
 
-For each verified anchor entry before any chain break:
+For each anchor entry of a chain that verified:
 
-- The anchored `entryHash` must match an entry earlier in the chain. No match → FAIL `anchor
-  at index K names an entry this chain does not contain`.
-- The token's imprint must equal that `entryHash`. Mismatch → FAIL `anchor at index K does not
-  bind the entry it names`.
-- The located `anchors/` file's bytes must equal the decoded `tsaToken`. Missing → FAIL;
-  mismatch → FAIL `anchor token does not match the signed manifest`.
+- The anchored `entryHash` must match an entry earlier in the chain. No match → FAIL
+  `chain anchor K` `names no earlier entry of its chain`.
+- The entry must carry a token, and the token's imprint must equal that `entryHash`. No token →
+  FAIL `names entry N but carries no token`. Mismatch → FAIL `names entry N but its token does
+  not parse or attests another hash`.
+- Otherwise the anchor gets a PASS row of its own. A stamp over a `merge` keeps the rows it had,
+  `merge N receipt timestamp`.
+- From slice 3, the located `anchors/` file's bytes must equal the decoded `tsaToken`. Missing →
+  FAIL; mismatch → FAIL `anchor token does not match the signed manifest`.
 
-An unanchored chain is not a failure. Neither is a pending tail. The verifier reports coverage
-in one line: `Chain anchored through entry N at T (TSA name); P entries pending`, where N is the
-newest entry an anchor names and P counts the non-anchor entries after N. It also reports the
-largest gap between an entry's own `timestamp` and its covering anchor's `stampedAt`. A long gap
+An unanchored chain is not a failure. Neither is a pending tail. From slice 3 the verifier
+reports coverage in one line: `Chain anchored through entry N at T (TSA name); P entries pending`,
+where N is the newest entry an anchor names and P counts the non-anchor entries after N. It also
+reports the largest gap between an entry's own `timestamp` and its covering anchor's `stampedAt`. A long gap
 while anchoring was on is a fact a declaration should explain. It is not a verdict.
 
 As with content tokens, the binary checks imprint and byte binding only. TSA signature
@@ -228,7 +246,13 @@ validity is proved by the runbook step.
 
 ### `VERIFY.md` step
 
-`src/main/services/verifyRunbook.ts` gains a step after 6b, one command per anchor, using the
+Slice 1 extends the block of step 6b that checks `merge` stamps, in
+`src/main/services/verifyRunbook.ts`: it decodes each anchor's token from its signed line and
+verifies it over the `entryHash` it names, and fails a stamp that names no earlier entry of its
+chain or carries no token. `verify.sh` (`src/main/services/verifyScript.ts`), which the runbook
+calls the executable form of its steps, checks the same.
+
+Slice 3 ships the tokens as files, and the runbook then gains one command per anchor, using the
 root the reader confirmed in step 6a:
 
 ```sh
@@ -239,9 +263,6 @@ openssl ts -verify -digest <anchoredEntryHash> -in anchors/<anchorEntryHash>.tst
 The step asks the reader to find the entry whose `entryHash` is `<anchoredEntryHash>` in the
 chain named by `chainPath`. Entry indexes are zero-based, so entry K is line K + 1 of the file.
 It then states the claim this proves: every entry up to that one existed by the token's time.
-
-`verify.sh` (`src/main/services/verifyScript.ts`), which the runbook calls the executable form
-of its steps, gains the same command in the same slice.
 
 ## What an observer learns
 
@@ -276,16 +297,19 @@ When anchoring ships, the threat model paragraph on the determined operator gain
 
 Each slice is evidence-affecting and gets human review.
 
-1. **Verify-core.** Anchor index and the coverage result on `ChainVerifyResult`, pure, with
-   unit tests over hand-built chains: covered, pending tail, dropped anchors, an anchor naming
-   a foreign hash, an imprint mismatch, a head that is an anchor (not pending), and an entry
-   appended between an anchor's target and the anchor (pending).
+1. **Readers, with no writer.** Built. A release that reads anchors has to be in use before any
+   build writes one, so nothing here writes. It holds the strict `timestamping` entry at schema 8; the
+   coverage rule and the off-span rule in verify-core (`src/shared/verify/chainAnchors.ts`),
+   returned on `ChainVerifyResult`; the package check's rows; and `verify.sh` and `VERIFY.md`
+   over the token in the signed line. The rule counts the stamps over `merge` entries that
+   builds in use today write. It returns the count of uncovered entries and does not call them
+   `pending` or `none`, which needs the build version that slice 2 sets.
 2. **Worker and switch record.** The anchoring pass on the retry timer, with the idle and
-   in-flight stops and the `tsaEnabled` gate, plus the schema-5 `timestamping` entry and the
-   off-span rule in verify-core.
-3. **Export and verifier.** The switch record and anchor attempt before the export snapshot,
-   the `anchors/` files and locator, the index version bump, the verifier check, the report
-   line, and the `VERIFY.md` step with its `verify.sh` command.
+   in-flight stops and the `tsaEnabled` gate, in place of `stampMerge`, plus the writer of the
+   `timestamping` entry. It starts after a release holds slice 1.
+3. **Export and coverage line.** The switch record and anchor attempt before the export
+   snapshot, the `anchors/` files and locator, the index version bump, the check of those files,
+   the coverage line in the verifier and the report, and the `VERIFY.md` command over the files.
 4. **Surfaces and docs.** Coverage on Diagnostics and the case's integrity view, plus the
    threat model change in the preceding section.
 

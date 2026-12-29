@@ -25,9 +25,10 @@ import { seedMixedKindCase, type MixedKindCase } from './mixedKindCase'
 // server tests (ADR-0038). Built on the mixed-kind fixture, so its Capture,
 // uploaded files and manifest are the ones the export tests verify, plus the
 // analysis layer: a Tag, a matching selector, a Note that mentions the
-// Capture, an extracted email, a pinned Wayback snapshot, an annotation and
-// a text file, and a second Capture whose body is real MHTML (the mixed-kind
-// Capture's body is bare HTML, which the MHTML decoder rightly reads as empty).
+// Capture and the document, an extracted email, a pinned Wayback snapshot, an
+// annotation and a text file, and a second Capture whose body is real MHTML
+// (the mixed-kind Capture's body is bare HTML, which the MHTML decoder rightly
+// reads as empty).
 // The caller owns the harness, as seedMixedKindCase documents.
 
 export const MCP_PAGE_TEXT = 'extracted text'
@@ -91,6 +92,11 @@ export async function seedMcpCase(tempDir: string): Promise<McpCase> {
             {
               type: 'mention',
               attrs: { targetType: 'capture', targetId: captureId, label: 'Page' }
+            },
+            { type: 'text', text: ' and in ' },
+            {
+              type: 'mention',
+              attrs: { targetType: 'exhibit', targetId: mixed.document.id, label: 'old.pdf' }
             }
           ]
         }

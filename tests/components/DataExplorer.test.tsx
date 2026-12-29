@@ -33,7 +33,14 @@ import { queryKeys } from '@renderer/lib/api/keys'
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
-import { CAPTURE_A, CAPTURES, HASH_A, INVENTORY, STAGED_PDF } from '../renderer/dataFixtures'
+import {
+  CAPTURE_A,
+  CAPTURES,
+  HASH_A,
+  INVENTORY,
+  LEDGER_PDF,
+  STAGED_PDF
+} from '../renderer/dataFixtures'
 
 function renderExplorer(
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -1953,5 +1960,95 @@ describe('DataExplorer Tool report tab (#2443)', () => {
       await answer(0, WHY_FIRST)
       expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
     })
+  })
+})
+
+// From a Mention of the file in a note (#1192).
+describe('a file asked for from a Mention', () => {
+  const PIER: InventoryExhibitRow = { ...LEDGER_PDF, id: 'file-b', kind: 'image', name: 'pier.jpg' }
+
+  function seedFiles() {
+    const inventory = vi.fn(async () => ({
+      caseId: 'case1',
+      rows: [...INVENTORY, LEDGER_PDF, PIER]
+    }))
+    Object.assign(window.birdbrain.exhibits, {
+      inventory,
+      readImage: vi.fn(() => new Promise(() => {}))
+    })
+    return inventory
+  }
+
+  const rowIds = () =>
+    within(screen.getByTestId('artifact-table'))
+      .getAllByTestId(/^artifact-row-/)
+      .map((row) => row.getAttribute('data-testid'))
+  const selected = (id: string) =>
+    screen.getByTestId(`artifact-row-${id}`).getAttribute('aria-selected')
+
+  it('selects the file on arrival, and once', async () => {
+    seedFiles()
+    useAppStore.getState().openFileExhibit('file-a')
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-file-a')).toBeTruthy()
+    await waitFor(() => expect(selected('file-a')).toBe('true'))
+    expect(useAppStore.getState().fileRequest).toBeNull()
+
+    cleanup()
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+    expect(selected('file-a')).toBe('false')
+  })
+
+  it('selects it whatever the screen showed, and opens no annotation editor on an image', async () => {
+    seedFiles()
+    renderExplorer()
+    const rail = await tree()
+    fireEvent.click(
+      rail.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    fireEvent.change(screen.getByLabelText(/^Search files/), { target: { value: 'report' } })
+    expect(rowIds()).toEqual(['artifact-row-staged-1'])
+
+    act(() => useAppStore.getState().openFileExhibit('file-b'))
+    await waitFor(() => expect(rowIds()).toEqual(['artifact-row-file-b']))
+    expect(selected('file-b')).toBe('true')
+    expect(screen.queryByTestId('image-pins')).toBeNull()
+    expect(screen.getByTestId('artifact-tabs')).toBeTruthy()
+  })
+
+  it('drops a request for a file this Case does not hold', async () => {
+    seedFiles()
+    useAppStore.getState().openFileExhibit('gone')
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-file-a')).toBeTruthy()
+    await waitFor(() => expect(useAppStore.getState().fileRequest).toBeNull())
+    expect(rowIds()).toContain('artifact-row-cap-a')
+  })
+
+  it('waits for a read in progress before it drops a request', async () => {
+    const inventory = seedFiles()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // What an earlier visit read, before the file was committed.
+    client.setQueryData(
+      queryKeys.exhibitInventory('case1'),
+      { caseId: 'case1', rows: INVENTORY },
+      { updatedAt: 1 }
+    )
+    let answer = () => {}
+    inventory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ caseId: 'case1', rows: [...INVENTORY, LEDGER_PDF] })
+        })
+    )
+    useAppStore.getState().openFileExhibit('file-a')
+    renderExplorer(client)
+    expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+    expect(useAppStore.getState().fileRequest).toBe('file-a')
+
+    await act(async () => answer())
+    await waitFor(() => expect(rowIds()).toEqual(['artifact-row-file-a']))
+    expect(useAppStore.getState().fileRequest).toBeNull()
   })
 })

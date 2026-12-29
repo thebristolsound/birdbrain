@@ -283,11 +283,11 @@ An Annotation that obscures a region. Burned into the reproduced image in `repor
 _Avoid_: blackout, mask, censor.
 
 **Mention**:
-An inline token in a Note's body referencing a Capture, Selector, Tag, or another Note - written with the `@`/`#` grammar and stored as a typed node in the Note document.
+An inline token in a Note's body referencing a Capture, any other Exhibit of the Case (a committed file), a Selector, a Tag, or another Note - written with the `@`/`#` grammar and stored as a typed node in the Note document.
 _Avoid_: link, embed, entity token.
 
 **Backlink**:
-The reverse edge derived from a Mention: the set of Notes whose bodies mention a given Capture, Selector, Tag, or Note. Computed from the references index, never authored directly.
+The reverse edge derived from a Mention: the set of Notes whose bodies mention a given Capture, other Exhibit, Selector, Tag, or Note. Computed from the references index, never authored directly.
 _Avoid_: incoming link, reverse reference.
 
 **Extracted Datum**:

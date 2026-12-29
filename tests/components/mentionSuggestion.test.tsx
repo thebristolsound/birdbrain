@@ -168,7 +168,7 @@ describe('the @ and # autocompletes', () => {
     await type(instance, '@night')
 
     expect(await screen.findByTestId('mention-popup')).toBeTruthy()
-    expect(screen.getByText('captures · notes')).toBeTruthy()
+    expect(screen.getByText('captures · notes · files')).toBeTruthy()
     expect(screen.getByTestId('mention-option-capture-cap1')).toBeTruthy()
     // A capture in another case matching the same query, which the popup would
     // offer if the list query were asked for the wrong case or for none.

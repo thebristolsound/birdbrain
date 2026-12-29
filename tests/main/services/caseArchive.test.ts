@@ -44,7 +44,7 @@ import {
   listSelectors,
   matchSelectorAgainstCaptures
 } from '@main/services/db/selectorRepo'
-import { createNote, getNote, listNotes } from '@main/services/db/noteRepo'
+import { createNote, getNote, listNotes, updateNote } from '@main/services/db/noteRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import { getDb } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
@@ -379,8 +379,10 @@ describe('caseArchive export', () => {
   // 17 since manifest schema 8 (#2378): a pre-17 build reports a schema-8 entry in an imported
   // part of the chain as tampering (#1199, shape 1).
   // 18 since annotations on image Exhibits (#2552): a pre-18 build drops both tables.
-  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 18 since annotations on image Exhibits travel', () => {
-    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(18)
+  // 19 since a note can mention a file (#1192): a pre-19 build rejects the Mention's type and
+  // abandons the import.
+  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 19 since a note can mention a file', () => {
+    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(19)
   })
 
   // #2538: the record of a deleted pin travels marked deleted, so its number stays retired.
@@ -1927,8 +1929,32 @@ describe('caseArchive import', () => {
   // to be the same set of targets — pointing at the IMPORTED rows. The index
   // itself never travels; this is what proves re-extraction reproduced it.
   it('carries note Mentions through import with ids remapped and references re-extracted', async () => {
+    const pdf = join(tempDir, 'ledger.pdf')
+    writeFileSync(pdf, '%PDF-1.7\n% ledger\n%%EOF\n')
+    const [staged] = await uploadToStaging(caseId, [pdf])
+    const {
+      outcomes: [outcome]
+    } = await commitStagedFiles(caseId, [staged.id])
+    if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+    const withFile = JSON.parse(getNote(mentionNoteId)!.bodyDoc!) as {
+      content: Array<{ content: unknown[] }>
+    }
+    withFile.content[0].content.push({
+      type: 'mention',
+      attrs: { targetType: 'exhibit', targetId: outcome.exhibitId, label: 'ledger.pdf' }
+    })
+    updateNote({ id: mentionNoteId, bodyDoc: JSON.stringify(withFile) })
+    archivePath = join(tempDir, 'mentions.birdbrain')
+    await exportCaseArchive(caseId, archivePath)
+
     const before = referencesForNote(mentionNoteId)
-    expect(before.map((r) => r.targetType)).toEqual(['capture', 'selector', 'tag', 'note'])
+    expect(before.map((r) => r.targetType)).toEqual([
+      'capture',
+      'selector',
+      'tag',
+      'note',
+      'exhibit'
+    ])
 
     const { newCaseId } = await importCaseArchive(archivePath)
 
@@ -1937,6 +1963,7 @@ describe('caseArchive import', () => {
     const importedSelector = listSelectors(newCaseId)[0]
     const importedPlainNote = listNotes(newCaseId).find((n) => n.title === 'Note 1')!
     const mergedTag = listTags().find((t) => t.name.toLowerCase() === 'evidence')!
+    const importedFile = listExhibits(newCaseId).find((e) => e.kind !== 'capture')!
 
     const after = referencesForNote(importedMentionNote.id)
     expect(after).toEqual([
@@ -1971,11 +1998,20 @@ describe('caseArchive import', () => {
         targetId: importedPlainNote.id,
         label: 'Note 1',
         resolved: true
+      },
+      {
+        noteId: importedMentionNote.id,
+        ord: 4,
+        targetType: 'exhibit',
+        targetId: importedFile.id,
+        label: 'ledger.pdf',
+        resolved: true
       }
     ])
     // The remap actually happened for the collision-remapped types: the
     // imported references cite the new rows, not the source ones.
     expect(importedCapture.id).not.toBe(mhtmlCaptureId)
+    expect(importedFile.id).not.toBe(outcome.exhibitId)
     expect(after.map((r) => ({ ord: r.ord, targetType: r.targetType, label: r.label }))).toEqual(
       before.map((r) => ({ ord: r.ord, targetType: r.targetType, label: r.label }))
     )
@@ -4002,7 +4038,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
 
     const { newCaseId, report } = await importCaseArchive(archive)
 
-    expect(report.schemaVersion).toBe(18)
+    expect(report.schemaVersion).toBe(CASE_ARCHIVE_SCHEMA_VERSION)
     expect(report.verification.overallValid).toBe(true)
     const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
     expect(image.id).toBe(exhibitId)

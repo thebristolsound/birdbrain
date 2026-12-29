@@ -26,6 +26,7 @@ import {
 import { useNoteCaptureLink } from '@renderer/components/notes/useNoteCaptureLink'
 import { useMentionResolver } from '@renderer/components/notes/mention/useMentionSources'
 import {
+  mentionKindName,
   mentionRoute,
   mentionSelection,
   noteLabel
@@ -101,6 +102,7 @@ export function NoteWorkspaceDetail({
     const selection = mentionSelection(type)
     if (selection === 'capture') store.setSelectedCaptureId(id)
     else if (selection === 'note') store.setSelectedNoteId(id)
+    else if (selection === 'exhibit') store.openFileExhibit(id)
     else store.setSelectedSignalId(id)
     void navigate({ to: mentionRoute(type), params: { caseId: note.caseId } })
   }
@@ -292,7 +294,7 @@ export function NoteWorkspaceDetail({
             editor={editor}
             showToolbar={!readOnly}
             workspace
-            placeholder="Start writing — type @ to link captures and notes, # for selectors and tags."
+            placeholder="Start writing — type @ to link captures, notes and files, # for selectors and tags."
             minHeightClass="min-h-64"
             onBlur={() => void flush()}
             selectionActions={{
@@ -326,7 +328,7 @@ export function NoteWorkspaceDetail({
                     >
                       {target.label || m.label}{' '}
                       <span className="text-text-faint">
-                        · {target.status === 'missing' ? 'Deleted' : m.targetType}
+                        · {target.status === 'missing' ? 'Deleted' : mentionKindName(m.targetType)}
                       </span>
                     </button>
                   )
@@ -363,9 +365,9 @@ export function NoteWorkspaceDetail({
       </div>
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-7 py-2 text-[10px] text-text-faint">
         <span>
-          <kbd className="rounded border border-border px-1 font-mono">@</kbd> links captures &amp;
-          notes · <kbd className="rounded border border-border px-1 font-mono">#</kbd> selectors
-          &amp; tags
+          <kbd className="rounded border border-border px-1 font-mono">@</kbd> links captures, notes
+          &amp; files · <kbd className="rounded border border-border px-1 font-mono">#</kbd>{' '}
+          selectors &amp; tags
         </span>
         <span role="status">
           {state === 'saved'

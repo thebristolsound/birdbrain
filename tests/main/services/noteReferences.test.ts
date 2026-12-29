@@ -27,6 +27,7 @@ import {
   referencesForNote
 } from '@main/services/db/noteReferenceRepo'
 import { insertCapture, deleteCapture } from '@main/services/db/captureRepo'
+import { deleteExhibit, getExhibit, insertExhibit } from '@main/services/db/exhibitRepo'
 import { createSelector, deleteSelector } from '@main/services/db/selectorRepo'
 import { createTag } from '@main/services/db/tagRepo'
 import type { MentionTargetType } from '@shared/types'
@@ -65,6 +66,18 @@ describe('note references index', () => {
       title,
       hash: 'abc123',
       timestamp: '2026-08-20T00:00:00Z'
+    })
+  }
+
+  function file(inCase = caseId, name = 'ledger.pdf', id = `file-${name}`) {
+    return insertExhibit({
+      id,
+      caseId: inCase,
+      kind: 'document',
+      origin: 'manual-upload',
+      name,
+      contentHash: 'def456',
+      committedAt: '2026-08-20T00:00:00Z'
     })
   }
 
@@ -232,13 +245,26 @@ describe('note references index', () => {
       )
     })
 
+    it('rejects a mention of a file that exists in another case', () => {
+      const otherCase = createCase({ name: 'Elsewhere', description: '' }).id
+      const foreign = file(otherCase)
+
+      expect(() => createNote({ caseId, bodyDoc: docOf(mention('exhibit', foreign.id)) })).toThrow(
+        MentionCaseMismatchError
+      )
+    })
+
     // Only an EXISTING target in the wrong case is a violation. A target that
     // does not exist is a dangling reference by design, and rejecting it would
     // make row order load-bearing in the archive importer.
     it('accepts a mention of a target that does not exist at all', () => {
-      const note = createNote({ caseId, bodyDoc: docOf(mention('capture', 'never-existed')) })
+      const note = createNote({
+        caseId,
+        bodyDoc: docOf(mention('capture', 'never-existed'), mention('exhibit', 'never-existed'))
+      })
 
-      expect(indexRows(note.id)).toHaveLength(1)
+      expect(indexRows(note.id)).toHaveLength(2)
+      expect(referencesForNote(note.id).map((r) => r.resolved)).toEqual([false, false])
     })
 
     it('accepts a note that mentions itself', () => {
@@ -339,6 +365,35 @@ describe('note references index', () => {
       expect(referencesForNote(note.id)).toMatchObject([
         { ord: 0, targetType: 'capture', targetId: cap.id, label: null, resolved: false },
         { ord: 1, targetType: 'selector', targetId: selector.id, label: null, resolved: false }
+      ])
+    })
+
+    it('names a file by its current name, and marks it broken once the file is deleted', () => {
+      const pdf = file()
+      const note = createNote({ caseId, bodyDoc: docOf(mention('exhibit', pdf.id, 'old.pdf')) })
+      const [reference] = referencesForNote(note.id)
+      expect(reference).toEqual({
+        noteId: note.id,
+        ord: 0,
+        targetType: 'exhibit',
+        targetId: pdf.id,
+        label: 'ledger.pdf',
+        resolved: true
+      })
+
+      deleteExhibit(pdf.id)
+
+      expect(referencesForNote(note.id)).toEqual([{ ...reference, label: null, resolved: false }])
+    })
+
+    // A Capture's Exhibit row has the Capture's id, and a Capture is mentioned as a Capture.
+    it('reads a file mention that holds a Capture’s id as missing', () => {
+      const cap = capture()
+      expect(getExhibit(cap.id)).toBeDefined()
+      const note = createNote({ caseId, bodyDoc: docOf(mention('exhibit', cap.id, 'Acme')) })
+
+      expect(referencesForNote(note.id)).toMatchObject([
+        { targetType: 'exhibit', targetId: cap.id, label: null, resolved: false }
       ])
     })
 

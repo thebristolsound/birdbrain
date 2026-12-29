@@ -17,6 +17,7 @@ vi.mock('@tanstack/react-router', () => ({
 import { CaseOverview } from '@renderer/components/overview/CaseOverview'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { INVENTORY, LEDGER_PDF } from '../renderer/dataFixtures'
 
 const CASE: Case = {
   id: 'case1',
@@ -123,6 +124,21 @@ function seedBridge(over: Record<string, unknown> = {}) {
   })
 }
 
+// Two file Mentions: of a committed file, and one that holds a Capture's id.
+function seedFileMentions(inventory: ReturnType<typeof vi.fn>) {
+  const edge = { noteId: 'n1', targetType: 'exhibit' as const, mentionCount: 1 }
+  seedBridge({
+    exhibits: { inventory },
+    notes: {
+      list: vi.fn(async () => NOTES),
+      referenceEdges: vi.fn(async () => [
+        { ...edge, targetId: 'file-a' },
+        { ...edge, targetId: 'cap-a' }
+      ])
+    }
+  })
+}
+
 function renderOverview() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }) {
@@ -215,6 +231,40 @@ describe('CaseOverview', () => {
     renderOverview()
 
     await waitFor(() => expect(screen.getByTitle('Alpha')).toBeTruthy())
+  })
+
+  // The inventory read checks each file on disk, so it runs only for a case that needs it.
+  it('reads no inventory while no note mentions a file', async () => {
+    const inventory = vi.fn(async () => ({ caseId: 'case1', rows: INVENTORY }))
+    seedBridge({ exhibits: { inventory } })
+    renderOverview()
+
+    await waitFor(() => expect(screen.getByTitle('Alpha')).toBeTruthy())
+    expect(inventory).not.toHaveBeenCalled()
+  })
+
+  it('draws a mentioned file with its name, and its type in the legend', async () => {
+    seedFileMentions(vi.fn(async () => ({ caseId: 'case1', rows: [...INVENTORY, LEDGER_PDF] })))
+    renderOverview()
+
+    expect(await screen.findByTitle('ledger.pdf')).toBeTruthy()
+    // A Capture's id in a file Mention names no file.
+    expect(screen.getByTitle('(missing file)')).toBeTruthy()
+    const legend = screen.getByTestId('overview-map-legend-exhibit')
+    expect(legend.textContent).toBe('file')
+    expect(legend.title).toBe('Hide file nodes')
+  })
+
+  it('shows the failure on the map when a mentioned file cannot be named', async () => {
+    seedFileMentions(
+      vi.fn(async () => {
+        throw new Error('database is locked')
+      })
+    )
+    renderOverview()
+
+    const failed = await screen.findByTestId('read-failed')
+    expect(failed.textContent).toContain('Failed to load files: database is locked')
   })
 
   it('hides the since-last-visit card on a first visit', async () => {

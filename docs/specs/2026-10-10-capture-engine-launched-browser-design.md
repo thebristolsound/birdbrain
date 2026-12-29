@@ -348,11 +348,16 @@ After `Browser.getVersion` answers, the engine asks `SystemInfo.getProcessInfo` 
 process and reads `/proc/<pid>/cmdline`. Chrome for Testing 149 and 159 leave their arguments apart
 there when the environment holds no `DBUS_SESSION_BUS_ADDRESS`, and otherwise overwrite them with one
 text, joined by spaces, so the check reads both forms. An argument beyond the list, a repeat
-included, refuses the launch, and the message names each added switch without its value. A command
-line that cannot be read, or that lacks one of the list's own arguments, refuses it too. A seeding
-launch runs the same check before its first cookie. The check runs after the start, so an added extension may run
-briefly, on a Persona's profile too. On Windows nothing is checked until a run there has measured
-how to read the command line, so a launcher's switches go unnoticed there.
+included, refuses the launch, and the message names each added switch without its value. The order of
+the arguments does not count. In the one text, the ends of an added value that holds a space cannot
+be told: the message names only the words that start with `--`, so such a word inside a value is
+named as if it were a switch. A command line that cannot be read, or that lacks one of the list's
+own arguments, refuses the launch too. In port mode, when a launcher stayed as the browser's parent,
+only an added argument gives this refusal. Otherwise the launch is refused as
+`BROWSER_PORT_NOT_OURS`, as before, and that browser is not told to close, so it may stay open. A
+seeding launch runs the same check before its first cookie. The check runs after the start, so an
+added extension may run briefly, on a Persona's profile too. On Windows nothing is checked until a
+run there has measured how to read the command line, so a launcher's switches go unnoticed there.
 
 **Excluded switches.**
 

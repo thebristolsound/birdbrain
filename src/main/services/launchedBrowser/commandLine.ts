@@ -71,20 +71,22 @@ function addedTo(args: readonly string[], line: CommandLine): string[] | null {
   // Each argument leaves with one of the spaces beside it, so one space is left when nothing was
   // added, whatever the order, and more when an empty argument was.
   if (left === ' ') return []
-  // An added value that holds a space comes apart here.
+  // A word may be the end of an added value that holds a space, so one that does not start with
+  // `--` is replaced by an empty one, which is never named. An end that does start with `--` looks
+  // like a switch and is named as one.
   const words = left.split(' ').filter((word) => word !== '')
-  return words.length > 0 ? words : ['']
+  return words.length > 0 ? words.map((word) => (word.startsWith('--') ? word : '')) : ['']
 }
 
 const SWITCH_NAME = /^--?[A-Za-z0-9][\w.-]*(?==|$)/
 
-// Each added switch by name, once. A value can hold a path or a password, so no value is shown,
-// and text that is no switch, such as a page address, is mentioned rather than quoted.
+// Each added switch by name, once. A value can hold a path or a password, so what follows the `=`
+// is left out, and text that is no switch, such as a page address, is mentioned rather than quoted.
 function describeAdded(added: readonly string[]): string {
   const names = added.map((arg) => SWITCH_NAME.exec(arg)?.[0] ?? null)
   return [
     ...new Set(names.filter((name) => name !== null)),
-    ...(names.includes(null) ? ['text that is not a switch'] : [])
+    ...(names.includes(null) ? ['other text'] : [])
   ].join(', ')
 }
 

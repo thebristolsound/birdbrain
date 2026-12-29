@@ -125,10 +125,14 @@ prove and what they do not.
 - Some Linux distributions install a launcher program, such as `/usr/bin/chromium` on Arch Linux,
   that adds switches from a settings file before it starts the browser. On Linux, Birdbrain reads
   the command line of each browser it starts and closes one that runs with anything Birdbrain did
-  not set, or whose command line it cannot check. The message names the added switches without
-  their values. The check runs once the browser has started, so an added extension may run for a
-  moment first. It does not cover extensions, policies, or settings already in a browser profile
-  or on the computer. On Windows, Birdbrain does not check for added switches.
+  not set, or whose command line it cannot check. The message names the added switches and leaves
+  out what follows the `=` in each. When the browser reports its command line as one text, a word
+  inside an added value that starts with `--` looks like a switch, and the message names it as one.
+  The check runs once the browser has started, so an added extension may run for a moment first.
+  With **Use a loopback port for this Capture Session** on, Birdbrain also refuses a browser that
+  a launcher started and kept running under it, but that browser can stay open when the launcher
+  added nothing or Birdbrain cannot check the command line. The check does not cover extensions,
+  policies, or settings already in a browser profile or on the computer. On Windows, Birdbrain does not check for added switches.
 - In a browser you start with **Launch browser**, capture a tab with **Capture** in
   the Capture Session panel, which names the tab's title and address before you click, or with
   the shortcut Ctrl+Shift+F9 while the browser has focus. When the shortcut finds more than one

@@ -63,9 +63,9 @@ describe.each(FORMS)('switchesRefusal, arguments %s', (_, line) => {
   })
 
   it('names each added switch once, in the order found', async () => {
-    const extra = ['--password-store=basic', '-incognito', '--password-store=gnome-libsecret']
+    const extra = ['--password-store=basic', '--incognito', '--password-store=gnome-libsecret']
     expect(await refusalOf(line([...extra, ...SET]))).toMatchObject(
-      added('--password-store, -incognito')
+      added('--password-store, --incognito')
     )
   })
 
@@ -75,8 +75,8 @@ describe.each(FORMS)('switchesRefusal, arguments %s', (_, line) => {
 
   it.each([
     ['a switch', '--no-sandbox', '--no-sandbox'],
-    ['an empty argument', '', 'text that is not a switch'],
-    ['a space', ' ', 'text that is not a switch']
+    ['an empty argument', '', 'other text'],
+    ['a space', ' ', 'other text']
   ])("refuses %s added to Birdbrain's arguments in another order", async (_what, extra, said) => {
     const reversed = [...SET].reverse()
     const args = [...reversed.slice(0, 2), extra, ...reversed.slice(2)]
@@ -92,11 +92,11 @@ describe.each(FORMS)('switchesRefusal, arguments %s', (_, line) => {
   })
 
   it.each([
-    [['https://a.test/?token=hunter2'], 'text that is not a switch'],
-    [['about:blank'], 'text that is not a switch'],
-    [['--'], 'text that is not a switch'],
-    [[''], 'text that is not a switch'],
-    [['--no-sandbox', 'https://a.test/?token=hunter2'], '--no-sandbox, text that is not a switch']
+    [['https://a.test/?token=hunter2'], 'other text'],
+    [['about:blank'], 'other text'],
+    [['--'], 'other text'],
+    [[''], 'other text'],
+    [['--no-sandbox', 'https://a.test/?token=hunter2'], '--no-sandbox, other text']
   ])('describes added text that is no switch, and does not quote it: %j', async (extra, said) => {
     expect(await refusalOf(line([...SET, ...extra]))).toMatchObject(added(said))
   })
@@ -117,11 +117,29 @@ describe.each(FORMS)('switchesRefusal, arguments %s', (_, line) => {
 })
 
 describe('switchesRefusal', () => {
-  it('does not show any part of an added value that holds a space', async () => {
-    const extra = '--load-extension=/home/op/case notes/ext'
-    expect(await refusalOf({ args: [extra, ...SET] })).toMatchObject(added('--load-extension'))
+  it.each([
+    ['a word', '--load-extension=/home/op/case notes/ext', '--load-extension'],
+    ['a word with a dash', '--proxy-auth=op:my -hunter2', '--proxy-auth']
+  ])('does not show the end of an added value that holds a space, %s', async (_, extra, name) => {
+    expect(await refusalOf({ args: [extra, ...SET] })).toMatchObject(added(name))
     expect(await refusalOf({ joined: [extra, ...SET].join(' ') })).toMatchObject(
-      added('--load-extension, text that is not a switch')
+      added(`${name}, other text`)
+    )
+  })
+
+  // The joined form cannot tell the end of a value from a switch when it starts with two dashes.
+  it('names such an end that starts with two dashes in the joined form alone', async () => {
+    const extra = '--proxy-auth=op:my --word=rest'
+    expect(await refusalOf({ args: [extra, ...SET] })).toMatchObject(added('--proxy-auth'))
+    expect(await refusalOf({ joined: [extra, ...SET].join(' ') })).toMatchObject(
+      added('--proxy-auth, --word')
+    )
+  })
+
+  it('names an added switch with one dash only where the arguments are apart', async () => {
+    expect(await refusalOf({ args: ['-incognito', ...SET] })).toMatchObject(added('-incognito'))
+    expect(await refusalOf({ joined: ['-incognito', ...SET].join(' ') })).toMatchObject(
+      added('other text')
     )
   })
 

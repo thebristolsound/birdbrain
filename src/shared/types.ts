@@ -1439,7 +1439,8 @@ export const LOG_CODES = [
   // installation's annotations still open.
   'db.member_annotations_unreadable',
   // An imported row whose path the startup repair (#1610) could not point at
-  // a file: none or several carry its id, or the directory could not be read.
+  // a file: none or several carry its id, the directory could not be read, or
+  // the one file could not be resolved or is outside the Case folder (#2119).
   // The row keeps the bare Case id as its path and is retried next launch.
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',

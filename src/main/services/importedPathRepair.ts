@@ -16,7 +16,8 @@ import { ident } from '@main/services/logSafe'
 // pointed at the one file there carrying its id, in the form the fixed
 // `rerootPath` writes, provided the file's real path is inside the row's own
 // Case folder (#2119). With no such file, or several, the row is left and
-// logged. The file's hash is not compared: Verification reports a changed file.
+// logged. The file's hash is not compared: Verification reports a changed
+// Exhibit file, and committing a changed pooled file to the Case is refused.
 // Only the `path` column is written, and no file, hash or chain entry changes.
 // An Exhibit row's update still fires the existing exhibits revision trigger,
 // which advances the Case revision and writes a change-log row.

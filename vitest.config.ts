@@ -53,6 +53,8 @@ export default defineConfig({
         'src/shared/**/*.ts',
         'src/renderer/**/*.{ts,tsx}',
         'src/packages/**/*.{ts,mts,cts}',
+        'src/preload/**/*.ts',
+        'extension/src/**/*.{ts,tsx}',
         'scripts/coverage-badge.mjs',
         'scripts/shared-case-session/lib/**/*.mjs',
         'scripts/ci/**/*.mjs',
@@ -74,13 +76,11 @@ export default defineConfig({
         // The extraction utility process's entry runs only under Electron's utilityProcess,
         // which the unit runner lacks; its handler is tested directly.
         'src/main/services/extraction/process.ts',
-        'src/preload/**',
         'src/renderer/main.tsx',
         'src/renderer/routeTree.gen.ts',
         'src/packages/**/tests/**',
         'tests/**',
         'e2e/**',
-        'extension/**',
         'out/**',
         'dist/**'
       ],

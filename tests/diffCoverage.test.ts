@@ -190,18 +190,18 @@ describe('executableChangedLines', () => {
   })
 })
 
-// #684. vitest's coverage `include` covers src/main, src/shared and src/renderer
-// only, so a changed file outside those is invisible to the score. It used to be
-// skipped silently, which is how #673 shipped ~1,300 lines of extension code
-// under "PASS — diff coverage 100.00%". These are the files the report now names.
+// #684. A changed file outside vitest's coverage `include` is invisible to the score.
+// It used to be skipped silently, which is how #673 shipped ~1,300 lines of extension
+// code, not instrumented then, under "PASS — diff coverage 100.00%". The report names a
+// changed file that isSourceLike accepts when it has no coverage entry.
 describe('isSourceLike', () => {
-  it('names uninstrumented extension source, the case that motivated this', () => {
+  it('accepts extension source, the case that motivated this', () => {
     expect(isSourceLike('extension/src/background.ts')).toBe(true)
     expect(isSourceLike('extension/src/popup/PopupApp.tsx')).toBe(true)
   })
 
-  it('names uninstrumented source under src/ too', () => {
-    // src/preload is excluded from instrumentation by the same config.
+  it('accepts the preload bridge too', () => {
+    // vitest instruments both trees now, so this matters only for a file with no entry.
     expect(isSourceLike('src/preload/index.ts')).toBe(true)
   })
 

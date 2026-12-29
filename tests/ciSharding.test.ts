@@ -1156,6 +1156,7 @@ describe('vitest.config.ts', () => {
       provider: string
       customProviderModule: string
       include: string[]
+      exclude: string[]
       reporter: string[]
       thresholds?: Record<string, unknown>
     }
@@ -1197,6 +1198,14 @@ describe('vitest.config.ts', () => {
     expect(include).toContain('scripts/ci/**/*.mjs')
     const { default: config } = await import('../vitest.config')
     expect(config.test?.sequence?.sequencer?.name).toBe('WeightedShardSequencer')
+  })
+
+  // An exclude entry wins over an include entry, so either list alone can leave a tree unscored.
+  it('instruments the extension and the preload bridge', async () => {
+    const { include, exclude } = await coverage(undefined)
+    expect(include).toContain('extension/src/**/*.{ts,tsx}')
+    expect(include).toContain('src/preload/**/*.ts')
+    expect(exclude.filter((glob) => /^(extension|src\/preload)\//.test(glob))).toEqual([])
   })
 })
 

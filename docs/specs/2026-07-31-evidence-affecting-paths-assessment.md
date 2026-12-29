@@ -219,6 +219,12 @@ now skips this one too. The same change removed the "AI analysis" section, whose
 `tests/jevLens/backstop.test.ts` now fails while an include-list entry matches no tracked file, so
 a change that deletes or renames a listed file corrects its row too.
 
+On the same day `src/main/services/mhtmlPartsClient.ts`, `src/main/services/mhtmlPartsHandler.ts`
+and `src/main/services/mhtmlPartsProcess.ts` were added to the Capture lifecycle table at blocking
+tier with #2183, in the change that creates them. They run the reader in `mhtmlParts.ts` in a
+process of its own and carry its answer to the main process, so a fault there could show a wrong
+or an empty list of parts for a Capture. None of the three matched an entry before these rows.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -443,6 +449,9 @@ independent of the Operator who holds it.
 | `src/main/services/storage.ts` | blocking | Storage root and case directory layout |
 | `src/main/services/mhtmlDecoder.ts` | blocking | MHTML parsing feeding text extraction |
 | `src/main/services/mhtmlParts.ts` | blocking | Reads a Capture's stored MHTML and states its parts: the boundaries, types, byte offsets, sizes and per-part SHA-256 it returns over IPC, for the MHTML Parts tab planned in #991. Added 2026-11-10 with #991 |
+| `src/main/services/mhtmlPartsClient.ts` | blocking | Sends a Capture's stored MHTML to the process that lists its parts, and decides which answer is passed on as the listing and which is a failure. Added 2026-12-29 with #2183 |
+| `src/main/services/mhtmlPartsHandler.ts` | blocking | Runs the reader of `mhtmlParts.ts` in that process and turns a read error into an answer the main process rejects on. Added 2026-12-29 with #2183 |
+| `src/main/services/mhtmlPartsProcess.ts` | blocking | The entry of that process: passes the request to the handler and the answer back. Added 2026-12-29 with #2183 |
 | `src/main/services/dataExtractor.ts` | blocking | IOC extraction pipeline entry |
 | `src/main/services/extraction/**` | blocking | Source selection, sanitizer, IOC adapter, validators — determine extracted results |
 | `src/main/services/db/**` | blocking | All evidentiary records: schema, repos, dbAdmin row edit/restore/purge |

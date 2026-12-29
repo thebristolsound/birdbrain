@@ -12,7 +12,8 @@ import { planAnnotations } from '@main/services/reportAnnotations'
 import { captureDeletion } from '@main/services/sharing/captureDeletedBy'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
-import { readMhtmlParts } from '@main/services/mhtmlParts'
+import { MHTML_PARTS_LIMITS, readMhtmlParts } from '@main/services/mhtmlParts'
+import type { MhtmlPartsReader } from '@main/services/mhtmlPartsClient'
 import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
 import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
@@ -57,6 +58,7 @@ export interface CapturePorts {
   dialog: SaveDialog
   shell: OpenExternal
   captureLifecycle: Pick<CaptureLifecycle, 'delete' | 'deleteMany' | 'duplicate' | 'verify'>
+  mhtmlParts: MhtmlPartsReader
 }
 
 type CaptureChannel =
@@ -116,7 +118,8 @@ function assertManifestNamesCapture(caseDir: string, capture: Capture): void {
 export function captureHandlers({
   dialog,
   shell,
-  captureLifecycle
+  captureLifecycle,
+  mhtmlParts
 }: CapturePorts): IpcHandlers<CaptureChannel> {
   return {
     // Captures
@@ -341,7 +344,14 @@ export function captureHandlers({
     'captures:getLinks': (_, captureId) => readCaptureLinks(captureRepo.getCapture(captureId)),
 
     // The stored MHTML's parts for the MHTML Parts tab (#991): read on demand, writes nothing.
-    'captures:listMhtmlParts': (_, captureId) => readMhtmlParts(captureRepo.getCapture(captureId)),
+    // The read runs in a process of its own (#2183).
+    'captures:listMhtmlParts': (_, captureId) =>
+      readMhtmlParts(
+        captureRepo.getCapture(captureId),
+        defaultCaptureStore,
+        MHTML_PARTS_LIMITS,
+        mhtmlParts.read
+      ),
 
     'captures:getMethodFacts': (_, captureId) => readCaptureMethodFacts(captureId),
 

@@ -75,9 +75,10 @@ export default defineConfig({
         // The MCP entry runs in a child process (tests/mcp/stdio.test.ts), out of v8's reach.
         'src/mcp/index.ts',
         'src/mcp/stdoutGuard.ts',
-        // The extraction utility process's entry runs only under Electron's utilityProcess,
-        // which the unit runner lacks; its handler is tested directly.
+        // The utility processes' entries run only under Electron's utilityProcess, which the
+        // unit runner lacks; their handlers are tested directly.
         'src/main/services/extraction/process.ts',
+        'src/main/services/mhtmlPartsProcess.ts',
         'src/renderer/main.tsx',
         'src/renderer/routeTree.gen.ts',
         'src/packages/**/tests/**',

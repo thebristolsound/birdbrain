@@ -23,11 +23,13 @@ export default defineConfig({
         // The MCP server (ADR-0038) is a second main-side entry: it reuses the
         // app's services, so it builds with them and shares their chunks. The
         // extraction utility process (#598) is a third, forked by the main
-        // process from out/main/extraction.js.
+        // process from out/main/extraction.js. The process that lists an MHTML
+        // archive's parts (#2183) is a fourth, forked from out/main/mhtmlParts.js.
         input: {
           index: resolve('src/main/index.ts'),
           mcp: resolve('src/mcp/index.ts'),
-          extraction: resolve('src/main/services/extraction/process.ts')
+          extraction: resolve('src/main/services/extraction/process.ts'),
+          mhtmlParts: resolve('src/main/services/mhtmlPartsProcess.ts')
         }
       }
     }

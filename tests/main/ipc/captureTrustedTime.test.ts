@@ -42,7 +42,8 @@ describe('captures:trustedTime known answers', () => {
   const handlers = captureHandlers({
     dialog: { showSaveDialog: vi.fn() },
     shell: { openExternal: vi.fn() },
-    captureLifecycle: {} as never
+    captureLifecycle: {} as never,
+    mhtmlParts: { read: vi.fn() }
   })
 
   beforeEach(async () => {

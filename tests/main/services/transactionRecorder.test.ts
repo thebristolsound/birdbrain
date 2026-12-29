@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { gunzipSync } from 'zlib'
 import {
+  bodyWaitMs,
   createTransactionRecorder,
   finishTransactionRecord
 } from '@main/services/transactionRecorder'
@@ -10,6 +11,7 @@ import type {
   RecorderBudget
 } from '@main/services/transactionRecorder'
 import { sanitizeError } from '@main/services/logSafe'
+import { writeTransactionRecord } from '../../../src/packages/transaction-record/writer'
 import { CaptureInventorySchema } from '@shared/schemas'
 
 // What the fake answers a command with: a value, a failure, a later answer, or none at all.
@@ -405,7 +407,8 @@ describe('the body budget (D17, item 7, and ruling 3 of 2026-10-26)', () => {
     expect(
       fake.sent.filter((s) => s.method === 'Network.getResponseBody').map((s) => s.params)
     ).toEqual([{ requestId: 'a' }, { requestId: 'b' }])
-    await expect(recorder.collect(20)).rejects.toThrow('The body fetches did not settle')
+    const { counts } = await recorder.collect(20)
+    expect(counts).toMatchObject({ exchanges: 3, bodiesOmitted: 3 })
   })
 
   it('replaces the estimate with the returned length, so later bodies fit', async () => {
@@ -497,7 +500,8 @@ describe('request bodies under the budget', () => {
     // 300 bytes reserve 400 each: two fit in 1,000, a third would take the total to 1,200.
     for (const id of ['a', 'b', 'c']) post(fake, id, { headers: {} })
     expect(postDataRequests(fake)).toEqual([{ requestId: 'a' }, { requestId: 'b' }])
-    await expect(recorder.collect(20)).rejects.toThrow('did not settle')
+    const { counts } = await recorder.collect(20)
+    expect(counts.incompleteRequestBodies).toBe(3)
   })
 
   it('reserves a declared length, and fetches none over the per-resource limit', async () => {
@@ -587,7 +591,10 @@ describe('the event budget', () => {
       writer: WRITER,
       committedUrl: 'http://127.0.0.1/'
     })
-    expect(outcome).toMatchObject({ present: false, reason: 'failed' })
+    if (outcome.present) throw new Error('expected the record to fail')
+    expect(outcome.reason).toBe('failed')
+    // #2121: the name is all the log keeps of the error.
+    expect(sanitizeError(outcome.error).name).toBe('TransactionRecordOverflow')
   })
 
   it('holds exactly the event count, and fails on the next event', async () => {
@@ -634,6 +641,30 @@ describe('the event budget', () => {
     fake.emit('Target.attachedToTarget', { sessionId: 'late', targetInfo: { type: 'iframe' } })
     expect(fake.methods('late')).toEqual(['Runtime.runIfWaitingForDebugger'])
     await expect(recorder.collect(100)).rejects.toThrow('network events')
+  })
+})
+
+// The ruling of 2026-12-29 on #2121: up to 30 s for the bodies, with the writer's 10 s and the
+// print's 5 s kept when the time left holds them, and never less than half of a short time left.
+describe('bodyWaitMs', () => {
+  const RENDER = { collectMs: 30_000, collectReserveMs: 5_000, writeMs: 10_000, printMs: 5_000 }
+
+  it.each([
+    [Number.POSITIVE_INFINITY, 30_000],
+    [104_000, 30_000],
+    [45_000, 30_000],
+    [44_000, 29_000],
+    [20_000, 5_000],
+    [19_000, 5_000],
+    [10_000, 5_000],
+    [4_000, 2_000],
+    [0, 0]
+  ])('waits, with %d ms left, at most %d ms', (leftMs, waitMs) => {
+    expect(bodyWaitMs(leftMs, RENDER)).toBe(waitMs)
+  })
+
+  it('never waits past the longest wait, whatever is reserved', () => {
+    expect(bodyWaitMs(104_000, { ...RENDER, collectMs: 50 })).toBe(50)
   })
 })
 
@@ -688,7 +719,8 @@ describe('finishTransactionRecord', () => {
     expect(parsed.success ? [] : parsed.error.issues).toEqual([])
   })
 
-  it('records the Transaction Record failed, within its bound, when a body fetch never settles', async () => {
+  // The ruling of 2026-12-29 on #2121: a wait that runs out keeps what arrived.
+  it('keeps the record, within the wait, when a body never arrives, and counts it left out', async () => {
     const { fake, recorder } = await started()
     fake.answers.set('Network.getResponseBody', 'hang')
     page(fake).exchange('doc', 'http://127.0.0.1/', 12)
@@ -701,7 +733,76 @@ describe('finishTransactionRecord', () => {
       committedUrl: 'http://127.0.0.1/'
     })
     expect(Date.now() - startedAt).toBeLessThan(1_000)
-    expect(outcome).toMatchObject({ present: false, reason: 'failed' })
+    if (!outcome.present) throw outcome.error
+    expect(outcome.inventory).toMatchObject({ exchanges: 1, bodiesOmitted: 1 })
+    expect(gunzipSync(outcome.warcGz).toString()).toContain('WARC-Truncated: unspecified')
+  })
+
+  it('writes the body that arrived and marks the one that did not, whatever arrives later', async () => {
+    const { fake, recorder } = await started()
+    let arrive: (value: unknown) => void = () => {}
+    const late = new Promise((resolve) => (arrive = resolve))
+    fake.answers.set('Network.getResponseBody@', body('<p>arrived</p>'))
+    fake.answers.set('Network.getResponseBody@worker', { later: late })
+    page(fake).exchange('doc', 'http://127.0.0.1/', 14)
+    page(fake).exchange('slow', 'http://127.0.0.1/slow', 11, 'worker')
+    recorder.stop()
+    const outcome = await finishTransactionRecord(recorder, {
+      collectMs: 50,
+      writeMs: 5_000,
+      writer: WRITER,
+      committedUrl: 'http://127.0.0.1/',
+      // The late body arrives after the wait and before the writer reads its input.
+      write: async (input) => {
+        arrive({ body: Buffer.from('<p>late</p>').toString('base64'), base64Encoded: true })
+        await settle(5)
+        return writeTransactionRecord(input)
+      }
+    })
+    if (!outcome.present) throw outcome.error
+    expect(outcome.inventory).toMatchObject({ exchanges: 2, bodiesOmitted: 1 })
+    const warc = gunzipSync(outcome.warcGz).toString()
+    expect(warc).toContain('<p>arrived</p>')
+    expect(warc).not.toContain('<p>late</p>')
+    const truncated = warc
+      .split('WARC/1.1\r\n')
+      .filter((record) => record.includes('WARC-Truncated: unspecified'))
+    expect(truncated).toHaveLength(1)
+    expect(truncated[0]).toContain('WARC-Type: response')
+    expect(truncated[0]).toContain('WARC-Target-URI: http://127.0.0.1/slow')
+  })
+
+  it('counts a request body still out as incomplete, unless its event carried all of it', async () => {
+    const { fake, recorder } = await started()
+    fake.answers.set('Network.getResponseBody', body('ok'))
+    fake.answers.set('Network.getRequestPostData', 'hang')
+    for (const [id, carried] of [
+      ['whole', { postDataEntries: [{ bytes: Buffer.from('a=1').toString('base64') }] }],
+      ['short', {}]
+    ] as const) {
+      page(fake).exchange(id, `http://127.0.0.1/${id}`, 2, '', {
+        request: {
+          url: `http://127.0.0.1/${id}`,
+          method: 'POST',
+          headers: { 'Content-Length': '3' },
+          hasPostData: true,
+          ...carried
+        }
+      })
+    }
+    recorder.stop()
+    const outcome = await finishTransactionRecord(recorder, {
+      collectMs: 50,
+      writeMs: 5_000,
+      writer: WRITER,
+      committedUrl: 'http://127.0.0.1/'
+    })
+    if (!outcome.present) throw outcome.error
+    expect(outcome.inventory).toMatchObject({
+      exchanges: 2,
+      bodiesOmitted: 0,
+      incompleteRequestBodies: 1
+    })
   })
 
   it('records the Transaction Record failed when the writer throws', async () => {
@@ -732,22 +833,22 @@ describe('finishTransactionRecord', () => {
   })
 
   // Ruling (c) of 2026-10-26 on the review of #1999: each phase is cut to the time left.
-  it('cuts the body fetches to the time left and records the record failed', async () => {
+  it('cuts the wait for the body fetches to the time left and keeps the record', async () => {
     const { fake, recorder } = await started()
     fake.answers.set('Network.getResponseBody', 'hang')
     page(fake).exchange('doc', 'http://127.0.0.1/', 12)
     recorder.stop()
-    const startedAt = Date.now()
+    const deadline = Date.now() + 600
     const outcome = await finishTransactionRecord(recorder, {
       collectMs: 5_000,
       writeMs: 10_000,
-      timeLeftMs: () => 30,
+      timeLeftMs: () => deadline - Date.now(),
       writer: WRITER,
       committedUrl: 'http://127.0.0.1/'
     })
-    expect(Date.now() - startedAt).toBeLessThan(1_000)
-    expect(outcome).toMatchObject({ present: false, reason: 'failed' })
-    expect(String(outcome.present || outcome.error)).toContain('within 30ms')
+    expect(Date.now()).toBeLessThan(deadline)
+    if (!outcome.present) throw outcome.error
+    expect(outcome.inventory).toMatchObject({ exchanges: 1, bodiesOmitted: 1 })
   })
 
   it('cuts the writer to the time left', async () => {
@@ -773,19 +874,7 @@ describe('finishTransactionRecord', () => {
   // #2121: the log drops an error's message and keeps a known name, so the name says which.
   it.each([
     {
-      name: 'the body fetches never settle',
-      arrange: (fake: FakeDebugger) => {
-        fake.answers.set('Network.getResponseBody', 'hang')
-        page(fake).exchange('doc', 'http://127.0.0.1/', 12)
-      },
-      write: undefined,
-      timeLeft: (): number => 5_000,
-      errorName: 'TransactionRecordCollectTimeout',
-      message: 'The body fetches did not settle within 30ms'
-    },
-    {
       name: 'the writer never settles',
-      arrange: () => {},
       write: () => new Promise<never>(() => {}),
       timeLeft: (): number => 5_000,
       errorName: 'TransactionRecordWriteTimeout',
@@ -793,32 +882,27 @@ describe('finishTransactionRecord', () => {
     },
     {
       name: 'no time is left for the body fetches',
-      arrange: () => {},
       write: undefined,
       timeLeft: (): number => 0,
       errorName: 'TransactionRecordCollectTimeout',
       message: 'The body fetches did not settle within 0ms'
     }
-  ])(
-    'names the bound that expired when $name',
-    async ({ arrange, write, timeLeft, errorName, message }) => {
-      const { fake, recorder } = await started()
-      arrange(fake)
-      recorder.stop()
-      const outcome = await finishTransactionRecord(recorder, {
-        collectMs: 30,
-        writeMs: 30,
-        timeLeftMs: timeLeft,
-        writer: WRITER,
-        committedUrl: 'http://127.0.0.1/',
-        ...(write ? { write } : {})
-      })
-      if (outcome.present) throw new Error('expected the record to fail')
-      expect(outcome.error).toMatchObject({ name: errorName, message })
-      expect(sanitizeError(outcome.error).name).toBe(errorName)
-      expect(outcome.timeLeftMs).toBe(timeLeft())
-    }
-  )
+  ])('names the bound that expired when $name', async ({ write, timeLeft, errorName, message }) => {
+    const { recorder } = await started()
+    recorder.stop()
+    const outcome = await finishTransactionRecord(recorder, {
+      collectMs: 30,
+      writeMs: 30,
+      timeLeftMs: timeLeft,
+      writer: WRITER,
+      committedUrl: 'http://127.0.0.1/',
+      ...(write ? { write } : {})
+    })
+    if (outcome.present) throw new Error('expected the record to fail')
+    expect(outcome.error).toMatchObject({ name: errorName, message })
+    expect(sanitizeError(outcome.error).name).toBe(errorName)
+    expect(outcome.timeLeftMs).toBe(timeLeft())
+  })
 
   it('keeps no time left when the render set no deadline', async () => {
     const { recorder } = await started()
@@ -1044,6 +1128,22 @@ describe('finishTransactionRecord', () => {
     if (!outcome.present) throw outcome.error
     expect(outcome.boundTls).toMatchObject({ subjectName: 'shown.example' })
     expect(outcome.boundTlsAbsent).toBeUndefined()
+  })
+
+  it("signs the main document's details when its own body has not arrived in time", async () => {
+    const { fake, recorder } = await started()
+    fake.answers.set('Network.getResponseBody', 'hang')
+    shownPage(fake, 'https://shown.example/')
+    recorder.stop()
+    const outcome = await finishTransactionRecord(recorder, {
+      collectMs: 50,
+      writeMs: 5_000,
+      writer: WRITER,
+      committedUrl: 'https://shown.example/'
+    })
+    if (!outcome.present) throw outcome.error
+    expect(outcome.boundTls).toMatchObject({ subjectName: 'shown.example' })
+    expect(outcome.inventory).toMatchObject({ exchanges: 1, bodiesOmitted: 1 })
   })
 
   // Finding 4 of the third review of #1999. A 204 or a download reports no `did-navigate` on

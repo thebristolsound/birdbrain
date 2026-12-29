@@ -315,6 +315,9 @@ const PEER_PUBLIC_KEY = generateKeyPairSync('rsa', {
 
 // Invoke a registered handler by channel. Returns the raw handler result;
 // `handle()`-wrapped channels return `{ ok, data }`, raw ones return the value.
+// `args` is `unknown[]` because typing it per channel would touch every test
+// here, so payloads are not checked against the channel's types: a wrong field
+// name compiles and the handler ignores it. Assert on what a test sends (#885).
 async function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
   const fn = registered.get(channel)
   if (!fn) throw new Error(`No handler registered for ${channel}`)
@@ -1781,7 +1784,7 @@ describe('ipcHandlers — tags', () => {
   // branches on either code is reading this handler, not the service.
   it('applies, reads and removes a note tag, and reports both failure paths', async () => {
     const note = expectOk<{ id: string }>(
-      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, content: 'wire transfer to Meridian' })
+      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, body: 'wire transfer to Meridian' })
     )
 
     const applied = expectOk<{ tag: { id: string; name: string }; captureId?: string }>(
@@ -1823,7 +1826,7 @@ describe('ipcHandlers — tags', () => {
     const note = expectOk<{ id: string }>(
       await invoke(IPC_CHANNELS.NOTES_CREATE, {
         caseId,
-        content: 'on this page',
+        body: 'on this page',
         anchor: JSON.stringify({ kind: 'capture', captureId })
       })
     )
@@ -2036,17 +2039,24 @@ describe('ipcHandlers — selectors', () => {
 
 describe('ipcHandlers — notes', () => {
   it('creates, updates, lists, counts, searches and deletes notes', async () => {
-    const note = expectOk<{ id: string }>(
-      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, content: 'a finding about foxes' })
+    const note = expectOk<{ id: string; body: string }>(
+      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, body: 'a finding about foxes' })
     )
-    expectOk(await invoke(IPC_CHANNELS.NOTES_UPDATE, { id: note.id, content: 'updated finding' }))
+    expect(note.body).toBe('a finding about foxes')
+    expectOk(await invoke(IPC_CHANNELS.NOTES_UPDATE, { id: note.id, body: 'updated finding' }))
 
     expect(expectOk<{ id: string }[]>(await invoke(IPC_CHANNELS.NOTES_LIST, caseId))).toHaveLength(
       1
     )
-    expect(expectOk(await invoke(IPC_CHANNELS.NOTES_GET, note.id))).toBeDefined()
+    expect(expectOk<{ body: string }>(await invoke(IPC_CHANNELS.NOTES_GET, note.id)).body).toBe(
+      'updated finding'
+    )
     expect(expectOk<number>(await invoke(IPC_CHANNELS.NOTES_COUNT, caseId))).toBe(1)
-    expect(expectOk(await invoke(IPC_CHANNELS.NOTES_SEARCH, caseId, 'finding'))).toBeDefined()
+    expect(
+      expectOk<{ id: string }[]>(await invoke(IPC_CHANNELS.NOTES_SEARCH, caseId, 'finding')).map(
+        (n) => n.id
+      )
+    ).toEqual([note.id])
     // #1590: a domain is searched as a phrase rather than rejected as syntax.
     const domain = expectOk<{ id: string }>(
       await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, body: 'registrant of example.com' })

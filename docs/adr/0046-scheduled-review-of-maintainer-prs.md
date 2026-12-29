@@ -82,6 +82,10 @@ was started again.
 maintainer approved it with the light depth, on the condition of the supervised runs above, and
 asked for it in the same T3 Code session once those runs and the check below had passed.
 
+**Amended 2026-12-28:** a full review asks for changes on a `gate` finding as well as a `blocking`
+one, because the reviewer now files every failed mechanical control as `gate`. The state label table
+says so. The light review has only the `blocking` tier and is unchanged.
+
 - **The fire.** `pr-review.yml` fires at minute 13 of every hour, as decision 1 first had it.
   A scheduled fire reviews at light depth. It still takes a `review:requested` PR first, at
   full depth. Decision 6 says no later fire takes a request the cap held or the queue
@@ -137,8 +141,8 @@ machine-account PRs. The 61 PRs he opened that merged on 2026-10-01 or later, re
 
    | Label | Set by | Meaning |
    |---|---|---|
-   | `review:passed` | the job | No blocking finding at the reviewed commit. |
-   | `review:changes` | the job | At least one blocking finding. |
+   | `review:passed` | the job | No `blocking` or `gate` finding at the reviewed commit. |
+   | `review:changes` | the job | At least one `blocking` or `gate` finding. |
    | `review:stale` | the job, without starting Claude | A push landed after the verdict. |
    | `review:failed` | the job | The run ended without a usable verdict. |
    | `review:skipped` | the maintainer, or the job | Opted out, or a process-doc diff. |

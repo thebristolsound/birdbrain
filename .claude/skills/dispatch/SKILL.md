@@ -791,10 +791,10 @@ then one of, once the reviewer returns:
 # approve for human review
 -f state=success -f description='Approved for human review. <n> non-blocking findings.'
 # request changes
--f state=failure -f description='<n> blocking: <shortest true summary, <=140 chars>'
+-f state=failure -f description='<n> must-fix: <shortest true summary, <=140 chars>'
 ```
 
-`description` is capped at 140 characters and is what you will actually read on a phone, so
+A must-fix finding is a `blocking` or `gate` one. `description` is capped at 140 characters and is what you will actually read on a phone, so
 spend it on *what is wrong*, not on "see comment below". Add
 `-f target_url=<url-of-the-pre-pass-comment>` so the status links to the detail.
 
@@ -859,9 +859,11 @@ it. Recover in this order, and stop at the first step that fails:
    re-apply them through the write path and go to step 3, since a `labeled` event will not
    re-run `ci.yml` but the next push will.
 2. Have the implementer push to the head branch to re-drive CI, over the git credential the
-   checkout carries (ADR-0026). You do not push it yourself (ADR-0006). If the push fails, report
-   the failure and stop. A branch that never landed means the old all-`skipping` result is still
-   the only result, and acting on it is what this whole section exists to prevent.
+   checkout carries (ADR-0026). With no fix owed, it pushes one empty commit
+   (`git commit --allow-empty -F <file>`) and regenerates the Verification block at the new head
+   (ADR-0018). You do not push it yourself (ADR-0006). If the push fails, report the failure and
+   stop. A branch that never landed means the old all-`skipping` result is still the only result,
+   and acting on it is what this whole section exists to prevent.
 3. Re-read head: `gh api repos/thebristolsound/birdbrain/pulls/<n> --jq .head.sha`. It must
    differ from the one you polled. If it has not moved, the push did not land; report and stop.
 4. Poll `checks.sh` again against the new head until `pending` is empty, then take the red or

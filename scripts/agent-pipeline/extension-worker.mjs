@@ -376,9 +376,12 @@ async function shoot(name, { repo, output, label, theme, overrides }) {
   rmSync(file, { force: true })
   const server = await serve(scenario.overrideLate ? defaults : table, scenario.offline, session)
   const temporary = mkdtempSync(join(tmpdir(), 'birdbrain-extension-'))
-  const dist = copyBuild(repo, join(temporary, 'dist'))
+  const clean = () => rmSync(temporary, { recursive: true, force: true })
+  // Playwright ends the process on Ctrl+C, which skips the finally below.
+  process.once('exit', clean)
   let context
   try {
+    const dist = copyBuild(repo, join(temporary, 'dist'))
     context = await chromium.launchPersistentContext(join(temporary, 'profile'), {
       executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
       headless: true,
@@ -435,9 +438,13 @@ async function shoot(name, { repo, output, label, theme, overrides }) {
     if (server.unknown.length === 0) throw error
     throw new Error(`${name}: the stand-in has no answer for ${server.unknown}`, { cause: error })
   } finally {
-    await context?.close()
-    server.close()
-    rmSync(temporary, { recursive: true, force: true })
+    try {
+      await context?.close()
+    } finally {
+      server.close()
+      clean()
+      process.off('exit', clean)
+    }
   }
 }
 
@@ -474,7 +481,7 @@ export async function main(argv) {
     throw new Error(`--answer cannot change ${closed}: it shows the app closed`)
   }
   const repo = resolve(values.repo)
-  for (const file of ['background.js', 'content.js']) {
+  for (const file of ['background.js', 'content.js', 'manifest.json']) {
     if (!existsSync(join(repo, 'extension/dist', file))) {
       throw new Error(`${repo}/extension/dist/${file} is missing: run pnpm build:extension there`)
     }

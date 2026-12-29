@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import {
   cpSync,
   mkdirSync,
@@ -117,20 +118,23 @@ describe('extension screenshot stand-in', () => {
     )
   })
 
-  it.each(['background.js', 'content.js'])('refuses a build with no %s', async (missing) => {
-    const dir = temp()
-    const dist = join(dir, 'extension/dist')
-    mkdirSync(dist, { recursive: true })
-    for (const file of ['background.js', 'content.js']) {
-      if (file !== missing) writeFileSync(join(dist, file), '')
+  it.each(['background.js', 'content.js', 'manifest.json'])(
+    'refuses a build with no %s',
+    async (missing) => {
+      const dir = temp()
+      const dist = join(dir, 'extension/dist')
+      mkdirSync(dist, { recursive: true })
+      for (const file of ['background.js', 'content.js', 'manifest.json']) {
+        if (file !== missing) writeFileSync(join(dist, file), '')
+      }
+      const run = main(['--repo', dir, '--output', dir, '--label', 'before', 'popup'])
+      await expect(run).rejects.toThrow(`${missing} is missing`)
     }
-    const run = main(['--repo', dir, '--output', dir, '--label', 'before', 'popup'])
-    await expect(run).rejects.toThrow(`${missing} is missing`)
-  })
+  )
 })
 
 // A tree whose Playwright is the module text given, so what the tool does around the browser can be
-// checked without one.
+// checked without one. TMPDIR is a folder of the tree's own, which a run must leave empty.
 function fakeTree(playwright: string) {
   const tree = temp()
   const files = {
@@ -144,12 +148,13 @@ function fakeTree(playwright: string) {
     mkdirSync(join(tree, name, '..'), { recursive: true })
     writeFileSync(join(tree, name), text)
   }
-  const output = join(tree, 'output')
+  const [output, scratch] = ['output', 'scratch'].map((name) => join(tree, name))
+  mkdirSync(scratch)
   const args = ['--repo', tree, '--output', output, '--label', 'after']
-  return { args, output }
+  return { args, output, scratch }
 }
 
-const fakeBrowser = (seen: boolean) => `
+const fakeBrowser = ({ seen = true, close = '' }) => `
   const locator = { waitFor() {}, dblclick() {}, isVisible: async () => ${seen} }
   const page = {
     setViewportSize() {}, goto() {}, evaluate() {}, close() {}, addInitScript() {},
@@ -157,25 +162,54 @@ const fakeBrowser = (seen: boolean) => `
   }
   const worker = { url: () => 'chrome-extension://id/background.js', evaluate: async () => ${seen} }
   const context = {
-    serviceWorkers: () => [worker], newPage: async () => page, close() {}
+    serviceWorkers: () => [worker], newPage: async () => page, close: async () => { ${close} }
   }
   exports.chromium = { launchPersistentContext: async () => context }`
 
 describe('extension screenshot run', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
   it.each([
     ['a state that is gone once the shot is taken', 'options', 'options was gone before its shot'],
     ['a greyed-out bar', 'selection-bar', 'the selection bar is greyed out']
   ])('writes no image of %s', async (_, scenario, message) => {
-    const { args, output } = fakeTree(fakeBrowser(false))
+    const { args, output, scratch } = fakeTree(fakeBrowser({ seen: false }))
+    vi.stubEnv('TMPDIR', scratch)
     await expect(main([...args, scenario])).rejects.toThrow(message)
     expect(readdirSync(output)).toEqual([])
   })
 
   it('writes no image when the scenario never asks for the changed answer', async () => {
-    const { args, output } = fakeTree(fakeBrowser(true))
+    const { args, output } = fakeTree(fakeBrowser({}))
     const run = main([...args, '--answer', '/api/captures=500', 'popup-connected'])
     await expect(run).rejects.toThrow('--answer /api/captures had no effect')
     expect(readdirSync(output)).toEqual([])
+  })
+
+  it('writes the image, and leaves no temporary folder when the browser fails to close', async () => {
+    const { args, output, scratch } = fakeTree(fakeBrowser({ close: 'throw Error("stuck")' }))
+    vi.stubEnv('TMPDIR', scratch)
+    await expect(main([...args, 'options'])).rejects.toThrow('stuck')
+    expect(readdirSync(output)).toEqual(['options-after.png'])
+    expect(readdirSync(scratch)).toEqual([])
+  })
+
+  it('leaves no temporary folder when the build cannot be read', async () => {
+    const { args, scratch } = fakeTree(fakeBrowser({}))
+    writeFileSync(join(args[1], 'extension/dist/manifest.json'), '')
+    vi.stubEnv('TMPDIR', scratch)
+    await expect(main([...args, 'options'])).rejects.toThrow('JSON')
+    expect(readdirSync(scratch)).toEqual([])
+  })
+
+  it('leaves no temporary folder when Playwright ends the process, as on Ctrl+C', () => {
+    const { args, scratch } = fakeTree(
+      'exports.chromium = { launchPersistentContext: () => process.exit(130) }'
+    )
+    const file = resolve('scripts/agent-pipeline/extension-worker.mjs')
+    const env = { ...process.env, TMPDIR: scratch }
+    const run = spawnSync(process.execPath, [file, ...args, 'options'], { env, encoding: 'utf8' })
+    expect({ status: run.status, left: readdirSync(scratch) }).toEqual({ status: 130, left: [] })
   })
 })
 

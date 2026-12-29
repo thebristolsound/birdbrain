@@ -271,7 +271,7 @@ export async function verifyCaptures(
  * carries; `byCaptureId` re-keys the same result objects by capture id. Whole
  * objects, not just `.trustedTime`: `stampFor` has already parsed the TSA name
  * and asserted time out of the token, and dropping them makes a stamped row
- * print a bare "RFC 3161 TSA" with no time.
+ * print the two fallback phrases of trustedTimeDisclosure.ts in place of both.
  */
 export interface ExportTrustedTime {
   preflight: ExportPreflight
@@ -2227,8 +2227,8 @@ function buildWorkingCopyZip(
       ...(meta.isDemo
         ? {
             demoStatement:
-              'This case is the demonstration case seeded by Birdbrain. Its captures are ' +
-              'fixture data supplied with the tool, not evidence collected by the operator.'
+              'This case is the demonstration case seeded by Birdbrain. The captures it was ' +
+              'seeded with are fixture data supplied with the tool, not evidence.'
           }
         : {})
     },

@@ -50,7 +50,7 @@ export const TRUSTED_TIME_UNRECORDED_STAMPED_AT = 'the time recorded in the reta
 // timestamping off, so any claim here about what was or was not submitted would be
 // false for that package; the per-exhibit rows carry that.
 export const TRUSTED_TIME_AUTHORITY_NOT_CONTACTED =
-  'Not contacted — trusted timestamping is switched off for this installation'
+  'Trusted timestamping was switched off for this installation when this was generated'
 
 export function trustedTimeLabel(resolved: TrustedTimeDisclosureInput): string {
   return TRUSTED_TIME_LABELS[resolved.trustedTime] ?? TRUSTED_TIME_LABELS.none

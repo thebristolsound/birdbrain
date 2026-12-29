@@ -4014,12 +4014,12 @@ describe('export', () => {
   // installation had set when the package was built. An operator who stamped
   // through a custom authority and later switched timestamping off exports a
   // package whose retained tokens still need that authority's root, so the cover
-  // names the endpoint and marks it not contacted rather than denying one is
+  // names the endpoint and says timestamping was off rather than denying one is
   // configured — the round-2 review found the denial contradicting the
   // verification section of the same document two pages later. The procedure still
   // cites the tokens' own issuer, because the cover states configuration and not
   // who signed a token retained from earlier.
-  it('names the configured authority as not contacted and still derives the anchor from the tokens (declined, custom TSA)', async () => {
+  it('names the configured authority, says timestamping was switched off and still derives the anchor from the tokens (declined, custom TSA)', async () => {
     updateSettings({ tsaUrl: 'https://tsa.example.org/timestamp' })
     await ingest(caseId, '<html>tsa</html>')
     updateSettings({ tsaEnabled: false })
@@ -4043,7 +4043,7 @@ describe('export', () => {
 
     const html = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
     expect(html).toContain(
-      'Not contacted — trusted timestamping is switched off for this installation'
+      'Trusted timestamping was switched off for this installation when this was generated'
     )
     expect(html).toContain('https://tsa.example.org/timestamp')
     // The document may not both deny and assert that an authority is configured.
@@ -4570,7 +4570,10 @@ describe('export', () => {
       expect(marker.statement).toContain('cannot be verified')
       expect(marker.case.caseNumber).toBe('CPS 2026/114')
       expect(marker.case.isDemo).toBe(true)
-      expect(marker.case.demoStatement).toContain('fixture data')
+      expect(marker.case.demoStatement).toBe(
+        'This case is the demonstration case seeded by Birdbrain. The captures it was seeded ' +
+          'with are fixture data supplied with the tool, not evidence.'
+      )
       expect(marker.purposeOrAuthority).toBe('Internal review')
       expect(marker.contents).toEqual({
         captureCount: 1,

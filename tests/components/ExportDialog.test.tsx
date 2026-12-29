@@ -674,7 +674,7 @@ describe('ExportDialog', () => {
     renderDialog()
 
     expect((await screen.findByTestId('export-demo-notice')).textContent).toBe(
-      'Demonstration Case: fixture data, not evidence. The package says so.'
+      'Demonstration Case: the Captures it was seeded with are fixture data, not evidence. An Evidence Package and a Working Copy say so.'
     )
 
     cleanup()

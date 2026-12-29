@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +10,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync
 } from 'node:fs'
@@ -109,7 +111,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }
 })
 
-import { closeDatabase, initDatabase } from '@main/services/db/core'
+import { LATEST_SCHEMA_VERSION, closeDatabase, initDatabase } from '@main/services/db/core'
 import {
   isIntactDatabase,
   isRestorableSnapshot,
@@ -121,6 +123,7 @@ import {
   UNREADABLE_COPY_PREFIX,
   UnreadableCopyError,
   createUnreadableDatabaseRecovery,
+  keepLogBeforeBuild,
   keepUnreadableDatabase,
   readRestoreEndedMarker,
   restoreEndedMarkerPath,
@@ -214,6 +217,21 @@ function leaveLogWithStaleIndex(path: string, change: string): void {
   writeFileSync(path, main)
   writeFileSync(`${path}-wal`, log)
   writeFileSync(`${path}-shm`, index)
+}
+
+// The file a first launch leaves when it stops before its first table (#2391): `connect` in
+// core.ts creates it, and turning the write-ahead log on writes its first page.
+function writeUnfinishedDb(path: string, userVersion = 0): void {
+  const db = new Database(path)
+  let pageSize: unknown
+  try {
+    db.pragma('journal_mode = WAL')
+    if (userVersion) db.pragma(`user_version = ${userVersion}`)
+    pageSize = db.pragma('page_size', { simple: true })
+  } finally {
+    db.close()
+  }
+  expect(readFileSync(path)).toHaveLength(pageSize as number)
 }
 
 // The SHA-256 of the file and of each sidecar, null for one that is not there.
@@ -390,6 +408,385 @@ describe('startup recovery of an unreadable database', () => {
     })
   })
 
+  // #2391, ruling of 2026-12-27: a database with no table is a first launch that did not
+  // finish, and is built, but only with no saved copy and no Case folder on disk.
+  describe('a first launch that stopped before its first table', () => {
+    // Bytes SQLite does not take for a log: it ignores them, and writes over them.
+    const LOST_LOG = Buffer.alloc(8192, 'a log that does not check out ')
+
+    const elsewhere = (): string => join(dir, 'elsewhere')
+
+    const saveSettings = (settings: unknown): void =>
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify(settings))
+
+    const expectRefused = (): void => {
+      const found = bytesAt(dbPath)
+
+      expect(startupDatabaseState(dbPath)).toBe('unreadable')
+
+      expect(bytesAt(dbPath)).toEqual(found)
+    }
+
+    beforeEach(() => {
+      rmSync(snapshotDir, { recursive: true })
+    })
+
+    it('is built into the database a first launch with no file builds', async () => {
+      const describeDb = (path: string): unknown => {
+        const db = new Database(path, { readonly: true })
+        try {
+          return {
+            schema: db
+              .prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name')
+              .all(),
+            version: db.pragma('user_version', { simple: true }),
+            cases: db.prepare('SELECT * FROM cases').all()
+          }
+        } finally {
+          db.close()
+        }
+      }
+      mkdirSync(elsewhere())
+      const reference = join(elsewhere(), 'birdbrain.db')
+      await initDatabase(reference)
+      closeDatabase()
+      writeUnfinishedDb(dbPath)
+
+      expect(startupDatabaseState(dbPath)).toBe('unfinished_first_launch')
+      await initDatabase(dbPath)
+      closeDatabase()
+
+      const built = describeDb(dbPath)
+      expect(built).toEqual(describeDb(reference))
+      expect(built).toMatchObject({ version: LATEST_SCHEMA_VERSION, cases: [] })
+      expect(existsSync(snapshotDir)).toBe(false)
+      expect(startupDatabaseState(dbPath)).toBe('intact')
+    })
+
+    it('is recognised with an empty log and an index beside it, and nothing is written', async () => {
+      const db = new Database(dbPath)
+      let main: Buffer
+      let log: Buffer
+      let index: Buffer
+      try {
+        db.pragma('journal_mode = WAL')
+        db.prepare('SELECT count(*) FROM sqlite_master').get()
+        main = readFileSync(dbPath)
+        log = readFileSync(`${dbPath}-wal`)
+        index = readFileSync(`${dbPath}-shm`)
+      } finally {
+        db.close()
+      }
+      expect(log).toHaveLength(0)
+      writeFileSync(dbPath, main)
+      writeFileSync(`${dbPath}-wal`, log)
+      writeFileSync(`${dbPath}-shm`, index)
+      const found = bytesAt(dbPath)
+      const onError = vi.fn()
+      const onKept = vi.fn()
+
+      expect(startupDatabaseState(dbPath)).toBe('unfinished_first_launch')
+      expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unfinished_first_launch')
+
+      expect(bytesAt(dbPath)).toEqual(found)
+      expect(existsSync(snapshotDir)).toBe(false)
+      expect(onError).not.toHaveBeenCalled()
+      expect(onKept).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, string, (path: string) => void]>([
+      ['from before an update', NEWER, (path) => writeDb(path, 'newer', 46)],
+      ['from before a restore', BEFORE_RESTORE, (path) => writeDb(path, 'replaced', 46)],
+      ['that is not a database', OLDER, (path) => writeFileSync(path, UNREADABLE)]
+    ])('stays refused with a saved copy %s', (_what, name, write) => {
+      writeUnfinishedDb(dbPath)
+      mkdirSync(snapshotDir)
+      write(join(snapshotDir, name))
+
+      expectRefused()
+    })
+
+    it('stays refused when the folder of saved copies cannot be listed', () => {
+      writeUnfinishedDb(dbPath)
+      writeFileSync(snapshotDir, 'not a folder')
+
+      expectRefused()
+    })
+
+    it.each<[string, () => void]>([
+      [
+        'a folder in the default location',
+        () => mkdirSync(join(dir, 'captures', 'case-1'), { recursive: true })
+      ],
+      [
+        'a folder in the configured location',
+        () => {
+          mkdirSync(join(elsewhere(), 'case-1'), { recursive: true })
+          saveSettings({ storagePath: elsewhere() })
+        }
+      ],
+      [
+        'a folder in the default location while the configured one is empty',
+        () => {
+          mkdirSync(elsewhere())
+          saveSettings({ storagePath: elsewhere() })
+          mkdirSync(join(dir, 'captures', 'case-1'), { recursive: true })
+        }
+      ],
+      [
+        'a link in the default location',
+        () => {
+          mkdirSync(join(dir, 'captures'))
+          symlinkSync('gone', join(dir, 'captures', 'case-1'))
+        }
+      ],
+      [
+        'a link in the configured location',
+        () => {
+          mkdirSync(elsewhere())
+          symlinkSync('gone', join(elsewhere(), 'case-1'))
+          saveSettings({ storagePath: elsewhere() })
+        }
+      ]
+    ])('stays refused with %s', (_what, arrange) => {
+      writeUnfinishedDb(dbPath)
+      arrange()
+
+      expectRefused()
+    })
+
+    it.each<[string, () => void]>([
+      ['settings that are cut off', () => writeFileSync(join(dir, 'settings.json'), '{"stor')],
+      ['a folder in place of the settings file', () => mkdirSync(join(dir, 'settings.json'))],
+      ['settings that are a list', () => saveSettings([])],
+      ['settings that are null', () => saveSettings(null)],
+      ['settings that are a number', () => saveSettings(7)],
+      ['settings that are a text', () => saveSettings('elsewhere')],
+      ['a storage location that is a number', () => saveSettings({ storagePath: 7 })],
+      ['a storage location that is null', () => saveSettings({ storagePath: null })],
+      [
+        'a settings file that is a link to nothing',
+        () => symlinkSync('gone', join(dir, 'settings.json'))
+      ],
+      ['a configured location that is absent', () => saveSettings({ storagePath: elsewhere() })],
+      [
+        'a configured location that is a plain file',
+        () => {
+          writeFileSync(elsewhere(), 'not a folder')
+          saveSettings({ storagePath: elsewhere() })
+        }
+      ],
+      [
+        'a configured location that is a link to nothing',
+        () => {
+          symlinkSync('gone', elsewhere())
+          saveSettings({ storagePath: elsewhere() })
+        }
+      ],
+      [
+        'a default location that is a plain file',
+        () => writeFileSync(join(dir, 'captures'), 'not a folder')
+      ],
+      [
+        'a default location that is a link to nothing',
+        () => symlinkSync('gone', join(dir, 'captures'))
+      ]
+    ])('stays refused when it cannot tell whether there is a Case folder: %s', (_what, arrange) => {
+      writeUnfinishedDb(dbPath)
+      arrange()
+
+      expectRefused()
+    })
+
+    it.each<[string, () => void]>([
+      ['settings that name no storage location', () => saveSettings({ operatorName: 'A' })],
+      ['settings with an empty storage location', () => saveSettings({ storagePath: '' })],
+      [
+        'a configured location that is empty',
+        () => {
+          mkdirSync(elsewhere())
+          saveSettings({ storagePath: elsewhere() })
+        }
+      ],
+      [
+        'only a plain file in the default location',
+        () => {
+          mkdirSync(join(dir, 'captures'))
+          writeFileSync(join(dir, 'captures', 'notes.txt'), 'no Case')
+        }
+      ]
+    ])('is recognised with %s', (_what, arrange) => {
+      writeUnfinishedDb(dbPath)
+      arrange()
+
+      expect(startupDatabaseState(dbPath)).toBe('unfinished_first_launch')
+    })
+
+    it.each<[string, () => void]>([
+      ['a file of zero bytes', () => writeFileSync(dbPath, '')],
+      ['a file that is not a database', () => writeFileSync(dbPath, UNREADABLE)],
+      [
+        'a file with a hot journal',
+        () => {
+          writeUnfinishedDb(dbPath)
+          writeFileSync(`${dbPath}-journal`, 'hot')
+        }
+      ],
+      ['a file with no table and a later version', () => writeUnfinishedDb(dbPath, 27)],
+      [
+        'a file with no table and a page of bytes after its first',
+        () => {
+          writeUnfinishedDb(dbPath)
+          appendFileSync(dbPath, Buffer.alloc(readFileSync(dbPath).length, 'a record '))
+        }
+      ],
+      [
+        'a file with no table and less than one page',
+        () => {
+          writeUnfinishedDb(dbPath)
+          truncateSync(dbPath, 2048)
+        }
+      ]
+    ])('is not read into %s, with no saved copy and no Case folder', (_what, write) => {
+      write()
+
+      expectRefused()
+    })
+
+    it('comes after the marker of an ended restore', () => {
+      writeUnfinishedDb(dbPath)
+      writeFileSync(restoreEndedMarkerPath(dbPath), 'any bytes')
+
+      expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+    })
+
+    it('is not recognised when the marker of an ended restore cannot be examined', () => {
+      writeUnfinishedDb(dbPath)
+      const marker = restoreEndedMarkerPath(dbPath)
+      symlinkSync(basename(marker), marker)
+      const found = bytesAt(dbPath)
+
+      expect(() => startupDatabaseState(dbPath)).toThrow(expect.objectContaining({ code: 'ELOOP' }))
+
+      expect(bytesAt(dbPath)).toEqual(found)
+    })
+
+    it('stays refused after a confirmed empty start that was cut off, while a copy is stored', async () => {
+      mkdirSync(snapshotDir)
+      writeDb(join(snapshotDir, NEWER), 'newer', 46)
+      const copy = bytesAt(join(snapshotDir, NEWER))
+      const recovery = createUnreadableDatabaseRecovery(dbPath, () => {}, 'missing')
+      expect(await recovery.startEmpty()).toEqual({ status: 'started' })
+      writeUnfinishedDb(dbPath)
+
+      expectRefused()
+
+      expect(readdirSync(snapshotDir)).toEqual([NEWER])
+      expect(bytesAt(join(snapshotDir, NEWER))).toEqual(copy)
+    })
+
+    // Until its first checkpoint a new installation has its whole database in the log, and a
+    // Case with no Capture has no folder. SQLite writes over a log it cannot read.
+    describe('with a log that holds bytes SQLite cannot use', () => {
+      const onError = vi.fn()
+      const onKept = vi.fn()
+
+      const leaveLostLog = (path: string): void => {
+        writeUnfinishedDb(path)
+        writeFileSync(`${path}-wal`, LOST_LOG)
+      }
+
+      // Runs `change` once the copy of the index is made, the last of the three.
+      const onceIndexIsCopied = (change: () => void): void => {
+        writeFileSync(`${dbPath}-shm`, 'an index')
+        fsHooks.afterCopy = (dest) => {
+          if (dest.startsWith(snapshotDir) && dest.endsWith('-shm.partial')) change()
+        }
+      }
+
+      beforeEach(() => {
+        onError.mockReset()
+        onKept.mockReset()
+        leaveLostLog(dbPath)
+      })
+
+      it('keeps the log before the build', async () => {
+        const found = bytesAt(dbPath)
+        expect(startupDatabaseState(dbPath)).toBe('unfinished_first_launch')
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unfinished_first_launch')
+
+        expect(onKept).toHaveBeenCalledTimes(1)
+        const [kept, keptLog, ...others] = keptCopies().sort()
+        expect(others).toEqual([])
+        expect(keptLog).toBe(`${kept}-wal`)
+        expect(bytesAt(join(snapshotDir, kept))).toEqual(found)
+        expect(bytesAt(dbPath)).toEqual(found)
+        expect(onError).not.toHaveBeenCalled()
+
+        await initDatabase(dbPath)
+        closeDatabase()
+        expect(startupDatabaseState(dbPath)).toBe('intact')
+        expect(readFileSync(join(snapshotDir, keptLog))).toEqual(LOST_LOG)
+      })
+
+      it('refuses when the log changes once it is copied', async () => {
+        onceIndexIsCopied(() => writeFileSync(`${dbPath}-wal`, 'written since'))
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
+
+        expect(onKept).toHaveBeenCalledTimes(1)
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('written since')
+      })
+
+      it('looks at the disk again after the copy', async () => {
+        onceIndexIsCopied(() => writeDb(join(snapshotDir, NEWER), 'newer', 46))
+
+        expect(await keepLogBeforeBuild(dbPath, onError)).toBe('unreadable')
+
+        expect(onError).not.toHaveBeenCalled()
+      })
+
+      it('refuses a link to a file with such a log, which it would not copy', async () => {
+        for (const suffix of ['', '-wal']) rmSync(`${dbPath}${suffix}`)
+        mkdirSync(elsewhere())
+        const target = join(elsewhere(), 'birdbrain.db')
+        leaveLostLog(target)
+        symlinkSync(target, dbPath)
+        const found = bytesAt(target)
+
+        expect(await keepLogBeforeBuild(dbPath, onError)).toBe('unreadable')
+
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(bytesAt(target)).toEqual(found)
+      })
+
+      it('refuses when the disk has no room for the copy', async () => {
+        const found = bytesAt(dbPath)
+        fsHooks.failOn = (op) => (op === 'copyFile' ? 'ENOSPC' : null)
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
+
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({ failure: 'disk-full' })
+        expect(onKept).not.toHaveBeenCalled()
+        expect(bytesAt(dbPath)).toEqual(found)
+        expect(keptCopies()).toEqual([])
+      })
+
+      it('refuses when the log cannot be examined', async () => {
+        rmSync(`${dbPath}-wal`)
+        symlinkSync('birdbrain.db-wal', `${dbPath}-wal`)
+
+        expect(await keepLogBeforeBuild(dbPath, onError)).toBe('unreadable')
+
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({ code: 'ELOOP' })
+      })
+    })
+  })
+
   // The marker of a restore that ended a recovery asks for the window whatever is at the
   // database path (#2390 review): that restore can leave a file that passes the check.
   describe('startupDatabaseState with the marker of an ended restore', () => {
@@ -401,6 +798,15 @@ describe('startup recovery of an unreadable database', () => {
       mark()
 
       expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+    })
+
+    it('throws for a database that reads when the marker cannot be examined', () => {
+      writeDb(dbPath, 'reads', 47)
+      expect(startupDatabaseState(dbPath)).toBe('intact')
+      const marker = restoreEndedMarkerPath(dbPath)
+      symlinkSync(basename(marker), marker)
+
+      expect(() => startupDatabaseState(dbPath)).toThrow(expect.objectContaining({ code: 'ELOOP' }))
     })
 
     it('asks for the window on an unreadable file, and with no file at all', () => {

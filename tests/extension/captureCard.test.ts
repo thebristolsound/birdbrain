@@ -237,6 +237,33 @@ describe('post-capture card', () => {
     expect(shadow().querySelector('[role=alert]')!.textContent).toBe(refusal)
   })
 
+  it.each(['mouseleave', 'focusout'])(
+    'stays up after %s until every reply is in, then holds five seconds',
+    async (left) => {
+      const replies: Array<(reply: unknown) => void> = []
+      send.mockImplementation(() => new Promise((resolve) => replies.push(resolve)))
+      updateToast({ status: 'success', card })
+      click('.tag')
+      click('.recapture')
+      shadow().querySelector('.card')!.dispatchEvent(new Event(left))
+      vi.advanceTimersByTime(9000)
+      replies[0]({ ok: true })
+      await settle()
+      vi.advanceTimersByTime(9000)
+      expect(document.getElementById('birdbrain-capture-toast')).not.toBeNull()
+
+      replies[1]({ ok: false, error: 'Not captured — Birdbrain did not answer' })
+      await settle()
+      vi.advanceTimersByTime(4999)
+      expect(shadow().querySelector('[role=alert]')!.textContent).toBe(
+        'Not captured — Birdbrain did not answer'
+      )
+      expect(shadow().querySelector('.card')!.classList).toContain('visible')
+      vi.advanceTimersByTime(201)
+      expect(document.getElementById('birdbrain-capture-toast')).toBeNull()
+    }
+  )
+
   it('labels the button that captures the page in the tab "Capture again"', () => {
     updateToast({ status: 'success', card })
     expect(shadow().querySelector('.recapture')!.textContent).toBe('Capture again')

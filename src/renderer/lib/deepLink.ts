@@ -8,6 +8,10 @@ export async function followDeepLink(
   target: DeepLinkTarget,
   navigate: UseNavigateResult<string>
 ): Promise<void> {
+  if (target === 'settings-operator') {
+    await navigate({ to: '/settings', search: { section: 'operator' } })
+    return
+  }
   if (typeof target !== 'object') {
     await navigate({ to: target === 'settings' ? '/settings' : '/' })
     return

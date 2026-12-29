@@ -620,6 +620,22 @@ describe('captureServer', () => {
     expect(data.dedupeWindowSeconds).toBe(60)
   })
 
+  it.each([
+    ['a saved', 'Dana Whitlock', true],
+    ['an empty', '', false],
+    ['a spaces-only', '   ', false]
+  ])(
+    'GET /api/status says whether %s Operator name is saved, and never the name (#2748)',
+    async (_what, operatorName, saved) => {
+      updateSettings({ operatorName })
+      const text = await (await serverGet('/api/status')).text()
+      expect(JSON.parse(text).operatorNameSaved).toBe(saved)
+      expect(text).not.toContain('Dana')
+      expect(text).not.toContain('Whitlock')
+      expect(text).not.toContain('"operatorName"')
+    }
+  )
+
   // --- Blacklist tests ---
 
   it('source=auto blocks blacklisted URL with 403', async () => {
@@ -1451,7 +1467,11 @@ describe('captureServer', () => {
       })
       expect(activated.status).toBe(200)
       const status = await readJson(await fetch(`${baseUrl}/api/status`, { headers }))
-      expect(status).toMatchObject({ paired: true, activeCase: { name: 'Operation Nightjar' } })
+      expect(status).toMatchObject({
+        paired: true,
+        activeCase: { name: 'Operation Nightjar' },
+        operatorNameSaved: true
+      })
     })
 
     it('loses its reads and writes when its pairing is removed', async () => {

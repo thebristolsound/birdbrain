@@ -16,6 +16,7 @@ import * as noteRepo from '@main/services/db/noteRepo'
 import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
 import { getSettings } from '@main/services/settings'
+import { trimmedOperatorName } from '@main/services/operatorName'
 import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
 import type { AdmissionRefusal } from '@main/services/captureLifecycle'
 import {
@@ -362,7 +363,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
       effectiveIgnoredUrlPatterns: effectiveIgnorePatternsForCase(activeCase?.id ?? null),
       captureScreenshots: settings.captureScreenshots,
       dedupeWindowSeconds: settings.dedupeWindowSeconds,
-      theme: settings.theme
+      theme: settings.theme,
+      operatorNameSaved: trimmedOperatorName() !== ''
     }
     return c.json(status)
   })

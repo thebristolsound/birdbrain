@@ -318,13 +318,15 @@ function showCaptureCard(
   facts.title = `SHA-256: ${card.hash}`
   shadow.querySelector('.warning')!.textContent = outcome.warning ?? ''
   const error = shadow.querySelector('.error')!
+  // A reply can take longer than the hold (#2748), so the card stays for a refusal.
+  let repliesDue = 0
   const pause = (): void => {
     if (removeTimeout) clearTimeout(removeTimeout)
     removeTimeout = null
   }
   const resume = (): void => {
     pause()
-    removeTimeout = setTimeout(removeToast, 5000)
+    if (repliesDue === 0) removeTimeout = setTimeout(removeToast, 5000)
   }
   root.addEventListener('mouseenter', pause)
   root.addEventListener('mouseleave', resume)
@@ -333,6 +335,7 @@ function showCaptureCard(
   shadow.querySelector('.dismiss')!.addEventListener('click', removeToastImmediately)
   const act = async (action: string, values: Record<string, unknown> = {}): Promise<boolean> => {
     error.textContent = ''
+    repliesDue += 1
     pause()
     try {
       const reply = await chrome.runtime.sendMessage({
@@ -347,6 +350,7 @@ function showCaptureCard(
       error.textContent = err instanceof Error ? err.message : 'Could not complete this action.'
       return false
     } finally {
+      repliesDue -= 1
       resume()
     }
   }

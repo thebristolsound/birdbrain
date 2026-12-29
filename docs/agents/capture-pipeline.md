@@ -57,6 +57,11 @@ Behavior:
 - The background worker re-reads the tab's URL at capture time (the tab may have navigated since
   the popup rendered) and refuses to start until the ignore rules have loaded from the server —
   with no rules it cannot know whether the operator excluded the page.
+- When the app's status says that no Operator name is saved, the extension stops before it archives
+  the page and shows `NO_OPERATOR_NAME`. This covers the popup, the right-click menu, the capture
+  card's **Capture again**, and a Tag or Quote on a page the case does not hold. Each one asks for the
+  status again when it is used. The popup shows **Set Operator name** in place of **Capture now**.
+  The button opens `birdbrain://settings?section=operator`.
 - An in-flight guard keyed by tab prevents double submission.
 - A toast on the page reports the outcome: success, degraded (screenshot dropped), or error.
 
@@ -131,7 +136,9 @@ the popup asks for a reload.
 ### Validation order inside the handler
 
 1. **Operator-name gate.** If no operator name is configured in Settings, the capture is refused
-   (400) and a `failed` event is emitted. Nothing is stored without an attributable operator.
+   (400) and a `failed` event is emitted. Nothing is stored without an attributable operator. The
+   extension's earlier stop (section 2) does not replace this gate: an app that does not send
+   `operatorNameSaved` gets the capture and decides here.
 2. **Case resolution.** For `auto`: an active session and active case must exist. For `manual`
    and `selector`: the named case must exist and not be archived. Case resolution runs *before*
    the exclusion check because exclusions are per-case — the case's policy cannot be known until
@@ -506,7 +513,8 @@ the deletion path with the reason `pipeline-test`, so those chains hold a matchi
 - The server counts a poll with a paired browser's token as a heartbeat, because Chrome sends no
   `Origin` on that request, and reports the extension connected or disconnected to the renderer as that heartbeat appears and lapses.
 - The status response carries what the extension mirrors: active case, session state, capture
-  count, the effective ignored-URL patterns, and the screenshot toggle. No answer carries a token,
+  count, the effective ignored-URL patterns, the screenshot toggle, and whether an Operator name is
+  saved (`operatorNameSaved`, a yes or no that never carries the name). No answer carries a token,
   and a caller without one gets the short answer that the middleware section describes.
 
 ### Badge states

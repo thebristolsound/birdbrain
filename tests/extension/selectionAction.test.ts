@@ -4,7 +4,7 @@
 // other capture — strip before frames, attach only after ingest material is
 // collected, release the page-side latch once the frames are in (#1002) and
 // when the bracket settles, on the failure path too.
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import type {
   ActiveSelectorsResult,
   CaptureServerStatus,
@@ -14,6 +14,7 @@ import type {
 } from '@shared/schemas'
 import type { PopupPageStatus, SelectionActionResponse } from '@extension/messages'
 import { plainTextToNoteDoc } from '@shared/noteDoc'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import { SELECTION_QUOTE_MAX_LENGTH } from '@shared/selectionKind'
 
 vi.mock('@extension/utils/api', () => ({
@@ -1266,5 +1267,46 @@ describe('SELECTION_ACTION: state gating', () => {
 
     expect(response).toEqual({ ok: false, error: 'Nothing selected' })
     expect(vi.mocked(lookupCaptureByUrl)).not.toHaveBeenCalled()
+  })
+})
+describe('SELECTION_ACTION: no Operator name saved (#2748)', () => {
+  const select = (action: 'selector' | 'tag' | 'quote'): Promise<unknown> =>
+    dispatchWithResponse({
+      type: 'SELECTION_ACTION',
+      action,
+      text: 'evil@example.com',
+      rawText: 'evil@example.com'
+    })
+
+  beforeEach(() => activateStatus({ ...STATUS, operatorNameSaved: false }))
+  afterEach(() => activateStatus(STATUS))
+
+  it.each(['tag', 'quote'] as const)(
+    'refuses a %s on a page the Case does not hold, before the page is touched',
+    async (action) => {
+      events.length = 0
+      expect(await select(action)).toEqual({ ok: false, error: NO_OPERATOR_NAME })
+      expect(events).toEqual(['lookup'])
+    }
+  )
+
+  it.each([
+    ['tag', applyTagToUrl],
+    ['quote', createNoteOnUrl]
+  ] as const)('attaches a %s to a page the Case already holds', async (action, attach) => {
+    vi.mocked(lookupCaptureByUrl).mockResolvedValueOnce(LOOKUP_HIT)
+    expect(await select(action)).toMatchObject({ ok: true })
+    expect(vi.mocked(attach)).toHaveBeenCalledOnce()
+    expect(events).not.toContain('PREPARE_FOR_CAPTURE')
+  })
+
+  it('creates a Selector', async () => {
+    expect(await select('selector')).toMatchObject({ ok: true, detail: 'Selector created' })
+  })
+
+  it('captures and tags when the app does not send the field', async () => {
+    await activateStatus(STATUS)
+    expect(await select('tag')).toMatchObject({ ok: true, captured: true })
+    expect(events).toContain('saveAsMHTML')
   })
 })

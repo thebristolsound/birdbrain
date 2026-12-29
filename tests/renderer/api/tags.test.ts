@@ -81,7 +81,7 @@ describe('noteTagsForCaseQueryOptions (#859)', () => {
   })
 
   it('asks main for the note tags of the case', async () => {
-    const byNote = { n1: [{ id: 't1', name: 'evidence', color: '#336699' }] }
+    const byNote = { n1: [{ id: 't1', name: 'evidence', own: true, others: [] }] }
     const noteTagsForCase = vi.fn(async () => byNote)
     fakeBridge({ tags: { noteTagsForCase } })
 

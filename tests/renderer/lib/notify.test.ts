@@ -77,6 +77,40 @@ describe('notify', () => {
     expect(bAgain).toBe(b)
   })
 
+  it.each(['success', 'info'] as const)(
+    'gives %s a wrapped subtitle and an action, and keeps two of the same words apart by key',
+    async (kind) => {
+      const { notify } = await import('@renderer/lib/notify')
+      const action = { label: 'Undo', onClick: vi.fn() }
+      for (const key of ['note-1', 'note-2', 'note-2']) {
+        notify[kind]('Removed evidence', { description: 'A sentence.', wrap: true, action, key })
+      }
+
+      expect(toastFns[kind]).toHaveBeenCalledWith(
+        'Removed evidence',
+        expect.objectContaining({
+          description: 'A sentence.',
+          action,
+          classNames: { description: 'whitespace-normal!' }
+        })
+      )
+      const [a, b, bAgain] = toastFns[kind].mock.calls.map((c) => c[1]?.id)
+      expect(a).not.toBe(b)
+      expect(bAgain).toBe(b)
+    }
+  )
+
+  it('keeps the subtitle of an error through the render that adds Report this', async () => {
+    const { notify } = await import('@renderer/lib/notify')
+    notify.error('evidence was not removed', { description: 'Try again.', code: 'mutation.failed' })
+    await vi.waitFor(() => expect(toastFns.error).toHaveBeenCalledTimes(2))
+
+    for (const [, config] of toastFns.error.mock.calls) {
+      expect(config.description).toBe('Try again.')
+    }
+    expect(JSON.stringify(log.mock.calls[0][0])).not.toContain('Try again.')
+  })
+
   it('collapses a storm of identical errors onto one toast id', async () => {
     const { notify } = await import('@renderer/lib/notify')
     notify.error('Capture failed', { code: 'capture.failed' })

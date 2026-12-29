@@ -111,6 +111,7 @@ import {
 } from '@main/services/companionPairing'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createExtractionProcess } from '@main/services/extraction/processClient'
+import { createMhtmlPartsProcess } from '@main/services/mhtmlPartsClient'
 import { SharingService } from '@main/services/sharing/sharingService'
 import { startIrohTransport } from '@main/services/sharing/irohTransport'
 import {
@@ -187,6 +188,8 @@ let updaterService: UpdaterService | null = null
 // Data extraction's utility process (#598). Forked on the first extraction,
 // not here, since utilityProcess.fork needs the app to be ready; stopped on quit.
 const extractionProcess = createExtractionProcess({ entryPath: join(__dirname, 'extraction.js') })
+// The MHTML Parts tab's reads (#2183), each in a process of its own; those running stop on quit.
+const mhtmlPartsProcess = createMhtmlPartsProcess({ entryPath: join(__dirname, 'mhtmlParts.js') })
 // The sharing service, closed on quit so a listening transport does not
 // outlive the window.
 let sharingService: SharingService | null = null
@@ -1271,6 +1274,7 @@ if (!gotSingleInstanceLock) {
         checkLeftoverBrowsers,
         popOut: { open: openPopOut, show: showPopOut, dock: dockPopOut, isOpen: popOutIsOpen },
         sharingService,
+        mhtmlParts: mhtmlPartsProcess,
         enqueueExhibitTimestamp: (exhibitId) => timestampWorker.enqueueExhibit(exhibitId),
         onOperatorNameSet: () =>
           runHeldSigningWork({
@@ -1436,6 +1440,7 @@ if (!gotSingleInstanceLock) {
     stopExtensionConnectionCheck()
     updaterService?.dispose()
     extractionProcess.dispose()
+    mhtmlPartsProcess.dispose()
     // Started, not awaited: the transport's close is native work Electron
     // would not wait for, and the steps below must still run.
     const closingSharing = syncService?.stop() ?? sharingService?.close()

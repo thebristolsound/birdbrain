@@ -3,7 +3,7 @@ import { open, type FileHandle } from 'fs/promises'
 import type { Capture, MhtmlPartRow, MhtmlPartsListing } from '@shared/types'
 import { MAX_MHTML_SIZE } from '@shared/constants'
 import { mainHtmlPartIndex, walkMhtml } from '@main/services/mhtmlDecoder'
-import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
+import type { CaptureStore } from '@main/services/captureStore'
 
 // The parts of a Capture's stored MHTML, for the Data screen's MHTML Parts tab (#991). Read on
 // demand and never stored: a part is a view inside one Exhibit's bytes, not an Exhibit or a
@@ -140,29 +140,35 @@ async function readBounded(handle: FileHandle, expected: number, limit: number):
   return buffer.subarray(0, length)
 }
 
+/** One stored archive to list, with its place on disk already resolved. */
+export interface MhtmlPartsRequest {
+  absolutePath: string
+  /** The path relative to the storage root, which a `file-missing` refusal names. */
+  storedPath: string
+  limits: MhtmlPartsLimits
+}
+
 /**
- * The parts of a Capture's stored MHTML, or null when it has none: no Capture, or not an MHTML
- * Capture with a stored path, the same gate verification applies before it hashes the file
- * (captureLifecycle.ts). Writes nothing.
+ * The parts of the archive a request names. The walk is synchronous and takes seconds over
+ * millions of parts, so the app calls this only in the process mhtmlPartsClient.ts forks (#2183).
  */
-export async function readMhtmlParts(
-  capture: Capture | null | undefined,
-  store: Pick<CaptureStore, 'resolveAbsolute'> = defaultCaptureStore,
-  limits: MhtmlPartsLimits = MHTML_PARTS_LIMITS
-): Promise<MhtmlPartsListing | null> {
-  if (!capture || capture.format !== 'mhtml' || !capture.mhtmlPath) return null
+export async function readMhtmlPartsFile({
+  absolutePath,
+  storedPath,
+  limits
+}: MhtmlPartsRequest): Promise<MhtmlPartsListing> {
   const readAt = new Date().toISOString()
   const { maxFileBytes: limit } = limits
 
   let handle: FileHandle
   try {
-    handle = await open(store.resolveAbsolute(capture.mhtmlPath), 'r')
+    handle = await open(absolutePath, 'r')
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       return {
         status: 'refused',
         readAt,
-        refusal: { reason: 'file-missing', path: capture.mhtmlPath }
+        refusal: { reason: 'file-missing', path: storedPath }
       }
     }
     throw err
@@ -187,4 +193,21 @@ export async function readMhtmlParts(
   } finally {
     await handle.close()
   }
+}
+
+/**
+ * The parts of a Capture's stored MHTML, or null when it has none: no Capture, or not an MHTML
+ * Capture with a stored path, the same gate verification applies before it hashes the file
+ * (captureLifecycle.ts). Writes nothing. `readFile` does the reading, and the main process passes
+ * one that runs in another process; the default reads here.
+ */
+export async function readMhtmlParts(
+  capture: Capture | null | undefined,
+  store: Pick<CaptureStore, 'resolveAbsolute'>,
+  limits: MhtmlPartsLimits = MHTML_PARTS_LIMITS,
+  readFile: (request: MhtmlPartsRequest) => Promise<MhtmlPartsListing> = readMhtmlPartsFile
+): Promise<MhtmlPartsListing | null> {
+  if (!capture || capture.format !== 'mhtml' || !capture.mhtmlPath) return null
+  const { mhtmlPath: storedPath } = capture
+  return readFile({ absolutePath: store.resolveAbsolute(storedPath), storedPath, limits })
 }

@@ -251,7 +251,8 @@ const SELECTOR_CONTEXT_MENU_ID = 'birdbrain-create-selector'
 // with a notice rather than queueing behind or joining the running one; the
 // ruling on #963 gives why.
 const captureRunningTabs = new Set<number>()
-const CAPTURE_RUNNING_NOTICE = 'Not captured: a capture of this page is already running.'
+const CAPTURE_RUNNING_NOTICE =
+  'Not captured: a capture, Tag or Quote on this page is already running.'
 
 // Manual captures in flight, tabId:caseId: what STOP_CAPTURE and the popup's
 // "capturing" state read
@@ -1181,7 +1182,10 @@ async function handleSelectionAction(
   // Held from before the lookup: a manual capture that started after a lookup
   // missed would store the same page the attach is about to store.
   if (captureRunningTabs.has(tabId)) {
-    return { ok: false, error: 'Nothing attached: a capture of this page is already running.' }
+    return {
+      ok: false,
+      error: 'Nothing attached: a capture, Tag or Quote on this page is already running.'
+    }
   }
   captureRunningTabs.add(tabId)
   try {

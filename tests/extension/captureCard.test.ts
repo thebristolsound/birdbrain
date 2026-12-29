@@ -225,7 +225,7 @@ describe('post-capture card', () => {
   )
 
   it('stays up and shows the refusal when Capture again is refused', async () => {
-    const refusal = 'Not captured: a capture of this page is already running.'
+    const refusal = 'Not captured: a capture, Tag or Quote on this page is already running.'
     updateToast({ status: 'success', card, scrolling: true })
     send.mockResolvedValueOnce({ ok: false, error: refusal })
     click('.recapture')
@@ -305,7 +305,7 @@ describe('post-capture card', () => {
 // drawn during the 2000 ms hold must outlive the notice's own dismissal.
 describe('a result arriving while an earlier notice fades', () => {
   const host = () => document.getElementById('birdbrain-capture-toast')
-  const refusal = 'Not captured: a capture of this page is already running.'
+  const refusal = 'Not captured: a capture, Tag or Quote on this page is already running.'
   const results = [
     {
       name: 'success card',

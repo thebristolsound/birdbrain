@@ -343,7 +343,9 @@ describe('a selection attach shows its progress during the POST (#1002)', () => 
     expect(bodyAtFrame).toEqual([PAGE_HTML])
     // Shown during the attach POST, not held until the attach settles
     expect(attachResolvers).toHaveLength(1)
-    expect(toastMessage()).toBe('Not captured: a capture of this page is already running.')
+    expect(toastMessage()).toBe(
+      'Not captured: a capture, Tag or Quote on this page is already running.'
+    )
 
     attachResolvers[0](TAG_RESULT)
     await flush()

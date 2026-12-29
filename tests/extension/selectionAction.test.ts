@@ -1027,7 +1027,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 describe('SELECTION_ACTION: one capture per tab (#963)', () => {
   // Its own tab: a manual capture here stamps the tab's page status.
   const TAB_963 = { ...TAB, id: 63 }
-  const RUNNING = 'Nothing attached: a capture of this page is already running.'
+  const RUNNING = 'Nothing attached: a capture, Tag or Quote on this page is already running.'
   const tag = { type: 'SELECTION_ACTION', action: 'tag', text: 'evil@example.com' }
   const quote = {
     type: 'SELECTION_ACTION',
@@ -1153,7 +1153,7 @@ describe('SELECTION_ACTION: one capture per tab (#963)', () => {
 
     expect(await dispatchWithResponse(recapture, TAB_CARD)).toEqual({
       ok: false,
-      error: 'Not captured: a capture of this page is already running.'
+      error: 'Not captured: a capture, Tag or Quote on this page is already running.'
     })
     await flush()
     expect(events).not.toContain('UPDATE_CAPTURE_TOAST')

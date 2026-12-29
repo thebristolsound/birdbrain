@@ -98,7 +98,7 @@ function dispatchWithResponse(message: unknown): Promise<unknown> {
   })
 }
 
-const ALREADY_RUNNING = 'Not captured: a capture of this page is already running.'
+const ALREADY_RUNNING = 'Not captured: a capture, Tag or Quote on this page is already running.'
 
 const runningNotices = (tabId: number): number =>
   sentMessages.filter(

@@ -13,6 +13,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from '
 // `did-navigate` counts. -3 is a cancelled load, which is no failure.
 const ERR_ABORTED = -3
 
+// `fileUrl` is the address of the guest on screen, and null while the viewer shows none. A guest
+// can come back under the address it had, so the address alone would not subscribe the new one.
 export function useGuestLoadFailure(
   ref: RefObject<HTMLElement | null>,
   fileUrl: string | null | undefined

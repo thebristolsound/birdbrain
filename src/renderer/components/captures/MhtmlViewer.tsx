@@ -80,7 +80,7 @@ export function MhtmlViewer({
   const [notInCase, setNotInCase] = useState<string | null>(null)
   const [hit, setHit] = useState<LinkHit>(NO_HIT)
   const [frameChanged, setFrameChanged] = useState(false)
-  const { failed: loadFailed, expectLoad } = useGuestLoadFailure(ref, fileUrl)
+  const { failed: loadFailed, expectLoad } = useGuestLoadFailure(ref, error ? null : fileUrl)
   const linkTarget = useLinkMenuTarget(caseId, captureId, { toastWayback: true })
 
   useEffect(() => {

@@ -388,8 +388,9 @@ prove and what they do not.
   rebuilds.
 - The storage folder can be on a Windows network share. The share must be reachable when Birdbrain
   starts: if it is not, Birdbrain stores new captures in its default folder until the next start.
+  It does not move those captures, and does not find them once the share is the storage folder again.
   You cannot open a saved page while the share is unreachable. Birdbrain does not make a PDF report
-  of a capture stored on a share.
+  when the path of the storage folder starts with a server name, as in `\\server\share`.
 
 ## Limits
 

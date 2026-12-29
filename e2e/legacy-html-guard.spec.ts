@@ -363,6 +363,14 @@ test.describe('legacy HTML viewer guard', () => {
         })
 
         const message = page.getByTestId('guest-load-failure')
+        // In the tree is not enough: a message laid out below the guest would leave a white pane.
+        const expectMessage = async () => {
+          await expect(message).toContainText("Couldn't open the stored page")
+          await expect(message).toBeVisible()
+          const pane = await page.getByTestId(viewer).boundingBox()
+          expect(pane).not.toBeNull()
+          expect(await message.boundingBox()).toEqual(pane)
+        }
         const open = async () => {
           // The renderer keeps the address it was given, so a reload is what asks main again.
           await page.reload()
@@ -402,11 +410,11 @@ test.describe('legacy HTML viewer guard', () => {
         // The default storage root does not cover a share, so main refuses the guest.
         await answerWith('file://nas/share/page')
         await open()
-        await expect(message).toContainText("Couldn't open the stored page")
+        await expectMessage()
 
         await answerWith(pathToFileURL(join(dir, 'missing.mhtml')).toString())
         await open()
-        await expect(message).toContainText("Couldn't open the stored page")
+        await expectMessage()
 
         // The page's own file again, with every request on the partition cancelled.
         await answerWith(ownFile)
@@ -416,7 +424,7 @@ test.describe('legacy HTML viewer guard', () => {
             .webRequest.onBeforeRequest((_details, callback) => callback({ cancel: true }))
         }, partition)
         await open()
-        await expect(message).toContainText("Couldn't open the stored page")
+        await expectMessage()
       } finally {
         await rm(dir, { recursive: true, force: true })
       }

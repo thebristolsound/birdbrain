@@ -30,7 +30,7 @@ interface Props {
 export function LegacyHtmlViewer({ captureId, emptyLabel = 'No HTML available' }: Props) {
   const { data: fileUrl, error } = useQuery(captureHtmlUrlQueryOptions(captureId))
   const ref = useRef<HTMLElement | null>(null)
-  const { failed: loadFailed } = useGuestLoadFailure(ref, fileUrl)
+  const { failed: loadFailed } = useGuestLoadFailure(ref, error ? null : fileUrl)
 
   // Same defence-in-depth as MhtmlViewer: navigation is already refused by
   // decideWebviewNavigation, and the CSS makes a dead link look dead.

@@ -100,8 +100,15 @@ function resizeWindowTo(width: number, height: number) {
   fireEvent(window, new Event('resize'))
 }
 
-// What Electron raises on the <webview> element for its guest's load (#953). The events and
-// their order are as a run of the built app on Electron 45.8.2 recorded them.
+// What Electron raises on the <webview> element for its guest's load (#953). Four sequences were
+// measured in the built app on Electron 45.8.2: `destroyed` alone for a page main refuses,
+// `did-fail-load` with -6 and then `did-stop-loading` for a missing file, `did-stop-loading` with
+// no failure for a request the filter cancels, and `did-navigate` before `did-stop-loading` for a
+// page that loads. The others were not recorded there. They test the rule in the builder notes on
+// #953: -3 with or without a -6 after it, a -20 for a part of the page, a -354 for the main frame
+// after `did-navigate`, a `destroyed` after `did-navigate`, events from a guest already left, a
+// reload that stops with nothing committed, and every load after a failed look-up. A -6 after
+// `reload()` was measured on a bare <webview> on the legacy partition, not in this viewer.
 function guestEvent(guest: HTMLElement, type: string, data: Record<string, unknown> = {}) {
   fireEvent(guest, Object.assign(new Event(type), data))
 }
@@ -936,6 +943,7 @@ describe('MhtmlViewer', () => {
       expect(loadFailure()).toBeNull()
 
       failLoad(guest, -6)
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
       // The error page Chromium puts in the guest finishes its own load.
       guestEvent(guest, 'did-stop-loading')
 
@@ -969,19 +977,59 @@ describe('MhtmlViewer', () => {
       )
       const { rerender } = render(view('cap1'))
       const first = await screen.findByTestId('mhtml-viewer')
-      failLoad(first, -6)
+      // The first page loaded before its guest went away, so neither may count for the next one.
+      guestEvent(first, 'did-navigate')
+      guestEvent(first, 'destroyed')
       expect(loadFailure()).not.toBeNull()
 
       rerender(view('cap2'))
-      expect(screen.getByTestId('mhtml-viewer').getAttribute('src')).toBe(urlOf('cap2'))
+      const second = screen.getByTestId('mhtml-viewer')
+      expect(second.getAttribute('src')).toBe(urlOf('cap2'))
       expect(loadFailure()).toBeNull()
-      // The guest left behind is destroyed late, and says nothing about this one.
+      // Whatever the guest left behind raises late says nothing about this one.
+      failLoad(first, -6)
+      expect(loadFailure()).toBeNull()
+      guestEvent(first, 'did-stop-loading')
+      expect(loadFailure()).toBeNull()
       guestEvent(first, 'destroyed')
       expect(loadFailure()).toBeNull()
+
+      failLoad(second, -6)
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
 
       rerender(view('cap1'))
       expect(screen.getByTestId('mhtml-viewer').getAttribute('src')).toBe(urlOf('cap1'))
       expect(loadFailure()).toBeNull()
+    })
+
+    // The cache keeps the address beside a failed look-up, so the next answer mounts a new guest
+    // under an address the viewer never saw change.
+    it('says so for a guest that comes back under the same address after a failed look-up', async () => {
+      const lookUp = vi.fn().mockResolvedValue(FILE_URL)
+      fakeBridge({ captures: { getMhtmlUrl: lookUp } })
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const { queryKey } = captureMhtmlUrlQueryOptions('cap1')
+      render(
+        <QueryClientProvider client={client}>
+          <MhtmlViewer captureId="cap1" caseId="case1" linkClicks />
+        </QueryClientProvider>
+      )
+      const first = await screen.findByTestId('mhtml-viewer')
+
+      lookUp.mockRejectedValueOnce(new Error('EIO'))
+      await act(() => client.invalidateQueries({ queryKey }))
+      expect(await screen.findByText(/EIO/)).toBeDefined()
+      expect(screen.queryByTestId('mhtml-viewer')).toBeNull()
+      expect(client.getQueryData(queryKey)).toBe(FILE_URL)
+
+      await act(() => client.invalidateQueries({ queryKey }))
+      const second = await screen.findByTestId('mhtml-viewer')
+      expect(second).not.toBe(first)
+      expect(second.getAttribute('src')).toBe(FILE_URL)
+      expect(loadFailure()).toBeNull()
+
+      failLoad(second, -6)
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
     })
 
     it('says so when a load fails after an earlier one was cancelled', async () => {
@@ -1026,17 +1074,27 @@ describe('MhtmlViewer', () => {
     // that did load with an empty error page.
     it('says so when the Reload button cannot load the page again, until a load succeeds', async () => {
       let report: (event: { guestWebContentsId: number }) => void = () => {}
+      const input = guestInput()
       fakeBridge({
-        captures: { getMhtmlUrl: vi.fn().mockResolvedValue(FILE_URL) },
+        captures: {
+          getMhtmlUrl: vi.fn().mockResolvedValue(FILE_URL),
+          list: vi.fn().mockResolvedValue([VIEWED])
+        },
         onGuestFrameReplaced: (callback: typeof report) => {
           report = callback
           return () => {}
-        }
+        },
+        ...input.bridge
       })
       renderViewer()
       const guest = await screen.findByTestId('mhtml-viewer')
       Object.assign(guest, { getWebContentsId: () => 7, reload: vi.fn() })
       guestEvent(guest, 'did-navigate')
+      // The Case's list arrives after the guest does, and a click before it names no Capture.
+      await waitFor(() => {
+        input.click(guest, 'https://unheld.example/')
+        expect(screen.getByTestId('link-not-in-case')).toBeDefined()
+      })
       act(() => report({ guestWebContentsId: 7 }))
       fireEvent.click(await screen.findByRole('button', { name: 'Reload' }))
       expect(loadFailure()).toBeNull()
@@ -1044,11 +1102,19 @@ describe('MhtmlViewer', () => {
       failLoad(guest, -6)
 
       expect(loadFailure()?.textContent).toBe(MESSAGE)
-      // The message covers the pane, so the notice under it must not keep a button in reach.
+      // The message covers the pane, so no notice under it may keep a button in reach.
       expect(screen.queryByTestId('frame-changed-notice')).toBeNull()
+      expect(screen.queryByTestId('link-not-in-case')).toBeNull()
 
       guestEvent(guest, 'did-navigate')
       expect(loadFailure()).toBeNull()
+
+      // The rule also covers a reload that stops with nothing committed and no failure event.
+      act(() => report({ guestWebContentsId: 7 }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Reload' }))
+      expect(loadFailure()).toBeNull()
+      guestEvent(guest, 'did-stop-loading')
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
     })
   })
 })

@@ -25,8 +25,14 @@ function renderViewer(emptyLabel?: string) {
   return render(<LegacyHtmlViewer captureId="cap1" emptyLabel={emptyLabel} />, { wrapper: Wrapper })
 }
 
-// What Electron raises on the <webview> element for its guest's load (#953). The events and
-// their order are as a run of the built app on Electron 45.8.2 recorded them.
+// What Electron raises on the <webview> element for its guest's load (#953). Four sequences were
+// measured in the built app on Electron 45.8.2: `destroyed` alone for a page main refuses,
+// `did-fail-load` with -6 and then `did-stop-loading` for a missing file, `did-stop-loading` with
+// no failure for a request the filter cancels, and `did-navigate` before `did-stop-loading` for a
+// page that loads. The others were not recorded there. They test the rule in the builder notes on
+// #953: -3 with or without a -6 after it, a -20 for a part of the page, a -354 for the main frame
+// after `did-navigate`, a `destroyed` after `did-navigate`, events from a guest already left, and
+// every load after a failed look-up.
 function guestEvent(guest: HTMLElement, type: string, data: Record<string, unknown> = {}) {
   fireEvent(guest, Object.assign(new Event(type), data))
 }
@@ -172,6 +178,7 @@ describe('LegacyHtmlViewer', () => {
       expect(loadFailure()).toBeNull()
 
       failLoad(guest, -6)
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
       // The error page Chromium puts in the guest finishes its own load.
       guestEvent(guest, 'did-stop-loading')
 
@@ -205,19 +212,59 @@ describe('LegacyHtmlViewer', () => {
       )
       const { rerender } = render(view('cap1'))
       const first = await screen.findByTestId('legacy-html-viewer')
-      failLoad(first, -6)
+      // The first page loaded before its guest went away, so neither may count for the next one.
+      guestEvent(first, 'did-navigate')
+      guestEvent(first, 'destroyed')
       expect(loadFailure()).not.toBeNull()
 
       rerender(view('cap2'))
-      expect(screen.getByTestId('legacy-html-viewer').getAttribute('src')).toBe(urlOf('cap2'))
+      const second = screen.getByTestId('legacy-html-viewer')
+      expect(second.getAttribute('src')).toBe(urlOf('cap2'))
       expect(loadFailure()).toBeNull()
-      // The guest left behind is destroyed late, and says nothing about this one.
+      // Whatever the guest left behind raises late says nothing about this one.
+      failLoad(first, -6)
+      expect(loadFailure()).toBeNull()
+      guestEvent(first, 'did-stop-loading')
+      expect(loadFailure()).toBeNull()
       guestEvent(first, 'destroyed')
       expect(loadFailure()).toBeNull()
+
+      failLoad(second, -6)
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
 
       rerender(view('cap1'))
       expect(screen.getByTestId('legacy-html-viewer').getAttribute('src')).toBe(urlOf('cap1'))
       expect(loadFailure()).toBeNull()
+    })
+
+    // The cache keeps the address beside a failed look-up, so the next answer mounts a new guest
+    // under an address the viewer never saw change.
+    it('says so for a guest that comes back under the same address after a failed look-up', async () => {
+      const lookUp = vi.fn().mockResolvedValue(FILE_URL)
+      fakeBridge({ captures: { getHtmlUrl: lookUp } })
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const { queryKey } = captureHtmlUrlQueryOptions('cap1')
+      render(
+        <QueryClientProvider client={client}>
+          <LegacyHtmlViewer captureId="cap1" />
+        </QueryClientProvider>
+      )
+      const first = await screen.findByTestId('legacy-html-viewer')
+
+      lookUp.mockRejectedValueOnce(new Error('EIO'))
+      await act(() => client.invalidateQueries({ queryKey }))
+      expect(await screen.findByText(/EIO/)).toBeDefined()
+      expect(screen.queryByTestId('legacy-html-viewer')).toBeNull()
+      expect(client.getQueryData(queryKey)).toBe(FILE_URL)
+
+      await act(() => client.invalidateQueries({ queryKey }))
+      const second = await screen.findByTestId('legacy-html-viewer')
+      expect(second).not.toBe(first)
+      expect(second.getAttribute('src')).toBe(FILE_URL)
+      expect(loadFailure()).toBeNull()
+
+      failLoad(second, -6)
+      expect(loadFailure()?.textContent).toBe(MESSAGE)
     })
 
     it('says so when a load fails after an earlier one was cancelled', async () => {

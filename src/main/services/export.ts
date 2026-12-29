@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import * as caseRepo from '@main/services/db/caseRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
@@ -55,11 +56,12 @@ import { buildTrustedTimeIndex } from '@main/services/trustedTime'
 import type {
   ArtifactAccumulator,
   ExportVerificationResult,
+  HashedZipSource,
   ManifestSnapshot,
   SharedCaseSnapshot
 } from '@main/services/manifest'
-import { writeStoredZip } from '@main/services/zip'
-import { readPackageFile } from '@main/services/packageFile'
+import { writeChunks, writeStoredZip } from '@main/services/zip'
+import { documentChunks, documentFile, readPackageFile } from '@main/services/packageFile'
 import { getTsaTrustBundle } from '@main/services/tsaTrust'
 import {
   buildTrustedTimeIndexFromEntries,
@@ -74,7 +76,8 @@ import {
   readOnce,
   type DerivedFileContents,
   type PackageByteSource,
-  type PackageContents
+  type PackageContents,
+  type PackageFile
 } from '../../packages/evidence-package-contents/index'
 import type { TrustedTimeResult } from '@shared/verify'
 import {
@@ -84,7 +87,7 @@ import {
 } from '@main/services/certification'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import {
-  buildHtmlReport,
+  buildReportParts,
   resolveCaptureEngineFacts,
   resolveLinkSources
 } from '@main/services/reportHtml'
@@ -856,10 +859,57 @@ function groupWaybackRefs(captures: Capture[], refs: WaybackRef[]): Map<string, 
   return byCaptureId
 }
 
+/** The images one export drew annotations on, kept on disk until it ends (#2304). */
+interface DrawnImages {
+  keep: (image: Buffer) => PackageFile
+  remove: () => void
+}
+
+/**
+ * Drawing is asynchronous and nothing may be awaited while the package is written, so a drawn
+ * image waits in a file. The directory is made for the first one, and only this user can open it.
+ */
+function createDrawnImages(): DrawnImages {
+  let dir: string | undefined
+  let kept = 0
+  return {
+    keep: (image) => {
+      dir ??= mkdtempSync(join(tmpdir(), 'birdbrain-export-'))
+      const path = join(dir, `${kept++}.png`)
+      writeFileSync(path, image)
+      return readPackageFile(path)
+    },
+    remove: () => {
+      if (dir === undefined) return
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        // The export's own outcome stands: its file is already written, or its error is on the way.
+      }
+    }
+  }
+}
+
 export async function generateReport(
   caseId: string,
   options: ExportOptions,
   captureLifecycle: CaptureLifecycle,
+  onProgress?: (step: string, percent: number) => void
+): Promise<void> {
+  // An image drawn for the export shows Case content, so it goes when the export ends or fails.
+  const drawnImages = createDrawnImages()
+  try {
+    await writeExport(caseId, options, captureLifecycle, drawnImages, onProgress)
+  } finally {
+    drawnImages.remove()
+  }
+}
+
+async function writeExport(
+  caseId: string,
+  options: ExportOptions,
+  captureLifecycle: CaptureLifecycle,
+  drawnImages: DrawnImages,
   onProgress?: (step: string, percent: number) => void
 ): Promise<void> {
   const settings = getSettings()
@@ -1058,12 +1108,11 @@ export async function generateReport(
       )
       const screenshot = source.captureFile(cap, 'png')
       if (!screenshot) continue
-      const screenshotBuffer = screenshot.bytes()
 
-      let finalBuffer: Buffer | null = screenshotBuffer
+      let shown: PackageFile | null = screenshot
       if (options.include.annotations === 'burned') {
         const annotated = await annotateScreenshot(
-          screenshotBuffer,
+          screenshot,
           getAnnotationsByAuthor(cap.id, hasArrived(cap.id)).map(withAllowedPinNotes),
           settings.operatorName,
           { without: withoutGroups, agreed: agreed.get(cap.id) }
@@ -1073,13 +1122,16 @@ export async function generateReport(
           undrawnCaptures.push(undrawnCapture(cap, citation, annotated.undrawn))
           continue
         }
-        finalBuffer = annotated.image
+        // None when a Redaction could not be drawn: the stored screenshot never stands in for it.
+        if (annotated.image !== 'stored') {
+          shown = annotated.image && drawnImages.keep(annotated.image)
+        }
         data.annotations.set(cap.id, annotated.annotations)
       }
       // Digest the raw bytes, not the possibly-annotated copy: the package
       // content-addresses the unannotated original.
       screenshotDigests.set(cap.id, screenshot.sha256)
-      if (finalBuffer) data.screenshots.set(cap.id, finalBuffer.toString('base64'))
+      if (shown) data.screenshots.set(cap.id, shown)
     }
     const [first, ...rest] = undrawnCaptures
     if (first) throw new UndrawnAnnotations([first, ...rest])
@@ -1157,9 +1209,7 @@ export async function generateReport(
               pagesHeldBack: hidden,
               // The copy the report would reproduce: annotation-burned when
               // the option says so.
-              operatorScreenshots: new Map(
-                [...data.screenshots].map(([id, base64]) => [id, Buffer.from(base64, 'base64')])
-              )
+              operatorScreenshots: data.screenshots
             }
           : { kind: 'evidence-package', screenshots: options.include.screenshots },
     entries: caseEntries,
@@ -1247,9 +1297,9 @@ export async function generateReport(
       zip = buildWorkingCopyZip(caseId, data, packageMeta, contents)
     } else {
       onProgress?.('Generating report...', 80)
-      const html = buildHtmlReport(data, options)
+      const report = documentFile(buildReportParts(data, options))
       onProgress?.('Packaging evidence...', 90)
-      zip = buildEvidenceZip(caseId, data, html, manifest, sharedCase, packageMeta, contents)
+      zip = buildEvidenceZip(caseId, data, report, manifest, sharedCase, packageMeta, contents)
     }
     const { entries, packageHash, verificationResult } = zip
 
@@ -1320,7 +1370,7 @@ export async function generateReport(
     }
   } else {
     onProgress?.('Generating report...', 80)
-    writeFileSync(options.outputPath, buildHtmlReport(data, options), 'utf-8')
+    writeChunks(options.outputPath, documentChunks(buildReportParts(data, options)))
   }
   onProgress?.('Complete', 100)
 }
@@ -1789,7 +1839,7 @@ function signingKeyRanges(
 function buildEvidenceZip(
   caseId: string,
   data: ExportData,
-  reportHtml: string,
+  report: HashedZipSource,
   manifest: ManifestSnapshot,
   sharedCase: SharedCaseSnapshot,
   meta: PackageMeta,
@@ -1832,7 +1882,7 @@ function buildEvidenceZip(
   // under the name it has in the Case directory: each verifies under its own
   // member's key, which the Owner's `member-add` entries carry.
   for (const chain of sharedCase.chains) add(chain.path, chain.jsonl)
-  add(PACKAGE_ROOT_FILES.report, reportHtml)
+  add(PACKAGE_ROOT_FILES.report, report)
   add(
     PACKAGE_ROOT_FILES.certification,
     buildCertification(

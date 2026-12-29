@@ -203,6 +203,34 @@ describe('openPendingStorageFolder', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  // The hand copy leaves the old Case folder behind, and a start without the drive opens it again.
+  it('goes back to the complete folder from the older copy', async () => {
+    const drive = next
+    const entry = (index: number): string => `{"index":${index},"entryHash":"a${index}"}\n`
+    writeFileSync(join(current, caseId, 'manifest.jsonl'), entry(0))
+    captureRow()
+    cpSync(current, drive, { recursive: true })
+    setStorageFolders(await chooseStorageFolder(drive))
+    await openPendingStorageFolder()
+    expect(getStorageRoot()).toBe(drive)
+    writeFileSync(join(drive, caseId, 'second.mhtml'), 'second page')
+    writeFileSync(join(drive, caseId, 'manifest.jsonl'), entry(0) + entry(1))
+
+    initStorage(current)
+    setStorageFolders(await chooseStorageFolder(current))
+    expect(getSettings()).toMatchObject({ storagePath: current, pendingStoragePath: '' })
+
+    setStorageFolders(await chooseStorageFolder(drive))
+    expect(getSettings()).toMatchObject({ storagePath: current, pendingStoragePath: drive })
+    await openPendingStorageFolder()
+
+    expect(getStorageRoot()).toBe(drive)
+    expect(stored()).toMatchObject({ storagePath: drive, pendingStoragePath: '' })
+    expect(readFileSync(join(drive, caseId, 'manifest.jsonl'), 'utf-8')).toBe(entry(0) + entry(1))
+    expect(existsSync(join(drive, caseId, 'second.mhtml'))).toBe(true)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   // Startup fell back to the default folder, so there is nothing to compare the change with.
   it('leaves the change waiting when the configured folder did not open', async () => {
     setStorageFolders({ storagePath: join(dir, 'unplugged'), pendingStoragePath: next })

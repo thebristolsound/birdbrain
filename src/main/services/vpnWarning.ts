@@ -71,8 +71,9 @@ export function createVpnWarningService(deps: VpnWarningDeps = settingsDeps): Vp
   const mutedBy = new Map<string, Set<string>>()
   // Kept so that an answer that arrives after its own withdrawal is not recorded.
   const withdrawn = new Set<string>()
-  // The network each open warning was raised on, so the mute applies to the network the
-  // Operator was warned about.
+  // The network each warning was last raised on, so the mute applies to the network the Operator
+  // was warned about. Kept after an answer: the popup and the app's window can both show a
+  // warning for one Case, and each answer counts.
   const raisedOn = new Map<string, string | null>()
   // One read at a time: the indicator's poll and a warning check share it.
   let reading: Promise<NetworkReading> | null = null
@@ -115,7 +116,6 @@ export function createVpnWarningService(deps: VpnWarningDeps = settingsDeps): Vp
       const key = warningKey(caseId, occasion)
       warned.set(key, (warned.get(key) ?? new Set()).add(answerId ?? null))
       const hash = raisedOn.get(key)
-      raisedOn.delete(key)
       // A later check for the same Case and occasion may have replaced the network held here.
       const shown = shownNetwork === undefined || shownNetwork === hash
       if (choice === 'mute-network' && hash && shown) mute(hash, answerId)

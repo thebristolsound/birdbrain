@@ -721,6 +721,42 @@ describe('an answer whose press sent nothing', () => {
     expect(screen.queryByText(NOT_WITHDRAWN) !== null).toBe(end === 'fail')
   })
 
+  it('carries a new id at each press', async () => {
+    captureReply = REFUSED
+    await answerContinue()
+    await screen.findByText('Not captured: this tab has no page.')
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(manualCaptures()).toHaveLength(2))
+    await settle()
+
+    expect(new Set(answerIds()).size).toBe(2)
+    expect(withdrawnIds()).toEqual(answerIds())
+  })
+
+  it('is withdrawn at the next open with any other the app has not confirmed', async () => {
+    captureReply = REFUSED
+    vi.mocked(withdrawVpnAnswer).mockRejectedValue(new Error('offline'))
+    await answerContinue()
+    await screen.findByText(NOT_WITHDRAWN)
+    fireEvent.click(screen.getByRole('button', { name: 'Capture now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(manualCaptures()).toHaveLength(2))
+    await screen.findByText(NOT_WITHDRAWN)
+    await settle()
+    expect(Object.keys(sessionStore)).toHaveLength(2)
+    cleanup()
+
+    vi.mocked(withdrawVpnAnswer).mockClear()
+    vi.mocked(withdrawVpnAnswer).mockResolvedValue({ ok: true })
+    render(<Popup />)
+    await screen.findByRole('button', { name: 'Capture now' })
+    await settle()
+    expect(withdrawnIds()).toHaveLength(2)
+    expect(new Set(withdrawnIds())).toEqual(new Set(answerIds()))
+    expect(sessionStore).toEqual({})
+  })
+
   // The popup can close while it reads the page status again, so the withdrawal goes out first.
   it('is withdrawn before the popup reads the page status after a refusal', async () => {
     captureReply = REFUSED
@@ -919,6 +955,45 @@ describe('an app that does not answer in time', () => {
     expectOneAnswerWithdrawn()
     expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
   })
+
+  it('stops waiting at 30 s on a withdrawal that holds the check, and sends no check', async () => {
+    captureReply = { started: false, blocked: null, notReady: false }
+    vi.mocked(withdrawVpnAnswer).mockReturnValue(new Promise(() => {}))
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByText('Not captured: this tab has no page.')
+    const press = await screen.findByRole('button', { name: 'Capture now' })
+    vi.useFakeTimers()
+
+    fireEvent.click(press)
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
+    expect(screen.getByRole('button', { name: 'Checking' })).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText(UNANSWERED)).toBeTruthy()
+
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(1)
+    expect(manualCaptures()).toHaveLength(1)
+  })
+
+  it('stops waiting on a withdrawal at 30 s, and says it was not confirmed', async () => {
+    vi.mocked(answerVpnWarning).mockReturnValue(new Promise(() => {}))
+    vi.mocked(withdrawVpnAnswer).mockReturnValue(new Promise(() => {}))
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await screen.findByRole('button', { name: 'Checking' })
+    vi.useFakeTimers()
+
+    // Picking another Case ends the press.
+    fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
+    expect(screen.getByText(NOT_SENT)).toBeTruthy()
+    expect(screen.queryByText(NOT_WITHDRAWN)).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText(NOT_WITHDRAWN)).toBeTruthy()
+    expectOneAnswerWithdrawn()
+  })
 })
 
 // The real calls over a stubbed fetch, so the popup reads each body as it would read the app's.
@@ -973,5 +1048,7 @@ describe('a body the app does not send', () => {
 
     expect(await screen.findByText(UNANSWERED)).toBeTruthy()
     expect(manualCaptures()).toEqual([])
+    await settle()
+    expectOneAnswerWithdrawn()
   })
 })

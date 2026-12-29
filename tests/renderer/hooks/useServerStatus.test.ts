@@ -464,6 +464,8 @@ describe('useServerStatus', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.captureMatchingSelectorsForCase('case-3')
     })
+    // The dashboard's feed counts each Capture's matches, and nothing remounts it here (#675).
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.recentActivityAll })
   })
 
   // A join or a sync round moved a Shared Case in the main process with no

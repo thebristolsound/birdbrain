@@ -1969,8 +1969,8 @@ export interface CaptureDeletion {
 
 // --- Cross-case recent activity (#403) ---
 // One row of the dashboard's recent-activity feed. Derived read-only from the
-// captures/notes/cases tables — nothing persists it. Selector hits are absent
-// deliberately; activityRepo.ts says why.
+// captures/notes/cases tables — nothing persists it. Selector matches are a
+// count on the Capture's row, not events; activityRepo.ts says why.
 interface RecentActivityBase {
   caseId: string
   caseName: string
@@ -1986,6 +1986,8 @@ export interface RecentCaptureActivity extends RecentActivityBase {
   captureId: string
   url: string
   lastVerifiedStatus?: HashVerification['status']
+  /** How many Selectors matched the Capture; 0 when none did. */
+  selectorMatchCount: number
 }
 
 export interface RecentNoteActivity extends RecentActivityBase {

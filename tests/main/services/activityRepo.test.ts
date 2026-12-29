@@ -5,6 +5,12 @@ import { insertCapture, setCaptureVerification } from '@main/services/db/capture
 import { upsertPin } from '@main/services/annotations'
 import { createNote, updateNote } from '@main/services/db/noteRepo'
 import { listRecentActivity } from '@main/services/db/activityRepo'
+import {
+  createSelector,
+  matchSelectorAgainstCaptures,
+  updateSelector
+} from '@main/services/db/selectorRepo'
+import type { MatchOrigin } from '@shared/types'
 import { MAX_RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 
 // The repository timestamps rows with Date.now(), so ordering fixtures set the
@@ -35,6 +41,25 @@ function seedNote(caseId: string, title: string, updatedAt: string): string {
   const note = createNote({ caseId, title, body: `${title} body` })
   setNoteUpdatedAt(note.id, updatedAt)
   return note.id
+}
+
+// Matches one new Selector against each given Capture, as a match pass does.
+function seedMatches(caseId: string, captureIds: string[], origin: MatchOrigin = 'create'): string {
+  const selector = createSelector({ caseId, pattern: 'needle', isRegex: false })
+  matchSelectorAgainstCaptures(
+    selector.id,
+    captureIds.map((captureId) => ({ captureId, text: 'a needle, and one more needle' })),
+    origin
+  )
+  return selector.id
+}
+
+function selectorMatchCounts(limit?: number): Record<string, number> {
+  return Object.fromEntries(
+    listRecentActivity(limit).flatMap((e) =>
+      e.kind === 'capture' ? [[e.title, e.selectorMatchCount]] : []
+    )
+  )
 }
 
 interface PlanStep {
@@ -128,9 +153,52 @@ describe('activityRepo.listRecentActivity', () => {
         title: 'Sign in',
         url: 'https://example.com/Sign in',
         occurredAt: '2026-08-01T10:00:00.000Z',
-        lastVerifiedStatus: 'verified'
+        lastVerifiedStatus: 'verified',
+        selectorMatchCount: 0
       }
     ])
+  })
+
+  it('counts the Selectors that matched each Capture, and 0 when none did', () => {
+    const c = createCase({ name: 'Counted' })
+    seedCapture(c.id, 'none', '2026-08-01T10:00:00.000Z')
+    const one = seedCapture(c.id, 'one', '2026-08-01T11:00:00.000Z')
+    const two = seedCapture(c.id, 'two', '2026-08-01T12:00:00.000Z')
+    seedMatches(c.id, [one, two])
+    // A Selector that is off now still matched, as the Capture list's Selector chips show it.
+    updateSelector({ id: seedMatches(c.id, [two]), enabled: false })
+
+    expect(selectorMatchCounts()).toEqual({ none: 0, one: 1, two: 2 })
+  })
+
+  it('counts a match that has no recorded time', () => {
+    const c = createCase({ name: 'Imported' })
+    const captureId = seedCapture(c.id, 'old', '2026-08-01T10:00:00.000Z')
+    seedMatches(c.id, [captureId])
+    getDb().prepare('UPDATE selector_matches SET matched_at = NULL, match_origin = NULL').run()
+
+    expect(selectorMatchCounts()).toEqual({ old: 1 })
+  })
+
+  it('does not list, move or re-date a Capture that a rescan matches', () => {
+    const c = createCase({ name: 'Rescanned' })
+    const old = seedCapture(c.id, 'old', '2026-01-01T10:00:00.000Z')
+    seedCapture(c.id, 'recent', '2026-08-01T10:00:00.000Z')
+    seedNote(c.id, 'latest', '2026-08-02T10:00:00.000Z')
+    const placed = (limit?: number): unknown[] =>
+      listRecentActivity(limit).map((e) => [e.title, e.occurredAt])
+    const before = placed()
+
+    seedMatches(c.id, [old], 'rescan')
+
+    expect(before).toEqual([
+      ['latest', '2026-08-02T10:00:00.000Z'],
+      ['recent', '2026-08-01T10:00:00.000Z'],
+      ['old', '2026-01-01T10:00:00.000Z']
+    ])
+    expect(placed()).toEqual(before)
+    expect(placed(2)).toEqual(before.slice(0, 2))
+    expect(selectorMatchCounts()).toEqual({ recent: 0, old: 1 })
   })
 
   it('names a pin note by its pin and Capture', () => {
@@ -244,6 +312,14 @@ describe('activityRepo.listRecentActivity', () => {
       notes: 'SCAN n USING INDEX idx_notes_updated_at',
       sorts: []
     })
+  })
+
+  // Inside the bounded subquery the count would run for every Capture the source reads.
+  it('counts matches only for the Captures that fit the limit', () => {
+    const matches = readOf(recentActivityPlan(3), 'LEFT', 'm')
+
+    expect(matches.detail).toContain('idx_selector_matches_capture (capture_id=?)')
+    expect(matches.enclosing.filter((detail) => SUBQUERY.test(detail))).toEqual([])
   })
 
   it('clamps a limit that arrives out of range rather than trusting it', () => {

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { RecentActivityEvent } from '@shared/types'
+import type { RecentActivityEvent, RecentCaptureActivity } from '@shared/types'
 
 // Hoisted so the mock factory can reference it while the component's import
 // graph is still loading.
@@ -21,7 +21,7 @@ import { fakeBridge } from '../renderer/fakeBridge'
 // operator reads it, without a fake timer fighting React Query's scheduling.
 const hoursAgo = (n: number): string => new Date(Date.now() - n * 3_600_000).toISOString()
 
-const captureEvent: RecentActivityEvent = {
+const captureEvent: RecentCaptureActivity = {
   kind: 'capture',
   captureId: 'cap-1',
   caseId: 'case-1',
@@ -30,7 +30,8 @@ const captureEvent: RecentActivityEvent = {
   title: 'Sign in — Meridian Trust Bank',
   url: 'https://meridian.example/login',
   occurredAt: hoursAgo(2),
-  lastVerifiedStatus: 'verified'
+  lastVerifiedStatus: 'verified',
+  selectorMatchCount: 0
 }
 
 const noteEvent: RecentActivityEvent = {
@@ -101,6 +102,25 @@ describe('RecentActivityFeed', () => {
     expect(dots[0].className).toContain('bg-emerald-400')
     expect(dots[1].getAttribute('title')).toBeNull()
     expect(dots[1].className).toContain('bg-transparent')
+  })
+
+  it.each([
+    [1, '1 selector match'],
+    [3, '3 selector matches']
+  ])('shows a count of %i after the label, where a long title does not cut it', async (n, text) => {
+    renderFeed([{ ...captureEvent, selectorMatchCount: n }])
+
+    const count = await screen.findByText(text)
+    expect(count.className).toContain('shrink-0')
+    expect(count.closest('.truncate')).toBeNull()
+    expect(count.previousElementSibling?.textContent).toBe('Captured Sign in — Meridian Trust Bank')
+  })
+
+  it('shows no count on a Capture with no matches, nor on a Note', async () => {
+    renderFeed([captureEvent, noteEvent])
+
+    expect(await screen.findAllByTestId('recent-activity-row')).toHaveLength(2)
+    expect(screen.queryByText(/selector match/)).toBeNull()
   })
 
   it('names a failed chain check on a capture row', async () => {

@@ -271,7 +271,7 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
       egressApplied = false
       transition({
         ...base('error'),
-        error: 'Update checks are off: the Egress setting could not be read'
+        error: 'The Egress setting could not be read. Choose an Egress in Settings → Network.'
       })
       return
     }

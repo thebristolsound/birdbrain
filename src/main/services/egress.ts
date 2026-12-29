@@ -25,7 +25,7 @@ export function currentEgress(): EgressSetting {
 export class EgressUnavailableError extends Error {
   constructor() {
     super(
-      'The Egress setting could not be read, so nothing is sent until one is chosen in Settings'
+      'The Egress setting could not be read, so this attempt sent nothing. Choose an Egress in Settings → Network.'
     )
     this.name = 'EgressUnavailableError'
   }

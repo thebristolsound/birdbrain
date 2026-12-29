@@ -12,7 +12,8 @@ import {
   getPublicKeyPem,
   resetSigningKey,
   isSigningKeyProtected,
-  SigningKeyUnacknowledgedError
+  SigningKeyUnacknowledgedError,
+  unprotectedKeyDialogOptions
 } from '@main/services/signingKey'
 
 // A representative entryHash: sha256 hex of some canonical body.
@@ -66,8 +67,25 @@ describe('signingKey: unprotected-key acknowledgement gate (#414)', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('names the key file and what continuing means, and quits by default', () => {
+    expect(unprotectedKeyDialogOptions(dir)).toMatchObject({
+      buttons: ['Continue unprotected', 'Quit Birdbrain'],
+      defaultId: 1,
+      cancelId: 1,
+      detail:
+        'Birdbrain could not use an OS credential store (Keychain, DPAPI, or a Linux Secret ' +
+        'Service such as gnome-keyring). The private key that signs the Manifest Entries this ' +
+        `installation writes will be saved unencrypted in ${join(dir, 'signing-key.pem')}. ` +
+        'Anyone who can read that file can sign entries as this installation.\n\n' +
+        'To protect the key, choose Quit Birdbrain, make sure a credential store is installed and ' +
+        'unlocked, then start Birdbrain again. If you continue, this key stays unencrypted. ' +
+        'Settings → Diagnostics shows this later.'
+    })
+  })
+
   it('refuses to generate a key when the operator declines', () => {
     expect(() => initSigningKey(dir, DECLINE)).toThrow(SigningKeyUnacknowledgedError)
+    expect(() => initSigningKey(dir, DECLINE)).toThrow('could not use an OS credential store')
     expect(existsSync(join(dir, 'signing-key.pem'))).toBe(false)
     expect(existsSync(join(dir, 'signing-public-key.pem'))).toBe(false)
   })

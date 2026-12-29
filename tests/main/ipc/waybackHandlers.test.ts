@@ -305,7 +305,10 @@ describe('waybackHandlers', () => {
           urls: ['https://a.example/'],
           egress: { kind: 'proxy', proxyUrl: 'socks5://127.0.0.1:1080', label: '' }
         })
-      ).rejects.toMatchObject({ code: 'WAYBACK_EGRESS_CHANGED' })
+      ).rejects.toMatchObject({
+        message: 'The Egress is no longer the one you confirmed, so nothing was sent.',
+        code: 'WAYBACK_EGRESS_CHANGED'
+      })
       expect(runLinkBatch).not.toHaveBeenCalled()
     })
 

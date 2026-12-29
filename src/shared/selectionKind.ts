@@ -45,9 +45,6 @@ export interface ClassifiedSelection {
 export const SELECTION_MIN_LENGTH = 3
 export const SELECTION_MAX_LENGTH = 160
 
-/** Beyond this a passage is described as an exact text match rather than a term. */
-const LONG_TEXT_LENGTH = 42
-
 /** Cap on a derived tag name, so a selected sentence cannot become the tag list. */
 const TAG_NAME_MAX_LENGTH = 22
 
@@ -139,11 +136,7 @@ export function classifySelection(raw: string): ClassifiedSelection {
   }
   if (/^[\w-]+(\.[\w-]+)+$/.test(text)) return { value: text, kind: 'domain', note: '' }
 
-  return {
-    value: text,
-    kind: 'text',
-    note: text.length > LONG_TEXT_LENGTH ? 'Long string — stored as an exact text match.' : ''
-  }
+  return { value: text, kind: 'text', note: '' }
 }
 
 /**

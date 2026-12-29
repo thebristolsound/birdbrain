@@ -82,28 +82,28 @@ function unwrapPrivateKey(stored: string): string | null {
   return null
 }
 
-// Module scope, not inlined into the function below, so this is exercised
-// (and type-checked as a value) every time signingKey.ts loads — including
-// under vitest, where _dialog is always null and the function body that
-// actually shows it never runs. Keeping the text out of that dead branch
-// keeps it covered by the diff-coverage gate instead of invisible to it.
-const UNPROTECTED_KEY_DIALOG_OPTIONS = {
-  type: 'warning' as const,
-  buttons: ['Continue unprotected', 'Quit Birdbrain'],
-  defaultId: 1,
-  cancelId: 1,
-  noLink: true,
-  title: 'Signing key cannot be protected at rest',
-  message: "This installation's signing key will not be encrypted at rest.",
-  detail:
-    'Birdbrain could not find an OS credential store (Keychain, DPAPI, or a Linux Secret ' +
-    'Service such as gnome-keyring) on this machine. The private key that signs every capture ' +
-    'manifest entry will be written to disk in the clear instead of wrapped by it — anyone with ' +
-    'file access to this machine can read it and forge signed entries.\n\n' +
-    'This is expected on headless or keyring-less Linux installs (e.g. over SSH). If that is not ' +
-    'intended, install and unlock a Secret Service provider and restart Birdbrain.\n\n' +
-    'Continue only if you accept the signing key will not be protected at rest on this ' +
-    'installation. This state is shown afterward in Settings → Diagnostics.'
+// Exported so a test can check the text: under vitest _dialog is always null,
+// so the box itself never shows there. A function, because the text names the
+// key file in the profile in use.
+export function unprotectedKeyDialogOptions(userDataPath: string) {
+  return {
+    type: 'warning' as const,
+    buttons: ['Continue unprotected', 'Quit Birdbrain'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Signing key cannot be protected at rest',
+    message: "This installation's signing key will not be encrypted at rest.",
+    detail:
+      'Birdbrain could not use an OS credential store (Keychain, DPAPI, or a Linux Secret ' +
+      'Service such as gnome-keyring). The private key that signs the Manifest Entries this ' +
+      'installation writes will be saved unencrypted in ' +
+      `${join(userDataPath, PRIVATE_KEY_FILENAME)}. ` +
+      'Anyone who can read that file can sign entries as this installation.\n\n' +
+      'To protect the key, choose Quit Birdbrain, make sure a credential store is installed and ' +
+      'unlocked, then start Birdbrain again. If you continue, this key stays unencrypted. ' +
+      'Settings → Diagnostics shows this later.'
+  }
 }
 
 // Blocks — a native modal, no parent window, since this runs before the main
@@ -114,9 +114,8 @@ const UNPROTECTED_KEY_DIALOG_OPTIONS = {
 // (refuse) when there is no way to show the dialog, e.g. outside a real
 // Electron GUI process — tests inject their own confirmUnprotectedKey instead
 // of relying on this default.
-function requestUnprotectedKeyAcknowledgement(): boolean {
-  if (!_dialog) return false
-  return _dialog.showMessageBoxSync(UNPROTECTED_KEY_DIALOG_OPTIONS) === 0
+function requestUnprotectedKeyAcknowledgement(userDataPath: string): boolean {
+  return _dialog?.showMessageBoxSync(unprotectedKeyDialogOptions(userDataPath)) === 0
 }
 
 export interface InitSigningKeyDeps {
@@ -150,8 +149,8 @@ function requireAcknowledgementOrThrow(
   if (confirmUnprotectedKey()) return
   logEvent('signingKey.generation_declined')
   throw new SigningKeyUnacknowledgedError(
-    'Signing key generation was not acknowledged. Birdbrain could not find an OS credential ' +
-      'store on this machine, so the installation signing key would be written unprotected at ' +
+    'Signing key generation was not acknowledged. Birdbrain could not use an OS credential ' +
+      'store, so the installation signing key would be written unprotected at ' +
       'rest, and generation was refused pending operator acknowledgement. Restart Birdbrain and ' +
       'acknowledge the warning to continue, or make a credential store available (e.g. install ' +
       'and unlock gnome-keyring on Linux) and restart.'
@@ -162,7 +161,8 @@ function requireAcknowledgementOrThrow(
 // run. The public key is stored in plaintext so it can feed `openssl`
 // verification and later be bundled into exports.
 export function initSigningKey(userDataPath: string, deps: InitSigningKeyDeps = {}): void {
-  const confirmUnprotectedKey = deps.confirmUnprotectedKey ?? requestUnprotectedKeyAcknowledgement
+  const confirmUnprotectedKey =
+    deps.confirmUnprotectedKey ?? (() => requestUnprotectedKeyAcknowledgement(userDataPath))
   const logEvent = deps.logEvent ?? noopLogEvent
   const checkEncryptionAvailable = deps.isEncryptionAvailable ?? isEncryptionAvailable
   const privPath = join(userDataPath, PRIVATE_KEY_FILENAME)

@@ -1009,7 +1009,10 @@ describe('updater service — Egress (ADR-0032)', () => {
     const { deps, setProxy, emitted } = sessionDeps(() => ({ kind: 'unavailable' }))
     const svc = createUpdaterService(deps)
     svc.start()
-    expect(emitted.at(-1)).toMatchObject({ state: 'error' })
+    expect(emitted.at(-1)).toMatchObject({
+      state: 'error',
+      error: 'The Egress setting could not be read. Choose an Egress in Settings → Network.'
+    })
     expect((await svc.check()).state).toBe('error')
     expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
     expect(setProxy).not.toHaveBeenCalled()

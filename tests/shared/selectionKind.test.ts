@@ -139,7 +139,7 @@ const KNOWN_ANSWERS: Array<{
     input: 'the funds were moved before anyone at the branch noticed anything',
     value: 'the funds were moved before anyone at the branch noticed anything',
     kind: 'text',
-    note: 'Long string — stored as an exact text match.'
+    note: ''
   }
 ]
 

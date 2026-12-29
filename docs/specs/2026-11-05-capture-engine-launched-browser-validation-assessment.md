@@ -131,6 +131,10 @@ controls cover `Runtime.enable` only, so its silence does not show that a page c
 fixture's own reports and the lazy content Scroll-to-load loads; scrolling is visible to the
 page through scroll and intersection events (probe P3).
 
+Since 2026-12-29 a clicked Capture of a tab behind another has one more effect. The page's
+`document.visibilityState` changes from `hidden` to `visible`, which the page can detect and react
+to before anything is taken. The table above was measured on tabs already in front.
+
 ## Deviations
 
 - **Text response bodies are left out.** The first slice keeps a body the browser returns as a

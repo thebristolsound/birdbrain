@@ -24,10 +24,15 @@ import {
   type SigningKeyRange
 } from '@main/services/certification'
 import { resolveToolVersion } from '@main/services/toolVersion'
+import { KEY_COMPARISON } from '@main/services/verifyProcedure'
 import type { EntrySignatureStatus } from '@main/services/reportHtml'
 import { insertCapture, setCaptureTrustedTime } from '@main/services/db/captureRepo'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { canonicalStringify } from '@shared/verify'
+import {
+  TRUSTED_TIME_UNNAMED_TSA,
+  TRUSTED_TIME_UNRECORDED_STAMPED_AT
+} from '@shared/trustedTimeDisclosure'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
@@ -161,6 +166,10 @@ function countReportSignatureRows(report: string, status: keyof typeof REPORT_SI
 
 // The Entry signatures section alone, so a negative assertion is not satisfied
 // or tripped by wording elsewhere in the certificate.
+// The template wraps its sentences over lines, so a test on a whole sentence
+// reads the document with every run of whitespace as one space.
+const collapse = (html: string): string => html.replace(/\s+/g, ' ')
+
 function entrySignatureSection(cert: string) {
   const start = cert.indexOf('Entry signatures</h2>')
   const end = cert.indexOf('Operator</h2>', start)
@@ -410,7 +419,7 @@ describe('certification', () => {
     // discarding evidence the package already holds.
     expect(html).toContain('tsa.example.com')
     expect(html).toContain('2026-04-05T12:01:00Z')
-    expect(html).not.toContain('RFC 3161 TSA')
+    expect(html).not.toContain(TRUSTED_TIME_UNNAMED_TSA)
   })
 
   // #492: the summary counts and the rows beneath them are one resolution taken
@@ -586,16 +595,18 @@ describe('certification', () => {
 
     expect(html).toMatch(/only<\/strong>\s+for\s+the\s+1\s+exhibit/i)
     expect(html).toMatch(
-      /1\s+remaining\s+exhibit\s+\(1\s+eligible\s+for\s+timestamping,\s+0\s+not\)/i
+      /1\s+remaining\s+exhibit,\s+<strong>no\s+trusted\s+timestamp\s+is\s+asserted<\/strong>/
     )
+    expect(html).not.toContain('eligible')
     expect(html).toContain('tsa.example.com')
     expect(html).toContain('2026-04-05T12:01:00Z')
   })
 
-  // #1169. An operator who declined trusted timestamping never contacted the
-  // configured authority, so every packaged document that names it must say so.
+  // #1169. An operator who declined trusted timestamping still has a configured
+  // authority, so every packaged document that names it must say that timestamping
+  // was switched off when the package was generated.
   describe('an installation that declined trusted timestamping', () => {
-    it('names the configured authority and says it was not contacted', async () => {
+    it('names the configured authority and says timestamping was switched off', async () => {
       await ingest(
         caseId,
         '<html><body>Declined</body></html>',
@@ -611,7 +622,7 @@ describe('certification', () => {
       for (const html of [certification, report]) {
         expect(html).toContain('Time-stamping authority (configured)')
         expect(html).toContain(
-          'Not contacted — trusted timestamping is switched off for this installation'
+          'Trusted timestamping was switched off for this installation when this was generated'
         )
         // The endpoint stays on the page (#1169 round-2 review): the same document
         // tells a reader to obtain a trust anchor from the authority that issued
@@ -686,7 +697,7 @@ describe('certification', () => {
     // The configured-authority field carries the endpoint and a note under it, so
     // the monospace run that exists to make an endpoint transcribable must cover
     // the endpoint and not the note. report.html sets the same pair the same way.
-    it('sets the not-contacted note as prose, not as a monospaced endpoint', async () => {
+    it('sets the switched-off note as prose, not as a monospaced endpoint', async () => {
       await ingest(
         caseId,
         '<html><body>Declined</body></html>',
@@ -698,10 +709,10 @@ describe('certification', () => {
       const certification = (await exportZip()).get('certification.html')!.toString('utf-8')
 
       expect(certification).toContain(
-        '<span class="mono break">https://tsa.example/timestamp</span><br>Not contacted — trusted timestamping is switched off for this installation'
+        '<span class="mono break">https://tsa.example/timestamp</span><br>Trusted timestamping was switched off for this installation when this was generated'
       )
       expect(certification).not.toContain(
-        '<span class="mono break">Not contacted — trusted timestamping is switched off'
+        '<span class="mono break">Trusted timestamping was switched off'
       )
     })
   })
@@ -796,7 +807,11 @@ describe('certification', () => {
       const section = entrySignatureSection(entries.get('certification.html')!.toString('utf-8'))
 
       expect(section).toMatch(/A\s+signature\s+is\s+present/)
-      expect(section).not.toMatch(/verif/i)
+      // The file name of the runbook is the only word with that root it may hold.
+      expect(section).not.toMatch(/verif(?!y\.md)/i)
+      expect(section).toContain(
+        'This document counts signatures; it does not check them. VERIFY.md step 2 does.'
+      )
       expect(section).not.toMatch(/public\s+key|signing-public-key\.pem/)
     })
 
@@ -912,7 +927,7 @@ describe('certification', () => {
 
       const cert = await exportCert()
 
-      // Two 'not stated' cells beyond the existing role/organisation ones —
+      // Two 'not stated' cells beyond the existing role/organization ones —
       // absent values are stated as absent, never rendered as empty cells.
       expect(cert).toMatch(
         /Case number \(self-asserted\)<\/div>\s*<div class="field-value">not stated/
@@ -928,7 +943,11 @@ describe('certification', () => {
 
       const demoCert = await exportCert()
       expect(demoCert).toContain('Demonstration case')
-      expect(demoCert).toContain('fixture data')
+      expect(collapse(demoCert)).toContain(
+        'This case is the demonstration case seeded by Birdbrain. The captures it was seeded ' +
+          'with are <strong>fixture data</strong> supplied with the tool, not evidence. This ' +
+          'export must not be presented as collected evidence.'
+      )
       expect(demoCert).toContain('must not be presented as collected evidence')
 
       getDb().prepare('UPDATE cases SET is_demo = 0 WHERE id = ?').run(caseId)
@@ -1123,10 +1142,9 @@ describe('certification from a literal input', () => {
     )
   })
 
-  // The hex is frozen from the input shape before #1110 paired each capture
-  // with its trusted-time resolution, over the same captures and map: the same
-  // facts must render the same bytes, so a reshape that changes a byte of the
-  // document fails here.
+  // The same facts must render the same bytes, so a reshape that changes a byte
+  // of the document fails here. The hash last moved with ticket W3.4 of #2361,
+  // which changed the document's sentences and labels and none of its facts.
   it('renders the frozen document for a mixed trusted-time and signature package', () => {
     const html = buildCertification(
       {
@@ -1175,10 +1193,156 @@ describe('certification from a literal input', () => {
     )
 
     expect(createHash('sha256').update(html, 'utf-8').digest('hex')).toBe(
-      'c71621c86bfbd505a8e67f6a4175c607980c923d3910c4c7e9d694875e4e6c60'
+      '45864057f8d224629cfd4300385d16cb77c02385e579d05295182f517b77029c'
     )
     expect(html).not.toContain(DUPLICATE_SENTENCE)
     expect(html).not.toContain('Duplicate')
+  })
+
+  // W3.4 of #2361: the document says what the package shows and which step of the
+  // enclosed instructions checks it, and claims no check of its own.
+  describe('what the document says of the evidence', () => {
+    const certify = (
+      rows: Array<[Capture, TrustedTimeResult]>,
+      overrides: Partial<CertificationInput> = {}
+    ): string =>
+      collapse(
+        buildCertification(
+          {
+            caseName: 'KAT Case',
+            isDemo: false,
+            manifestHead: { index: 1, entryHash: 'e'.repeat(64) },
+            signingKeyFingerprint: 'f'.repeat(64),
+            contents: { captureCount: rows.length, screenshotCount: 0, noteCount: 0 },
+            exportTimestamp: '2026-04-05T13:00:00.000Z',
+            installationId: 'install-kat',
+            operatorName: 'Det. Smith',
+            operatorRole: 'Detective',
+            operatorOrganization: 'Metro PD',
+            tsaUrl: 'https://tsa.example/timestamp',
+            captures: rows.map(([c, trustedTime]) => ({ capture: c, trustedTime })),
+            entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>(
+              rows.map(([{ id }]) => [id, 'signed'])
+            ),
+            exhibitCitationByCaptureId: new Map<string, string>(),
+            ...overrides
+          },
+          '1.0.0'
+        )
+      )
+    const named: TrustedTimeResult = {
+      trustedTime: 'rfc3161',
+      tsaName: 'tsa.example.com',
+      stampedAt: '2026-04-05T12:01:00.000Z'
+    }
+    const none: TrustedTimeResult = { trustedTime: 'none' }
+
+    it('says what a change to the Manifest shows and what it misses', () => {
+      const html = certify([[stamped, named]])
+
+      expect(html).toContain(
+        '<p>Each web page was saved as an MHTML archive; a Capture made by an older version may ' +
+          'be an HTML page instead. The saved page was hashed with SHA-256. The hash-chained ' +
+          "Manifest records that hash, and the hash of each other file an exhibit's Manifest " +
+          'Entry names. A Capture made before the Manifest existed has no entry, and report.html ' +
+          'says which. An entry written since per-entry signing began is signed with the key of ' +
+          'the installation that wrote it. Editing, removing or reordering an entry breaks the ' +
+          'chain at that point, and a changed file no longer matches the hash its entry records. ' +
+          'Removing entries from the end leaves a shorter chain that still reconciles, and a ' +
+          'chain rewritten whole with no signatures can reconcile too. The Operator, who holds ' +
+          "this installation's key, could write a new, consistent chain. Where an exhibit has an " +
+          'RFC 3161 token, Birdbrain sent its Content Hash to a Time-Stamping Authority and kept ' +
+          'the token it returned.</p>'
+      )
+      expect(html).not.toMatch(/append-only/i)
+    })
+
+    it('says what a token asserts and which step checks it when every exhibit has one', () => {
+      expect(certify([[stamped, named]])).toContain(
+        "<p>All 1 exhibit in this export carry an RFC 3161 token asserting that the exhibit's " +
+          'Content Hash existed no later than the time in the token. This document does not ' +
+          "check the tokens' signatures; VERIFY.md step 6 does.</p>"
+      )
+    })
+
+    it('says the same, and where the other times come from, when some exhibits have a token', () => {
+      expect(
+        certify([
+          [stamped, named],
+          [unstamped, none]
+        ])
+      ).toContain(
+        'for the 1 exhibit listed as timestamped below. Each token asserts that the ' +
+          "exhibit's Content Hash existed no later than the time in the token. This document " +
+          "does not check the tokens' signatures; VERIFY.md step 6 does. For the 1 remaining " +
+          'exhibit, <strong>no trusted timestamp is asserted</strong>; the recorded time is the ' +
+          'one in the case record, which Birdbrain takes from the clock of the computer that ' +
+          'records an exhibit. This document gives no independent corroboration of that time.</p>'
+      )
+    })
+
+    it('says where the times come from when no exhibit has a token, and says once that none has', () => {
+      const html = certify([
+        [pending, { trustedTime: 'pending' }],
+        [unstamped, none]
+      ])
+
+      expect(html).toContain(
+        '<p><strong>No trusted timestamps are asserted</strong> for any of the 2 exhibits in ' +
+          'this export. The recorded time is the one in the case record, which Birdbrain takes ' +
+          'from the clock of the computer that records an exhibit. This document gives no ' +
+          'independent corroboration of that time.</p>'
+      )
+      expect(html).not.toContain('eligible')
+      expect(html).toContain(
+        '<td><span class="state-primary">Local clock — no RFC 3161 token</span></td>'
+      )
+      expect(html).not.toContain('No trusted timestamp asserted')
+    })
+
+    it('says so when a token names no issuer, an empty name included, or no time', () => {
+      for (const tsaName of [undefined, '']) {
+        expect(certify([[anonymous, { trustedTime: 'rfc3161', tsaName }]])).toContain(
+          `<td class="mono break">${TRUSTED_TIME_UNNAMED_TSA}<br>` +
+            `${TRUSTED_TIME_UNRECORDED_STAMPED_AT}</td>`
+        )
+      }
+    })
+
+    it('says that it counts signatures and which step checks them', () => {
+      expect(certify([[stamped, named]])).toContain(
+        'report.html states the signature status of each exhibit. This document counts ' +
+          'signatures; it does not check them. VERIFY.md step 2 does.</p>'
+      )
+    })
+
+    it('gives both reasons the Manifest head can be missing', () => {
+      expect(certify([], { manifestHead: null })).toContain(
+        'Manifest head at export</div> <div class="field-value">not available: the Manifest ' +
+          'holds no entry, or this export could not read its last line.</div>'
+      )
+    })
+
+    it('heads the tool fields with the tool that wrote the export, not one that captured', () => {
+      const html = certify([[stamped, named]])
+
+      expect(html).toContain('<p class="eyebrow spaced">Tool that wrote this export</p>')
+      expect(html).not.toContain('Capturing tool')
+    })
+
+    it('says what a signature shows and how to compare the enclosed key', () => {
+      const html = certify([[stamped, named]])
+      const operator = html.slice(html.indexOf('Operator</h2>'))
+
+      expect(operator).toContain('Organization (self-asserted)')
+      expect(operator).toContain('name, role and organization')
+      expect(operator).not.toMatch(/organisation/i)
+      expect(operator).toContain(
+        'A signature shows which key signed a Manifest Entry, not who held the key. The ' +
+          `SHA-256 of signing-public-key.pem is printed above. ${KEY_COMPARISON}</p>`
+      )
+      expect(operator).not.toContain('bind to the installation identifier')
+    })
   })
 
   // #1015: a Duplicate observed nothing, so the statement names it as one, cites
@@ -1250,9 +1414,7 @@ describe('certification from a literal input', () => {
         '<div class="field-value">1 capture, 1 duplicate, 0 screenshots, 0 operator notes</div>'
       )
       expect(section(html, 'Process</h2>', 'Trusted time</h2>')).toContain(
-        'returned timestamp token was retained alongside the capture. ' +
-          DUPLICATE_SENTENCE +
-          '</p>'
+        `kept the token it returned. ${DUPLICATE_SENTENCE}</p>`
       )
       // The shared token is counted once, for the observation that earned it.
       const trustedTime = section(html, 'Trusted time</h2>', 'Entry signatures</h2>')
@@ -1274,7 +1436,7 @@ describe('certification from a literal input', () => {
       // The Duplicate's manifest entry is its own and carries its own signature.
       expect(section(html, 'Entry signatures</h2>', 'Operator</h2>')).toContain('(2 of 2)')
       expect(createHash('sha256').update(html, 'utf-8').digest('hex')).toBe(
-        '2cd452b9c18b96da8c858b0c0b1a62596a1c268b0f2c4ce9f83dc4d55d205fa6'
+        '20f0730f6b11913f25889cbff47a34c893d3de80031eb96064c1ebd3ab52c4f0'
       )
     })
 
@@ -1315,9 +1477,8 @@ describe('certification from a literal input', () => {
       )
 
       const trustedTime = section(html, 'Trusted time</h2>', 'Entry signatures</h2>')
-      expect(trustedTime).toContain(
-        'for any of the 1 exhibit in this export that is not a Duplicate ' +
-          '(0 eligible for timestamping, 1 not).'
+      expect(collapse(trustedTime)).toContain(
+        'for any of the 1 exhibit in this export that is not a Duplicate. The recorded time is'
       )
       const unstamped = section(trustedTime, 'Exhibits without trusted time', '</table>')
       expect(unstamped.match(/<tr>/g)).toHaveLength(2)
@@ -1345,10 +1506,13 @@ describe('certification from a literal input', () => {
       const html = buildCertification(mixed, '1.0.0')
 
       const trustedTime = section(html, 'Trusted time</h2>', 'Entry signatures</h2>')
-      expect(trustedTime).toContain(
+      expect(collapse(trustedTime)).toContain(
         '<p>Of the exhibits that are not Duplicates, RFC 3161 trusted time is asserted ' +
-          '<strong>only</strong> for the 1 listed as timestamped below. For the 1 remaining ' +
-          'exhibit that is not a Duplicate'
+          '<strong>only</strong> for the 1 listed as timestamped below. ' +
+          "Each token asserts that the exhibit's Content Hash existed no later than the time in " +
+          "the token. This document does not check the tokens' signatures; VERIFY.md step 6 " +
+          'does. For the 1 remaining exhibit that is not a Duplicate, ' +
+          '<strong>no trusted timestamp is asserted</strong>;'
       )
     })
 
@@ -1426,7 +1590,7 @@ describe('certification from a literal input', () => {
         },
         '1.0.0'
       )
-    const TSA_SENTENCE_END = 'returned timestamp token was retained alongside the capture.'
+    const TSA_SENTENCE_END = 'kept the token it returned.'
 
     it('renders the known-answer text with the sentence after the timestamp sentence', () => {
       const html = certify([launched])
@@ -1436,7 +1600,7 @@ describe('certification from a literal input', () => {
       // The sentence quotes no label.
       expect(html).not.toContain('Harbor Desk')
       expect(createHash('sha256').update(html, 'utf-8').digest('hex')).toBe(
-        '66cb28d615de36b2926bbf3ea29bd18eee0ef9f0834afbe6b3f306e3e88f508c'
+        '3482a24c42cb8bdf52db1eaa2d10fc911301d3ca1d8343bbfe5e4a495a84daa7'
       )
     })
 

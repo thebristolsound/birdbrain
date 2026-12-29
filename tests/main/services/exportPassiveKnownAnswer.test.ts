@@ -81,7 +81,7 @@ const standInSignature = (entryHash: string): string =>
 const ANSWERS = {
   verifyRunbook: '6c29ca089904e9d4ec511f1d809edf208ae81216023bf0aeaef7628ba0442531',
   report: '4ba8b0855c00937a85d5f3aa421218029f575459e9ff91befe04279e08ccf353',
-  certification: 'be46d51dd3189f1d547ed027856e8397372801a1078c58dc4ab6e81ac10f49bc'
+  certification: '30588e3284b5d699ea135ec58ba87b17f0b873e25bf9c35e804f3330edf3f7ca'
 }
 
 describe.skipIf(sep !== '/')(

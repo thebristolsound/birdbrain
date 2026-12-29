@@ -6,9 +6,12 @@ import {
   type EntrySignatureStatus,
   type ExportSharedCase
 } from '@main/services/reportHtml'
+import { KEY_COMPARISON, sentenceStart, stepRef } from '@main/services/verifyProcedure'
 import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
-  TRUSTED_TIME_LABELS
+  TRUSTED_TIME_LABELS,
+  TRUSTED_TIME_UNRECORDED_STAMPED_AT,
+  trustedTimeAttestingParty
 } from '@shared/trustedTimeDisclosure'
 import type { Capture, CaptureMethod, TrustedTime } from '@shared/types'
 import type { TrustedTimeResult } from '@shared/verify'
@@ -250,6 +253,16 @@ export interface CertificationFields {
   sharedCase: ExportSharedCase | null
 }
 
+// Where a time printed without a token comes from, in the words of report.html. An exhibit of an
+// imported or Shared Case was timed on another computer, so this never calls it this Operator's.
+const RECORDED_TIME_BASIS =
+  'the recorded time is the one in the case record, which Birdbrain takes from the clock of the ' +
+  'computer that records an exhibit. This document gives no independent corroboration of that time.'
+
+const TOKENS_NOT_CHECKED =
+  "This document does not check the tokens' signatures; " +
+  `${PACKAGE_ROOT_FILES.verifyRunbook} ${stepRef(6)} does.`
+
 // Printed only for a package holding a Duplicate (#1015), so a package without
 // one renders byte for byte as before.
 const DUPLICATE_SENTENCE =
@@ -351,20 +364,28 @@ export function buildCertificationFields(
     toolVersion,
     hashAlgorithm: 'SHA-256',
     processDescription:
-      'Each web page was captured as a self-contained MHTML archive. The captured bytes ' +
-      'were hashed with SHA-256 and recorded in a hash-chained append-only manifest, so that ' +
-      'any later alteration of a capture or of the manifest is detectable. Where enabled, the ' +
-      'capture content hash was submitted to an RFC 3161 Time-Stamping Authority and the ' +
-      'returned timestamp token was retained alongside the capture.' +
+      'Each web page was saved as an MHTML archive; a Capture made by an older version may be ' +
+      'an HTML page instead. The saved page was hashed with SHA-256. The hash-chained Manifest ' +
+      "records that hash, and the hash of each other file an exhibit's Manifest Entry names. A " +
+      'Capture made before the Manifest existed has no entry, and ' +
+      `${PACKAGE_ROOT_FILES.report} says which. An entry written since per-entry signing began ` +
+      'is signed with the key of the installation that wrote it. Editing, removing or ' +
+      'reordering an entry breaks the chain at that point, and a changed file no longer matches ' +
+      'the hash its entry records. Removing entries from the end leaves a shorter chain that ' +
+      'still reconciles, and a chain rewritten whole with no signatures can reconcile too. The ' +
+      "Operator, who holds this installation's key, could write a new, consistent chain. Where " +
+      'an exhibit has an RFC 3161 token, Birdbrain sent its Content Hash to a Time-Stamping ' +
+      'Authority and kept the token it returned.' +
       (hasLaunchedPersona ? ` ${LAUNCHED_PERSONA_SENTENCE}` : '') +
       (hasPassivePersona ? ` ${LAUNCHED_PASSIVE_PERSONA_SENTENCE}` : '') +
       (hasPassiveWithoutPersona ? ` ${LAUNCHED_PASSIVE_SENTENCE}` : '') +
       (hasDuplicates ? ` ${DUPLICATE_SENTENCE}` : ''),
-    // A declined installation still names its configured endpoint and says it was
-    // not contacted (#1169 round-2 review). The process paragraph above hedges
-    // with "Where enabled"; `tsaContacted` is what stops the endpoint beside it
-    // reading as a statement that this export's hashes went there, without
-    // suppressing an identity the package's own verification instructions need.
+    // A declined installation still names its configured endpoint and says that
+    // timestamping was switched off (#1169 round-2 review). The process paragraph
+    // above speaks only of exhibits that hold a token; `tsaContacted` is what stops
+    // the endpoint beside it reading as a statement that this export's hashes went
+    // there, without suppressing an identity the package's own verification
+    // instructions need.
     tsaIdentity: data.tsaUrl,
     tsaContacted: data.tsaEnabled !== false,
     certifier: {
@@ -478,13 +499,6 @@ function renderCertificationHtml(fields: CertificationFields): string {
   // this document describes, and "all 2 captures carry a timestamp" over a
   // package that also encloses an unstamped attachment invites exactly the
   // whole-package reading the count does not support.
-  // The breakdown partitions the unstamped exhibits by eligibility, which is all
-  // the axis distinguishes. It read "(N pending, M none)" until #1169: for an
-  // installation that declined timestamping, "pending" told a court each exhibit
-  // was awaiting a token from an authority this same document, two fields above,
-  // reports as switched off.
-  const unstampedBreakdown =
-    `${trustedTime.pendingCount} eligible for timestamping, ` + `${trustedTime.noneCount} not`
   // The counts leave the Duplicates out, so with one present the prose names
   // that scope; "in this export" alone would read as the whole package.
   const notDuplicate = (n: number): string =>
@@ -497,8 +511,8 @@ function renderCertificationHtml(fields: CertificationFields): string {
       : trustedTime.allStamped
         ? `<p>All ${stamped.length} exhibit${stamped.length === 1 ? '' : 's'} in this export${notDuplicate(
             stamped.length
-          )} carry an RFC 3161 trusted timestamp asserting the time at which the
-      exhibit's content digest existed.</p>`
+          )} carry an RFC 3161 token asserting that the exhibit's Content Hash existed no
+      later than the time in the token. ${TOKENS_NOT_CHECKED}</p>`
         : stamped.length > 0
           ? `<p>${
               duplicates.length === 0
@@ -506,28 +520,33 @@ function renderCertificationHtml(fields: CertificationFields): string {
                     stamped.length
                   } exhibit${stamped.length === 1 ? '' : 's'}`
                 : `Of the exhibits that are not Duplicates, RFC 3161 trusted time is asserted <strong>only</strong> for the ${stamped.length}`
-            } listed as timestamped below. For the ${
-              unstamped.length
-            } remaining exhibit${unstamped.length === 1 ? '' : 's'}${notDuplicate(
-              unstamped.length
-            )} (${unstampedBreakdown}), <strong>no trusted timestamp is
-        asserted</strong>; the recorded time is the operator's local system clock
-        only.</p>`
+            } listed as timestamped below. Each token asserts that the exhibit's Content Hash
+        existed no later than the time in the token. ${TOKENS_NOT_CHECKED} For the ${
+          unstamped.length
+        } remaining exhibit${unstamped.length === 1 ? '' : 's'}${notDuplicate(
+          unstamped.length
+        )}, <strong>no trusted timestamp is
+        asserted</strong>; ${RECORDED_TIME_BASIS}</p>`
           : `<p><strong>No trusted timestamps are asserted</strong> for any of the ${
               unstamped.length
             } exhibit${unstamped.length === 1 ? '' : 's'} in this export${notDuplicate(
               unstamped.length
-            )} (${unstampedBreakdown}). The recorded time is the operator's local
-        system clock only.</p>`
+            )}. ${sentenceStart(RECORDED_TIME_BASIS)}</p>`
 
   const stampedRows = stamped
     .map((c) => {
-      const who = c.tsaName ? esc(c.tsaName) : 'RFC 3161 TSA'
-      const when = c.stampedAt ? isoUtc(c.stampedAt) : ''
+      // An empty name is passed as a missing one: the helper falls back on absence only.
+      const who = esc(
+        trustedTimeAttestingParty({
+          trustedTime: c.trustedTime,
+          tsaName: c.tsaName || undefined
+        })
+      )
+      const when = c.stampedAt ? isoUtc(c.stampedAt) : TRUSTED_TIME_UNRECORDED_STAMPED_AT
       return `<tr>
         <td><span class="ex-title">${esc(c.title)}</span>
         <span class="ex-url mono">${esc(c.url || c.kind)}</span></td>
-        <td class="mono break">${who}${when ? `<br>${when}` : ''}</td>
+        <td class="mono break">${who}<br>${when}</td>
       </tr>`
     })
     .join('')
@@ -545,9 +564,7 @@ function renderCertificationHtml(fields: CertificationFields): string {
       (c) => `<tr>
         <td><span class="ex-title">${esc(c.title)}</span>
         <span class="ex-url mono">${esc(c.url || c.kind)}</span></td>
-        <td><span class="state-primary">${esc(
-          TRUSTED_TIME_LABELS[c.trustedTime]
-        )}</span><span class="state-secondary">No trusted timestamp asserted</span></td>
+        <td><span class="state-primary">${esc(TRUSTED_TIME_LABELS[c.trustedTime])}</span></td>
       </tr>`
     )
     .join('')
@@ -586,7 +603,10 @@ function renderCertificationHtml(fields: CertificationFields): string {
   const unsignedTotal = unsignedLegacyCount + noEntryCount
   const total = fields.exhibits.length
   const breakdown = `(${unsignedLegacyCount} with an unsigned entry, ${noEntryCount} with no manifest entry)`
-  const perExhibit = 'report.html states the signature status of every exhibit individually.'
+  const perExhibit =
+    `${PACKAGE_ROOT_FILES.report} states the signature status of each exhibit. This document ` +
+    `counts signatures; it does not check them. ${PACKAGE_ROOT_FILES.verifyRunbook} ` +
+    `${stepRef(2)} does.`
 
   const entrySignatureProse =
     total === 0
@@ -630,8 +650,8 @@ function renderCertificationHtml(fields: CertificationFields): string {
     fields.isDemo
       ? `<div class="alert">
     <p class="alert-title">Demonstration case</p>
-    <p>This case is the demonstration case seeded by ${esc(fields.toolName)}. Its captures are
-    <strong>fixture data</strong> supplied with the tool, not evidence collected by the operator.
+    <p>This case is the demonstration case seeded by ${esc(fields.toolName)}. The captures it was
+    seeded with are <strong>fixture data</strong> supplied with the tool, not evidence.
     This export must not be presented as collected evidence.</p>
   </div>`
       : ''
@@ -649,14 +669,14 @@ function renderCertificationHtml(fields: CertificationFields): string {
           ? `<span class="mono break">entry #${fields.manifestHead.index} · ${esc(
               fields.manifestHead.entryHash
             )}</span>`
-          : 'not available — the case manifest could not be read at export time'
+          : 'not available: the Manifest holds no entry, or this export could not read its last line.'
       }</div></div>
     ${signingKeyFields(fields)}
   </div>
 
   ${fields.sharedCase ? sharedCaseFields(fields.sharedCase) : ''}
 
-  <p class="eyebrow spaced">Capturing tool</p>
+  <p class="eyebrow spaced">Tool that wrote this export</p>
   <div class="field-grid rule-top">
     <div class="field"><div class="field-label">Tool name</div>
       <div class="field-value">${esc(fields.toolName)}</div></div>
@@ -667,8 +687,8 @@ function renderCertificationHtml(fields: CertificationFields): string {
     <div class="field"><div class="field-label">Time-stamping authority (configured)</div>
       <div class="field-value">${
         // Monospace is for the endpoint, which is a URL a reader may need to
-        // transcribe character by character. The not-contacted note is prose and
-        // is set as prose, the way report.html already sets it.
+        // transcribe character by character. The note that timestamping was
+        // switched off is prose and is set as prose, the way report.html already sets it.
         `<span class="mono break">${
           fields.tsaIdentity ? esc(fields.tsaIdentity) : 'none configured'
         }</span>${fields.tsaContacted ? '' : `<br>${esc(TRUSTED_TIME_AUTHORITY_NOT_CONTACTED)}`}`
@@ -710,7 +730,7 @@ function renderCertificationHtml(fields: CertificationFields): string {
       <div class="field-value">${
         certifier.operatorRole ? esc(certifier.operatorRole) : 'not stated'
       }</div></div>
-    <div class="field"><div class="field-label">Organisation (self-asserted)</div>
+    <div class="field"><div class="field-label">Organization (self-asserted)</div>
       <div class="field-value">${
         certifier.operatorOrganization ? esc(certifier.operatorOrganization) : 'not stated'
       }</div></div>
@@ -728,10 +748,11 @@ function renderCertificationHtml(fields: CertificationFields): string {
 
   <div class="alert">
     <p class="alert-title">Self-asserted identity</p>
-    <p>The operator identity above — name, role and organisation — is entered by the operator.
+    <p>The operator identity above — name, role and organization — is entered by the operator.
     It is <strong>not</strong> cryptographically authenticated by ${esc(fields.toolName)}, which
-    does not verify the operator's real-world identity. Signed manifest entries bind to the
-    installation identifier, not to any named person.</p>
+    does not verify the operator's real-world identity. A signature shows which key
+    signed a Manifest Entry, not who held the key. The SHA-256 of
+    ${PACKAGE_ROOT_FILES.signingPublicKey} is printed above. ${KEY_COMPARISON}</p>
   </div>
 </section>
 

@@ -35,7 +35,8 @@ const VERIFY_RUNBOOK = buildVerifyRunbook(
 const CITERS = [
   'src/main/services/verifyScript.ts',
   'src/main/services/verifyRunbook.ts',
-  'src/main/services/reportHtml.ts'
+  'src/main/services/reportHtml.ts',
+  'src/main/services/certification.ts'
 ]
 // "step" then a digit, across a line break, an HTML tag or entity, or the
 // opening of a template hole holding a literal.

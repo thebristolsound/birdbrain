@@ -3726,11 +3726,19 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
         join(process.cwd(), 'website/content/docs/threat-model.mdx')
       ].map((path) => readFileSync(path, 'utf-8'))
-      for (const text of documents) {
-        const flat = text.replace(/\s+/g, ' ')
-        expect(flat).toContain(
-          'If `tsa-root.pem` is absent, Birdbrain was set to a non-default authority at export'
-        )
+      const [runbook, page] = documents.map((text) => text.replace(/\s+/g, ' '))
+      expect(runbook).toContain(
+        'If `tsa-root.pem` is absent, this package encloses no anchor. Birdbrain encloses one ' +
+          'only when its default authority is the one set at export. If `evidence.json` still ' +
+          'lists the file, it was removed, and step 1 fails.'
+      )
+      expect(runbook).toContain(
+        'as `-CAfile` below; step 6c shows how to read which authority that is.'
+      )
+      expect(page).toContain(
+        'If `tsa-root.pem` is absent, Birdbrain was set to a non-default authority at export'
+      )
+      for (const flat of [runbook, page]) {
         expect(flat).toMatch(
           /(Get|obtain) the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
         )
@@ -3739,10 +3747,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       const { status, output } = runVerifyScript(dir)
       expect(status, output).toBe(3)
       expect(output).toContain(
-        '   tsa-root.pem is absent: Birdbrain was set to a non-default authority at export, and ' +
-          'no anchor is bundled\n' +
+        '   tsa-root.pem is absent, so no anchor is enclosed: Birdbrain encloses one only when ' +
+          'its default authority is the one set at export\n' +
           '   obtain the root of the authority that signed the token yourself and re-run the ' +
-          'step 6b command from VERIFY.md with it as -CAfile\n' +
+          'step 6b command from VERIFY.md with it as -CAfile; step 6c shows how to read which ' +
+          'authority that is\n' +
           '   INCOMPLETE [step 6] 1 signed token(s) were not verified: no anchor is enclosed for ' +
           'this script to name\n'
       )
@@ -4571,20 +4580,27 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     expect(noDigest.output).toContain('required tool "sha256sum" was not found on PATH')
   })
 
-  it.skipIf(!RUNS)('exits 2 when what surrounds it is not an evidence package', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bb-not-a-package-'))
-    try {
+  it.skipIf(!RUNS)(
+    'exits 2 and says nothing was checked when no manifest.jsonl is beside it',
+    () => {
+      const alone = join(tempDir, 'script-alone')
+      mkdirSync(alone)
       writeFileSync(
-        join(dir, PACKAGE_ROOT_FILES.verifyScript),
+        join(alone, PACKAGE_ROOT_FILES.verifyScript),
         readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyScript))
       )
-      const run = runVerifyScript(dir)
-      expect(run.status).toBe(2)
-      expect(run.output).toContain('not an evidence package')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+      const removed = corruptedCopy('manifest-removed')
+      rmSync(join(removed, PACKAGE_ROOT_FILES.manifest))
+      for (const dir of [alone, removed]) {
+        const run = runVerifyScript(dir)
+        expect(run.status, dir).toBe(2)
+        expect(run.output, dir).toBe(
+          'verify.sh: manifest.jsonl is missing beside this script, so nothing was checked. ' +
+            'Either it was removed or this folder is not an Evidence Package.\n'
+        )
+      }
     }
-  })
+  )
 })
 
 // #2084: the receipt block on the hand-written receipt package. Its tokens are synthetic

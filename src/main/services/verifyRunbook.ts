@@ -118,11 +118,12 @@ sh ${ROOT.verifyScript}
 \`\`\`
 
 It prints its verdict, then a line per check, then the verdict in full, and exits
-non-zero naming the step that failed — 2 if
-a tool it needs is missing, and 3 (\`INCOMPLETE\`) if a check could not be run at
-all, which this package can cause by enclosing no root for a non-default
-timestamp authority, or, in a Shared Case package, by carrying a member chain
+non-zero naming the step that failed — 2 if it could not start, for example
+because a tool it needs or \`${ROOT.manifest}\` is missing, and 3 (\`INCOMPLETE\`) if a
+check could not be run at all, which this package can cause by enclosing no root
+of a timestamp authority, or, in a Shared Case package, by carrying a member chain
 with an entry from a newer schema than the script reads. A skipped check is never folded into its \`PASS\`.
+Exit 2 is not a pass: a package with no \`${ROOT.manifest}\` fails verification.
 It exits 4 (\`NO SIGNED ENTRY\`) when nothing failed and no entry is signed, which
 is not a plain \`PASS\` either (see Trust model). It is
 a convenience, not the authority: what makes this package checkable is that every
@@ -439,7 +440,7 @@ internal consistency*, **not** timestamp authenticity — this runbook's
 | \`${ROOT.manifest}\` | The Manifest: hash-linked entries, each signed except those older than per-entry signing (root of trust) |
 | \`${ROOT.signingPublicKey}\` | RSA public key for the per-entry signatures, except those of entries before an \`import\` entry, which verify under the key the first \`import\` after them carries (see ${stepRef(2)}) |
 | \`${ROOT.verifyScript}\` | The steps below as a runnable script (see above) |
-| \`${ROOT.tsaRoot}\` | A copy of the authority's self-signed root. It becomes the anchor for ${stepRef(6)} only once ${stepRef('6a')} checks its fingerprint against a source outside this package (absent when no root is bundled for the configured authority) |
+| \`${ROOT.tsaRoot}\` | A copy of the authority's self-signed root. It becomes the anchor for ${stepRef(6)} only once ${stepRef('6a')} checks its fingerprint against a source outside this package (enclosed only when Birdbrain's default authority was the one set at export) |
 | \`${ROOT.tsaIntermediates}\` | Responder + intermediate certs lifted from the tokens (chain-building only, never trusted on their own) |
 | \`${capturePagePath('{captureId}')}\` | Captured content (hashed as \`contentHash\`) |
 | \`${screenshotPath('{sha256}')}\` | Captured screenshot (hashed as \`screenshotHash\`) |
@@ -689,11 +690,13 @@ openssl x509 -in ${ROOT.tsaRoot} -noout -subject -issuer -fingerprint -sha256
 # subject and issuer must be identical (self-signed); fingerprint must match above
 \`\`\`
 
-If \`${ROOT.tsaRoot}\` is absent, Birdbrain was set to a non-default authority at
-export and no anchor is bundled: obtain the root of the authority that signed the
-token yourself and use it as \`-CAfile\` below. Never use \`${ROOT.tsaIntermediates}\` as
-\`-CAfile\` — those certificates came out of the tokens being checked, so
-trusting them proves nothing.
+If \`${ROOT.tsaRoot}\` is absent, this package encloses no anchor. Birdbrain encloses
+one only when its default authority is the one set at export. If
+\`${ROOT.evidenceIndex}\` still lists the file, it was removed, and ${stepRef(1)} fails. Either
+way, obtain the root of the authority that signed the token yourself and use it as
+\`-CAfile\` below; ${stepRef('6c')} shows how to read which authority that is. Never use
+\`${ROOT.tsaIntermediates}\` as \`-CAfile\` — those certificates came out of the
+tokens being checked, so trusting them proves nothing.
 
 **6b. Verify each token.** Take the list from the signed manifest, not from
 \`ls ${TIMESTAMP_PACKAGE_DIRECTORY}/\`: every token is also carried base64-encoded in its own signed
@@ -798,6 +801,16 @@ A token whose imprint matches the content hash but whose TSA signature is invali
 (a forged token) PASSES the binary's structural check and is caught **only**
 here. That is why this runbook's \`openssl ts -verify\` — not the binary — is the
 check that shows the authority signed the token.
+
+The enclosed \`${ROOT.tsaRoot}\` is the root of the authority that was set in Birdbrain
+at export. A Case can also hold tokens from another authority, from an import,
+from another member of a Shared Case, or from before the setting changed. Such a
+token does not chain to the enclosed root, so this command does not verify it, and
+\`${ROOT.verifyScript}\` prints \`FAIL\` for it even when nobody altered the package. Read
+the authority from the token as ${stepRef('6c')} shows, obtain that authority's own root,
+check it as in ${stepRef('6a')}, and run the command again with that root as \`-CAfile\`.
+Until the token verifies to a root you checked, the failure stands: a forged token
+gives the same result.
 
 A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
 with \`subject\` set to \`entry\`, which the binary reports as \`merge <n> receipt
@@ -974,8 +987,7 @@ prints the index of each such entry. Run it over \`${ROOT.manifest}\` and every
 member and lineage chain: any index it prints is a failure.
 
 **6c. A parser that enforces the Distinguished Encoding Rules (DER) may refuse
-to read the token. That is an encoding deviation by the authority, not
-tampering.** DER requires the members of a \`SET OF\` — which is what the CMS
+to read a token that nobody altered.** DER requires the members of a \`SET OF\` — which is what the CMS
 \`certificates\` field carrying the responder's chain is — to appear sorted by their encodings
 (X.690 §11.6). Birdbrain's default authority, DigiCert, returns tokens whose
 \`certificates\` are not in that order, so a library that enforces the rule
@@ -983,13 +995,14 @@ rejects the token outright instead of reporting a verdict — \`rfc3161-client\`
 for one, raises \`Invalid Set Ordering Error\`. Birdbrain keeps the certificates
 in the order the authority sent them.
 
-Such a refusal is **not** evidence that this package was altered, and it is not a
-failed verification. The \`certificates\` set sits outside the data the TSA's
-signature covers, so its order can neither break nor repair that signature, and
-the imprint that binds the token to the content hash is untouched by it. Treat
-\`openssl ts -verify\` (${stepRef('6b')}) as the reference check: it accepts the encoding,
-and it is the check that shows the authority signed the token. A strict
-parser's refusal is a statement about the issuing authority's encoder.
+The refusal alone does not show whether the file was changed. Compare the file with
+the token in its signed entry, whose SHA-256 the block in ${stepRef('6b')} prints, and run
+\`openssl ts -verify\` from ${stepRef('6b')}. The \`certificates\` set sits outside the data the
+TSA's signature covers, so its order can neither break nor repair that signature,
+and the imprint that binds the token to the content hash is untouched by it. Treat
+\`openssl ts -verify\` as the reference check: it accepts the encoding, and it is the
+check that shows the authority signed the token. A file whose bytes differ from the
+signed token fails, whatever a parser says of it.
 
 Which authority issued a token is carried by the responder certificate embedded
 in the token, not by its \`TSTInfo\`: DigiCert leaves \`TSTInfo\`'s optional

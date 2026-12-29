@@ -1,0 +1,14 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://ledger.example.invalid/
+Subject: Invented ledger
+MIME-Version: 1.0
+Content-Type: multipart/related; type="text/html"; boundary="----FixtureBoundary----"
+
+------FixtureBoundary----
+Content-Type: text/html
+Content-Transfer-Encoding: 7bit
+Content-Location: https://ledger.example.invalid/
+
+<!DOCTYPE html><html><head><title>Invented ledger</title></head><body><p>Three rows, all made up.</p></body></html>
+
+------FixtureBoundary------

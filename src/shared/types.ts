@@ -1904,6 +1904,18 @@ export interface Note {
   updatedAt: string
   /** The pin this note belongs to (#2540): it has the pin's id, author and Case. */
   pin?: NotePin
+  /**
+   * The member who wrote it, set by the notes list for a note of another member: only its author
+   * can change it, so it is read only here (#2771). Absent for this installation's own notes,
+   * and for the exporter's in a Case that was imported, whose rows name no author.
+   */
+  author?: NoteAuthor
+}
+
+export interface NoteAuthor {
+  /** Null when the roster does not hold the author. */
+  name: string | null
+  hue: RosterHue
 }
 
 /**

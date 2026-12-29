@@ -14,4 +14,4 @@ At the top of a panel, a sidebar group or a card section. It is an eyebrow, not 
 ## Rules
 
 - The same treatment is available as `.section-label` (and `.section-label-strong` as a modifier) where only a DOM node is available; `SectionLabel` is the TSX surface.
-- In the dark theme `color-text-faint` sits at 4.1:1 on canvas as shipped; keep eyebrows short.
+- In the dark theme `color-text-faint` measures 6.9:1 on canvas; keep eyebrows short.

@@ -1634,6 +1634,28 @@ describe('caseArchive import', () => {
       }
     })
 
+    it('restores a reference to another address with its fields unchanged (#867)', async () => {
+      const row = {
+        ...rowOf.captureArchiveRefs({}),
+        id: 'ref-other-address',
+        capture_id: mhtmlCaptureId,
+        snapshot_url: 'https://web.archive.org/web/20251231000000/https://www.example.com/other',
+        original_url: 'https://www.example.com/other'
+      }
+      const path = join(tempDir, 'mismatched-reference.birdbrain')
+      copyFileSync(archivePath, path)
+      rewriteDataJson(path, (data) => ({ ...data, captureArchiveRefs: [row] }))
+
+      const { newCaseId } = await importCaseArchive(path)
+
+      const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!.id
+      const stored = getDb()
+        .prepare('SELECT * FROM capture_archive_refs WHERE capture_id = ?')
+        .all(restored) as Array<{ id: string }>
+      expect(stored).toHaveLength(1)
+      expect(stored[0]).toMatchObject({ ...row, id: stored[0].id, capture_id: restored })
+    })
+
     // #913: an earlier release stored a snapshot once per pin, and its archive carries each row.
     it('verifies an archive that repeats a reference, and restores the earliest', async () => {
       const row = { ...rowOf.captureArchiveRefs({}), capture_id: mhtmlCaptureId }

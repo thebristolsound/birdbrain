@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { EMPTY_NOTE_DOC, plainTextToNoteDoc } from '@shared/noteDoc'
+import type { Note } from '@shared/types'
 import type { JSONContent } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import {
@@ -73,6 +74,24 @@ export function useNoteEditorState<T>(
     useEditorState({ editor, selector: () => (editor ? select(editor) : withoutEditor) }) ??
     withoutEditor
   )
+}
+
+/**
+ * Keeps a read-only editor on a member's note showing the note as its author last wrote it: the
+ * editor reads its content once, when it is built.
+ */
+export function useFollowedNote(
+  editor: Editor | null,
+  note: Pick<Note, 'body' | 'bodyDoc'>,
+  readOnly: boolean
+): void {
+  const { body, bodyDoc } = note
+  useEffect(() => {
+    if (!editor || !readOnly) return
+    const doc = initialNoteDoc(bodyDoc, body)
+    if (JSON.stringify(editor.getJSON()) === JSON.stringify(doc)) return
+    editor.commands.setContent(doc, { emitUpdate: false })
+  }, [editor, readOnly, body, bodyDoc])
 }
 
 /** What a Mention contributes to a leaf-aware plain-text walk. */

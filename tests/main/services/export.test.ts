@@ -1066,6 +1066,60 @@ describe('export', () => {
     expect(report).not.toContain('20240202000000')
   })
 
+  it('lists apart a pin of another address that an imported case carries (#867)', async () => {
+    const { capture } = await ingest(caseId, '<html>Page</html>', 'https://example.com/page')
+    for (const originalUrl of ['http://example.com/page/', 'https://www.example.com/page']) {
+      createWaybackRef({
+        captureId: capture.id,
+        snapshot: {
+          timestamp: '2025-01-01T00:00:00.000Z',
+          snapshotUrl: `https://web.archive.org/web/20250101000000/${originalUrl}`,
+          originalUrl
+        },
+        checkedAt: '2026-04-06T09:00:00.000Z'
+      })
+    }
+    const archivePath = join(tempDir, 'mismatched-pin.birdbrain')
+    await exportCaseArchive(caseId, archivePath)
+    const { newCaseId } = await importCaseArchive(archivePath)
+    const [imported] = listCaptures(newCaseId)
+    const stored = waybackRefRepo.listWaybackRefs(imported.id)
+    expect(stored).toHaveLength(2)
+
+    const network = vi.spyOn(globalThis, 'fetch')
+    const outputPath = join(tempDir, 'mismatched-pin.html')
+    await generateReport(
+      newCaseId,
+      {
+        format: 'html',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: false,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+    const requests = network.mock.calls.length
+    network.mockRestore()
+    const report = readFileSync(outputPath, 'utf-8')
+
+    expect(report).toContain('The operator pinned 1 archive.org snapshot of this URL')
+    const apart = report.indexOf('references not shown to be of the captured URL')
+    expect(apart).toBeGreaterThan(-1)
+    const matching = report.indexOf('/20250101000000/http://example.com/page/<')
+    expect(matching).toBeGreaterThan(-1)
+    expect(matching).toBeLessThan(apart)
+    expect(report.indexOf('/20250101000000/https://www.example.com/page<')).toBeGreaterThan(apart)
+    // The export wrote nothing to the references and sent no request.
+    expect(waybackRefRepo.listWaybackRefs(imported.id)).toEqual(stored)
+    expect(requests).toBe(0)
+  })
+
   it('lists on each exhibit its own pins, oldest first and ties as pinned, from one read (#872)', async () => {
     const { capture: first } = await ingest(caseId, '<html>First</html>', 'https://a.example/')
     const { capture: second } = await ingest(caseId, '<html>Second</html>', 'https://b.example/')
@@ -5679,17 +5733,20 @@ describe('export', () => {
         imageWidth: 24,
         imageHeight: 24
       })
-      createWaybackRef({
-        captureId: fixture.captureId,
-        snapshot: {
-          timestamp: '2025-01-01T00:00:00.000Z',
-          snapshotUrl: 'https://web.archive.org/web/20250101000000/https://example.com/page',
-          originalUrl: 'https://example.com/page',
-          statusCode: 200,
-          mimeType: 'text/html'
-        },
-        checkedAt: '2026-04-06T09:00:00.000Z'
-      })
+      // One pin of the captured address and one of another, for both archive.org blocks (#867).
+      for (const originalUrl of ['https://example.com/page', 'https://www.example.com/page']) {
+        createWaybackRef({
+          captureId: fixture.captureId,
+          snapshot: {
+            timestamp: '2025-01-01T00:00:00.000Z',
+            snapshotUrl: `https://web.archive.org/web/20250101000000/${originalUrl}`,
+            originalUrl,
+            statusCode: 200,
+            mimeType: 'text/html'
+          },
+          checkedAt: '2026-04-06T09:00:00.000Z'
+        })
+      }
       appendManifestEntry(join(tempDir, 'captures', fixture.caseId), {
         type: 'capture',
         captureId: 'orphan-capture-id',
@@ -5739,6 +5796,8 @@ describe('export', () => {
         'neither listed as exhibits below nor enclosed as stored page archives. The chain and ' +
           'the contents of this package therefore disagree',
         'The original is in the Evidence Package.',
+        'this exhibit holds no copy of it: this package states what was recorded when the ' +
+          'reference was pinned.',
         'the signature verifies. VERIFY.md gives the check and the key to use.',
         'A reviewer holding this Evidence Package can repeat the checks below with standard ' +
           'tools; VERIFY.md gives the commands.',
@@ -5755,6 +5814,8 @@ describe('export', () => {
         'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
           'chain and the case therefore disagree',
         'The original is held by the tool.',
+        'this exhibit holds no copy of it: this report states what was recorded when the ' +
+          'reference was pinned.',
         'the signature verifies. VERIFY.md, in an Evidence Package exported from this Case, ' +
           'gives the check and the key to use.',
         'A reviewer holding an Evidence Package exported from this Case can repeat the checks ' +

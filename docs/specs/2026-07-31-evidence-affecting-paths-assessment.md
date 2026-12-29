@@ -354,6 +354,7 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/shared/extensionVersion.ts` | blocking | Decides the extension version every new Capture records, which the PDF cover, `report.html` and a Case Archive's `data.json` carry, and maps the package version into the manifest the release zip ships (#726). Added 2026-11-10 |
 | `src/shared/localAddress.ts` | blocking | The address classification the viewer's Capture link, the background capture and the viewer's Wayback link lookup run: it decides which links and redirects a background capture refuses to render and store (#1726), and which link addresses are never sent to archive.org (#1737). Added 2026-10-16 |
 | `src/shared/waybackLinkBatch.ts` | advisory | Decides which link addresses a Wayback batch discloses to archive.org (#1738): the list the confirmation shows after de-duplication and the 50-address cap, and main's refusal of a confirmed list that names an address twice or one its own address check rejects. Advisory, because the answers are not stored, anchored or exported, so it changes no evidentiary result; the refusal rule it calls stays in `src/shared/localAddress.ts`, and the single-link refusal sits in `src/main/ipcHandlers.ts`, also advisory. Added 2026-10-26 |
+| `src/shared/wayback.ts` | blocking | Decides which pinned archive.org references `report.html` counts as snapshots of the captured URL and which it lists apart, and parses the archive.org link that `waybackMachine.ts` checks before a pin is stored. A rule that matches too much makes the report claim an address nothing established. Added 2026-12-29 (#867) |
 | `src/main/services/exclusionPolicy.ts` | blocking | Resolves the per-case exclusion list into the answer the acquisition routes check before ingest, so it decides what those routes refuse. Not every route asks: the pipeline self-test (`POST /api/captures/test`) is a documented exception, so read the call sites rather than assuming coverage is total |
 | `src/main/services/serverToken.ts` | blocking | Authenticates ingest; weakening admits spoofed captures into the evidence chain |
 | `src/main/services/companionPairing.ts` | blocking | Decides which browser is paired and which session tokens the Capture Server accepts; the same reasoning as `serverToken.ts`. Added 2026-12-28 (#2379) |
@@ -543,7 +544,7 @@ records state.
 | `src/shared/schemas.ts` | advisory | Zod validation at trust boundaries (upload, manifest entry, settings) |
 | `src/shared/constants.ts` | advisory | Manifest filename/schema version, TSA URL, size caps, default analysis prompt |
 | `src/main/services/settings.ts` | advisory | Persists TSA URL, operator identity, capture prefs, key encryption |
-| `src/main/services/waybackMachine.ts` | blocking | Corroboration lookups pinned as evidence references |
+| `src/main/services/waybackMachine.ts` | blocking | Corroboration lookups pinned as evidence references, and holds the test-only switch for the lookup's address, which a packaged build ignores (#862) |
 
 ### Software distribution
 

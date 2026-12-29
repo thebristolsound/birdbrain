@@ -59,7 +59,7 @@ import {
   PIN_OUTLINE_PATH
 } from '@shared/pinMarker'
 import { recordedHttpStatus } from '@shared/httpStatus'
-import { formatSnapshotDelta } from '@shared/wayback'
+import { formatSnapshotDelta, isSnapshotOfUrl } from '@shared/wayback'
 import type { DrawnByAuthor, ExhibitAnnotations } from '@main/services/reportAnnotations'
 import { KEY_COMPARISON, sentenceStart, stepRef } from '@main/services/verifyProcedure'
 import {
@@ -1915,40 +1915,66 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   // storage, not bound to the captured transaction. What it establishes is
   // narrower still than the TLS block above — the exhibit holds no copy of the
   // archived page, so the reference attests to a listing, not to content.
+  //
+  // Only a reference whose recorded address and link both match the captured URL is
+  // called a snapshot of it (#867). The rest are kept, in a block of their own.
+  const ofThisUrl = e.waybackRefs.filter((ref) => isSnapshotOfUrl(ref, c.url))
+  const listedApart = e.waybackRefs.filter((ref) => !isSnapshotOfUrl(ref, c.url))
+  const items = (refs: WaybackRef[]): string =>
+    refs
+      .map((ref) => {
+        const delta = formatSnapshotDelta(ref.snapshotTimestamp, e.capture.timestamp)
+        const facts = [
+          // Escaped like every other value here despite being typed a number:
+          // the type is a repo cast over a SQLite column, and INTEGER affinity
+          // keeps non-numeric text as TEXT. The repo now coerces on read, so
+          // this is the second line and not the only one.
+          ref.statusCode !== undefined ? `HTTP ${esc(String(ref.statusCode))}` : null,
+          ref.mimeType ? esc(ref.mimeType) : null,
+          `looked up ${isoUtc(ref.checkedAt)}`
+        ].filter((fact): fact is string => fact !== null)
+        return `<li><span class="mono">${isoUtc(ref.snapshotTimestamp)}</span>${
+          delta ? ` — ${esc(delta)}` : ''
+        }<br><span class="mono">${esc(ref.snapshotUrl)}</span><br><span class="sub">${facts.join(
+          ' · '
+        )}</span></li>`
+      })
+      .join('')
   const waybackCorroboration =
-    e.waybackRefs.length > 0
+    ofThisUrl.length > 0
       ? `<div class="note">
       <p class="note-title">Corroboration only — archive.org references, not bound to the capture</p>
-      <p>The operator pinned ${e.waybackRefs.length} archive.org snapshot${
-        e.waybackRefs.length === 1 ? '' : 's'
+      <p>The operator pinned ${ofThisUrl.length} archive.org snapshot${
+        ofThisUrl.length === 1 ? '' : 's'
       } of this URL as corroboration. ${
-        e.waybackRefs.length === 1 ? 'It was' : 'They were'
+        ofThisUrl.length === 1 ? 'It was' : 'They were'
       } recorded by the Internet Archive, independently of this capture and at the
-      time${e.waybackRefs.length === 1 ? '' : 's'} stated below. This exhibit holds no copy of the archived content: what
+      time${ofThisUrl.length === 1 ? '' : 's'} stated below. This exhibit holds no copy of the archived content: what
       follows is a reference to a third party's record. A pinned
       reference establishes that archive.org listed a snapshot at the stated time
       when the operator looked the URL up. It does not establish what the archived
       page contained, nor that the archived page is the page reproduced in this
       exhibit.</p>
-      <ul>${e.waybackRefs
-        .map((ref) => {
-          const delta = formatSnapshotDelta(ref.snapshotTimestamp, e.capture.timestamp)
-          const facts = [
-            // Escaped like every other value here despite being typed a number:
-            // the type is a repo cast over a SQLite column, and INTEGER affinity
-            // keeps non-numeric text as TEXT. The repo now coerces on read, so
-            // this is the second line and not the only one.
-            ref.statusCode !== undefined ? `HTTP ${esc(String(ref.statusCode))}` : null,
-            ref.mimeType ? esc(ref.mimeType) : null,
-            `looked up ${isoUtc(ref.checkedAt)}`
-          ].filter((fact): fact is string => fact !== null)
-          return `<li><span class="mono">${isoUtc(ref.snapshotTimestamp)}</span>${
-            delta ? ` — ${esc(delta)}` : ''
-          }<br><span class="mono">${esc(ref.snapshotUrl)}</span><br><span class="sub">${facts.join(
-            ' · '
-          )}</span></li>`
-        })
-        .join('')}</ul></div>`
+      <ul>${items(ofThisUrl)}</ul></div>`
+      : ''
+  const waybackListedApart =
+    listedApart.length > 0
+      ? `<div class="note">
+      <p class="note-title">Corroboration only — archive.org references not shown to be of the captured URL, not bound to the capture</p>
+      <p>The operator pinned ${listedApart.length} archive.org reference${
+        listedApart.length === 1 ? '' : 's'
+      } that, as recorded, ${
+        listedApart.length === 1 ? 'is' : 'are'
+      } not of the captured URL or could not be shown to be. ${
+        listedApart.length === 1 ? 'It is' : 'They are'
+      } listed apart for that reason. Birdbrain does not retrieve or hash the archived content
+      when a reference is pinned, and this exhibit holds no copy of it: this ${
+        packaged ? 'package' : 'report'
+      } states what was recorded when the reference${
+        listedApart.length === 1 ? ' was' : 's were'
+      } pinned. A reference listed here does not establish that archive.org listed a snapshot of
+      the captured URL, nor what an archived page contained.</p>
+      <ul>${items(listedApart)}</ul></div>`
       : ''
 
   const missingBanner = e.pageArchiveMissing
@@ -2048,7 +2074,7 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
       ${derivedFilesBlock(e.derivedFiles, packaged)}
       ${captureEngineBlocks(e.engine)}
       ${corroboration}
-      ${waybackCorroboration}
+      ${waybackCorroboration}${waybackListedApart}
     </div>
   </div>
 </section>`

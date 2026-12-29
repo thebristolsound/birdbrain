@@ -13,16 +13,11 @@ type ElectronApplication = import('@playwright/test').ElectronApplication
 // The Wayback slide-out, the side-by-side compare and the pinned references the
 // Evidence Package carries (#401).
 //
-// One thing this spec deliberately does not do is run a live CDX lookup. The
-// lookup is the disclosure of the captured URL to archive.org, it is
-// user-initiated by design, and putting a third party's availability on a
-// required check would make the gate report on archive.org rather than on this
-// branch. So the snapshot list and the replay guest are covered by the unit
-// tests (tests/components/WaybackPanel.test.tsx and WaybackCompare.test.tsx),
-// and what is proven here is the part that has to hold in the real app: the
-// panel's layout and its refusal to look anything up unbidden, the compare's
-// labelling, and a pin travelling through the real IPC handler into
-// the export dialog and out into report.html.
+// This spec runs no CDX lookup. The lookup, the choice of a snapshot, the replay guest and its
+// confinement are in wayback-replay.spec.ts, which answers them from a fixture on this machine
+// (#862), so neither spec depends on archive.org. What is proven here is the panel's layout and
+// its refusal to look anything up unbidden, the compare's labelling, and a pin travelling through
+// the real IPC handler into the export dialog and out into report.html.
 
 function readStoredZipEntries(path: string): Map<string, string> {
   const zip = readFileSync(path)

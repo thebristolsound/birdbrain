@@ -198,18 +198,16 @@ describe('the Case menu on the Case name', () => {
     expect(screen.getByTestId('import-case-btn').textContent).toBe(inMenu)
   })
 
-  it('says how many Captures the Case holds and that it is on this machine only', async () => {
+  it('says how many Captures the Case holds and that it is not shared', async () => {
     setup()
     const menu = openMenu()
     await waitFor(() =>
       expect(within(menu).getByTestId('case-menu-about').textContent).toBe(
-        '3 Captures · On this machine only'
+        '3 Captures · Not shared'
       )
     )
     // The label is hidden from assistive technology, so the menu's name carries its words.
-    expect(menu.getAttribute('aria-label')).toBe(
-      'Harbour ledger review: 3 Captures · On this machine only'
-    )
+    expect(menu.getAttribute('aria-label')).toBe('Harbour ledger review: 3 Captures · Not shared')
   })
 
   it('counts one Capture in the singular', async () => {
@@ -301,7 +299,7 @@ describe('sharing in the Case menu', () => {
       )
     )
     expect(within(menu).getByTestId('case-menu-sharing').getAttribute('title')).toMatch(
-      /^Early access\. Invite expires (today|tomorrow) \d\d:\d\d$/
+      /^Early access\. Invite waiting\. It works until (today|tomorrow) \d\d:\d\d, or until you quit Birdbrain\.$/
     )
   })
 

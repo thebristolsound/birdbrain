@@ -184,19 +184,23 @@ Two halves. The first is a known-answer check that the shipped verification path
 produces the known-good result; the second is an end-to-end pass on evidence this build
 actually produced.
 
-**4a. Known-answer timestamp fixture**
+**4a. Known-answer fixtures**
 
 `tests/fixtures/timestamp/` holds a real DigiCert RFC 3161 token over a fixed content hash,
 with the trust anchor alongside it, so this check needs no network and no system trust
 store.
 
-This decomposes #291's single "run the verifier against `tests/fixtures/timestamp/`" item
-into the three boxes below, because that item was not implementable as written: the
+The first three boxes below decompose #291's single "run the verifier against
+`tests/fixtures/timestamp/`" item, because that item was not implementable as written: the
 standalone verifier has no mode that reads the fixture. `--self-check` routes to
 `runSelfCheck()` in `src/verifier/cli.ts`, which compares a frozen canonical-JSON golden
 vector, and the only other mode takes a package directory. So the fixture is exercised by
-the test suite and by hand with `openssl`, and the verifier's own known-answer check is
-`--self-check` — the same coverage, split across the tools that can actually deliver it.
+the test suite and by hand with `openssl`, and `--self-check` covers the canonical JSON —
+the same coverage, split across the tools that can actually deliver it.
+
+The fourth box is the verifier's known-answer check over a whole package. It reads
+`tests/shared/verify/fixtures/schema-8-package/`, an Evidence Package that is frozen and
+never regenerated ([how it was made](../../tests/shared/verify/fixtures/schema-8-package.README.md)).
 
 - [ ] `BIRDBRAIN_REQUIRE_OPENSSL=1 pnpm test` passed on the tagged commit (section 1
       covers this) — that is what exercises the fixture through
@@ -216,11 +220,16 @@ the test suite and by hand with `openssl`, and the verifier's own known-answer c
       the binary is `dist\verifier\birdbrain-verify.exe`). This asserts the bundled
       canonical-JSON core is byte-identical to the in-app core; it says nothing about any
       particular package.
+- [ ] The same binary passes the frozen package:
+      `dist/verifier/birdbrain-verify tests/shared/verify/fixtures/schema-8-package` prints
+      `RESULT: PASS`. A failure means this build's verifier rejects a package that an earlier
+      build wrote. The package's timestamp tokens are synthetic, so a PASS here says nothing
+      about a timestamp authority; the `openssl` box above covers that.
 
 The verifier binary is **not** a release artifact — `release.yml` publishes installers and
 the extension zip only, and Node SEA builds for the OS it runs on. Build it locally from
-the tagged commit, and note that the verifier is section 2's one exception: both this step
-and the re-verify step in 4b run a locally built binary rather than a CI-built one. That
+the tagged commit, and note that the verifier is section 2's one exception: the last two boxes
+here and the re-verify step in 4b run a locally built binary rather than a CI-built one. That
 exception covers the verifier and nothing else — every installer stays CI-built.
 
 **4b. Live capture → verify → export → re-verify**
@@ -298,10 +307,6 @@ where the 45-minute target usually goes; one is the floor.
 
 Named here so nobody re-litigates them mid-release:
 
-- **Known-answer capture corpus** — a fixed corpus with known hashes, manifest chain and
-  tokens is filed as an ordinary follow-up, not a blocker
-  ([#417](https://github.com/thebristolsound/birdbrain/issues/417)). Gate v1 leans on the
-  timestamp fixture plus the live pass in 4b.
 - **macOS** — ships as a byproduct, unsupported for round 1, untested here.
 - **Code signing / notarization** — out of scope per map #284; the SmartScreen
   click-through in section 3 is expected, not a failure.
@@ -320,7 +325,7 @@ Named here so nobody re-litigates them mid-release:
 | Section 3 Windows NSIS | pass / fail |
 | Section 3 Ubuntu AppImage | pass / fail |
 | Section 3 Ubuntu `.deb` (best-effort) | pass / fail / not run |
-| Section 4a known-answer fixture | pass / fail |
+| Section 4a known-answer fixtures | pass / fail |
 | Section 4b live capture → re-verify | pass / fail |
 | Section 5 upgrade path | pass / fail |
 | Elapsed | |

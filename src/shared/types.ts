@@ -1439,7 +1439,8 @@ export const LOG_CODES = [
   // installation's annotations still open.
   'db.member_annotations_unreadable',
   // An imported row whose path the startup repair (#1610) could not point at
-  // a file: none or several carry its id, or the directory could not be read.
+  // a file: none or several carry its id, the directory could not be read, or
+  // the one file could not be resolved or is outside the Case folder (#2119).
   // The row keeps the bare Case id as its path and is retried next launch.
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',
@@ -1503,12 +1504,12 @@ export const LOG_CODES = [
   // The Owner's chain could not be read for the date a member left, so Layers leaves it out.
   'sharing.member_left_unreadable',
   // The launched browser (#1831): a launch that failed, with its error code; a Capture Session
-  // Birdbrain ended because a response bypassed the Egress proxy, because a tab stayed open
-  // after its setup failed and so sent no responses to check, or because the Egress changed; a
-  // browser that did not exit after the kill; a throwaway profile left on disk; a tab whose
-  // setup failed; and a launch version Settings could not save. From the startup sweep: the
-  // leftover profiles it removed, one it could not read or remove, and a browser from an earlier
-  // run still running.
+  // Birdbrain ended because a response did not come from an address and port found for the Egress
+  // proxy, because a tab stayed open after its setup failed and so sent no responses to check, or
+  // because the Egress changed; a browser that did not exit after the kill; a throwaway profile
+  // left on disk; a tab whose setup failed; and a launch version Settings could not save. From the
+  // startup sweep: the leftover profiles it removed, one it could not read or remove, and a
+  // browser from an earlier run still running.
   'launchedBrowser.launch_failed',
   'launchedBrowser.egress_bypass',
   'launchedBrowser.target_unwatched',
@@ -1904,6 +1905,18 @@ export interface Note {
   updatedAt: string
   /** The pin this note belongs to (#2540): it has the pin's id, author and Case. */
   pin?: NotePin
+  /**
+   * The member who wrote it, set by the notes list for a note of another member: only its author
+   * can change it, so it is read only here (#2771). Absent for this installation's own notes,
+   * and for the exporter's in a Case that was imported, whose rows name no author.
+   */
+  author?: NoteAuthor
+}
+
+export interface NoteAuthor {
+  /** Null when the roster does not hold the author. */
+  name: string | null
+  hue: RosterHue
 }
 
 /**
@@ -2206,6 +2219,11 @@ export interface CaptureEvent {
   // the launched browser run no job, so their events carry neither.
   jobId?: string
   batchId?: string
+  // The name of the job's Persona, on every event of a job that has one. For the capture log
+  // alone: a Capture's stamp comes from the ingest. Absent when the database has no row for it.
+  personaLabel?: string
+  // Set on the event that ends a job whose Persona was gone before the job started.
+  personaGone?: boolean
 }
 
 export interface OperatorIdentity {

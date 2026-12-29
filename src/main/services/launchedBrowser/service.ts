@@ -214,7 +214,7 @@ const CONNECTION_NAMES: Readonly<Record<BrowserConnection, string>> = {
 
 const PASSIVE_NAMES: Readonly<Record<PassiveCaptureRule | 'none', string>> = {
   none: 'nothing',
-  'every-page': 'every page that loads',
+  'every-page': 'pages as they load',
   'selector-match': 'the pages a Selector matches'
 }
 
@@ -729,8 +729,9 @@ export function createLaunchedBrowserService(
           : {
               code: 'EGRESS_BYPASS',
               message:
-                `A response in ${label} did not come through the Egress proxy, so Birdbrain ` +
-                'ended the Capture Session and closed the browser.'
+                `A response in ${label} did not come from an address and port Birdbrain found ` +
+                'for the Egress proxy, so Birdbrain ended the Capture Session and closed the ' +
+                'browser.'
             }
       )
     })

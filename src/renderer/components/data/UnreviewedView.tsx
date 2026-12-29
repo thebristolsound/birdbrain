@@ -140,12 +140,7 @@ export function UnreviewedView({
   const rows = data.groups[group]
   const row = rows.find((candidate) => rowId(candidate) === picked) ?? null
   const notes = unreviewedNotes(data)
-  const empty =
-    data.captures === 0
-      ? 'This case has no captures yet.'
-      : data.total === 0
-        ? 'Every capture in this case has a note or a selector match.'
-        : null
+  const empty = data.captures === 0 ? 'No Captures yet.' : null
 
   return (
     <div className="flex h-full flex-col" data-testid="unreviewed-view">

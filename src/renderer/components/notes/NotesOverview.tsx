@@ -36,6 +36,7 @@ import { useMentionResolver } from '@renderer/components/notes/mention/useMentio
 import {
   copyRowKey,
   filterNotes,
+  isReadOnlyNote,
   rowKey,
   usedNoteTags,
   type NoteSort,
@@ -97,7 +98,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const resolve = useMentionResolver(caseId)
   const { collapsed, setCollapsed } = useListColumnCollapsed()
   const listWidth = useListColumnWidth(LIST_PANEL_ID)
-  // Read each time Notes opens: a sync round brings members' notes and refetches no list (#2540).
+  // Read again each time Notes opens; the list it has shows until the answer comes (#2540).
   const notesRead = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
   const { data: allNotes = [], isLoading, refetch } = notesRead
   const notesFailure = failedRead(['notes', notesRead])
@@ -393,7 +394,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
               Retry search
             </button>
           </div>
-        ) : debouncedQuery && search.isFetching ? (
+        ) : debouncedQuery && search.isLoading ? (
           <p className="p-4 text-xs text-text-muted">Searching notes…</p>
         ) : !notes.length ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-5 py-8 text-center">
@@ -448,8 +449,8 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
                   },
                   remove: () => {
                     void selectNote(note).then((selected) => {
-                      // Another member's pin note is theirs to delete.
-                      if (selected && !note.pin?.readOnly) setDeleteRequest(rowKey(note))
+                      // Another member's note is theirs to delete.
+                      if (selected && !isReadOnlyNote(note)) setDeleteRequest(rowKey(note))
                     })
                   }
                 }

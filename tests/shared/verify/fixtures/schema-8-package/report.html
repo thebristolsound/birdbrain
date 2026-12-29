@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Capture report — Frozen schema 8 package</title>
+<style>
+@page { size: letter; margin: 0.8in 0.75in 0.9in; }
+
+:root {
+  --ink: #111111;
+  --ink-2: #222222;
+  --ink-3: #444444;
+  --ink-4: #555555;
+  --muted: #666666;
+  --faint: #888888;
+  --hair: #dddddd;
+  --rule: #bbbbbb;
+  --wash: #f5f5f5;
+  --sans: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif;
+  --mono: Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  font-family: var(--sans);
+  font-size: 11pt;
+  line-height: 1.45;
+  color: var(--ink);
+  background: #fff;
+  max-width: 8.5in;
+  margin: 0 auto;
+  padding: 0.6in 0.75in 1in;
+}
+@media print { body { max-width: none; padding: 0; } }
+
+.mono, code { font-family: var(--mono); font-size: 0.92em; }
+code { background: none; }
+a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+a:hover { color: var(--ink-4); }
+.break { overflow-wrap: anywhere; }
+.nowrap { white-space: nowrap; }
+.fine { font-size: 9.5pt; line-height: 1.45; color: var(--ink-3); margin-top: 8pt; }
+em { font-style: italic; }
+strong, .strong { font-weight: 700; color: var(--ink); }
+
+/* Sheets ---------------------------------------------------------------- */
+/* Text sections flow one after another; only an exhibit starts a new page,
+   because its plate is sized to a sheet. */
+.sheet { margin-top: 26pt; }
+.sheet:first-of-type { margin-top: 0; }
+.exhibit { break-before: page; page-break-before: always; break-inside: auto; }
+@media screen {
+  body { padding-bottom: 3rem; }
+}
+
+/* Cover ----------------------------------------------------------------- */
+.wordmark { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--ink); padding-bottom: 5pt; }
+.wordmark-name { font-size: 11pt; font-weight: 700; color: var(--ink); }
+.wordmark-kind { font-size: 10pt; color: var(--ink-3); }
+.rule-heavy { height: 0; margin: 0 0 16pt; }
+.rule-medium { height: 1px; background: var(--rule); margin: 4pt 0 10pt; }
+.rule-medium.tight { margin: 8pt 0 0; }
+.rule-top { border-top: 1px solid var(--rule); }
+.eyebrow { font-size: 10pt; font-weight: 700; color: var(--ink); margin-bottom: 4pt; }
+.eyebrow.spaced { margin-top: 18pt; }
+.case-name { font-size: 18pt; line-height: 1.25; font-weight: 700; color: var(--ink); }
+.case-desc { font-size: 11pt; line-height: 1.45; color: var(--ink-3); margin-top: 6pt; }
+
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24pt; }
+.field { border-bottom: 1px solid var(--hair); padding: 6pt 0; min-width: 0; }
+.field.wide { grid-column: 1 / -1; }
+.field-label { font-size: 9pt; color: var(--muted); }
+.field-value { font-size: 10.5pt; line-height: 1.4; color: var(--ink); margin-top: 2pt; overflow-wrap: anywhere; }
+.field-value .sub { display: block; font-size: 9pt; line-height: 1.4; color: var(--ink-4); margin-top: 2pt; }
+
+.attest-box { border: 1px solid var(--rule); padding: 10pt 12pt; margin-top: 18pt; }
+.box-title { font-size: 10pt; font-weight: 700; color: var(--ink); }
+.tally { display: flex; flex-wrap: wrap; gap: 20pt; margin-top: 8pt; }
+.tally-value { font-size: 12pt; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tally-label { font-size: 9pt; color: var(--ink-4); margin-top: 1pt; }
+.box-note { font-size: 9.5pt; line-height: 1.45; color: var(--ink-3); border-top: 1px solid var(--hair); margin-top: 8pt; padding-top: 6pt; }
+
+/* Headings & prose ------------------------------------------------------ */
+h2 { font-size: 14pt; font-weight: 700; color: var(--ink); }
+.sheet > p { margin-top: 8pt; }
+.micro-heading { font-size: 9.5pt; font-weight: 700; color: var(--ink); margin-top: 12pt; margin-bottom: 4pt; }
+
+/* Contents -------------------------------------------------------------- */
+.toc { list-style: none; }
+.toc-row { display: flex; align-items: baseline; gap: 8pt; padding: 4pt 0; border-bottom: 1px solid var(--hair); }
+.toc-label { font-size: 10.5pt; color: var(--ink); }
+
+/* Scope ----------------------------------------------------------------- */
+.scope-row { display: grid; grid-template-columns: 1.3in 1fr; gap: 14pt; padding: 8pt 0; border-bottom: 1px solid var(--hair); break-inside: avoid; }
+.scope-row dt { font-size: 10pt; font-weight: 700; color: var(--ink); }
+.scope-row dd { font-size: 10.5pt; line-height: 1.45; color: var(--ink-2); }
+
+/* Steps ----------------------------------------------------------------- */
+.steps { list-style: none; counter-reset: step; }
+/* Deliberately not a grid. These items carry inline <strong> and <code>, and every inline
+   child of a grid container becomes its own grid item — the prose landed in the 20pt counter
+   column and wrapped one word per line (#633). Absolute positioning keeps the same 32pt
+   indent without making the item a container. */
+.steps > li { counter-increment: step; position: relative; padding: 7pt 0 7pt 28pt; border-bottom: 1px solid var(--hair); break-inside: avoid; font-size: 10.5pt; line-height: 1.45; }
+.steps > li::before { content: counter(step) "."; position: absolute; left: 0; top: 7pt; font-weight: 700; color: var(--ink); }
+
+/* Notes & alerts (greyscale-safe: weight and rules carry the emphasis) --- */
+.note { border-left: 2px solid var(--rule); padding: 6pt 0 6pt 10pt; margin-top: 12pt; break-inside: avoid; }
+.note-title { font-size: 10pt; font-weight: 700; color: var(--ink); }
+.note p + p, .note-title + p { font-size: 10pt; line-height: 1.45; color: var(--ink-2); margin-top: 3pt; }
+.alert { border: 1px solid var(--ink); padding: 8pt 10pt; margin-top: 12pt; break-inside: avoid; }
+.alert-title { font-size: 10pt; font-weight: 700; color: var(--ink); }
+.alert p + p { font-size: 10pt; line-height: 1.45; margin-top: 4pt; }
+
+/* Index table ----------------------------------------------------------- */
+table.index { width: 100%; border-collapse: collapse; margin-top: 12pt; }
+table.index th { text-align: left; font-size: 9.5pt; font-weight: 700; color: var(--ink); padding: 0 6pt 4pt 0; border-bottom: 1px solid var(--ink); }
+table.index td { vertical-align: top; padding: 6pt 6pt 6pt 0; border-bottom: 1px solid var(--hair); font-size: 10pt; }
+table.index th:last-child, table.index td:last-child { padding-right: 0; }
+table.index tr { break-inside: avoid; }
+td.num, th.num { width: 22pt; font-weight: 700; color: var(--ink); }
+.ex-title { display: block; font-size: 10pt; font-weight: 700; color: var(--ink); line-height: 1.3; }
+.ex-url { display: block; font-size: 9pt; color: var(--ink-4); margin-top: 2pt; overflow-wrap: anywhere; }
+.state-primary { display: block; font-size: 10pt; font-weight: 700; color: var(--ink); }
+.state-secondary { display: block; font-size: 9pt; color: var(--ink-4); margin-top: 2pt; }
+
+.legend { border: 1px solid var(--rule); margin-top: 16pt; break-inside: avoid; }
+.legend .box-title { padding: 6pt 10pt; border-bottom: 1px solid var(--rule); background: var(--wash); }
+.legend-row { display: grid; grid-template-columns: 1.1in 1fr; gap: 12pt; padding: 5pt 10pt; font-size: 10pt; line-height: 1.4; }
+.legend-row span:first-child { font-weight: 700; }
+
+/* Exhibits -------------------------------------------------------------- */
+.exhibit-head { display: flex; align-items: baseline; gap: 8pt; }
+.exhibit-tag { font-size: 11pt; font-weight: 700; color: var(--ink); }
+.exhibit-of { font-size: 9.5pt; color: var(--muted); }
+.exhibit-title { font-size: 14pt; font-weight: 700; line-height: 1.25; color: var(--ink); margin-top: 6pt; }
+.exhibit-url { font-size: 9.5pt; font-family: var(--mono); line-height: 1.4; color: var(--ink-2); margin-top: 3pt; overflow-wrap: anywhere; }
+
+/* Two-column exhibit plate: metadata rail beside the reproduced image. The
+   columns are independent, so a long rail and a tall image each flow without
+   clipping the other. min-width:0 on both keeps long digests and URLs from
+   forcing the grid wider than the sheet. */
+.plate-grid { display: grid; grid-template-columns: 2.3in 1fr; gap: 0 22pt; margin-top: 12pt; align-items: start; }
+.rail, .plate-main { min-width: 0; }
+.rail { border-top: 1px solid var(--rule); }
+.rail .micro-heading { margin-top: 10pt; margin-bottom: 2pt; }
+.rail .micro-heading.first { margin-top: 6pt; }
+.rail-row { border-bottom: 1px solid var(--hair); padding: 4pt 0; }
+.rail-label { font-size: 8.5pt; color: var(--muted); }
+.rail-value { font-size: 9.5pt; line-height: 1.4; color: var(--ink); margin-top: 1pt; overflow-wrap: anywhere; }
+.rail-value .sub { display: block; font-size: 8.5pt; line-height: 1.4; color: var(--ink-4); margin-top: 2pt; }
+.rail-value .strong { font-size: 9.5pt; }
+.plate-main > .alert:first-child, .plate-main > .plate:first-child { margin-top: 0; }
+
+.plate { margin-top: 12pt; break-inside: avoid; }
+.plate-frame { border: 1px solid var(--rule); background: var(--wash); padding: 6pt; }
+.plate-frame img { display: block; width: 100%; height: auto; max-height: 6.4in; object-fit: contain; object-position: top; }
+.plate figcaption { margin-top: 5pt; border-bottom: 1px solid var(--hair); padding-bottom: 5pt; }
+.cap-text { display: block; font-size: 9.5pt; line-height: 1.4; color: var(--ink-2); }
+.cap-meta { display: block; font-size: 8.5pt; line-height: 1.4; color: var(--ink-4); overflow-wrap: anywhere; margin-top: 2pt; }
+.legend-block { break-inside: avoid; }
+.pins { padding-left: 16pt; font-size: 9.5pt; line-height: 1.45; }
+.pins li { margin-top: 3pt; }
+
+/* Document footer, printed once at the end. It is not position:fixed: sections
+   flow across pages now, and a fixed strip would print over whatever text
+   reached the bottom of a page. Per-page numbering comes from the print engine
+   (PDF_FOOTER_TEMPLATE), never from this file. */
+.running { display: flex; justify-content: space-between; gap: 16pt; font-size: 8.5pt; color: var(--muted); border-top: 1px solid var(--hair); padding-top: 5pt; margin-top: 22pt; }
+
+/* Narrow screens ---------------------------------------------------------
+   Every multi-column grid above is sized in inches for paper. Below roughly a
+   sheet's text width those columns stop working — a 2.3in rail leaves too
+   little for the plate, and 64-character digests shred a half-width field. Fold
+   them to a single column on screen only; @page and print layout are untouched,
+   so this can never change what comes out of a printer. */
+@media screen and (max-width: 680px) {
+  body { padding: 1.25rem 1rem 3rem; font-size: 10.5pt; }
+  .field-grid, .plate-grid { grid-template-columns: 1fr; }
+  .plate-grid { gap: 0; }
+  .rail { border-top: none; }
+  .plate-main { margin-top: 14pt; }
+  .scope-row, .legend-row { grid-template-columns: 1fr; gap: 4pt; }
+  .tally { gap: 14pt; }
+  .case-name { font-size: 16pt; }
+  .exhibit-title { font-size: 13pt; }
+  /* The index table cannot fold, so let it scroll inside its own box rather
+     than forcing the whole document to scroll sideways. */
+  table.index { display: block; overflow-x: auto; white-space: nowrap; }
+  table.index td, table.index th { white-space: normal; }
+  .running { flex-direction: column; gap: 3pt; }
+}
+
+.exhibit-tag { white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<section class="sheet cover">
+  <header class="wordmark">
+    <span class="wordmark-name">Birdbrain</span>
+    <span class="wordmark-kind">Capture report</span>
+  </header>
+  <div class="rule-heavy"></div>
+
+  <p class="eyebrow">Case</p>
+  <h1 class="case-name">Frozen schema 8 package</h1>
+  <p class="case-desc">Invented pages for a known-answer fixture</p>
+
+  <div class="field-grid rule-top">
+    <div class="field">
+    <div class="field-label">Case identifier</div>
+    <div class="field-value"><span class="mono break">003a1964-55a5-4043-aca9-57d46956fa1f</span></div>
+  </div>
+    <div class="field">
+    <div class="field-label">Capture period (UTC)</div>
+    <div class="field-value"><span class="mono break">2026-12-29T18:22:47Z — 2026-12-29T18:22:47Z</span></div>
+  </div>
+    <div class="field">
+    <div class="field-label">Captures in package</div>
+    <div class="field-value">3 (Exhibits 1–3)</div>
+  </div>
+    
+    <div class="field">
+    <div class="field-label">Report generated</div>
+    <div class="field-value"><span class="mono break">2026-12-29T18:22:47Z (12/29/2026, 6:22:47 PM)</span></div>
+  </div>
+  </div>
+
+  <p class="eyebrow spaced">Operator and tool</p>
+  <div class="field-grid rule-top">
+    <div class="field">
+    <div class="field-label">Operator (self-asserted)</div>
+    <div class="field-value">Fixture Operator — Analyst, Example Desk</div>
+  </div>
+    <div class="field">
+    <div class="field-label">Installation identifier</div>
+    <div class="field-value"><span class="mono break">82a1be90-4058-43da-95e6-12bb4ac6e09e</span></div>
+  </div>
+    <div class="field">
+    <div class="field-label">Tool / hash algorithm</div>
+    <div class="field-value">Birdbrain 1.0.1-beta.27 · SHA-256</div>
+  </div>
+  </div>
+
+  <p class="eyebrow spaced">Manifest reference</p>
+  <div class="rule-top">
+    <div class="field wide">
+    <div class="field-label">Manifest head at generation</div>
+    <div class="field-value"><span class="mono break">entry #4 · c300d3ce6f05e7d42a6a1df1dcd3031b61a706b23765f63d6d07ea8082b39b75</span></div>
+  </div>
+    <div class="field wide">
+    <div class="field-label">Time-stamping authority (configured)</div>
+    <div class="field-value"><span class="mono break">http://timestamp.digicert.com</span></div>
+  </div>
+  </div>
+
+  <div class="attest-box">
+    <p class="box-title">State of this package</p>
+    <div class="tally">
+      <div><div class="tally-value">3 / 3</div><div class="tally-label">Marked “Matches the recorded hash”</div></div>
+      <div><div class="tally-value">2 / 3</div><div class="tally-label">RFC 3161 trusted time</div></div>
+      <div><div class="tally-value">3 / 3</div><div class="tally-label">Page archive present</div></div>
+      <div><div class="tally-value">3</div><div class="tally-label">Distinct hosts</div></div>
+    </div>
+    <p class="box-note">The integrity count is produced by the verification run recorded under “Manifest reference”. Identity fields above are entered by the operator and are not authenticated by
+    Birdbrain. This report states what Birdbrain recorded and the result of each check it ran.
+    It does not show that the captured content is true, and the Manifest does not constrain the
+    Operator, who holds this installation's signing key.</p>
+  </div>
+</section>
+
+<section class="sheet">
+  <h2>Contents</h2>
+  <div class="rule-medium"></div>
+  <ol class="toc"><li class="toc-row"><span class="toc-label">Scope and limitations</span></li><li class="toc-row"><span class="toc-label">Method of capture and preservation</span></li><li class="toc-row"><span class="toc-label">Manifest reference</span></li><li class="toc-row"><span class="toc-label">Exhibit index and verification results</span></li><li class="toc-row"><span class="toc-label">Exhibit 1 — Invented storefront</span></li><li class="toc-row"><span class="toc-label">Exhibit 2 — Invented ledger</span></li><li class="toc-row"><span class="toc-label">Exhibit 3 — Invented forum</span></li><li class="toc-row"><span class="toc-label">Independent verification instructions</span></li><li class="toc-row"><span class="toc-label">Operator statement</span></li></ol>
+  <p class="fine">Any page numbers come from the program that printed this report. Sections and
+  exhibits are listed in document order.</p>
+  <p class="fine"><code>evidence.json</code> lists every other file in this package with
+  its SHA-256, except <code>export-entry.json</code>. That file is this export's signed Manifest
+  Entry, written after the index; <code>VERIFY.md</code> says how to check it.</p>
+</section>
+
+<section class="sheet">
+  <h2>Scope and limitations</h2>
+  <div class="rule-medium"></div>
+  <p>This report describes what Birdbrain recorded and what it can demonstrate about that
+  recording. It is deliberately narrow. A reader should treat the four statements below as the
+  boundary of the tool's assertions.</p>
+  <dl class="scope rule-top">
+    <div class="scope-row">
+      <dt>Is attested</dt>
+      <dd>Of each exhibit marked “Matches the recorded hash”: that its stored page or file matches
+      the SHA-256 recorded for it. Where that result names a Manifest Entry, that the entry
+      records the same Content Hash, in a hash-chained Manifest. Where the exhibit says “RFC 3161
+      token retained”, that the token names this Content Hash and a time. The token states, as the
+      authority's assertion, that the hash existed no later than that time; this report has not
+      checked the authority's signature. This is stated for each exhibit and never for the package as a whole: the exhibit index gives each result, and any
+      capture recorded there as changed since capture, chain-broken, absent, legacy or not
+      verified is excluded from this statement.</dd>
+    </div>
+    <div class="scope-row">
+      <dt>Is not attested</dt>
+      <dd>The truthfulness, authorship or lawfulness of any captured page; the identity of the
+      person or entity operating a captured site; and the real-world identity of this tool's
+      operator. Operator name, role and organization are entered by the operator and are not
+      cryptographically authenticated by Birdbrain. Nor that the Operator, who holds this
+      installation's signing key, did not write a new, consistent chain. A trusted timestamp rests
+      on the authority that issued it, not on the Operator.</dd>
+    </div>
+    <div class="scope-row">
+      <dt>Corroboration only</dt>
+      <dd>Where a TLS certificate chain or a public web-archive record appears in an exhibit it
+      is labeled as corroboration. It was obtained by contacting the origin or the archive
+      <em>after</em> storage, at the stated retrieval time, and is therefore not bound to the
+      captured transaction.</dd>
+    </div>
+    <div class="scope-row">
+      <dt>Clock basis</dt>
+      <dd>Every capture time shown is the one in the case record. Birdbrain takes it from the clock
+      of the computer that records the capture. A timestamp token states the authority's own time,
+      which the exhibit prints separately. No exhibit is presented as timestamped unless a token
+      is retained for it.</dd>
+    </div>
+  </dl>
+</section>
+
+<section class="sheet">
+  <h2>Method of capture and preservation</h2>
+  <div class="rule-medium"></div>
+  <p>Each page was saved as an MHTML archive, so the page's HTML and the stylesheets and images the
+  browser had loaded are kept together in one file rather than fetched again at reading time. A
+  Capture made by an older version may be an HTML page instead; its exhibit says so. The saved page
+  was hashed with SHA-256 when it was stored. A Capture can also hold a screenshot. One that
+  Birdbrain rendered itself, or took in a browser it launched, can also hold a Transaction Record
+  and, unless it was taken without a click, a PDF. Where the Manifest Entry carries an inventory and
+  the Manifest chain verified, the exhibit prints what it records about the files taken, with its
+  reason for a Transaction Record or a PDF that was not.</p>
+  <p>Each exhibit that has a Manifest Entry has its digest recorded there, with the entry index, the
+  previous entry's hash and the hash of the entry itself. The exhibit says when it has none.
+  Editing, removing or reordering a line breaks the chain at that point. Removing lines from the end
+  leaves a shorter chain that still reconciles, which is why the head, where this report has one, is
+  printed below and, in a package, signed into the export entry. A chain rewritten whole with no
+  signatures can also reconcile; its exhibits then show no signature. An entry written since
+  per-entry signing began is signed with the key of the installation that wrote it. The Operator
+  holds this installation's key, so they could write a new, consistent chain. Changing a capture's
+  bytes does not break the chain; hashing the file again and comparing it with the entry finds
+  that.</p>
+  <p>Where an exhibit has an RFC 3161 token, its Content Hash, not its content, was sent to a
+  Time-Stamping Authority and the token it returned was kept and bundled under <code>timestamps/</code>. A token asserts that the digest existed
+  at or before the time the authority states; it says nothing about what the page contained or
+  who published it.</p>
+  <p>Screenshots are stored content-addressed: the file name of each image is its own SHA-256
+  digest, so an image reproduced in an exhibit can be matched to the packaged file by name alone. Where annotations or Redactions are drawn on an exhibit image, the exhibit says so. Drawing
+  them does not change the stored image.</p>
+</section>
+
+<section class="sheet">
+  <h2>Manifest reference</h2>
+  <div class="rule-medium"></div>
+  <p>The Manifest, with the other members' chains this installation holds in a Shared Case, holds
+  entries Birdbrain wrote for captures, committed files, deletions, timestamps, imports, and
+  exported packages and archives, and each entry names the installation that wrote it. A report
+  exported on its own writes no entry. The Manifest does not record who held the files. A capture
+  made before the Manifest existed has no entry; its exhibit says so. The values below identify the
+  Manifest state this report was generated against.</p>
+  <div class="rule-top">
+    <div class="field wide">
+    <div class="field-label">Manifest file</div>
+    <div class="field-value"><code>manifest.jsonl</code> (hash-chained)</div>
+  </div>
+    <div class="field">
+    <div class="field-label">Head entry</div>
+    <div class="field-value"><span class="mono break">#4</span></div>
+  </div><div class="field">
+    <div class="field-label">Head entry hash (SHA-256, full)</div>
+    <div class="field-value"><span class="mono break">c300d3ce6f05e7d42a6a1df1dcd3031b61a706b23765f63d6d07ea8082b39b75</span></div>
+  </div>
+    <div class="field">
+    <div class="field-label">Signing key</div>
+    <div class="field-value"><code>signing-public-key.pem</code></div>
+  </div>
+    <div class="field">
+    <div class="field-label">Verification run</div>
+    <div class="field-value"><span class="mono break">2026-12-29T18:22:47Z · 3 of 3 marked “Matches the recorded hash”</span></div>
+  </div>
+  </div>
+
+  
+  
+  
+  <div class="note">
+    <p class="note-title">Disclosed ordering artifact</p>
+    <p>This export's own entry is appended to the live case manifest after the package contents
+    are assembled, so the bundled copy of <code>manifest.jsonl</code> ends one entry earlier than
+    the live case manifest. That trailing entry is enclosed beside it as
+    <code>export-entry.json</code> — the same signed line, whose <code>prevHash</code> equals the
+    bundled manifest's last entry hash. The package hash recorded in it commits to packaged file
+    content, not to the entry itself. This is disclosed so that a reviewer comparing the files is
+    not misled by the difference.</p>
+  </div>
+  <div class="note">
+    <p class="note-title">Where the package hash lives</p>
+    <p>The package hash is deliberately absent from this report: report.html is itself one of the
+    hashed artifacts, so printing the hash here could not be self-consistent. It is recorded in
+    the signed export entry — enclosed as <code>export-entry.json</code> and appended to the live
+    case manifest — and can be recomputed from the artifact list in
+    <code>evidence.json</code>.</p>
+  </div>
+</section>
+
+<section class="sheet">
+  <h2>Exhibit index and verification results</h2>
+  <div class="rule-medium"></div>
+  <p class="fine">Times are UTC. The digest column shows the first 16 hexadecimal characters of a
+  64-character SHA-256 digest and is truncated for layout only; the full digest for every exhibit
+  is printed on that exhibit's page and in <code>evidence.json</code>. Exhibit numbers are the
+  ones the Case records. They are not positions in this table and can have gaps.</p>
+  <div class="note"><p class="note-title">1 exhibit without trusted time</p><p>1 exhibit in this package carries no RFC 3161 token for its Content Hash. For it, the recorded time is the one in the case record, which Birdbrain takes from the clock
+            of the computer that records an exhibit. This report gives no independent corroboration
+            of that time.</p></div>
+  <table class="index">
+    <thead>
+      <tr>
+        <th class="num">Ex.</th><th>Kind and origin</th><th>Recorded (UTC)</th>
+        <th>Title or file name</th>
+        <th>SHA-256 (first 16 of 64)</th><th>State</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num">1</td>
+        <td>capture<span class="state-secondary">extension</span></td>
+        <td class="mono nowrap">2026-12-29<br>18:22:47Z</td>
+        <td>
+          <span class="ex-title">Invented storefront</span>
+          <span class="ex-url mono">https://storefront.example.invalid/</span>
+        </td>
+        <td class="mono break">e275319bde47325d</td>
+        <td class="state">
+          <span class="state-primary">Matches the recorded hash</span>
+          <span class="state-secondary">RFC 3161</span>
+        </td>
+      </tr>
+      <tr>
+        <td class="num">2</td>
+        <td>capture<span class="state-secondary">background</span></td>
+        <td class="mono nowrap">2026-12-29<br>18:22:47Z</td>
+        <td>
+          <span class="ex-title">Invented ledger</span>
+          <span class="ex-url mono">https://ledger.example.invalid/</span>
+        </td>
+        <td class="mono break">a64f4684641b2bf1</td>
+        <td class="state">
+          <span class="state-primary">Matches the recorded hash</span>
+          <span class="state-secondary">RFC 3161</span>
+        </td>
+      </tr>
+      <tr>
+        <td class="num">3</td>
+        <td>capture<span class="state-secondary">launched</span></td>
+        <td class="mono nowrap">2026-12-29<br>18:22:47Z</td>
+        <td>
+          <span class="ex-title">Invented forum</span>
+          <span class="ex-url mono">https://forum.example.invalid/</span>
+        </td>
+        <td class="mono break">349dc1a468e43733</td>
+        <td class="state">
+          <span class="state-primary">Matches the recorded hash</span>
+          <span class="state-secondary">Local clock — no RFC 3161 token</span>
+        </td>
+      </tr></tbody>
+  </table>
+
+  <div class="legend">
+    <p class="box-title">How to read the state column</p>
+    <div class="legend-row"><span>Matches the recorded hash</span><span>The stored page or file matches the hash recorded for it. The exhibit says whether a Manifest Entry holds that hash too.</span></div>
+    <div class="legend-row"><span>Changed since capture</span><span>A stored file no longer matches the hash recorded for it.</span></div>
+    <div class="legend-row"><span>Chain broken</span><span>The Manifest chain did not verify, or the check found no entry in it that matches this exhibit. This does not say whether the bytes changed.</span></div>
+    <div class="legend-row"><span>Absent</span><span>The stored artifact could not be read at verification time. The row is retained rather than removed.</span></div>
+    <div class="legend-row"><span>Legacy record</span><span>The capture predates the hash-chained manifest; its digest is recorded but not chain-bound.</span></div>
+    <div class="legend-row"><span>Not verified in this export</span><span>No verification ran for this exhibit, so no result is stated.</span></div>
+    <div class="legend-row"><span>Not readable by this build</span><span>The Manifest holds an entry from a newer Birdbrain. This is not a finding of alteration.</span></div>
+    <div class="legend-row"><span>Local clock</span><span>No RFC 3161 token attesting this exhibit's Content Hash is retained; the recorded time is the one in the case record, which Birdbrain takes from the clock of the computer that records an exhibit.</span></div>
+  </div>
+</section>
+
+<section class="sheet exhibit">
+  <div class="exhibit-head">
+    <span class="exhibit-tag">Exhibit 1</span>
+    <span class="exhibit-of mono">of 3 · Matches the recorded hash · RFC 3161 token retained · recorded 2026-12-29T18:22:47Z</span>
+  </div>
+  <h3 class="exhibit-title">Invented storefront</h3>
+  <p class="exhibit-url mono">https://storefront.example.invalid/</p>
+  <div class="rule-medium tight"></div>
+
+  <div class="plate-grid">
+    <aside class="rail">
+      <p class="micro-heading first">Record</p>
+      <div class="rail-row">
+    <div class="rail-label">Capture identifier</div>
+    <div class="rail-value"><span class="mono break">380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Captured at</div>
+    <div class="rail-value"><span class="mono break">2026-12-29T18:22:47Z<br>12/29/2026, 6:22:47 PM local</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Content Hash (SHA-256)</div>
+    <div class="rail-value"><span class="mono break">e275319bde47325d4cc212dac24eaa0092b3f485d90f906fed0989ae710d2329</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Integrity at verification</div>
+    <div class="rail-value"><span class="strong">Matches the recorded hash</span><span class="sub">The stored page matches the hash recorded for this capture, and Manifest Entry #0 records the same hash. Each other file that entry names matches the hash it records for that file. The Manifest chain reconciles.</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Trusted time</div>
+    <div class="rail-value"><span class="strong">RFC 3161 token retained</span><span class="sub">The retained token states, as the assertion of tsa.example.invalid, that this exhibit's Content Hash existed no later than 2026-12-29T18:22:47Z. This report has not checked the authority's signature; VERIFY.md step 6 gives that check. The token dates the hashed bytes only. It does not show where they came from or who published them.</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Entry signature</div>
+    <div class="rail-value"><span class="strong">Present</span><span class="sub">The Manifest Entry for this exhibit has a signature field. Birdbrain signs an entry with RSA over its Entry Hash. This row says only that the field is present, not that the signature verifies. VERIFY.md gives the check and the key to use.</span></div>
+  </div>
+
+      <p class="micro-heading">Stored artifacts</p>
+      <div class="rail-row">
+    <div class="rail-label">Page archive</div>
+    <div class="rail-value"><span class="mono break">pages/380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d.mhtml</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Timestamp token</div>
+    <div class="rail-value"><span class="mono break">timestamps/380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d.tst</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Screenshot</div>
+    <div class="rail-value"><span class="mono break">screenshots/8ec76302ed5dc4d914f97d14bbd3e7d286bf653cce7e7166c1e1f1903e61527b.png</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Text digest</div>
+    <div class="rail-value"><span class="mono break">7ff054fc7c96de67… (first 16 of 64)</span></div>
+  </div>
+
+      <p class="micro-heading">Recorded capture environment</p>
+      <div class="rail-row">
+    <div class="rail-label">Format</div>
+    <div class="rail-value">MHTML archive</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Method</div>
+    <div class="rail-value">extension</div>
+  </div><div class="rail-row">
+    <div class="rail-label">HTTP status</div>
+    <div class="rail-value">200</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Size</div>
+    <div class="rail-value">515 B (515 bytes)</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Browser</div>
+    <div class="rail-value">Chrome/149.0.0.0</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Tool version</div>
+    <div class="rail-value">1.0.1-beta.27</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Extension version</div>
+    <div class="rail-value">1.0.1-beta.27</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Manifest entry</div>
+    <div class="rail-value">#0</div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">User agent</div>
+    <div class="rail-value"><span class="mono break">Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Recorded operator</div>
+    <div class="rail-value">Fixture Operator · 82a1be90-4058-43da-95e6-12bb4ac6e09e<span class="sub"><em>Self-asserted; not authenticated by Birdbrain.</em></span></div>
+  </div>
+    </aside>
+
+    <div class="plate-main">
+      
+      <figure class="plate">
+    <div class="plate-frame"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfHiAY0mCH8OITBAtzm7PV1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgGmt7Dxz+yZtAAAAABJRU5ErkJggg==" alt="Exhibit 1 screenshot"></div>
+    <figcaption>
+      <span class="cap-text"><strong>Exhibit 1, image.</strong> Rendered page as
+      captured.
+      Packaged copy: <code>screenshots/8ec76302ed5dc4d914f97d14bbd3e7d286bf653cce7e7166c1e1f1903e61527b.png</code>.</span>
+      <span class="cap-meta mono">image SHA-256 8ec76302ed5dc4d914f97d14bbd3e7d286bf653cce7e7166c1e1f1903e61527b</span>
+    </figcaption>
+  </figure>
+      
+      
+      
+      <div class="note">
+      <p class="note-title">Corroboration only — not bound to the capture</p>
+      <p>A TLS certificate chain was retrieved from the origin at 2026-12-29T18:22:47Z, after this capture was stored. It records the certificate served at that
+            retrieval time, not at capture time. The interval between the two is stated so that a
+            reviewer can weigh it.</p></div>
+      
+    </div>
+  </div>
+</section>
+
+<section class="sheet exhibit">
+  <div class="exhibit-head">
+    <span class="exhibit-tag">Exhibit 2</span>
+    <span class="exhibit-of mono">of 3 · Matches the recorded hash · RFC 3161 token retained · recorded 2026-12-29T18:22:47Z</span>
+  </div>
+  <h3 class="exhibit-title">Invented ledger</h3>
+  <p class="exhibit-url mono">https://ledger.example.invalid/</p>
+  <div class="rule-medium tight"></div>
+
+  <div class="plate-grid">
+    <aside class="rail">
+      <p class="micro-heading first">Record</p>
+      <div class="rail-row">
+    <div class="rail-label">Capture identifier</div>
+    <div class="rail-value"><span class="mono break">21f828f3-4e6d-48a3-ab08-44a0db3770b1</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Captured at</div>
+    <div class="rail-value"><span class="mono break">2026-12-29T18:22:47Z<br>12/29/2026, 6:22:47 PM local</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Content Hash (SHA-256)</div>
+    <div class="rail-value"><span class="mono break">a64f4684641b2bf1e352038993a46369f09ebc8447795173f07198cc54ef7969</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Integrity at verification</div>
+    <div class="rail-value"><span class="strong">Matches the recorded hash</span><span class="sub">The stored page matches the hash recorded for this capture, and Manifest Entry #2 records the same hash. Each other file that entry names matches the hash it records for that file. The Manifest chain reconciles.</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Trusted time</div>
+    <div class="rail-value"><span class="strong">RFC 3161 token retained</span><span class="sub">The retained token states, as the assertion of tsa.example.invalid, that this exhibit's Content Hash existed no later than 2026-12-29T18:22:47Z. This report has not checked the authority's signature; VERIFY.md step 6 gives that check. The token dates the hashed bytes only. It does not show where they came from or who published them.</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Entry signature</div>
+    <div class="rail-value"><span class="strong">Present</span><span class="sub">The Manifest Entry for this exhibit has a signature field. Birdbrain signs an entry with RSA over its Entry Hash. This row says only that the field is present, not that the signature verifies. VERIFY.md gives the check and the key to use.</span></div>
+  </div>
+
+      <p class="micro-heading">Stored artifacts</p>
+      <div class="rail-row">
+    <div class="rail-label">Page archive</div>
+    <div class="rail-value"><span class="mono break">pages/21f828f3-4e6d-48a3-ab08-44a0db3770b1.mhtml</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Timestamp token</div>
+    <div class="rail-value"><span class="mono break">timestamps/21f828f3-4e6d-48a3-ab08-44a0db3770b1.tst</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Screenshot</div>
+    <div class="rail-value"><span class="mono break">screenshots/96201fefb35d2b3a94438f7425f97854149a4eca2915a6904793f4c38d4ccf81.png</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Text digest</div>
+    <div class="rail-value"><span class="mono break">9ba0261c61269552… (first 16 of 64)</span></div>
+  </div>
+
+      <p class="micro-heading">Recorded capture environment</p>
+      <div class="rail-row">
+    <div class="rail-label">Format</div>
+    <div class="rail-value">MHTML archive</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Method</div>
+    <div class="rail-value">background</div>
+  </div><div class="rail-row">
+    <div class="rail-label">HTTP status</div>
+    <div class="rail-value">200</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Size</div>
+    <div class="rail-value">504 B (504 bytes)</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Browser</div>
+    <div class="rail-value">Chrome/149.0.0.0</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Tool version</div>
+    <div class="rail-value">1.0.1-beta.27</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Manifest entry</div>
+    <div class="rail-value">#2</div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">User agent</div>
+    <div class="rail-value"><span class="mono break">Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Recorded operator</div>
+    <div class="rail-value">Fixture Operator · 82a1be90-4058-43da-95e6-12bb4ac6e09e<span class="sub"><em>Self-asserted; not authenticated by Birdbrain.</em></span></div>
+  </div>
+    </aside>
+
+    <div class="plate-main">
+      
+      <figure class="plate">
+    <div class="plate-frame"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAA8CAIAAAB+RarbAAAAYElEQVR4nO3PAQkAIBDAQOOYyXRGNYawP1iA3drnjmp9PwAGBgYGBgYeE3A94HrA9YDrAdcDrgdcD7gecD3gesD1gOsB1wOuB1wPuB5wPeB6wPWA6wHXA64HXA+4HnC9B3sTPrxhagUQAAAAAElFTkSuQmCC" alt="Exhibit 2 screenshot"></div>
+    <figcaption>
+      <span class="cap-text"><strong>Exhibit 2, image.</strong> Rendered page as
+      captured.
+      Packaged copy: <code>screenshots/96201fefb35d2b3a94438f7425f97854149a4eca2915a6904793f4c38d4ccf81.png</code>.</span>
+      <span class="cap-meta mono">image SHA-256 96201fefb35d2b3a94438f7425f97854149a4eca2915a6904793f4c38d4ccf81</span>
+    </figcaption>
+  </figure>
+      
+      
+      <div class="note">
+    <p class="note-title">Artifact inventory</p>
+    <p>What the signed manifest entry for this capture records about each file the capture engine
+    took, and why any is missing.</p>
+    <ul><li><strong>Page archive (MHTML):</strong> taken. 0 images were offered as a set of sources and pinned to the source the page displayed before the screenshot and the save, and 0 of them were still loading, or had failed to load, just before the save. The counts cover
+    only images in the page's own document, outside frames, shadow roots and
+    <code>picture</code> elements, that had finished loading and displayed an image before the
+    pin; an image still loading when the wait before the pin ended, one that failed to load, and
+    one shown from a <code>blob:</code> address were left as they were and are not counted.</li><li><strong>Screenshot:</strong> taken, 80 × 60 pixels, of a
+    content area of 80 × 60 CSS pixels. Scaled
+    down: no. Cut short of the content height: no. Trailing background trimmed: no.</li><li><strong>Transaction Record:</strong> taken; the entry anchors it by SHA-256 <span class="mono break">6a488365976ee363da0a9bf175b14ffbc7bb5212be64f758cc725a55e7d2a9db</span>.</li><li><strong>PDF:</strong> taken, printed after network collection stopped; the entry anchors it by SHA-256 <span class="mono break">7d5371d3d9d5588cdb4c7851773488380aa8e9644001ad32ba5dad8084272746</span>.</li></ul>
+  </div><div class="note">
+    <p class="note-title">Transaction Record</p>
+    <p>The Transaction Record is the browser's account of the network exchanges the capture engine
+    recorded for this page: headers as the browser parsed them, and bodies as it handed them over,
+    decoded. It is not a packet capture and holds no bytes read from the network, so a stored body
+    can differ from the bytes the server sent. The counts below are from the signed manifest entry.
+    Each one except the exchanges recorded and the two target counts is an exchange the record
+    lacks or holds only in part. An exchange the browser never reported to the capture engine is in
+    neither the record nor these counts.</p>
+    <ul><li>Exchanges recorded as a request and a response (each redirect hop counts): <span class="mono">1</span></li><li>Served from the cache, recorded as a request only: <span class="mono">0</span></li><li>Cancelled, recorded as a request only: <span class="mono">0</span></li><li>Failed, recorded as a request only: <span class="mono">0</span></li><li>Still in flight when collection stopped, recorded as a request only: <span class="mono">0</span></li><li>Finished with no response, recorded as a request only: <span class="mono">0</span></li><li>Responses recorded without their body, which was over the size budget or which the browser did not return: <span class="mono">0</span></li><li>Requests whose body the browser did not hand over in full: <span class="mono">0</span></li><li>WebSocket connections opened, whose messages are not recorded: <span class="mono">0</span></li><li>Targets recorded: the page, and the frames and workers whose setup answered: <span class="mono">1</span></li><li>Targets not recorded, whose setup failed, did not answer, or was not attempted; requests made in or below one may be missing from the record: <span class="mono">0</span></li></ul>
+    <p>Headers present with their values replaced: <code>cookie</code>, <code>set-cookie</code>. Each named header appears in the record, and its value does not. A token
+    in a URL, a body, or any other header stays in the record.</p>
+    <p>Size budget the record was kept under: 47.7 MB (50000000 bytes) in total, 9.5 MB (10000000 bytes) per resource.</p>
+  </div><div class="note">
+    <p class="note-title">Scroll-to-load</p>
+    <p>Requested, and ran; it stopped when the page stopped growing and scrolling made no progress. The last height it read of the document or inner panel it scrolled was 60 CSS pixels. It did not lift a scroll lock.</p>
+  </div><div class="note">
+    <p class="note-title">Bound TLS Details: the browser's summary of the captured transaction</p>
+    <p>The browser reported these security details on the response for this page's main document.
+    They are part of this capture, unlike a certificate chain retrieved from the origin after
+    storage. They hold no certificate bytes, so they support no independent signature check.</p>
+    <ul><li>Protocol: TLS 1.3</li><li>Key exchange: not applicable, as the browser reported it, group X25519</li><li>Cipher: AES_128_GCM</li><li>Subject: ledger.example.invalid</li><li>Subject alternative names: ledger.example.invalid</li><li>Issuer: Invented Issuing CA</li><li>Certificate validity period, as the browser reported it: 2026-10-01T00:00:00Z to 2027-10-01T00:00:00Z</li><li>Certificate Transparency compliance, as the browser reported it: unknown</li><li>Server signature algorithm: 1027 (TLS SignatureScheme code point)</li><li>Encrypted Client Hello: not used</li></ul>
+    <p>Signed certificate timestamps: 0</p>
+    
+  </div>
+      <div class="note">
+      <p class="note-title">Corroboration only — not bound to the capture</p>
+      <p>A TLS certificate chain was retrieved from the origin at 2026-12-29T18:22:47Z, after this capture was stored. It records the certificate served at that
+            retrieval time, not at capture time. The interval between the two is stated so that a
+            reviewer can weigh it.</p></div>
+      
+    </div>
+  </div>
+</section>
+
+<section class="sheet exhibit">
+  <div class="exhibit-head">
+    <span class="exhibit-tag">Exhibit 3</span>
+    <span class="exhibit-of mono">of 3 · Matches the recorded hash · Local clock — no RFC 3161 token · recorded 2026-12-29T18:22:47Z</span>
+  </div>
+  <h3 class="exhibit-title">Invented forum</h3>
+  <p class="exhibit-url mono">https://forum.example.invalid/</p>
+  <div class="rule-medium tight"></div>
+
+  <div class="plate-grid">
+    <aside class="rail">
+      <p class="micro-heading first">Record</p>
+      <div class="rail-row">
+    <div class="rail-label">Capture identifier</div>
+    <div class="rail-value"><span class="mono break">619132c1-e00d-4414-81a1-28813d5aaee7</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Captured at</div>
+    <div class="rail-value"><span class="mono break">2026-12-29T18:22:47Z<br>12/29/2026, 6:22:47 PM local</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Content Hash (SHA-256)</div>
+    <div class="rail-value"><span class="mono break">349dc1a468e43733578cc4662e201d6fdfc55f1a5a260e2de63da622d5dd18a7</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Integrity at verification</div>
+    <div class="rail-value"><span class="strong">Matches the recorded hash</span><span class="sub">The stored page matches the hash recorded for this capture, and Manifest Entry #4 records the same hash. Each other file that entry names matches the hash it records for that file. The Manifest chain reconciles.</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Trusted time</div>
+    <div class="rail-value"><span class="strong">Local clock — no RFC 3161 token</span><span class="sub">No RFC 3161 token attesting this exhibit's Content Hash is recorded; the Manifest does not state whether one was ever requested. The time shown is the one in the case record, which Birdbrain takes from the clock of the computer that records an exhibit. This report gives no independent corroboration of that time.</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Entry signature</div>
+    <div class="rail-value"><span class="strong">Present</span><span class="sub">The Manifest Entry for this exhibit has a signature field. Birdbrain signs an entry with RSA over its Entry Hash. This row says only that the field is present, not that the signature verifies. VERIFY.md gives the check and the key to use.</span></div>
+  </div>
+
+      <p class="micro-heading">Stored artifacts</p>
+      <div class="rail-row">
+    <div class="rail-label">Page archive</div>
+    <div class="rail-value"><span class="mono break">pages/619132c1-e00d-4414-81a1-28813d5aaee7.mhtml</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Screenshot</div>
+    <div class="rail-value"><span class="mono break">screenshots/7fa76d9f606465c7565063d9c167accfdd6f288b58bd1e335a67b915eef92c6e.png</span></div>
+  </div><div class="rail-row">
+    <div class="rail-label">Text digest</div>
+    <div class="rail-value"><span class="mono break">f95f54caff1dbbc9… (first 16 of 64)</span></div>
+  </div>
+
+      <p class="micro-heading">Recorded capture environment</p>
+      <div class="rail-row">
+    <div class="rail-label">Format</div>
+    <div class="rail-value">MHTML archive</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Method</div>
+    <div class="rail-value">launched</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Capture Scope</div>
+    <div class="rail-value">the launched browser, which the entry states through its method as a boundary the capture engine enforced, not as an operator declaration</div>
+  </div><div class="rail-row">
+    <div class="rail-label">HTTP status</div>
+    <div class="rail-value">200</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Size</div>
+    <div class="rail-value">496 B (496 bytes)</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Browser</div>
+    <div class="rail-value">149.0.7827.55</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Tool version</div>
+    <div class="rail-value">1.0.1-beta.27</div>
+  </div><div class="rail-row">
+    <div class="rail-label">Manifest entry</div>
+    <div class="rail-value">#4</div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">User agent</div>
+    <div class="rail-value"><span class="mono break">Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36</span></div>
+  </div>
+      <div class="rail-row">
+    <div class="rail-label">Recorded operator</div>
+    <div class="rail-value">Fixture Operator · 82a1be90-4058-43da-95e6-12bb4ac6e09e<span class="sub"><em>Self-asserted; not authenticated by Birdbrain.</em></span></div>
+  </div>
+    </aside>
+
+    <div class="plate-main">
+      
+      <figure class="plate">
+    <div class="plate-frame"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAAA2CAIAAADrp0ihAAAAWUlEQVR4nO3PQQ0AIBDAsFPHG00oRwYZaTIB66yzv2yeH4CBgSUDqwVWC6wWWC2wWmC1wGqB1QKrBVYLrBZYLbBaYLXAaoHVAqsFVgusFlgtsFpgtcBqgdW6o1OdcQcRZuQAAAAASUVORK5CYII=" alt="Exhibit 3 screenshot"></div>
+    <figcaption>
+      <span class="cap-text"><strong>Exhibit 3, image.</strong> Rendered page as
+      captured.
+      Packaged copy: <code>screenshots/7fa76d9f606465c7565063d9c167accfdd6f288b58bd1e335a67b915eef92c6e.png</code>.</span>
+      <span class="cap-meta mono">image SHA-256 7fa76d9f606465c7565063d9c167accfdd6f288b58bd1e335a67b915eef92c6e</span>
+    </figcaption>
+  </figure>
+      
+      
+      <div class="note">
+    <p class="note-title">Artifact inventory</p>
+    <p>What the signed manifest entry for this capture records about each file the capture engine
+    took, and why any is missing.</p>
+    <ul><li><strong>Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture
+    taken in a browser Birdbrain launched, so no image was pinned before the screenshot or the
+    save; the entry's two pinning counts, 0 and 0, are not the result of a pin.</li><li><strong>Screenshot:</strong> taken, 72 × 54 pixels, of a
+    content area of 72 × 54 CSS pixels. Scaled
+    down: no. Cut short of the content height: no. Trailing background trimmed: no.</li><li><strong>Transaction Record:</strong> not taken: the network recording did not cover this page.</li><li><strong>PDF:</strong> not stored: the capture engine attempted this file and stored none.</li></ul>
+  </div><div class="note">
+    <p class="note-title">Bound TLS Details</p>
+    <p>The manifest entry records no Bound TLS Details: this capture has no Transaction Record.</p>
+  </div>
+      <div class="note">
+      <p class="note-title">Corroboration only — not bound to the capture</p>
+      <p>A TLS certificate chain was retrieved from the origin at 2026-12-29T18:22:47Z, after this capture was stored. It records the certificate served at that
+            retrieval time, not at capture time. The interval between the two is stated so that a
+            reviewer can weigh it.</p></div>
+      
+    </div>
+  </div>
+</section>
+
+<section class="sheet">
+  <h2>Independent verification instructions</h2>
+  <div class="rule-medium"></div>
+  <p>A reviewer holding this Evidence Package can repeat the checks below with standard tools;
+  <code>VERIFY.md</code> gives the commands. Some things still rest on the people who made the records: who each Operator is, the capture
+  time of every exhibit, and each installation's signing key, which its Operator holds. A trusted
+  timestamp shows only that an exhibit's content existed no later than the time it names, not when
+  the exhibit was captured.</p>
+  
+  <ol class="steps rule-top">
+    <li><strong>Check file integrity against the index.</strong> Compute the SHA-256 of each
+    file listed in <code>evidence.json</code> and compare it to the digest the index records for
+    it. The index is not signed, and it lists neither itself nor the signed export entry, so a
+    match shows only that the listed files and the index agree; step 5 binds each exhibit's
+    content to the manifest.</li>
+    <li><strong>Check the entry signatures.</strong> Verify each signed entry of <code>manifest.jsonl</code> against
+    <code>signing-public-key.pem</code>. A pass shows that the holder of that key signed the entry,
+    not who that was. signing-public-key.pem is enclosed in this package, and anyone who rewrites the package can enclose a key of their own. Compare its SHA-256 with the SHA-256 of the same file obtained from the Operator outside this package. The Key fingerprint shown in the app is computed differently and will not match it.</li>
+    <li><strong>Recompute each entry hash.</strong> For each entry in <code>manifest.jsonl</code>,
+    hash its canonical form (the entry without its hash and signature fields, keys sorted) and
+    compare the result to the hash the entry records. This catches an edited entry whose
+    signature was left in place.</li>
+    <li><strong>Check the chain linkage.</strong> Confirm each entry's predecessor hash equals the
+    previous entry's hash and that the indexes count up from 0. The chain must reconcile to
+    any head hash printed under “Manifest reference”.</li>
+    <li><strong>Bind the content to its manifest entries.</strong> For each capture entry, hash its
+    stored page in <code>pages/</code> and, where the entry records them, its screenshot,
+    Transaction Record and PDF. Those three are named by their own SHA-256. Compare each to the hash inside
+    that manifest entry, not to <code>evidence.json</code>. Exhibits of other kinds and derived
+    files are checked the same way against their own entries. An entry written before entries
+    were signed carries no signature, so step 2 does not cover it. An exhibit absent from the package
+    is accounted for only by a later deletion entry or by the selection scope in the signed export
+    entry, never by the index or by this report.</li>
+    <li><strong>Validate the timestamp tokens.</strong> Take the tokens from the signed timestamp
+    entries in <code>manifest.jsonl</code> rather than from a listing of <code>timestamps/</code>,
+    so a deleted token file shows as missing. An exhibit with no timestamp entry has no token to
+    check and carries no trusted-time claim. For each exhibit step 5 requires present whose
+    content digest a timestamp entry records, confirm that token's message imprint equals the
+    digest and that its signing chain, built with <code>tsa-intermediates.pem</code>, terminates in
+    the self-signed root shipped as <code>tsa-root.pem</code>. That file is a convenience copy,
+    not an independent anchor: check its SHA-256 fingerprint against the authority’s published
+    value or your own trust store first (<code>VERIFY.md</code> step 6a prints the expected
+    fingerprint and the exact <code>openssl</code> command).</li>
+  </ol>
+  <p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further
+  check that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs: it hashes the
+  canonical, path-sorted artifact list in <code>evidence.json</code> and compares it to the
+  package hash in that entry. A package built before export entries existed has none, and its
+  index is bound to no signed statement.</p>
+  <p><code>report.html</code>, <code>certification.html</code> and <code>VERIFY.md</code> are documents with no signed entry of their own. Step 1 checks them
+  only against the index, which is not signed. Only the package hash in the signed export entry
+  binds them, which Birdbrain's own verifier checks and no step above recomputes.</p>
+  
+</section>
+
+<section class="sheet">
+  <h2>Operator statement</h2>
+  <div class="rule-medium"></div>
+  <p>I generated this report from the Birdbrain case identified on the cover. I have not altered
+  the captures, the manifest or the packaged artifacts, and the integrity results reproduced
+  here are those produced by the tool at the verification run recorded under “Manifest
+  reference”.</p>
+  <p>Operator: Fixture Operator — Analyst, Example Desk.</p>
+</section>
+<footer class="running">
+  <span>Birdbrain 1.0.1-beta.27 · report.html</span>
+  <span class="mono">Frozen schema 8 package · 2026-12-29T18:22:47Z</span>
+</footer>
+</body>
+</html>

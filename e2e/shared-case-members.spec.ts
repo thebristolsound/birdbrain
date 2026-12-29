@@ -78,7 +78,7 @@ test.describe('Shared Case members screens', () => {
     // A Case nobody shared offers sharing from the same menu, and says so on its card
     // (docs/design-handoff/2026-10-28-share-a-case/, frame E).
     const ordinary = page.getByTestId('case-card').filter({ hasText: ORDINARY_CASE_NAME })
-    await expect(ordinary.getByTestId('case-role-line')).toHaveText('On this machine only')
+    await expect(ordinary.getByTestId('case-role-line')).toHaveText('Not shared')
     await ordinary.hover()
     await ordinary.getByTestId('case-card-menu-btn').click()
     // The open menu is drawn outside its card.

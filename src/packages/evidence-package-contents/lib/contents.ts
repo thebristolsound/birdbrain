@@ -48,7 +48,7 @@ export type ExportForm =
       kind: 'working-copy'
       pageArchives: boolean
       pagesHeldBack: ReadonlySet<string>
-      operatorScreenshots: ReadonlyMap<string, Buffer>
+      operatorScreenshots: ReadonlyMap<string, PackageFile>
     }
   | { kind: 'report' }
 
@@ -430,7 +430,7 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
     // hash signed at ingest are Evidence Package concepts, and no reader has
     // to agree with this path, so it is not in the Package Layout.
     const stored = workingCopy.operatorScreenshots.get(capture.id)
-    const copy = stored && stored.length > 0 ? packageFileOf(stored) : null
+    const copy = stored && stored.sizeBytes > 0 ? stored : null
     const screenshot = copy
       ? { path: `screenshots/${chainId}.png`, sha256: copy.sha256, anchoredBy: null } // layout-exempt: Working Copy
       : null

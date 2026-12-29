@@ -6,19 +6,22 @@
 //      the verify-core) into ONE CommonJS file, resolving the @shared/* alias to
 //      src/shared/*. The bundle is asserted to contain NO electron / src/main /
 //      better-sqlite3 / keytar / hono import — the binary must be fs+crypto only.
+//      esbuild inlines installed packages, so the check reads the list of files
+//      esbuild took in as well as the bundle's text.
 //   2. node --experimental-sea-config produces a SEA blob.
 //   3. The host `node` binary is copied and the blob is injected with postject.
 //   4. Per-OS re-signing: macOS ad-hoc codesign, Windows signtool; Linux none.
 //
 // CROSS-BUILD LIMITATION (Decision 6): Node SEA emits a binary for the OS it
-// runs on. This builds for the CURRENT OS only. A per-OS CI release matrix is
-// out of scope and deferred to a follow-up issue.
+// runs on. This builds for the CURRENT OS only. The binary is not published with
+// releases (ruling in #847): people build it from source, and the `test-shard`
+// job in ci.yml builds and tests it on Linux so that a broken build is noticed.
 
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '..')
@@ -36,15 +39,36 @@ const FORBIDDEN = [
   /["']\.\.?\/.*src\/main\//
 ]
 
+// The same modules as paths. pnpm nests a package under node_modules/.pnpm/, so the
+// segment can sit anywhere in the path. esbuild writes `/` on every OS.
+const FORBIDDEN_INPUT = /(^|\/)(node_modules\/(electron|better-sqlite3|keytar|hono)|src\/main)\//
+
 function log(msg) {
   process.stdout.write(`[build-verifier] ${msg}\n`)
+}
+
+// Bundle-safety guard: assert no forbidden runtime dep leaked in (§5, §13).
+// `inputs` are the paths esbuild read, `code` is the bundle it wrote.
+export function assertBundleIsClean(inputs, code) {
+  if (inputs.length === 0) {
+    throw new Error('esbuild reported no input files, so the imports cannot be checked')
+  }
+  const hits = [
+    ...inputs.filter((path) => FORBIDDEN_INPUT.test(path)),
+    ...FORBIDDEN.filter((re) => re.test(code)).map(String)
+  ]
+  if (hits.length > 0) {
+    throw new Error(
+      `bundle contains forbidden imports (binary must be fs+crypto only): ${hits.join(', ')}`
+    )
+  }
 }
 
 async function bundle() {
   log('bundling src/verifier/cli.ts with esbuild…')
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
-  await build({
+  const result = await build({
     entryPoints: [join(root, 'src', 'verifier', 'cli.ts')],
     outfile: bundlePath,
     bundle: true,
@@ -52,16 +76,11 @@ async function bundle() {
     format: 'cjs',
     target: 'node20',
     legalComments: 'none',
-    alias: { '@shared': join(root, 'src', 'shared') }
+    alias: { '@shared': join(root, 'src', 'shared') },
+    metafile: true
   })
-  // Bundle-safety guard: assert no forbidden runtime dep leaked in (§5, §13).
   const code = readFileSync(bundlePath, 'utf-8')
-  const hits = FORBIDDEN.filter((re) => re.test(code))
-  if (hits.length > 0) {
-    throw new Error(
-      `bundle contains forbidden imports (binary must be fs+crypto only): ${hits.map(String).join(', ')}`
-    )
-  }
+  assertBundleIsClean(Object.keys(result.metafile.inputs), code)
   log(`bundle OK (${(code.length / 1024).toFixed(0)} KiB), no electron/main/native imports`)
 }
 
@@ -132,7 +151,9 @@ async function run() {
   log(`run:  ${binaryName} <package-dir>   |   ${binaryName} --self-check`)
 }
 
-run().catch((err) => {
-  process.stderr.write(`[build-verifier] FAILED: ${err.message}\n`)
-  process.exit(1)
-})
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run().catch((err) => {
+    process.stderr.write(`[build-verifier] FAILED: ${err.message}\n`)
+    process.exit(1)
+  })
+}

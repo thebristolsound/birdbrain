@@ -197,18 +197,33 @@ describe('UnreviewedView', () => {
     ])
   })
 
-  it('says when the Case has no Captures, and when every Capture is reviewed', async () => {
+  it('says when the Case has no Captures, and shows no columns', async () => {
     stub(result({ captures: 0, total: 0, ungrouped: 0 }))
-    const first = renderView()
-    expect((await screen.findByTestId('unreviewed-empty')).textContent).toBe(
-      'This case has no captures yet.'
-    )
-    first.unmount()
-    stub(result({ captures: 4, total: 0, ungrouped: 0 }))
     renderView()
-    expect((await screen.findByTestId('unreviewed-empty')).textContent).toBe(
-      'Every capture in this case has a note or a selector match.'
+    expect((await screen.findByTestId('unreviewed-empty')).textContent).toBe('No Captures yet.')
+    expect(screen.queryByTestId('unreviewed-group-from')).toBeNull()
+  })
+
+  it('shows its columns with counts of 0 when every Capture is reviewed', async () => {
+    stub(
+      result({
+        captures: 4,
+        total: 0,
+        ungrouped: 0,
+        groups: { from: [], 'reply-to': [], 'link-host': [], rare: [] }
+      })
     )
+    renderView()
+    const header = await screen.findByTestId('unreviewed-header')
+    expect(header.firstElementChild?.textContent).toBe('0 unreviewed captures')
+    expect(screen.queryByTestId('unreviewed-empty')).toBeNull()
+    expect(
+      ['From', 'Reply-To', 'Link host', 'Rare identifiers'].map(
+        (label) => button(label).textContent
+      )
+    ).toEqual(['From0', 'Reply-To0', 'Link host0', 'Rare identifiers0'])
+    expect(screen.getByText('No captures in this group.')).toBeTruthy()
+    expect(screen.getByText('Select a row')).toBeTruthy()
   })
 
   it('shows a failed read with its reason, and Retry reads again', async () => {

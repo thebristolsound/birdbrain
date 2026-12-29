@@ -53,6 +53,8 @@ interface CaptureItemProps {
   // The Selectors the list is filtered by. A row names the one it matches, so
   // the filter's effect shows on the row.
   filterSelectorIds?: string[]
+  // The engine and words of a search results page, given only while the list shows searches only.
+  searchText?: string
   sharing?: CaptureSharing
 }
 
@@ -70,6 +72,7 @@ export function CaptureItem({
   matchingSelectors = [],
   selectorsReading = false,
   filterSelectorIds = [],
+  searchText,
   sharing
 }: CaptureItemProps) {
   const { thumbnail } = useCaptureThumbnail(capture.id)
@@ -226,8 +229,9 @@ export function CaptureItem({
   ]
     .filter(Boolean)
     .join(' ')
+  const title = capture.title || hostname
   // No onClick: a click bubbles to the row, which runs it once with its modifier keys.
-  const title = (
+  const titleButton = (
     <button
       type="button"
       aria-current={isSelected ? 'true' : undefined}
@@ -237,8 +241,12 @@ export function CaptureItem({
         view === 'list' ? 'font-medium' : 'font-semibold'
       }`}
     >
-      <span className="block truncate" title={capture.title || hostname}>
-        {capture.title || hostname}
+      <span
+        className="block truncate"
+        // The narrow List view cuts long words, so the tooltip gives them whole, then the title.
+        title={view === 'list' && searchText ? `${searchText}\n${title}` : title}
+      >
+        {view === 'list' ? (searchText ?? title) : title}
       </span>
     </button>
   )
@@ -255,7 +263,7 @@ export function CaptureItem({
         />
         {citation}
         {exclusion}
-        {title}
+        {titleButton}
         {isFavorite && (
           <>
             <Star
@@ -345,7 +353,7 @@ export function CaptureItem({
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5">
           {citation}
-          {title}
+          {titleButton}
           {onToggleFavorite && (
             <button
               onClick={(e) => {
@@ -370,8 +378,9 @@ export function CaptureItem({
           <span
             id={hostnameId}
             className="min-w-0 flex-1 truncate text-[11px] leading-[1.5] text-text-muted"
+            title={searchText}
           >
-            {hostname}
+            {searchText ?? hostname}
           </span>
           {capture.method === 'background' && (
             <span

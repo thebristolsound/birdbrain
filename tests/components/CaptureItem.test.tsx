@@ -380,6 +380,89 @@ describe('CaptureItem — list view', () => {
   })
 })
 
+describe('CaptureItem — search text (#44)', () => {
+  const searchText = 'Google · acme holdings'
+
+  it('takes the place of the host name in the detailed view, under the title', () => {
+    renderItem({ searchText })
+
+    const text = screen.getByText(searchText)
+    expect(text.className).toContain('truncate')
+    expect(text.getAttribute('title')).toBe(searchText)
+    expect(screen.getByText('Example evidence page').getAttribute('title')).toBe(
+      'Example evidence page'
+    )
+    expect(screen.queryByText('example.com')).toBeNull()
+  })
+
+  it('takes the place of the title in the list view, with both in the tooltip', () => {
+    renderItem({ view: 'list', searchText })
+
+    const text = screen.getByText(searchText)
+    expect(text.className).toContain('truncate')
+    // The narrow row cuts most of the words, so the tooltip is where they can be read whole.
+    expect(text.getAttribute('title')).toBe('Google · acme holdings\nExample evidence page')
+    expect(screen.queryByText('Example evidence page')).toBeNull()
+    expect(screen.getByText('example.com')).toBeDefined()
+  })
+
+  it.each(['detailed', 'list'] as const)('shows markup in the words as text in %s view', (view) => {
+    const { container } = renderItem({ view, searchText: 'Google · <b>acme</b>' })
+    expect(screen.getByText('Google · <b>acme</b>')).toBeDefined()
+    expect(container.querySelector('b')).toBeNull()
+  })
+
+  it('leaves the row as it was without the text', () => {
+    renderItem()
+    expect(screen.getByText('Example evidence page')).toBeDefined()
+    expect(screen.getByText('example.com').getAttribute('title')).toBeNull()
+    cleanup()
+
+    renderItem({ view: 'list' })
+    expect(screen.getByText('Example evidence page').getAttribute('title')).toBe(
+      'Example evidence page'
+    )
+    expect(screen.getByText('example.com')).toBeDefined()
+  })
+
+  // A long list measures one row and takes every other row to be as tall, on and off.
+  it.each(['detailed', 'list'] as const)('draws the same boxes on and off in %s view', (view) => {
+    const boxes = (container: HTMLElement) =>
+      [...container.querySelectorAll('*')].map((el) => [el.tagName, el.getAttribute('class')])
+    const off = boxes(renderItem({ view }).container)
+    cleanup()
+    expect(boxes(renderItem({ view, searchText }).container)).toEqual(off)
+  })
+
+  it('names the title button by the search text in the list view (#685)', () => {
+    renderItem({ view: 'list', searchText })
+    screen.getByRole('button', { name: searchText, description: 'example.com 5m' })
+  })
+
+  it('describes the title button by the search text in the detailed view (#685)', () => {
+    renderItem({ searchText })
+    // The whole description, so the host name is not in it.
+    screen.getByRole('button', {
+      name: 'Example evidence page',
+      description: `${searchText} 5 minutes ago`
+    })
+  })
+
+  it.each(['detailed', 'list'] as const)(
+    'keeps the current mark and the description of the title button in the %s view (#685)',
+    (view) => {
+      renderItem({ view, searchText, isSelected: true })
+      const button = screen.getByRole('button', {
+        name: view === 'list' ? searchText : 'Example evidence page'
+      })
+      expect(button.getAttribute('aria-current')).toBe('true')
+      const ids = button.getAttribute('aria-describedby')?.split(' ') ?? []
+      expect(ids).toHaveLength(2)
+      for (const id of ids) expect(document.getElementById(id)).not.toBeNull()
+    }
+  )
+})
+
 describe('CaptureItem — selection affordances survive both views', () => {
   it.each(['detailed', 'list'] as const)('keeps the checkbox in the %s view', (view) => {
     const onToggleMultiSelect = vi.fn()

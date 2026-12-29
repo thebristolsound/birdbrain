@@ -409,6 +409,13 @@ describe('Data screen context menus (#1151)', () => {
     const second = await openMenu(await screen.findByTestId('artifact-row-staged-1'))
     fireEvent.click(item(second, 'staged-discard'))
     const dialog = await screen.findByTestId('discard-staged-dialog')
+    expect(within(dialog).getByRole('heading').textContent).toBe(
+      'Discard ‘report.pdf’ from the pool?'
+    )
+    expect(dialog.textContent).toContain(
+      'Never anchored, so the Manifest keeps no record of it. This cannot be undone.'
+    )
+    expect(dialog.textContent).not.toContain('Staging Pool')
     expect(discard).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByTestId('discard-staged-cancel'))
     await waitFor(() => expect(screen.queryByTestId('discard-staged-dialog')).toBeNull())

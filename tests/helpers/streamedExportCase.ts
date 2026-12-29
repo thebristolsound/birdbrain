@@ -34,8 +34,14 @@ export async function openStreamedExportCase(
   return { caseId, lifecycle }
 }
 
-// Streams `bytes` into the Case as a page archive, so ingest never holds a large page whole.
-export const ingestLargePage = (caseId: string, n: number, bytes: Buffer | Iterable<Buffer>) =>
+// Streams `bytes` into the Case as a page archive, so ingest never holds a large page whole. The
+// screenshot need not be an image: nothing decodes one until annotations are drawn on it.
+export const ingestLargePage = (
+  caseId: string,
+  n: number,
+  bytes: Buffer | Iterable<Buffer>,
+  screenshot?: Buffer
+) =>
   ingestMhtmlCapture({
     caseId,
     url: `https://example.com/${n}`,
@@ -52,14 +58,16 @@ export const ingestLargePage = (caseId: string, n: number, bytes: Buffer | Itera
     extensionVersion: '',
     operatorId: 'op',
     operatorName: 'Test Operator',
-    toolVersion: '0.1.0'
+    toolVersion: '0.1.0',
+    screenshot
   })
 
 export const streamedExportOptions = (
   outputPath: string,
-  include: Partial<ExportOptions['include']> = {}
+  include: Partial<ExportOptions['include']> = {},
+  form: Pick<ExportOptions, 'format' | 'exportClass'> = { format: 'zip', exportClass: 'evidence' }
 ): ExportOptions => ({
-  format: 'zip',
+  ...form,
   include: {
     captures: true,
     screenshots: false,
@@ -68,6 +76,5 @@ export const streamedExportOptions = (
     annotations: 'none',
     ...include
   },
-  exportClass: 'evidence',
   outputPath
 })

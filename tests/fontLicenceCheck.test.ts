@@ -9,6 +9,7 @@ import {
   checkFontLicences
   // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 } from '../scripts/font-licence-check.mjs'
+import { fontCopyright } from './helpers/fontNotices'
 
 const ROOT = resolve(__dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'font-licence-check.mjs')
@@ -153,32 +154,32 @@ describe('font-licence-check CLI', () => {
   })
 })
 
-// The licence files hold the OFL-1.1 text of the @fontsource
-// packages the fonts were copied from, plus the copyright line of every family
-// in the folder. extension/src/fonts belongs to #1363 and is not asserted here.
+// Each licence file holds the OFL-1.1 text of the @fontsource-variable package its fonts were
+// copied from, under the copyright notice those fonts carry in their own name table. The notice
+// is not read from the package's LICENSE, which can disagree with the fonts beside it.
+// extension/src/fonts belongs to #1363 and is not asserted here.
 describe('committed design-font licences', () => {
-  const FAMILIES = ['inter', 'jetbrains-mono']
-  const upstream = (family: string) =>
-    readFileSync(join(ROOT, 'node_modules', '@fontsource-variable', family, 'LICENSE'), 'utf8')
-  const copyrightLine = (family: string) => upstream(family).split('\n')[0]
-  const licenceBody = upstream('inter').split('\n').slice(1).join('\n')
+  const NOTICE = /Copyright \d{4} .+? \(https:[^)]+\)/g
+  const afterFirstLine = (text: string) => text.slice(text.indexOf('\n') + 1)
 
-  it('rests on one OFL-1.1 body shared by both upstream packages', () => {
-    expect(upstream('jetbrains-mono').split('\n').slice(1).join('\n')).toBe(licenceBody)
-    expect(licenceBody).toContain('SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007')
-  })
-
-  it.each(['.design-sync/fonts/inter/files', '.design-sync/fonts/jetbrains-mono/files'])(
-    '%s/OFL.txt carries the licence and each family copyright there',
-    (folder) => {
-      const fonts = readdirSync(join(ROOT, folder)).filter((name) => FONT_FILE.test(name))
-      const familyOf = (name: string) => FAMILIES.find((family) => name.startsWith(`${family}-`))
+  it.each(['inter', 'jetbrains-mono'])(
+    '%s/files/OFL.txt carries the fonts own copyright notice and the package licence text',
+    (family) => {
+      const folder = join(ROOT, '.design-sync', 'fonts', family, 'files')
+      const fonts = readdirSync(folder).filter((name) => FONT_FILE.test(name))
       expect(fonts.length).toBeGreaterThan(0)
-      expect(fonts.filter((name) => familyOf(name) === undefined)).toEqual([])
+      expect(fonts.filter((name) => !name.startsWith(`${family}-`))).toEqual([])
 
-      const families = FAMILIES.filter((family) => fonts.some((name) => familyOf(name) === family))
-      const text = readFileSync(join(ROOT, folder, 'OFL.txt'), 'utf8')
-      expect(text).toBe(`${families.map(copyrightLine).join('\n')}\n${licenceBody}`)
+      const committed = readFileSync(join(folder, 'OFL.txt'), 'utf8')
+      const carried = new Set(fonts.map((name) => fontCopyright(join(folder, name))))
+      expect(new Set(committed.split('\n')[0].match(NOTICE))).toEqual(carried)
+
+      const packaged = readFileSync(
+        join(ROOT, 'node_modules', '@fontsource-variable', family, 'LICENSE'),
+        'utf8'
+      )
+      expect(packaged).toContain('SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007')
+      expect(afterFirstLine(committed)).toBe(afterFirstLine(packaged))
     }
   )
 })

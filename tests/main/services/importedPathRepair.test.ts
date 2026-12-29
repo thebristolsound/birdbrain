@@ -1,6 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash, randomUUID } from 'crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
@@ -83,10 +94,10 @@ describe('imported path repair (#1610)', () => {
     return id
   }
 
-  function pooled(path: string, id = randomUUID()): string {
+  function pooled(path: string, id = randomUUID(), ownCase = caseId): string {
     insertStagingFile({
       id,
-      caseId,
+      caseId: ownCase,
       kind: 'document',
       origin: 'manual-upload',
       name: 'report.pdf',
@@ -96,6 +107,19 @@ describe('imported path repair (#1610)', () => {
       arrivedAt: '2026-09-01T10:00:00.000Z'
     })
     return id
+  }
+
+  // A folder beside the storage root that holds one file with other bytes.
+  function outside(folder: string, name: string): string {
+    const dir = join(tempDir, 'outside', folder)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, name), 'outside bytes')
+    return dir
+  }
+
+  // Windows needs the type for a link to a folder; other systems ignore it.
+  function linkFolder(target: string, link: string): void {
+    symlinkSync(target, link, 'junction')
   }
 
   beforeEach(async () => {
@@ -208,6 +232,125 @@ describe('imported path repair (#1610)', () => {
       { exhibitId: ident(unreadable) },
       expect.objectContaining({ code: 'ENOTDIR' })
     )
+  })
+
+  it('refuses a file outside the storage root, and no export holds it (#2119)', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => 'log-id')
+    const id = exhibit('attachment', caseId)
+    const elsewhere = outside('attachments', `${id}.zip`)
+    linkFolder(elsewhere, join(caseDir, 'attachments'))
+    const before = allRows()
+
+    expect(runImportedPathRepair()).toEqual({ repaired: 0, unrepaired: 1 })
+
+    expect(allRows()).toEqual(before)
+    expect(getExhibit(id)!.path).toBe(caseId)
+    expect(warn.mock.calls).toEqual([
+      [
+        'exhibits',
+        'exhibits.path_unrepaired',
+        { exhibitId: ident(id) },
+        expect.objectContaining({ code: 'OUTSIDE_CASE' })
+      ]
+    ])
+    const err = warn.mock.calls[0][3] as Error
+    for (const text of [err.message, err.stack, JSON.stringify(warn.mock.calls)]) {
+      expect(text).not.toContain(tempDir)
+      expect(text).not.toContain(caseId)
+    }
+    const archive = join(tempDir, 'refused.birdbrain')
+    await expect(exportCaseArchive(caseId, archive)).rejects.toThrow()
+    expect(existsSync(archive)).toBe(false)
+  })
+
+  it('refuses a pooled file outside the storage root, and goes on with the next row', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => 'log-id')
+    // Rows are read in Case id order, so the healthy row comes after the refused one.
+    const [linked, healthy] = [caseId, createCase({ name: 'Second' }).id].sort()
+    const refused = pooled(linked, randomUUID(), linked)
+    linkFolder(outside('staging', `${refused}.pdf`), join(ensureCaseDir(linked), 'staging'))
+    const fine = pooled(healthy, randomUUID(), healthy)
+    const staging = join(ensureCaseDir(healthy), 'staging')
+    mkdirSync(staging, { recursive: true })
+    writeFileSync(join(staging, `${fine}.pdf`), PDF)
+
+    expect(runImportedPathRepair()).toEqual({ repaired: 1, unrepaired: 1 })
+
+    expect(getStagingFile(refused)!.path).toBe(linked)
+    expect(getStagingFile(fine)!.path).toBe(`${healthy}/staging/${fine}.pdf`)
+    expect(warn.mock.calls).toEqual([
+      [
+        'staging',
+        'staging.path_unrepaired',
+        { stagingId: ident(refused) },
+        expect.objectContaining({ code: 'OUTSIDE_CASE' })
+      ]
+    ])
+  })
+
+  it("refuses a file in another Case's folder", () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => 'log-id')
+    const id = exhibit('attachment', caseId)
+    const otherAttachments = join(ensureCaseDir(createCase({ name: 'Other' }).id), 'attachments')
+    mkdirSync(otherAttachments, { recursive: true })
+    writeFileSync(join(otherAttachments, `${id}.zip`), ZIP)
+    linkFolder(otherAttachments, join(caseDir, 'attachments'))
+
+    expect(runImportedPathRepair()).toEqual({ repaired: 0, unrepaired: 1 })
+
+    expect(getExhibit(id)!.path).toBe(caseId)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('repairs a row whose whole Case folder is a link to another place', () => {
+    const id = exhibit('attachment', caseId)
+    file(`attachments/${id}.zip`)
+    const moved = join(tempDir, 'other-drive')
+    renameSync(caseDir, moved)
+    linkFolder(moved, caseDir)
+
+    expect(runImportedPathRepair()).toEqual({ repaired: 1, unrepaired: 0 })
+
+    expect(getExhibit(id)!.path).toBe(`${caseId}/attachments/${id}.zip`)
+  })
+
+  it('repairs to a changed file inside the Case, keeping the recorded hash', () => {
+    const id = exhibit('attachment', caseId)
+    file(`attachments/${id}.zip`, PDF)
+
+    expect(runImportedPathRepair()).toEqual({ repaired: 1, unrepaired: 0 })
+
+    expect(getExhibit(id)).toMatchObject({
+      path: `${caseId}/attachments/${id}.zip`,
+      contentHash: sha256(ZIP)
+    })
+  })
+
+  it('leaves and logs a row whose file cannot be resolved, and goes on', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => 'log-id')
+    const gone = exhibit('attachment', caseId)
+    file(`attachments/${gone}.zip`)
+    const fine = pooled(caseId)
+    file(`staging/${fine}.pdf`, PDF)
+    // The file goes between the listing and the check.
+    const resolve = realpathSync.native
+    vi.spyOn(realpathSync, 'native').mockImplementation(((path: string) => {
+      if (path.includes(gone)) rmSync(path)
+      return resolve(path)
+    }) as typeof realpathSync.native)
+
+    expect(runImportedPathRepair()).toEqual({ repaired: 1, unrepaired: 1 })
+
+    expect(getExhibit(gone)!.path).toBe(caseId)
+    expect(getStagingFile(fine)!.path).toBe(`${caseId}/staging/${fine}.pdf`)
+    expect(warn.mock.calls).toEqual([
+      [
+        'exhibits',
+        'exhibits.path_unrepaired',
+        { exhibitId: ident(gone) },
+        expect.objectContaining({ code: 'ENOENT' })
+      ]
+    ])
   })
 
   it('never touches a row whose path names a file, a Capture row included', () => {

@@ -9,11 +9,17 @@ import { choosePin } from '@renderer/components/captures/annotation/openPin'
 import { useAppStore } from '@renderer/stores/appStore'
 import { ReadFailed, failedRead } from '@renderer/components/ui'
 import { NoteEditor } from '@renderer/components/notes/NoteEditor'
-import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
+import {
+  useFollowedNote,
+  useNoteEditor,
+  useNoteEditorState
+} from '@renderer/components/notes/useNoteEditor'
+import { NoteAuthorName } from '@renderer/components/notes/NoteAuthorName'
 import { useNoteAutosave } from '@renderer/components/notes/useNoteAutosave'
 import {
   deletedCaptureNotices,
   editorMentions,
+  isReadOnlyNote,
   noteAge,
   noteMentions
 } from '@renderer/components/notes/notesWorkspaceModel'
@@ -52,8 +58,7 @@ export function NoteWorkspaceDetail({
     note,
     update.mutateAsync
   )
-  // Another member's pin note is theirs: shown here, written only by them (#2540).
-  const readOnly = note.pin?.readOnly === true
+  const readOnly = isReadOnlyNote(note)
   const editor = useNoteEditor({
     caseId: note.caseId,
     noteId: note.id,
@@ -63,6 +68,7 @@ export function NoteWorkspaceDetail({
     onChange: changeBody,
     testId: 'note-body-input'
   })
+  useFollowedNote(editor, note, readOnly)
   const deletionsRead = useQuery(captureDeletionsQueryOptions(note.caseId))
   const deletions = deletionsRead.data
   // The notice stays, in its form for a deletion nobody recorded, so the failure shows under it.
@@ -133,13 +139,14 @@ export function NoteWorkspaceDetail({
       aria-label="Note workspace"
     >
       <header className="border-b border-border px-7 pb-3 pt-5">
-        {note.pin ? (
-          // A pin's Note has no title of its own; it is named by its pin and Capture.
+        {note.pin || readOnly ? (
+          // A pin's Note has no title of its own; it is named by its pin and Capture. A member's
+          // note has one, which only its author can change (#2771).
           <h1
             data-testid="note-title"
             className="font-display text-[22px] font-extrabold tracking-tight text-text-primary"
           >
-            {noteLabel(note)}
+            {noteLabel(note, 'Untitled note')}
           </h1>
         ) : (
           <input
@@ -153,6 +160,7 @@ export function NoteWorkspaceDetail({
           />
         )}
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text-faint">
+          {note.author ? <NoteAuthorName author={note.author} /> : null}
           <span>{noteAge(note.createdAt)}</span>
           {captureLink === 'deleted' ? (
             <span
@@ -361,7 +369,7 @@ export function NoteWorkspaceDetail({
         </span>
         <span role="status">
           {state === 'saved'
-            ? `Saved ${noteAge(savedAt)}`
+            ? `Saved ${noteAge(readOnly ? note.updatedAt : savedAt)}`
             : state === 'saving'
               ? 'Saving…'
               : state === 'error'

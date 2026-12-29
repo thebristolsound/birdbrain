@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Clipboard, QrCode, RefreshCw, X } from 'lucide-react'
+import { Clipboard, X } from 'lucide-react'
 import type {
   CaseMember,
   SharingErrorCode,
@@ -12,7 +12,6 @@ import { Button, Dialog, DialogContent, DialogTitle } from '@renderer/components
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { sharingErrorCode, useSharingMutations } from '@renderer/lib/api/sharing'
-import { InviteQr } from '@renderer/components/sharing/InviteQr'
 import { MemberCodeChip } from '@renderer/components/sharing/MemberCodeChip'
 import { MemberCodeField } from '@renderer/components/sharing/MemberCodeField'
 import {
@@ -84,7 +83,6 @@ export function InviteDialog({
   const queryClient = useQueryClient()
   const { cancelInvite, approveJoin, declineJoin } = useSharingMutations()
   const [step, setStep] = useState<InviteStep | null>(start)
-  const [qrOpen, setQrOpen] = useState(true)
   const [typed, setTyped] = useState<string | null>(null)
   const [codeRefusal, setCodeRefusal] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -230,26 +228,11 @@ export function InviteDialog({
                 <Clipboard size={12} aria-hidden="true" />
                 {COPY.copyInvite}
               </Button>
-              <Button
-                variant="outline"
-                className="gap-1.5 border-border text-text-secondary"
-                onClick={() => setQrOpen((v) => !v)}
-                aria-pressed={qrOpen}
-              >
-                <QrCode size={12} aria-hidden="true" />
-                {qrOpen ? COPY.hideQr : COPY.showQr}
-              </Button>
               <span className="flex-1" />
               <span className="text-[11px] tabular-nums text-text-faint">
                 {expiresLine(current.invite.expiresAt, nowMs)}
               </span>
             </div>
-            {qrOpen ? (
-              <div className="mt-3 flex items-center gap-3.5 rounded border border-border p-3">
-                <InviteQr invite={current.invite.invite} />
-                <p className="text-[11px] leading-[1.55] text-text-muted">{COPY.qrExplainer}</p>
-              </div>
-            ) : null}
           </div>
         ) : null}
 
@@ -329,15 +312,7 @@ export function InviteDialog({
               </span>
               <span className="font-medium text-text-primary">{current.member.operatorName}</span>
               <span className="text-text-muted">Member</span>
-              <span className="flex items-center gap-1.5 text-text-secondary">
-                <RefreshCw
-                  size={11}
-                  strokeWidth={2.2}
-                  className="animate-spin text-accent"
-                  aria-hidden="true"
-                />
-                Syncing
-              </span>
+              <span className="text-text-secondary">Added</span>
             </div>
             <p className="mt-2 text-[11px] text-text-muted">
               {memberAddCaption(current.member.addedAtIndex)}

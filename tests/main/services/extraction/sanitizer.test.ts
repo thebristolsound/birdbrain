@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import * as cheerio from 'cheerio'
 import { sanitizeHtml, MAX_HTML_BYTES } from '@main/services/extraction/sanitizer'
-import { pagePastNodeLimit, SVG_SELECT_IN_TABLE } from '../../../helpers/htmlParserInputs'
+import {
+  elementsCopiedByConcat,
+  pagePastNodeLimit,
+  SVG_SELECT_IN_TABLE
+} from '../../../helpers/htmlParserInputs'
 
 vi.mock('cheerio', { spy: true })
 
@@ -147,5 +151,50 @@ describe('sanitizeHtml', () => {
     expect(sanitizeHtml(`${'<div>'.repeat(4000)}wren@desk.example.net`).text).toBe(
       'wren@desk.example.net'
     )
+  })
+
+  // (o) #2633: collecting the comments copied the whole list of nodes for each element
+  it('copies nodes in proportion to the page, not to its square', () => {
+    const copied = (paragraphs: number): number =>
+      elementsCopiedByConcat(() => {
+        const { text } = sanitizeHtml('<p>word</p>'.repeat(paragraphs))
+        expect(text).toHaveLength(4 * paragraphs)
+      })
+    expect(copied(4000)).toBeLessThanOrEqual(2 * copied(2000))
+  })
+
+  // (p) the answers the step that removed comments gave, before it was dropped
+  const noAttrs = { href: [], src: [], action: [], mailto: [] }
+  it.each([
+    ['between two words', 'a<!--x-->b', 'ab', noAttrs],
+    ['before <html>', '<!--early@bad.example--><html><body><p>hi</p></body></html>', 'hi', noAttrs],
+    [
+      'in <head>',
+      '<html><head><!--head@bad.example--><title>T</title></head><body>hi</body></html>',
+      'hi',
+      noAttrs
+    ],
+    [
+      'in a nested element',
+      '<div><p>one <b>two<!--deep@bad.example--> three</b></p></div>',
+      'one two three',
+      noAttrs
+    ],
+    ['after </html>', '<html><body><p>hi</p></body></html><!--late@bad.example-->', 'hi', noAttrs],
+    [
+      'in a page of frames, which has no body',
+      '<html><!--f@bad.example--><frameset><!--g@bad.example--><frame src="https://ledger.example.org/f"></frameset></html>',
+      '',
+      { ...noAttrs, src: ['https://ledger.example.org/f'] }
+    ],
+    [
+      'that is conditional and holds a link and an email',
+      '<p>hi</p><!--[if IE]><a href="https://bad.example/ie">ie@bad.example</a><![endif]--><a href="https://ledger.example.org/a">Ledger</a>',
+      'hiLedger',
+      { ...noAttrs, href: ['https://ledger.example.org/a'] }
+    ],
+    ['alone on the page', '<!--only@bad.example-->', '', noAttrs]
+  ])('leaves out a comment %s', (_, html, text, attrs) => {
+    expect(sanitizeHtml(html)).toEqual({ text, attrs })
   })
 })

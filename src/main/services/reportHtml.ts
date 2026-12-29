@@ -33,6 +33,7 @@
  *    has nothing to say returns null and is dropped, including from contents.
  */
 
+import { randomBytes } from 'crypto'
 import type {
   BoundTlsAbsence,
   Capture,
@@ -59,14 +60,16 @@ import {
   PIN_OUTLINE_PATH
 } from '@shared/pinMarker'
 import { recordedHttpStatus } from '@shared/httpStatus'
-import { formatSnapshotDelta } from '@shared/wayback'
+import { formatSnapshotDelta, isSnapshotOfUrl } from '@shared/wayback'
 import type { DrawnByAuthor, ExhibitAnnotations } from '@main/services/reportAnnotations'
+import type { DocumentPart } from '@main/services/packageFile'
 import { KEY_COMPARISON, sentenceStart, stepRef } from '@main/services/verifyProcedure'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
   LINEAGE_DIRECTORY,
   TIMESTAMP_PACKAGE_DIRECTORY
 } from '../../packages/evidence-package-layout/index'
+import type { PackageFile } from '../../packages/evidence-package-contents/index'
 import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
@@ -416,8 +419,8 @@ export interface ReportData {
   exportTimestamp: string
   captures: Capture[]
   verifications: HashVerification[]
-  /** captureId -> base64 PNG, as rendered into the report (may be annotated). */
-  screenshots: Map<string, string>
+  /** captureId -> PNG, as reproduced in the report (may be annotated). */
+  screenshots: Map<string, PackageFile>
   /** captureId -> what was drawn on its image, for a Capture whose annotations were read. */
   annotations: Map<string, ExhibitAnnotations>
   installationId: string
@@ -673,8 +676,8 @@ interface ExhibitView {
   integrity: StateView
   time: StateView & { basis: TrustedTime }
   entrySignature: StateView
-  /** base64 PNG as reproduced in this report, if screenshots were included. */
-  screenshot?: string
+  /** Stands where the image's base64 text goes, when the report reproduces one. */
+  imageMark?: string
   annotations: ExhibitAnnotations
   /** Packaged artefact paths for this capture; all null for a non-package export. */
   packaged: PackagedArtifacts
@@ -783,7 +786,11 @@ const hasAnnotations = ({ annotations: { drawn, legend, leftOut } }: ExhibitView
 
 const NO_TRUSTED_TIME: TrustedTimeResult = { trustedTime: 'none' }
 
-function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] {
+function buildExhibits(
+  data: ReportData,
+  options: ExportOptions,
+  markFor: (image: PackageFile) => string
+): ExhibitView[] {
   const byCaptureId = new Map(data.verifications.map((v) => [v.captureId, v]))
   // Ordered by the Exhibit Number the `exhibits` table assigned (X18), with
   // capture time breaking a tie only for a row that carries no number. Sorting
@@ -803,6 +810,7 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
     const packaged = data.packagedPaths.get(capture.id) ?? NO_ARTIFACTS
     const number = data.exhibitNumberByCaptureId.get(capture.id) ?? 0
     const captureId = data.chainIdByCaptureId.get(capture.id) ?? capture.id
+    const image = data.screenshots.get(capture.id)
     return {
       number,
       citation: number > 0 ? (data.exhibitCitationByCaptureId.get(capture.id) ?? `${number}`) : '',
@@ -815,7 +823,8 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
         data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry',
         isPackage
       ),
-      screenshot: data.screenshots.get(capture.id),
+      // A stored screenshot of no bytes is no image to show.
+      imageMark: image && image.sizeBytes > 0 ? markFor(image) : undefined,
       annotations: data.annotations.get(capture.id) ?? NO_ANNOTATIONS,
       packaged,
       // Only a package can be missing a packaged file. A standalone HTML export
@@ -1915,40 +1924,66 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   // storage, not bound to the captured transaction. What it establishes is
   // narrower still than the TLS block above — the exhibit holds no copy of the
   // archived page, so the reference attests to a listing, not to content.
+  //
+  // Only a reference whose recorded address and link both match the captured URL is
+  // called a snapshot of it (#867). The rest are kept, in a block of their own.
+  const ofThisUrl = e.waybackRefs.filter((ref) => isSnapshotOfUrl(ref, c.url))
+  const listedApart = e.waybackRefs.filter((ref) => !isSnapshotOfUrl(ref, c.url))
+  const items = (refs: WaybackRef[]): string =>
+    refs
+      .map((ref) => {
+        const delta = formatSnapshotDelta(ref.snapshotTimestamp, e.capture.timestamp)
+        const facts = [
+          // Escaped like every other value here despite being typed a number:
+          // the type is a repo cast over a SQLite column, and INTEGER affinity
+          // keeps non-numeric text as TEXT. The repo now coerces on read, so
+          // this is the second line and not the only one.
+          ref.statusCode !== undefined ? `HTTP ${esc(String(ref.statusCode))}` : null,
+          ref.mimeType ? esc(ref.mimeType) : null,
+          `looked up ${isoUtc(ref.checkedAt)}`
+        ].filter((fact): fact is string => fact !== null)
+        return `<li><span class="mono">${isoUtc(ref.snapshotTimestamp)}</span>${
+          delta ? ` — ${esc(delta)}` : ''
+        }<br><span class="mono">${esc(ref.snapshotUrl)}</span><br><span class="sub">${facts.join(
+          ' · '
+        )}</span></li>`
+      })
+      .join('')
   const waybackCorroboration =
-    e.waybackRefs.length > 0
+    ofThisUrl.length > 0
       ? `<div class="note">
       <p class="note-title">Corroboration only — archive.org references, not bound to the capture</p>
-      <p>The operator pinned ${e.waybackRefs.length} archive.org snapshot${
-        e.waybackRefs.length === 1 ? '' : 's'
+      <p>The operator pinned ${ofThisUrl.length} archive.org snapshot${
+        ofThisUrl.length === 1 ? '' : 's'
       } of this URL as corroboration. ${
-        e.waybackRefs.length === 1 ? 'It was' : 'They were'
+        ofThisUrl.length === 1 ? 'It was' : 'They were'
       } recorded by the Internet Archive, independently of this capture and at the
-      time${e.waybackRefs.length === 1 ? '' : 's'} stated below. This exhibit holds no copy of the archived content: what
+      time${ofThisUrl.length === 1 ? '' : 's'} stated below. This exhibit holds no copy of the archived content: what
       follows is a reference to a third party's record. A pinned
       reference establishes that archive.org listed a snapshot at the stated time
       when the operator looked the URL up. It does not establish what the archived
       page contained, nor that the archived page is the page reproduced in this
       exhibit.</p>
-      <ul>${e.waybackRefs
-        .map((ref) => {
-          const delta = formatSnapshotDelta(ref.snapshotTimestamp, e.capture.timestamp)
-          const facts = [
-            // Escaped like every other value here despite being typed a number:
-            // the type is a repo cast over a SQLite column, and INTEGER affinity
-            // keeps non-numeric text as TEXT. The repo now coerces on read, so
-            // this is the second line and not the only one.
-            ref.statusCode !== undefined ? `HTTP ${esc(String(ref.statusCode))}` : null,
-            ref.mimeType ? esc(ref.mimeType) : null,
-            `looked up ${isoUtc(ref.checkedAt)}`
-          ].filter((fact): fact is string => fact !== null)
-          return `<li><span class="mono">${isoUtc(ref.snapshotTimestamp)}</span>${
-            delta ? ` — ${esc(delta)}` : ''
-          }<br><span class="mono">${esc(ref.snapshotUrl)}</span><br><span class="sub">${facts.join(
-            ' · '
-          )}</span></li>`
-        })
-        .join('')}</ul></div>`
+      <ul>${items(ofThisUrl)}</ul></div>`
+      : ''
+  const waybackListedApart =
+    listedApart.length > 0
+      ? `<div class="note">
+      <p class="note-title">Corroboration only — archive.org references not shown to be of the captured URL, not bound to the capture</p>
+      <p>The operator pinned ${listedApart.length} archive.org reference${
+        listedApart.length === 1 ? '' : 's'
+      } that, as recorded, ${
+        listedApart.length === 1 ? 'is' : 'are'
+      } not of the captured URL or could not be shown to be. ${
+        listedApart.length === 1 ? 'It is' : 'They are'
+      } listed apart for that reason. Birdbrain does not retrieve or hash the archived content
+      when a reference is pinned, and this exhibit holds no copy of it: this ${
+        packaged ? 'package' : 'report'
+      } states what was recorded when the reference${
+        listedApart.length === 1 ? ' was' : 's were'
+      } pinned. A reference listed here does not establish that archive.org listed a snapshot of
+      the captured URL, nor what an archived page contained.</p>
+      <ul>${items(listedApart)}</ul></div>`
       : ''
 
   const missingBanner = e.pageArchiveMissing
@@ -1966,9 +2001,9 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
     : ''
 
   const annotated = e.annotations.drawn.length > 0
-  const image = e.screenshot
+  const image = e.imageMark
     ? `${annotated ? drawnNote(e) : ''}<figure class="plate">
-    <div class="plate-frame"><img src="data:image/png;base64,${e.screenshot}" alt="${exhibitTag(
+    <div class="plate-frame"><img src="data:image/png;base64,${e.imageMark}" alt="${exhibitTag(
       e.citation
     )} screenshot"></div>
     <figcaption>
@@ -2048,7 +2083,7 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
       ${derivedFilesBlock(e.derivedFiles, packaged)}
       ${captureEngineBlocks(e.engine)}
       ${corroboration}
-      ${waybackCorroboration}
+      ${waybackCorroboration}${waybackListedApart}
     </div>
   </div>
 </section>`
@@ -2611,12 +2646,44 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
 // Renderer
 // ---------------------------------------------------------------------------
 
-export function buildHtmlReport(
+/** The report whole, its images included. An export writes `buildReportParts` instead (#2304). */
+export function buildHtmlReport(data: ReportData, options: ExportOptions): string {
+  return buildReportParts(data, options)
+    .map((part) => (typeof part === 'string' ? part : part.bytes().toString('base64')))
+    .join('')
+}
+
+/**
+ * The report in order, as its text and the images whose base64 text goes between, so an export
+ * can write it with no more than a part of one image in memory. Each image is rendered as a mark.
+ * The mark holds random bytes chosen for this one rendering, so no text of a Capture can hold it.
+ */
+export function buildReportParts(
   data: ReportData,
   options: ExportOptions,
   moduleOrder: ReportModuleId[] = DEFAULT_REPORT_MODULES
+): DocumentPart[] {
+  const nonce = randomBytes(16).toString('hex')
+  const images: PackageFile[] = []
+  const html = renderReport(
+    data,
+    options,
+    moduleOrder,
+    (image) => `<image ${nonce} ${images.push(image) - 1}>`
+  )
+  // Splitting on a pattern with one group leaves the text at even places and the group at odd.
+  return html
+    .split(new RegExp(`<image ${nonce} (\\d+)>`))
+    .map((piece, at) => (at % 2 === 0 ? piece : images[Number(piece)]))
+}
+
+function renderReport(
+  data: ReportData,
+  options: ExportOptions,
+  moduleOrder: ReportModuleId[],
+  markFor: (image: PackageFile) => string
 ): string {
-  const exhibits = buildExhibits(data, options)
+  const exhibits = buildExhibits(data, options, markFor)
   const fileExhibits = buildFileExhibits(data, options)
 
   // Two passes: the first discovers which modules actually render, so the

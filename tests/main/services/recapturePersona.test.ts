@@ -510,6 +510,196 @@ describe('a Background Job under a Persona', () => {
     })
   })
 
+  // The capture log names the Persona from the event alone (#2434).
+  describe('the Persona on the activity feed', () => {
+    const named = (id: string): Array<[string, string | undefined]> =>
+      events
+        .filter(({ jobId }) => jobId === id)
+        .map(({ type, personaLabel }) => [type, personaLabel])
+    const goneMarks = (): string[] =>
+      events.filter((event) => 'personaGone' in event).map(({ type }) => type)
+
+    it('names it on every event of a stored job, and in no job row or log line', async () => {
+      const logged = (['info', 'warn', 'error'] as const).map((level) => vi.spyOn(logger, level))
+      const svc = makeService(renders().renderPage)
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await svc.idle()
+
+      expect(named(id)).toEqual([
+        ['queued', 'Harbor Desk'],
+        ['received', 'Harbor Desk'],
+        ['stored', 'Harbor Desk']
+      ])
+      expect(goneMarks()).toEqual([])
+      const lines = logged.flatMap(({ mock }) => mock.calls)
+      expect(lines.map(([, code]) => code)).toContain('backgroundRenderer.job_stored')
+      expect(JSON.stringify(lines)).not.toContain('Harbor Desk')
+      const rows = getDb().prepare('SELECT * FROM background_jobs').all()
+      expect(rows).toHaveLength(1)
+      expect(JSON.stringify(rows)).not.toContain('Harbor Desk')
+    })
+
+    it('names it on every event of a failed job and of its retry', async () => {
+      let attempts = 0
+      const svc = makeService(async (url) => {
+        if (++attempts === 1) throw new Error('render broke')
+        return page(url)
+      })
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await svc.idle()
+      svc.retry({ jobId: id })
+      await svc.idle()
+
+      expect(named(id)).toEqual([
+        ['queued', 'Harbor Desk'],
+        ['received', 'Harbor Desk'],
+        ['failed', 'Harbor Desk'],
+        ['queued', 'Harbor Desk'],
+        ['received', 'Harbor Desk'],
+        ['stored', 'Harbor Desk']
+      ])
+    })
+
+    it('names it when a running job and a queued one are cancelled', async () => {
+      const { renderPage, hold, rendering } = renders()
+      hold()
+      const svc = makeService(renderPage)
+      const {
+        batchId,
+        jobIds: [running, queued]
+      } = svc.enqueue(
+        [
+          { url: A, caseId },
+          { url: B, caseId }
+        ],
+        { personaId }
+      )
+      await vi.waitFor(() => expect(rendering).toEqual([A]))
+      expect(svc.cancel({ batchId })).toEqual({ cancelled: 2, refused: 0 })
+      await svc.idle()
+
+      expect(named(running)).toEqual([
+        ['queued', 'Harbor Desk'],
+        ['received', 'Harbor Desk'],
+        ['skipped', 'Harbor Desk']
+      ])
+      expect(named(queued)).toEqual([
+        ['queued', 'Harbor Desk'],
+        ['skipped', 'Harbor Desk']
+      ])
+      expect(goneMarks()).toEqual([])
+    })
+
+    it('names a started job as its Capture is stamped, through a rename before and after the start', async () => {
+      const { renderPage, hold, finish, rendering } = renders()
+      hold()
+      const svc = makeService(renderPage, { concurrency: 1 })
+      svc.enqueue([{ url: A, caseId }])
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: B, caseId }], { personaId })
+      updatePersona({ id: personaId, label: 'Harbor Desk 2' })
+      finish(A)
+      await vi.waitFor(() => expect(rendering).toEqual([B]))
+      updatePersona({ id: personaId, label: 'Renamed later' })
+      finish(B)
+      await svc.idle()
+
+      expect(named(id)).toEqual([
+        ['queued', 'Harbor Desk'],
+        ['received', 'Harbor Desk 2'],
+        ['stored', 'Harbor Desk 2']
+      ])
+      expect(listCaptures(caseId).find(({ url }) => url === B)!.personaLabel).toBe('Harbor Desk 2')
+    })
+
+    it('marks only the end of a job whose Persona was deleted before it started', async () => {
+      const { renderPage, hold, finish } = renders()
+      hold()
+      const svc = makeService(renderPage, { concurrency: 1 })
+      svc.enqueue([{ url: A, caseId }])
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: B, caseId }], { personaId })
+      softDeletePersona(personaId)
+      finish(A)
+      await svc.idle()
+
+      expect(named(id)).toEqual([
+        ['queued', 'Harbor Desk'],
+        ['received', 'Harbor Desk'],
+        ['skipped', 'Harbor Desk']
+      ])
+      expect(goneMarks()).toEqual(['skipped'])
+      expect(events.at(-1)).toMatchObject({ jobId: id, type: 'skipped', personaGone: true })
+    })
+
+    it('marks the end of a job whose Persona id has no row, and carries no name key', async () => {
+      const { renderPage, hold, finish } = renders()
+      hold()
+      const svc = makeService(renderPage, { concurrency: 1 })
+      svc.enqueue([{ url: A, caseId }])
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: B, caseId }], { personaId })
+      getDb().prepare('DELETE FROM personas WHERE id = ?').run(personaId)
+      events = []
+      finish(A)
+      await svc.idle()
+
+      const own = events.filter(({ jobId }) => jobId === id)
+      expect(own.map(({ type }) => type)).toEqual(['received', 'skipped'])
+      for (const event of own) expect(event).not.toHaveProperty('personaLabel')
+      expect(goneMarks()).toEqual(['skipped'])
+    })
+
+    it('names it, with no mark, on a job stopped by a session that could not be reset', async () => {
+      const svc = makeService(async () => {
+        throw new PersonaSessionUnusable(new Error('undo broke'))
+      })
+      svc.enqueue([{ url: A, caseId }], { personaId })
+      await svc.idle()
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: B, caseId }], { personaId })
+      await svc.idle()
+
+      expect(jobOf(id).failureKind).toBe('persona-session')
+      expect(named(id).at(-1)).toEqual(['skipped', 'Harbor Desk'])
+      expect(goneMarks()).toEqual([])
+    })
+
+    it('carries no Persona key on any event of a job with none', async () => {
+      const svc = makeService(renders().renderPage)
+      svc.enqueue([{ url: A, caseId }])
+      await svc.idle()
+
+      expect(events.map(({ type }) => type)).toEqual(['queued', 'received', 'stored'])
+      for (const event of events) expect(event).not.toHaveProperty('personaLabel')
+      expect(goneMarks()).toEqual([])
+    })
+
+    it('names it on the end of a job that fails while a restore has the database closed', async () => {
+      const { renderPage, hold, fail, rendering } = renders()
+      hold()
+      const svc = makeService(renderPage)
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(rendering).toEqual([A]))
+      closeDatabase()
+      fail(A, new Error('render broke'))
+      await svc.idle()
+
+      expect(named(id).at(-1)).toEqual(['failed', 'Harbor Desk'])
+      expect(events.at(-1)).toMatchObject({ type: 'failed', error: 'render broke' })
+    })
+  })
+
   describe('held, retried and restored jobs', () => {
     it('renders a job held across a restart under its Persona once resumed', async () => {
       const id = randomUUID()

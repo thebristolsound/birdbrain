@@ -187,7 +187,7 @@ export const COPY = {
     'Carries the connection when members cannot connect directly. It sees which installations ' +
     'connect, when, and how much data passes, but not Case content, which is encrypted between ' +
     'members. Case files on this disk are not encrypted by Birdbrain.',
-  notSharedTitle: 'This Case is on this machine only',
+  notSharedTitle: 'This Case is not shared',
   notSharedPoints: [
     'No server stores the Case.',
     'You approve every join and can stop syncing with a member later.',
@@ -202,15 +202,9 @@ export const COPY = {
   unavailableNote: 'A Case Archive is a one-time copy, not a sync.',
   exportArchive: 'Export Case Archive…',
   inviteExplainer:
-    'Send this to one person over a channel you already use, such as Signal or email. It works ' +
-    'once and expires in 24 hours. You need to be online when they use it.',
+    'Send it to one person over a channel you trust. It carries your Operator name, works once, ' +
+    'and stops working after 24 hours or when you quit Birdbrain.',
   copyInvite: 'Copy invite',
-  showQr: 'Show QR',
-  hideQr: 'Hide QR',
-  qrLabel: 'QR code for the same invite',
-  qrExplainer:
-    'Same invite as the text. Useful when the peer is in the room: they scan it from the Join ' +
-    'screen. The code is the invite itself, so treat the screen like the string.',
   waitingTitle: 'Waiting for someone to use this invite',
   copyAgain: 'Copy again',
   cancelInvite: 'Cancel invite',
@@ -262,7 +256,7 @@ export const COPY = {
   shareThisCase: 'Share this Case…',
   membersAction: 'Members…',
   members: 'Members',
-  localOnly: 'On this machine only',
+  localOnly: 'Not shared',
   sharedBadge: 'Shared',
   shareMarkTitle: 'New: share a Case with teammates',
   shareMarkBody:
@@ -353,13 +347,13 @@ export function expiresLine(expiresAt: string, nowMs: number): string {
 
 export function waitingBody(expiresAt: string, nowMs: number): string {
   return (
-    `You can close this. The invite stays valid until ${expiryPhrase(expiresAt, nowMs)} or ` +
-    'until it is used. A join request will appear in Members.'
+    `Closing this keeps the invite open until ${expiryPhrase(expiresAt, nowMs)}, until it is ` +
+    'used, or until you quit Birdbrain.'
   )
 }
 
 export function joinRequestLead(receivedAt: string, nowMs: number): string {
-  return `An installation used your invite from ${formatClock(receivedAt, nowMs).replace(/^today /, '')}.`
+  return `Received ${formatClock(receivedAt, nowMs).replace(/^today /, '')}.`
 }
 
 export function memberCodeHelper(code: string): string {
@@ -368,9 +362,8 @@ export function memberCodeHelper(code: string): string {
 
 export function trustNote(name: string): string {
   return (
-    'The name is what they typed into their own settings. The fingerprint identifies their ' +
-    `installation. If you want to be sure this is ${name}, ask them to read the fingerprint ` +
-    'back over a channel you already trust.'
+    `They typed this name themselves. To be sure it is ${name}, ask them to read their ` +
+    'fingerprint to you over a channel you already trust.'
   )
 }
 
@@ -459,7 +452,7 @@ export function sharedByOwnerLine(ownerName: string): string {
 }
 
 export function inviteWaitingLine(expiresAt: string, nowMs: number): string {
-  return `Invite waiting · expires ${expiryPhrase(expiresAt, nowMs)}`
+  return `Invite waiting · until ${expiryPhrase(expiresAt, nowMs)} or you quit`
 }
 
 // "Shared · 3": every member counted, this installation included.
@@ -860,7 +853,7 @@ export function joinRequestsToApprove(n: number): string {
 }
 
 export function inviteExpires(expiresAt: string, nowMs: number): string {
-  return `Invite expires ${expiryPhrase(expiresAt, nowMs)}`
+  return `Invite waiting. It works until ${expiryPhrase(expiresAt, nowMs)}, or until you quit Birdbrain.`
 }
 
 // The tail of the Case name's tooltip: "You are AR in this Case".
@@ -1160,9 +1153,9 @@ export function joinFailure(
       return pasteAnother(`${ownerName} cancelled this invite`, `Ask ${ownerName} for a new one.`)
     case 'owner-unreachable':
       return row(
-        `${ownerName} is not online`,
-        'The Owner has to be running Birdbrain to approve you. If they quit Birdbrain since ' +
-          'sending it, the invite no longer works.',
+        `Could not reach ${ownerName}`,
+        'They may not have Birdbrain open, or a network problem on either side may be stopping ' +
+          'the connection. If they quit Birdbrain since sending it, the invite no longer works.',
         'try-again',
         'wifi-off',
         'muted'

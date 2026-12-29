@@ -645,7 +645,8 @@ describe('the event budget', () => {
 })
 
 // The ruling of 2026-12-29 on #2121: up to 30 s for the bodies, with the writer's 10 s and the
-// print's 5 s kept when the time left holds them, and never less than half of a short time left.
+// print's 5 s kept when the time left holds them. On a shorter render the wait is 5 s, but never
+// more than half the time left.
 describe('bodyWaitMs', () => {
   const RENDER = { collectMs: 30_000, collectReserveMs: 5_000, writeMs: 10_000, printMs: 5_000 }
 

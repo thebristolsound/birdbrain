@@ -7,7 +7,6 @@ import {
   dayStartMs,
   hostOf
 } from '@renderer/components/overview/overviewModel'
-import { CHART_SERIES } from '@renderer/lib/chartColors'
 
 // Pinned wall-clock: local noon on a fixed June day (no DST transition that
 // month in any zone), so whole-day offsets map to exact bucket indices.
@@ -214,7 +213,8 @@ describe('computeOverview', () => {
       NOW
     )
     expect(m.deltas).toEqual({ captures: 2, sources: 1, selectors: 1, notes: 1 })
-    expect(m.newCount).toBe(5)
+    // The new source is one of the two new captures seen again, so it adds nothing to review.
+    expect(m.newCount).toBe(4)
   })
 
   it('reports zero deltas when there is no last visit', () => {
@@ -237,19 +237,40 @@ describe('computeOverview', () => {
     expect(m.recent[5].id).toBe('c5')
   })
 
-  it('assigns source tones from the chart palette by rank', () => {
+  it('counts two new captures from two new hosts as two things to review', () => {
     const m = computeOverview(
       {
         ...EMPTY,
         captures: [
           cap({ id: '1', url: 'https://aaa.com/1' }),
-          cap({ id: '2', url: 'https://aaa.com/2' }),
-          cap({ id: '3', url: 'https://bbb.com/1' })
-        ]
+          cap({ id: '2', url: 'https://bbb.com/1' })
+        ],
+        lastVisitAt: dayAgo(2)
       },
       NOW
     )
-    expect(m.sources[0].tone).toBe(CHART_SERIES[0])
-    expect(m.sources[1].tone).toBe(CHART_SERIES[1])
+    expect(m.deltas).toEqual({ captures: 2, sources: 2, selectors: 0, notes: 0 })
+    expect(m.newCount).toBe(2)
+  })
+
+  it('marks no day fresh in an empty case with a prior visit', () => {
+    const m = computeOverview({ ...EMPTY, lastVisitAt: dayAgo(2) }, NOW)
+    expect(m.dayBuckets.filter((b) => b.fresh)).toEqual([])
+  })
+
+  it('marks only the days since the last visit that have captures as fresh', () => {
+    const m = computeOverview(
+      {
+        ...EMPTY,
+        captures: [
+          cap({ id: '1', createdAt: dayAgo(1) }),
+          cap({ id: '2', createdAt: dayAgo(5) }) // before the last visit
+        ],
+        lastVisitAt: dayAgo(3)
+      },
+      NOW
+    )
+    const fresh = m.dayBuckets.flatMap((b, i) => (b.fresh ? [ACTIVITY_DAYS - 1 - i] : []))
+    expect(fresh).toEqual([1])
   })
 })

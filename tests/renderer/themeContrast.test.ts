@@ -213,6 +213,7 @@ describe('filled controls', () => {
     'components/layout/Sidebar.tsx': 2,
     'components/layout/TopBar.tsx': 1,
     'components/overview/ActivityTimeline.tsx': 1,
+    'components/overview/SourcesBlock.tsx': 2,
     'components/settings/UpdatesConfig.tsx': 1,
     'components/sharing/InviteDialog.tsx': 1,
     'components/sharing/SyncCard.tsx': 1,

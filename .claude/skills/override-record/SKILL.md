@@ -58,16 +58,26 @@ gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
 ```
 
 Check that each command exited 0 before reading its output as an absence. On a merged PR, ignore
-every status and verdict later than the merge time, because the merge did not override it. Then
-take the first row that matches:
+every status and verdict later than the merge time, because the merge did not override it. Keep a
+later record: late is still a record. Then take the first row that matches:
 
 | What is left | Result |
 | --- | --- |
-| A record posted after the last `request changes` verdict | No debt. It needs no second. |
 | The newest status is `success` | No debt. An approval can carry forward as a status with no new comment (ADR-0021). |
-| The newest status is `failure`, and its description does not start with `Dispatch run ended` | Debt. |
 | No status, and the last verdict approves | No debt. |
-| Anything else, such as no status and a last verdict of `request changes`, or no verdict | Unclear. GitHub returns no statuses for some older heads, so a later approval may be missing. Read the comments by hand, and report the PR as unclear when they do not settle it. |
+| The last verdict is `request changes`, and a record posted after it accounts for every `blocking` and `gate` finding in it as deferred, disputed or fixed | No debt. It needs no second. |
+| The last verdict is `request changes`, and one or more records posted after it still leave a finding out | Debt, for the findings left out. |
+| The newest status is `failure`, and the last verdict is `request changes` on that head | Debt, for every finding. |
+| Anything else | Unclear. Read the comments by hand, and report the PR as unclear when they do not settle it. |
+
+Read the record and the verdict in full for the third and fourth rows: the marker alone proves
+nothing, because a comment that only asks for a record carries it too. Three states land in the
+last row by design:
+
+- A `failure` with no verdict on that head is a review that did not finish.
+- No status with a last verdict of `request changes` can hide a later approval, because GitHub
+  returns no statuses for some older heads.
+- When every verdict came after the merge, the merge overrode none of them.
 
 Continue for a PR with debt, and for an unmerged PR the maintainer is about to merge over a
 `failure`. Report anything else and stop.
@@ -78,8 +88,9 @@ Read the **final** pre-pass in full — not an earlier round's, and not a summar
 finding in it is outstanding by definition: the pre-pass that requested changes is the one
 being overridden, and no fix round followed it or the verdict would have been re-run.
 
-Take every `blocking` and `gate` finding. `advisory` findings are optional; include them if
-they are cheap to file, and say which you skipped rather than silently dropping them.
+Take every `blocking` and `gate` finding, less any that step 1 found covered by an earlier record.
+`advisory` findings are optional; include them if they are cheap to file, and say which you skipped
+rather than silently dropping them.
 
 For each finding capture: its number and one-line summary, the `file:line` it cites, and its
 severity band.

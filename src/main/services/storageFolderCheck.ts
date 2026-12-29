@@ -1,5 +1,5 @@
 import type { Dirent, Stats } from 'fs'
-import { readdir, readFile, realpath, stat } from 'fs/promises'
+import { lstat, readdir, readFile, realpath, stat } from 'fs/promises'
 import { dirname, extname, join, resolve } from 'path'
 import { z } from 'zod'
 import { hasStoredRecord, listAllCases } from '@main/services/db/caseRepo'
@@ -65,14 +65,24 @@ async function read<T>(path: string, reading: Promise<T>): Promise<T> {
   }
 }
 
-// Null only when nothing is there. Any other failure is a refusal, never an absence.
+// Null only when nothing is there. Any other failure is a refusal, never an absence, and so is a
+// link that leads nowhere: the drive that holds what it leads to can be disconnected.
 async function statOrNull(path: string): Promise<Stats | null> {
   try {
     return await stat(path)
   } catch (err) {
+    if (!isAbsent(err)) throw unreadable(path, err)
+  }
+  try {
+    if (!(await lstat(path)).isSymbolicLink()) return null
+  } catch (err) {
     if (isAbsent(err)) return null
     throw unreadable(path, err)
   }
+  throw unreadable(
+    path,
+    'It is a link to something that is not there. Connect the drive that holds it, or restore it.'
+  )
 }
 
 async function isFolder(path: string): Promise<boolean> {
@@ -83,13 +93,14 @@ const entriesOf = (path: string): Promise<Dirent[]> =>
   read(path, readdir(path, { withFileTypes: true }))
 
 // Whether a file is anywhere under `path`. Empty folders say nothing about what a Case stored.
-// A link counts as what it leads to, and one that leads nowhere is a refusal, not an absence.
+// A link counts as what it leads to.
 async function holdsFile(path: string): Promise<boolean> {
   if (!(await isFolder(path))) return false
   for (const entry of await entriesOf(path)) {
     if (entry.isFile()) return true
     const inside = join(path, entry.name)
-    if (!(await read(inside, stat(inside))).isDirectory()) return true
+    const found = await statOrNull(inside)
+    if (found && !found.isDirectory()) return true
     if (await holdsFile(inside)) return true
   }
   return false

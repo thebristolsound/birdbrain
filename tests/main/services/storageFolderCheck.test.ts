@@ -69,6 +69,9 @@ function storedCase(name: string): string {
   return id
 }
 
+const leadsNowhere =
+  'It is a link to something that is not there. Connect the drive that holds it, or restore it.'
+
 const copyAll = (): void => cpSync(current, next, { recursive: true })
 
 async function refusal(): Promise<StorageFolderRefusal> {
@@ -338,7 +341,35 @@ describe('checkStorageFolder', () => {
       const { code, message } = await refusal()
       expect(code).toBe('STORAGE_FOLDER_UNREADABLE')
       expect(message).toContain(join(root(), id))
+      expect(message).toContain(leadsNowhere)
     })
+  })
+
+  // The Case folder is a link to a drive that is not connected.
+  it.each([
+    ['holds an older copy', true],
+    ['has no folder for it', false]
+  ])(
+    'refuses a Case folder that is a link to nowhere when the new folder %s',
+    async (_name, copied) => {
+      const id = storedCase('Away')
+      if (copied) copyAll()
+      rmSync(join(current, id), { recursive: true })
+      symlinkSync(join(dir, 'disconnected'), join(current, id))
+      const { code, message } = await refusal()
+      expect(code).toBe('STORAGE_FOLDER_UNREADABLE')
+      expect(message).toBe(`Birdbrain could not read ${join(current, id)}.\n${leadsNowhere}`)
+    }
+  )
+
+  it('refuses a copy in which a file is a link to nowhere', async () => {
+    const id = storedCase('Harbour')
+    copyAll()
+    rmSync(join(next, id, 'page.mhtml'))
+    symlinkSync(join(dir, 'disconnected'), join(next, id, 'page.mhtml'))
+    const { code, message } = await refusal()
+    expect(code).toBe('STORAGE_FOLDER_UNREADABLE')
+    expect(message).toContain(join(next, id, 'page.mhtml'))
   })
 
   it('finds the one bad file among more than one batch', async () => {

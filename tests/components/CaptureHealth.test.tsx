@@ -107,6 +107,74 @@ describe('CaptureLog', () => {
   })
 })
 
+describe('the Persona on a line', () => {
+  const GONE =
+    'Harbor Desk was deleted, so this attempt was stopped before it sent anything to the site.'
+  const NO_ROW =
+    "This job's Persona is no longer in the database, so this attempt was stopped before it sent anything to the site."
+  const time = new Date(storedEvent.timestamp).toLocaleTimeString()
+
+  // The text of each element on the line under the address, in order.
+  function lineOf(event: Partial<CaptureEvent>): Array<string | null> {
+    useAppStore.setState({ captureEvents: [{ ...storedEvent, ...event }] })
+    renderHealth()
+    return [...screen.getByText(capture.url).nextElementSibling!.children].map(
+      ({ textContent }) => textContent
+    )
+  }
+
+  it('shows the name after the source, in its own element', () => {
+    expect(
+      lineOf({ source: 'recapture', jobId: 'job-1', personaLabel: 'Harbor Desk', durationMs: 42 })
+    ).toEqual(['recapture', 'Harbor Desk', time, '42ms'])
+  })
+
+  it('names a job whose Persona was gone before it started by its sentence alone', () => {
+    expect(
+      lineOf({
+        type: 'skipped',
+        source: 'recapture',
+        jobId: 'job-1',
+        personaLabel: 'Harbor Desk',
+        personaGone: true,
+        skipReason: GONE
+      })
+    ).toEqual(['Recapture with Persona', time, GONE])
+  })
+
+  it('reads the same for a Persona with no row, whose sentence has no name', () => {
+    expect(
+      lineOf({
+        type: 'skipped',
+        source: 'recapture',
+        jobId: 'job-1',
+        personaGone: true,
+        skipReason: NO_ROW
+      })
+    ).toEqual(['Recapture with Persona', time, NO_ROW])
+  })
+
+  // The sentence alone never decides the line.
+  it('keeps the source and the name on a skipped job that carries no mark', () => {
+    expect(
+      lineOf({
+        type: 'skipped',
+        source: 'recapture',
+        jobId: 'job-1',
+        personaLabel: 'Harbor Desk',
+        skipReason: GONE
+      })
+    ).toEqual(['recapture', 'Harbor Desk', time, GONE])
+  })
+
+  it.each(['recapture', 'manual', 'auto', 'selector', 'launched', 'launched-passive'] as const)(
+    'shows only the source and the time for a %s capture with no Persona',
+    (source) => {
+      expect(lineOf({ source })).toEqual([source, time])
+    }
+  )
+})
+
 describe('pipeline event colors', () => {
   // The light theme's raw palette text fell under 4.5:1, so each state draws from a
   // theme token. A skip reason reads as plain text with the amber left on its icon; a

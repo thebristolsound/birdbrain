@@ -45,8 +45,8 @@ key of a domain's TLS certificate with an RFC 3161 token.
 | --- | --- | --- |
 | What is covered | One hash, and through it every file listed at packing time | Each Manifest Entry: its body, its position and the hash of the entry before it (`verifyManifestChainText()` in `src/shared/verify/manifestChain.ts`). A `capture` entry names the hashes of the MHTML, screenshot, text, Transaction Record and PDF. The signed export entry covers the package's file list (`packageHash()` in `src/shared/verify/packageHash.ts`) |
 | Whose key | Anonymous form: any ECDSA key, and the reader needs the public key from outside the file. Domain form: the key of a TLS certificate, so a certificate authority vouches for the domain name | An RSA key that the installation makes (`src/main/services/signingKey.ts`). The reader needs the SHA-256 of the public key file from outside the package (`KEY_COMPARISON` in `src/main/services/verifyProcedure.ts`). No third party vouches for a name |
-| Who dates it | Anonymous form: the creator's own clock. Domain form: an RFC 3161 authority signs the signature, and `created` must be within 10 minutes of it. The token dates the packing, not the visit to a page | The computer's clock for every entry. An RFC 3161 token dates a Capture's Content Hash, which covers the MHTML and not the Transaction Record. In a Shared Case a token also dates each `merge` entry (`stampMerge()` in `src/main/services/timestampWorker.ts`). Outside that, no token dates the chain (#586, open) |
-| A Capture removed after signing | The list no longer matches the files, so validation fails. The holder of any key can rebuild and sign again under that key | The package check fails, because the chain still names the Capture. Without the installation's key, an edited chain fails too. A rewrite under a substitute key passes until someone compares the public key. The holder of the installation's key can rebuild the whole chain ([`SECURITY.md`](../../SECURITY.md)) |
+| Who dates it | Anonymous form: the creator's own clock. Domain form: an RFC 3161 authority signs the signature, and `created` must be within 10 minutes of it. The token dates the packing, not the visit to a page | The computer's clock for every entry. An RFC 3161 token dates a Capture's Content Hash, which covers the MHTML and not the Transaction Record. In a Shared Case Birdbrain also requests a token for each new `merge` entry (`stampMerge()` in `src/main/services/timestampWorker.ts`), and retries only for the newest one that has none (`pendingReceiptStamp()` in `src/main/services/trustedTime.ts`), so an older `merge` can stay without its own. A token over one `merge` also shows that every entry before it existed by then, through `prevHash`. The timestamping setting can turn all of these requests off. Outside that, no token dates the chain (#586, open) |
+| A Capture removed after signing | The list no longer matches the files, so validation fails. The holder of any key can rebuild and sign again under that key | The package check fails. In a full export, the chain names the Capture and its file is missing. A selection export also leaves out Captures that the chain names, and the verifier skips those, so there the check rests on the signed export entry, which lists the Captures selected. In both, an edited file list no longer matches the package hash in that entry (`verifyEvidencePackage()` in `src/shared/verify/evidencePackage.ts`). Without the installation's key, an edited chain fails too. A rewrite under a substitute key passes until someone compares the public key. The holder of the installation's key can rebuild the whole chain ([`SECURITY.md`](../../SECURITY.md)) |
 | A Capture removed before packing | Nothing shows it. The format has no record of what is absent | A deletion made in the app leaves a signed `deletion` entry, and a selection export ships the full Manifest ([ADR-0009](../adr/0009-selection-exports-ship-the-full-manifest.md)) |
 | Captures reordered | The page list has a hash but no meaning of order, and nothing links one page to the one before it | Each entry names its predecessor, so a changed order breaks the chain unless the key holder signs it again |
 
@@ -78,7 +78,7 @@ What matters is what each record holds.
 
 | Capture Method | Exportable | What a reader would see |
 | --- | --- | --- |
-| `background`, with a record | Yes | The page, replayed from the responses the record holds. An exchange over the size budget, cached, failed or still in flight is missing |
+| `background`, with a record | Yes | The page, replayed from the responses the record holds. An exchange that was cached, failed, cancelled or still in flight has no response to replay. A response over the size budget, or one whose body the browser did not return, is present as an empty 200 when the site answered 200 (`stateOf()` in `src/packages/transaction-record/lib/collect.ts`, `WITH_RESPONSE` in `src/packages/transaction-record/lib/write.ts`) [code]. When that response is the page's own document, the reader sees a blank page |
 | `launched` and `launched-passive`, with a record | In form only | A blank page. The record keeps no response body that the browser returns as text, the page's own HTML included ([`CONTEXT.md`](../../CONTEXT.md), **Transaction Record**; no session is marked durable in `src/main/services/launchedBrowser/tabRecording.ts`) [code] |
 | `duplicate` | As its source | The source's record, which is a copy and not a second visit |
 | `extension` | No | Nothing: it has no Transaction Record |
@@ -86,8 +86,9 @@ What matters is what each record holds.
 | Any method, with no record | No | Nothing. This covers Captures older than the records, failed recordings, and `launched` pages not recorded from their document request |
 
 **A Case that mixes them.** A WACZ page list would show the `background` Captures as pages, the
-`launched` Captures as blank pages, and no trace of the rest. The format has no field for "this page
-exists but is not here", so a reader who opens only the WACZ would take the list as the whole Case
+`launched` Captures as blank pages, and no trace of the rest. A `background` Capture whose record
+left out the page's own document would be blank too. The format has no field for "this page exists
+but is not here", so a reader who opens only the WACZ would take the list as the whole Case
 [inference]. WACZ allows other files in directories of its own when `datapackage.json` lists them
 [spec][1], so an export could carry the MHTML and the Manifest beside the archive. A WACZ viewer
 would not show them [inference].
@@ -107,6 +108,12 @@ export would leave out or show blank [inference].
 
 The last row is the strongest reason against exporting `launched` Captures. A blank page under a
 correct address and date reads as "the server sent nothing", and the record says something else.
+
+It can reach a `background` record too. That happens when the page's own document was over 10 MB,
+when it did not fit in what was left of the 50 MB for the whole record, or when the browser did not
+return its body (`TRANSACTION_RECORD_RESOURCE_BYTES` and `TRANSACTION_RECORD_TOTAL_BYTES` in
+`src/shared/constants.ts`) [code]. The trial gave a page document this shape in the `launched`
+variant only. An export would have to check each record for it, and not only the Capture Method.
 
 ## Who wants this
 
@@ -152,9 +159,10 @@ compatible with it, conforms to it or follows it.
 
 1. **Tell the recipient that the enclosed WARC opens in existing tools.** The trial opened a
    `.warc.gz` in ReplayWeb.page directly and packed another into a WACZ with `py-wacz`. A short
-   docs page can say so, with three limits beside it: the viewer shows a `launched` record as a
-   blank page, a replay runs the page's scripts again, and neither the viewer nor the WACZ checks
-   anything in the Manifest. This changes no evidence format.
+   docs page can say so, with three limits beside it. The viewer shows a blank page for a `launched`
+   record, and for any other record whose page document was left out. A replay runs the page's
+   scripts again. Neither the viewer nor the WACZ checks anything in the Manifest. This changes no
+   evidence format.
 2. **Link each response to its request with `WARC-Concurrent-To`.** WARC 1.1 defines the header
    for this [spec][3], and without it the reference indexer cannot pair a `POST` with its answer. This **is a
    change to an evidence format**: new Transaction Records would hold different bytes. Older records
@@ -188,8 +196,8 @@ If the maintainer chooses to build instead, the slices would be:
 | Slice | Changes an evidence format |
 | --- | --- |
 | Write `WARC-Concurrent-To` in new Transaction Records | Yes, the Transaction Record |
-| Write a WACZ from one `background` Capture's record, unsigned, as a file outside the Evidence Package | No. It is a derived copy, and it must say so |
-| Extend it to a Case, with a page that lists every Capture the WACZ leaves out and why, and refuse `launched` records | No |
+| Write a WACZ from one `background` Capture's record, unsigned, as a file outside the Evidence Package, and refuse a record whose page document has an omitted body | No. It is a derived copy, and it must say so |
+| Extend it to a Case, with a page that lists every Capture the WACZ leaves out and why, and refuse any record whose page document has an omitted body, `launched` records included | No |
 | Enclose the WACZ in an Evidence Package | Yes: the package layout, the file list behind the package hash, and the verifier |
 
 A viewer is not one of the slices. ReplayWeb.page is licensed under AGPL-3.0. An export that a

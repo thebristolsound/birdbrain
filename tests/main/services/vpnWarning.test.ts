@@ -236,13 +236,15 @@ describe('withdrawing an answer', () => {
     expect(state.muted).toContain(HOME_HASH)
   })
 
-  it.each([
-    ['another press', 'two'],
-    ["the app's own window", undefined]
-  ])('keeps the Case quiet for an answer from %s', async (_from, other) => {
+  it.each<[string, Array<string | undefined>]>([
+    ['another press', ['one', 'two']],
+    ["the app's own window", ['one', undefined]],
+    ['another press made first', ['two', 'one']],
+    ["the app's own window made first", [undefined, 'one']]
+  ])('keeps the Case quiet for an answer from %s', async (_from, [first, second]) => {
     const { service } = harness()
-    await answerIn(service, 'case-a', 'continue', 'one')
-    service.answer('case-a', 'site', 'continue', undefined, other)
+    await answerIn(service, 'case-a', 'continue', first)
+    service.answer('case-a', 'site', 'continue', undefined, second)
     service.withdraw('one')
     expect(await service.check('case-a', 'site')).toMatchObject({ warn: false })
   })
@@ -263,6 +265,36 @@ describe('withdrawing an answer', () => {
       service.withdraw(other)
       expect(state.muted).toEqual([])
     }
+  })
+
+  // The popup's warning and the app's own are open for one Case, and both are answered.
+  it.each([
+    ['after', ['answer', 'withdraw']],
+    ['before', ['withdraw', 'answer']]
+  ])(
+    "keeps the mute of the app's warning when the popup's is withdrawn %s it",
+    async (_when, steps) => {
+      const { state, service } = harness()
+      const { network } = await service.check('case-a', 'site')
+      await service.check('case-a', 'site')
+      service.answer('case-a', 'site', 'mute-network', network, 'one')
+      for (const step of steps) {
+        if (step === 'withdraw') service.withdraw('one')
+        else service.answer('case-a', 'site', 'mute-network', network)
+      }
+      expect(state.muted).toContain(HOME_HASH)
+      expect(await service.check('case-b', 'site')).toMatchObject({ warn: false })
+    }
+  )
+
+  it("keeps the mute of the app's warning after the popup's Continue", async () => {
+    const { state, service } = harness()
+    const { network } = await service.check('case-a', 'site')
+    await service.check('case-a', 'site')
+    service.answer('case-a', 'site', 'continue', undefined, 'one')
+    service.answer('case-a', 'site', 'mute-network', network)
+    expect(state.muted).toContain(HOME_HASH)
+    expect(await service.check('case-b', 'site')).toMatchObject({ warn: false })
   })
 
   it('leaves the session answer of the Case', async () => {

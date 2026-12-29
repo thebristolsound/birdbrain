@@ -182,7 +182,7 @@ describe('DataExplorer results and tabs (#1150)', () => {
       expect(strip.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
         'Extracted Text',
         'Headers & TLS',
-        'Manifest Ledger',
+        'Manifest',
         'Properties'
       ])
     )
@@ -212,7 +212,7 @@ describe('DataExplorer results and tabs (#1150)', () => {
     expect(text(cert.getByText('fingerprint').nextSibling)).toBe('ab'.repeat(32))
     expect(headers.getByText(/Corroboration only/)).toBeTruthy()
 
-    fireEvent.click(strip.getByRole('tab', { name: 'Manifest Ledger' }))
+    fireEvent.click(strip.getByRole('tab', { name: 'Manifest' }))
     const ledger = within(strip.getByTestId('manifest-ledger-tab'))
     expect(ledger.getByTestId('ledger-row-0').getAttribute('data-entry-type')).toBe('capture')
     expect(ledger.getByTestId('ledger-row-1').getAttribute('data-entry-type')).toBe('derivation')
@@ -236,7 +236,7 @@ describe('DataExplorer results and tabs (#1150)', () => {
     }
     renderExplorer()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
-    fireEvent.click(await screen.findByRole('tab', { name: 'Manifest Ledger' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Manifest' }))
     const ledger = within(await screen.findByTestId('manifest-ledger-tab'))
     expect(ledger.getByTestId('ledger-row-0').getAttribute('data-highlighted')).toBe('true')
     expect(ledger.getByTestId('ledger-row-0').className).toContain('bg-accent-subtle')
@@ -265,12 +265,13 @@ describe('DataExplorer results and tabs (#1150)', () => {
   it('filters the table to a Selector’s matched Exhibits with no snippet, and highlights the text', async () => {
     renderExplorer()
     const rail = await tree()
-    await waitFor(() => expect(rail.getByLabelText('Expand Keyword Hits')).toBeTruthy())
-    fireEvent.click(rail.getByLabelText('Expand Keyword Hits'))
+    await waitFor(() => expect(rail.getByLabelText('Expand Selector matches')).toBeTruthy())
+    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
     expect(text(rail.getByTestId('data-tree-count-keyword:s1'))).toBe('1')
     expect(text(rail.getByTestId('data-tree-node-keyword:s2'))).toContain('bc1q\\w+')
 
     await select('keyword:s1')
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Selector matches')
     await waitFor(() => expect(matchingCaptures).toHaveBeenCalledWith('case1', ['s1']))
     expect(await screen.findByTestId('artifact-row-cap-legacy')).toBeTruthy()
     expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
@@ -436,7 +437,9 @@ describe('DataExplorer results and tabs (#1150)', () => {
     expect(verdict.getAttribute('data-tone')).toBe('unsupported')
     expect(text(verdict)).toContain('verifier too old')
     expect(text(verdict)).not.toMatch(/broken|tamper/i)
-    expect(text(view.getByTestId('ledger-signers'))).toBe('Signers not attributed on this chain.')
+    expect(text(view.getByTestId('ledger-signers'))).toBe(
+      'Signers are listed only for an intact chain.'
+    )
     expect(view.getByTestId('ledger-row-2').getAttribute('data-entry-type')).toBe('unreadable')
   })
 })

@@ -214,7 +214,7 @@ describe('Capture Lifecycle: the passive route', () => {
         type: 'skipped',
         source: 'launched-passive',
         url: committedUrl,
-        skipReason: 'Blacklisted: example.com/inbox'
+        skipReason: 'Ignored by your rule example.com/inbox'
       }),
       expect.objectContaining({ type: 'skipped', source: 'launched-passive', url: committedUrl })
     ])

@@ -1,6 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -59,12 +58,9 @@ async function server({ directory, worktree, client }) {
     'chat.message': async ({ sessionID }, { message }) => {
       agents.set(sessionID, message.agent)
       if (message.agent !== implementer) return
-      const dirs = [
-        ...['post-commit-message', 'post-pr-body', 'teardown'].map((name) =>
-          join(worktree, '.claude/skills', name)
-        ),
-        join(homedir(), '.agents/skills/unslop')
-      ]
+      const dirs = ['post-commit-message', 'post-pr-body', 'teardown'].map((name) =>
+        join(worktree, '.claude/skills', name)
+      )
       const skills = await Promise.all(
         dirs.map(async (dir) => {
           const file = join(dir, 'SKILL.md')

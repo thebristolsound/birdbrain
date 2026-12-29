@@ -10,16 +10,20 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { resolveExportCaptureEngine, resolveExportLinkSources } from '@main/services/export'
 import { readManifestSnapshot } from '@main/services/manifest'
+import { KEY_COMPARISON } from '@main/services/verifyProcedure'
 import {
   buildHtmlReport,
   resolveCaptureEngineFacts,
   resolveLinkSources,
   type CaptureEngineEntry,
+  type ExportFileExhibit,
+  type ExportSharedCase,
   type ReportData
 } from '@main/services/reportHtml'
 import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
-import type { Capture, ExportOptions } from '@shared/types'
+import type { Capture, ExhibitVerification, ExportOptions, HashVerification } from '@shared/types'
 import type { SharedCaseVerifyResult } from '@shared/verify'
+import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSignedChain } from '../../helpers/egressPackage'
 import {
   ENGINE_BOUND_TLS,
@@ -141,10 +145,21 @@ function addedText(withFacts: string, without: string): string {
   return withFacts.slice(start, withFacts.length - end)
 }
 
+// The exhibit sheets alone. The legend, the scope section and the method section print a state's
+// name in every report, so a search of the whole report proves nothing about an exhibit.
+function exhibitSheets(report: string): string {
+  const sheets = report
+    .split('<section class="sheet exhibit">')
+    .slice(1)
+    .map((sheet) => sheet.split('</section>')[0])
+  expect(sheets.length).toBeGreaterThan(0)
+  return sheets.join('\n')
+}
+
 const SCT = ENGINE_BOUND_TLS.signedCertificateTimestampList[0]
 
 const LAUNCHED_BODIES_LABEL =
-  'Responses recorded without their body: every body the launched browser returned as text, which the capture engine does not keep (rulings of 2026-10-17 and 2026-10-26 on durable messages and character sets), and any body over the size budget or not returned by the browser'
+  'Responses recorded without their body: every body the launched browser returned as text, which the capture engine does not keep, and any body over the size budget or not returned by the browser'
 
 describe('resolveCaptureEngineFacts', () => {
   it('reads the six fields from a signed schema-6 capture entry, keyed by its capture id', () => {
@@ -1356,7 +1371,8 @@ describe('report.html on a launched-passive Capture', () => {
     const html = reportOf([passive('selector-match', PERSONA)], false)
     for (const label of LABELS) expect(html).not.toContain(label)
     expect(html).not.toContain('Harbor Desk')
-    expect(html).not.toContain('without a click')
+    // The method section speaks of a capture taken without a click in every report.
+    expect(exhibitSheets(html)).not.toContain('without a click')
     expect(html).toContain('Capture engine fields not reported')
   })
 
@@ -1417,7 +1433,7 @@ describe('report.html on a launched-passive Capture', () => {
   // #599 criterion 1: never described as operator-witnessed.
   it('never calls a launched-passive Capture witnessed', () => {
     const html = reportOf([passive('selector-match', PERSONA)])
-    expect(html).toContain('without a click')
+    expect(exhibitSheets(html)).toContain('without a click')
     expect(html).not.toMatch(/witness/i)
   })
 })
@@ -1462,5 +1478,443 @@ describe('report.html for a Capture whose screenshot is absent', () => {
     expect(html).toMatch(
       /<strong>Screenshot:<\/strong> taken, 1280 × 24800 pixels, of a\s+content area of 1280 × 40000 CSS/
     )
+  })
+})
+
+// Ticket W2.5 of the copy plan (#2361): the report says what a check showed and no more. Each state
+// is read from the exhibit's own sheet, because the legend prints every state in every report.
+describe('what report.html says about a result, the Manifest and a time', () => {
+  const STANDALONE: ExportOptions = { ...OPTIONS, format: 'html', outputPath: '/tmp/unused.html' }
+  const FORMATS = [
+    ['package', OPTIONS],
+    ['standalone', STANDALONE]
+  ] as const
+  const HASH = 'c'.repeat(64)
+
+  const words = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+
+  const checked = (overrides: Partial<HashVerification> = {}): HashVerification => ({
+    captureId: ENGINE_CAPTURE_ID,
+    url: 'https://example.com/page',
+    title: 'Page',
+    storedHash: ENGINE_HASHES.page,
+    computedHash: ENGINE_HASHES.page,
+    status: 'verified',
+    manifestIndex: 4,
+    trustedTime: 'none',
+    ...overrides
+  })
+
+  const file = (overrides: Partial<ExportFileExhibit> = {}): ExportFileExhibit => ({
+    id: 'file-1',
+    kind: 'document',
+    origin: 'upload',
+    exhibitNumber: 2,
+    citation: '2',
+    name: 'statement.pdf',
+    contentHash: HASH,
+    storedPath: 'documents/file-1.pdf',
+    sizeBytes: 10,
+    committedAt: '2026-10-18T12:10:00.000Z',
+    manifestIndex: 7,
+    packagedPath: 'documents/file-1.pdf',
+    timestampTokenPath: null,
+    derivedFiles: [],
+    trustedTime: { trustedTime: 'none' },
+    entrySignature: 'signed',
+    ...overrides
+  })
+
+  const fileChecked = (
+    status: ExhibitVerification['status'],
+    reason?: string
+  ): ExhibitVerification => ({
+    exhibitId: 'file-1',
+    caseId: ENGINE_CASE_ID,
+    kind: 'document',
+    status,
+    ...(reason ? { reason } : {})
+  })
+
+  const captureReport = (
+    verification: Partial<HashVerification>,
+    options = OPTIONS,
+    row: Partial<Capture> = {},
+    extra: Partial<ReportData> = {}
+  ): string =>
+    buildHtmlReport(
+      reportData([capture(row)], { verifications: [checked(verification)], ...extra }),
+      options
+    )
+
+  const fileReport = (overrides: Partial<ExportFileExhibit>, options = OPTIONS): string =>
+    buildHtmlReport(reportData([], { fileExhibits: [file(overrides)] }), options)
+
+  const CHAIN_BROKEN =
+    'The Manifest chain did not verify, or the check found no entry in it that matches this ' +
+    "exhibit, so this result does not show the exhibit's place in the chain. It does not say " +
+    'whether the stored bytes changed. Reported reason: Entry 3 does not follow entry 2.'
+
+  it('names the Manifest Entry a matching Capture was checked against', () => {
+    const html = captureReport({})
+    expect(words(exhibitSheets(html))).toContain(
+      'Matches the recorded hash The stored page matches the hash recorded for this capture, and ' +
+        'Manifest Entry #4 records the same hash. Each other file that entry names matches the ' +
+        'hash it records for that file. The Manifest chain reconciles.'
+    )
+    expect(html).toContain('1 / 1')
+    expect(words(html)).toContain('1 of 1 marked “Matches the recorded hash”')
+  })
+
+  it('says no entry was looked for when the case record names none', () => {
+    const sheet = words(exhibitSheets(captureReport({ manifestIndex: undefined })))
+    expect(sheet).toContain(
+      'The stored page matches the hash recorded for this capture. The case record names no ' +
+        'Manifest Entry for this capture and the check did not look for one, so that hash is the ' +
+        "case record's own, and the capture's other files were not checked."
+    )
+    expect(sheet).not.toContain('Manifest Entry #')
+  })
+
+  it.each([
+    [7, 'The stored file matches the hash in its Manifest Entry, #7, and the Manifest chain'],
+    [null, 'The stored file matches the hash in its Manifest Entry, and the Manifest chain']
+  ])('states a matching file recorded at entry %s', (manifestIndex, sentence) => {
+    const html = fileReport({ manifestIndex, verification: fileChecked('verified') })
+    expect(words(exhibitSheets(html))).toContain(
+      `Matches the recorded hash ${sentence} reconciles.`
+    )
+    expect(html).toContain('1 / 1')
+  })
+
+  it('counts a chain-broken Capture out, and prints the reason beside it', () => {
+    const html = captureReport({
+      status: 'chain-broken',
+      reason: 'Entry 3 does not follow entry 2'
+    })
+    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
+    expect(html).toMatch(/0 \/ 1<\/[^>]+>\s*<[^>]+>Marked “Matches the recorded hash”</)
+  })
+
+  it('says the same of a chain-broken file', () => {
+    const html = fileReport({
+      verification: fileChecked('chain-broken', 'Entry 3 does not follow entry 2')
+    })
+    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
+  })
+
+  it('says of a changed exhibit only that it no longer matches', () => {
+    expect(
+      words(exhibitSheets(captureReport({ status: 'tampered', reason: 'Screenshot differs' })))
+    ).toContain(
+      'Changed since capture A stored file of this capture no longer matches the hash recorded ' +
+        'for it. Reported reason: Screenshot differs.'
+    )
+    expect(words(exhibitSheets(fileReport({ verification: fileChecked('tampered') })))).toContain(
+      'Changed since capture The stored file no longer matches the hash recorded for this exhibit.'
+    )
+  })
+
+  it.each(FORMATS)('words the signature and the time of an exhibit in a %s', (kind, options) => {
+    const place = kind === 'package' ? '' : ', in an Evidence Package exported from this Case,'
+    const CLOCK =
+      'The time shown is the one in the case record, which Birdbrain takes from the clock of the ' +
+      'computer that records an exhibit. This report gives no independent corroboration of that ' +
+      'time.'
+    const sheet = (overrides: Partial<ExportFileExhibit>): string =>
+      words(exhibitSheets(fileReport(overrides, options)))
+
+    const plain = sheet({})
+    expect(plain).toContain(
+      'Present The Manifest Entry for this exhibit has a signature field. Birdbrain signs an ' +
+        'entry with RSA over its Entry Hash. This row says only that the field is present, not ' +
+        `that the signature verifies. VERIFY.md${place} gives the check and the key to use.`
+    )
+    expect(plain).toContain(
+      `No RFC 3161 token attesting this exhibit's Content Hash is retained. ${CLOCK}`
+    )
+    expect(plain).toContain(
+      'Not verified in this export · Local clock only · recorded 2026-10-18T12:10:00Z'
+    )
+    expect(plain).toContain(`Content Hash (SHA-256) ${HASH}`)
+    expect(plain).toContain('This exhibit is a file added to the case (recorded origin: upload).')
+
+    expect(sheet({ trustedTime: { trustedTime: 'pending' } })).toContain(
+      "No RFC 3161 token attesting this exhibit's Content Hash is recorded; the Manifest does " +
+        `not state whether one was ever requested. ${CLOCK}`
+    )
+    const stamped = sheet({
+      trustedTime: {
+        trustedTime: 'rfc3161',
+        tsaName: 'Test Authority',
+        stampedAt: '2026-10-18T12:11:00.000Z'
+      }
+    })
+    expect(stamped).toContain(
+      "The retained token states, as the assertion of Test Authority, that this exhibit's " +
+        'Content Hash existed no later than 2026-10-18T12:11:00Z. This report has not checked ' +
+        `the authority's signature; VERIFY.md step 6${place} gives that check. The token dates ` +
+        'the hashed bytes only. It does not show where they came from or who published them.'
+    )
+    expect(stamped).toContain('RFC 3161 token retained · recorded 2026-10-18T12:10:00Z')
+
+    expect(sheet({ entrySignature: 'unsigned-legacy' })).toContain(
+      "Absent No per-entry signature covers this exhibit's Manifest Entry. An entry written " +
+        'before per-entry signing has none. An entry whose schema version requires a signature ' +
+        'fails the check of the Manifest chain without one.'
+    )
+    expect(sheet({ entrySignature: 'no-entry' })).toContain(
+      'No Manifest Entry found This report found no Manifest Entry for this exhibit, so it has ' +
+        'no signature to report.'
+    )
+  })
+
+  it('says an older HTML Capture is not enclosed, not that a file could not be read', () => {
+    const HTML_PAGE =
+      'This capture was stored as an HTML page by an older version of Birdbrain, and an ' +
+      'Evidence Package does not enclose that file. The metadata below'
+    const UNREAD =
+      'The MHTML archive for this capture could not be read when this package was assembled. ' +
+      'The metadata below'
+    const older = words(captureReport({ status: 'legacy' }, OPTIONS, { format: 'html' }))
+    expect(older).toContain(HTML_PAGE)
+    expect(older).not.toContain('could not be read when this package was assembled')
+    const unread = words(captureReport({ status: 'missing' }))
+    expect(unread).toContain(UNREAD)
+    expect(unread).not.toContain('stored as an HTML page by an older version')
+  })
+
+  it('says on the sheet of an absent Capture why its row is kept', () => {
+    expect(words(exhibitSheets(captureReport({ status: 'missing' })))).toContain(
+      'Absent The stored artifact could not be read at verification time. This row is retained ' +
+        'rather than removed so that the gap is visible.'
+    )
+  })
+
+  describe('of a Shared Case', () => {
+    const OTHER_CHAIN = "The chain of another member is checked under that member's key;"
+    const sharedReport = (chainPaths: string[], options = OPTIONS): string => {
+      const sharedCase: ExportSharedCase = {
+        verified: true,
+        finding: null,
+        members: [
+          {
+            installationId: 'install-1',
+            memberCode: 'CO',
+            operatorName: 'Casey',
+            role: 'owner',
+            revoked: false
+          },
+          {
+            installationId: 'install-2',
+            memberCode: 'RP',
+            operatorName: 'Robin',
+            role: 'member',
+            revoked: false
+          }
+        ],
+        lineage: [],
+        exclusions: [],
+        chainPaths
+      }
+      return words(captureReport({}, options, {}, { sharedCase }))
+    }
+
+    it('names no other chain when the export holds none', () => {
+      const report = sharedReport([])
+      expect(report).not.toContain('The chain of another member')
+      expect(report).toContain(
+        'Shared Case This Case is shared. Each member keeps its own signed chain. The export ' +
+          "entry is signed with the exporting member's installation key. CO"
+      )
+    })
+
+    it.each(FORMATS)('says how to check the chain of another member in a %s', (_kind, options) => {
+      expect(sharedReport([memberChainPath('install-2')], options)).toContain(
+        `${OTHER_CHAIN} VERIFY.md step 4a says how to find it.`
+      )
+    })
+  })
+
+  it.each(FORMATS)('prints the sections around the exhibits of a %s', (kind, options) => {
+    const packaged = kind === 'package'
+    const html = captureReport({ status: 'legacy' }, options)
+    const report = words(html)
+    const sentences = [
+      'Operator and tool',
+      'This report states what Birdbrain recorded and the result of each check it ran. It does ' +
+        'not show that the captured content is true, and the Manifest does not constrain the ' +
+        "Operator, who holds this installation's signing key.",
+      'Any page numbers come from the program that printed this report. Sections and exhibits ' +
+        'are listed in document order.',
+      'Of each exhibit marked “Matches the recorded hash”: that its stored page or file matches ' +
+        'the SHA-256 recorded for it. Where that result names a Manifest Entry, that the entry ' +
+        'records the same Content Hash, in a hash-chained Manifest. Where the exhibit says “RFC ' +
+        '3161 token retained”, that the token names this Content Hash and a time. The token ' +
+        "states, as the authority's assertion, that the hash existed no later than that time; " +
+        "this report has not checked the authority's signature. This is stated for each exhibit " +
+        `and never for the ${packaged ? 'package' : 'captures described'} as a whole: the ` +
+        'exhibit index gives each result, and any capture recorded there as changed since ' +
+        'capture, chain-broken, absent, legacy or not verified is excluded from this statement.',
+      'Operator name, role and organization are entered by the operator and are not ' +
+        'cryptographically authenticated by Birdbrain. Nor that the Operator, who holds this ' +
+        "installation's signing key, did not write a new, consistent chain. A trusted timestamp " +
+        'rests on the authority that issued it, not on the Operator.',
+      'it is labeled as corroboration',
+      'Every capture time shown is the one in the case record. Birdbrain takes it from the clock ' +
+        'of the computer that records the capture. A timestamp token states the ' +
+        "authority's own time, which the exhibit prints separately. No exhibit is presented as " +
+        'timestamped unless a token is retained for it.',
+      "Each page was saved as an MHTML archive, so the page's HTML and the stylesheets and " +
+        'images the browser had loaded are kept together in one file rather than fetched again ' +
+        'at reading time. A Capture made by an older version may be an HTML page instead; its ' +
+        'exhibit says so. The saved page was hashed with SHA-256 when it was stored. A Capture ' +
+        'can also hold a screenshot. One that Birdbrain rendered itself, or took in a browser it ' +
+        'launched, can also hold a Transaction Record and, unless it was taken without a click, ' +
+        'a PDF. Where the Manifest Entry carries an inventory and the Manifest chain verified, ' +
+        'the exhibit prints what it records about the files taken, with its reason for a ' +
+        'Transaction Record or a PDF that was not.',
+      'Each exhibit that has a Manifest Entry has its digest recorded there, with the entry ' +
+        "index, the previous entry's hash and the hash of the entry itself. The exhibit says " +
+        'when it has none. Editing, removing or reordering a line breaks the chain at that ' +
+        'point. Removing lines from the end leaves a shorter chain that still reconciles, which ' +
+        'is why the head, where this report has one, is printed below and, in a package, signed ' +
+        'into the export entry. A chain rewritten whole with no signatures can also reconcile; ' +
+        'its exhibits then show no signature. An entry written since per-entry signing began is ' +
+        'signed with the key of the installation that wrote it. The Operator holds this ' +
+        "installation's key, so they could write a new, consistent chain. Changing a capture's " +
+        'bytes does not break the chain; hashing the file again and comparing it with the entry ' +
+        'finds that.',
+      'Where an exhibit has an RFC 3161 token, its Content Hash, not its content, was sent to a ' +
+        'Time-Stamping Authority and the token it returned was kept' +
+        `${packaged ? ' and bundled under timestamps/ ' : ''}. A token asserts that the digest ` +
+        'existed',
+      'Where annotations or Redactions are drawn on an exhibit image, the exhibit says so. ' +
+        'Drawing them does not change the stored image.',
+      "Manifest reference The Manifest, with the other members' chains this installation holds " +
+        'in a Shared Case, holds entries Birdbrain wrote for captures, committed files, ' +
+        'deletions, timestamps, imports, and exported packages and archives, and each entry ' +
+        'names the installation that wrote it. A report exported on its own writes no entry. The ' +
+        'Manifest does not record who held the files. A capture made before the Manifest existed ' +
+        'has no entry; its exhibit says so. The values below identify the Manifest state this ' +
+        'report was generated against.',
+      'The chain must reconcile to any head hash printed under “Manifest reference”.',
+      'For each capture entry, hash its stored page in pages/ and, where the entry records them, ' +
+        'its screenshot, Transaction Record and PDF. Those three are named by their own SHA-256.',
+      'An entry written before entries were signed carries no signature, so step 2 does not ' +
+        'cover it.',
+      'Verify each signed entry of manifest.jsonl against signing-public-key.pem . A pass shows ' +
+        'that the holder of that key signed the entry, not who that was. ' +
+        (packaged
+          ? KEY_COMPARISON
+          : 'An Evidence Package encloses signing-public-key.pem , and anyone who rewrites that ' +
+            'package can enclose a key of their own. Compare its SHA-256 with the SHA-256 of ' +
+            'the same file obtained from the Operator outside that package. The Key fingerprint ' +
+            'shown in the app is computed differently and will not match it.')
+    ]
+    for (const sentence of sentences) expect(report).toContain(sentence)
+
+    const index =
+      'evidence.json lists every other file in this package with its SHA-256, except ' +
+      "export-entry.json . That file is this export's signed Manifest Entry, written after the " +
+      'index; VERIFY.md says how to check it.'
+    if (packaged) expect(report).toContain(index)
+    else expect(report).not.toContain('lists every other file')
+
+    expect(report).not.toMatch(/chain of custody/i)
+    expect(report).not.toMatch(/local system clock|system clock only/)
+    expect(report).not.toMatch(/artefact|organisation|labelled|behaviour/)
+    expect(html).not.toContain('>Verified<')
+  })
+
+  it.each(FORMATS)(
+    'names the Manifest file as hash-chained and no more in a %s',
+    (_kind, options) => {
+      const row = captureReport({}, options).match(
+        /<div class="field-label">Manifest file<\/div>\s*<div class="field-value">(.*?)<\/div>/s
+      )?.[1]
+      expect(row).toBe('<code>manifest.jsonl</code> (hash-chained)')
+      expect(row).not.toContain('append-only')
+    }
+  )
+
+  it.each(FORMATS)('keeps the exhibit tag on one line in a %s', (_kind, options) => {
+    const html = captureReport({}, options)
+    expect(html).toContain('<span class="exhibit-tag">Exhibit 1</span>')
+    const style = html.slice(html.indexOf('<style>'), html.indexOf('</style>'))
+    expect(style).toMatch(/\.exhibit-tag \{[^}]*white-space: nowrap;/)
+  })
+
+  it('counts no exhibit as matching when no verification ran', () => {
+    expect(words(buildHtmlReport(reportData([capture()]), OPTIONS))).toContain(
+      'No verification was run for this export , so no exhibit is counted as matching its ' +
+        'recorded hash; the figure is not a finding of failure.'
+    )
+  })
+
+  it('names no section for the failure of the chain that names a Derived File', () => {
+    const derived = {
+      id: 'derived-1',
+      derivation: 'thumbnail',
+      toolVersion: '0.4.0',
+      contentHash: HASH,
+      storedPath: 'thumbnails/derived-1.webp',
+      anchoring: 'chain-unverified' as const,
+      packagedPath: 'documents/derived-1.webp',
+      manifestIndex: 8
+    }
+    expect(words(fileReport({ derivedFiles: [derived] }))).toContain(
+      'It is enclosed so that a reviewer can check it against the manifest directly.'
+    )
+  })
+
+  it('explains each state of the index in the legend', () => {
+    const [, legend] = captureReport({}).match(
+      /How to read the state column<\/p>([\s\S]*?)<\/section>/
+    )!
+    const rows = [...legend.matchAll(/<div class="legend-row">([\s\S]*?)<\/div>/g)].map((m) =>
+      m[1]
+        .replace(/<[^>]+>/g, '|')
+        .replace(/\s+/g, ' ')
+        .split('|')
+        .map((part) => part.trim())
+        .filter(Boolean)
+    )
+    expect(rows).toEqual([
+      [
+        'Matches the recorded hash',
+        'The stored page or file matches the hash recorded for it. The exhibit says whether a ' +
+          'Manifest Entry holds that hash too.'
+      ],
+      ['Changed since capture', 'A stored file no longer matches the hash recorded for it.'],
+      [
+        'Chain broken',
+        'The Manifest chain did not verify, or the check found no entry in it that matches this ' +
+          'exhibit. This does not say whether the bytes changed.'
+      ],
+      [
+        'Absent',
+        'The stored artifact could not be read at verification time. The row is retained rather ' +
+          'than removed.'
+      ],
+      [
+        'Legacy record',
+        'The capture predates the hash-chained manifest; its digest is recorded but not chain-bound.'
+      ],
+      [
+        'Not verified in this export',
+        'No verification ran for this exhibit, so no result is stated.'
+      ],
+      [
+        'Not readable by this build',
+        'The Manifest holds an entry from a newer Birdbrain. This is not a finding of alteration.'
+      ],
+      [
+        'Local clock',
+        "No RFC 3161 token attesting this exhibit's Content Hash is retained; the recorded time " +
+          'is the one in the case record, which Birdbrain takes from the clock of the computer ' +
+          'that records an exhibit.'
+      ]
+    ])
   })
 })

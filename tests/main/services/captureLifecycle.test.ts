@@ -1119,7 +1119,7 @@ describe('createCaptureLifecycle.admit', () => {
       expect(outcome).toEqual({ ok: false, refusal: { kind: 'excluded', pattern: 'facebook.com' } })
       expect(events).toHaveLength(1)
       expect(events[0].type).toBe('skipped')
-      expect(events[0].skipReason).toBe('Blacklisted: facebook.com')
+      expect(events[0].skipReason).toBe('Ignored by your rule facebook.com')
       expect(events[0].source).toBe(route === 'attach' ? 'manual' : route)
     }
     expect(listCaptures(caseId)).toHaveLength(0)

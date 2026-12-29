@@ -2311,7 +2311,7 @@ describe('renderPageInHiddenWindow', () => {
 
     await expect(
       renderPageInHiddenWindow('https://example.test/hang', { timeoutMs: 50, ...IDS })
-    ).rejects.toThrow(/timed out/)
+    ).rejects.toThrow(/Timed out/)
 
     // The timeout path also tears the window down.
     expect(ctl.lastWindow!.isDestroyed()).toBe(true)
@@ -4141,7 +4141,7 @@ describe("renderPageInHiddenWindow's log lines", () => {
       onStep: (step) => heard.push(step)
     })
     await expect(render).rejects.toBeInstanceOf(RecaptureTimeout)
-    await expect(render).rejects.toThrow('Recapture timed out after 50ms')
+    await expect(render).rejects.toThrow('Timed out after 0.05 s')
     expect(heard).toEqual(['setup', 'load'])
     expect(logged(info, 'backgroundRenderer.render_completed')).toEqual([])
     const lines = logged(info, 'backgroundRenderer.render_failed')

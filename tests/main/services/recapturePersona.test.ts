@@ -270,7 +270,7 @@ describe('a Background Job under a Persona', () => {
       await expect(verifyCapture(stamped.id)).resolves.toMatchObject({ status: 'verified' })
     })
 
-    it('words the sign-in warning with the stamped label, and keeps the old words with no Persona', async () => {
+    it('words the sign-in warning with the stamped label, and says that a job with no Persona ran signed out', async () => {
       const { renderPage } = renders({ finalUrl: 'https://example.com/login', title: 'Sign in' })
       const svc = makeService(renderPage, { concurrency: 1 })
       const { jobIds: withPersona } = svc.enqueue([{ url: A, caseId }], { personaId })
@@ -281,7 +281,7 @@ describe('a Background Job under a Persona', () => {
         "This may be a sign-in page. Harbor Desk's cookies may have expired or may not cover this site."
       expect(jobOf(withPersona[0]).warning).toBe(warning)
       expect(jobOf(without[0]).warning).toBe(
-        'Page looks like a login wall — the clean background session is not signed in'
+        'This may be a sign-in page. The job used no Persona, so it ran signed out.'
       )
       const stored = events.filter(({ type }) => type === 'stored')
       expect(stored.map((event) => event.warning)).toEqual([warning, jobOf(without[0]).warning])
@@ -401,7 +401,8 @@ describe('a Background Job under a Persona', () => {
   })
 
   describe('a Persona gone when the job starts', () => {
-    const GONE = 'Harbor Desk was deleted before this job started. Nothing was sent to the site.'
+    const GONE =
+      'Harbor Desk was deleted, so this attempt was stopped before it sent anything to the site.'
 
     // A job under the Persona waiting behind a running one, so the Persona can go meanwhile.
     function queuedBehind() {
@@ -477,7 +478,34 @@ describe('a Background Job under a Persona', () => {
       expect(jobOf(id)).toMatchObject({
         state: 'skipped',
         failureKind: 'persona-gone',
-        error: 'This Persona was deleted before this job started. Nothing was sent to the site.'
+        error:
+          "This job's Persona is no longer in the database, so this attempt was stopped before it sent anything to the site."
+      })
+    })
+
+    // The first attempt had reached the site, so the row may speak only for the second.
+    it('says only that this attempt sent nothing when a failed job is retried', async () => {
+      const { renderPage, hold, rendering, fail, calls } = renders()
+      hold()
+      const svc = makeService(renderPage)
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(rendering).toEqual([A]))
+      fail(A, new Error('the page crashed'))
+      await svc.idle()
+      expect(jobOf(id)).toMatchObject({ state: 'failed', attempts: 1 })
+
+      softDeletePersona(personaId)
+      expect(svc.retry({ jobId: id })).toEqual({ retried: 1 })
+      await svc.idle()
+
+      expect(calls.map(({ url }) => url)).toEqual([A])
+      expect(jobOf(id)).toMatchObject({
+        state: 'skipped',
+        failureKind: 'persona-gone',
+        attempts: 2,
+        error: GONE
       })
     })
   })
@@ -677,7 +705,7 @@ describe('a Background Job under a Persona', () => {
       await svc.idle()
 
       const reason =
-        "Harbor Desk's session could not be reset after an earlier render, so this job did not start. Nothing was sent to the site. Restart Birdbrain to capture with Harbor Desk again."
+        "Harbor Desk's session could not be reset after an earlier render, so this attempt was stopped before it sent anything to the site. Restart Birdbrain to capture with Harbor Desk again."
       for (const id of [later, failed]) {
         expect(jobOf(id)).toMatchObject({
           state: 'skipped',
@@ -727,17 +755,41 @@ describe('a Background Job under a Persona', () => {
 
       expect(order).toEqual(['clear with 0 rendering, job cancelled', 'queued job queued'])
       const stopped =
-        'Harbor Desk was deleted while this job was rendering, so the job was stopped. Nothing was stored.'
+        'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
       expect(jobOf(running)).toMatchObject({ state: 'cancelled', error: stopped })
       // The job that waited starts once the delete is done, and finds its Persona gone.
       expect(jobOf(queued)).toMatchObject({ state: 'skipped', failureKind: 'persona-gone' })
       expect(calls.map(({ url }) => url)).toEqual([A])
       expect(skipReasons()).toEqual([
         stopped,
-        'Harbor Desk was deleted before this job started. Nothing was sent to the site.'
+        'Harbor Desk was deleted, so this attempt was stopped before it sent anything to the site.'
       ])
       expect(listCaptures(caseId)).toEqual([])
       expect(getPersona(personaId)).toBeUndefined()
+    })
+
+    it('does not say the Persona was deleted when the deletion fails after it stopped the job', async () => {
+      const { renderPage, hold, rendering } = renders()
+      hold()
+      const svc = makeService(renderPage)
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(rendering).toEqual([A]))
+
+      const failure = new Error('the session could not be cleared')
+      await expect(svc.withPersonaStopped(personaId, () => Promise.reject(failure))).rejects.toBe(
+        failure
+      )
+      await svc.idle()
+
+      expect(jobOf(id)).toMatchObject({
+        state: 'cancelled',
+        error:
+          'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
+      })
+      expect(getPersona(personaId)).toMatchObject({ id: personaId, label: 'Harbor Desk' })
+      expect(listCaptures(caseId)).toEqual([])
     })
 
     it('lets a job whose render had returned its page store its Capture with the stamp first', async () => {
@@ -832,7 +884,7 @@ describe('a Background Job under a Persona', () => {
       expect(jobOf(id)).toMatchObject({
         state: 'failed',
         failureKind: 'timeout',
-        error: 'Recapture timed out after 40ms'
+        error: 'Timed out after 0.04 s'
       })
       expect(clear).toHaveBeenCalledTimes(1)
     })

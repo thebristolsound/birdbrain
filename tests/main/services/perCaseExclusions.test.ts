@@ -411,7 +411,7 @@ describe('per-case auto-capture exclusions (#400)', () => {
 
     const skipped = captureEvents.filter((e) => e.type === 'skipped')
     expect(skipped).toHaveLength(1)
-    expect(skipped[0].skipReason).toBe('Blacklisted: caseonly.com')
+    expect(skipped[0].skipReason).toBe('Ignored by your rule caseonly.com')
     expect(skipped[0].source).toBe('manual')
   })
 

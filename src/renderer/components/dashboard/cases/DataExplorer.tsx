@@ -72,12 +72,14 @@ import {
   type IndicatorCategoryNode
 } from '@renderer/components/data/dataTreeModel'
 import {
+  countUnfinishedChecks,
   exhibitLabel,
   filterRows,
   integrityCounts,
   rowsForNode,
   stripBreadcrumb,
   toArtifactRow,
+  VERIFY_DID_NOT_COMPLETE,
   type CaptureFacts,
   type RowContext
 } from '@renderer/components/data/dataTableModel'
@@ -94,11 +96,11 @@ function nodeTitle(key: DataNodeKey, rows: InventoryRow[]): { title: string; sub
   if (key === 'staging') return { title: 'Staging', subtitle: '' }
   if (key === 'views' || key === 'file-types') return { title: 'File types', subtitle: '' }
   if (key === 'results') return { title: 'Results', subtitle: '' }
-  if (key === 'keyword-hits') return { title: 'Keyword hits', subtitle: '' }
+  if (key === 'keyword-hits') return { title: 'Selector matches', subtitle: '' }
   if (key === 'integrity-exceptions') return { title: 'Integrity exceptions', subtitle: '' }
-  if (key === 'manifest-ledger') return { title: 'Manifest ledger', subtitle: '' }
+  if (key === 'manifest-ledger') return { title: 'Manifest', subtitle: '' }
   if (key === 'unreviewed') return { title: 'Unreviewed captures', subtitle: '' }
-  if (key.startsWith('keyword:')) return { title: 'Keyword hit', subtitle: '' }
+  if (key.startsWith('keyword:')) return { title: 'Selector matches', subtitle: '' }
   if (key.startsWith('kind:')) return { title: kindLabel(key.slice('kind:'.length)), subtitle: '' }
   if (key.startsWith('file-type:')) return { title: key.slice('file-type:'.length), subtitle: '' }
   if (key.startsWith('exhibit:')) {
@@ -116,6 +118,18 @@ function nodeTitle(key: DataNodeKey, rows: InventoryRow[]): { title: string; sub
       : { title: 'Derived File', subtitle: '' }
   }
   return { title: key, subtitle: '' }
+}
+
+// The empty Integrity Exceptions table. The first sentence speaks of verified
+// rows only: a result found earlier can be forgotten when the screen is left,
+// so the list cannot speak for rows that are not verified now. A check that did
+// not finish takes its row out of the exceptions without clearing it, so the
+// message counts those Exhibits.
+function noExceptionsMessage(unfinishedChecks: number): string {
+  const verified = 'No exceptions among the verified rows.'
+  if (unfinishedChecks === 0) return verified
+  const count = unfinishedChecks === 1 ? '1 Exhibit' : `${unfinishedChecks} Exhibits`
+  return `${verified} A check did not finish for ${count}.`
 }
 
 // Module-level so `useQueries` sees one `combine` and keeps its result stable
@@ -224,7 +238,7 @@ export function DataExplorer() {
   const indicatorCategories = categoriesRead.data ?? NO_CATEGORIES
   // These cost the rail its rows or counts and not the screen, so they show above the tree.
   const railFailure = failedRead(
-    ['indicator categories', categoriesRead],
+    ['Extracted Data categories', categoriesRead],
     ['selectors', selectorsRead],
     ['selector match counts', matchCountsRead]
   )
@@ -294,6 +308,10 @@ export function DataExplorer() {
     [captureFacts, verifications, keywordMatches]
   )
   const buckets = useMemo(() => integrityCounts(rows, context), [rows, context])
+  const unfinishedChecks = useMemo(
+    () => countUnfinishedChecks(rows, verifications),
+    [rows, verifications]
+  )
 
   const tree = useMemo(
     () =>
@@ -420,7 +438,7 @@ export function DataExplorer() {
         caseId,
         kind: row?.entity === 'exhibit' ? row.kind : 'unknown',
         status: 'unsupported',
-        reason: 'Verify did not complete'
+        reason: VERIFY_DID_NOT_COMPLETE
       })
     },
     [rows, caseId, recordVerification]
@@ -474,14 +492,14 @@ export function DataExplorer() {
       return next
     })
   }, [])
-  // Counts rail clicks so the Indicators view can leave search mode even when
+  // Counts rail clicks so the Extracted Data view can leave search mode even when
   // the click re-picks the node already selected.
   const [railPicks, setRailPicks] = useState(0)
   const pickFromRail = useCallback(
     (key: DataNodeKey) => {
       selectNode(key)
       setRailPicks((picks) => picks + 1)
-      // The Indicators group's view asks for a category from the rail, so a
+      // The Extracted Data group's view asks for a category from the rail, so a
       // pick of the group opens it to show its categories (#2346).
       if (key === 'indicators') setExpandedKeys(['indicators'], true)
     },
@@ -680,7 +698,7 @@ export function DataExplorer() {
     ) {
       tabs.push({
         id: 'ledger',
-        label: 'Manifest Ledger',
+        label: 'Manifest',
         hint: `${snapshot.entries.length} entries`,
         content: (
           <ManifestLedgerTab
@@ -881,12 +899,14 @@ export function DataExplorer() {
                   <ManifestLedgerView snapshot={snapshot} actions={ledgerActions} />
                 ) : snapshotFailed ? (
                   <ReadFailed
-                    what="the ledger"
+                    what="the Manifest"
                     error={snapshotError}
                     onRetry={() => void refetchSnapshot()}
                   />
                 ) : (
-                  <div className="p-9 text-center text-xs text-text-faint">Loading the ledger…</div>
+                  <div className="p-9 text-center text-xs text-text-faint">
+                    Loading the Manifest…
+                  </div>
                 )
               ) : keywordFailure ? (
                 <ReadFailed {...keywordFailure} />
@@ -918,8 +938,8 @@ export function DataExplorer() {
                     emptyMessage={
                       node === 'staging'
                         ? 'Nothing in the pool.'
-                        : node === 'integrity-exceptions'
-                          ? 'No exceptions among the verified rows.'
+                        : node === 'integrity-exceptions' && !query.trim()
+                          ? noExceptionsMessage(unfinishedChecks)
                           : keywordSelectorId && keywordRead.isFetching
                             ? 'Loading matches…'
                             : query

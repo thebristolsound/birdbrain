@@ -41,7 +41,7 @@ import type { ImageSourcePinning, ScreenshotRecord } from '../../packages/captur
 import type { PdfOutcome } from '../../packages/capture-finish/pdf'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { ScrollToLoadRecord } from '@shared/schemas'
-import type { CaptureEvent, ConsentSuppression } from '@shared/types'
+import type { CaptureEvent, ConsentSuppression, HashVerification } from '@shared/types'
 import type {
   BackgroundJobPhase,
   BackgroundJobView,
@@ -118,7 +118,7 @@ export type RenderPage = (
 // line can tell a timeout from a render that threw.
 export class RecaptureTimeout extends Error {
   constructor(ms: number) {
-    super(`Recapture timed out after ${ms}ms`)
+    super(`Timed out after ${ms / 1000} s`)
     this.name = 'RecaptureTimeout'
   }
 }
@@ -138,23 +138,28 @@ export class PersonaSessionUnusable extends Error {
 
 export const CANCELLED_JOB_ERROR = 'Cancelled'
 
-// What the Operator reads when a Persona stops a job. The first two and the warning are the
-// accepted drawing's sentences (#1499, "Design input", frames 3 and 9); a Persona id that names
-// no row has no label to give them.
+// What the Operator reads when a Persona stops a job. The first and the warning are the accepted
+// drawing's sentences (#1499, "Design input", frames 3 and 9); a Persona id that names no row has
+// no label to give them.
 const UNNAMED_PERSONA = 'This Persona'
 
 export const personaDeletedAtEnqueue = (label = UNNAMED_PERSONA): string =>
   `${label} was deleted, so nothing was queued. Choose another Persona or none, then capture again.`
 
-export const personaDeletedBeforeStart = (label = UNNAMED_PERSONA): string =>
-  `${label} was deleted before this job started. Nothing was sent to the site.`
+// An earlier attempt of the same job may have reached the site, so this one speaks for itself only.
+// A deleted Persona keeps its row and label; an id with no row is one a restored database lacks.
+export const personaDeletedBeforeStart = (label?: string): string =>
+  label === undefined
+    ? "This job's Persona is no longer in the database, so this attempt was stopped before it sent anything to the site."
+    : `${label} was deleted, so this attempt was stopped before it sent anything to the site.`
 
-// Requests had gone out by then, so this row does not say that nothing was sent.
+// Requests had gone out by then, so this row does not say that nothing was sent. The deletion can
+// still fail, and a restore that drops the Persona stops the job the same way.
 export const personaDeletedDuringRender = (label: string): string =>
-  `${label} was deleted while this job was rendering, so the job was stopped. Nothing was stored.`
+  `This job was stopped because ${label} was being deleted or was no longer in the database. Nothing was stored.`
 
 export const personaSessionUnusable = (label: string): string =>
-  `${label}'s session could not be reset after an earlier render, so this job did not start. Nothing was sent to the site. Restart Birdbrain to capture with ${label} again.`
+  `${label}'s session could not be reset after an earlier render, so this attempt was stopped before it sent anything to the site. Restart Birdbrain to capture with ${label} again.`
 
 export const personaSignInWarning = (label: string): string =>
   `This may be a sign-in page. ${label}'s cookies may have expired or may not cover this site.`
@@ -355,6 +360,21 @@ function canonicalizeUrl(raw: string): string {
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
 
+// The words getProvenanceColor.ts shows for each status.
+const LINK_SOURCE_STATUS: Record<Exclude<HashVerification['status'], 'verified'>, string> = {
+  tampered: 'Changed since capture',
+  'chain-broken': 'Chain broken',
+  missing: 'Missing',
+  legacy: 'Legacy HTML',
+  'verifier-too-old': 'Verifier too old'
+}
+
+// `verified` arrives here only when the bytes match the row and not the entry read before them.
+export const linkSourceRefusal = (status: HashVerification['status']): string =>
+  status === 'verified'
+    ? 'Link source does not match its Manifest Entry'
+    : `Link source does not verify (${LINK_SOURCE_STATUS[status]})`
+
 // The link provenance a Capture link job signs (ADR-0040), or why the job is refused. The
 // row only finds the source: Settings -> Database can edit it, so the Content Hash comes
 // from the source's `capture` entry on the chain that verified, bound to this row as the
@@ -399,7 +419,7 @@ async function readLinkSource(
     record: false
   })
   if (status !== 'verified' || computedHash !== contentHash) {
-    return { refused: `Link source does not verify (${status})` }
+    return { refused: linkSourceRefusal(status) }
   }
   // The entry names the source by the id its own entry signs (maintainer ruling, 2026-10-26).
   const signed = { linkedFromCaptureId: parsed.data.captureId, linkedFromContentHash: contentHash }
@@ -606,7 +626,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       })
       return { state: 'cancelled', error }
     }
-    // The job's Persona stops it before anything is sent. It never renders on another session.
+    // The job's Persona stops it before this attempt sends anything. It never renders on another
+    // session.
     const endWithoutPersona = (
       failureKind: 'persona-gone' | 'persona-session',
       error: string
@@ -752,7 +773,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         ? undefined
         : persona
           ? personaSignInWarning(persona.label)
-          : 'Page looks like a login wall — the clean background session is not signed in'
+          : 'This may be a sign-in page. The job used no Persona, so it ran signed out.'
 
       // Admission's last word (#400). `enqueue` could only judge the URL the operator asked
       // for; what gets persisted is `rendered.finalUrl`, so a recapture that redirects into an

@@ -61,10 +61,10 @@ import {
 import { recordedHttpStatus } from '@shared/httpStatus'
 import { formatSnapshotDelta } from '@shared/wayback'
 import type { DrawnByAuthor, ExhibitAnnotations } from '@main/services/reportAnnotations'
-import { sentenceStart, stepRef } from '@main/services/verifyProcedure'
+import { KEY_COMPARISON, sentenceStart, stepRef } from '@main/services/verifyProcedure'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
-  SCREENSHOT_PACKAGE_DIRECTORY,
+  LINEAGE_DIRECTORY,
   TIMESTAMP_PACKAGE_DIRECTORY
 } from '../../packages/evidence-package-layout/index'
 import {
@@ -605,16 +605,21 @@ interface ReportContext {
 
 /**
  * The export's verification result, counted ONCE over the rows both the cover
- * and the chain-of-custody section print (the #611 pattern the certification
- * already follows). Two derivations is what let the cover say "4 / 4 integrity
- * verified · produced by the verification run recorded under Chain of custody"
- * over a custody section that said "1 of 1 verified" — or, on a selection of
- * committed Exhibits alone, "No verification was run for this export."
+ * and the "Manifest reference" section print (the #611 pattern the certification
+ * already follows). Two derivations is what let the cover say 4 / 4, produced by
+ * the verification run recorded in that section, over a section that said 1 of
+ * 1 — or, on a selection of committed Exhibits alone, "No verification was run
+ * for this export." Counted by the status of each verification result of this
+ * export, never by the printed label, so rewording a label cannot change a figure.
  */
 function verificationTally(ctx: ReportContext): { verified: number; total: number; ran: boolean } {
   const rows = exhibitRows(ctx)
   return {
-    verified: rows.filter((row) => row.view.integrity.label === 'Verified').length,
+    verified: rows.filter((row) => {
+      const verification =
+        row.entity === 'capture' ? row.view.verification : row.view.exhibit.verification
+      return verification?.status === 'verified'
+    }).length,
     total: rows.length,
     ran:
       ctx.data.verifications.length > 0 ||
@@ -805,9 +810,10 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
       captureId,
       verification,
       integrity: integrityView(verification, capture),
-      time: { basis: trustedTime.trustedTime, ...trustedTimeView(trustedTime) },
+      time: { basis: trustedTime.trustedTime, ...trustedTimeView(trustedTime, isPackage) },
       entrySignature: entrySignatureView(
-        data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry'
+        data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry',
+        isPackage
       ),
       screenshot: data.screenshots.get(capture.id),
       annotations: data.annotations.get(capture.id) ?? NO_ANNOTATIONS,
@@ -835,11 +841,21 @@ function buildFileExhibits(data: ReportData, options: ExportOptions): FileExhibi
       citation: exhibit.exhibitNumber > 0 ? exhibit.citation : '',
       exhibit,
       integrity: exhibitIntegrityView(exhibit),
-      time: { basis: exhibit.trustedTime.trustedTime, ...trustedTimeView(exhibit.trustedTime) },
-      entrySignature: entrySignatureView(exhibit.entrySignature),
+      time: {
+        basis: exhibit.trustedTime.trustedTime,
+        ...trustedTimeView(exhibit.trustedTime, isPackage)
+      },
+      entrySignature: entrySignatureView(exhibit.entrySignature, isPackage),
       contentMissing: isPackage && exhibit.packagedPath === null
     }))
 }
+
+// What a `chain-broken` result shows. The status is also given before the bytes are compared, and
+// for an exhibit whose entry does not match, so it says nothing about the bytes.
+const CHAIN_BROKEN_DETAIL =
+  'The Manifest chain did not verify, or the check found no entry in it that matches this ' +
+  "exhibit, so this result does not show the exhibit's place in the chain. It does not say " +
+  'whether the stored bytes changed.'
 
 /**
  * Integrity for a committed Exhibit, worded as the Capture axis is and folded
@@ -857,26 +873,23 @@ function exhibitIntegrityView(exhibit: ExportFileExhibit): StateView {
         'statement is made here.'
     }
   }
-  const at = exhibit.manifestIndex !== null ? ` at manifest entry #${exhibit.manifestIndex}` : ''
+  const at = exhibit.manifestIndex !== null ? `, #${exhibit.manifestIndex}` : ''
   switch (verification.status) {
     case 'verified':
       return {
-        label: 'Verified',
-        detail: `The stored bytes recompute to the digest the manifest chain records${at}.`
+        label: 'Matches the recorded hash',
+        detail: `The stored file matches the hash in its Manifest Entry${at}, and the Manifest chain reconciles.`
       }
     case 'tampered':
       return {
         label: 'Changed since capture',
-        detail:
-          'The stored bytes no longer recompute to the digest recorded for this exhibit. It ' +
-          'must not be relied upon.'
+        detail: 'The stored file no longer matches the hash recorded for this exhibit.'
       }
     case 'chain-broken':
       return {
         label: 'Chain broken',
         detail:
-          `The manifest chain does not reconcile${at}, so sequence and custody cannot be ` +
-          `demonstrated for this exhibit.` +
+          CHAIN_BROKEN_DETAIL +
           (verification.reason ? ` Reported reason: ${verification.reason}.` : '')
       }
     case 'missing':
@@ -905,7 +918,6 @@ function exhibitIntegrityView(exhibit: ExportFileExhibit): StateView {
 function integrityView(verification: HashVerification | undefined, capture: Capture): StateView {
   const status = verification?.status ?? capture.lastVerifiedStatus
   const at = verification?.manifestIndex ?? capture.manifestIndex
-  const entry = at !== undefined ? ` at manifest entry #${at}` : ''
 
   if (!verification) {
     return {
@@ -919,29 +931,35 @@ function integrityView(verification: HashVerification | undefined, capture: Capt
   switch (status) {
     case 'verified':
       return {
-        label: 'Verified',
-        detail: `The stored bytes recompute to the recorded digest and the manifest chain reconciles${entry}.`
+        label: 'Matches the recorded hash',
+        detail:
+          at !== undefined
+            ? 'The stored page matches the hash recorded for this capture, and Manifest Entry ' +
+              `#${at} records the same hash. Each other file that entry names matches the hash ` +
+              'it records for that file. The Manifest chain reconciles.'
+            : 'The stored page matches the hash recorded for this capture. The case record names ' +
+              'no Manifest Entry for this capture and the check did not look for one, so that ' +
+              "hash is the case record's own, and the capture's other files were not checked."
       }
     case 'tampered':
       return {
         label: 'Changed since capture',
         detail:
-          'The stored bytes no longer recompute to the recorded digest. This capture must not ' +
-          'be relied upon.' +
+          'A stored file of this capture no longer matches the hash recorded for it.' +
           (verification.reason ? ` Reported reason: ${verification.reason}.` : '')
       }
     case 'chain-broken':
       return {
         label: 'Chain broken',
         detail:
-          `The stored bytes recompute to the recorded digest, but the manifest chain does not ` +
-          `reconcile${entry}. Sequence and custody cannot be demonstrated for this entry.`
+          CHAIN_BROKEN_DETAIL +
+          (verification.reason ? ` Reported reason: ${verification.reason}.` : '')
       }
     case 'missing':
       return {
         label: 'Absent',
         detail:
-          'The stored artefact could not be read at verification time. This row is retained ' +
+          'The stored artifact could not be read at verification time. This row is retained ' +
           'rather than removed so that the gap is visible.'
       }
     case 'legacy':
@@ -971,40 +989,48 @@ function integrityView(verification: HashVerification | undefined, capture: Capt
 }
 
 // Stated per exhibit because it is not uniform across a chain: a case older
-// than the signing feature carries both kinds, and presenting the unsigned ones
-// as plain "Verified" lets a reader infer a guarantee no entry gives them
-// (#581). Absence is legitimate here — it is not a finding of tampering.
-function entrySignatureView(status: EntrySignatureStatus): StateView {
+// than the signing feature carries both kinds, and showing the unsigned ones
+// only by their integrity result lets a reader infer a guarantee no entry gives
+// them (#581). The status says whether the field is there, not whether it verifies.
+function entrySignatureView(status: EntrySignatureStatus, packaged: boolean): StateView {
   switch (status) {
     case 'signed':
       return {
         label: 'Present',
         detail:
-          'The manifest entry for this capture carries an RSA signature over its entry ' +
-          'hash, verifiable against the enclosed public key.'
+          'The Manifest Entry for this exhibit has a signature field. Birdbrain signs an entry ' +
+          'with RSA over its Entry Hash. This row says only that the field is present, not that ' +
+          `the signature verifies. VERIFY.md${
+            packaged ? '' : ', in an Evidence Package exported from this Case,'
+          } gives the check and the key to use.`
       }
     case 'unsigned-legacy':
       return {
-        label: 'Absent (pre-signing tool version)',
+        label: 'Absent',
         detail:
-          'This entry was written before per-entry signing existed, so it carries no ' +
-          'signature. It is covered by chain linkage and by any timestamp appended later, ' +
-          'and by nothing else. This is expected for an older entry, not a sign of alteration.'
+          "No per-entry signature covers this exhibit's Manifest Entry. An entry written before " +
+          'per-entry signing has none. An entry whose schema version requires a signature fails ' +
+          'the check of the Manifest chain without one.'
       }
     case 'no-entry':
       return {
-        label: 'No manifest entry',
+        label: 'No Manifest Entry found',
         detail:
-          'No entry for this capture was found in the chain, so there is no signature to ' +
-          'report and no chain position to cite.'
+          'This report found no Manifest Entry for this exhibit, so it has no signature to report.'
       }
   }
 }
 
+// Where a time printed without a token comes from. An exhibit another member or an imported Case
+// recorded was timed on another computer, so this never calls it this Operator's clock.
+const RECORDED_TIME_BASIS =
+  'The time shown is the one in the case record, which Birdbrain takes from the clock of the ' +
+  'computer that records an exhibit. This report gives no independent corroboration of that time.'
+
 // Labels and the token-fallback phrases come from the shared disclosure
 // vocabulary so this report and the per-capture PDF cover name each axis value
 // identically; the explanatory detail is this artifact's own.
-function trustedTimeView(resolved: TrustedTimeResult): StateView {
+function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateView {
   const label = trustedTimeLabel(resolved)
   switch (resolved.trustedTime) {
     case 'rfc3161': {
@@ -1013,9 +1039,12 @@ function trustedTimeView(resolved: TrustedTimeResult): StateView {
       return {
         label,
         detail:
-          `${who} asserts that the capture content digest existed no later than ` +
-          `${when ?? TRUSTED_TIME_UNRECORDED_STAMPED_AT}. The token attests to the ` +
-          'digest only; it says nothing about what the page contained or who published it.'
+          `The retained token states, as the assertion of ${who}, that this exhibit's Content ` +
+          `Hash existed no later than ${when ?? TRUSTED_TIME_UNRECORDED_STAMPED_AT}. This report ` +
+          `has not checked the authority's signature; VERIFY.md ${stepRef(6)}${
+            packaged ? '' : ', in an Evidence Package exported from this Case,'
+          } gives that check. The token dates the hashed bytes only. It does not show where they ` +
+          'came from or who published them.'
       }
     }
     case 'pending':
@@ -1030,17 +1059,17 @@ function trustedTimeView(resolved: TrustedTimeResult): StateView {
         // manifest, so a flat "no token is recorded" would be the wrong claim
         // for that capture.
         detail:
-          "No RFC 3161 token attesting this capture's content digest is recorded; the " +
-          'manifest does not state whether one was ever requested. The capture time shown ' +
-          "is the operator's local system clock and carries no independent corroboration."
+          "No RFC 3161 token attesting this exhibit's Content Hash is recorded; the Manifest " +
+          'does not state whether one was ever requested. ' +
+          RECORDED_TIME_BASIS
       }
     case 'none':
     default:
       return {
         label,
         detail:
-          'No RFC 3161 token is retained for this capture. The capture time shown is the ' +
-          "operator's local system clock and carries no independent corroboration."
+          "No RFC 3161 token attesting this exhibit's Content Hash is retained. " +
+          RECORDED_TIME_BASIS
       }
   }
 }
@@ -1049,6 +1078,12 @@ function trustedTimeView(resolved: TrustedTimeResult): StateView {
 // Modules
 // ---------------------------------------------------------------------------
 
+// KEY_COMPARISON for a report exported on its own, which encloses no key and no package.
+const STANDALONE_KEY_COMPARISON = `An Evidence Package encloses <code>signing-public-key.pem</code>, and
+    anyone who rewrites that package can enclose a key of their own. Compare its SHA-256 with the
+    SHA-256 of the same file obtained from the Operator outside that package. The Key fingerprint
+    shown in the app is computed differently and will not match it.`
+
 export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   cover: {
     id: 'cover',
@@ -1056,7 +1091,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     render: (ctx) => {
       const { data, exhibits, fileExhibits, options } = ctx
       // Counted over every kind the package holds (ADR-0023): a tally that
-      // covered captures only would report "2 / 2 integrity verified" over a
+      // covered captures only would report 2 / 2 matching the recorded hash over a
       // package that also encloses an altered attachment.
       const rows = exhibitRows(ctx)
       const { verified, total, ran: verificationRan } = verificationTally(ctx)
@@ -1102,7 +1137,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     ${field('Report generated', mono(`${isoUtc(data.exportTimestamp)} (${local(data.exportTimestamp)})`))}
   </div>
 
-  <p class="eyebrow spaced">Custody</p>
+  <p class="eyebrow spaced">Operator and tool</p>
   <div class="field-grid rule-top">
     ${field('Operator (self-asserted)', esc(operatorLine(data)))}
     ${field('Installation identifier', mono(esc(data.installationId)))}
@@ -1120,7 +1155,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
           )
         : field(
             'Manifest head at generation',
-            'Not available — the case manifest could not be read when this report was generated.',
+            'Not available: the Manifest holds no entry, or this export could not read its last line.',
             true
           )
     }
@@ -1148,8 +1183,8 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     <div class="tally">
       ${
         verificationRan
-          ? tally(`${verified} / ${total}`, 'Integrity verified')
-          : tally(`0 / ${total}`, 'Integrity verified')
+          ? tally(`${verified} / ${total}`, 'Marked “Matches the recorded hash”')
+          : tally(`0 / ${total}`, 'Marked “Matches the recorded hash”')
       }
       ${tally(`${stamped} / ${total}`, 'RFC 3161 trusted time')}
       ${packaged ? tally(`${archived} / ${exhibits.length}`, 'Page archive present') : ''}
@@ -1157,11 +1192,12 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     </div>
     <p class="box-note">${
       verificationRan
-        ? 'The integrity count is produced by the verification run recorded under “Chain of custody”.'
-        : '<strong>No verification was run for this export</strong>, so no capture is counted as integrity verified; the figure is not a finding of failure. The trusted-time count is read from the manifest rather than recomputed.'
+        ? 'The integrity count is produced by the verification run recorded under “Manifest reference”.'
+        : '<strong>No verification was run for this export</strong>, so no exhibit is counted as matching its recorded hash; the figure is not a finding of failure. The trusted-time count is read from the manifest rather than recomputed.'
     } Identity fields above are entered by the operator and are not authenticated by
-    Birdbrain. This report attests to the integrity and timing of stored bytes only — never to
-    the truthfulness of the captured content.${
+    Birdbrain. This report states what Birdbrain recorded and the result of each check it ran.
+    It does not show that the captured content is true, and the Manifest does not constrain the
+    Operator, who holds this installation's signing key.${
       packaged
         ? ''
         : ' This document was exported on its own; the captures it describes are not enclosed with it.'
@@ -1175,7 +1211,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     id: 'contents',
     title: 'Contents',
     render: (ctx) => {
-      const { included, options, data } = ctx
+      const { included, options } = ctx
       const listed = included.filter((id) => id !== 'cover' && id !== 'contents')
       if (listed.length === 0) return null
       const rows = listed
@@ -1201,31 +1237,13 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   <h2>Contents</h2>
   <div class="rule-medium"></div>
   <ol class="toc">${rows}</ol>
-  <p class="fine">Page numbers are supplied by the printing engine rather than written into this
-  file, so that a printed copy can never disagree with its own index. Sections and exhibits are
-  listed in document order.</p>
+  <p class="fine">Any page numbers come from the program that printed this report. Sections and
+  exhibits are listed in document order.</p>
   ${
     isPackagedExport(options)
-      ? `<p class="fine">Companion files in this evidence package: <code>evidence.json</code>,
-  <code>manifest.jsonl</code>, <code>certification.html</code>,
-  <code>signing-public-key.pem</code>, <code>tsa-intermediates.pem</code>,${
-    data.tsaTrustAnchorBundled ? ' <code>tsa-root.pem</code>,' : ''
-  } <code>VERIFY.md</code>, <code>verify.sh</code>,
-  and the <code>${CAPTURE_PACKAGE_DIRECTORY}/</code>, <code>${SCREENSHOT_PACKAGE_DIRECTORY}/</code> and <code>${TIMESTAMP_PACKAGE_DIRECTORY}/</code>
-  directories${
-    ctx.fileExhibits.length > 0
-      ? `, plus the enclosed bytes of every other exhibit under ${[
-          ...new Set(
-            ctx.fileExhibits
-              .map((e) => (e.exhibit.packagedPath ?? '').split('/')[0])
-              .filter((dir) => dir.length > 0)
-          )
-        ]
-          .sort()
-          .map((dir) => `<code>${esc(dir)}/</code>`)
-          .join(', ')}`
-      : ''
-  }.</p>`
+      ? `<p class="fine"><code>evidence.json</code> lists every other file in this package with
+  its SHA-256, except <code>export-entry.json</code>. That file is this export's signed Manifest
+  Entry, written after the index; <code>VERIFY.md</code> says how to check it.</p>`
       : `<p class="fine">This is a standalone report, not an evidence package. The stored page
   archives, timestamp tokens, signing key and machine-readable record described in the following
   sections are not enclosed with it; export the case as an evidence package to obtain them.</p>`
@@ -1247,11 +1265,14 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   <dl class="scope rule-top">
     <div class="scope-row">
       <dt>Is attested</dt>
-      <dd>Of each capture <em>whose exhibit records a verified result</em>: that its stored bytes
-      recompute to the recorded SHA-256 digest, and that the digest is bound into an append-only
-      hash-chained manifest. Where a timestamp token is retained, that the digest existed no later
-      than the time asserted by the named RFC 3161 authority. This is asserted per capture and
-      never for the ${isPackagedExport(options) ? 'package' : 'captures described'} as a whole — the exhibit index states the result for each, and any
+      <dd>Of each exhibit marked “Matches the recorded hash”: that its stored page or file matches
+      the SHA-256 recorded for it. Where that result names a Manifest Entry, that the entry
+      records the same Content Hash, in a hash-chained Manifest. Where the exhibit says “RFC 3161
+      token retained”, that the token names this Content Hash and a time. The token states, as the
+      authority's assertion, that the hash existed no later than that time; this report has not
+      checked the authority's signature. This is stated for each exhibit and never for the ${
+        isPackagedExport(options) ? 'package' : 'captures described'
+      } as a whole: the exhibit index gives each result, and any
       capture recorded there as changed since capture, chain-broken, absent, legacy or not
       verified is excluded from this statement.</dd>
     </div>
@@ -1259,21 +1280,24 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       <dt>Is not attested</dt>
       <dd>The truthfulness, authorship or lawfulness of any captured page; the identity of the
       person or entity operating a captured site; and the real-world identity of this tool's
-      operator. Operator name, role and organisation are entered by the operator and are not
-      cryptographically authenticated by Birdbrain.</dd>
+      operator. Operator name, role and organization are entered by the operator and are not
+      cryptographically authenticated by Birdbrain. Nor that the Operator, who holds this
+      installation's signing key, did not write a new, consistent chain. A trusted timestamp rests
+      on the authority that issued it, not on the Operator.</dd>
     </div>
     <div class="scope-row">
       <dt>Corroboration only</dt>
       <dd>Where a TLS certificate chain or a public web-archive record appears in an exhibit it
-      is labelled as corroboration. It was obtained by contacting the origin or the archive
+      is labeled as corroboration. It was obtained by contacting the origin or the archive
       <em>after</em> storage, at the stated retrieval time, and is therefore not bound to the
       captured transaction.</dd>
     </div>
     <div class="scope-row">
       <dt>Clock basis</dt>
-      <dd>Capture times shown without an RFC 3161 token derive from the operator's local system
-      clock and carry no independent corroboration. Every exhibit states which basis applies to
-      it; no capture is presented as timestamped unless a token is retained for it.</dd>
+      <dd>Every capture time shown is the one in the case record. Birdbrain takes it from the clock
+      of the computer that records the capture. A timestamp token states the authority's own time,
+      which the exhibit prints separately. No exhibit is presented as timestamped unless a token
+      is retained for it.</dd>
     </div>
   </dl>
 </section>`
@@ -1286,17 +1310,26 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
 <section class="sheet">
   <h2>Method of capture and preservation</h2>
   <div class="rule-medium"></div>
-  <p>Each page was captured as a self-contained MHTML archive, so that the HTML, stylesheets,
-  scripts and images served at capture time are preserved together in one file rather than
-  re-fetched at reading time. The captured bytes were hashed with SHA-256 immediately on
-  storage.</p>
-  <p>Each digest was appended to a per-case manifest as a single-line entry containing the entry
-  index, the previous entry's hash and the hash of the entry itself. Because every entry commits
-  to its predecessor, altering a capture or removing, reordering or editing a manifest line
-  breaks the chain at that point and is detectable by recomputation.</p>
-  <p>Where trusted time is enabled, the capture content digest — not the page content — was
-  submitted to an RFC 3161 Time-Stamping Authority, and the returned token was retained beside
-  the capture${
+  <p>Each page was saved as an MHTML archive, so the page's HTML and the stylesheets and images the
+  browser had loaded are kept together in one file rather than fetched again at reading time. A
+  Capture made by an older version may be an HTML page instead; its exhibit says so. The saved page
+  was hashed with SHA-256 when it was stored. A Capture can also hold a screenshot. One that
+  Birdbrain rendered itself, or took in a browser it launched, can also hold a Transaction Record
+  and, unless it was taken without a click, a PDF. Where the Manifest Entry carries an inventory and
+  the Manifest chain verified, the exhibit prints what it records about the files taken, with its
+  reason for a Transaction Record or a PDF that was not.</p>
+  <p>Each exhibit that has a Manifest Entry has its digest recorded there, with the entry index, the
+  previous entry's hash and the hash of the entry itself. The exhibit says when it has none.
+  Editing, removing or reordering a line breaks the chain at that point. Removing lines from the end
+  leaves a shorter chain that still reconciles, which is why the head, where this report has one, is
+  printed below and, in a package, signed into the export entry. A chain rewritten whole with no
+  signatures can also reconcile; its exhibits then show no signature. An entry written since
+  per-entry signing began is signed with the key of the installation that wrote it. The Operator
+  holds this installation's key, so they could write a new, consistent chain. Changing a capture's
+  bytes does not break the chain; hashing the file again and comparing it with the entry finds
+  that.</p>
+  <p>Where an exhibit has an RFC 3161 token, its Content Hash, not its content, was sent to a
+  Time-Stamping Authority and the token it returned was kept${
     isPackagedExport(options)
       ? ` and bundled under <code>${TIMESTAMP_PACKAGE_DIRECTORY}/</code>`
       : ''
@@ -1308,14 +1341,14 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     isPackagedExport(options)
       ? ', so an image reproduced in an exhibit can be matched to the packaged file by name alone'
       : ''
-  }. Where annotations were burned into an exhibit image for legibility, the exhibit says so and
-  the unannotated original remains the stored, digest-anchored copy.</p>
+  }. Where annotations or Redactions are drawn on an exhibit image, the exhibit says so. Drawing
+  them does not change the stored image.</p>
 </section>`
   },
 
   custody: {
     id: 'custody',
-    title: 'Chain of custody and manifest reference',
+    title: 'Manifest reference',
     render: (ctx) => {
       const { data, options } = ctx
       // The same single derivation the cover prints, over the same rows: the
@@ -1325,19 +1358,23 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       const packaged = isPackagedExport(options)
       return `
 <section class="sheet">
-  <h2>Chain of custody and manifest reference</h2>
+  <h2>Manifest reference</h2>
   <div class="rule-medium"></div>
-  <p>Custody of this evidence is recorded in the manifest, not in this document. The values below
-  identify the exact manifest state this report was generated against.</p>
+  <p>The Manifest, with the other members' chains this installation holds in a Shared Case, holds
+  entries Birdbrain wrote for captures, committed files, deletions, timestamps, imports, and
+  exported packages and archives, and each entry names the installation that wrote it. A report
+  exported on its own writes no entry. The Manifest does not record who held the files. A capture
+  made before the Manifest existed has no entry; its exhibit says so. The values below identify the
+  Manifest state this report was generated against.</p>
   <div class="rule-top">
-    ${field('Manifest file', `<code>manifest.jsonl</code> (append-only, hash-chained)`, true)}
+    ${field('Manifest file', `<code>manifest.jsonl</code> (hash-chained)`, true)}
     ${
       data.manifestHead
         ? field('Head entry', mono(`#${data.manifestHead.index}`)) +
           field('Head entry hash (SHA-256, full)', mono(esc(data.manifestHead.entryHash)))
         : field(
             'Head entry',
-            'Not available — the case manifest could not be read when this report was generated.',
+            'Not available: the Manifest holds no entry, or this export could not read its last line.',
             true
           )
     }
@@ -1345,7 +1382,9 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     ${field(
       'Verification run',
       tally.ran
-        ? mono(`${isoUtc(data.exportTimestamp)} · ${tally.verified} of ${tally.total} verified`)
+        ? mono(
+            `${isoUtc(data.exportTimestamp)} · ${tally.verified} of ${tally.total} marked “Matches the recorded hash”`
+          )
         : 'No verification was run for this export.'
     )}
   </div>
@@ -1384,7 +1423,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     detectable — while the enclosed page archives, screenshots and exhibits cover only the
     selection. Captures the chain records but this package does not enclose are accounted for by
     the signed export entry (<code>export-entry.json</code>), which records the selected capture
-    identifiers; their absence is designed behaviour, not a gap.`
+    identifiers; their absence is designed behavior, not a gap.`
         : ''
     }</p>
   </div>`
@@ -1423,7 +1462,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   ${
     packaged
       ? `<div class="note">
-    <p class="note-title">Disclosed ordering artefact</p>
+    <p class="note-title">Disclosed ordering artifact</p>
     <p>This export's own entry is appended to the live case manifest after the package contents
     are assembled, so the bundled copy of <code>manifest.jsonl</code> ends one entry earlier than
     the live case manifest. That trailing entry is enclosed beside it as
@@ -1435,9 +1474,9 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   <div class="note">
     <p class="note-title">Where the package hash lives</p>
     <p>The package hash is deliberately absent from this report: report.html is itself one of the
-    hashed artefacts, so printing the hash here could not be self-consistent. It is recorded in
+    hashed artifacts, so printing the hash here could not be self-consistent. It is recorded in
     the signed export entry — enclosed as <code>export-entry.json</code> and appended to the live
-    case manifest — and can be recomputed from the artefact list in
+    case manifest — and can be recomputed from the artifact list in
     <code>evidence.json</code>.</p>
   </div>`
       : `<div class="note">
@@ -1508,22 +1547,20 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       // Folded out of the rows above rather than read from data.preflight, like
       // the cover tally: a disclosure counted from a second source can go silent
       // while the rows it disclaims still say "Local clock only".
-      const pendingCount = all.filter((r) => r.view.time.basis === 'pending').length
-      const noneCount = all.filter((r) => r.view.time.basis === 'none').length
-      const unstamped = pendingCount + noneCount
+      const unstamped = all.filter((r) => r.view.time.basis !== 'rfc3161').length
       const banner =
         unstamped > 0
           ? `<div class="note"><p class="note-title">${unstamped} exhibit${
               unstamped === 1 ? '' : 's'
-            } without trusted time</p><p>${unstamped} exhibit${
-              unstamped === 1 ? '' : 's'
-            } in this ${
+            } without trusted time</p><p>${unstamped} exhibit${unstamped === 1 ? '' : 's'} in this ${
               isPackagedExport(ctx.options) ? 'package' : 'report'
-            } (${pendingCount} eligible for timestamping,
-            ${noneCount} not) carr${unstamped === 1 ? 'ies' : 'y'} no RFC 3161 token. For ${
+            } carr${unstamped === 1 ? 'ies' : 'y'} no RFC 3161 token for ${
+              unstamped === 1 ? 'its' : 'their'
+            } Content Hash. For ${
               unstamped === 1 ? 'it' : 'those'
-            }, the recorded time is the operator's local system clock only. The export was not
-            blocked; the gap is recorded rather than concealed.</p></div>`
+            }, the recorded time is the one in the case record, which Birdbrain takes from the clock
+            of the computer that records an exhibit. This report gives no independent corroboration
+            of that time.</p></div>`
           : ''
       const packaged = isPackagedExport(ctx.options)
 
@@ -1536,10 +1573,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   is printed on that exhibit's page${
     packaged ? ' and in <code>evidence.json</code>' : ''
   }. Exhibit numbers are the
-  ones recorded when each exhibit was committed to the case; they are not positions in this
-  table, and ${
-    packaged ? 'a package covering a selection carries' : 'a report covering a selection may carry'
-  } gaps.</p>
+  ones the Case records. They are not positions in this table and can have gaps.</p>
   ${banner}
   <table class="index">
     <thead>
@@ -1554,12 +1588,14 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
 
   <div class="legend">
     <p class="box-title">How to read the state column</p>
-    ${legendRow('Verified', 'Stored bytes recompute to the recorded digest and the manifest chain reconciles through this entry.')}
-    ${legendRow('Changed since capture', 'Stored bytes no longer recompute to the recorded digest. The capture must not be relied upon.')}
-    ${legendRow('Chain broken', 'Bytes match, but the manifest chain does not reconcile at or before this entry.')}
-    ${legendRow('Absent', 'The stored artefact could not be read at verification time. The row is retained rather than removed.')}
+    ${legendRow('Matches the recorded hash', 'The stored page or file matches the hash recorded for it. The exhibit says whether a Manifest Entry holds that hash too.')}
+    ${legendRow('Changed since capture', 'A stored file no longer matches the hash recorded for it.')}
+    ${legendRow('Chain broken', 'The Manifest chain did not verify, or the check found no entry in it that matches this exhibit. This does not say whether the bytes changed.')}
+    ${legendRow('Absent', 'The stored artifact could not be read at verification time. The row is retained rather than removed.')}
     ${legendRow('Legacy record', 'The capture predates the hash-chained manifest; its digest is recorded but not chain-bound.')}
-    ${legendRow('Local clock', "No RFC 3161 token attesting this capture's content digest is retained; the capture time is the operator's system clock only.")}
+    ${legendRow('Not verified in this export', 'No verification ran for this exhibit, so no result is stated.')}
+    ${legendRow('Not readable by this build', 'The Manifest holds an entry from a newer Birdbrain. This is not a finding of alteration.')}
+    ${legendRow('Local clock', "No RFC 3161 token attesting this exhibit's Content Hash is retained; the recorded time is the one in the case record, which Birdbrain takes from the clock of the computer that records an exhibit.")}
   </div>
 </section>`
     }
@@ -1625,27 +1661,32 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     <code>import</code> entry follows it. <code>VERIFY.md</code> ${stepRef(2)} gives the commands for one
     entry and <code>verify.sh</code> ${stepRef(2)} runs the same check over every signed entry. A key an
     <code>import</code> entry carries is only as trustworthy as that entry's signature, which is
-    checked under the next key along. This binds the entries from the last <code>import</code>
-    entry on to the installation identified on the cover, and each earlier entry only to the key
-    an <code>import</code> entry carries for it, never to any named person.`
-        : `Verify each signed manifest entry against
-    <code>signing-public-key.pem</code>. This binds the entries to the installation identified on
-    the cover — not to any named person.`
-    }</li>
+    checked under the next key along. A pass shows that the holder of the key in
+    <code>signing-public-key.pem</code> signed the entries from the last <code>import</code> entry
+    on, and that the holder of each carried key signed the signed entries checked under it, not
+    who any of them was.`
+        : `Verify each signed entry of <code>manifest.jsonl</code> against
+    <code>signing-public-key.pem</code>. A pass shows that the holder of that key signed the entry,
+    not who that was.`
+    }${
+      data.sharedCase?.chainPaths.length
+        ? ` The chain of another member is checked under that member's key;
+    <code>VERIFY.md</code> ${stepRef('4a')} says how to find it.`
+        : ''
+    } ${isPackagedExport(options) ? KEY_COMPARISON : STANDALONE_KEY_COMPARISON}</li>
     <li><strong>Recompute each entry hash.</strong> For each entry in <code>manifest.jsonl</code>,
     hash its canonical form (the entry without its hash and signature fields, keys sorted) and
     compare the result to the hash the entry records. This catches an edited entry whose
     signature was left in place.</li>
     <li><strong>Check the chain linkage.</strong> Confirm each entry's predecessor hash equals the
-    previous entry's hash and that the indexes count up from 0. The chain must reconcile to the
-    head hash printed under “Chain of custody”.</li>
+    previous entry's hash and that the indexes count up from 0. The chain must reconcile to
+    any head hash printed under “Manifest reference”.</li>
     <li><strong>Bind the content to its manifest entries.</strong> For each capture entry, hash its
-    stored page in <code>${CAPTURE_PACKAGE_DIRECTORY}/</code> and, where the entry records one, its screenshot in
-    <code>${SCREENSHOT_PACKAGE_DIRECTORY}/</code>, which is named by its own digest. Compare each to the hash inside
+    stored page in <code>${CAPTURE_PACKAGE_DIRECTORY}/</code> and, where the entry records them, its screenshot,
+    Transaction Record and PDF. Those three are named by their own SHA-256. Compare each to the hash inside
     that manifest entry, not to <code>evidence.json</code>. Exhibits of other kinds and derived
     files are checked the same way against their own entries. An entry written before entries
-    were signed carries no signature: it is covered by ${stepRef(3, 4)} and by any timestamp
-    checked in ${stepRef(6)}, not by ${stepRef(2)}. An exhibit absent from ${
+    were signed carries no signature, so ${stepRef(2)} does not cover it. An exhibit absent from ${
       isPackagedExport(options) ? 'the' : 'a'
     } package
     is accounted for only by a later deletion entry or by the selection scope in the signed export
@@ -1681,7 +1722,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       ? ''
       : ' that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs'
   }: it hashes the
-  canonical, path-sorted artefact list in <code>evidence.json</code> and compares it to the
+  canonical, path-sorted artifact list in <code>evidence.json</code> and compares it to the
   package hash in that entry.${
     heldNoEvidence(options, data)
       ? ` This package is of a Case that held no evidence, so
@@ -1723,13 +1764,13 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   signature: {
     id: 'signature',
     title: 'Operator statement',
-    // The verified sentence points the operator at the run under "Chain of
-    // custody", so it asks the tally that section and the cover print whether
+    // The verified sentence points the operator at the run under "Manifest
+    // reference", so it asks the tally that section and the cover print whether
     // one ran.
     render: (ctx) => {
       // A standalone report encloses no artefacts for the operator to vouch for.
       const altered = isPackagedExport(ctx.options)
-        ? 'the captures, the manifest or the packaged artefacts'
+        ? 'the captures, the manifest or the packaged artifacts'
         : 'the captures or the manifest'
       return `
 <section class="sheet">
@@ -1739,8 +1780,8 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     verificationTally(ctx).ran
       ? `<p>I generated this report from the Birdbrain case identified on the cover. I have not altered
   ${altered}, and the integrity results reproduced
-  here are those produced by the tool at the verification run recorded under “Chain of
-  custody”.</p>`
+  here are those produced by the tool at the verification run recorded under “Manifest
+  reference”.</p>`
       : `<p>I generated this report from the Birdbrain case identified on the cover. I have not altered
   ${altered}. <strong>No verification was run for this
   export</strong>, so the digests reproduced here are those recorded for each capture rather than
@@ -1872,7 +1913,7 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   // Pinned archive.org references (#401). This is corroboration in exactly the
   // sense the scope section already defines: obtained from a third party after
   // storage, not bound to the captured transaction. What it establishes is
-  // narrower still than the TLS block above — Birdbrain never retrieved the
+  // narrower still than the TLS block above — the exhibit holds no copy of the
   // archived page, so the reference attests to a listing, not to content.
   const waybackCorroboration =
     e.waybackRefs.length > 0
@@ -1883,9 +1924,8 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
       } of this URL as corroboration. ${
         e.waybackRefs.length === 1 ? 'It was' : 'They were'
       } recorded by the Internet Archive, independently of this capture and at the
-      time${e.waybackRefs.length === 1 ? '' : 's'} stated below. Birdbrain did not
-      ${packaged ? 'retrieve, hash or package' : 'retrieve or hash'} the archived content: what follows is a reference to
-      a third party's record, and this ${packaged ? 'package' : 'report'} contains no copy of it. A pinned
+      time${e.waybackRefs.length === 1 ? '' : 's'} stated below. This exhibit holds no copy of the archived content: what
+      follows is a reference to a third party's record. A pinned
       reference establishes that archive.org listed a snapshot at the stated time
       when the operator looked the URL up. It does not establish what the archived
       page contained, nor that the archived page is the page reproduced in this
@@ -1914,7 +1954,11 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   const missingBanner = e.pageArchiveMissing
     ? `<div class="alert">
     <p class="alert-title">Stored page archive not available</p>
-    <p>The MHTML archive for this capture could not be read when this package was assembled. The
+    <p>${
+      c.format === 'mhtml'
+        ? 'The MHTML archive for this capture could not be read when this package was assembled.'
+        : 'This capture was stored as an HTML page by an older version of Birdbrain, and an Evidence Package does not enclose that file.'
+    } The
     metadata below is reproduced from the case record, but the page bytes it describes are not
     present in this package and cannot be independently rehashed. This exhibit is retained rather
     than removed so that the gap is visible.</p>
@@ -1944,11 +1988,7 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
 
   // The head strip restates integrity and clock basis in words, so an exhibit
   // photocopied out of the package still carries its own qualification.
-  const headState = [
-    e.integrity.label,
-    e.time.basis === 'rfc3161' ? 'RFC 3161' : e.time.label,
-    isoUtc(c.timestamp)
-  ].join(' · ')
+  const headState = [e.integrity.label, e.time.label, `recorded ${isoUtc(c.timestamp)}`].join(' · ')
 
   return `
 <section class="sheet exhibit">
@@ -1965,7 +2005,7 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
       <p class="micro-heading first">Record</p>
       ${railRow('Capture identifier', mono(esc(e.captureId)))}
       ${railRow('Captured at', mono(`${isoUtc(c.timestamp)}<br>${local(c.timestamp)} local`))}
-      ${railRow('Capture SHA-256 (full)', mono(esc(c.hash)))}
+      ${railRow('Content Hash (SHA-256)', mono(esc(c.hash)))}
       ${railRow(
         'Integrity at verification',
         `<span class="strong">${esc(e.integrity.label)}</span><span class="sub">${esc(
@@ -1983,7 +2023,7 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
         )}</span>`
       )}
 
-      <p class="micro-heading">Stored artefacts</p>
+      <p class="micro-heading">Stored artifacts</p>
       ${artefacts.map(([l, v]) => railRow(l, mono(v))).join('')}
 
       <p class="micro-heading">Recorded capture environment</p>
@@ -2157,7 +2197,7 @@ function transactionRecordBlock(
     ['Finished with no response, recorded as a request only', record.finishedWithoutResponse],
     [
       launchedBrowser
-        ? 'Responses recorded without their body: every body the launched browser returned as text, which the capture engine does not keep (rulings of 2026-10-17 and 2026-10-26 on durable messages and character sets), and any body over the size budget or not returned by the browser'
+        ? 'Responses recorded without their body: every body the launched browser returned as text, which the capture engine does not keep, and any body over the size budget or not returned by the browser'
         : 'Responses recorded without their body, which was over the size budget or which the browser did not return',
       record.bodiesOmitted
     ],
@@ -2430,7 +2470,7 @@ function derivedFilesBlock(files: ExportDerivedFile[], packaged: boolean): strin
               unverifiedEnclosed === 1 ? 'is' : 'are'
             } enclosed; the ${unverified.length - unverifiedEnclosed} listed below as not enclosed
       could not be read`
-    }; the chain failure is reported under “Chain of custody”.</p>
+    }.</p>
     <ul>${unverified
       .map((derived) => row(derived, derived.packagedPath ?? 'not enclosed'))
       .join('')}</ul>
@@ -2501,8 +2541,8 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
 
   const headState = [
     e.integrity.label,
-    e.time.basis === 'rfc3161' ? 'RFC 3161' : e.time.label,
-    isoUtc(exhibit.committedAt)
+    e.time.label,
+    `recorded ${isoUtc(exhibit.committedAt)}`
   ].join(' · ')
 
   return `
@@ -2523,7 +2563,7 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
         'Committed at',
         mono(`${isoUtc(exhibit.committedAt)}<br>${local(exhibit.committedAt)} local`)
       )}
-      ${railRow('SHA-256 (full)', mono(esc(exhibit.contentHash)))}
+      ${railRow('Content Hash (SHA-256)', mono(esc(exhibit.contentHash)))}
       ${railRow(
         'Integrity at verification',
         `<span class="strong">${esc(e.integrity.label)}</span><span class="sub">${esc(
@@ -2547,7 +2587,7 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
           : 'none — this exhibit is not anchored in the chain'
       )}
 
-      <p class="micro-heading">Stored artefacts</p>
+      <p class="micro-heading">Stored artifacts</p>
       ${artefacts.map(([l, v]) => railRow(l, mono(v))).join('')}
     </aside>
 
@@ -2555,7 +2595,7 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
       ${missingBanner}
       <div class="note">
         <p class="note-title">Supplied to the tool, not captured by it</p>
-        <p>This exhibit is a file the operator committed to the case (recorded origin:
+        <p>This exhibit is a file added to the case (recorded origin:
         ${esc(exhibit.origin)}). Birdbrain did not retrieve it and makes no statement about where
         it came from or what it shows. What is attested is narrower and is stated above: the
         digest of the bytes, the point at which they entered the case, and whether the chain still
@@ -2603,7 +2643,7 @@ export function buildHtmlReport(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Capture report — ${esc(data.caseName)}</title>
-<style>${REPORT_PAGE_CSS}${exhibits.some(hasAnnotations) ? ANNOTATION_CSS : ''}</style>
+<style>${REPORT_PAGE_CSS}${REPORT_ONLY_CSS}${exhibits.some(hasAnnotations) ? ANNOTATION_CSS : ''}</style>
 </head>
 <body>
 ${body}
@@ -2814,6 +2854,14 @@ td.num, th.num { width: 22pt; font-weight: 700; color: var(--ink); }
 `
 
 /**
+ * Apart because the certification prints REPORT_PAGE_CSS and has no exhibit tag, so a rule there
+ * would change the certification's bytes for nothing.
+ */
+const REPORT_ONLY_CSS = `
+.exhibit-tag { white-space: nowrap; }
+`
+
+/**
  * The rules an annotated exhibit adds. Only a report that has one carries them, so the report of
  * a Case with no annotations keeps the bytes it has always had.
  */
@@ -2854,10 +2902,17 @@ padding:0 0.75in;display:flex;justify-content:space-between">
 function sharedCaseBlock(shared: ExportSharedCase, packaged: boolean): string {
   const list = (items: string[]): string =>
     `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`
+  const inLineage = (path: string): boolean => path.startsWith(`${LINEAGE_DIRECTORY}/`)
   const chains = packaged
-    ? ` Each other member's chain is enclosed beside <code>manifest.jsonl</code>${
-        shared.lineage.length > 0 ? ", and each source Case's under <code>lineage/</code>" : ''
-      }, and the package is signed by the exporting member's installation key.`
+    ? `${
+        shared.chainPaths.some((path) => !inLineage(path))
+          ? " The other members' chains this installation holds are enclosed beside <code>manifest.jsonl</code>."
+          : ''
+      }${
+        shared.chainPaths.some(inLineage)
+          ? ` The member chains this installation holds of each Case this one was forked from are enclosed under <code>${LINEAGE_DIRECTORY}/</code>.`
+          : ''
+      } The export entry is signed with the exporting member's installation key.`
     : ''
   const members =
     shared.members.length > 0

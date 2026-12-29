@@ -52,6 +52,7 @@ describe('Shared Case ledger', () => {
     expect(await within(screen.getByTestId('ledger-row-30')).findByText('AR')).toBeTruthy()
     expect(screen.getByTestId('chain-verdict').textContent).toContain('Chain broken')
     expect(screen.queryByText('Verified chain · Seq is the entry index')).toBeNull()
+    expect(screen.getByText("Shows this installation's chain only.")).toBeTruthy()
     expect(
       screen.getByText(
         'The verdict above covers this installation’s chain only. It does not check other ' +
@@ -63,6 +64,16 @@ describe('Shared Case ledger', () => {
       'member-revoke',
       'merge'
     ])
+  })
+
+  it('says why a broken chain lists no signers', async () => {
+    setup(false, true)
+    await screen.findByRole('button', { name: 'AR · 2' })
+    expect(screen.getByTestId('chain-verdict').textContent).toContain('Chain broken')
+    expect(screen.getByTestId('ledger-signers').textContent).toBe(
+      'Signers are listed only for an intact chain.'
+    )
+    expect(screen.queryAllByTestId('ledger-signer')).toHaveLength(0)
   })
 
   it('sorts the secondary timeline by asserted time and prefixes sequence values', async () => {

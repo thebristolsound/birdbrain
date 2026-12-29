@@ -1345,7 +1345,11 @@ export const LOG_CODES = [
   // then chose to start with an empty one.
   'db.startup_missing',
   'db.startup_started_empty',
-  // `isIntactDatabase` (#2403) could not build the replica it reads, or the files changed
+  // A first launch had stopped before its first table (#2391), and this one built the database.
+  'db.startup_first_launch_finished',
+  // Before that build, the log beside the file held bytes, and a copy of it was stored.
+  'db.startup_log_kept',
+  // `databaseContents` (#2403) could not build the replica it reads, or the files changed
   // while it did, and opened the database in place. The entry carries the error.
   'db.intact_check_in_place',
   // Fallback for notify.error() with no explicit code. Its presence in a log

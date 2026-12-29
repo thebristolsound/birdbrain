@@ -29,6 +29,7 @@ import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import {
   RecaptureTimeout,
   createRecaptureService,
+  linkSourceRefusal,
   looksLikeLoginWall,
   redirectedFinalUrl,
   type RenderedPage,
@@ -921,12 +922,12 @@ describe('recapture service', () => {
     ])
     expect(res.accepted).toBe(1)
     expect(res.rejected).toEqual([
-      { url: 'https://secret.example.com/page', reason: 'Blacklisted: secret.example.com' }
+      { url: 'https://secret.example.com/page', reason: 'Ignored by your rule secret.example.com' }
     ])
     const skipped = events.find((e) => e.type === 'skipped')
     expect(skipped?.source).toBe('recapture')
     expect(skipped?.url).toBe('https://secret.example.com/page')
-    expect(skipped?.skipReason).toBe('Blacklisted: secret.example.com')
+    expect(skipped?.skipReason).toBe('Ignored by your rule secret.example.com')
     await svc.idle()
     // Only the permitted URL was ever rendered and stored.
     expect(newCaptures).toHaveLength(1)
@@ -943,7 +944,7 @@ describe('recapture service', () => {
     expect(newCaptures).toHaveLength(0)
     const skipped = events.find((e) => e.type === 'skipped')
     expect(skipped?.url).toBe('https://blocked.example/landing')
-    expect(skipped?.skipReason).toBe('Blacklisted: blocked.example')
+    expect(skipped?.skipReason).toBe('Ignored by your rule blocked.example')
     expect(events.find((e) => e.type === 'stored')).toBeUndefined()
     // Nothing written to the database, and nothing appended to the hash chain:
     // the case directory has no manifest at all, because no entry was ever made.
@@ -1184,7 +1185,7 @@ describe('recapture service', () => {
     await svc.idle()
     expect(newCaptures).toHaveLength(1)
     const stored = events.find((e) => e.type === 'stored')
-    expect(stored?.warning).toMatch(/login/i)
+    expect(stored?.warning).toMatch(/sign-in/i)
   })
 
   // Slice 1 of docs/specs/2026-11-09-batch-capture-throughput-design.md (#2127).
@@ -1339,7 +1340,7 @@ describe('recapture service', () => {
       expect(sanitizeError(error).name).toBe('RecaptureTimeout')
       expect(events.at(-1)).toMatchObject({
         type: 'failed',
-        error: 'Recapture timed out after 50ms'
+        error: 'Timed out after 0.05 s'
       })
     })
 
@@ -1735,7 +1736,7 @@ describe('Capture link jobs (ADR-0040)', () => {
     await expectNothingWritten(before, 1)
     expect(events.at(-1)).toMatchObject({
       type: 'skipped',
-      skipReason: 'Link source does not verify (tampered)'
+      skipReason: 'Link source does not verify (Changed since capture)'
     })
   })
 
@@ -1749,8 +1750,31 @@ describe('Capture link jobs (ADR-0040)', () => {
     await expectNothingWritten(before, 1)
     expect(events.at(-1)).toMatchObject({
       type: 'skipped',
-      skipReason: 'Link source does not verify (tampered)'
+      skipReason: 'Link source does not verify (Changed since capture)'
     })
+  })
+
+  it('skips a source whose stored page file is gone', async () => {
+    const source = await sourceCapture()
+    rmSync(defaultCaptureStore.resolveAbsolute(source.mhtmlPath!))
+    const before = entries().length
+    expect(svc.enqueueLink(linkPayload(source.id)).accepted).toBe(1)
+    await expectNothingWritten(before, 1)
+    expect(events.at(-1)).toMatchObject({
+      type: 'skipped',
+      skipReason: 'Link source does not verify (Missing)'
+    })
+  })
+
+  it.each([
+    ['tampered', 'Link source does not verify (Changed since capture)'],
+    ['chain-broken', 'Link source does not verify (Chain broken)'],
+    ['missing', 'Link source does not verify (Missing)'],
+    ['legacy', 'Link source does not verify (Legacy HTML)'],
+    ['verifier-too-old', 'Link source does not verify (Verifier too old)'],
+    ['verified', 'Link source does not match its Manifest Entry']
+  ] as const)('words the refusal of a source that reads %s', (status, reason) => {
+    expect(linkSourceRefusal(status)).toBe(reason)
   })
 
   // Maintainer ruling, 2026-10-26: the entry names the source by the id the source's own

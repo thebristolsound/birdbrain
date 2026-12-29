@@ -53,7 +53,7 @@ test.describe('Shared Case members screens', () => {
       await page.evaluate((id) => {
         window.location.hash = `/cases/${id}/data`
       }, caseId)
-      await page.getByRole('treeitem', { name: /Manifest Ledger/ }).click()
+      await page.getByRole('treeitem', { name: /^Manifest\s*\d/ }).click()
       await expect(page.getByTestId('ledger-chain-selector')).toBeVisible()
       await page.screenshot({ path: `${SCREENS}/ledger-${theme}.png`, fullPage: true })
       await page.evaluate(() => {

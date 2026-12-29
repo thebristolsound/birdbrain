@@ -145,7 +145,7 @@ describe('Capture Lifecycle: the background route', () => {
           source: 'recapture',
           url: PAGE,
           timestamp: expect.any(String),
-          skipReason: 'Blacklisted: example.com'
+          skipReason: 'Ignored by your rule example.com'
         }
       ])
     })
@@ -159,7 +159,7 @@ describe('Capture Lifecycle: the background route', () => {
           source: 'recapture',
           url: PAGE,
           timestamp: expect.any(String),
-          skipReason: 'Blacklisted: example.com',
+          skipReason: 'Ignored by your rule example.com',
           jobId: 'job-1',
           batchId: 'batch-1'
         }
@@ -279,7 +279,12 @@ describe('Capture Lifecycle: the background route', () => {
         refusal: { kind: 'excluded', pattern: 'blocked.example' }
       })
       expect(events).toMatchObject([
-        { type: 'skipped', url: landed, skipReason: 'Blacklisted: blocked.example', jobId: 'job-1' }
+        {
+          type: 'skipped',
+          url: landed,
+          skipReason: 'Ignored by your rule blocked.example',
+          jobId: 'job-1'
+        }
       ])
       expect(listCaptures(caseId)).toEqual([])
       expect(newCaptures).toEqual([])
@@ -336,7 +341,7 @@ describe('Capture Lifecycle: the background route', () => {
 
   it('words each background refusal as the feed, the job row and an enqueue rejection say it', () => {
     expect(backgroundRefusalReason({ kind: 'excluded', pattern: 'example.com' })).toBe(
-      'Blacklisted: example.com'
+      'Ignored by your rule example.com'
     )
     expect(backgroundRefusalReason({ kind: 'case_archived' })).toBe('Case is archived')
     expect(backgroundRefusalReason({ kind: 'case_not_found' })).toBe('Case not found')

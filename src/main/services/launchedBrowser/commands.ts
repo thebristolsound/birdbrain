@@ -9,7 +9,8 @@
 // `Log.enable`, `Performance.enable` or `Debugger.enable` (spec, "Attach before request").
 // The client throws on any method not listed here. Clicked Captures (#1832) add the recording
 // setup (`Network.setCacheDisabled`, decision D6; `Page.enable`, the maintainer's P3 ruling of
-// 2026-11-05), the body fetch, and the artifact commands. No command that reads a request body
+// 2026-11-05), the body fetch, the artifact commands, and `Page.bringToFront`, for a clicked tab
+// behind another (the maintainer's ruling of 2026-12-04). No command that reads a request body
 // (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051). Port mode
 // adds `SystemInfo.getProcessInfo`, which names the process behind the port. The seeding launch
 // (#1833) adds `Storage.setCookies`, which writes cookies and returns none.
@@ -168,6 +169,8 @@ export interface CdpCommandMap {
   // For `Page.frameNavigated`, the commit signal of a main-frame document (spec, "From a
   // session-long recording", step 2).
   'Page.enable': { params: NoParams; result: NoResult }
+  // Makes the page's tab the one in front in its window.
+  'Page.bringToFront': { params: NoParams; result: NoResult }
   'Page.getFrameTree': {
     params: NoParams
     result: { frameTree: { frame: FrameInfo } }
@@ -220,6 +223,7 @@ export const LAUNCHED_BROWSER_COMMANDS = [
   'Network.setCacheDisabled',
   'Network.getResponseBody',
   'Page.enable',
+  'Page.bringToFront',
   'Page.getFrameTree',
   'Page.getLayoutMetrics',
   'Page.captureScreenshot',

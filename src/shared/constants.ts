@@ -121,7 +121,8 @@ export const IMPORT_ID_MAPS_DIRECTORY = 'import-id-maps'
 // `browserConnection` on `capture`, `pipe` or `port` (ADR-0034, amended
 // 2026-12-01), which a launched browser in port mode must state, and the
 // optional `claimedTimestamp` on `capture`, the time the extension claims
-// (#931), which no build writes yet.
+// (#931), and the `timestamping` entry type, the state of the trusted
+// timestamping switch (#586), neither of which any build writes yet.
 //
 // A per-entry `schemaVersion` is the MINIMUM reader version that entry needs,
 // NOT this constant: appendManifestEntry stamps each entry from the per-type

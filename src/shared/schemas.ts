@@ -454,10 +454,11 @@ export function formatExtensionAttachError(err: z.core.$ZodError): string {
 // (ADR-0023) and generalizes `deletion` and `timestamp` to any Exhibit;
 // `capture` entries gain only an optional `exhibitNumber` (X46). v5 adds the
 // optional Egress fields on `capture` (ADR-0032), v6 the capture engine's
-// optional fields and the link provenance fields (ADR-0040) on `capture`, and
-// v7 the launched browser's values on `capture` and the Persona fields on
-// `capture` and `exhibit` (ADR-0030) (below). Mixed-version chains are normal —
-// never retro-sign legacy entries.
+// optional fields and the link provenance fields (ADR-0040) on `capture`, v7
+// the launched browser's values on `capture` and the Persona fields on
+// `capture` and `exhibit` (ADR-0030) (below), and v8 further optional values on
+// `capture` and the `timestamping` entry type (#586). Mixed-version chains are
+// normal — never retro-sign legacy entries.
 
 // Bounded integer: rejects negatives, floats, NaN, and unknown-future versions
 // (e.g. a v4 entry parsed by a v3 verifier). Auto-tightens on every version bump.
@@ -467,8 +468,8 @@ export function formatExtensionAttachError(err: z.core.$ZodError): string {
 // The lower bound is the entry type's own, read from manifestEntryRules.ts,
 // which the writer's stamp reads too. A type with no earlier form is pinned at
 // the schema that added it: the v2-only types at 2, the v3 types (ADR-0023) at
-// 3, the Shared Case types at 4. That also makes each signed by construction
-// (verify-core enforces signatures from v2 up).
+// 3, the Shared Case types at 4, `timestamping` at 8. That also makes each
+// signed by construction (verify-core enforces signatures from v2 up).
 function schemaVersionField(type: ManifestEntryType): z.ZodNumber {
   return z.number().int().min(earliestSchemaVersion(type)).max(MANIFEST_SCHEMA_VERSION)
 }
@@ -1039,6 +1040,7 @@ const ManifestTimestampEntrySchema = z
     // What the stamped hash is (schema 4). `content` binds an Exhibit's Content
     // Hash, the only form before Shared Cases; `entry` binds a Manifest Entry's
     // Entry Hash, written for a `merge` entry on receipt (design decision 15).
+    // A reader takes it over any earlier entry, as a chain anchor (#586).
     // OMITTED when `content`, never written as such, so every schema-2 and
     // schema-3 token keeps its canonical body and chain hash. A reader treats
     // absence as `content`.
@@ -1419,6 +1421,31 @@ const ManifestExcludeEntrySchema = z
   })
   .strict()
 
+// --- Schema v8: the trusted timestamping switch ----------------------------
+//
+// The state of the timestamping switch from this entry on, written when it
+// differs from the last state the chain records (#586,
+// docs/specs/2026-10-02-chain-head-anchoring-design.md, "Recording the
+// timestamping switch"). A chain with none reads as on. It is the operator's
+// statement of why a span has no anchors, and only an anchor over it fixes when
+// it was made (chainAnchors.ts). No build writes one yet.
+const ManifestTimestampingEntrySchema = z
+  .object({
+    type: z.literal('timestamping'),
+    caseId: z.string(),
+    enabled: z.boolean(),
+    timestamp: z.string(),
+    operatorId: z.string(),
+    operatorName: z.string(),
+    toolVersion: z.string(),
+    index: z.number().int().nonnegative(),
+    prevHash: z.string(),
+    schemaVersion: schemaVersionField('timestamping'),
+    signature: z.string().optional(),
+    entryHash: z.string()
+  })
+  .strict()
+
 // No field of a member schema may carry a `.default()`. Readers use this
 // schema's output as the entry, but the chain walk hashes the line as written
 // (#1674), so an injected value would reach them without the signed hash
@@ -1436,7 +1463,8 @@ export const ManifestEntrySchema = z.discriminatedUnion('type', [
   ManifestMemberAddEntrySchema,
   ManifestMemberRevokeEntrySchema,
   ManifestMergeEntrySchema,
-  ManifestExcludeEntrySchema
+  ManifestExcludeEntrySchema,
+  ManifestTimestampingEntrySchema
 ])
 
 export type ManifestEntry = z.infer<typeof ManifestEntrySchema>

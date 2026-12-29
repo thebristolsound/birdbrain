@@ -2628,17 +2628,61 @@ describe('verifyEvidencePackage — receipt stamps on merge entries (#1515)', ()
     expect(result.checks.filter((c) => c.status === 'fail')).toHaveLength(1)
   })
 
-  it('reports a receipt stamp naming no merge as a skip, and passes', () => {
+  const anchorRows = (result: PackageVerifyResult): PackageCheck[] =>
+    result.checks.filter((c) => c.name.startsWith('chain anchor'))
+
+  it('fails a stamp naming a hash its chain does not have', () => {
     const { receiptIndex } = writeReceiptPackage(dir, { namesNoMerge: true })
     const result = verifyEvidencePackage(dir)
-    expect(result.pass).toBe(true)
-    expect(receiptRows(result)).toEqual([
+    expect(result.pass).toBe(false)
+    expect(receiptRows(result)).toEqual([])
+    expect(result.checks.filter((c) => c.status === 'fail')).toEqual([
       {
-        name: `receipt timestamp ${receiptIndex}`,
-        status: 'skip',
-        reason: `names no merge entry in its chain (hash ${'b'.repeat(12)}): reported, not counted`
+        name: `chain anchor ${receiptIndex}`,
+        status: 'fail',
+        reason: `names no earlier entry of its chain (hash ${'b'.repeat(12)})`
       }
     ])
+  })
+
+  // #586: an entry stamp over an entry that is no `merge`.
+  it('passes a chain anchor in a row of its own, and leaves the merge row as it was', () => {
+    writeReceiptPackage(dir)
+    const before = verifyEvidencePackage(dir)
+    expect(anchorRows(before)).toEqual([])
+    const { anchorIndex, anchoredIndex } = writeReceiptPackage(dir, { anchor: 'sound' })
+    const result = verifyEvidencePackage(dir)
+    expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+    expect(anchorRows(result)).toEqual([
+      {
+        name: `chain anchor ${anchorIndex}`,
+        status: 'pass',
+        reason:
+          `rfc3161 per ${RECEIPT_TSA} at ${RECEIPT_TIME.toISOString()} — the token anchors the ` +
+          `Entry Hash of entry ${anchoredIndex}, which fixes every entry up to it, and no ` +
+          "Exhibit's content; structural (imprint only); run `openssl ts -verify` for TSA " +
+          'authenticity'
+      }
+    ])
+    expect(receiptRows(result)).toEqual(receiptRows(before))
+  })
+
+  it.each([
+    ['names a hash its chain does not have', 'foreign-hash', () => /^names no earlier entry of/],
+    ['carries no token', 'no-token', (at: number) => `names entry ${at} but carries no token`],
+    [
+      'carries a token over another hash',
+      'wrong-imprint',
+      (at: number) => `names entry ${at} but its token does not parse or attests another hash`
+    ]
+  ] as const)('fails a chain anchor that %s', (_name, anchor, reason) => {
+    const { anchorIndex, anchoredIndex } = writeReceiptPackage(dir, { anchor })
+    const result = verifyEvidencePackage(dir)
+    expect(result.pass).toBe(false)
+    const failed = result.checks.filter((c) => c.status === 'fail')
+    expect(failed.map((c) => c.name)).toEqual([`chain anchor ${anchorIndex}`])
+    expect(failed[0].reason).toMatch(reason(anchoredIndex!))
+    expect(receiptRows(result).map((c) => c.status)).toEqual(['pass'])
   })
 
   it("names the member's chain for a receipt stamp in it", () => {

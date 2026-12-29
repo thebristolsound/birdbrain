@@ -68,7 +68,10 @@ export const MIN_READER_SCHEMA_VERSION = {
   merge: 4,
   'member-add': 4,
   'member-revoke': 4,
-  exclude: 4
+  exclude: 4,
+  // The record of the trusted timestamping switch (#586). Read before any build
+  // writes it, so a verifier in a recipient's hands knows it first.
+  timestamping: 8
 } satisfies Record<string, number>
 
 export type ManifestEntryType = keyof typeof MIN_READER_SCHEMA_VERSION

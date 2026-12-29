@@ -24,7 +24,7 @@ import {
   type SigningKeyRange
 } from '@main/services/certification'
 import { resolveToolVersion } from '@main/services/toolVersion'
-import { KEY_COMPARISON } from '@main/services/verifyProcedure'
+import { KEY_COMPARISON, VERIFY_STEPS } from '@main/services/verifyProcedure'
 import type { EntrySignatureStatus } from '@main/services/reportHtml'
 import { insertCapture, setCaptureTrustedTime } from '@main/services/db/captureRepo'
 import { defaultCaptureStore } from '@main/services/captureStore'
@@ -164,12 +164,12 @@ function countReportSignatureRows(report: string, status: keyof typeof REPORT_SI
   return report.match(pattern)?.length ?? 0
 }
 
-// The Entry signatures section alone, so a negative assertion is not satisfied
-// or tripped by wording elsewhere in the certificate.
 // The template wraps its sentences over lines, so a test on a whole sentence
 // reads the document with every run of whitespace as one space.
 const collapse = (html: string): string => html.replace(/\s+/g, ' ')
 
+// The Entry signatures section alone, so a negative assertion is not satisfied
+// or tripped by wording elsewhere in the certificate.
 function entrySignatureSection(cert: string) {
   const start = cert.indexOf('Entry signatures</h2>')
   const end = cert.indexOf('Operator</h2>', start)
@@ -357,7 +357,7 @@ describe('certification', () => {
     const html = entries.get('certification.html')!.toString('utf-8')
 
     // No global "all captures trusted-timed" claim when an unstamped capture exists.
-    expect(html).not.toMatch(/All \d+ captures? in this export carry an/i)
+    expect(html).not.toMatch(/All \d+ exhibits? in this export carry an/i)
     // Honest scoped assertion + explicit no-trusted-time statement.
     expect(html).toMatch(/asserted\s+<strong>only<\/strong>/i)
     // Whitespace-tolerant: the sentence wraps across source lines inside the
@@ -456,7 +456,7 @@ describe('certification', () => {
     expect(html).toContain('Timestamped exhibits')
     expect(html).toContain('tsa.example.com')
     expect(html).not.toContain('Exhibits without trusted time')
-    expect(html).not.toMatch(/remaining capture/i)
+    expect(html).not.toMatch(/remaining exhibit/i)
   })
 
   // #492/#498: the three artifacts are read side by side out of one zip, and the
@@ -545,7 +545,7 @@ describe('certification', () => {
     expect(html).toContain('Exhibits without trusted time')
     expect(html).toContain('Local clock only')
     expect(html).not.toContain('Timestamped exhibits')
-    expect(html).not.toMatch(/All \d+ captures? in this export carry an/i)
+    expect(html).not.toMatch(/All \d+ exhibits? in this export carry an/i)
   })
 
   // The summary sentence is folded out of the rows it introduces, so the
@@ -1193,7 +1193,7 @@ describe('certification from a literal input', () => {
     )
 
     expect(createHash('sha256').update(html, 'utf-8').digest('hex')).toBe(
-      '45864057f8d224629cfd4300385d16cb77c02385e579d05295182f517b77029c'
+      '3573223eacb9b16013414dbeaaa97ace87966f8ea74afa1fac3b4613530fe00d'
     )
     expect(html).not.toContain(DUPLICATE_SENTENCE)
     expect(html).not.toContain('Duplicate')
@@ -1248,11 +1248,12 @@ describe('certification from a literal input', () => {
           'says which. An entry written since per-entry signing began is signed with the key of ' +
           'the installation that wrote it. Editing, removing or reordering an entry breaks the ' +
           'chain at that point, and a changed file no longer matches the hash its entry records. ' +
-          'Removing entries from the end leaves a shorter chain that still reconciles, and a ' +
-          'chain rewritten whole with no signatures can reconcile too. The Operator, who holds ' +
-          "this installation's key, could write a new, consistent chain. Where an exhibit has an " +
-          'RFC 3161 token, Birdbrain sent its Content Hash to a Time-Stamping Authority and kept ' +
-          'the token it returned.</p>'
+          'Removing entries from the end leaves a shorter chain that still reconciles, which is ' +
+          'why the Manifest head, where this document has one, is printed above and signed into ' +
+          'export-entry.json. A chain rewritten whole with no signatures can reconcile too. The ' +
+          "Operator, who holds this installation's key, could write a new, consistent chain. " +
+          'Where an exhibit has an RFC 3161 token, Birdbrain sent its Content Hash to a ' +
+          'Time-Stamping Authority and kept the token it returned.</p>'
       )
       expect(html).not.toMatch(/append-only/i)
     })
@@ -1313,6 +1314,41 @@ describe('certification from a literal input', () => {
       expect(certify([[stamped, named]])).toContain(
         'report.html states the signature status of each exhibit. This document counts ' +
           'signatures; it does not check them. VERIFY.md step 2 does.</p>'
+      )
+    })
+
+    // stepRef returns the number it is given, whatever that step does, so the numbers cited
+    // are read from the document and tied here to the steps that check each subject.
+    it('cites the steps whose titles are the signatures and the tokens', () => {
+      const html = certify([[stamped, named]])
+      const citedTitle = (sentence: RegExp): string | undefined => {
+        const cited = html.match(sentence)?.[1]
+        return VERIFY_STEPS.find(({ number }) => String(number) === cited)?.scriptTitle
+      }
+
+      expect(
+        citedTitle(/counts signatures; it does not check them\. VERIFY\.md step (\w+) does\./)
+      ).toBe('entry signatures')
+      expect(
+        citedTitle(/does not check the tokens' signatures; VERIFY\.md step (\w+) does\./)
+      ).toBe('timestamps, the signature of the authority')
+    })
+
+    // Known wording: with no exhibits it speaks of a recorded time that does not exist.
+    // It is pinned as it stands and left for a later ticket.
+    it('pins what the trusted-time section says for an export with no exhibits', () => {
+      const html = certify([])
+      const start = html.indexOf('Trusted time</h2>')
+      const end = html.indexOf('<h2', start)
+      expect(start).toBeGreaterThan(-1)
+      expect(end).toBeGreaterThan(start)
+
+      expect(html.slice(start, end).trim()).toBe(
+        'Trusted time</h2> <div class="rule-medium"></div> ' +
+          '<p><strong>No trusted timestamps are asserted</strong> for any of the 0 exhibits in ' +
+          'this export. The recorded time is the one in the case record, which Birdbrain takes ' +
+          'from the clock of the computer that records an exhibit. This document gives no ' +
+          'independent corroboration of that time.</p>'
       )
     })
 
@@ -1436,7 +1472,7 @@ describe('certification from a literal input', () => {
       // The Duplicate's manifest entry is its own and carries its own signature.
       expect(section(html, 'Entry signatures</h2>', 'Operator</h2>')).toContain('(2 of 2)')
       expect(createHash('sha256').update(html, 'utf-8').digest('hex')).toBe(
-        '20f0730f6b11913f25889cbff47a34c893d3de80031eb96064c1ebd3ab52c4f0'
+        '140f8684d7ece141c9b2e5f8a9225cda827f94a4c1cea56eb9368ea772f5eba9'
       )
     })
 
@@ -1600,7 +1636,7 @@ describe('certification from a literal input', () => {
       // The sentence quotes no label.
       expect(html).not.toContain('Harbor Desk')
       expect(createHash('sha256').update(html, 'utf-8').digest('hex')).toBe(
-        '3482a24c42cb8bdf52db1eaa2d10fc911301d3ca1d8343bbfe5e4a495a84daa7'
+        '477f2b51cc49287ca2390e0cdead205af27d4b19c9a4736f0a703de4c785fa03'
       )
     })
 

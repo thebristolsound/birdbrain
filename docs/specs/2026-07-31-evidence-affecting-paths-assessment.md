@@ -205,8 +205,9 @@ before. None of the three matched an entry before these rows.
 
 On 2026-12-29 `src/shared/trustedTimeDisclosure.ts` was added to Export, reporting, archive at
 blocking tier with ticket W3.4 of #2361. It holds the labels and the fallback phrases for trusted
-time that `report.html`, `certification.html` and the PDF cover print, so an edit there changes
-what an export says of a token or of its absence. The file matched no entry before this row.
+time that `report.html`, `certification.html` and the PDF cover print, and the phrase for
+timestamping switched off, which only the first two print. An edit there changes what an export
+says of a token or of its absence. The file matched no entry before this row.
 
 ### Known gap: carve-outs are caught by review, not by a check
 
@@ -456,7 +457,7 @@ independent of the Operator who holds it.
 | `src/main/services/pdfExport.ts` | blocking | PDF disclosure rendering |
 | `src/main/services/reportHtml.ts` | blocking | Forensic report renderer inside packages |
 | `src/main/services/certification.ts` | blocking | Export certification document |
-| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print. Added 2026-12-29 with ticket W3.4 of #2361 |
+| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, and the phrase for timestamping switched off, which only the first two print. Added 2026-12-29 with ticket W3.4 of #2361 |
 | `src/main/services/verifyRunbook.ts` | blocking | By-hand verification runbook shipped in packages |
 | `src/main/services/verifyScript.ts` | blocking | `verify.sh`, the runbook's executable form, shipped in packages and hashed into `packageHash`. Added 2026-09-19 with #1156: it binds exhibit and derived-file bytes to the chain, so a defect here reports a tampered package as verified |
 | `src/main/services/verifyProcedure.ts` | blocking | The verification step list: step numbers, titles, citations and jq recipes that `verify.sh`, `VERIFY.md` and the report read. Added 2026-10-03; a defect here misnumbers or misspells a step in every package |

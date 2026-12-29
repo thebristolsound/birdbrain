@@ -372,7 +372,9 @@ export function buildCertificationFields(
       'is signed with the key of the installation that wrote it. Editing, removing or ' +
       'reordering an entry breaks the chain at that point, and a changed file no longer matches ' +
       'the hash its entry records. Removing entries from the end leaves a shorter chain that ' +
-      'still reconciles, and a chain rewritten whole with no signatures can reconcile too. The ' +
+      'still reconciles, which is why the Manifest head, where this document has one, is printed ' +
+      `above and signed into ${PACKAGE_ROOT_FILES.exportEntry}. A chain rewritten whole with no ` +
+      'signatures can reconcile too. The ' +
       "Operator, who holds this installation's key, could write a new, consistent chain. Where " +
       'an exhibit has an RFC 3161 token, Birdbrain sent its Content Hash to a Time-Stamping ' +
       'Authority and kept the token it returned.' +

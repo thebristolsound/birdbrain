@@ -16,7 +16,7 @@ import type { CachedResponse, CaptureResponseFacts } from '@extension/utils/head
 import { removeInjectedBirdbrainUi } from '@extension/captureHygiene'
 import { CaptureUiSuppressionError, createCaptureSuppression } from '@extension/captureSuppression'
 import { protocolDiffers } from '@shared/companionPairing'
-import { MAX_SCREENSHOT_BITMAP_BYTES } from '@shared/constants'
+import { MAX_SCREENSHOT_BITMAP_BYTES, NO_OPERATOR_NAME } from '@shared/constants'
 import { matchIgnoredUrl } from '@shared/urlPatterns'
 import { isQuoteTextOf, selectionToTagName } from '@shared/selectionKind'
 import { canonicalizeUrl } from '@shared/urlCanonicalize'
@@ -467,6 +467,9 @@ type StatusRead = {
   paired: boolean
   mismatched: boolean
   activeCaseId: string | null
+  // True only when the app says that no Operator name is saved (#2748). An app from before that
+  // answer says nothing, and it decides once it has the Capture.
+  noOperatorName: boolean
 }
 
 // The app is running and answers this browser nothing (#2379): the two are not paired, or they speak
@@ -493,7 +496,13 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
     const status = await getStatus()
     if (!status.paired) {
       const mismatched = protocolDiffers(status)
-      onAnswered?.({ connected: false, paired: false, mismatched, activeCaseId: null })
+      onAnswered?.({
+        connected: false,
+        paired: false,
+        mismatched,
+        activeCaseId: null,
+        noOperatorName: false
+      })
       forgetApp()
       return
     }
@@ -516,7 +525,8 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
       connected: status.running,
       paired: true,
       mismatched: false,
-      activeCaseId: status.activeCase?.id || null
+      activeCaseId: status.activeCase?.id || null,
+      noOperatorName: status.operatorNameSaved === false
     })
 
     if (connected && !wasConnected) {
@@ -591,16 +601,16 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
   }
 }
 
-// How long a click waits for the app to name its Active Case before it is refused.
+// How long a click waits for the app's status before it is refused.
 const CLICK_STATUS_MS = 10_000
 
-type ClickRefusal = 'unanswered' | 'mismatched' | 'not-paired' | 'no-case'
-type ClickCase = { caseId: string } | { refusal: ClickRefusal }
+type StatusRefusal = 'unanswered' | 'mismatched' | 'not-paired'
+type ClickRefusal = StatusRefusal | 'no-case'
+type ClickTarget = { caseId: string; noOperatorName: boolean }
 
-// The Case a right-click item or a selection-bar button files into, asked of the app at the
-// click (#2516). The copy the 30 s alarm keeps can name the Case the Operator has since left in
-// the app, and nothing tells the worker about a switch made there.
-async function activeCaseAtClick(): Promise<ClickCase> {
+// The app's status, asked for at a click. The copy the 30 s alarm keeps can be out of date, and
+// nothing tells the worker about a change made in the app.
+async function statusAtClick(): Promise<StatusRead | { refusal: StatusRefusal }> {
   let answer: StatusRead | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeUp = new Promise<void>((resolve) => {
@@ -613,8 +623,16 @@ async function activeCaseAtClick(): Promise<ClickCase> {
   if (!answer) return { refusal: 'unanswered' }
   if (answer.mismatched) return { refusal: 'mismatched' }
   if (!answer.paired) return { refusal: 'not-paired' }
-  if (!answer.connected || !answer.activeCaseId) return { refusal: 'no-case' }
-  return { caseId: answer.activeCaseId }
+  return answer
+}
+
+// The Case a right-click item or a selection-bar button files into (#2516). Selectors need no
+// Operator name, so a missing one is for the caller to refuse, before it starts a Capture.
+async function activeCaseAtClick(): Promise<ClickTarget | { refusal: ClickRefusal }> {
+  const read = await statusAtClick()
+  if ('refusal' in read) return read
+  if (!read.connected || !read.activeCaseId) return { refusal: 'no-case' }
+  return { caseId: read.activeCaseId, noOperatorName: read.noOperatorName }
 }
 
 const CLICK_REFUSAL_REASON: Record<ClickRefusal, string> = {
@@ -785,6 +803,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   // Read after the check, which loaded the ignore rules from its answer. A status check
   // already in flight can replace them first; they are advisory either way (see checkStatus).
   if (blockedCaptureReason(tab.url) !== null) return
+  if (target.noOperatorName) {
+    sendCaptureOutcomeToast(tab.id, {
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message: NO_OPERATOR_NAME
+    })
+    return
+  }
 
   const scrolling = info.menuItemId === CONTEXT_MENU_SCROLLING_ID
   manualCaptureTab(tab.id, tab.url, target.caseId, scrolling)
@@ -1027,6 +1053,32 @@ async function manualCaptureTab(
   }
 }
 
+// The capture card's Recapture, into the card's own Case. The status is asked for at the click, as
+// for the right-click items (#2748). While it is out, a second click can start its own Capture and
+// the page can change, so the tab is looked at again before this one starts.
+async function recaptureFromCard(
+  tabId: number,
+  card: CaptureCardDetails,
+  url: string,
+  scrolling: boolean
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const read = await statusAtClick()
+  if ('refusal' in read) {
+    return { ok: false, error: `Not captured — ${CLICK_REFUSAL_REASON[read.refusal]}` }
+  }
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined)
+  if (captureCardByTab.get(tabId) !== card) {
+    return { ok: false, error: 'This capture card has expired.' }
+  }
+  if (canonicalizeUrl(tab?.url ?? '') !== canonicalizeUrl(url) || blockedCaptureReason(url)) {
+    return { ok: false, error: 'This page cannot be captured now.' }
+  }
+  if (captureRunningTabs.has(tabId)) return { ok: false, error: CAPTURE_RUNNING_NOTICE }
+  if (read.noOperatorName) return { ok: false, error: NO_OPERATOR_NAME }
+  void manualCaptureTab(tabId, url, card.caseId, scrolling)
+  return { ok: true }
+}
+
 // --- In-page selection bar actions (#393) ----------------------------------
 
 // Maps an attach-route failure to the operator-facing line the bar renders
@@ -1152,7 +1204,6 @@ async function handleSelectionAction(
               : `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
     }
   }
-  const { caseId } = target
   const text = requestText.trim()
   if (!text) return { ok: false, error: 'Nothing selected' }
   const quoteText = requestRawText.trim()
@@ -1162,7 +1213,7 @@ async function handleSelectionAction(
 
   if (action === 'selector') {
     try {
-      await createSelectorFromSelection(tabId, url, caseId, text)
+      await createSelectorFromSelection(tabId, url, target.caseId, text)
       return { ok: true, detail: 'Selector created', captured: false }
     } catch (err) {
       console.error('[Birdbrain] Selection bar selector failed:', err)
@@ -1177,7 +1228,7 @@ async function handleSelectionAction(
   }
   captureRunningTabs.add(tabId)
   try {
-    return await attachSelection(tabId, url, action, caseId, text, quoteText)
+    return await attachSelection(tabId, url, action, target, text, quoteText)
   } finally {
     captureRunningTabs.delete(tabId)
   }
@@ -1187,7 +1238,7 @@ async function attachSelection(
   tabId: number,
   url: string,
   action: Exclude<SelectionActionKind, 'selector'>,
-  caseId: string,
+  { caseId, noOperatorName }: ClickTarget,
   text: string,
   quoteText: string
 ): Promise<SelectionActionResponse> {
@@ -1251,6 +1302,8 @@ async function attachSelection(
           : 'This URL cannot be captured'
       }
     }
+    // Here and not before the lookup: attaching to a Capture the Case holds takes no archive.
+    if (noOperatorName) return { ok: false, error: NO_OPERATOR_NAME }
 
     // The case holds no capture of this URL, so the extension supplies the
     // bytes (R2) — collected inside the same suppression bracket every
@@ -1546,8 +1599,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // would take the notice with it.
         sendResponse({ ok: false, error: CAPTURE_RUNNING_NOTICE })
       } else {
-        void manualCaptureTab(tabId, url, card.caseId, message.scrolling === true)
-        sendResponse({ ok: true })
+        void recaptureFromCard(tabId, card, url, message.scrolling === true).then(sendResponse)
       }
     } else if (
       message.action === 'tag' &&

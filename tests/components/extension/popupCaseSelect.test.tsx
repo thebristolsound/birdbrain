@@ -29,6 +29,7 @@ import {
   answerVpnWarning
 } from '@extension/utils/api'
 import { Popup } from '@extension/popup/PopupApp'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 
 const CASES: CaptureServerCase[] = [
   { id: 'case-a', name: 'Operation Nightjar', captureCount: 12, type: 'crypto' },
@@ -1189,5 +1190,161 @@ describe('an app of another version', () => {
     vi.mocked(getStatus).mockResolvedValue(MISMATCHED)
     fireEvent.click(await screen.findByText('Kestrel'))
     expect(await screen.findByText('Reload Birdbrain Capture')).toBeTruthy()
+  })
+})
+
+describe('no Operator name saved in the app (#2748)', () => {
+  const UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
+  const NAMELESS = status({ operatorNameSaved: false })
+  const setName = () => screen.findByRole('button', { name: 'Set Operator name' })
+  const captureNow = () => screen.findByRole('button', { name: 'Capture now' })
+  const captures = () => sentMessages.filter((m) => m.type === 'MANUAL_CAPTURE')
+
+  function expectNothingSent(): void {
+    expect(captures()).toEqual([])
+    expect(vi.mocked(checkVpnWarning)).not.toHaveBeenCalled()
+  }
+
+  it('shows the sentence and a button to the setting in place of Capture now', async () => {
+    vi.mocked(getStatus).mockResolvedValue(NAMELESS)
+    await renderPopup()
+
+    fireEvent.click(await setName())
+    expect(createdTabs).toEqual(['birdbrain://settings?section=operator'])
+    expect(screen.getByRole('alert').textContent).toBe(NO_OPERATOR_NAME)
+    expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
+    // The page status and the Case menu are as before.
+    expect(screen.getByText('Not captured yet')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+    expect(screen.getByRole('menuitem', { name: /Kestrel/ })).toBeTruthy()
+  })
+
+  it.each([
+    ['blocked', { blocked: { reason: 'user', pattern: 'example.net' } as const }],
+    ['being captured', { capturing: true }],
+    ['just captured', { lastCapture: { at: Date.now(), manifestIndex: 1 } }]
+  ])('says nothing on a page that is %s, where Capture now would not show', async (_s, page) => {
+    backgroundReplies.GET_PAGE_STATUS = pageStatus(page)
+    vi.mocked(getStatus).mockResolvedValue(NAMELESS)
+    await renderPopup()
+    await screen.findByText('Active Case')
+
+    expect(screen.queryByText(NO_OPERATOR_NAME)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Set Operator name' })).toBeNull()
+  })
+
+  it.each([
+    ['says a name is saved', status({ operatorNameSaved: true })],
+    ['does not send the field', status()]
+  ])('keeps Capture now and sends the Capture when the app %s', async (_what, answer) => {
+    vi.mocked(getStatus).mockResolvedValue(answer)
+    await renderPopup()
+    fireEvent.click(await captureNow())
+
+    await waitFor(() => expect(captures()).toHaveLength(1))
+    expect(screen.queryByText(NO_OPERATOR_NAME)).toBeNull()
+  })
+
+  it('still stops a session', async () => {
+    vi.mocked(getStatus).mockResolvedValue({ ...NAMELESS, sessionActive: true })
+    await renderPopup()
+    await setName()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+
+    await waitFor(() => expect(vi.mocked(stopSession)).toHaveBeenCalledOnce())
+  })
+
+  it('sends nothing, not even the VPN check, when the press finds the name gone', async () => {
+    await renderPopup()
+    const press = await captureNow()
+    vi.mocked(getStatus).mockResolvedValue(NAMELESS)
+    fireEvent.click(press)
+
+    // The second click of a double click lands on the button that took Capture now's place.
+    fireEvent.click(await setName(), { detail: 2 })
+    expect(createdTabs).toEqual([])
+    expect(screen.getByRole('alert').textContent).toBe(NO_OPERATOR_NAME)
+    expectNothingSent()
+  })
+
+  it('follows the name through a Case switch', async () => {
+    vi.mocked(getStatus).mockResolvedValue(NAMELESS)
+    await renderPopup()
+    await setName()
+    // activateCase's mock leaves the app with a status that no longer says no.
+    fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+
+    expect(await captureNow()).toBeTruthy()
+    expect(screen.queryByText(NO_OPERATOR_NAME)).toBeNull()
+  })
+
+  describe('when the status a press asks for', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('fails, sends nothing and says so', async () => {
+      await renderPopup()
+      const press = await captureNow()
+      vi.mocked(getStatus).mockRejectedValue(new Error('offline'))
+      fireEvent.click(press)
+
+      expect(await screen.findByText(UNANSWERED)).toBeTruthy()
+      expect(await captureNow()).toBeTruthy()
+      expectNothingSent()
+    })
+
+    it('says the pairing is gone, shows how to pair', async () => {
+      await renderPopup()
+      const press = await captureNow()
+      vi.mocked(getStatus).mockResolvedValue({
+        running: true,
+        paired: false,
+        protocol: 1,
+        theme: 'dark'
+      })
+      fireEvent.click(press)
+
+      expect(await screen.findByText('Pair with Birdbrain')).toBeTruthy()
+      expectNothingSent()
+    })
+
+    it('is late, gives up at 10 s and sends nothing when it then comes', async () => {
+      await renderPopup()
+      const press = await captureNow()
+      let answer!: (value: CaptureServerStatus) => void
+      vi.mocked(getStatus).mockReturnValue(new Promise((resolve) => (answer = resolve)))
+      vi.useFakeTimers()
+
+      fireEvent.click(press)
+      await act(() => vi.advanceTimersByTimeAsync(9_999))
+      expect(screen.getByRole('button', { name: 'Checking' })).toBeTruthy()
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect(screen.getByText(UNANSWERED)).toBeTruthy()
+
+      await act(async () => answer(status()))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expectNothingSent()
+    })
+
+    it('comes after another Case is picked, sends nothing', async () => {
+      await renderPopup()
+      const press = await captureNow()
+      let answer!: (value: CaptureServerStatus) => void
+      vi.mocked(getStatus).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      fireEvent.click(press)
+      await screen.findByRole('button', { name: 'Checking' })
+
+      fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+      fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+      expect(await screen.findByText('Not captured. Nothing was sent.')).toBeTruthy()
+      await act(async () => answer(NAMELESS))
+
+      // The late answer describes the app before the switch, so it changes nothing shown.
+      expect(await captureNow()).toBeTruthy()
+      expect(screen.queryByText(NO_OPERATOR_NAME)).toBeNull()
+      expectNothingSent()
+    })
   })
 })

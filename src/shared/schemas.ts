@@ -187,6 +187,15 @@ export interface CaptureServerStatus {
   captureScreenshots: boolean
   dedupeWindowSeconds: number
   theme: BirdbrainSettings['theme']
+  /**
+   * Whether an Operator name is saved, never the name itself (#2748). On `false` the Companion
+   * says so instead of starting a Capture that the app would refuse.
+   *
+   * Optional for the reason `effectiveIgnoredUrlPatterns` gives: an app from before #2748 does not
+   * send it, and the Companion then sends the Capture and the app decides. The server always sets
+   * it.
+   */
+  operatorNameSaved?: boolean
 }
 
 /** Whether a screenshot accompanied the capture, and whether it was kept. */

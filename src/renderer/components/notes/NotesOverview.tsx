@@ -98,7 +98,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const resolve = useMentionResolver(caseId)
   const { collapsed, setCollapsed } = useListColumnCollapsed()
   const listWidth = useListColumnWidth(LIST_PANEL_ID)
-  // Read each time Notes opens, so it never opens on a list from before the last write (#2540).
+  // Read again each time Notes opens; the list it has shows until the answer comes (#2540).
   const notesRead = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
   const { data: allNotes = [], isLoading, refetch } = notesRead
   const notesFailure = failedRead(['notes', notesRead])

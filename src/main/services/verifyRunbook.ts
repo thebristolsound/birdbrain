@@ -101,8 +101,8 @@ You can check this package **without running Birdbrain**, using \`sha256sum\`,
 whether each signed entry verifies under the key that applies to it, and whether
 a time-stamping authority (TSA) signed each token ${stepRef(6)} requires, once you have
 confirmed that authority's root by ${stepRef('6a')}. ${sentenceStart(stepRef(6))} requires the token of each
-timestamped exhibit that is active and in scope, and of each receipt stamp on a
-\`merge\` entry. The checks do not show that a page was genuine, and they do not
+timestamped exhibit that is active and in scope, and of each timestamp over an
+entry of a chain. The checks do not show that a page was genuine, and they do not
 constrain the Operator, who holds this installation's signing key (see Trust
 model). No step here binds \`${ROOT.report}\`, \`${ROOT.certification}\` or
 \`${ROOT.notes}\` beyond the unsigned index, except in the package of a Case that
@@ -229,8 +229,10 @@ ${KEY_COMPARISON}
 A Timestamp Token is the one check that does not rest on the Operator, once you
 have confirmed the authority's root by ${stepRef('6a')}: ${stepRef(6)} then shows the
 authority saw an exhibit's Content Hash no later than the time in the token. It
-dates that hash only, not the Manifest Entry or the chain around it. A receipt
-stamp, in a Shared Case, dates the Entry Hash of a \`merge\` entry instead.
+dates that hash only, not the Manifest Entry or the chain around it. A
+\`timestamp\` entry whose \`subject\` is \`entry\` dates an Entry Hash instead, and
+with it the chain up to that entry: a receipt stamp dates a \`merge\` entry, in a
+Shared Case, and a chain anchor dates any other entry.
 
 **Not every signed entry is signed by the enclosed key.** A case imported from a case
 archive continues a chain the archive holds, and its \`import\` entry carries,
@@ -368,8 +370,9 @@ blocks have no entry to read. Five of them print \`CHAIN MISSING OR EMPTY\` and
 exit non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
 package: the two in ${stepRef(5)} on exhibits of other kinds and on derived
 files, the one in ${stepRef(6)} that reads token imprints, the one on receipt
-stamps and the one on \`merge\` heads. The block in "Shared Case packages" that
-looks for chains with no signed entry prints nothing and exits 0.
+stamps and chain anchors, and the one on \`merge\` heads. The block in "Shared
+Case packages" that looks for chains with no signed entry prints nothing and
+exits 0.
 
 An empty \`${ROOT.manifest}\` also fails the package when \`${ROOT.exportEntry}\` is
 absent, whatever version the index states, when the block above finds a member
@@ -800,17 +803,26 @@ here. That is why this runbook's \`openssl ts -verify\` — not the binary — i
 check that shows the authority signed the token.
 
 A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
-with \`subject\` set to \`entry\`, which the binary reports as \`merge <n> receipt
-timestamp\`. Each binds the \`entryHash\` of a \`merge\` entry, not a content hash,
-and states that the authority saw that hash at the time in the token. Because an
-Entry Hash covers the entry's \`prevHash\` and a \`merge\` names the head it
+with \`subject\` set to \`entry\` that name a \`merge\` entry, which the binary
+reports as \`merge <n> receipt timestamp\`. Each binds the \`entryHash\` of that
+\`merge\` entry, not a content hash, and states that the authority saw that hash
+at the time in the token. Because an Entry Hash covers the entry's \`prevHash\` and a \`merge\` names the head it
 received from each member, the receipt bounds the time by which the writer of
 that chain held every entry before the \`merge\` and every entry up to each
 named head. It is not a trusted time for any Exhibit, it does not say when
 anything was captured, and it does not say the writer held those entries no
-earlier. The token sits only in the signed line, with no \`.tst\` file, so decode
-it from there and verify it over the \`merge\` entry's \`entryHash\`. A receipt binds
-a \`merge\` of the chain it sits in, so look the \`merge\` up in that same file,
+earlier.
+
+A package can also carry **chain anchors**: the same kind of entry over an entry
+that is not a \`merge\`, which the binary reports as \`chain anchor <n>\`. Because
+an Entry Hash covers the entry's \`prevHash\`, an anchor shows that the entry it
+names, and every entry before it in that chain, existed by the time in the token.
+It is not a trusted time for any Exhibit, and it says nothing about the entries
+after the one it names.
+
+The token of either sits only in the signed line, with no \`.tst\` file, so decode
+it from there and verify it over the named entry's \`entryHash\`. Each names an
+earlier entry of the chain it sits in, so look that entry up in the same file,
 for \`${ROOT.manifest}\` and for every member and lineage chain alike:
 
 \`\`\`sh
@@ -829,7 +841,7 @@ while IFS= read -r chain; do
   [ -e "$chain" ] || continue
   # A member who has written nothing holds an empty chain, which passes; the package's own
   # chain must hold an entry.
-  if ! jq -c '${VERIFY_RECIPES.receiptTokenFilter}' "$chain" >"$list"; then
+  if ! jq -c '${VERIFY_RECIPES.entryStampFilter}' "$chain" >"$list"; then
     echo "CHAIN UNREADABLE: $chain"; failed=1
   elif [ "$chain" = ${ROOT.manifest} ] &&
     ! jq -en 'any(inputs; type == "object")' "$chain" >/dev/null; then
@@ -839,19 +851,30 @@ while IFS= read -r chain; do
   # jq's, and sh and bash run a piped loop in a subshell, which drops the loop's flag.
   while IFS= read -r r; do
     hash=$(printf '%s' "$r" | jq -r '.captureContentHash')
-    idx=$(jq -rn --arg h "$hash" \\
-      'first(inputs | select(.type == "merge" and .entryHash == $h) | .index) // empty' "$chain")
-    if [ -z "$idx" ]; then
-      echo "RECEIPT NAMES NO MERGE: entry $(printf '%s' "$r" | jq -r '.index') of $chain"
+    at=$(printf '%s' "$r" | jq -r '.index')
+    named=$(jq -rn --arg h "$hash" --argjson at "$at" 'first(inputs
+      | select(.entryHash == $h and .index < $at)
+      | if .type == "merge" then "merge #\\(.index)" else "entry #\\(.index)" end) // empty' "$chain")
+    if [ -z "$named" ]; then
+      echo "STAMP NAMES NO ENTRY: entry $at of $chain"
       failed=1
       continue
     fi
+    if [ "$(printf '%s' "$r" | jq 'has("tsaToken")')" != true ]; then
+      echo "STAMP HAS NO TOKEN: entry $at of $chain"
+      failed=1
+      continue
+    fi
+    case "$named" in
+    merge*) kind=receipt failure='RECEIPT FAIL' ;;
+    *) kind='chain anchor' failure='CHAIN ANCHOR FAIL' ;;
+    esac
     printf '%s' "$r" | jq -r '.tsaToken' | openssl base64 -d -A >"$receipt"
     if openssl ts -verify -digest "$hash" -in "$receipt" -token_in \\
       -CAfile ${ROOT.tsaRoot} -untrusted ${ROOT.tsaIntermediates} >/dev/null 2>&1; then
-      echo "receipt OK: merge #$idx of $chain"
+      echo "$kind OK: $named of $chain"
     else
-      echo "RECEIPT FAIL: merge #$idx of $chain"
+      echo "$failure: $named of $chain"
       failed=1
     fi
   done <"$list"
@@ -935,17 +958,18 @@ rm -f "$receipt" "$chains" "$list" "$owners"
 [ "$failed" = 0 ]
 \`\`\`
 
-The block exits non-zero on any \`RECEIPT FAIL\` or \`RECEIPT NAMES NO MERGE\`, in any
-chain it reads. It also exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\`
-fails on, and on \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or
-holds no JSON object.
+The block exits non-zero on any \`RECEIPT FAIL\`, \`CHAIN ANCHOR FAIL\`,
+\`STAMP NAMES NO ENTRY\` or \`STAMP HAS NO TOKEN\`, in any chain it reads. It also
+exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on
+\`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or holds no JSON
+object.
 
 On \`CHAINS NOT LISTED\` it exits non-zero as well: \`find\` did not read the whole
 package or the list could not be written, so a chain can be missing from the
 result.
 
 It also exits non-zero on \`MEMBER CHAIN MISSING\`, naming a member chain the roster
-requires and the package does not hold, whether or not any chain holds a receipt.
+requires and the package does not hold, whether or not any chain holds a stamp.
 The roster is the one in \`${ROOT.manifest}\` unless its entries since its last
 \`import\` hold no \`member-add\`. Then it is the member chain whose own first
 \`member-add\` since its last \`import\` names that chain's member with role

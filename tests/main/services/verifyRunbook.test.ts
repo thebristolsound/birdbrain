@@ -122,10 +122,10 @@ describe('buildVerifyRunbook', () => {
   // verifyRunbookExecution.test.ts run, is stated directly below it.
   it('states below the receipt block that it fails on a bad receipt or an unread chain', () => {
     expect(belowBlock(render(3), 'receipt=$(mktemp)')).toBe(
-      'The block exits non-zero on any `RECEIPT FAIL` or `RECEIPT NAMES NO MERGE`, in any ' +
-        'chain it reads. It also exits non-zero on `CHAIN UNREADABLE`, for a chain `jq` fails ' +
-        'on, and on `CHAIN MISSING OR EMPTY`, when `manifest.jsonl` is missing or holds no ' +
-        'JSON object.'
+      'The block exits non-zero on any `RECEIPT FAIL`, `CHAIN ANCHOR FAIL`, `STAMP NAMES NO ENTRY` ' +
+        'or `STAMP HAS NO TOKEN`, in any chain it reads. It also exits non-zero on ' +
+        '`CHAIN UNREADABLE`, for a chain `jq` fails on, and on `CHAIN MISSING OR EMPTY`, when ' +
+        '`manifest.jsonl` is missing or holds no JSON object.'
     )
   })
 
@@ -377,8 +377,8 @@ describe('what the verification documents say a check proves', () => {
       'The later blocks have no entry to read. Five of them print `CHAIN MISSING OR EMPTY` and ' +
         'exit non-zero on an empty `manifest.jsonl`, which is a failure for every other ' +
         'package: the two in step 5 on exhibits of other kinds and on derived files, the one in ' +
-        'step 6 that reads token imprints, the one on receipt stamps and the one on `merge` ' +
-        'heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
+        'step 6 that reads token imprints, the one on receipt stamps and chain anchors, and the ' +
+        'one on `merge` heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
         'prints nothing and exits 0.'
     )
     // verify.sh prints the same advice; verifyRunbookExecution.test.ts pins its line.

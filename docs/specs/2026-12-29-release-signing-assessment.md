@@ -134,6 +134,9 @@ What it costs in return:
 - Microsoft's pages disagree with each other about organizations. One lists
   [twelve countries and regions][ms-quick] and another [only four][ms-options], and one asks for
   [three years of tax history][ms-msix-sign]. They agree on individuals.
+- Windows trusts these certificates through its own platform list. Microsoft no longer includes
+  their issuers [in its Trusted Root Program][ms-certs], so tools on other systems may not trust the
+  signature.
 
 **If it is closed to him, use SSL.com's individual certificate with eSigner.** The workflow then
 holds an account password and a one-time-password seed, which work until someone changes them.

@@ -126,6 +126,10 @@ prove and what they do not.
   tab in front, or none, Birdbrain asks which tab to capture. Your desktop may not pass the
   shortcut to Birdbrain; the **Capture** button works either way. The launched browser and its
   captures are not available on macOS.
+- When you capture a tab that is behind another in its window, Birdbrain brings that tab to the
+  front and then captures it. The page can detect that it came into view, and Birdbrain saves it
+  as it is after that. If the tab stays behind the other, Birdbrain stores nothing and asks you to
+  bring it to the front.
 - A capture in the launched browser saves the MHTML, a full-page screenshot at the width of the
   browser window, the page text, a Transaction Record, and a PDF, printed last. Birdbrain draws
   nothing into the page. Its signed entry names the browser product, version, and family, and the

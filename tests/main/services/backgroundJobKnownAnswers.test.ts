@@ -34,6 +34,8 @@ import type { Capture, CaptureEvent } from '@shared/types'
 // the two archived-Case scenarios, which the queue stored as Captures and admission now
 // refuses. The sixteenth, a job under a Persona, was recorded with the change that lets the
 // queue take one (#2404); the fifteen before it were left as they were.
+// Two texts were reworded later, in 12 lines edited by hand: the sign-in warning of a job with no
+// Persona, and the reason an ignore rule gives. No recorded entry or row moved.
 // The feed takes the lifecycle's events and the queue's on one channel, as main wires them, so
 // the recorded order holds whichever of the two emits an event. Content is invented.
 //

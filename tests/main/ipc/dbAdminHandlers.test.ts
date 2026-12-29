@@ -248,7 +248,7 @@ describe('a restore that drops the Persona of a running job', () => {
   const B = 'https://example.org/b'
   const C = 'https://example.net/c'
   const STOPPED =
-    'Harbor Desk was deleted while this job was rendering, so the job was stopped. Nothing was stored.'
+    'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
   let userData: string
   let dbPath: string
   let caseId: string

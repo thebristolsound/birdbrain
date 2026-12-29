@@ -1,6 +1,7 @@
 // The in-page selection bar (#393): selecting text raises Selector / Tag /
 // Quote, styled after the standalone mock's extension bar (template
-// 12306-12321). Actions are disabled unless the app is connected with an
+// 12306-12321). Selector first opens a confirm step that shows what will be
+// stored (#824). Actions are disabled unless the app is connected with an
 // active Case; Tag and Quote ride the auto-capture-then-attach endpoints
 // (#392) via the background relay — the content script never fetches.
 //
@@ -16,10 +17,13 @@ import {
   onCaptureUiSuppressionReleased,
   registerCaptureUiTeardown
 } from './captureSuppression'
+import { RETRO_MAX_CAPTURES } from '@shared/constants'
 import {
+  classifySelection,
   isActionableSelection,
   normalizeSelection,
-  selectionQuoteText
+  selectionQuoteText,
+  type SelectionKind
 } from '@shared/selectionKind'
 import type {
   SelectionActionKind,
@@ -50,6 +54,7 @@ const ERROR_HIDE_MS = 6000
 const BAR_HEIGHT = 28
 const BAR_BORDER = 1
 const BAR_GAP = 8
+const CONFIRM_WIDTH = 296
 
 type BarState =
   | { phase: 'hidden' }
@@ -64,6 +69,17 @@ type BarState =
       reason: string
     }
   | {
+      phase: 'confirm'
+      text: string
+      rawText: string
+      x: number
+      y: number
+      belowY: number
+      kind: SelectionKind
+      /** What Create sends and the Case stores, so it is shown whole and unchanged. */
+      value: string
+    }
+  | {
       phase: 'busy'
       text: string
       rawText: string
@@ -73,6 +89,12 @@ type BarState =
       action: SelectionActionKind
     }
   | { phase: 'done'; x: number; y: number; belowY: number; ok: boolean; message: string }
+
+/** The two phases that offer an action on the selection, and are dropped once it has gone. */
+type Offer = Extract<BarState, { phase: 'ready' | 'confirm' }>
+
+/** What a button does: its `data-action`. */
+type BarButton = SelectionActionKind | 'create' | 'cancel'
 
 let state: BarState = { phase: 'hidden' }
 let hideTimeout: ReturnType<typeof setTimeout> | null = null
@@ -155,6 +177,47 @@ const BAR_STYLES = `
   .result .message {
     overflow-wrap: anywhere;
   }
+  .bar.confirm {
+    display: block;
+    height: auto;
+    white-space: normal;
+    font-size: 12px;
+    line-height: 16px;
+    color: #a1a1aa;
+  }
+  .confirm .what {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px 6px;
+  }
+  .confirm .kind {
+    flex: none;
+    padding: 0 6px;
+    border: 1px solid rgba(129,140,248,0.3);
+    border-radius: 8px;
+    background: rgba(129,140,248,0.12);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
+    text-transform: uppercase;
+    color: #818cf8;
+  }
+  .confirm .value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #fafafa;
+  }
+  .confirm .note {
+    padding: 0 12px 10px;
+  }
+  .confirm .buttons {
+    display: flex;
+    height: ${BAR_HEIGHT}px;
+    justify-content: flex-end;
+    border-top: 1px solid #27272a;
+  }
   .spinner {
     width: 12px;
     height: 12px;
@@ -207,6 +270,15 @@ function barMarkup(current: BarState): string {
       </div>
     `
   }
+  if (current.phase === 'confirm') {
+    return `
+      <div class="bar confirm" role="dialog" aria-label="Create selector">
+        <div class="what"><span class="kind"></span><span class="value" dir="auto"></span></div>
+        <div class="note">Checks the ${RETRO_MAX_CAPTURES} most recent Captures</div>
+        <div class="buttons"><button data-action="cancel">Cancel</button><button class="primary" data-action="create">Create</button></div>
+      </div>
+    `
+  }
   if (current.phase === 'busy') {
     return `
       <div class="bar">
@@ -240,16 +312,16 @@ function statusMessage(current: BarState): string {
 }
 
 /**
- * Keeps a result inside the window. barPosition leaves room for the buttons, and a result can be
- * far wider (#2508), so it is moved left, and wrapped only where the window is narrower than its
- * text. A wrapped one grows away from the selection, and goes below it where there is no room
- * above. Measured in the window rather than computed from x and y, because a positioned body
- * offsets the host.
+ * Keeps a result or the confirm step inside the window. barPosition leaves room for the buttons,
+ * and either can be far wider (#2508), so it is moved left, and made narrower only where the window
+ * is. One taller than the buttons grows away from the selection, and goes below it where there is
+ * no room above. Measured in the window rather than computed from x and y, because a positioned
+ * body offsets the host.
  */
-function placeResult(host: HTMLElement, x: number, y: number, belowY: number): void {
+function placeBox(host: HTMLElement, width: string, x: number, y: number, belowY: number): void {
   // innerWidth alone counts the scrollbar, which would hide the end of the text.
   const windowWidth = Math.min(window.innerWidth, document.documentElement.clientWidth)
-  host.style.width = 'max-content'
+  host.style.width = width
   host.style.maxWidth = `${windowWidth - 2 * BAR_GAP}px`
   const box = host.getBoundingClientRect()
   const left = Math.max(0, Math.min(box.left, windowWidth - BAR_GAP - box.width))
@@ -259,7 +331,7 @@ function placeResult(host: HTMLElement, x: number, y: number, belowY: number): v
   if (grown <= 0) return
   let top = box.top - grown
   if (y === belowY || top < 0) {
-    // With no room on either side, a result that can be read wins over a clear selection.
+    // With no room on either side, a box that can be read wins over a clear selection.
     const lowest = window.innerHeight - BAR_GAP - box.height
     top = Math.max(0, Math.min(box.top + belowY - y, lowest))
   }
@@ -296,18 +368,23 @@ function render(): void {
   // the background verbatim and may quote server or page-derived text.
   const messageEl = shadow.querySelector('.message')
   if (messageEl) messageEl.textContent = statusMessage(state)
-  if (state.phase === 'done') placeResult(host, state.x, state.y, state.belowY)
+  if (state.phase === 'done') placeBox(host, 'max-content', state.x, state.y, state.belowY)
 
-  if (state.phase === 'ready') {
+  if (state.phase === 'confirm') {
+    // The value is page text, so it goes in the same way, before the box is measured.
+    shadow.querySelector('.kind')!.textContent = state.kind
+    shadow.querySelector('.value')!.textContent = state.value
+    placeBox(host, `${CONFIRM_WIDTH}px`, state.x, state.y, state.belowY)
+  }
+
+  if (state.phase === 'ready' || state.phase === 'confirm') {
+    // Keep the page's selection and focus: a mousedown on the bar must take neither.
+    shadow.querySelector('.bar')!.addEventListener('mousedown', (e) => e.preventDefault())
     shadow.querySelectorAll('button').forEach((button) => {
       if (state.phase === 'ready' && !state.enabled) button.title = state.reason
-      // Keep the page selection: a mousedown on the bar must not collapse it.
-      button.addEventListener('mousedown', (e) => e.preventDefault())
       // Only browser-generated clicks may run an action; a page script's click() arrives untrusted.
       button.addEventListener('click', (event) => {
-        if (!event.isTrusted) return
-        const action = button.dataset.action as SelectionActionKind | undefined
-        if (action) void runAction(action)
+        if (event.isTrusted) press(button.dataset.action as BarButton)
       })
     })
   }
@@ -357,7 +434,7 @@ async function showFromSelection(): Promise<void> {
     selection.isCollapsed ||
     !isActionableSelection(raw)
   ) {
-    if (state.phase === 'ready') hide()
+    if (state.phase === 'ready' || state.phase === 'confirm') hide()
     return
   }
   if (isCaptureUiSuppressed()) return
@@ -405,9 +482,26 @@ async function showFromSelection(): Promise<void> {
   render()
 }
 
-async function runAction(action: SelectionActionKind): Promise<void> {
-  if (state.phase !== 'ready' || !state.enabled) return
-  const { text, rawText, x, y, belowY } = state
+function press(button: BarButton): void {
+  if (button === 'cancel') {
+    hide()
+  } else if (button === 'create') {
+    if (state.phase === 'confirm') void runAction('selector', state, state.value)
+  } else if (state.phase === 'ready' && state.enabled) {
+    if (button === 'selector') confirmSelector(state)
+    else void runAction(button, state, state.text)
+  }
+}
+
+function confirmSelector({ text, rawText, x, y, belowY }: Offer): void {
+  const { kind, value } = classifySelection(text)
+  // Trimmed here because the app trims what it stores, and `foo .` leaves a space at the end.
+  state = { phase: 'confirm', text, rawText, x, y, belowY, kind, value: value.trim() }
+  render()
+}
+
+async function runAction(action: SelectionActionKind, offer: Offer, text: string): Promise<void> {
+  const { rawText, x, y, belowY } = offer
   state = { phase: 'busy', text, rawText, x, y, belowY, action }
   render()
 
@@ -844,16 +938,16 @@ export function initSelectionBar(): void {
   // capture on the tab is collecting frames, put back what was stripped —
   // including after a failed capture, whose restore path also releases.
   onCaptureUiSuppressionReleased(() => {
-    // First, and for a hidden bar too: the ready check below compares against the restored text.
+    // First, and for a hidden bar too: the offer check below compares against the restored text.
     restoreSelections()
     if (state.phase === 'hidden') return
-    // A ready bar is an offer against one specific selection. The capture may
+    // A ready bar, and the confirm step after it, offer one specific selection. The capture may
     // have outlived it — the operator can collapse or replace the selection
     // while the latch is up — and restoring the retained bar then invites a
     // click that creates a selector, tag or quote from text no longer on
     // screen. Progress and results ('busy'/'done') restore unconditionally:
     // they describe an action already taken, not one on offer.
-    if (state.phase === 'ready') {
+    if (state.phase === 'ready' || state.phase === 'confirm') {
       const selection = window.getSelection()
       const raw = selection ? selection.toString() : ''
       if (

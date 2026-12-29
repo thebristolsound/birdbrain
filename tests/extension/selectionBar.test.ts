@@ -19,6 +19,7 @@ import {
   SELECTION_BAR_SELECTOR
 } from '../../extension/src/selectionBar'
 import type { SelectionActionResponse } from '@extension/messages'
+import { RETRO_MAX_CAPTURES } from '@shared/constants'
 import { SELECTION_QUOTE_MAX_LENGTH } from '@shared/selectionKind'
 import { installTrustedInput, operatorClick, operatorMouseUp } from './trustedInput'
 
@@ -105,6 +106,26 @@ async function clickAction(action: string): Promise<void> {
   const button = barRoot()!.querySelector(`[data-action="${action}"]`) as HTMLButtonElement
   operatorClick(button)
   await flushTimers()
+}
+
+// The step between a click on Selector and the request (#824). Null when it is not on the page.
+function confirmStep(): { kind: string; value: string; note: string; actions: string[] } | null {
+  const step = barRoot()?.querySelector('.confirm')
+  if (!step) return null
+  const text = (part: string): string => step.querySelector(part)?.textContent ?? ''
+  return {
+    kind: text('.kind'),
+    value: text('.value'),
+    note: text('.note'),
+    actions: barButtons().map((b) => b.textContent ?? '')
+  }
+}
+
+async function openConfirmStep(passage?: string): Promise<void> {
+  if (passage !== undefined) document.querySelector('p')!.textContent = passage
+  selectParagraph()
+  await mouseUp()
+  await clickAction('selector')
 }
 
 beforeAll(async () => {
@@ -322,6 +343,110 @@ describe('running an action', () => {
   })
 })
 
+describe('the confirm step before a Selector (#824)', () => {
+  const PASSAGE = 'Report abuse to evil@example.com immediately.'
+
+  it.each([
+    ['https://example.com/page', 'domain', 'example.com'],
+    ['evil@example.com', 'email', 'evil@example.com'],
+    // The full stop goes, and the space before it must not stay: the app stores a trimmed value.
+    ['Acme Holdings .', 'text', 'Acme Holdings']
+  ])('shows what %s is stored as, and creates exactly that', async (passage, kind, value) => {
+    await openConfirmStep(passage)
+
+    expect(actionRequests).toEqual([])
+    expect(confirmStep()).toEqual({
+      kind,
+      value,
+      note: `Checks the ${RETRO_MAX_CAPTURES} most recent Captures`,
+      actions: ['Cancel', 'Create']
+    })
+    expect(barRoot()!.querySelector('input')).toBeNull()
+
+    await clickAction('create')
+
+    expect(actionRequests).toEqual([{ action: 'selector', text: value, rawText: passage }])
+    expect(confirmStep()).toBeNull()
+    expect(barMessage()).toBe('Selector created')
+  })
+
+  it('shows progress while the Selector is created, then a refusal', async () => {
+    await openConfirmStep()
+    let resolveAction: (value: unknown) => void = () => {}
+    actionResponse = new Promise((resolve) => {
+      resolveAction = resolve
+    })
+    const clicked = clickAction('create')
+
+    await Promise.resolve()
+    expect(barRoot()?.querySelector('.spinner')).not.toBeNull()
+    expect(barMessage()).toBe('Creating selector...')
+
+    resolveAction({ ok: false, error: 'Case not found' } satisfies SelectionActionResponse)
+    await clicked
+    expect(barMessage()).toBe('Case not found')
+    expect(actionRequests).toHaveLength(1)
+  })
+
+  it('closes on Cancel and sends nothing', async () => {
+    await openConfirmStep()
+    expect(confirmStep()).not.toBeNull()
+    await clickAction('cancel')
+
+    expect(bar()).toBeNull()
+    expect(actionRequests).toEqual([])
+  })
+
+  it('closes on Escape and sends nothing', async () => {
+    await openConfirmStep()
+    expect(confirmStep()).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+
+    expect(bar()).toBeNull()
+    expect(actionRequests).toEqual([])
+  })
+
+  it('closes when a mouseup leaves no usable selection', async () => {
+    await openConfirmStep()
+    expect(confirmStep()).not.toBeNull()
+    clearSelection()
+    await mouseUp()
+
+    expect(bar()).toBeNull()
+  })
+
+  it('does not open from a disabled bar', async () => {
+    stateResponse = { connected: true, activeCaseId: null }
+    await openConfirmStep()
+
+    expect(confirmStep()).toBeNull()
+    expect(barButtons()).toHaveLength(3)
+  })
+
+  it('shows markup in the value as text', async () => {
+    await openConfirmStep('<b>x</b>')
+
+    expect(confirmStep()!.value).toBe('<b>x</b>')
+    expect(barRoot()!.querySelector('b')).toBeNull()
+  })
+
+  it("leaves the focus in the page's field, and keeps the selection when pressed", async () => {
+    setPageHtml(`<main><p>${PASSAGE}</p><input></main>`)
+    const input = document.querySelector('input')!
+    input.focus()
+    await openConfirmStep()
+
+    expect(document.activeElement).toBe(input)
+    expect(window.getSelection()!.toString()).toBe(PASSAGE)
+    // The value and the button: the browser drops the selection on a press nothing cancels.
+    for (const part of ['.value', '[data-action="create"]']) {
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      barRoot()!.querySelector(part)!.dispatchEvent(press)
+      expect(press.defaultPrevented).toBe(true)
+    }
+  })
+})
+
 // jsdom has no layout, so the sizes Chromium gave the built bar stand in for it: the buttons are
 // 226 px wide, the notice after a Quote cut at the size limit 621 px on one line, and a line of a
 // wrapped notice is 16 px high.
@@ -338,7 +463,15 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
   // Restored one by one: restoring every mock would also drop the attachShadow recorder above.
   const spies: Array<{ mockRestore: () => void }> = []
 
+  // The confirm step is as wide as it asks to be; its height is a two-line value's.
+  const CONFIRM_HEIGHT = 112
+
   function layOutHost(this: HTMLElement): DOMRect {
+    if (confirmStep()) {
+      const width = Math.min(parseFloat(this.style.width), parseFloat(this.style.maxWidth))
+      const left = parseFloat(this.style.left) + bodyOffset
+      return new DOMRect(left, parseFloat(this.style.top), width, CONFIRM_HEIGHT)
+    }
     const notice = barRoot()?.querySelector('.icon') != null
     const maxWidth = parseFloat(this.style.maxWidth) || Infinity
     const textWidth = notice ? NOTICE_WIDTH : BUTTONS_WIDTH
@@ -465,6 +598,50 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
 
     expect(noticeBox()).toMatchObject({ right: 1280 - 8, top: 64 })
   })
+
+  describe('and so does the confirm step before a Selector (#824)', () => {
+    async function openStep(): Promise<void> {
+      await clickAction('selector')
+      expect(confirmStep()).not.toBeNull()
+    }
+
+    it('ends where the buttons ended, above the selection', async () => {
+      await raiseAt({ left: 100, top: 300 })
+      await openStep()
+
+      expect(noticeBox()).toMatchObject({ left: 100, width: 296, bottom: 264 + 30 })
+    })
+
+    it('moves left near the right edge', async () => {
+      await raiseAt({ left: 1150, top: 300 })
+      await openStep()
+
+      expect(noticeBox()).toMatchObject({ right: 1280 - 8, width: 296 })
+    })
+
+    it('narrows to a window narrower than it', async () => {
+      windowWidth = 280
+      await raiseAt({ left: 190, top: 300 })
+      await openStep()
+
+      expect(noticeBox()).toMatchObject({ left: 8, right: 280 - 8 })
+    })
+
+    it('goes below a selection near the top', async () => {
+      await raiseAt({ left: 100, top: 60 })
+      expect(bar()!.style.top).toBe('24px')
+      await openStep()
+
+      expect(noticeBox().top).toBe(80 + 8)
+    })
+
+    it('stays above a selection near the bottom', async () => {
+      await raiseAt({ left: 100, top: 770 })
+      await openStep()
+
+      expect(noticeBox().bottom).toBe(734 + 30)
+    })
+  })
 })
 
 // The page can select text and dispatch events, and the click tests grant it a button the closed
@@ -501,6 +678,16 @@ describe('page script cannot act for the operator (#992)', () => {
       expect(barButtons().map((b) => b.dataset.action)).toEqual(['selector', 'tag', 'quote'])
     }
   )
+
+  it.each(['create', 'cancel'])('cannot click %s in the confirm step (#824)', async (action) => {
+    await openConfirmStep()
+
+    barRoot()!.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!.click()
+    await flushTimers()
+
+    expect(actionRequests).toEqual([])
+    expect(confirmStep()).not.toBeNull()
+  })
 })
 
 describe('capture suppression round trip (#386)', () => {
@@ -578,6 +765,7 @@ describe('capture suppression round trip (#386)', () => {
     await mouseUp()
     actionResponse = { ok: true, detail: 'Selector created', captured: false }
     await clickAction('selector')
+    await clickAction('create')
     expect(barMessage()).toBe('Selector created')
 
     // The strip clears the pending auto-hide along with the host; the restored
@@ -637,6 +825,51 @@ describe('capture suppression round trip (#386)', () => {
     expect(bar()).toBeNull()
     // The held passage is not put back over the operator's newer selection.
     expect(window.getSelection()!.toString()).toBe('A different passage entirely.')
+  })
+
+  describe('with the confirm step open (#824)', () => {
+    const TWO_PASSAGES =
+      '<main><p>Report abuse to evil@example.com immediately.</p>' +
+      '<p id="second">A different passage entirely.</p></main>'
+
+    it('is out of the page for the capture, and comes back as it was', async () => {
+      const baseline = document.documentElement.outerHTML
+      await openConfirmStep()
+      const step = confirmStep()
+      expect(step).not.toBeNull()
+
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toContainEqual({ ok: true })
+      expect(document.documentElement.outerHTML).toBe(baseline)
+
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(confirmStep()).toEqual(step)
+      await clickAction('create')
+      expect(actionRequests.map((r) => r.text)).toEqual([step!.value])
+    })
+
+    it('does not come back once the selection collapsed', async () => {
+      await openConfirmStep()
+      expect(confirmStep()).not.toBeNull()
+
+      dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+      window.getSelection()!.collapse(document.querySelector('p')!.firstChild, 3)
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect(bar()).toBeNull()
+    })
+
+    it('does not come back once the selection was replaced', async () => {
+      setPageHtml(TWO_PASSAGES)
+      await openConfirmStep()
+      expect(confirmStep()).not.toBeNull()
+
+      dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+      window.getSelection()!.selectAllChildren(document.getElementById('second')!)
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect(bar()).toBeNull()
+      expect(window.getSelection()!.toString()).toBe('A different passage entirely.')
+    })
   })
 
   it('a restored ready bar quotes the line breaks of the selection it comes back to (#1003)', async () => {
@@ -840,6 +1073,7 @@ describe("the operator's selection stays out of the frames (#993)", () => {
     selectParagraph()
     await mouseUp()
     await clickAction('selector')
+    await clickAction('create')
     clearSelection()
     const warn = vi.spyOn(console, 'warn')
 
@@ -2320,6 +2554,7 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       window.getSelection()!.setBaseAndExtent(first, 2, first, 30)
       await mouseUp()
       await clickAction('selector')
+      await clickAction('create')
       const warn = vi.spyOn(console, 'warn')
 
       try {

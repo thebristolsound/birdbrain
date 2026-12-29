@@ -124,6 +124,8 @@ const ctl = vi.hoisted(() => ({
   // holds the proxy setup back (finding 5).
   currentUrl: 'https://example.test/final',
   currentTitle: 'Mock Title',
+  // The page's `document.body`, which the text read runs over.
+  pageBody: { innerText: 'hello world' } as null | { innerText: string },
   navigateAfterSave: null as null | 'other-page' | 'reload' | 'in-page' | 'back-to-target',
   // The same navigations, made while the page prints (the review of #2000, a later round).
   navigateDuringPrint: null as null | 'other-page' | 'reload' | 'in-page',
@@ -410,7 +412,7 @@ const { MockBrowserWindow, fromPartition } = vi.hoisted(() => {
           if (script.includes('window.scrollTo(0, 0)')) return undefined
           if (script.includes('innerText')) {
             navigate(handlers, ctl.navigateAfterSave)
-            return 'hello world'
+            return runInNewContext(script, { document: { body: ctl.pageBody } })
           }
           return undefined
         },
@@ -735,6 +737,7 @@ function resetPrint(): void {
   ctl.printEvent = false
   ctl.currentUrl = 'https://example.test/final'
   ctl.currentTitle = 'Mock Title'
+  ctl.pageBody = { innerText: 'hello world' }
   ctl.navigateAfterSave = null
   ctl.navigateDuringPrint = null
   ctl.reloadsBeforeSave = false
@@ -2010,6 +2013,20 @@ describe('renderPageInHiddenWindow', () => {
     ctl.navigatesTo = null
     delete process.env[E2E_TRUSTED_CERT_SWITCH]
     vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it.each([
+    { page: 'a body with no text', body: { innerText: '' }, text: '' },
+    { page: 'no body', body: null, text: undefined }
+  ])('returns text $text for a page with $page (#2164)', async ({ body, text }) => {
+    ctl.pageBody = body
+    const result = await renderPageInHiddenWindow('https://example.test/', {
+      timeoutMs: 60_000,
+      ...IDS
+    })
+    expect(result.title).toBe('Mock Title')
+    expect(result.text).toBe(text)
+    await result.cleanup()
   })
 
   it('renders a page end-to-end and returns forensic artifacts', async () => {

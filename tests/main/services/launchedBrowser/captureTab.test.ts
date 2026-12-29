@@ -1,3 +1,4 @@
+import { runInNewContext } from 'vm'
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'crypto'
 import { PassThrough } from 'stream'
@@ -173,6 +174,24 @@ describe('captureTab', () => {
       expect(artifacts.boundTlsAbsent).toBe('not-recorded')
     }
   )
+
+  it.each([
+    { page: 'a body with no text', document: { body: { innerText: '' }, title: 'T' }, text: '' },
+    { page: 'no body', document: { body: null, title: 'T' }, text: undefined },
+    { page: 'a body that is no HTML', document: { body: {}, title: 'T' }, text: undefined }
+  ])('gives text $text for a page with $page (#2164)', async ({ document, text }) => {
+    const { page, input } = setUp()
+    loadDocument(page)
+    const evaluate = page.replies.get('Runtime.evaluate')!
+    page.replies.set('Runtime.evaluate', (params) => {
+      const expression = String(params.expression)
+      if (!expression.includes('innerText')) return evaluate(params)
+      return { result: { value: runInNewContext(expression, { document }) } }
+    })
+    const artifacts = await captureTab(input())
+    expect(artifacts.title).toBe('T')
+    expect(artifacts.text).toBe(text)
+  })
 
   it('takes the artifacts in order and writes the record from the cut', async () => {
     const { page, input } = setUp()

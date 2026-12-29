@@ -95,6 +95,23 @@ const HeadersFieldSchema = z.preprocess((raw) => {
   return Object.keys(out).length > 0 ? out : undefined
 }, z.record(z.string(), z.string()).optional())
 
+// The page's text on both upload forms. An absent `textContent` is a page whose text was not read.
+// An extension from before `textRead` (#2164) sent '' for that too, so '' is the page's own text
+// only beside `textRead: 'true'`. `uploadedPageText` applies the rule.
+const PageTextFields = {
+  textContent: z.string().optional(),
+  textRead: z.string().optional()
+}
+
+/** The page's text as an upload form states it: undefined when no text was read. */
+export function uploadedPageText(form: {
+  textContent?: string
+  textRead?: string
+}): string | undefined {
+  if (form.textContent === '' && form.textRead !== 'true') return undefined
+  return form.textContent
+}
+
 export const CaptureUploadSchema = z.object({
   source: CaptureSourceSchema,
   url: z
@@ -114,7 +131,7 @@ export const CaptureUploadSchema = z.object({
     ),
   title: z.string().optional().default(''),
   timestamp: z.string().optional().default(''),
-  textContent: z.string().optional().default(''),
+  ...PageTextFields,
   extensionVersion: z.string().optional().default(''),
   browserVersion: z.string().optional().default(''),
   userAgent: z.string().optional().default(''),
@@ -284,7 +301,7 @@ const ExtensionAttachBaseSchema = z.object({
   url: HttpUrlField,
   title: z.string().optional().default(''),
   timestamp: z.string().optional().default(''),
-  textContent: z.string().optional().default(''),
+  ...PageTextFields,
   extensionVersion: z.string().optional().default(''),
   browserVersion: z.string().optional().default(''),
   userAgent: z.string().optional().default(''),

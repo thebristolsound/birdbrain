@@ -98,7 +98,8 @@ One multipart/form-data endpoint for all sources, validated by `CaptureUploadSch
 | `url`, `title`, `timestamp` | Page identity as the extension observed it |
 | `mhtml` | The MHTML file part — required |
 | `screenshot` | Optional PNG file part |
-| `textContent` | `document.body.innerText` at capture time |
+| `textContent` | `document.body.innerText` at capture time; empty for a body with no text, and left out when the read failed or the page has no body |
+| `textRead` | `true` beside every `textContent` that was read. An older extension sends an empty `textContent` after a failed read too, so without this field the server treats an empty one as absent |
 | `headers` | Main-frame response headers, when the cached set still matches the URL |
 | `httpStatus` | The status `webRequest` reported for that main-frame response; omitted when the extension observed none |
 | `browserVersion`, `userAgent`, `extensionVersion` | Provenance fields |
@@ -185,7 +186,8 @@ parallel:
   subresources in one file. The first archive after the browser starts can come back unreadable,
   so the extension reads one byte of it and, if that fails, archives the page once more.
 - **Tab metadata** (title) via `chrome.tabs.get`.
-- **Plain text** — `document.body.innerText`, executed in the page via `chrome.scripting`.
+- **Plain text** — `document.body.innerText`, executed in the page via `chrome.scripting`. A page
+  with no body, or one the extension cannot read, gives no text, which is not empty text.
 - **A screenshot**, when the `captureScreenshots` setting allows: the full-page path stitches
   viewport slices on an `OffscreenCanvas` in the content script; the scrolling variant first
   scrolls to trigger lazy-loaded content (with a 120-second budget); each falls back to the next

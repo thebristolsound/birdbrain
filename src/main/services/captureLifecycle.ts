@@ -109,7 +109,9 @@ export interface IngestParams {
   title: string
   timestamp: string
   stream: ReadableStream<Uint8Array>
-  textContent: string
+  // The page's text, or undefined when none was read. '' is a page whose text is empty. Every
+  // caller states which, so a new one cannot leave the text out unnoticed (#2164).
+  textContent: string | undefined
   headers: Record<string, string>
   browserVersion: string
   userAgent: string
@@ -233,7 +235,7 @@ export interface LaunchedAdmissionRequest {
   captureId: string
   mhtml: Buffer
   screenshot: Buffer
-  textContent: string
+  textContent: string | undefined
   httpStatus: number
   userAgent: string
   browser: LaunchedBrowserIdentity
@@ -328,7 +330,7 @@ export interface AdmissionRequest {
   title: string
   timestamp: string
   stream: ReadableStream<Uint8Array>
-  textContent: string
+  textContent: string | undefined
   headers: Record<string, string>
   browserVersion: string
   userAgent: string

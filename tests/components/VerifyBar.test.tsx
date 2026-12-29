@@ -55,6 +55,17 @@ describe('VerifyBar', () => {
     expect(legend('chainBroken').count).toBe('0')
   })
 
+  it('draws a passed group in green and a failed chain check in red', () => {
+    render(<VerifyBar {...NONE} verified={2} chainBroken={1} />)
+
+    const passed = screen.getByTitle('Matched the recorded hash when last checked: 2')
+    const failed = screen.getByTitle('Chain check failed: 1')
+    const passedDot = screen.getByTestId('verify-legend-verified').children[0]
+    const failedDot = screen.getByTestId('verify-legend-chainBroken').children[0]
+    for (const el of [passed, passedDot]) expect(el.classList.contains('bg-emerald-400')).toBe(true)
+    for (const el of [failed, failedDot]) expect(el.classList.contains('bg-red-400')).toBe(true)
+  })
+
   it('says there is nothing to verify when every count is zero', () => {
     render(<VerifyBar {...NONE} />)
 

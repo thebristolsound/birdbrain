@@ -111,6 +111,17 @@ describe('RecentActivityFeed', () => {
     expect(dot.className).toContain('bg-red-400')
   })
 
+  it.each([
+    [undefined, 'Not verified'],
+    ['legacy', 'Legacy HTML'],
+    ['verifier-too-old', 'Verifier too old']
+  ] as const)('does not say that a capture row with status %s matched', async (status, label) => {
+    renderFeed([{ ...captureEvent, lastVerifiedStatus: status }])
+
+    const dot = await screen.findByTestId('recent-activity-provenance')
+    expect(dot.getAttribute('title')).toBe(label)
+  })
+
   it('shows the empty state once the query resolves with nothing', async () => {
     renderFeed([])
 

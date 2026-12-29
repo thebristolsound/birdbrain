@@ -27,16 +27,17 @@ function capture(id: string, lastVerifiedStatus?: Capture['lastVerifiedStatus'])
 
 afterEach(() => cleanup())
 
-it('gives the shield a text alternative that names each persisted outcome', () => {
+it('gives the shield a text alternative that names each persisted outcome and its check time', () => {
+  const checked = { lastVerifiedAt: '2026-08-01T21:04:05.000Z' }
   render(
     <RecentCapturesStrip
       captures={[
-        capture('a', 'verified'),
-        capture('b', 'tampered'),
-        capture('c', 'chain-broken'),
-        capture('g', 'missing'),
-        capture('d', 'legacy'),
-        capture('e', 'verifier-too-old'),
+        { ...capture('a', 'verified'), ...checked },
+        { ...capture('b', 'tampered'), ...checked },
+        { ...capture('c', 'chain-broken'), ...checked },
+        { ...capture('g', 'missing'), ...checked },
+        { ...capture('d', 'legacy'), ...checked },
+        { ...capture('e', 'verifier-too-old'), ...checked },
         capture('f')
       ]}
       lastVisitAt={null}
@@ -45,12 +46,12 @@ it('gives the shield a text alternative that names each persisted outcome', () =
   )
   const labels = screen.getAllByRole('img').map((node) => node.getAttribute('aria-label'))
   expect(labels).toEqual([
-    'Matches the recorded hash',
-    'Verification failed',
-    'Verification failed',
-    'Verification failed',
-    'Legacy HTML',
-    'Verifier too old',
+    'Matches the recorded hash. Last verification: Aug 1, 2026 21:04:05 UTC',
+    'Verification failed. Last verification: Aug 1, 2026 21:04:05 UTC',
+    'Verification failed. Last verification: Aug 1, 2026 21:04:05 UTC',
+    'Verification failed. Last verification: Aug 1, 2026 21:04:05 UTC',
+    'Legacy HTML. Last verification: Aug 1, 2026 21:04:05 UTC',
+    'Verifier too old. Last verification: Aug 1, 2026 21:04:05 UTC',
     'Not yet verified'
   ])
 })
@@ -90,13 +91,13 @@ describe('RecentCapturesStrip last verification (#491)', () => {
     ['a time but no stored status', { ...capture('b'), lastVerifiedAt }, 'Not yet verified'],
     ['a stored status but no time', capture('c', 'verified'), 'Matches the recorded hash']
   ])(
-    'names the last verification time in the hover text of the shield: %s',
+    'names the last verification time in the hover text and label of the shield: %s',
     (_title, shown, title) => {
       render(<RecentCapturesStrip captures={[shown]} lastVisitAt={null} onOpen={vi.fn()} />)
 
       const shield = screen.getByRole('img')
       expect(shield.closest('[title]')?.getAttribute('title')).toBe(title)
-      expect(shield.getAttribute('aria-label')).toBe(title.split('. ')[0])
+      expect(shield.getAttribute('aria-label')).toBe(title)
     }
   )
 })

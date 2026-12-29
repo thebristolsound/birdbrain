@@ -74,7 +74,7 @@ function RecentCaptureCard({
             size={11}
             strokeWidth={2}
             className={shieldColor}
-            aria-label={shieldLabel}
+            aria-label={withLastVerification(shieldLabel, capture)}
             role="img"
           />
         </span>

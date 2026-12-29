@@ -64,7 +64,10 @@ export function noteReader(caseId: string) {
     const capture = getCapture(id)
     if (capture) captures.set(id, capture)
   }
-  const deleted = [...withheld].some((id) => !getExhibit(id))
+  // Settings > Database deletes a Capture's row and leaves its Exhibit, so look for the Capture.
+  const deleted = [...withheld].some(
+    (id) => !captures.has(id) && (getExhibit(id)?.kind ?? 'capture') === 'capture'
+  )
   // Whether a text in this Case can hold the title of a withheld Capture.
   const guarded = captures.size > 0 || deleted
 

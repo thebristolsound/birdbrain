@@ -20,6 +20,7 @@ import Database from 'better-sqlite3'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
+import { deleteRow } from '@main/services/db/dbAdmin'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import { listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { insertExtractedData } from '@main/services/db/extractedDataRepo'
@@ -862,7 +863,7 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     'analysis]'
   type Row = Record<string, unknown>
 
-  beforeAll(async () => {
+  async function seed(): Promise<void> {
     tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-mcp-marked-'))
     fixture = await seedMcpUserData(tempDir)
     marked = await seedMarkedExhibits(tempDir, fixture)
@@ -871,12 +872,15 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
       withhold(fixture.caseId, marked.captureId)
       withhold(fixture.caseId, marked.fileId)
     })
-  })
+  }
 
-  afterAll(async () => {
+  async function discard(): Promise<void> {
     await stop()
     rmSync(tempDir, { recursive: true, force: true })
-  })
+  }
+
+  beforeAll(seed)
+  afterAll(discard)
 
   // Every tool's answers as one text, by tool name.
   async function answers(): Promise<Record<string, string>> {
@@ -1096,8 +1100,8 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     expect(plainCopy).toMatchObject({ noteState: 'pin', body: 'Look here' })
   })
 
-  // The last two change the flags and the Capture. This one shows that the requests above reach
-  // everything they are to guard.
+  // This one clears the flags, and shows that the requests above reach everything they are to
+  // guard. The ones after it seed a Case of their own.
   it('returns every marker once the flags are cleared', async () => {
     await writeUserData(tempDir, () => {
       for (const flag of listWithheldFlags(fixture.caseId)) clearWithheld(flag)
@@ -1125,16 +1129,19 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
 
   // The flag outlives the Capture. The two titles Birdbrain copied are replaced first: once the
   // page title is gone they cannot be told from the Operator's words, but the Mentions of those
-  // Notes still hold them.
-  it('returns no marker once the withheld Capture is deleted', async () => {
+  // Notes still hold them. Settings > Database deletes the Capture's row and leaves its Exhibit.
+  it.each([
+    ['the Capture list', deleteCapture],
+    ['the database table', (id: string) => deleteRow('captures', { id })]
+  ])('returns no marker once the withheld Capture is deleted from %s', async (_from, remove) => {
+    await discard()
+    await seed()
     const { caseId } = fixture
     const { captureId, quoted, extracted, matched, titled, quoteTitled, mentioning } = marked
     await writeUserData(tempDir, () => {
       initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
-      withhold(caseId, captureId)
-      withhold(caseId, marked.fileId)
       for (const id of [titled, quoteTitled]) updateNote({ id, title: 'My title' })
-      expect(deleteCapture(captureId)).toBe(true)
+      expect(remove(captureId)).toBe(true)
       resetSigningKey()
     })
     const given = await answers()

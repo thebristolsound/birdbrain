@@ -1111,7 +1111,9 @@ describe('export', () => {
     expect(report).toContain('The operator pinned 1 archive.org snapshot of this URL')
     const apart = report.indexOf('references not shown to be of the captured URL')
     expect(apart).toBeGreaterThan(-1)
-    expect(report.indexOf('/20250101000000/http://example.com/page/<')).toBeLessThan(apart)
+    const matching = report.indexOf('/20250101000000/http://example.com/page/<')
+    expect(matching).toBeGreaterThan(-1)
+    expect(matching).toBeLessThan(apart)
     expect(report.indexOf('/20250101000000/https://www.example.com/page<')).toBeGreaterThan(apart)
     // The export wrote nothing to the references and sent no request.
     expect(waybackRefRepo.listWaybackRefs(imported.id)).toEqual(stored)

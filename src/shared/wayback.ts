@@ -75,10 +75,12 @@ function archivedAddressKey(address: string): string | null {
 }
 
 /**
- * Whether two addresses are the same one for a pinned snapshot (#867). Only http against https,
- * host case, a default port, the fragment and one trailing slash of the path are ignored; a
- * `www.` prefix or any other difference is a mismatch. An address that is empty or cannot be
- * read as http(s) matches nothing, itself included.
+ * Whether two addresses, each read by the URL parser first, are the same one for a pinned snapshot
+ * (#867). Two spellings of one parsed address match: dot segments, an escaped dot in a dot segment,
+ * escapes in the host, scheme case and an empty port make no difference. Between the parsed
+ * addresses, only http against https, host case, a default port, the fragment and one trailing
+ * slash of the path are ignored; a `www.` prefix or any other difference is a mismatch. An address
+ * that is empty or cannot be read as http(s) matches nothing, itself included.
  *
  * Not `canonicalizeUrl`, which decides what a Tag or Note binds to: that rule keeps http and
  * https apart, drops credentials and returns an unreadable address as itself.

@@ -664,6 +664,93 @@ describe('report citation invariants', () => {
             '</li></ul></div>'
         )
       })
+
+      it('words the matching block for its own count when another pin is listed apart', async () => {
+        const { capture } = await ingest('<html>w</html>', 'https://example.com/w', 'W')
+        pinSnapshot(capture.id, '20250101120000', 'https://example.com/w')
+        pinSnapshot(capture.id, '20250601120000', 'https://www.example.com/w')
+        const notes = notesOf(await exportZip(FULL, 'wayback-mixed-wording'))
+
+        expect(notes).toHaveLength(2)
+        expect(notes[0].replace(/\s+/g, ' ')).toBe(
+          '<div class="note"> <p class="note-title">Corroboration only — archive.org references, ' +
+            'not bound to the capture</p> <p>The operator pinned 1 archive.org snapshot of this ' +
+            'URL as corroboration. It was recorded by the Internet Archive, independently of this ' +
+            'capture and at the time stated below. This exhibit holds no copy of the archived ' +
+            "content: what follows is a reference to a third party's record. A pinned reference " +
+            'establishes that archive.org listed a snapshot at the stated time when the operator ' +
+            'looked the URL up. It does not establish what the archived page contained, nor that ' +
+            'the archived page is the page reproduced in this exhibit.</p> <ul><li><span ' +
+            'class="mono">2025-01-01T12:00:00Z</span> — 459d before capture<br>' +
+            linkOf('20250101120000', 'https://example.com/w') +
+            '<br><span class="sub">HTTP 200 · text/html · looked up 2026-04-06T09:00:00Z</span>' +
+            '</li></ul></div>'
+        )
+      })
+
+      it('states the whole listed-apart block for one reference', async () => {
+        const { capture } = await ingest('<html>k</html>', 'https://example.com/k', 'K')
+        pinSnapshot(capture.id, '20250601120000', 'https://www.example.com/k')
+        const notes = notesOf(await exportZip(FULL, 'wayback-apart-one'))
+
+        expect(notes).toHaveLength(1)
+        expect(notes[0].replace(/\s+/g, ' ')).toBe(
+          '<div class="note"> <p class="note-title">Corroboration only — archive.org references ' +
+            'not shown to be of the captured URL, not bound to the capture</p> <p>The operator ' +
+            'pinned 1 archive.org reference that, as recorded, is not of the captured URL or ' +
+            'could not be shown to be. It is listed apart for that reason. Birdbrain does not ' +
+            'retrieve or hash the archived content when a reference is pinned, and this exhibit ' +
+            'holds no copy of it: this package states what was recorded when the reference was ' +
+            'pinned. A reference listed here does not establish that archive.org listed a ' +
+            'snapshot of the captured URL, nor what an archived page contained.</p> <ul><li><span ' +
+            'class="mono">2025-06-01T12:00:00Z</span> — 308d before capture<br>' +
+            linkOf('20250601120000', 'https://www.example.com/k') +
+            '<br><span class="sub">HTTP 200 · text/html · looked up 2026-04-06T09:00:00Z</span>' +
+            '</li></ul></div>'
+        )
+      })
+
+      it.each([
+        ['zip', 'this package states'],
+        ['html', 'this report states']
+      ] as const)(
+        'states the whole listed-apart block for two references in a %s export',
+        async (format, statement) => {
+          const { capture } = await ingest('<html>l</html>', 'https://example.com/l', 'L')
+          pinSnapshot(capture.id, '20250101120000', 'https://example.com/other')
+          pinSnapshot(capture.id, '20250601120000', 'https://www.example.com/l')
+          const outputPath = join(tempDir, `wayback-apart-two.${format}`)
+          await generateReport(
+            caseId,
+            { format, include: FULL, exportClass: 'evidence', outputPath },
+            captureLifecycle
+          )
+          const notes = notesOf(
+            format === 'zip'
+              ? readStoredZipEntries(outputPath)
+              : new Map([['report.html', readFileSync(outputPath)]])
+          )
+
+          expect(notes).toHaveLength(1)
+          expect(notes[0].replace(/\s+/g, ' ')).toBe(
+            '<div class="note"> <p class="note-title">Corroboration only — archive.org references ' +
+              'not shown to be of the captured URL, not bound to the capture</p> <p>The operator ' +
+              'pinned 2 archive.org references that, as recorded, are not of the captured URL or ' +
+              'could not be shown to be. They are listed apart for that reason. Birdbrain does ' +
+              'not retrieve or hash the archived content when a reference is pinned, and this ' +
+              `exhibit holds no copy of it: ${statement} what was recorded when the references ` +
+              'were pinned. A reference listed here does not establish that archive.org listed a ' +
+              'snapshot of the captured URL, nor what an archived page contained.</p> <ul><li>' +
+              '<span class="mono">2025-01-01T12:00:00Z</span> — 459d before capture<br>' +
+              linkOf('20250101120000', 'https://example.com/other') +
+              '<br><span class="sub">HTTP 200 · text/html · looked up 2026-04-06T09:00:00Z</span>' +
+              '</li><li><span class="mono">2025-06-01T12:00:00Z</span> — 308d before capture<br>' +
+              linkOf('20250601120000', 'https://www.example.com/l') +
+              '<br><span class="sub">HTTP 200 · text/html · looked up 2026-04-06T09:00:00Z</span>' +
+              '</li></ul></div>'
+          )
+        }
+      )
     })
 
     it('leaves a package with no pins exactly as it was', async () => {

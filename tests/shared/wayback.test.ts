@@ -33,7 +33,8 @@ describe('isSameArchivedAddress', () => {
     ['port 80 on https', 'https://example.com:80/a', 'http://example.com/a'],
     ['a slash inside the query', 'https://example.com/a?u=b/', 'https://example.com/a?u=b'],
     ['credentials', 'http://user:pass@example.com/', 'http://example.com/'],
-    ['the user name', 'http://one@example.com/', 'http://two@example.com/']
+    ['the user name', 'http://one@example.com/', 'http://two@example.com/'],
+    ['the password alone', 'http://u:one@example.com/', 'http://u:two@example.com/']
   ])('does not match addresses that differ by %s', (_, a, b) => {
     expect(isSameArchivedAddress(a, b)).toBe(false)
     expect(isSameArchivedAddress(b, a)).toBe(false)
@@ -50,6 +51,31 @@ describe('isSameArchivedAddress', () => {
     expect(isSameArchivedAddress(address, address)).toBe(false)
     expect(isSameArchivedAddress(address, 'https://example.com/a')).toBe(false)
     expect(isSameArchivedAddress('https://example.com/a', address)).toBe(false)
+  })
+
+  // Both addresses go through the URL parser before they are compared. These rows state what
+  // that does to the comparison: which spellings it makes equal, and which it leaves apart.
+  describe('after standard URL parsing', () => {
+    it.each([
+      ['a dot segment', 'https://example.com/x/../a', 'https://example.com/a'],
+      ['an escaped dot segment', 'https://example.com/x/%2e%2e/a', 'https://example.com/a'],
+      ['an escape in the host', 'https://ex%61mple.com/a', 'https://example.com/a'],
+      ['scheme case', 'HTTPS://example.com/a', 'https://example.com/a'],
+      ['an empty port', 'https://example.com:/a', 'https://example.com/a']
+    ])('matches addresses that differ by %s', (_, a, b) => {
+      expect(isSameArchivedAddress(a, b)).toBe(true)
+      expect(isSameArchivedAddress(b, a)).toBe(true)
+    })
+
+    it.each([
+      ['an escaped letter in the path', 'https://example.com/%41', 'https://example.com/A'],
+      ['the case of an escape', 'https://example.com/%c3%a9', 'https://example.com/%C3%A9'],
+      ['a dot after the host', 'https://example.com./a', 'https://example.com/a'],
+      ['nothing but are not http(s)', 'ftp://example.com/a', 'ftp://example.com/a']
+    ])('does not match addresses that differ by %s', (_, a, b) => {
+      expect(isSameArchivedAddress(a, b)).toBe(false)
+      expect(isSameArchivedAddress(b, a)).toBe(false)
+    })
   })
 })
 

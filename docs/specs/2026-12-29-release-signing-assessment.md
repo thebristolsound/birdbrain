@@ -77,7 +77,7 @@ certificate is renewed about once a year, whatever plan it is sold under.
 
 | Way | Cost per year | Who may buy | Identity check | Where the private key lives | Renewal |
 | --- | --- | --- | --- | --- | --- |
-| **Artifact Signing** (Microsoft) | About 120 USD, at [about 9.99 USD a month][ms-options] | Individuals in the United States and Canada. Organizations there and in [the EU, the UK, and other listed countries][ms-quick] | [1 to 30 business days][ms-quick], or longer if Microsoft asks for more documents | [Microsoft's hardware modules][ms-certs]. It is [never handed over][ms-faq] | Certificates [renew daily and last 72 hours][ms-certs]. The identity check expires too, with [reminders from 60 days before][ms-faq]. How long it lasts: not confirmed |
+| **Artifact Signing** (Microsoft) | About 120 USD, at [about 9.99 USD a month][ms-options] | Individuals in the United States and Canada. Organizations there and in [the EU, the UK, and other listed countries][ms-quick] | No total time is published for an individual. The [1 to 30 business days][ms-quick] stand in the instructions for organizations. Another page says [a few business days][ms-options] for both | [Microsoft's hardware modules][ms-certs]. It is [never handed over][ms-faq] | Certificates [renew daily and last 72 hours][ms-certs]. The identity check expires too, with [reminders from 60 days before][ms-faq]. How long it lasts: not confirmed |
 | **SSL.com, individual** (IV) with eSigner | 309 USD: [129 for the certificate][ssl-iv] and [180 for signing][ssl-esigner], paid yearly | A person with [government ID, no business needed][ssl-iv]. Countries: not confirmed | [3 to 5 days][ssl-iv] | SSL.com's cloud signing service | A new certificate at most every 460 days, and the subscription |
 | **Certum Open Source**, cloud | [49 EUR][certum-os] | Developers of open source software. The certificate names the person after ["Open Source Developer"][certum-os]. Countries: not confirmed | [1 to 5 days][certum-offer], with [ID, a utility bill, and the project's address][certum-docs] | Certum's cloud, in [certified hardware][certum-os] | [Yearly][certum-offer] |
 | **Certum Standard**, cloud | [From 209 EUR][certum-std] | [An individual or a company][certum-offer]. Countries: not confirmed | [1 to 5 days][certum-offer] | Certum's cloud, in [certified hardware][certum-std] | Sold for [1 to 3 years][certum-offer] |
@@ -159,8 +159,13 @@ Signing still helps from the first release:
 - Reputation can [carry over to the next version][ms-smartscreen] when both have the same signer.
   Unsigned versions each start from nothing.
 
-The download page must therefore keep its SmartScreen steps after signing starts, and tell the
-user which name to expect.
+Every Windows signature also needs a timestamp from an RFC 3161 server. An Artifact Signing
+certificate lasts 72 hours, and Microsoft calls the timestamp
+[critical for a signature to stay valid after that][ms-certs]. Without one, a release stops verifying
+within three days. electron-builder's Azure route asks Microsoft's timestamp server by default.
+
+Because the warning stays, the download page must keep its SmartScreen steps after signing starts,
+and tell the user which name to expect.
 
 ## Ways to sign on macOS
 
@@ -199,9 +204,10 @@ job by any code that runs in it.
 ## Where a signing credential would live
 
 **Today's shape.** In `.github/workflows/release.yml` the build jobs hold no stored secret and only
-read access to the repository. They run `pnpm install` and the build, so they run code from every
-dependency. One job, `publish`, holds the maintainer's token and runs no project code outside
-`.github/scripts/release/` ([ADR-0047](../adr/0047-releases-publish-from-the-source-repository.md)).
+read access to the repository. They run `pnpm install` and the build, so they run code from the
+project's dependencies. One job, `publish`, holds the maintainer's token and runs no project code
+outside `.github/scripts/release/`
+([ADR-0047](../adr/0047-releases-publish-from-the-source-repository.md)).
 
 **Proposed shape.** Add a `sign` job for each system between `build-app` and `publish`, and a new
 environment, here called `release-signing`:
@@ -219,23 +225,45 @@ environment, here called `release-signing`:
 Four facts about the build make this more than a new step, and each needs work before the first
 signed release:
 
-1. **The app has to be signed before the installer is built around it.** electron-builder signs each
-   Windows `.exe` as it packages: the app, the uninstaller, and then the installer. A job that signs
-   only the finished installer leaves the installed app unsigned. The `sign` job must take the
-   unpacked app and do the packaging step itself. electron-builder has a `prepackaged` option for
-   this. Nobody has tried it here.
+1. **The app has to be signed before the installer is built around it.** A job that signs only the
+   finished installer leaves the installed app unsigned. The `sign` job therefore takes the unpacked
+   app and works in two steps:
+   1. Sign the app itself, in a step of its own. On macOS, also notarize it and attach the ticket.
+   2. Run electron-builder with its `prepackaged` option, which builds the installer around that app
+      and, on Windows, signs the installer, the uninstaller, and the elevation helper.
+
+   The first step cannot be left to that electron-builder run. With `prepackaged` set, `doPack()` in
+   the installed 26.18.0 returns at once, and the app is signed at the end of that function. On
+   macOS the notarization goes with it. The result would be a signed installer around an unsigned
+   app, with no error. The same early return skips writing `app-update.yml`, which the updater
+   reads, so the build job has to put that file in the app. Nobody has tried these steps here.
 2. **Signing changes the bytes.** `latest.yml` and the blockmap describe the installer's content, so
    they have to be written after signing, or updates fail their check. The smoke test has to run on
    the signed file for the same reason.
-3. **electron-builder skips notarization with only a warning when its credentials are missing.**
-   `notarizeIfProvided()` in the installed 26.18.0 does this. The workflow needs a check of its own
-   that fails when a signature or a ticket is absent.
+3. **electron-builder does not fail when the notarization is missing.** With `prepackaged` it does
+   not notarize the app at all. Without it, `notarizeIfProvided()` in the installed 26.18.0 skips
+   the step with only a warning when the credentials are missing. The workflow needs a check of its
+   own that fails when a signature or a ticket is absent.
 4. **A pull request that changes the workflow waits for Matt**
    ([ADR-0048](../adr/0048-changes-that-reach-release-credentials-need-sign-off.md)), unless it is
    opened from his own account.
 
+**What stays exposed.** A separate job makes the exposed part smaller. It does not remove it:
+
+- The `sign` job still runs electron-builder and its dependencies while it holds the credential, if
+  the installer is signed through electron-builder.
+- electron-builder's Azure route installs the `TrustedSigning` PowerShell module from the PowerShell
+  Gallery during the run. It asks for version 0.5.0 or newer, so the version is not fixed.
+- The job signs whatever the build job hands over. A dependency that changes the app during the
+  build gets a genuine signature on it.
+
+Measures to test for the first two: install from the frozen lockfile without install scripts, fix
+the version of the signing module, and sign outside electron-builder with the system's own tools.
+None of them helps with the third.
+
 The alternative is to give the credential to the build jobs. That is less work and ends the rule
-that build jobs hold no secret: any dependency's install script could then sign a file as Matt.
+that build jobs hold no secret: any dependency whose code runs during the install or the build could
+then sign a file as Matt.
 
 ## If a key or account leaks
 
@@ -245,7 +273,7 @@ people who hold the old one.
 
 | Way | Who revokes | What happens to releases already signed |
 | --- | --- | --- |
-| **Artifact Signing** | Matt, as [owner of the Azure subscription][ms-revoke], in the portal. Microsoft can also [suspend the account][ms-faq] | He picks the date and time. Files signed with that certificate [are invalid from then on][ms-revoke], and it cannot be undone. Certificates last 72 hours, so releases signed on other weeks should keep their signatures. That last point is this document's inference |
+| **Artifact Signing** | Matt, as [owner of the Azure subscription][ms-revoke], in the portal. Microsoft can also [suspend the account][ms-faq] | He picks a date and time inside that certificate's own life. Files signed with it [are invalid from then on][ms-revoke], and it cannot be undone. Code signed [before or after that certificate's day][ms-certs] is not affected |
 | **SSL.com** | SSL.com, [on request][ssl-compromise]. It says 24 hours when a breach is shown | Not confirmed |
 | **Certum, DigiCert, Sectigo** | The company. Its procedure: not confirmed | Not confirmed |
 | **SignPath Foundation** | [SignPath][signpath-terms] | Its terms allow revocation that reaches back in time |
@@ -254,14 +282,26 @@ people who hold the old one.
 
 The order of work after a leak:
 
-1. **Stop new signatures.** Remove the Azure trust for the environment, or delete the GitHub
-   secrets.
+1. **Stop new signatures.** Deleting the GitHub secrets protects only the workflow. Someone who
+   copied a credential can still use it, so stop it at the service:
+   - **Artifact Signing.** Remove the federated trust for the environment, and take the
+     [Certificate Profile Signer role][ms-roles] away from the identity that the workflow used.
+   - **SSL.com.** Change the account password, and [reset the QR code][ssl-reset] that holds the
+     one-time-password seed. SSL.com's page does not say that the old seed stops at once, so ask for
+     the certificate to be revoked as well.
+   - **Apple, notarization key.** [Revoke it in App Store Connect][apple-key-revoke] at once. That
+     stops uploads with it. It does not stop signing.
+   - **Apple, Developer ID key.** Nothing Matt can do in his account stops a copied key. It keeps
+     signing until Apple revokes the certificate, so write to Apple the same day.
 2. **Find what was signed.** Compare the releases with the service's records. For macOS, Apple's
    notary service [keeps a record of what was notarized][apple-notary], and Apple can revoke the
-   ticket of one bad version. Ask for that first. Revoking the certificate stops every release
-   that it signed.
-3. **Revoke.** Where the service asks for a date, as Artifact Signing does, choose the latest one
-   that still covers every bad file, so that good files signed before it stay valid.
+   tickets of single bad versions. That is enough only when the Developer ID key was misused inside
+   the workflow and not copied. Revoking the certificate stops every release that it signed.
+3. **Revoke.** Artifact Signing [revokes one certificate at a time, by its thumbprint][ms-revoke].
+   Certificates renew daily, so bad files signed on several days can need several revocations. Find
+   the certificate on each bad file. For each certificate, choose the latest date that still covers
+   every bad file it signed, so that good files signed before it stay valid. SSL.com and Apple
+   revoke on request.
 4. **Release a new version** signed with a new certificate under the same name.
 5. **Pin the advisory.** A Mac user whose app no longer starts cannot update from inside it, so the
    advisory has to carry the download link.
@@ -285,8 +325,11 @@ reviewer are what guard that.
 - **Leaving pre-release.** ADR-0008, Decision 3, needs every artifact signed and macOS notarized,
   both checked on a release's actual files. `publish.sh` marks every release a pre-release until
   then. Two points stand in the way. The macOS build is experimental, and `release.yml` publishes
-  without its files if it fails. The Linux files are also artifacts, and this assessment found no
-  ruling on whether they need a signature.
+  without its files if it fails. The Linux files are also artifacts. The
+  [architecture page](https://docs.birdbrain.cc/docs/architecture), "Near-term assurance and
+  operations", plans "documented Linux package signing" as part of signing releases. It calls its
+  list recommendations and not committed features, and this assessment found no ruling on whether
+  the pre-release rule waits for it.
 - **Chrome Web Store** ([#1248](https://github.com/thebristolsound/birdbrain/issues/1248)). The
   listing waits for the same tag. It needs its own developer account and fee, and neither purchase
   here covers it. Use the same public name on all three.
@@ -306,15 +349,17 @@ reviewer are what guard that.
 
 ## What Matt has to do, in order
 
-The longest published wait is 30 business days, about six weeks. Start at least eight weeks before
-the first non-beta tag.
+Start at least eight weeks before the first non-beta tag. That is a cautious margin and not a
+published figure. The longest wait that Microsoft publishes is 30 business days, about six weeks,
+and it publishes it for organizations. For an individual it says only to plan for
+[a few business days][ms-options].
 
 | Step | What | Lead time |
 | --- | --- | --- |
 | 1 | Decide which name users see: his legal name, or a company that already exists. The rest of this list assumes his name | None |
 | 2 | Check that his government ID and billing address are in the United States or Canada. If not, take SSL.com in step 4 | None |
 | 3 | Join the Apple Developer Program as an individual, with two-factor sign-in and his legal name (99 USD) | Not confirmed. Apple says to [contact it][apple-help-enroll] if no confirmation comes within 24 hours of paying |
-| 4 | Open a paid Azure subscription with an Individual billing account that matches his ID, create an Artifact Signing account on the Basic tier, and ask for individual identity validation (about 9.99 USD a month) | 1 to 30 business days |
+| 4 | Open a paid Azure subscription with an Individual billing account that matches his ID, create an Artifact Signing account on the Basic tier, and ask for individual identity validation (about 9.99 USD a month) | A few business days by one Microsoft page. Allow up to 30 |
 | 5 | Make the Developer ID Application certificate under G2, and the App Store Connect team key. Store both offline as well | Same day, once step 3 is done |
 | 6 | Create the `release-signing` environment: main only, himself as required reviewer. Add the secrets himself | Same day |
 | 7 | Put three dates in a calendar: the Apple membership, the Apple certificate, and the Azure identity check | Same day |
@@ -329,15 +374,20 @@ costs about 10 USD a month.
 
 None of these is filed.
 
-1. **Try the `sign` job on Windows.** Package from an unpacked app, sign through OpenID Connect with
-   no stored secret, and write `latest.yml` afterwards. Done when an unpublished run produces an
-   installer whose app, uninstaller, and installer are all signed.
-2. **Sign and notarize the macOS build.** Hardened runtime, entitlements, both processor types, and
-   a smoke test on a Mac runner.
+1. **Try the `sign` job on Windows.** Sign the unpacked app in its own step, then build and sign the
+   installer around it with `prepackaged`. Sign through OpenID Connect with no stored secret, fix
+   the version of the signing module, and write `latest.yml` afterwards. Done when an unpublished
+   run produces an installer whose app, uninstaller, and installer are all signed.
+2. **Sign and notarize the macOS build.** Sign, notarize, and staple the unpacked app in its own
+   step, then build the disk image and the zip around it with `prepackaged`. Hardened runtime,
+   entitlements, both processor types, and a smoke test on a Mac runner.
 3. **Fail a release with a missing signature.** Check the actual files in `publish`, and treat an
-   absent signature, ticket, or file as a failure. Make the macOS files required.
+   absent signature, ticket, or file as a failure. On Windows, a signature without a timestamp fails
+   too. Check the app inside the installer as well as the installer. Make the macOS files required.
 4. **Rule on the Linux files.** Decide whether "every artifact" in ADR-0008, Decision 3, covers the
-   AppImage, the `.deb`, and the extension archive, and with what kind of signature.
+   AppImage, the `.deb`, and the extension archive, and with what kind of signature. Start from the
+   [architecture page](https://docs.birdbrain.cc/docs/architecture)'s plan for documented Linux
+   package signing.
 5. **Turn on macOS updates**, after two signed versions exist to update between.
 6. **Test the step from an unsigned to a signed build** on both systems, with an existing Case, its
    signing key, and a Persona.
@@ -365,6 +415,11 @@ a stored copy. Treat a figure from it as a lead to check before paying. The olde
 | MSIX signing overview | 2026-11-29 |
 | Every other stored copy that carried a date | December 2026 |
 
+The source text of three Artifact Signing pages (the setup instructions, certificates, and
+revocation) and of its roles page was also read directly on 2026-12-29, in Microsoft's public
+documentation repository on GitHub. It confirms what this document takes from them on processing
+time, timestamps, and revocation.
+
 The reader gave no date for the pages of SSL.com, DigiCert, and Sectigo, for Certum's pages, for
 Electron's fuses page, or for electron-builder's notarization page.
 
@@ -389,6 +444,7 @@ Statements about electron-builder and electron-updater with no link come from th
 [apple-help-enroll]: https://developer.apple.com/help/account/membership/program-enrollment/
 [apple-id]: https://developer.apple.com/help/account/membership/identity-verification
 [apple-included]: https://developer.apple.com/programs/whats-included/
+[apple-key-revoke]: https://developer.apple.com/documentation/appstoreconnectapi/revoking-api-keys
 [apple-keys]: https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
 [apple-notary]: https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution
 [apple-notary-wf]: https://developer.apple.com/documentation/security/customizing-the-notarization-workflow
@@ -419,6 +475,7 @@ Statements about electron-builder and electron-updater with no link come from th
 [ms-price]: https://azure.microsoft.com/en-us/pricing/details/artifact-signing/
 [ms-quick]: https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart
 [ms-revoke]: https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-cert-revocation
+[ms-roles]: https://learn.microsoft.com/en-us/azure/artifact-signing/tutorial-assign-roles
 [ms-smartscreen]: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
 [ms-store]: https://learn.microsoft.com/en-us/windows/apps/publish/whats-new-individual-developer
 [sectigo]: https://www.sectigo.com/code-signing
@@ -429,3 +486,4 @@ Statements about electron-builder and electron-updater with no link come from th
 [ssl-compromise]: https://www.ssl.com/faqs/compromised-private-keys/
 [ssl-esigner]: https://ssl.com/guide/esigner-pricing-for-code-signing/
 [ssl-iv]: https://ssl.com/products/software-integrity/code-signing/iv/
+[ssl-reset]: https://www.ssl.com/how-to/view-reset-esigner-qr-code-reset-pin/

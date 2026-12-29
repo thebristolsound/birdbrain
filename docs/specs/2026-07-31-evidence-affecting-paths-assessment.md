@@ -225,6 +225,12 @@ tier with #2183, in the change that creates them. They run the reader in `mhtmlP
 process of its own and carry its answer to the main process, so a fault there could show a wrong
 or an empty list of parts for a Capture. None of the three matched an entry before these rows.
 
+On the same day `src/main/services/archiveEncryption.ts` was added to Export, reporting, archive at
+blocking tier, in the change that creates it (#418). It turns the finished Case Archive into the
+encrypted bytes an export writes, and turns them back. The archive inside, its `packageHash` and the
+signed `archive-export` entry come from the already-listed `caseArchive.ts` and do not change. No
+entry or glob names the new file, so without the row an edit touching only it would match no entry.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -490,6 +496,7 @@ independent of the Operator who holds it.
 | `src/main/services/verifyScript.ts` | blocking | `verify.sh`, the runbook's executable form, shipped in packages and hashed into `packageHash`. Added 2026-09-19 with #1156: it binds exhibit and derived-file bytes to the chain, so a defect here reports a tampered package as verified |
 | `src/main/services/verifyProcedure.ts` | blocking | The verification step list: step numbers, titles, citations and jq recipes that `verify.sh`, `VERIFY.md` and the report read. Added 2026-10-03; a defect here misnumbers or misspells a step in every package |
 | `src/main/services/caseArchive.ts` | blocking | Archive export/import with id remapping |
+| `src/main/services/archiveEncryption.ts` | blocking | Encrypts a Case Archive with a passphrase and opens it again (ADR-0071). A defect here can write an archive that nobody can open, or one that opens to other bytes. Added 2026-12-29 (#418) |
 | `src/main/services/importIdMaps.ts` | blocking | Checks and composes the import id maps that bind a renamed row to its signed entries and decide which Derived Files a Case Archive carries (#1017) |
 | `src/main/services/zip.ts` | blocking | Evidence container write |
 | `src/main/services/zipRead.ts` | blocking | Evidence container read |

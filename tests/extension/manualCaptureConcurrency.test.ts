@@ -98,7 +98,7 @@ function dispatchWithResponse(message: unknown): Promise<unknown> {
   })
 }
 
-const ALREADY_RUNNING = 'Not captured — a capture of this page is already running'
+const ALREADY_RUNNING = 'Not captured: a capture of this page is already running.'
 
 const runningNotices = (tabId: number): number =>
   sentMessages.filter(
@@ -463,7 +463,7 @@ describe('a tab that navigates mid-capture (#982)', () => {
     expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(uploadCalls)
     expect(lastToastTo(tabId)).toMatchObject({
       status: 'error',
-      message: 'Page navigated during capture — nothing saved'
+      message: 'Not captured: the page navigated during capture.'
     })
   }
 
@@ -548,7 +548,10 @@ describe('a tab that navigates mid-capture (#982)', () => {
     await flush()
 
     expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(uploadCalls)
-    expect(lastToastTo(TAB.id)).toMatchObject({ status: 'skipped' })
+    expect(lastToastTo(TAB.id)).toMatchObject({
+      status: 'skipped',
+      message: 'Capture stopped. Nothing saved.'
+    })
   })
 })
 
@@ -695,7 +698,52 @@ describe('capture card acquisition boundary', () => {
     mhtmlCallbacks[cb](new Blob(['must not be stored']))
     await flush()
     expect(uploadResolvers).toHaveLength(uploads)
-    expect(sentMessages.at(-1)).toMatchObject({ type: 'UPDATE_CAPTURE_TOAST', status: 'skipped' })
+    expect(sentMessages.at(-1)).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'skipped',
+      message: 'Capture stopped. Nothing saved.'
+    })
+  })
+})
+
+describe('the notice of an upload that fails', () => {
+  it.each([
+    {
+      failure: 'a page one of the ignore rules covers',
+      error: { status: 403, detail: 'Ignored by your rule example.test' },
+      message: 'Not captured: ignored by your rule example.test'
+    },
+    {
+      failure: 'a repeat inside the double-click window',
+      error: { status: 409, detail: 'Duplicate capture' },
+      message:
+        'Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.'
+    },
+    {
+      failure: 'a page the app could not store',
+      error: { status: 500, detail: 'Failed to process capture' },
+      message: 'Not captured: the app could not store the page.'
+    },
+    {
+      failure: 'an app that does not answer',
+      error: new TypeError('Failed to fetch'),
+      message: "Can't reach the Birdbrain app. Is it running?"
+    }
+  ])('names $failure', async ({ error, message }) => {
+    const archive = mhtmlCallbacks.length
+    const upload = uploadRejecters.length
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
+    await flush()
+    mhtmlCallbacks[archive](new Blob(['refused']))
+    await flush()
+    uploadRejecters[upload](error)
+    await flush()
+
+    expect(sentMessages.at(-1)).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message
+    })
   })
 })
 

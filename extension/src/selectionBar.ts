@@ -423,7 +423,7 @@ async function runAction(action: SelectionActionKind): Promise<void> {
     response = { ok: false, error: "Can't reach the Birdbrain extension" }
   }
   if (!response || typeof response.ok !== 'boolean') {
-    response = { ok: false, error: 'No response from the extension' }
+    response = { ok: false, error: 'The extension did not answer. Try again.' }
   }
 
   state = {

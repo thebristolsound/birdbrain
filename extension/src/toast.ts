@@ -298,7 +298,7 @@ function showCaptureCard(
       <div class="heading">${marker}<span class="heading-text"></span><button class="dismiss" aria-label="Dismiss">×</button></div>
       <div class="title"></div><div class="facts"></div><div class="warning"></div>
       <div class="tags"></div><div class="error" role="alert"></div>
-      <div class="actions"><button class="view">View in Birdbrain</button><button class="recapture">Recapture</button></div>
+      <div class="actions"><button class="view">View in Birdbrain</button><button class="recapture">Capture again</button></div>
     </section>`
   const root = shadow.querySelector<HTMLElement>('.card')!
   shadow.querySelector('.heading-text')!.textContent = `Captured to ${card.caseName}`
@@ -341,7 +341,7 @@ function showCaptureCard(
         action,
         ...values
       })
-      if (!reply?.ok) throw new Error(reply?.error ?? 'Birdbrain did not answer. Try again.')
+      if (!reply?.ok) throw new Error(reply?.error ?? 'The extension did not answer. Try again.')
       return true
     } catch (err) {
       error.textContent = err instanceof Error ? err.message : 'Could not complete this action.'

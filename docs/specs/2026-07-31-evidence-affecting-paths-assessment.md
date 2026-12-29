@@ -195,6 +195,14 @@ entry before these rows. The two screens that show and take the code, `BrowserEx
 and `PairingSection.tsx`, carry no row, because the checks run in the listed files whatever the
 screens say.
 
+On the same day three more files were added to Acquisition at blocking tier with #2379, in the change
+that creates them: `src/shared/companionRelay.ts`, `src/main/services/companionRelay.ts` and
+`extension/src/relay.ts`. No Capture passes through them yet, so nothing they do reaches a signed
+entry. The capture step of the
+[Companion design](2026-10-17-capture-engine-companion-design.md) (#2380) takes its artifacts
+through them, and what the list allows and what ends a session are decided here, in the step
+before. None of the three matched an entry before these rows.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -345,6 +353,9 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/main/services/companionPairing.ts` | blocking | Decides which browser is paired and which session tokens the Capture Server accepts; the same reasoning as `serverToken.ts`. Added 2026-12-28 (#2379) |
 | `src/shared/companionPairing.ts` | blocking | The key exchange, proofs and session token both ends of a pairing run; a proof that accepts too much admits spoofed captures. Added 2026-12-28 (#2379) |
 | `extension/src/utils/pairing.ts` | blocking | The extension's half of pairing: checks that Birdbrain is what answers before a Capture is sent to it. Added 2026-12-28 (#2379) |
+| `src/shared/companionRelay.ts` | blocking | The fixed list of commands, parameters and scripts that may cross the Companion relay, the check both ends apply, and the proof on each message. Added 2026-12-28 (#2379) |
+| `src/main/services/companionRelay.ts` | blocking | The app's end of the relay: decides what is sent to a tab of the Operator's browser and accepts what comes back. Added 2026-12-28 (#2379) |
+| `extension/src/relay.ts` | blocking | The Companion's end: holds each command to the list whatever the app asks for, and ends the session when the tab leaves its page or the Operator stops it. Added 2026-12-28 (#2379) |
 | `src/main/services/session.ts` | blocking | Active-case state deciding which case a capture is filed under |
 | `src/main/services/recapture.ts` | blocking | Recapture queue re-acquiring URLs as new evidence |
 | `src/main/services/backgroundJobPool.ts` | blocking | The rules `recapture.ts` applies to decide how many background renders run at once, which jobs share a site and so are not started side by side, and when free memory holds a second render (#2132). Added 2026-11-09 |

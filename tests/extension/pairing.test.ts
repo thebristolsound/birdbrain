@@ -189,6 +189,13 @@ describe('sessionToken', () => {
     expect(await extension.sessionToken()).toBeNull()
   })
 
+  it('names its version, and rejects when the app speaks another', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ protocol: 2 }, { status: 409 }))
+    await expect(extension.sessionToken()).rejects.toBeInstanceOf(extension.ProtocolMismatchError)
+    expect(await extension.sessionToken()).not.toBeNull()
+    expect(JSON.parse(requests[0].body)).toMatchObject({ protocol: 1 })
+  })
+
   it('rejects when nothing answers, and works again when the app does', async () => {
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await expect(extension.sessionToken()).rejects.toThrow('Failed to fetch')

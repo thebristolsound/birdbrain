@@ -3,10 +3,13 @@
 // api.ts's own checkConnection) must keep hitting the unqualified URL, because
 // the server only skips the case list when the query string says so.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-vi.mock('@extension/utils/pairing', () => ({ sessionToken: vi.fn() }))
+vi.mock('@extension/utils/pairing', () => ({
+  sessionToken: vi.fn(),
+  ProtocolMismatchError: class extends Error {}
+}))
 
 import { ApiError, BASE_URL, getCases, getStatus } from '@extension/utils/api'
-import { sessionToken } from '@extension/utils/pairing'
+import { ProtocolMismatchError, sessionToken } from '@extension/utils/pairing'
 
 let requested: string[] = []
 
@@ -104,7 +107,8 @@ describe('the session token', () => {
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         const known = new Headers(init?.headers).get('X-Birdbrain-Token') === good
-        if (url.includes('/api/status')) return Response.json({ running: true, paired: known })
+        if (url.includes('/api/status'))
+          return Response.json({ running: true, paired: known, protocol: 1 })
         return known ? Response.json([]) : Response.json({ error: 'Unauthorized' }, { status: 401 })
       })
     )
@@ -124,6 +128,33 @@ describe('the session token', () => {
     expect(await getCases()).toEqual([])
     expect(sentTokens()).toEqual(['stale', 'good', 'stale', 'good'])
     expect(sessionToken).toHaveBeenCalledWith('stale')
+  })
+
+  it('is never sent to an app of another version, whose number the status still gives', async () => {
+    vi.mocked(sessionToken).mockRejectedValue(new ProtocolMismatchError())
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ running: true, paired: true, protocol: 2 }))
+    )
+    expect(await getStatus()).toEqual({ running: true, paired: false, protocol: 2 })
+    expect(sentTokens()).toEqual([null])
+    await expect(getCases()).rejects.toMatchObject({
+      status: 426,
+      detail: expect.stringContaining('Reload Birdbrain Capture at chrome://extensions')
+    })
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('is not renewed when the app came back as another version', async () => {
+    vi.mocked(sessionToken).mockImplementation(async (refused) => {
+      if (refused) throw new ProtocolMismatchError()
+      return 'stale'
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ running: true, paired: false, protocol: 2 }))
+    )
+    expect(await getStatus()).toEqual({ running: true, paired: false, protocol: 2 })
   })
 
   it('leaves the status unpaired when it cannot be renewed', async () => {

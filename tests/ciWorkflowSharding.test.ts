@@ -744,11 +744,11 @@ const facts = (event: string, changes: string, run = '', code = ''): Record<stri
 })
 
 const PAIRS = [
-  { shard: 'test-shard', merge: 'test' },
-  { shard: 'e2e-shard', merge: 'e2e' }
+  { shard: 'test-shard', merge: 'test', waits: ['changes', 'test-shard', 'relay-browser'] },
+  { shard: 'e2e-shard', merge: 'e2e', waits: ['changes', 'e2e-shard'] }
 ]
 
-describe.each(PAIRS)('when $merge runs', ({ shard, merge }) => {
+describe.each(PAIRS)('when $merge runs', ({ shard, merge, waits }) => {
   it.each([
     ['a push to main', facts('push', 'success', 'true'), true],
     ['a dispatched run on a tag', facts('workflow_dispatch', 'success', 'true'), true],
@@ -782,7 +782,7 @@ describe.each(PAIRS)('when $merge runs', ({ shard, merge }) => {
   )
 
   it(`waits for changes and ${shard}`, () => {
-    expect(job(merge).needs).toEqual(['changes', shard])
+    expect(job(merge).needs).toEqual(waits)
     expect(job(shard).needs).toEqual(['changes'])
   })
 
@@ -808,6 +808,7 @@ describe('the jobs the ruleset requires', () => {
       'lint',
       'typecheck',
       'test-shard',
+      'relay-browser',
       'test',
       'coverage-badge',
       'build',
@@ -820,6 +821,38 @@ describe('the jobs the ruleset requires', () => {
   // The ruleset matches a check by its name, and a job's `name:` would replace the key.
   it.each(['lint', 'typecheck', 'test', 'build', 'e2e'])('reports %s under its key', (id) => {
     expect(job(id).keys.has('name')).toBe(false)
+  })
+})
+
+// The ruleset requires `test` and not this job, so `test` is what stops a merge on it.
+describe('the relay suite in a real browser', () => {
+  const relay = job('relay-browser')
+
+  it('starts whenever the unit test shards do', () => {
+    const { condition, needs } = job('test-shard')
+    expect(relay).toMatchObject({ condition, needs })
+  })
+
+  it('fetches the pinned browser, builds the Companion and then runs the suite', () => {
+    const runs = relay.steps.map(({ run }) => run?.trim()).filter(Boolean)
+    expect(runs.slice(-3)).toEqual([
+      'node scripts/fetch-chrome-for-testing.mjs',
+      'pnpm build:extension',
+      'node scripts/test-real-browser.mjs tests/main/services/companionRelay/relayBrowser.test.ts'
+    ])
+  })
+
+  it.each([
+    ['success', 0],
+    ['failure', 1],
+    ['cancelled', 1],
+    ['skipped', 1],
+    ['', 1]
+  ])('makes `test` end right when it ended as "%s"', (result, status) => {
+    const verify = job('test').steps.find(({ name }) => name === 'Verify the relay suite passed')!
+    expect(verify.if).toBe("always() && needs.changes.result == 'success'")
+    const script = (verify.run ?? '').replaceAll('${{ needs.relay-browser.result }}', result)
+    expect(runShell(script, WORKFLOW_SHELL).status).toBe(status)
   })
 })
 
@@ -885,6 +918,7 @@ describe('the unit test shards', () => {
       'node scripts/coverage-badge.mjs measure >> "$GITHUB_OUTPUT"',
       'git fetch --no-tags origin "${BASE_REF}"\n' +
         'node scripts/diff-coverage.mjs --base "origin/${BASE_REF}"',
+      expect.stringContaining('relay-browser finished'),
       `${VERIFY} --upstream "\${{ needs.test-shard.result }}" --label "unit test shards"`
     ])
   })

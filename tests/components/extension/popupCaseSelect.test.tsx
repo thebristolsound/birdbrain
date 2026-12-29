@@ -1162,3 +1162,32 @@ describe('a browser that is not paired', () => {
     expect(await screen.findByText('Pair with Birdbrain')).toBeTruthy()
   })
 })
+
+// #2379, frame 3 of the accepted drawing on #1500.
+describe('an app of another version', () => {
+  const MISMATCHED = { running: true, paired: false, protocol: 2, theme: 'light' } as const
+
+  it('asks for a reload, ahead of pairing, and offers no Capture', async () => {
+    vi.mocked(getStatus).mockResolvedValue(MISMATCHED)
+    await renderPopup()
+
+    expect(await screen.findByText('Reload Birdbrain Capture')).toBeTruthy()
+    expect(document.body.textContent).toContain(
+      "The Companion's version does not match Birdbrain. " +
+        'Reload Birdbrain Capture at chrome://extensions. Captures are refused until then.'
+    )
+    expect(screen.getByRole('status', { name: 'Reload needed' })).toBeTruthy()
+    expect(screen.queryByText('Pair with Birdbrain')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
+    expect(vi.mocked(getCases)).not.toHaveBeenCalled()
+  })
+
+  it('does so too when the app changed while the popup was open', async () => {
+    await renderPopup()
+    fireEvent.click(await screen.findByRole('button', { name: /Operation Nightjar/ }))
+    vi.mocked(activateCase).mockRejectedValue(new Error('another version'))
+    vi.mocked(getStatus).mockResolvedValue(MISMATCHED)
+    fireEvent.click(await screen.findByText('Kestrel'))
+    expect(await screen.findByText('Reload Birdbrain Capture')).toBeTruthy()
+  })
+})

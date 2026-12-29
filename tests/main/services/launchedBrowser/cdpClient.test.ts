@@ -13,6 +13,7 @@ import {
   type CdpCommandMap,
   type CdpMethod
 } from '@main/services/launchedBrowser/commands'
+import type { RelayMethod } from '@shared/companionRelay'
 import { NEVER_SENT } from '../../../helpers/launchedBrowserSuite'
 
 const NUL = Buffer.from([0])
@@ -123,8 +124,14 @@ describe('LAUNCHED_BROWSER_COMMANDS', () => {
     expect(LAUNCHED_BROWSER_COMMANDS).not.toContain(method)
   })
 
-  it('types exactly the commands it lists', () => {
-    expectTypeOf<(typeof LAUNCHED_BROWSER_COMMANDS)[number]>().toEqualTypeOf<keyof CdpCommandMap>()
+  it("types exactly the commands it and the Companion relay's list name", () => {
+    expectTypeOf<(typeof LAUNCHED_BROWSER_COMMANDS)[number] | RelayMethod>().toEqualTypeOf<
+      keyof CdpCommandMap
+    >()
+  })
+
+  it('does not list the command that only the Companion relay sends', () => {
+    expect(LAUNCHED_BROWSER_COMMANDS).not.toContain('Page.getNavigationHistory')
   })
 })
 

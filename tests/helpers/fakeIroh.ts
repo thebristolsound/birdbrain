@@ -1,11 +1,12 @@
 import type { IrohBinding } from '@main/services/sharing/irohTransport'
 
-// An in-process stand-in for the slice of `@number0/iroh` 1.1.0 that
+// An in-process stand-in for the slice of `@number0/iroh` 2.0.0 that
 // irohTransport.ts calls, so the transport's own code runs in CI without the
-// network. It keeps the binding's shapes: byte arrays as `number[]`, the end
-// of a stream read as an empty array, `acceptBi` throwing once a connection
-// closes, and `acceptNext` answering null once the endpoint closes. Every
-// `watch*` method throws, as calling one on 1.1.0 aborts the process.
+// network. It keeps the binding's shapes: byte arguments refused unless they
+// are a `Uint8Array`, the end of a stream read as an empty array, `acceptBi`
+// throwing once a connection closes, and `acceptNext` answering null once the
+// endpoint closes. Every `watch*` method throws, as calling one on 1.1.0
+// aborts the process.
 // The real binding runs in irohTransport.smoke.test.ts behind a flag.
 
 class Queue<T> {
@@ -36,6 +37,12 @@ function aborts(name: string): () => never {
   return () => {
     throw new Error(`${name} aborts the process on @number0/iroh 1.1.0`)
   }
+}
+
+// The binding's own refusal of a byte argument in the shape 1.x took.
+function bytes(value: Uint8Array): Uint8Array {
+  if (!(value instanceof Uint8Array)) throw new TypeError('Get TypedArray info failed')
+  return Uint8Array.from(value)
 }
 
 class FakeId {
@@ -97,10 +104,11 @@ class FakeTicket {
 type RelayModeValue = { kind: 'default' } | { kind: 'custom'; urls: string[] }
 
 class FakeSend {
-  constructor(private readonly into: Queue<number[]>) {}
-  async writeAll(buf: number[]): Promise<void> {
+  constructor(private readonly into: Queue<Uint8Array>) {}
+  async writeAll(buf: Uint8Array): Promise<void> {
+    const piece = bytes(buf)
     if (this.into.closed) throw new Error('sending stopped by peer')
-    this.into.push([...buf])
+    this.into.push(piece)
   }
   async finish(): Promise<void> {
     if (this.into.closed) throw new Error('stream already finished')
@@ -109,14 +117,14 @@ class FakeSend {
 }
 
 class FakeRecv {
-  private held: number[] = []
+  private held = new Uint8Array(0)
   constructor(
-    private readonly from: Queue<number[]>,
+    private readonly from: Queue<Uint8Array>,
     private readonly connection: FakeConnection
   ) {}
-  async read(sizeLimit: number): Promise<number[]> {
+  async read(sizeLimit: number): Promise<Uint8Array> {
     if (this.connection.lostWith !== null) throw new Error(this.connection.lostWith)
-    if (this.held.length === 0) this.held = (await this.from.next()) ?? []
+    if (this.held.length === 0) this.held = (await this.from.next()) ?? new Uint8Array(0)
     const piece = this.held.slice(0, sizeLimit)
     this.held = this.held.slice(sizeLimit)
     return piece
@@ -150,8 +158,8 @@ class FakeConnection {
 
   async openBi(): Promise<FakeBiStream> {
     if (this.closed) throw new Error('connection lost')
-    const outbound = new Queue<number[]>()
-    const inbound = new Queue<number[]>()
+    const outbound = new Queue<Uint8Array>()
+    const inbound = new Queue<Uint8Array>()
     this.peer.incomingStreams.push(
       new FakeBiStream(new FakeSend(inbound), new FakeRecv(outbound, this.peer))
     )
@@ -164,7 +172,12 @@ class FakeConnection {
     return stream
   }
 
-  close(): void {
+  close(_code: bigint, reason: Uint8Array): void {
+    bytes(reason)
+    this.end()
+  }
+
+  end(): void {
     for (const side of [this, this.peer]) {
       side.closed = true
       side.incomingStreams.close()
@@ -177,9 +190,9 @@ class FakeConnection {
 }
 
 export interface FakeBindOptions {
-  secretKey: number[] | null
+  secretKey: Uint8Array | null
   relayMode: RelayModeValue | null
-  alpns: number[][]
+  alpns: Uint8Array[]
   preset: 'minimal' | null
 }
 
@@ -210,14 +223,14 @@ export class FakeIrohNetwork {
         alpns: [],
         preset: null
       }
-      secretKey(bytes: number[]): void {
-        this.options.secretKey = [...bytes]
+      secretKey(key: Uint8Array): void {
+        this.options.secretKey = bytes(key)
       }
       relayMode(mode: RelayModeValue): void {
         this.options.relayMode = mode
       }
-      alpns(alpns: number[][]): void {
-        this.options.alpns = alpns
+      alpns(alpns: Uint8Array[]): void {
+        this.options.alpns = alpns.map(bytes)
       }
       markMinimal(): void {
         this.options.preset = 'minimal'
@@ -259,7 +272,6 @@ class FakeEndpoint {
   closed = false
   watchAddr = aborts('Endpoint.watchAddr')
   watchHomeRelay = aborts('Endpoint.watchHomeRelay')
-  watchNetworkChange = aborts('Endpoint.watchNetworkChange')
 
   constructor(
     private readonly net: FakeIrohNetwork,
@@ -287,10 +299,10 @@ class FakeEndpoint {
     return this.incoming.next()
   }
 
-  async connect(addr: FakeAddr, alpn: number[]): Promise<FakeConnection> {
+  async connect(addr: FakeAddr, alpn: Uint8Array): Promise<FakeConnection> {
     const target = this.net.endpoints.get(addr.id().toString())
     if (!target || target.closed) throw new Error('timed out')
-    void alpn
+    bytes(alpn)
     const near = new FakeConnection(target.id())
     const far = new FakeConnection(this.endpointId)
     near.peer = far
@@ -305,7 +317,7 @@ class FakeEndpoint {
       }),
       refuse: async () => {
         this.net.refused += 1
-        near.close()
+        near.end()
       }
     })
     return near

@@ -354,6 +354,20 @@ describe('captureTab', () => {
       }
     )
 
+    it('refuses a tab whose page stops answering once it is brought forward', async () => {
+      const { page, input } = setUpHidden()
+      page.replies.set('Page.bringToFront', () => {
+        const evaluate = page.replies.get('Runtime.evaluate')!
+        page.replies.set('Runtime.evaluate', (params) =>
+          params.expression === 'document.visibilityState' ? UNANSWERED() : evaluate(params)
+        )
+        return {}
+      })
+      const timings = { ...TIMINGS, artifactMs: 60_000, bringToFrontMs: 80 }
+      await expect(captureTab(input({ timings }))).rejects.toBeInstanceOf(TabNotInFront)
+      expect(page.sent).not.toContain('Page.captureScreenshot')
+    })
+
     it('takes a tab that came forward though the browser never answered the command', async () => {
       const { page, input } = setUpHidden()
       page.replies.set('Page.bringToFront', () => {

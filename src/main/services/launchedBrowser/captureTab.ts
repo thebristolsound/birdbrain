@@ -46,6 +46,9 @@ export const CAPTURE_TIMINGS = {
 const QUIET_POLL_MS = 100
 const NAVIGATION_POLL_MS = 50
 const VISIBILITY_POLL_MS = 50
+// What a visibility read gets at least while a tab comes forward, so one read still follows a browser
+// that spent the whole bound on the command.
+const VISIBILITY_READ_MS = 500
 const WORLD_NAME = 'birdbrain-capture'
 // The browser's own fallback when the page reports no content size.
 const FALLBACK_VIEWPORT = { width: 1280, height: 900 }
@@ -289,11 +292,16 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     frameId: tabId,
     worldName: WORLD_NAME
   })
-  const evaluate = async (expression: string, check = unchanged): Promise<unknown> => {
+  const evaluate = async (
+    expression: string,
+    check = unchanged,
+    ms = timings.artifactMs
+  ): Promise<unknown> => {
     const { result, exceptionDetails } = await send(
       'Runtime.evaluate',
       { expression, contextId: executionContextId, returnByValue: true },
-      check
+      check,
+      ms
     )
     if (exceptionDetails) {
       throw new Error(`A script in the isolated world failed: ${exceptionDetails.text}`)
@@ -308,15 +316,16 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     input.atCut?.(recording.pageUrl())
     if (input.passive && !recording.fromFirstRequest()) throw new PageNotRecorded()
   }
-  const isBehind = async (check = unchanged): Promise<boolean> => {
+  const isBehind = async (check = unchanged, ms = timings.artifactMs): Promise<boolean> => {
     try {
-      return (await evaluate('document.visibilityState', check)) === 'hidden'
+      return (await evaluate('document.visibilityState', check, ms)) === 'hidden'
     } finally {
       check()
     }
   }
   // Runs at most once in a Capture. A browser that has not answered may still have brought the tab
-  // forward, so what the page reads decides.
+  // forward, so what the page reads decides. A page that does not answer in the time left counts as
+  // still behind.
   const bringToFront = async (): Promise<void> => {
     const until = Date.now() + timings.bringToFrontMs
     try {
@@ -324,7 +333,15 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     } catch (error) {
       if (!(error instanceof NotAnswered)) throw error
     }
-    while (await isBehind()) {
+    const stillBehind = async (): Promise<boolean> => {
+      const left = Math.max(until - Date.now(), VISIBILITY_READ_MS)
+      try {
+        return await isBehind(unchanged, left)
+      } catch (error) {
+        throw error instanceof NotAnswered ? new TabNotInFront() : error
+      }
+    }
+    while (await stillBehind()) {
       if (Date.now() >= until) throw new TabNotInFront()
       await sleep(VISIBILITY_POLL_MS)
     }

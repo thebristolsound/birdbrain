@@ -313,7 +313,7 @@ interface ActiveJob {
 const targets = (target: RecaptureJobTarget, { jobId, batchId }: RecaptureJob): boolean =>
   'jobId' in target ? target.jobId === jobId : target.batchId === batchId
 
-// Called with a row just read, so the database is open for the Persona's name too.
+// Every caller has just used the database, so it is open for the Persona's name too.
 function jobOf({
   jobId,
   batchId,

@@ -336,6 +336,58 @@ jobs:
           node scripts/test-real-browser.mjs
           tests/main/services/companionRelay/relayBrowser.test.ts
 
+  # Runs every suite that drives the pinned Chrome for Testing (#2289). It names no file, so a
+  # suite added later runs here too; the relay suite therefore runs in both jobs. `pnpm test`
+  # skips these suites, and scripts/test-real-browser.mjs fails when one skipped a test or ran
+  # none. `test` does not wait for this job, so a failure here does not stop a merge.
+  launched-browser:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: >-
+      needs.changes.outputs.run == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-apt-mirrors
+
+      # For the relay suite, as in `relay-browser`.
+      - name: Install xdotool
+        timeout-minutes: 5
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xdotool
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          electron: 'true'
+          native: 'true'
+
+      - name: Fetch the pinned Chrome for Testing
+        run: node scripts/fetch-chrome-for-testing.mjs
+
+      - name: Build the Companion
+        run: pnpm build:extension
+
+      # captureKnownAnswer.test.ts checks an Evidence Package with this program too, and leaves
+      # that check out without a word when the file is absent.
+      - name: Build the standalone verifier
+        run: pnpm build:verifier
+
+      - name: Run the verifier self-check
+        run: dist/verifier/birdbrain-verify --self-check
+
+      # The browser runs with its sandbox on, as every shipped launch does. Chrome's sandbox and
+      # the two `unshare` calls around the Egress suite need user namespaces that an unprivileged
+      # process can use, and Ubuntu 24.04's AppArmor restricts those
+      # (https://github.com/actions/runner-images/issues/12096).
+      - name: Let unprivileged processes use user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Run every real-browser suite
+        run: pnpm test:real-browser
+
   # Merges the four shard reports, checks the coverage thresholds against the whole suite and
   # scores diff coverage. It keeps the name `test`: that is the context the ruleset requires.
   #

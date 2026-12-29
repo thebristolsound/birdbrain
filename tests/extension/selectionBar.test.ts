@@ -2648,6 +2648,58 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       })
     })
 
+    // The same for the climb from a selection to the elements around it, which would not end.
+    describe('with a form that has a control named "parentNode"', () => {
+      function formIn(doc: Document, html: string): HTMLFormElement {
+        const form = doc.body.appendChild(doc.createElement('form'))
+        form.innerHTML = `<input name="parentNode">${html}`
+        let reads = 0
+        Object.defineProperty(form, 'parentNode', {
+          get: () => {
+            if (++reads > 9) throw new Error('climbs in a circle')
+            return form.querySelector('input')
+          }
+        })
+        return form
+      }
+
+      it.each(['the page', 'a frame'])('empties a read-only control in it, in %s', (where) => {
+        const frame = addFrame(document, '').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        const form = formIn(doc, '<input readonly value="Hello">')
+        const selection = doc.getSelection()!
+        selection.collapse(form, 1)
+        const toString = vi.spyOn(selection, 'toString').mockReturnValue('Hello')
+        try {
+          strip()
+        } finally {
+          toString.mockRestore()
+        }
+        expect(selection.rangeCount).toBe(0)
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      })
+
+      it.each(['the page', 'a frame'])('puts back editable text in it, in %s', (where) => {
+        const frame = addFrame(document, '').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        doc.body.replaceChildren()
+        const form = formIn(doc, '<p>Draft reply</p>')
+        for (const element of [form, ...form.children]) {
+          Object.defineProperty(element, 'isContentEditable', { value: true })
+        }
+        const focused = vi.spyOn(doc, 'activeElement', 'get').mockReturnValue(form)
+        select(doc, 0, 5)
+        try {
+          strip()
+          expect(selected(doc)).toBe('')
+          dispatch({ type: 'RELEASE_CAPTURE_UI' })
+          expect(selected(doc)).toBe('Draft')
+        } finally {
+          focused.mockRestore()
+        }
+      })
+    })
+
     // The document reports a selection in a control as a point before it, as the tests of the
     // page's own controls above state. These stand in the calls the strip makes on it.
     describe('in a control', () => {

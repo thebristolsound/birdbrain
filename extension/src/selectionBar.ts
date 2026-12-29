@@ -509,6 +509,12 @@ function isShadowRoot(node: Node): node is ShadowRoot {
   return node.nodeType === 11 && 'host' in node
 }
 
+// A form reports its control named "parentNode" as its own parent, and a climb over that never
+// ends, so the property is read past the form.
+function parentOf(node: Node): Node | null {
+  return Reflect.get(Node.prototype, 'parentNode', node)
+}
+
 // A document whose frame was removed or shows another page has no window, and no selection.
 function selectionOf(doc: Document): Selection | null | undefined {
   return (doc === document ? window : doc.defaultView)?.getSelection()
@@ -636,7 +642,7 @@ function drawsUnfocused(control: TextField): boolean {
   if (!control.readOnly && !control.matches(':disabled')) return false
   const active = focusedElement(control.ownerDocument)
   let node: Node | null = control
-  while (node && node !== active) node = isShadowRoot(node) ? node.host : node.parentNode
+  while (node && node !== active) node = isShadowRoot(node) ? node.host : parentOf(node)
   return active === null || node !== null
 }
 
@@ -706,7 +712,7 @@ function fitsNode(node: Node, offset: number): boolean {
 // element on the way up before one that cannot be edited, and none for text that cannot be edited.
 function editingHost(node: Node): HTMLElement | null {
   let host: HTMLElement | null = null
-  for (let at: Node | null = node; at; at = at.parentNode) {
+  for (let at: Node | null = node; at; at = parentOf(at)) {
     if (!isHtml(at)) continue
     if (!at.isContentEditable) break
     host = at

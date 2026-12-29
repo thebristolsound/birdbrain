@@ -19,9 +19,12 @@ const OUTSIDE_REPLAY = `${ARCHIVE}/account`
 /** The two snapshots the list names for any address it is asked about. */
 export const SNAPSHOTS = { older: '20240102030405', newer: '20250607080910' } as const
 
-/** The page a move inside the replay prefix lands on. The list does not name it. */
-const OTHER_PAGE = `${WAYBACK_REPLAY_PREFIX}20230303030303/https://example.com/other`
-const REDIRECTING_PAGE = `${WAYBACK_REPLAY_PREFIX}20230303030303/https://example.com/leaves`
+/** The snapshot time of the two pages below. The list does not name it. */
+const UNLISTED = '20230303030303'
+
+/** The page a move inside the replay prefix lands on. */
+const OTHER_PAGE = `${WAYBACK_REPLAY_PREFIX}${UNLISTED}/https://example.com/other`
+const REDIRECTING_PAGE = `${WAYBACK_REPLAY_PREFIX}${UNLISTED}/https://example.com/leaves`
 
 /** What each control on an archived page does when it is clicked, by element id. */
 export const MOVES = {
@@ -38,10 +41,12 @@ export const replayUrl = (timestamp: string, original: string): string =>
 export const archivedTitle = (url: string): string =>
   `Archived ${url.slice(WAYBACK_REPLAY_PREFIX.length).split('/')[0]}`
 
-function archivedPage(url: string): string {
+/** One page per snapshot time, so that no part of a request is written into a response. */
+function archivedPage(timestamp: string): string {
+  const title = `Archived ${timestamp}`
   const link = (id: keyof typeof MOVES) => `<p><a id="${id}" href="${MOVES[id]}">${id}</a></p>`
-  return `<!doctype html><html><head><title>${archivedTitle(url)}</title></head><body>
-<h1>${archivedTitle(url)}</h1>
+  return `<!doctype html><html><head><title>${title}</title></head><body>
+<h1>${title}</h1>
 <img src="https://${OFF_LIST_HOST}/image.png" alt="">
 <button id="scriptToOtherHost">scriptToOtherHost</button>
 <script>
@@ -117,8 +122,11 @@ export async function startWaybackFixture(): Promise<WaybackFixture> {
       res.writeHead(404).end()
       return
     }
+    const timestamp = [SNAPSHOTS.older, SNAPSHOTS.newer, UNLISTED].find((time) =>
+      url.startsWith(`${WAYBACK_REPLAY_PREFIX}${time}/`)
+    )
     res.writeHead(200, { 'content-type': 'text/html' })
-    res.end(url.startsWith(WAYBACK_REPLAY_PREFIX) ? archivedPage(url) : '<title>Outside</title>')
+    res.end(timestamp ? archivedPage(timestamp) : '<title>Outside</title>')
   })
 
   const cdxPort = await listen(list)

@@ -38,10 +38,10 @@ For each, read the final pre-pass verdict and whether a record exists:
 
 ```shell
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|split("\n")[0]) | test("Reviewer pre-pass"))] | last | .body' \
-  | head -1                     # verdict text: match `request changes` / `approve for human review`
+  --jq '[.[] | (.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | select(test("Review verdict:|Reviewer pre-pass"))] | last'
+                                # verdict line: match `request changes` / `approve for human review`
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|sub("^> \\[!NOTE\\]\n> [^\n]*\n+"; "")|split("\n")[0]) | test("Override record"))] | length'
+  --jq '[.[] | select((.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | test("Override record"))] | length'
 ```
 
 Debt exists when the PR merged, the final verdict is `request changes`, and the record count
@@ -54,7 +54,7 @@ Read the **final** pre-pass in full — not an earlier round's, and not a summar
 finding in it is outstanding by definition: the pre-pass that requested changes is the one
 being overridden, and no fix round followed it or the verdict would have been re-run.
 
-Take findings from the blocking and should-fix sections. Nits are optional; include them if
+Take every `blocking` and `gate` finding. `advisory` findings are optional; include them if
 they are cheap to file, and say which you skipped rather than silently dropping them.
 
 For each finding capture: its number and one-line summary, the `file:line` it cites, and its
@@ -121,7 +121,7 @@ Then verify it landed and conforms:
 
 ```shell
 gh api --paginate "repos/$R/issues/<n>/comments?per_page=100" \
-  --jq '[.[] | select((.body|sub("^> \\[!NOTE\\]\n> [^\n]*\n+"; "")|split("\n")[0]) | test("Override record"))] | length'
+  --jq '[.[] | select((.body|sub("^(>[^\n]*\n)+\\s*"; "")|split("\n")[0]) | test("Override record"))] | length'
 ```
 
 ## What this skill will not do

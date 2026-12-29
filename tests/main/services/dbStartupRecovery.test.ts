@@ -8,9 +8,11 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   truncateSync,
+  unlinkSync,
   utimesSync,
   writeFileSync
 } from 'node:fs'
@@ -32,6 +34,11 @@ const fsHooks = vi.hoisted(() => ({
   onRead: null as null | ((path: string) => void),
   // Once that stream has read the whole file, before the code under test hears of it.
   afterRead: null as null | ((path: string) => void),
+  // Gives every file the same change time in a look that asked for `bigint`, so that a test
+  // holds the other values of the stamp: a swap and a rewrite both move the change time.
+  hideChangeTime: false,
+  // Gives the file at this path another device number in such a look.
+  otherDevice: null as null | string,
   // While this is a list, every synchronous file-system call is added to it by name, and so
   // are the asynchronous copy, the flush of a file handle and the start of a read stream.
   calls: null as null | string[]
@@ -77,6 +84,15 @@ vi.mock('node:fs', async (importOriginal) => {
       fsHooks.calls?.push('rmSync')
       fail('rmSync', path)
       return actual.rmSync(path, options)
+    },
+    statSync: (...args: Parameters<typeof actual.statSync>) => {
+      fsHooks.calls?.push('statSync')
+      const found = actual.statSync(...args)
+      if (found && 'ctimeNs' in found) {
+        if (fsHooks.hideChangeTime) found.ctimeNs = 0n
+        if (fsHooks.otherDevice === String(args[0])) found.dev += 1n
+      }
+      return found
     },
     createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
       fsHooks.calls?.push('createReadStream')
@@ -285,6 +301,20 @@ describe('startup recovery of an unreadable database', () => {
     }
   }
 
+  // The one modification time of a file and of what is put in its place.
+  const SAME_TIME = new Date('2026-12-01T09:00:00.000Z')
+  const setSameTime = (path: string): void => utimesSync(path, SAME_TIME, SAME_TIME)
+
+  // Another program writes a file beside the one at `path` and renames it into place.
+  const swapFor = (path: string, bytes: string | Buffer): void => {
+    writeFileSync(`${path}.other`, bytes)
+    setSameTime(`${path}.other`)
+    renameSync(`${path}.other`, path)
+  }
+
+  // A path no look can examine, on any account.
+  const linkToItself = (path: string): void => symlinkSync(basename(path), path)
+
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'bb-startup-recovery-'))
     dbPath = join(dir, 'birdbrain.db')
@@ -299,6 +329,8 @@ describe('startup recovery of an unreadable database', () => {
     fsHooks.afterCopy = null
     fsHooks.onRead = null
     fsHooks.afterRead = null
+    fsHooks.hideChangeTime = false
+    fsHooks.otherDevice = null
     fsHooks.calls = null
     vi.useRealTimers()
     closeDatabase()
@@ -740,6 +772,33 @@ describe('startup recovery of an unreadable database', () => {
         expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('written since')
       })
 
+      it('refuses when another log of the same size and time takes its place', async () => {
+        const other = Buffer.alloc(LOST_LOG.length, 'another log ')
+        expect(other.equals(LOST_LOG)).toBe(false)
+        setSameTime(`${dbPath}-wal`)
+        onceIndexIsCopied(() => swapFor(`${dbPath}-wal`, other))
+        fsHooks.hideChangeTime = true
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
+
+        expect(onKept).toHaveBeenCalledTimes(1)
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(readFileSync(`${dbPath}-wal`)).toEqual(other)
+      })
+
+      it('refuses with the error of the look when the log cannot be examined once it is copied', async () => {
+        onceIndexIsCopied(() => {
+          rmSync(`${dbPath}-wal`)
+          linkToItself(`${dbPath}-wal`)
+        })
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
+
+        expect(onKept).toHaveBeenCalledTimes(1)
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({ code: 'ELOOP' })
+      })
+
       it('looks at the disk again after the copy', async () => {
         onceIndexIsCopied(() => writeDb(join(snapshotDir, NEWER), 'newer', 46))
 
@@ -783,6 +842,20 @@ describe('startup recovery of an unreadable database', () => {
 
         expect(onError).toHaveBeenCalledTimes(1)
         expect(onError.mock.calls[0][0]).toMatchObject({ code: 'ELOOP' })
+      })
+
+      // `startupDatabaseState` removes such a link, so it is not called first.
+      it('refuses when the index cannot be examined', async () => {
+        linkToItself(`${dbPath}-shm`)
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
+
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({ code: 'ELOOP' })
+        expect(onKept).not.toHaveBeenCalled()
+        // The first copy would have made the folder.
+        expect(existsSync(snapshotDir)).toBe(false)
+        expect(readlinkSync(`${dbPath}-shm`)).toBe('birdbrain.db-shm')
       })
     })
   })
@@ -1664,6 +1737,146 @@ describe('startup recovery of an unreadable database', () => {
       expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('pages not yet in the file')
     })
 
+    // #2484, and the known answer of the check: these bytes, and this answer.
+    it('stops when the file is replaced by another of the same size and time', async () => {
+      const repaired = Buffer.from('what a repair tool put where birdbrain.db is')
+      expect(repaired).toHaveLength(UNREADABLE.length)
+      writeFileSync(dbPath, UNREADABLE)
+      setSameTime(dbPath)
+      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+      writeFileSync(`${dbPath}-shm`, 'index')
+      fsHooks.hideChangeTime = true
+      let reads = 0
+      fsHooks.onRead = (path) => {
+        if (path === `${dbPath}-wal` && ++reads === 2) swapFor(dbPath, repaired)
+      }
+      const errors: string[] = []
+
+      const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
+      expect(await recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(readFileSync(dbPath)).toEqual(repaired)
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('pages not yet in the file')
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+      expect(existsSync(`${dbPath}.restore.partial`)).toBe(false)
+      expect(errors).toEqual(['restore'])
+    })
+
+    // The same file with the same size and modification time: only its change time tells.
+    it('stops when the file is rewritten in place and its time is set back', async () => {
+      const later = Buffer.from('what a later write left where birdbrain.db i')
+      expect(later).toHaveLength(UNREADABLE.length)
+      writeFileSync(dbPath, UNREADABLE)
+      setSameTime(dbPath)
+      writeFileSync(`${dbPath}-shm`, 'index')
+      onceIndexIsCompared(() => {
+        // The check just before the first look links the file and removes the link, which moves
+        // its change time. The wait is between that look and the rewrite, so that a coarse clock
+        // cannot give both looks one change time.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+        writeFileSync(dbPath, later)
+        setSameTime(dbPath)
+      })
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      expect(readFileSync(dbPath)).toEqual(later)
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+    })
+
+    // The same file with the same times: only its size tells.
+    it('stops when the file grows in place and its time is set back', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      setSameTime(dbPath)
+      writeFileSync(`${dbPath}-shm`, 'index')
+      fsHooks.hideChangeTime = true
+      onceIndexIsCompared(() => {
+        appendFileSync(dbPath, ' and more')
+        setSameTime(dbPath)
+      })
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      expect(readFileSync(dbPath, 'utf8')).toBe(`${UNREADABLE} and more`)
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+    })
+
+    // Two file systems can give two files one number, and a test cannot mount another one.
+    it('stops when only the device number of the file differs', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-shm`, 'index')
+      onceIndexIsCompared(() => {
+        fsHooks.otherDevice = dbPath
+      })
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+    })
+
+    it.each<[string, string | null, () => void, Record<string, string>]>([
+      [
+        'a log appears',
+        null,
+        () => writeFileSync(`${dbPath}-wal`, 'a new log'),
+        { 'birdbrain.db': UNREADABLE.toString(), 'birdbrain.db-wal': 'a new log' }
+      ],
+      [
+        'a log goes',
+        'a log',
+        () => rmSync(`${dbPath}-wal`),
+        { 'birdbrain.db': UNREADABLE.toString() }
+      ],
+      ['the file goes', 'a log', () => rmSync(dbPath), { 'birdbrain.db-wal': 'a log' }]
+    ])('stops when %s once the files were compared', async (_what, log, change, left) => {
+      writeFileSync(dbPath, UNREADABLE)
+      if (log) writeFileSync(`${dbPath}-wal`, log)
+      writeFileSync(`${dbPath}-shm`, 'index')
+      onceIndexIsCompared(change)
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      const files = readdirSync(dir).filter((name) => name !== basename(snapshotDir))
+      expect(
+        Object.fromEntries(files.map((name) => [name, readFileSync(join(dir, name), 'utf8')]))
+      ).toEqual({ ...left, 'birdbrain.db-shm': 'index' })
+    })
+
+    it.each(['', '-wal', '-shm'])(
+      'stops with the error of the look when "birdbrain.db%s" cannot be examined any more',
+      async (suffix) => {
+        writeFileSync(dbPath, UNREADABLE)
+        writeFileSync(`${dbPath}-wal`, 'a log')
+        writeFileSync(`${dbPath}-shm`, 'index')
+        onceIndexIsCompared(() => {
+          rmSync(`${dbPath}${suffix}`)
+          linkToItself(`${dbPath}${suffix}`)
+        })
+        const errors: unknown[] = []
+
+        const recovery = createUnreadableDatabaseRecovery(dbPath, (_step, err) => errors.push(err))
+        expect(await recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+        expect(errors).toEqual([expect.objectContaining({ code: 'ELOOP' })])
+        expect(readdirSync(dir).sort()).toEqual([
+          'birdbrain.db',
+          'birdbrain.db-shm',
+          'birdbrain.db-wal',
+          basename(snapshotDir)
+        ])
+        expect(readlinkSync(`${dbPath}${suffix}`)).toBe(`birdbrain.db${suffix}`)
+      }
+    )
+
     describe.each([
       ['a restore of an unreadable file', 'unreadable', 'restore', { status: 'restore_failed' }],
       ['a restore with no file', 'missing', 'restore', { status: 'restore_failed' }],
@@ -1688,6 +1901,20 @@ describe('startup recovery of an unreadable database', () => {
       it('stops on other bytes of the same length', async () => {
         expect(LATER).toHaveLength(FIRST.length)
         rewriteLogWhileIndexIsCompared(LATER, new Date('2001-01-01T00:00:00.000Z'))
+        fsHooks.hideChangeTime = true
+
+        const recovery = createUnreadableDatabaseRecovery(dbPath, () => {}, launch)
+        expect(await recovery[run](NEWER)).toEqual(answer)
+
+        expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe(LATER)
+        expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+      })
+
+      it('stops on another log of the same size and time', async () => {
+        expect(LATER).toHaveLength(FIRST.length)
+        setSameTime(`${dbPath}-wal`)
+        onceIndexIsCompared(() => swapFor(`${dbPath}-wal`, LATER))
+        fsHooks.hideChangeTime = true
 
         const recovery = createUnreadableDatabaseRecovery(dbPath, () => {}, launch)
         expect(await recovery[run](NEWER)).toEqual(answer)
@@ -1728,6 +1955,29 @@ describe('startup recovery of an unreadable database', () => {
 
       expect(readFileSync(dbPath)).toEqual(UNREADABLE)
       expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('written during the check')
+    })
+
+    // On a `restore_ended` launch, because the check of an `unreadable` one opens the database
+    // in place and removes such a link before the comparison.
+    it('stops while a log cannot be examined, and restores once it can', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      linkToItself(`${dbPath}-wal`)
+      const errors: Array<[string, unknown]> = []
+      const recovery = createUnreadableDatabaseRecovery(
+        dbPath,
+        (step, err) => errors.push([step, err]),
+        'restore_ended'
+      )
+
+      expect(await recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(errors).toEqual([['restore', expect.objectContaining({ code: 'ELOOP' })]])
+      expect(readlinkSync(`${dbPath}-wal`)).toBe('birdbrain.db-wal')
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+
+      unlinkSync(`${dbPath}-wal`)
+      expect(await recovery.restore(NEWER)).toEqual({ status: 'restored' })
+      expect(markerOf(dbPath)).toBe('newer')
     })
 
     // What a failed restore leaves behind (#2390 review): the file's bytes can stay and
@@ -2528,6 +2778,48 @@ describe('startup recovery of an unreadable database', () => {
           expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
           expect(readlinkSync(`${dbPath}-shm`)).toBe(`${basename(dbPath)}-shm`)
           expect(errors).toEqual(['copy'])
+        })
+
+        // The log takes its kept name last, after the copy of the index was proved.
+        it('starts nothing on a log it cannot examine before the logs are compared', async () => {
+          leaveLogs()
+          fsHooks.failOn = (op, target) => {
+            if (op === 'linkSync' && target === join(snapshotDir, `${KEPT}-wal`)) {
+              rmSync(`${dbPath}-shm`)
+              linkToItself(`${dbPath}-shm`)
+            }
+            return null
+          }
+          const failures: Array<[string, unknown]> = []
+          const recovery = createUnreadableDatabaseRecovery(
+            dbPath,
+            (step, err) => failures.push([step, err]),
+            'missing'
+          )
+
+          expect(await recovery.startEmpty()).toEqual({ status: 'copy_failed', cause: 'unknown' })
+
+          expect(failures).toEqual([['copy', expect.objectContaining({ code: 'ELOOP' })]])
+          expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
+          expect(readlinkSync(`${dbPath}-shm`)).toBe('birdbrain.db-shm')
+        })
+
+        it('answers for a file that came back before a log it cannot examine', async () => {
+          leaveLogs()
+          fsHooks.failOn = (op, target) => {
+            if (op === 'linkSync' && target === join(snapshotDir, `${KEPT}-wal`)) {
+              rmSync(`${dbPath}-shm`)
+              linkToItself(`${dbPath}-shm`)
+              writeFileSync(dbPath, UNREADABLE)
+            }
+            return null
+          }
+
+          expect(await missing().startEmpty()).toEqual({ status: 'file_present' })
+
+          expect(errors).toEqual([])
+          expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+          expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
         })
 
         it('is not offered on a launch that found an unreadable file', async () => {

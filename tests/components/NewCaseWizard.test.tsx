@@ -384,6 +384,12 @@ describe('NewCaseWizard start step (#1514)', () => {
     search.current = {}
     mount()
     expect(screen.getByRole('heading', { name: 'Start a Case' })).toBeTruthy()
+    expect(
+      screen.getByText(
+        'Paste an invite from the Case’s Owner. Syncs while Birdbrain is open here and on ' +
+          'another member’s computer.'
+      )
+    ).toBeTruthy()
     expect(screen.queryByTestId('case-name-input')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Blank Case/ }))

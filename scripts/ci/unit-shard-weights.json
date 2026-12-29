@@ -116,7 +116,6 @@
   "tests/components/InvestigateRoute.test.tsx": 0.39,
   "tests/components/InvestigateView.test.tsx": 1.26,
   "tests/components/InviteDialog.test.tsx": 2.098,
-  "tests/components/InviteQr.test.tsx": 0.5,
   "tests/components/JoinCaseCard.test.tsx": 0.762,
   "tests/components/LaunchControl.test.tsx": 3.89,
   "tests/components/LeftoverBrowserNotice.test.tsx": 0.357,

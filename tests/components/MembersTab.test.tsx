@@ -113,7 +113,7 @@ describe('the Members tab whole-tab states', () => {
   it('offers to share a Case nobody has shared, with the Owner code it would write', async () => {
     setup({ roster: members({ members: [] }) })
     const card = await screen.findByTestId('not-shared-card')
-    expect(within(card).getByText('This Case is on this machine only')).toBeTruthy()
+    expect(within(card).getByText('This Case is not shared')).toBeTruthy()
     expect(
       within(card).getByText(
         'Each member keeps its own copy and signs what it adds, and Exhibit Numbers gain your ' +

@@ -98,7 +98,7 @@ test.describe('the Members screens invite and admit a second instance', () => {
 
     const dialog = ownerPage.getByTestId('invite-dialog')
     await expect(dialog).toHaveAttribute('data-step', 'created')
-    await expect(dialog.getByTestId('invite-qr')).toBeVisible()
+    await expect(dialog.getByTestId('invite-string')).toBeVisible()
     const invite = (await dialog.getByTestId('invite-string').textContent()) ?? ''
     expect(invite.startsWith('bbinvite1')).toBe(true)
     // The first invite shared the Case, so the roster replaced the card behind the dialog.

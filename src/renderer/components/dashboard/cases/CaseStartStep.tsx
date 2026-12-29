@@ -32,7 +32,7 @@ export function CaseStartStep({ onBlank, onJoin }: { onBlank: () => void; onJoin
           testId="case-start-join"
           icon={Users}
           title="Join a shared Case"
-          subtitle="Paste an invite from the Case’s Owner. Stays in sync."
+          subtitle="Paste an invite from the Case’s Owner. Syncs while Birdbrain is open here and on another member’s computer."
           onClick={onJoin}
         />
       </div>

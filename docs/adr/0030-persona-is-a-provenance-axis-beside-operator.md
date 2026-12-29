@@ -35,6 +35,12 @@ manifest schema number, as every other field added to a `capture` entry does, so
 too old to read them says so instead of reporting a broken record. "Optional Manifest fields"
 and the considered options say so.
 
+**Amended 2026-12-27 by the maintainer's ruling on
+[#2451](https://github.com/thebristolsound/birdbrain/issues/2451):** deleting a Persona removes its
+launched browser profiles, then clears its browser session, then hides the Persona. When the
+profiles cannot be removed, the imported cookies stay and the Persona stays listed. "Deletion is
+soft" says so.
+
 Resolves #542 and #544 under map #541. Grilled and confirmed by the maintainer on 2026-09-19;
 the working plan is [`docs/plans/2026-09-19-persona-cookie-import.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md).
 
@@ -59,9 +65,10 @@ decision (#543).
 **The label is frozen at acquisition.** The row and the Manifest Entry keep the label the
 Persona had when the Exhibit was acquired. A rename never rewrites either.
 
-**Deletion is soft.** Deleting a Persona clears its browser session's storage and hides it from
-pickers; the row stays so historic Exhibits keep their label. Clearing the cookies is the
-security action and is always available.
+**Deletion is soft.** Deleting a Persona removes its launched browser profiles, clears its browser
+session's storage and hides it from pickers, in that order; the row stays so historic Exhibits
+keep their label. Clearing the cookies is the security action. A deletion whose profiles cannot be
+removed stops before it, so the cookies stay and the Persona stays listed (#2451).
 
 **Three mechanisms, one attribute.** A background Recapture or add-URL render may run through a
 persistent Electron session seeded for the Persona by a cookie import, which reads a cookie file

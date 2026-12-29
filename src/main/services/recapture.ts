@@ -153,8 +153,8 @@ export const personaDeletedBeforeStart = (label?: string): string =>
     ? "This job's Persona is no longer in the database, so this attempt was stopped before it sent anything to the site."
     : `${label} was deleted, so this attempt was stopped before it sent anything to the site.`
 
-// Requests had gone out by then, so this row does not say that nothing was sent. The deletion can
-// still fail, and a restore that drops the Persona stops the job the same way.
+// Requests had gone out by then, so this row does not say that nothing was sent. It is used only
+// once the Persona is gone, and a restore that drops the Persona stops the job the same way.
 export const personaDeletedDuringRender = (label: string): string =>
   `This job was stopped because ${label} was being deleted or was no longer in the database. Nothing was stored.`
 
@@ -255,7 +255,9 @@ export interface RecaptureService {
   // Runs `clear`, which deletes the Persona or, after a restore that dropped its row, does
   // nothing, once nothing of the queue uses its session: no job under it starts from the call
   // until `clear` settles, each of its running jobs is stopped as cancel stops one, and every one
-  // of its renders has ended. A job past cancel's cut-off ends as its ingest decides first.
+  // of its renders has ended. A job past cancel's cut-off ends as its ingest decides first. The
+  // end of a job stopped here is recorded once `clear` has settled, and before this does: for a
+  // Persona that is gone when `clear` fulfilled, and as an ordinary cancel when it failed.
   withPersonaStopped: <T>(personaId: string, clear: () => Promise<T>) => Promise<T>
   // resolves when the queue drains — used by tests only
   idle: () => Promise<void>
@@ -288,7 +290,11 @@ interface ActiveJob {
   // The Persona as the job read it when it started, which its Capture is stamped with.
   persona?: { id: string; label: string }
   // Set when a delete of the job's Persona, or a restore that dropped its row, stopped the job.
-  personaDeleted: boolean
+  // Resolves to whether the Persona is gone, which a delete that fails leaves false.
+  personaGone?: Promise<boolean>
+  // Settles when `runJob` has returned or thrown, and never rejects. A stopped job's row is
+  // written later, once `personaGone` has settled.
+  renderEnded?: Promise<void>
   // Settles when the job has ended and its row is written.
   worker?: Promise<void>
   controller: AbortController
@@ -614,17 +620,13 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
     // under unless it ran out of time. Everything after the render returns counts as the ingest.
     let step: BackgroundJobStep | undefined
     let stage: 'link-source-error' | 'render' | 'ingest' = 'render'
+    // The slot words the end and tells the feed: a delete that stopped the job may still fail.
     const endCancelled = (): JobOutcome => {
-      const error =
-        run.personaDeleted && run.persona
-          ? personaDeletedDuringRender(run.persona.label)
-          : CANCELLED_JOB_ERROR
-      emitCancelled(job, error)
       logger.info('backgroundRenderer', 'backgroundRenderer.job_cancelled', {
         ...jobContext(),
         ...(step ? { step: tag(step, 'backgroundJobStep') } : {})
       })
-      return { state: 'cancelled', error }
+      return { state: 'cancelled' }
     }
     // The job's Persona stops it before this attempt sends anything. It never renders on another
     // session.
@@ -872,7 +874,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       if (err instanceof RecaptureCancelled || signal.aborted) return endCancelled()
       // Past the cut-off when a restore dropped the Persona's row, so its ingest refused instead.
       if (err instanceof PersonaRowGoneError) {
-        run.personaDeleted = true
+        run.personaGone = Promise.resolve(true)
         return endCancelled()
       }
       // The session may still hold consent filters, so a later Capture on it could record a
@@ -1010,7 +1012,6 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       job: jobOf(claimed),
       claimed,
       captureId: attempt.captureId,
-      personaDeleted: false,
       controller: new AbortController(),
       ended: false,
       ingesting: false,
@@ -1019,7 +1020,21 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
     runs.set(claimed.jobId, run)
     const worker: Promise<void> = (async () => {
       try {
-        let outcome = await runJob(run, attempt)
+        const running = runJob(run, attempt)
+        run.renderEnded = running.then(
+          () => {},
+          () => {}
+        )
+        let outcome = await running
+        if (outcome.state === 'cancelled') {
+          const personaGone = await run.personaGone
+          const error =
+            personaGone && run.persona
+              ? personaDeletedDuringRender(run.persona.label)
+              : CANCELLED_JOB_ERROR
+          emitCancelled(run.job, error)
+          outcome = { ...outcome, error }
+        }
         // A restore can replace the database after the ingest committed and before the job's
         // cleanup returns. The copy then holds no such Capture, and nothing corrects a `stored` row.
         if (
@@ -1281,16 +1296,30 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       stopping.set(personaId, (stopping.get(personaId) ?? 0) + 1)
       try {
         const using = [...runs.values()].filter(({ job }) => job.personaId === personaId)
-        for (const run of using) {
-          if (run.controller.signal.aborted || run.ingesting || run.ended) continue
-          run.personaDeleted = true
-          run.controller.abort()
+        const stopped = using.filter(
+          (run) => !(run.controller.signal.aborted || run.ingesting || run.ended)
+        )
+        let settleGone: (gone: boolean) => void = () => {}
+        const personaGone = new Promise<boolean>((resolve) => (settleGone = resolve))
+        try {
+          for (const run of stopped) {
+            run.personaGone = personaGone
+            run.controller.abort()
+          }
+          // The worker of a job stopped here waits for `personaGone`, so waiting for it before
+          // `clear` would never end.
+          await Promise.all([
+            ...using.map((run) => (stopped.includes(run) ? run.renderEnded : run.worker)),
+            ...(openRenders.get(personaId) ?? [])
+          ])
+          const result = await clear()
+          settleGone(true)
+          return result
+        } finally {
+          // Without effect once it is true. A promise left unsettled would hold the jobs for good.
+          settleGone(false)
+          await Promise.all(stopped.map(({ worker }) => worker))
         }
-        await Promise.all([
-          ...using.map(({ worker }) => worker),
-          ...(openRenders.get(personaId) ?? [])
-        ])
-        return await clear()
       } finally {
         const left = (stopping.get(personaId) ?? 1) - 1
         if (left > 0) stopping.set(personaId, left)

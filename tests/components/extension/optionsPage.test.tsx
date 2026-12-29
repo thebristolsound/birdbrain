@@ -211,6 +211,18 @@ describe('pairing on the options page', () => {
     expect(screen.getByText('Unknown')).toBeTruthy()
   })
 
+  it('asks for a reload when the app speaks another version', async () => {
+    serve({ ...NOT_PAIRED, protocol: 2 }, PAIRING)
+    await renderPage()
+    expect(await screen.findByText('Reload needed')).toBeTruthy()
+    expect(
+      screen.getByText(
+        "The Companion's version does not match Birdbrain. " +
+          'Reload Birdbrain Capture at chrome://extensions.'
+      )
+    ).toBeTruthy()
+  })
+
   it('pairs on the eighth digit, then shows the pairing and tells the worker', async () => {
     serve(NOT_PAIRED, null)
     vi.mocked(pairWithApp).mockImplementation(async () => {

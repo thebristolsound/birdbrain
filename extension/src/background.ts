@@ -10,10 +10,12 @@ import {
   createNoteOnUrl,
   type AttachCapturePayload
 } from '@extension/utils/api'
+import { relayFrontTab } from '@extension/relay'
 import { normalizeResponseHeaders, responseFactsForCapture } from '@extension/utils/headers'
 import type { CachedResponse, CaptureResponseFacts } from '@extension/utils/headers'
 import { removeInjectedBirdbrainUi } from '@extension/captureHygiene'
 import { CaptureUiSuppressionError, createCaptureSuppression } from '@extension/captureSuppression'
+import { protocolDiffers } from '@shared/companionPairing'
 import { MAX_SCREENSHOT_BITMAP_BYTES } from '@shared/constants'
 import { matchIgnoredUrl } from '@shared/urlPatterns'
 import { isQuoteTextOf, selectionToTagName } from '@shared/selectionKind'
@@ -460,10 +462,16 @@ function rescanActiveTab(): void {
 }
 
 // What the app's status named, for a click that files into the Case it names.
-type StatusRead = { connected: boolean; paired: boolean; activeCaseId: string | null }
+type StatusRead = {
+  connected: boolean
+  paired: boolean
+  mismatched: boolean
+  activeCaseId: string | null
+}
 
-// The app is running and this browser is not paired with it (#2379), so everything last read from
-// it goes, and the menu items with it. Pairing again reads the Case as a changed one.
+// The app is running and answers this browser nothing (#2379): the two are not paired, or they speak
+// different versions. So everything last read from it goes, and the menu items with it. Pairing
+// again reads the Case as a changed one.
 function forgetApp(): void {
   connected = false
   sessionActive = false
@@ -484,7 +492,8 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
   try {
     const status = await getStatus()
     if (!status.paired) {
-      onAnswered?.({ connected: false, paired: false, activeCaseId: null })
+      const mismatched = protocolDiffers(status)
+      onAnswered?.({ connected: false, paired: false, mismatched, activeCaseId: null })
       forgetApp()
       return
     }
@@ -506,6 +515,7 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
     onAnswered?.({
       connected: status.running,
       paired: true,
+      mismatched: false,
       activeCaseId: status.activeCase?.id || null
     })
 
@@ -584,7 +594,7 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
 // How long a click waits for the app to name its Active Case before it is refused.
 const CLICK_STATUS_MS = 10_000
 
-type ClickRefusal = 'unanswered' | 'not-paired' | 'no-case'
+type ClickRefusal = 'unanswered' | 'mismatched' | 'not-paired' | 'no-case'
 type ClickCase = { caseId: string } | { refusal: ClickRefusal }
 
 // The Case a right-click item or a selection-bar button files into, asked of the app at the
@@ -601,6 +611,7 @@ async function activeCaseAtClick(): Promise<ClickCase> {
   await Promise.race([checkStatus((read) => (answer = read)), timeUp])
   clearTimeout(timer)
   if (!answer) return { refusal: 'unanswered' }
+  if (answer.mismatched) return { refusal: 'mismatched' }
   if (!answer.paired) return { refusal: 'not-paired' }
   if (!answer.connected || !answer.activeCaseId) return { refusal: 'no-case' }
   return { caseId: answer.activeCaseId }
@@ -608,6 +619,9 @@ async function activeCaseAtClick(): Promise<ClickCase> {
 
 const CLICK_REFUSAL_REASON: Record<ClickRefusal, string> = {
   unanswered: 'Birdbrain did not answer',
+  mismatched:
+    "the Companion's version does not match Birdbrain. " +
+    'Reload Birdbrain Capture at chrome://extensions',
   'not-paired': 'this browser is not paired with Birdbrain',
   'no-case': 'no case is active in Birdbrain'
 }
@@ -1133,7 +1147,9 @@ async function handleSelectionAction(
           ? 'Not connected to Birdbrain with an active case'
           : target.refusal === 'not-paired'
             ? 'This browser is not paired with Birdbrain; nothing was done'
-            : `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
+            : target.refusal === 'mismatched'
+              ? `Nothing was done: ${CLICK_REFUSAL_REASON.mismatched}`
+              : `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
     }
   }
   const { caseId } = target
@@ -1651,3 +1667,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     })
   }
 })
+
+// One relay session on the tab in front, from the service worker's console (#2379). Nothing in the
+// Companion's own screens starts one yet.
+Object.assign(globalThis, { relayCheck: relayFrontTab })

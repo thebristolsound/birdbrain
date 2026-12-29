@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'path'
@@ -48,7 +48,9 @@ import {
 } from '@main/services/vpnWarning'
 import { COMPANION_EXTENSION_ID, MAX_SCREENSHOT_SIZE, MANIFEST_FILENAME } from '@shared/constants'
 import { PAIRING_ROUTES } from '@shared/companionPairing'
+import { RELAY_PROOF_HEADER, RELAY_ROUTES } from '@shared/companionRelay'
 import { openCompanionSession, pairCompanion, type AppSide } from '../../helpers/companionPairing'
+import { openRelay, stepRelay, type AppRelay } from '../../helpers/companionRelay'
 
 // Keep ingest hermetic: the corroboration-only TLS re-fetch (#123) would
 // otherwise open a real socket to https://example.com on every captured upload.
@@ -1481,7 +1483,12 @@ describe('captureServer', () => {
         })
         return { status: res.status, body: await res.json() }
       }
-      const session = JSON.stringify({ pairingId: 'none', nonce: 'AA==', proof: 'AA==' })
+      const session = JSON.stringify({
+        protocol: 1,
+        pairingId: 'none',
+        nonce: 'AA==',
+        proof: 'AA=='
+      })
       const start = JSON.stringify({ publicKey: 'AA==', nonce: 'AA==' })
       const finish = JSON.stringify({ exchangeId: 'none', browser: 'Chrome', proof: 'AA==' })
 
@@ -1492,13 +1499,90 @@ describe('captureServer', () => {
         await ask(PAIRING_ROUTES.start, start),
         await ask(PAIRING_ROUTES.finish, finish),
         await ask(PAIRING_ROUTES.session, session),
-        await ask(PAIRING_ROUTES.session, ''),
-        await ask(PAIRING_ROUTES.session, 'null'),
-        await ask(PAIRING_ROUTES.session, '{}')
+        await ask(PAIRING_ROUTES.session, '{"protocol":1}'),
+        await ask(PAIRING_ROUTES.start, ''),
+        await ask(PAIRING_ROUTES.start, 'null'),
+        await ask(PAIRING_ROUTES.start, '{}')
       ]
       expect(answers).toEqual(
         Array(answers.length).fill({ status: 403, body: { error: 'Pairing refused' } })
       )
+    })
+
+    // D4: the version is read first, so a message of another shape gets this answer too.
+    it.each(['', 'null', '{}', '{"protocol":2,"pairing":"other shape"}'])(
+      'gives a Companion of another version no session and no relay: %j',
+      async (body) => {
+        for (const path of [PAIRING_ROUTES.session, RELAY_ROUTES.open]) {
+          const res = await serverPost(path, { headers: { Origin: COMPANION_ORIGIN }, body })
+          expect(res.status, path).toBe(409)
+          expect(await res.json()).toEqual({
+            error: "The Companion's version does not match Birdbrain",
+            protocol: 1
+          })
+        }
+      }
+    )
+
+    describe('the relay', () => {
+      const relayWith = (token: string): AppRelay => {
+        const post = (path: string) => async (body: string, proof: string) => {
+          const res = await fetch(`${baseUrl}${path}`, {
+            method: 'POST',
+            headers: {
+              Origin: COMPANION_ORIGIN,
+              'X-Birdbrain-Token': token,
+              [RELAY_PROOF_HEADER]: proof
+            },
+            body
+          })
+          if (!res.ok) return null
+          expect(res.headers.get('Access-Control-Expose-Headers')).toContain(RELAY_PROOF_HEADER)
+          return { text: await res.text(), proof: res.headers.get(RELAY_PROOF_HEADER) ?? '' }
+        }
+        return {
+          open: post(RELAY_ROUTES.open),
+          step: post(RELAY_ROUTES.step),
+          close: post(RELAY_ROUTES.close)
+        }
+      }
+
+      async function paired() {
+        const companion = await pairCompanion(overHttp, pairing.showCode().code?.digits ?? '')
+        const token = companion && (await openCompanionSession(overHttp, companion))
+        if (!companion || !token) throw new Error('The server refused the pairing')
+        return { companion, app: relayWith(token) }
+      }
+
+      it('reads a tab over HTTP and stores nothing', async () => {
+        const { id } = createCase({ name: 'Operation Nightjar' })
+        sessionService.activateCase(id)
+        const files = () => readdirSync(tempDir, { recursive: true }).sort()
+        const before = files()
+        const head = getManifestHead(id)
+        const { companion, app } = await paired()
+
+        const opened = await openRelay(app, companion)
+        const entry = { url: 'https://example.test/', title: 'Example' }
+        const result = { currentIndex: 0, entries: [entry] }
+        expect(
+          await stepRelay(app, companion, 1, opened?.relayId ?? '', [{ id: 1, result }])
+        ).toEqual({ outcome: entry })
+
+        expect(listCaptures(id)).toEqual([])
+        expect(getManifestHead(id)).toEqual(head)
+        expect(files()).toEqual(before)
+        expect(sessionService.snapshot().captureCount).toBe(0)
+      })
+
+      it('needs a token as well as a proof, and stops when the pairing is removed', async () => {
+        const { companion, app } = await paired()
+        expect(await openRelay(relayWith('not-a-token'), companion)).toBeNull()
+        const opened = await openRelay(app, companion)
+        pairing.remove(companion.pairingId)
+        expect(await stepRelay(app, companion, 1, opened?.relayId ?? '', [])).toBeNull()
+        expect(await openRelay(relayWith(TEST_TOKEN), companion)).toBeNull()
+      })
     })
 
     it('starts no pairing for a caller that does not name the pinned extension', async () => {

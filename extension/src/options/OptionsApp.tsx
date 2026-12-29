@@ -3,6 +3,7 @@ import { PairingSection } from '@extension/options/PairingSection'
 import { BASE_URL, getStatus } from '@extension/utils/api'
 import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
+import { protocolDiffers } from '@shared/companionPairing'
 import { extensionVersionOf } from '@shared/extensionVersion'
 
 // This page pairs the browser with the app (#2379) and otherwise reads: the
@@ -11,7 +12,7 @@ import { extensionVersionOf } from '@shared/extensionVersion'
 
 const REFRESH_MS = 30_000
 
-type Phase = 'loading' | 'connected' | 'unpaired' | 'offline'
+type Phase = 'loading' | 'connected' | 'mismatched' | 'unpaired' | 'offline'
 
 // ---------- Icons ----------
 // Geometry mirrors the popup's own set (PopupApp.tsx) so the two extension
@@ -65,6 +66,9 @@ function connectionLabel(phase: Phase): { text: string; dot: string; tone: strin
   if (phase === 'offline') {
     return { text: 'Not connected', dot: 'bg-text-faint', tone: 'text-text-muted' }
   }
+  if (phase === 'mismatched') {
+    return { text: 'Reload needed', dot: 'bg-amber-500', tone: 'text-amber-500' }
+  }
   if (phase === 'unpaired') {
     return { text: 'Not paired', dot: 'bg-text-faint', tone: 'text-text-muted' }
   }
@@ -74,6 +78,12 @@ function connectionLabel(phase: Phase): { text: string; dot: string; tone: strin
 function connectionNote(phase: Phase): string {
   if (phase === 'offline') {
     return 'Open the desktop app. This page checks again every 30 seconds.'
+  }
+  if (phase === 'mismatched') {
+    return (
+      "The Companion's version does not match Birdbrain. " +
+      'Reload Birdbrain Capture at chrome://extensions.'
+    )
   }
   if (phase === 'unpaired') {
     return 'Birdbrain is running. This browser can send it nothing until the two are paired.'
@@ -105,7 +115,9 @@ export function OptionsPage() {
       // The case list is the one part of the payload this page never shows.
       const status = await getStatus({ includeCases: false })
       if (status.theme) applyExtensionTheme(status.theme)
-      setPhase(!status.running ? 'offline' : status.paired ? 'connected' : 'unpaired')
+      if (!status.running) setPhase('offline')
+      else if (protocolDiffers(status)) setPhase('mismatched')
+      else setPhase(status.paired ? 'connected' : 'unpaired')
       if (status.paired) setCaptureScreenshots(status.captureScreenshots)
     } catch {
       setPhase('offline')

@@ -19,6 +19,10 @@
 // Which version of this exchange, and of the messages that will follow it, the app speaks.
 export const COMPANION_PROTOCOL = 1
 
+/** Whether a status answer is an app of another version's. One from before pairing names none. */
+export const protocolDiffers = ({ protocol }: { protocol?: unknown }): boolean =>
+  protocol !== COMPANION_PROTOCOL
+
 export const PAIRING_CODE_LENGTH = 8
 export const PAIRING_CODE_LIFETIME_MS = 10 * 60_000
 export const PAIRING_MAX_WRONG_CODES = 5
@@ -58,6 +62,8 @@ export interface PairingFinishAnswer {
 }
 
 export interface SessionOpen {
+  /** The Companion's COMPANION_PROTOCOL. The app opens no session for one that is not its own. */
+  protocol: number
   pairingId: string
   nonce: string
   proof: string
@@ -68,7 +74,7 @@ export interface SessionOpenAnswer {
   proof: string
 }
 
-type Side = 'companion' | 'app'
+export type Side = 'companion' | 'app'
 
 // Web Crypto takes bytes over a plain ArrayBuffer, which a bare `Uint8Array` does not promise.
 type Bytes = Uint8Array<ArrayBuffer>
@@ -181,12 +187,17 @@ export async function derivePairingSecret(
   return toBase64(new Uint8Array(secret))
 }
 
-async function sign(key: CryptoKey, fields: readonly string[]): Promise<string> {
+/** An HMAC over the fields. Their first names what is proved, so no proof passes for another. */
+export async function signFields(key: CryptoKey, fields: readonly string[]): Promise<string> {
   return toBase64(new Uint8Array(await crypto.subtle.sign('HMAC', key, encode(fields))))
 }
 
 // `subtle.verify` compares in constant time. A proof that is not base64 is a wrong proof.
-async function check(key: CryptoKey, proof: string, fields: readonly string[]): Promise<boolean> {
+export async function checkFields(
+  key: CryptoKey,
+  proof: string,
+  fields: readonly string[]
+): Promise<boolean> {
   let signature: Bytes
   try {
     signature = fromBase64(proof)
@@ -201,14 +212,14 @@ async function check(key: CryptoKey, proof: string, fields: readonly string[]): 
 const finishFields = (side: Side, claim: string): string[] => ['pairing', side, claim]
 
 export const provePairing = (codeKey: CryptoKey, side: Side, claim: string): Promise<string> =>
-  sign(codeKey, finishFields(side, claim))
+  signFields(codeKey, finishFields(side, claim))
 
 export const checkPairing = (
   codeKey: CryptoKey,
   side: Side,
   claim: string,
   proof: string
-): Promise<boolean> => check(codeKey, proof, finishFields(side, claim))
+): Promise<boolean> => checkFields(codeKey, proof, finishFields(side, claim))
 
 export function importPairingSecret(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', fromBase64(secret), HMAC, false, ['sign', 'verify'])
@@ -230,15 +241,15 @@ const sessionFields = (label: string, nonces: SessionNonces): string[] => [
 ]
 
 export const proveSession = (key: CryptoKey, side: Side, nonces: SessionNonces): Promise<string> =>
-  sign(key, sessionFields(side, nonces))
+  signFields(key, sessionFields(side, nonces))
 
 export const checkSession = (
   key: CryptoKey,
   side: Side,
   nonces: SessionNonces,
   proof: string
-): Promise<boolean> => check(key, proof, sessionFields(side, nonces))
+): Promise<boolean> => checkFields(key, proof, sessionFields(side, nonces))
 
 /** The token both sides derive and neither sends while opening the session. */
 export const deriveSessionToken = (key: CryptoKey, nonces: SessionNonces): Promise<string> =>
-  sign(key, sessionFields('token', nonces))
+  signFields(key, sessionFields('token', nonces))

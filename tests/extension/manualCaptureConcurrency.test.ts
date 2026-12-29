@@ -813,9 +813,12 @@ describe('no Operator name saved', () => {
     await finish()
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     tabUrlOverride.clear()
     vi.mocked(getStatus).mockReset().mockResolvedValue(STATUS)
+    // The worker keeps the ignore rules of the last status it read, so it reads one more.
+    dispatch({ type: 'CASE_ACTIVATED' })
+    await flush()
   })
 
   it.each(['birdbrain-capture-full-page', 'birdbrain-capture-scrolling'])(
@@ -871,6 +874,19 @@ describe('no Operator name saved', () => {
     const answered = recapture()
     tabUrlOverride.set(CARD_TAB.id, 'https://example.test/elsewhere')
     held.forEach((answer) => answer(STATUS))
+
+    expect(await answered).toEqual({ ok: false, error: 'This page cannot be captured now.' })
+    await flush()
+    expect(taken()).toEqual(before)
+  })
+
+  it('recaptures nothing when the answer brings an ignore rule for the page', async () => {
+    const held = holdStatus()
+    const before = taken()
+    const answered = recapture()
+    // Asked at all: the rules from before the click did not refuse the page.
+    expect(held).toHaveLength(1)
+    held[0]({ ...STATUS, effectiveIgnoredUrlPatterns: ['example.test'] })
 
     expect(await answered).toEqual({ ok: false, error: 'This page cannot be captured now.' })
     await flush()

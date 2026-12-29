@@ -184,6 +184,18 @@ describe('chain anchors: the anchors that hold', () => {
     expect(report.coverage.get(0)?.anchorIndex).toBe(3)
   })
 
+  it.each([
+    ['earlier', FIRST, SECOND, 1],
+    ['later', SECOND, FIRST, 2]
+  ])(
+    'takes the earliest of two anchors over one entry when the %s time is written first',
+    (_order, first, second, anchorIndex) => {
+      const report = reportOf(capture, anchorOver(0, first), anchorOver(0, second))
+      expect(report.anchors.map(({ stampedAt }) => stampedAt)).toEqual([first, second])
+      expect(report.coverage.get(0)).toEqual({ anchorIndex, tsaName: TSA, stampedAt: FIRST })
+    }
+  )
+
   it('keeps the newest anchored entry when a later anchor names an older one', () => {
     const report = reportOf(capture, capture, anchorOver(1, SECOND), anchorOver(0, FIRST))
     expect(report.newestAnchoredIndex).toBe(1)

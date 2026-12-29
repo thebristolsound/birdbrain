@@ -80,7 +80,7 @@ Read that table with your adversary in mind. Nothing in it sends captured conten
 
 **Installers are currently unsigned.** Releases come from GitHub without code signing or notarization, so your operating system will warn you, and you carry the burden of fetching from the genuine repository over HTTPS. This is the project's most significant trust gap today. Verify what you install, and treat the warning as a real prompt to check, not noise to click through.
 
-**One more honest wrinkle.** When Birdbrain cannot use an OS credential store on its first start (mainly on some Linux setups, where it is missing or locked), it asks before it saves the signing key unencrypted on disk. A key saved that way stays unencrypted. Full-disk encryption covers this too, which is one more reason it is a prerequisite.
+**One more honest wrinkle.** When Birdbrain cannot use an OS credential store on its first start (mainly on some Linux setups, where it is missing or locked), it asks before it saves the signing key unencrypted on disk. A key saved that way stays unencrypted. Versions from v1.0.1-beta.7 through v1.0.1-beta.17 saved it that way without asking. Full-disk encryption covers this too, which is one more reason it is a prerequisite.
 
 ## Working as a small group without a server
 

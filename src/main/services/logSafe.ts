@@ -175,6 +175,12 @@ export type BackgroundJobFailureKind = (typeof BACKGROUND_JOB_FAILURE_KINDS)[num
 // aggregate line of the requests each one's allow-list refused (#898). Never a refused host:
 // that is attacker-chosen text, and no closed set holds it.
 const WEBVIEW_PARTITION_NAMES = [MHTML_PARTITION, LEGACY_HTML_PARTITION, WAYBACK_PARTITION] as const
+// Which window stopped responding (#2727): the main window, or a <webview> guest in it.
+export const HUNG_WINDOWS = ['main', 'guest'] as const
+// What became of the main window's call stack: frames kept, an answer with no frame in it, no
+// answer within the wait, or a collection that threw or rejected.
+export const CALL_STACK_OUTCOMES = ['collected', 'none', 'timeout', 'failed'] as const
+export type CallStackOutcome = (typeof CALL_STACK_OUTCOMES)[number]
 
 // Fixed vocabularies `tag()` may select from. `allowed` as a caller-supplied
 // parameter would let a call site mint its own allowlist —
@@ -192,7 +198,9 @@ const TAG_VOCABULARIES = {
   screenshotDropReason: SCREENSHOT_DROP_REASONS,
   backgroundJobStep: BACKGROUND_JOB_STEPS,
   backgroundJobFailureKind: BACKGROUND_JOB_FAILURE_KINDS,
-  webviewPartition: WEBVIEW_PARTITION_NAMES
+  webviewPartition: WEBVIEW_PARTITION_NAMES,
+  hungWindow: HUNG_WINDOWS,
+  callStackOutcome: CALL_STACK_OUTCOMES
 } as const
 
 export function tag(value: string, vocabulary: keyof typeof TAG_VOCABULARIES): LogSafe {
@@ -343,7 +351,9 @@ const CONTEXT_FORMATS: Record<LogContextKey, ContextFormat> = {
   transactionRecordMs: 'number',
   pdfMs: 'number',
   ingestMs: 'number',
-  partition: WEBVIEW_PARTITION_NAMES
+  partition: WEBVIEW_PARTITION_NAMES,
+  window: HUNG_WINDOWS,
+  callStack: CALL_STACK_OUTCOMES
 }
 
 function matchesFormat(value: unknown, format: ContextFormat): boolean {
@@ -598,6 +608,41 @@ export function sanitizeError(
   }
 
   return { name, code: errCode, stack }
+}
+
+// The renderer's frames name a URL, not a path: `file:///<app root>/out/renderer/...` in a
+// build, `http://localhost:<port>/src/...` from the development server. URL_LIKE would turn
+// every one into '‹url›', so the app's own roots are stripped first, as relativizeStack does
+// for a path. Vite serves a file outside the project as `/@fs/<absolute path>`, which would
+// leave that path past the strip, so such a frame keeps its URL for sanitizeText to replace.
+function relativizeUrls(line: string, urlRoots: readonly string[]): string {
+  for (const root of urlRoots) {
+    const prefix = `${root.replace(/\/+$/, '')}/`
+    const idx = line.indexOf(prefix)
+    if (idx === -1) continue
+    const rest = line.slice(idx + prefix.length)
+    return rest.startsWith('@fs/') ? line : line.slice(0, idx) + rest
+  }
+  return line
+}
+
+// What webFrameMain.collectJavaScriptCallStack() answered, which Electron types as
+// `string | undefined`: V8 frames for the running script, or a sentence of its own, such as
+// the one it sends when the page did not opt in. Null when no frame survives, so the sentence
+// is never logged. `urlRoots` are the URL forms of the app's roots, as sanitizeError's
+// appRoot is the path form, and carry the same constraint.
+export function sanitizeCallStack(
+  raw: unknown,
+  urlRoots: readonly string[],
+  homeDir: string = homedir()
+): string | null {
+  if (typeof raw !== 'string') return null
+  const frames = stackFrames(raw, [])
+  if (frames.length === 0) return null
+  return frames
+    .map((line) => sanitizeText(relativizeUrls(line, urlRoots), homeDir))
+    .slice(0, MAX_STACK_FRAMES)
+    .join('\n')
 }
 
 // --- Runtime halves of the shared unions ------------------------------------

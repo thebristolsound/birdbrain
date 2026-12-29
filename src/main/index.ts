@@ -71,6 +71,13 @@ import {
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
 import { forwardGuestCopyUrl } from '@main/guestCopyUrl'
 import { forwardGuestFindPins } from '@main/guestFindPins'
+import {
+  allowCallStacksOnAppPages,
+  appPageLocations,
+  type AppPageLocations,
+  watchGuestsForHangs,
+  watchMainWindowForHangs
+} from '@main/windowHang'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
@@ -203,6 +210,16 @@ function sendToAppWindows<C extends IpcEventChannel>(
 function sessionLogDir(): string {
   return join(process.env.BIRDBRAIN_USER_DATA || app.getPath('userData'), 'logs')
 }
+
+function appPages(): AppPageLocations {
+  return appPageLocations({
+    dev: is.dev,
+    devServerUrl: process.env['ELECTRON_RENDERER_URL'],
+    appPath: app.getAppPath(),
+    rendererDir: join(__dirname, '../renderer')
+  })
+}
+const hangLog = { warn: logger.warn, flushSync }
 
 // Registered before whenReady so a failure during startup is still captured.
 // logger.* is a no-op until initLogger runs, which is safe by construction.
@@ -390,6 +407,9 @@ function createWindow(): BrowserWindow {
   mainWindow = win
   appWindows.add(win)
 
+  const pages = appPages()
+  watchMainWindowForHangs(win, hangLog, pages.stackRoots)
+
   // Not a bare ready-to-show handler: that event can never fire under Wayland on
   // Electron 38+, which strands the window hidden forever (#643).
   revealWhenReady(win)
@@ -471,10 +491,11 @@ function createWindow(): BrowserWindow {
     return { action: 'deny' }
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  const { mainPage } = pages
+  if ('url' in mainPage) {
+    win.loadURL(mainPage.url)
   } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+    win.loadFile(mainPage.file)
   }
 
   return win
@@ -793,6 +814,9 @@ app.on('web-contents-created', (_event, contents) => {
   // redirect to the nearest snapshot as a matter of course.
   contents.on('will-redirect', guard)
 })
+// After the listener above: Node calls listeners in the order they were added, so the hang
+// watcher runs once the guest's guards are set, and a throw in it cannot leave them unset.
+watchGuestsForHangs(app, webviewPartitionOf, hangLog)
 
 // The evidence viewers' guard (#1708). `will-frame-navigate` rather than
 // `will-navigate`, which sees the main frame only, and the commit recorded from
@@ -932,6 +956,8 @@ if (!gotSingleInstanceLock) {
         installFormat: tag(session.installFormat, 'installFormat'),
         packaged: app.isPackaged
       })
+      // Before any window loads a page, so the first main window can give its call stack.
+      allowCallStacksOnAppPages(electronSession, appPages().pageRoots)
 
       // A file that is present and is not a database never reaches initDatabase, which
       // would migrate an empty schema into it (#1739). Nor does a missing file of which a copy

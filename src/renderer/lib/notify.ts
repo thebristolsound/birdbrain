@@ -120,7 +120,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'app.session_start': 'Session started',
   'app.uncaught_exception': 'Birdbrain hit an unexpected error',
   'app.unhandled_rejection': 'A background task failed',
-  'app.render_process_gone': 'The window stopped responding',
+  // A process ending, beside app.window_unresponsive's process that is alive and stuck.
+  'app.render_process_gone': 'A page process stopped',
   'app.child_process_gone': 'A helper process stopped',
   'app.storage_init_failed': "Couldn't open the storage folder. Using the default location.",
   'app.egress_apply_failed': "Couldn't send the Wayback pane through the Egress",
@@ -321,7 +322,10 @@ const CODE_LABELS: Record<LogCode, string> = {
     'A Capture in the launched browser was stored without its Transaction Record or PDF',
   'launchedBrowser.shortcut_failed': 'The capture shortcut could not be registered',
   'launchedBrowser.selector_check_failed':
-    "Couldn't check a page in the launched browser against the Case's Selectors"
+    "Couldn't check a page in the launched browser against the Case's Selectors",
+  'app.window_unresponsive': 'The window, or a page shown in it, stopped responding',
+  'app.window_call_stack': 'Recorded the code the window was running when it stopped responding',
+  'app.window_responsive': 'The window, or a page shown in it, is responding again'
 }
 
 export function labelForCode(code: LogCode): string {

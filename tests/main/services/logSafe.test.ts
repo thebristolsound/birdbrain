@@ -6,6 +6,7 @@ import {
   code,
   context,
   ident,
+  sanitizeCallStack,
   sanitizeError,
   sanitizeText,
   tag
@@ -872,5 +873,85 @@ describe('stack frame filtering matches whole frames, not prefix+suffix', () => 
     err.stack = stackOf(real)
     const out = sanitizeError(err, '/home/tester', '/app')
     expect((out.stack ?? '').split('\n')).toHaveLength(real.length)
+  })
+})
+
+// The answers below have the shape Electron 45.8.2 returned from collectJavaScriptCallStack()
+// for a page in a loop (#2727): a leading newline, then one frame per line, with a bare
+// location for an anonymous function.
+describe('sanitizeCallStack', () => {
+  const APP_ROOT_URL =
+    'file:///C:/Users/Jane%20Doe/AppData/Local/Programs/birdbrain/resources/app.asar'
+  const DEV_SERVER = 'http://localhost:5173'
+
+  it('keeps file: and development-server frames, without the install path', () => {
+    const raw = [
+      '',
+      `    at spin (${APP_ROOT_URL}/out/renderer/assets/index-abc123.js:8:9)`,
+      `    at ${APP_ROOT_URL}/out/renderer/index.html:12:11`,
+      `    at onClick (${DEV_SERVER}/src/renderer/components/Viewer.tsx?t=1735430000:40:3)`,
+      `    at ${DEV_SERVER}/node_modules/.vite/deps/react-dom_client.js?v=1a2b3c4d:5:10`
+    ].join('\n')
+    expect(sanitizeCallStack(raw, [APP_ROOT_URL, DEV_SERVER], 'C:\\Users\\Jane Doe')).toBe(
+      [
+        '    at spin (out/renderer/assets/index-abc123.js:8:9)',
+        '    at out/renderer/index.html:12:11',
+        '    at onClick (src/renderer/components/Viewer.tsx?t=1735430000:40:3)',
+        '    at node_modules/.vite/deps/react-dom_client.js?v=1a2b3c4d:5:10'
+      ].join('\n')
+    )
+  })
+
+  it('returns no stack for the sentence Electron sends when the page did not opt in', () => {
+    const raw = 'Website owner has not opted in for JS call stacks in crash reports.'
+    expect(sanitizeCallStack(raw, [APP_ROOT_URL], '/home/tester')).toBeNull()
+  })
+
+  it('returns no stack for an answer that is not a string', () => {
+    expect(sanitizeCallStack(undefined, [APP_ROOT_URL], '/home/tester')).toBeNull()
+  })
+
+  it('drops the address of a frame outside the app roots', () => {
+    const raw = '\n    at track (https://target.example/case/Operation-Blackbird.js:1:2)'
+    expect(sanitizeCallStack(raw, [APP_ROOT_URL, DEV_SERVER], '/home/tester')).toBe(
+      '    at track (‹url›'
+    )
+  })
+
+  // Vite serves a file outside the project root at /@fs/<absolute path>.
+  it('drops the path a development-server frame names outside the project', () => {
+    const raw = `\n    at f (${DEV_SERVER}/@fs/srv/cases/Operation-Blackbird/x.js:1:2)`
+    expect(sanitizeCallStack(raw, [DEV_SERVER], '/home/tester')).toBe('    at f (‹url›')
+  })
+
+  it('drops prose shaped like a frame and keeps the real frame beside it', () => {
+    const raw = [
+      '',
+      '    at Operation Blackbird bob@example.com <anonymous>',
+      `    at spin (${APP_ROOT_URL}/out/x.js:1:2)`
+    ].join('\n')
+    expect(sanitizeCallStack(raw, [APP_ROOT_URL], '/home/tester')).toBe(
+      '    at spin (out/x.js:1:2)'
+    )
+  })
+
+  it('keeps at most twenty frames', () => {
+    const frames = Array.from(
+      { length: 30 },
+      (_, i) => `    at f${i} (${APP_ROOT_URL}/out/x.js:${i + 1}:1)`
+    )
+    const out = sanitizeCallStack(`\n${frames.join('\n')}`, [APP_ROOT_URL], '/home/tester')
+    expect((out ?? '').split('\n')).toHaveLength(20)
+  })
+})
+
+describe('the hang vocabularies', () => {
+  it('accepts the two windows and the four call-stack outcomes', () => {
+    expect(tag('main', 'hungWindow')).toBe('main')
+    expect(tag('guest', 'hungWindow')).toBe('guest')
+    for (const outcome of ['collected', 'none', 'timeout', 'failed']) {
+      expect(tag(outcome, 'callStackOutcome')).toBe(outcome)
+    }
+    expect(context({ window: tag('guest', 'hungWindow') })).toEqual({ window: 'guest' })
   })
 })

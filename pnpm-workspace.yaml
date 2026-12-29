@@ -12,7 +12,7 @@ onlyBuiltDependencies:
   - sharp
 
 overrides:
-  tar: ^8.0.2
+  tar: ^8.1.4
   # Transitive-only advisory fixes (none of these are direct dependencies; each
   # is pulled in by a devDependency's own subtree). Pinned to the lowest patched
   # version per advisory rather than "latest" to keep the bump minimal. See

@@ -145,8 +145,9 @@ prove and what they do not.
   while the page is at an address the case does not exclude, and the list saves nothing: a
   capture's selector matches come from the text the capture stores.
 - The launch dialog asks what the Capture Session captures without a click, which this page
-  calls passive capture: **Nothing**, the default, **Every page that loads**, or **Pages a
-  Selector matches**, which takes a page only when its text matches one of the case's selectors.
+  calls passive capture: **Nothing**, the default, **Pages as they load, in the tab in front**, or
+  **Pages a Selector matches**, which takes a page only when its text matches one of the case's
+  selectors.
   A launch that joins a running Capture Session keeps the choice that session started with.
   While the browser is open, the Capture Session panel names the rule you chose, and names none
   when you chose **Nothing**. Birdbrain takes each page once, after it loads, and takes it again
@@ -156,14 +157,15 @@ prove and what they do not.
   time, and refuses a click on **Capture** while it is taking one. The capture list and the
   capture details label such a capture "Taken without a click", and Birdbrain never describes it
   as witnessed by the operator.
-- Each page passive capture does not take goes to Capture Health with the reason: for example an
-  address the case excludes, an address on this computer or a private network, a tab that was not
-  in front, a page not recorded from its first request, a page no selector matched, or a route
-  change inside the page. The panel also shows the latest route change as not captured, with a
-  count of the earlier ones since the Capture Session started or last moved to its current case,
-  so a move to another case and back starts the count again. Stopping the Capture Session stops
-  passive capture, and so does closing the browser. Your everyday browser never captures without
-  a click.
+- Passive capture never takes a page in a private window, or at an address that is not `http` or
+  `https`, and does not report it. Each other page it does not take goes to Capture Health with
+  the reason: for example an address the case excludes, an address on this computer or a private
+  network, a tab that was not in front, a page not recorded from its first request, a page no
+  selector matched, or a route change inside the page. The panel also shows the latest route
+  change as not captured without a click, with a count of the earlier ones since the Capture
+  Session started or last moved to its current case, so a move to another case and back starts the
+  count again. Stopping the Capture Session stops passive capture, and so does closing the
+  browser. Your everyday browser never captures without a click.
 - The launched browser's Transaction Record holds no request body, so a password a sign-in form
   sends in its body is not in it; the signed entry counts the bodies it left out. The values of
   the `Cookie`, `Set-Cookie`, `Authorization`, and `Proxy-Authorization` headers are replaced
@@ -442,7 +444,8 @@ Birdbrain makes these outbound connections:
   browser's own background connections, such as Chrome's to Google. Under Direct, all of it
   leaves from your connection. The browser follows the Egress setting and fails closed: under a
   proxy or Tor, Birdbrain does not start it when the proxy accepts no connection, and closes it
-  when a check finds its WebRTC or a page's response going around the proxy, or when a tab stays
+  when a WebRTC check on its first tab finds an address outside the proxy, when a page's response
+  does not come from an address and port Birdbrain found for the proxy, or when a tab stays
   open whose responses Birdbrain could not watch. By default Birdbrain controls it through a
   pipe, so no other program can connect to it and control it. If a site refuses to sign you in,
   you can turn on **Use a loopback port for this Capture Session**, under **Advanced** in the

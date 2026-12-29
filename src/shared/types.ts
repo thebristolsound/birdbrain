@@ -2218,6 +2218,11 @@ export interface CaptureEvent {
   // the launched browser run no job, so their events carry neither.
   jobId?: string
   batchId?: string
+  // The name of the job's Persona, on every event of a job that has one. For the capture log
+  // alone: a Capture's stamp comes from the ingest. Absent when the database has no row for it.
+  personaLabel?: string
+  // Set on the event that ends a job whose Persona was gone before the job started.
+  personaGone?: boolean
 }
 
 export interface OperatorIdentity {

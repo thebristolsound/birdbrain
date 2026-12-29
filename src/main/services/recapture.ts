@@ -200,10 +200,16 @@ export interface RecaptureJob {
   linkedFrom?: LinkedFrom
   // The Persona the job was queued with. `runJob` reads it once, before it renders.
   personaId?: string
+  // The Persona's name as the job was built, for its events. Held here because a restore can
+  // have the database closed when an event goes out. Absent when the id names no row.
+  personaLabel?: string
 }
 
 // One Persona covers every job of an `enqueue` call, so a request names none.
-export type RecaptureJobRequest = Omit<RecaptureJob, 'jobId' | 'batchId' | 'personaId'>
+export type RecaptureJobRequest = Omit<
+  RecaptureJob,
+  'jobId' | 'batchId' | 'personaId' | 'personaLabel'
+>
 
 export interface RecaptureDeps {
   renderPage: RenderPage
@@ -307,6 +313,7 @@ interface ActiveJob {
 const targets = (target: RecaptureJobTarget, { jobId, batchId }: RecaptureJob): boolean =>
   'jobId' in target ? target.jobId === jobId : target.batchId === batchId
 
+// Called with a row just read, so the database is open for the Persona's name too.
 function jobOf({
   jobId,
   batchId,
@@ -316,7 +323,8 @@ function jobOf({
   linkedFrom,
   personaId
 }: BackgroundJobView): RecaptureJob {
-  return { jobId, batchId, url, caseId, supersedesCaptureId, linkedFrom, personaId }
+  const personaLabel = personaId === undefined ? undefined : personaRepo.getPersonaLabel(personaId)
+  return { jobId, batchId, url, caseId, supersedesCaptureId, linkedFrom, personaId, personaLabel }
 }
 
 const LOGIN_TITLE_RE = /\b(log ?in|sign ?in|sign ?up|authenticate|two-factor|verification)\b/i
@@ -463,9 +471,18 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
 
   // Every event names its job and Batch, so the renderer can tell two jobs for one address apart.
   // A Capture link job also names its source, because the exclusion skip names the final address
-  // rather than `job.url` (ADR-0040).
-  function emitJobEvent({ jobId, batchId, linkedFrom }: RecaptureJob, event: CaptureEvent): void {
-    deps.emitEvent({ ...event, jobId, batchId, ...(linkedFrom ? { linkedFrom } : {}) })
+  // rather than `job.url` (ADR-0040), and a job with a Persona names it (#2434).
+  function emitJobEvent(
+    { jobId, batchId, linkedFrom, personaLabel }: RecaptureJob,
+    event: CaptureEvent
+  ): void {
+    deps.emitEvent({
+      ...event,
+      jobId,
+      batchId,
+      ...(linkedFrom ? { linkedFrom } : {}),
+      ...(personaLabel !== undefined ? { personaLabel } : {})
+    })
   }
 
   // A view the window cannot take is logged and dropped: the job's row and render go on, and a
@@ -639,7 +656,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         source: 'recapture',
         url: job.url,
         timestamp: new Date().toISOString(),
-        skipReason: error
+        skipReason: error,
+        ...(failureKind === 'persona-gone' ? { personaGone: true } : {})
       })
       logSkipped(failureKind)
       return { state: 'skipped', failureKind, error }
@@ -649,7 +667,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       jobId: job.jobId,
       batchId: job.batchId,
       url: job.url,
-      ...(job.linkedFrom ? { linkedFrom: job.linkedFrom } : {})
+      ...(job.linkedFrom ? { linkedFrom: job.linkedFrom } : {}),
+      ...(job.personaLabel !== undefined ? { personaLabel: job.personaLabel } : {})
     }
     // Admission refused the job, for an excluded address or for its Case. It has told the
     // feed, and the job's row and the log say why. A job whose Case is gone is not refused:
@@ -1009,6 +1028,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   ): void {
     emitJob(claimed)
     const run: ActiveJob = {
+      // Nothing awaits between this read of the Persona's name and the one in `runJob`, so the
+      // job's events carry the name its Capture is stamped with.
       job: jobOf(claimed),
       claimed,
       captureId: attempt.captureId,
@@ -1097,7 +1118,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       // The Persona, beside the operator gate: a call that names one that is deleted, or that
       // was never there, queues nothing, so no job is left to end at its start. The label of a
       // deleted Persona's row is still readable.
-      if (personaId !== undefined && !personaRepo.getPersona(personaId)) {
+      const persona = personaId === undefined ? undefined : personaRepo.getPersona(personaId)
+      if (personaId !== undefined && !persona) {
         const reason = personaDeletedAtEnqueue(personaRepo.getPersonaLabel(personaId))
         return {
           batchId,
@@ -1114,7 +1136,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
           ...request,
           jobId: randomUUID(),
           batchId,
-          ...(personaId !== undefined ? { personaId } : {})
+          ...(persona ? { personaId: persona.id, personaLabel: persona.label } : {})
         }
         // The address first, then admission's answer for it (#400): the Case must exist and
         // not be archived, and the exclusion list blocks every capture route, manual included.

@@ -471,7 +471,7 @@ describe('CaseOverview when a read fails (#683)', () => {
     renderOverview()
     await failures(2, 'notes')
 
-    // The card would say +0 notes added. The tiles that were read keep their own change.
+    // The card would leave the notes tile out, as if none were new. The tiles that were read keep their own change.
     expect(screen.queryByTestId('overview-since-last-visit')).toBeNull()
     expect(screen.getByTestId('overview-metric-captures').parentElement?.textContent).toContain(
       '+2'

@@ -620,7 +620,6 @@
   "tests/renderer/investigationFixture.test.ts": 0.018,
   "tests/renderer/lib/accelerator.test.ts": 0.008,
   "tests/renderer/lib/birdbrain.test.ts": 0.012,
-  "tests/renderer/lib/chartColors.test.ts": 0.007,
   "tests/renderer/lib/extensionVersion.test.ts": 0.006,
   "tests/renderer/lib/globalErrorLog.test.ts": 0.015,
   "tests/renderer/lib/mainLogBridge.test.ts": 0.093,

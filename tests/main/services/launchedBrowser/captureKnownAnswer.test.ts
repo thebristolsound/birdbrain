@@ -959,8 +959,7 @@ describe.skipIf(skipReason !== null)(
       return { progress, bringBack }
     }
 
-    const NOT_IN_FRONT =
-      'This tab is behind another in its window. Bring it to the front, then capture.'
+    const NOT_IN_FRONT = 'This tab is not visible. Bring it to the front, then capture.'
 
     it('stores a Capture whose tab went behind another during the wait, with a correct picture', async () => {
       const { progress, bringBack } = await captureHiddenDuringWait('/animated')

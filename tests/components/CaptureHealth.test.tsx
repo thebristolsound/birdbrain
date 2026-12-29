@@ -70,6 +70,19 @@ afterEach(() => {
 })
 
 describe('CaptureLog', () => {
+  // The log knows only that a Capture Session is active, not that anything is recorded.
+  it.each([
+    [true, 'Session running'],
+    [false, 'Idle']
+  ])('states the Capture Session when active is %s', (sessionActive, words) => {
+    useAppStore.setState({ sessionActive })
+    renderHealth()
+    expect(screen.getByText(words)).toBeDefined()
+    const log = screen.getByTestId('capture-log')
+    expect(log.textContent).not.toMatch(/Recording/)
+    expect(log.textContent?.includes('Session running')).toBe(sessionActive)
+  })
+
   it('shows pending background captures', async () => {
     fakeBridge({ recapture: { queueStatus: vi.fn(async () => ({ pending: 2, inFlight: 1 })) } })
 

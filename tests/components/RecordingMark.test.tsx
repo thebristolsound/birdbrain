@@ -54,11 +54,12 @@ afterEach(() => {
 })
 
 describe('RecordingMark', () => {
-  it('says Recording once for an extension-only session', async () => {
+  it('says Session running once for an extension-only session', async () => {
     renderMark({ state: 'none' })
     const mark = await screen.findByTestId('topbar-rec')
     await vi.waitFor(() => expect(mark.textContent).toContain('extension'))
-    expect(mark.textContent?.match(/Recording/g)).toHaveLength(1)
+    expect(mark.textContent?.match(/Session running/g)).toHaveLength(1)
+    expect(mark.textContent).not.toMatch(/Recording/)
     expect(screen.queryByRole('timer')).toBeNull()
   })
 
@@ -82,21 +83,21 @@ describe('RecordingMark', () => {
       await vi.waitFor(() =>
         expect(client.getQueryData(['launchedBrowser', 'status'])).toBeTruthy()
       )
-      expect(screen.getByTestId('topbar-rec').textContent).toBe('Recording')
+      expect(screen.getByTestId('topbar-rec').textContent).toBe('Session running')
     }
   )
 
   it('names the extension once the browser has closed while one is connected', async () => {
     renderMark({ state: 'closed', browser: browserAt(START) })
     const mark = await screen.findByTestId('topbar-rec')
-    await vi.waitFor(() => expect(mark.textContent).toBe('Recordingextension'))
+    await vi.waitFor(() => expect(mark.textContent).toBe('Session runningextension'))
   })
 
   it('names the browser alone while it is open and no extension is connected', async () => {
     useAppStore.setState({ connectedToExtension: false })
     renderMark(openAt(null))
     const mark = await screen.findByTestId('topbar-rec')
-    await vi.waitFor(() => expect(mark.textContent).toBe('RecordingLaunched Google Chrome'))
+    await vi.waitFor(() => expect(mark.textContent).toBe('Session runningLaunched Google Chrome'))
     expect(screen.queryByTestId('rec-plus-extension')).toBeNull()
   })
 
@@ -106,7 +107,7 @@ describe('RecordingMark', () => {
     renderMark(openAt(null))
     const mark = await screen.findByTestId('topbar-rec')
     await vi.waitFor(() =>
-      expect(mark.textContent).toBe('RecordingLaunched Google Chrome+ extension')
+      expect(mark.textContent).toBe('Session runningLaunched Google Chrome+ extension')
     )
     expect(screen.getByTestId('rec-plus-extension').textContent).toBe('+ extension')
   })
@@ -115,7 +116,7 @@ describe('RecordingMark', () => {
   it('keeps the extension when the source is left out', async () => {
     renderMark(openAt(null), false, false)
     const mark = await screen.findByTestId('topbar-rec')
-    await vi.waitFor(() => expect(mark.textContent).toBe('Recording+ extension'))
+    await vi.waitFor(() => expect(mark.textContent).toBe('Session running+ extension'))
   })
 
   it.each(['closed', 'closing'] as const)(
@@ -123,7 +124,7 @@ describe('RecordingMark', () => {
     async (state) => {
       renderMark({ state, browser: browserAt(START) })
       const mark = await screen.findByTestId('topbar-rec')
-      await vi.waitFor(() => expect(mark.textContent).toBe('Recordingextension'))
+      await vi.waitFor(() => expect(mark.textContent).toBe('Session runningextension'))
       expect(screen.queryByTestId('rec-plus-extension')).toBeNull()
     }
   )
@@ -131,7 +132,9 @@ describe('RecordingMark', () => {
   it('names the Case that Captures go into after the source, with the full name as its title', async () => {
     renderMark({ state: 'none' }, true, true, 'Harbor Desk')
     const mark = await screen.findByTestId('topbar-rec')
-    await vi.waitFor(() => expect(mark.textContent).toBe('Recordingextensioninto Harbor Desk▾'))
+    await vi.waitFor(() =>
+      expect(mark.textContent).toBe('Session runningextensioninto Harbor Desk▾')
+    )
     const into = screen.getByTestId('rec-into')
     expect(into.getAttribute('title')).toBe('into Harbor Desk')
     // A long Case name truncates, so the mark cannot push the search off the bar.

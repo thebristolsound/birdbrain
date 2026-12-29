@@ -517,10 +517,10 @@ describe("the capture control while a launched browser's session runs", () => {
     await waitFor(() => expect(useAppStore.getState().captureSessionPanelHidden).toBe(false))
   })
 
-  it('says Recording, with no time, once the browser has closed with its session running', () => {
+  it('says Session running, with no time, once the browser has closed with its session running', () => {
     useAppStore.setState({ sessionActive: true })
     setup({ status: { state: 'closed', browser: BROWSER } })
-    expect(screen.getByTestId('topbar-rec').textContent).toBe('Recording▾')
+    expect(screen.getByTestId('topbar-rec').textContent).toBe('Session running▾')
     expect(screen.queryByRole('timer')).toBeNull()
   })
 
@@ -534,7 +534,7 @@ describe("the capture control while a launched browser's session runs", () => {
     (_, status) => {
       useAppStore.setState({ sessionActive: true, connectedToExtension: true })
       setup({ status })
-      expect(screen.getByTestId('topbar-rec').textContent).toBe('Recordingextension▾')
+      expect(screen.getByTestId('topbar-rec').textContent).toBe('Session runningextension▾')
     }
   )
 
@@ -542,7 +542,7 @@ describe("the capture control while a launched browser's session runs", () => {
   it('leaves the browser out on a Case while it is open, and adds the extension', () => {
     useAppStore.setState({ sessionActive: true, connectedToExtension: true })
     setup({ status: OPEN })
-    expect(screen.getByTestId('topbar-rec').textContent).toBe('Recording+ extension▾')
+    expect(screen.getByTestId('topbar-rec').textContent).toBe('Session running+ extension▾')
   })
 
   it('opens the panel as a popover where no Case is on screen, naming the browser in the mark', async () => {
@@ -654,7 +654,7 @@ describe("starting the extension's session from the menu", () => {
     expect(calls).toEqual(['activate case-1', 'start'])
     expect(useVpnWarningStore.getState().open).toBe(false)
     const mark = await screen.findByTestId('topbar-capture-session')
-    expect(within(mark).getByTestId('topbar-rec').textContent).toBe('Recordingextension▾')
+    expect(within(mark).getByTestId('topbar-rec').textContent).toBe('Session runningextension▾')
     expect(screen.queryByRole('button', { name: /^Launch browser/ })).toBeNull()
   })
 
@@ -764,11 +764,11 @@ describe("the capture control during the extension's session", () => {
   it('is the recording mark, with no Launch browser button beside it', () => {
     recording()
     const mark = screen.getByTestId('topbar-capture-session')
-    expect(within(mark).getByTestId('topbar-rec').textContent).toBe('Recordingextension▾')
+    expect(within(mark).getByTestId('topbar-rec').textContent).toBe('Session runningextension▾')
     expect(mark.getAttribute('aria-haspopup')).toBe('menu')
-    expect(screen.getByRole('button', { name: /^Capture Session, ?Recording ?extension$/ })).toBe(
-      mark
-    )
+    expect(
+      screen.getByRole('button', { name: /^Capture Session, ?Session running ?extension$/ })
+    ).toBe(mark)
     expect(screen.queryByRole('button', { name: /^Launch browser/ })).toBeNull()
     expect(screen.getAllByTestId('topbar-rec')).toHaveLength(1)
   })
@@ -902,7 +902,7 @@ describe("the capture control during the extension's session", () => {
   it('leaves the session stoppable after the extension disconnects', async () => {
     useAppStore.setState({ sessionActive: true, connectedToExtension: false })
     const { session } = setup()
-    expect(screen.getByTestId('topbar-rec').textContent).toBe('Recording▾')
+    expect(screen.getByTestId('topbar-rec').textContent).toBe('Session running▾')
     fireEvent.click(within(openMarkMenu()).getByTestId('launch-control-stop'))
     await waitFor(() => expect(session.stop).toHaveBeenCalledTimes(1))
   })
@@ -952,7 +952,9 @@ describe('the Case the session records into', () => {
     const into = screen.getByTestId('rec-into')
     expect(into.textContent).toBe('into Harbor Desk')
     expect(into.getAttribute('title')).toBe('into Harbor Desk')
-    expect(screen.getByTestId('topbar-rec').textContent).toBe('Recordingextensioninto Harbor Desk▾')
+    expect(screen.getByTestId('topbar-rec').textContent).toBe(
+      'Session runningextensioninto Harbor Desk▾'
+    )
   })
 
   // A launched browser pins the Case it started in, so opening another Case to read it does not

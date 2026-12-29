@@ -141,6 +141,21 @@ describe('RecordingMark', () => {
     expect(into.className).toContain('truncate')
   })
 
+  // Only the words "Session running" are too wide for the bar: with the time the name keeps the
+  // room it has. e2e/topbar-layout.spec.ts measures the fit in the built app.
+  it('lets the other Case give way to a narrow window only where the mark shows no time', async () => {
+    const { unmount } = renderMark({ state: 'none' }, true, true, 'Harbor Desk')
+    const cut = await screen.findByTestId('rec-into')
+    expect(cut.getAttribute('style')).toContain('clamp(32px, ')
+    expect(screen.getByTestId('topbar-rec').className).toContain('max-[1100px]:gap-1')
+    unmount()
+
+    renderMark(openAt(START), true, true, 'Harbor Desk')
+    await screen.findByRole('timer')
+    expect(screen.getByTestId('rec-into').getAttribute('style') ?? '').toBe('')
+    expect(screen.getByTestId('topbar-rec').className).not.toContain('gap-1')
+  })
+
   it('names no Case when none is given', async () => {
     renderMark({ state: 'none' })
     await screen.findByTestId('topbar-rec')

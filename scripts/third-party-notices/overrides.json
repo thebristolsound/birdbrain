@@ -4,6 +4,11 @@
       "note": "The published package carries no licence file. This text is the LICENSE file its source repository (https://github.com/electron/extract-zip) added when the project moved from BSD-2-Clause to MIT.",
       "texts": ["electron-extract-zip-LICENSE.txt"]
     },
+    "@fontsource-variable/inter": {
+      "note": "The package's licence file dates the Inter copyright 2020. The font files in the package carry a notice dated 2016, as does the licence file of the Inter source repository (https://github.com/rsms/inter); the notice from the font files follows the licence.",
+      "append": true,
+      "texts": ["inter-copyright.txt"]
+    },
     "@hono/zod-validator": {
       "note": "Neither the published package nor its source repository (https://github.com/honojs/middleware) carries a licence file. The package declares the MIT License and names Yusuke Wada as its author; the standard MIT License text follows.",
       "texts": ["MIT.txt"]

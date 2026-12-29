@@ -121,7 +121,7 @@ describe('MhtmlPartsTab, listed', () => {
     expect(text(screen.getByTestId('mhtml-parts-caption'))).toBe(PARTS_CAPTION)
     expect(
       within(screen.getByTestId('mhtml-parts-table')).getByText('Offset').getAttribute('title')
-    ).toContain('tail -c +$((offset+1)) <file> | head -c <size> | sha256sum')
+    ).toBe('Byte offset of the hashed span in the file')
   })
 
   // jsdom's textContent ignores text-transform, so only the class shows that the label would
@@ -136,14 +136,9 @@ describe('MhtmlPartsTab, listed', () => {
     }
   })
 
-  it('says verify only in the caption, and shows no shield', () => {
+  it('says verify nowhere, and shows no shield', () => {
     const { container } = renderTab(listed())
-    expect(text(screen.getByTestId('mhtml-parts-table'))).not.toMatch(/verif/i)
-    expect(text(screen.getByTestId('mhtml-parts-archive'))).not.toMatch(/verif/i)
-    const caption = screen.getByTestId('mhtml-parts-caption')
-    const all = text(screen.getByTestId('mhtml-parts-listed'))
-    expect(all.replace(text(caption), '')).not.toMatch(/verif/i)
-    expect(text(caption).match(/verif\w*/gi)).toEqual(['Verify'])
+    expect(text(screen.getByTestId('mhtml-parts-listed'))).not.toMatch(/verif/i)
     expect(container.querySelector('svg[class*="shield"]')).toBeNull()
   })
 
@@ -261,8 +256,8 @@ describe('MhtmlPartsTab, listed', () => {
       })
     )
     expect(text(screen.getByTestId('mhtml-part-1'))).toContain('(headers unterminated)')
-    expect(text(screen.getByTestId('mhtml-parts-banner-unterminated'))).toContain(
-      '1 part has no blank line ending its headers.'
+    expect(text(screen.getByTestId('mhtml-parts-banner-unterminated'))).toBe(
+      '1 part has unterminated headers, so the Links tab, data extraction and search of the stored page skip it.'
     )
   })
 
@@ -311,8 +306,8 @@ describe('MhtmlPartsTab, listed', () => {
 
   it('shows a banner for an unclosed archive and for the row ceiling', () => {
     renderTab(listed({ closed: false, truncated: true, totalParts: 9000 }))
-    expect(text(screen.getByTestId('mhtml-parts-banner-unclosed'))).toContain(
-      'this list may be incomplete'
+    expect(text(screen.getByTestId('mhtml-parts-banner-unclosed'))).toBe(
+      'The file has no closing boundary, so its last part may be cut short and this list may be incomplete.'
     )
     expect(text(screen.getByTestId('mhtml-parts-banner-ceiling'))).toBe(
       'Listing stops at 3 of 9,000 parts.'
@@ -337,11 +332,11 @@ describe('MhtmlPartsTab, nothing listed', () => {
     ],
     [
       { reason: 'no-mime-header' },
-      'The stored file is not a multipart MHTML archive: it has no header block naming a boundary, so it holds no parts to list.'
+      'The stored file is not a multipart MHTML archive, so it has no parts to list.'
     ],
     [
       { reason: 'no-boundary', contentType: 'text/html', fieldsTruncated: false },
-      'The stored file is not a multipart MHTML archive: it has no header block naming a boundary, so it holds no parts to list.'
+      'The stored file is not a multipart MHTML archive, so it has no parts to list.'
     ],
     [
       { reason: 'no-parts', boundary: '----b', fieldsTruncated: false },
@@ -359,8 +354,6 @@ describe('MhtmlPartsTab, nothing listed', () => {
 
   it('states that a row with no stored MHTML has nothing to read', () => {
     renderTab(null)
-    expect(text(screen.getByTestId('mhtml-parts-refused'))).toBe(
-      'This row has no stored MHTML to read.'
-    )
+    expect(text(screen.getByTestId('mhtml-parts-refused'))).toBe('No stored MHTML')
   })
 })

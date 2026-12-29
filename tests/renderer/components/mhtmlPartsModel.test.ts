@@ -100,8 +100,7 @@ describe('refusalSentence', () => {
   })
 
   it('gives one sentence for a file with no header block and one with no boundary', () => {
-    const sentence =
-      'The stored file is not a multipart MHTML archive: it has no header block naming a boundary, so it holds no parts to list.'
+    const sentence = 'The stored file is not a multipart MHTML archive, so it has no parts to list.'
     expect(refusalSentence({ reason: 'no-mime-header' })).toBe(sentence)
     expect(
       refusalSentence({ reason: 'no-boundary', contentType: 'text/html', fieldsTruncated: false })
@@ -136,7 +135,7 @@ describe('partsBanners', () => {
     expect(partsBanners(listed({ closed: false }))).toEqual([
       {
         id: 'unclosed',
-        text: 'The file ends without its closing boundary. The last part runs to the end of the file and may be cut short, so this list may be incomplete.'
+        text: 'The file has no closing boundary, so its last part may be cut short and this list may be incomplete.'
       }
     ])
   })
@@ -152,20 +151,19 @@ describe('partsBanners', () => {
     expect(partsBanners(listed({ unterminatedParts: 1 }))).toEqual([
       {
         id: 'unterminated',
-        text: '1 part has no blank line ending its headers. Its type and encoding cannot be read, and the HTML readers skip it.'
+        text: '1 part has unterminated headers, so the Links tab, data extraction and search of the stored page skip it.'
       }
     ])
     expect(partsBanners(listed({ unterminatedParts: 3 }))).toEqual([
       {
         id: 'unterminated',
-        text: '3 parts have no blank line ending their headers. Their type and encoding cannot be read, and the HTML readers skip them.'
+        text: '3 parts have unterminated headers, so the Links tab, data extraction and search of the stored page skip them.'
       }
     ])
   })
 
   it('says header values were cut, from the archive header or from any row', () => {
-    const text =
-      'Some header values are too long to show in full and are cut short. A row with a cut value offers no Content-Location copy.'
+    const text = 'Some header values are too long and are cut short.'
     expect(partsBanners(listed({ fieldsTruncated: true }))).toEqual([{ id: 'fields-cut', text }])
     expect(partsBanners(listed({ parts: [row({ fieldsTruncated: true })] }))).toEqual([
       { id: 'fields-cut', text }
@@ -197,21 +195,19 @@ describe('the table labels', () => {
     ])
   })
 
-  it('gives the recipe for checking a part outside the app on the offset header', () => {
-    expect(OFFSET_TITLE).toBe(
-      'The byte offset in the file where the hashed span starts. To check a part outside Birdbrain, run tail -c +$((offset+1)) <file> | head -c <size> | sha256sum with its offset and size.'
-    )
+  it('says what the offset is, on its header', () => {
+    expect(OFFSET_TITLE).toBe('Byte offset of the hashed span in the file')
   })
 
   it('states that only the whole file is anchored', () => {
     expect(PARTS_CAPTION).toBe(
-      "Only the whole MHTML file is anchored in the manifest, and Verify checks it against its Content Hash. Each part's SHA-256 is computed now, over the part's bytes as stored before transfer decoding, and is not anchored."
+      'Only the whole file is anchored in the Manifest. Part hashes are computed now, over each body before transfer decoding.'
     )
   })
 
-  it('states that an unanchored file anchors nothing, and names no Verify', () => {
+  it('states that an unanchored file anchors nothing', () => {
     expect(UNANCHORED_PARTS_CAPTION).toBe(
-      "This MHTML file has no Manifest Entry (unanchored), so neither the file nor its parts are anchored. Each part's SHA-256 is computed now, over the part's bytes as stored before transfer decoding."
+      'This file has no Manifest Entry, so neither it nor its parts are anchored. Part hashes are computed now, over each body before transfer decoding.'
     )
   })
 

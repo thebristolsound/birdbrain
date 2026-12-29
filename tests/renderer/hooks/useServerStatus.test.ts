@@ -556,10 +556,15 @@ describe('useServerStatus', () => {
     )
   })
 
-  it('routes deep links to settings or dashboard', () => {
+  it('routes deep links to settings, its Operator section or the dashboard', () => {
     renderHook(() => useServerStatus())
     act(() => handlers.deepLink?.('settings'))
-    expect(navigate).toHaveBeenCalledWith({ to: '/settings' })
+    expect(navigate).toHaveBeenLastCalledWith({ to: '/settings' })
+    act(() => handlers.deepLink?.('settings-operator'))
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/settings',
+      search: { section: 'operator' }
+    })
     act(() => handlers.deepLink?.('dashboard'))
     expect(navigate).toHaveBeenCalledWith({ to: '/' })
   })

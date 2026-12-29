@@ -26,7 +26,7 @@ export function parseDeepLink(url: string): DeepLinkTarget | null {
       return caseId && captureId ? { caseId, captureId } : null
     }
     case 'settings':
-      return 'settings'
+      return parsed.searchParams.get('section') === 'operator' ? 'settings-operator' : 'settings'
     default:
       return null
   }

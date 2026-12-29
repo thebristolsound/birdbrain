@@ -170,6 +170,12 @@ describe('useSessionRestore and a waiting deep link', () => {
     expect(navigate.mock.calls).toEqual([[{ to: '/settings' }]])
   })
 
+  it('opens Settings at the Operator section when the deep link names it', async () => {
+    takeDeepLink.mockResolvedValue('settings-operator')
+    await restore()
+    expect(navigate.mock.calls).toEqual([[{ to: '/settings', search: { section: 'operator' } }]])
+  })
+
   it('opens and selects the capture a deep link names', async () => {
     takeDeepLink.mockResolvedValue({ caseId: 'case-4', captureId: 'cap-9' })
     await restore()

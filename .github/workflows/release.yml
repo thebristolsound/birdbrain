@@ -225,6 +225,11 @@ jobs:
           Birdbrain too. Version 1.0.1-beta.27 and earlier can report a genuine record from a newer
           version as a broken chain or an "Invalid signature".
 
+          **Pair the Chrome extension once.** Coming from 1.0.1-beta.27 or earlier, reload the
+          extension at \`chrome://extensions\` before you close Chrome, remove the old Birdbrain entry,
+          then pair the new one. It takes no captures until you do. The steps are under
+          [Updating](https://docs.birdbrain.cc/docs/tester-guide#updating).
+
           If a capture turns out wrong, the advisory is a pinned issue on
           [thebristolsound/birdbrain](https://github.com/thebristolsound/birdbrain/issues), plus a
           patched release through the updater. A \`.deb\` install updates only on **Restart to update**.

@@ -473,6 +473,17 @@ describe('release.yml publishes through publish.sh', () => {
     expect(text).toContain('Version 1.0.1-beta.27 and earlier can report a genuine record')
   })
 
+  // The first release with pairing gives the extension a new ID. An old entry left in place can
+  // take both away at the next Chrome start, so the notes give the steps in order (#2379).
+  it('tells people coming from beta.27 to reload, remove and pair the extension', () => {
+    const notes = job.slice(at('Compose release notes'), at('Export the bill of materials'))
+    const text = notes.replace(/\s+/g, ' ')
+    expect(text).toMatch(
+      /\*\*Pair the Chrome extension once\.\*\*.*reload the extension.*before you close Chrome, remove the old Birdbrain entry, then pair the new one/
+    )
+    expect(text).toContain('https://docs.birdbrain.cc/docs/tester-guide#updating')
+  })
+
   // A pushed version tag is in the update feed before its files are uploaded, so the run
   // starts by hand and GitHub creates the tag when the draft is published (ADR-0047).
   it('starts by hand, and nothing in it pushes a tag', () => {

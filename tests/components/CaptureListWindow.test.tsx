@@ -147,6 +147,18 @@ describe('the rows of a long captures list', () => {
     expect(counts[0]).toBeLessThanOrEqual(fits() + 20)
   })
 
+  // Only some rows are drawn, so a screen reader would count those and not the Captures (#685).
+  it('say their place among all the Captures, wherever the list is scrolled', async () => {
+    await renderLong(2000)
+    for (const index of [0, 1000]) {
+      scrollToRow(index)
+      const item = row(index)?.closest('[role="listitem"]')
+      expect(item?.parentElement).toBe(screen.getByRole('list'))
+      expect(item?.getAttribute('aria-setsize')).toBe('2000')
+      expect(item?.getAttribute('aria-posinset')).toBe(String(index + 1))
+    }
+  })
+
   it('are all drawn up to 100', async () => {
     await renderLong(100)
     expect(rows()).toHaveLength(100)

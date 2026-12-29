@@ -489,6 +489,8 @@ export function CaptureList({
           until it is removed. */}
       <div
         ref={containerRef}
+        // The empty state is drawn in this box too, and it is no list.
+        role={displayedCaptures.length > 0 ? 'list' : undefined}
         data-testid="capture-list-rows"
         onFocus={handleRowsFocus}
         className={`flex flex-1 flex-col gap-[var(--d-listgap)] overflow-y-auto px-2 pb-[18px] pt-[var(--d-listgap)] ${
@@ -515,6 +517,10 @@ export function CaptureList({
               // place.
               <motion.div
                 key={cap.id}
+                role="listitem"
+                // Only some rows of a long list are drawn, so each one says its place in the whole.
+                aria-setsize={windowed ? displayedCaptures.length : undefined}
+                aria-posinset={windowed ? i + 1 : undefined}
                 data-row-id={cap.id}
                 layout={!windowed}
                 initial={

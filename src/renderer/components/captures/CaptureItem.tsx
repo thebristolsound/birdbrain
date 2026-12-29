@@ -12,6 +12,7 @@ import { getProvenanceColor } from '@renderer/components/captures/getProvenanceC
 import { withLastVerification } from '@renderer/components/captures/lastVerification'
 import { LAUNCHED_PASSIVE_LABEL } from '@renderer/components/captures/captureMethodLabel'
 import type { CaptureView } from '@renderer/components/captures/useCaptureView'
+import { KEEPS_KEYS_ATTRIBUTE } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import {
   formatRelativeTime,
   formatRelativeTimeShort,
@@ -72,7 +73,14 @@ export function CaptureItem({
   sharing
 }: CaptureItemProps) {
   const { thumbnail } = useCaptureThumbnail(capture.id)
-  const selectorNamesId = useId()
+  const baseId = useId()
+  const selectorNamesId = `${baseId}-selectors`
+  const citationId = `${baseId}-citation`
+  const exclusionId = `${baseId}-exclusion`
+  const favoriteId = `${baseId}-favorite`
+  const badgeId = `${baseId}-badge`
+  const hostnameId = `${baseId}-hostname`
+  const timeId = `${baseId}-time`
 
   let hostname: string
   try {
@@ -97,6 +105,7 @@ export function CaptureItem({
   const excluded = sharing?.exclusions?.has(capture.id) ?? false
   const exclusion = excluded ? (
     <span
+      id={exclusionId}
       className="inline-flex items-center gap-1 rounded-full border border-border-strong px-1.5 text-[10px] text-text-muted"
       data-testid="capture-excluded-pill"
     >
@@ -107,7 +116,7 @@ export function CaptureItem({
   // The Exhibit citation as a 16px chip before the title (assessment item 22):
   // `NK-12` in a Shared Case with more than one member, `12` otherwise. Main
   // resolved the string; the row only prints it.
-  const citation =
+  const citationChip =
     capture.exhibitCitation && author ? (
       <MemberCodeChip
         code={capture.exhibitCitation}
@@ -125,6 +134,12 @@ export function CaptureItem({
         {capture.exhibitCitation}
       </span>
     ) : null
+  // `contents` draws no box: the wrapper only holds the id that describes the title.
+  const citation = citationChip && (
+    <span id={citationId} className="contents">
+      {citationChip}
+    </span>
+  )
 
   const rowClass = `group relative w-full cursor-pointer rounded-[4px] border text-left transition-colors ${
     isSelected ? 'border-accent/35' : isMultiSelected ? 'border-accent/20' : 'border-transparent'
@@ -136,6 +151,7 @@ export function CaptureItem({
         e.stopPropagation()
         onToggleMultiSelect(e)
       }}
+      {...{ [KEEPS_KEYS_ATTRIBUTE]: 'Space' }}
       aria-label={isMultiSelected ? 'Deselect capture' : 'Select capture'}
       aria-checked={isMultiSelected}
       role="checkbox"
@@ -173,9 +189,17 @@ export function CaptureItem({
     />
   )
 
+  function activateOnKey(e: React.KeyboardEvent) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onClick(e)
+    }
+  }
+
+  // The row has no role, because a screen reader may ignore a control inside a button (#685).
+  // It is out of the Tab order and still takes the focus from a click or a closing menu.
   const rowProps = {
-    role: 'button',
-    tabIndex: 0,
+    tabIndex: -1,
     'data-testid': 'capture-item',
     'data-capture-id': capture.id,
     onClick,
@@ -185,12 +209,39 @@ export function CaptureItem({
       if (e.shiftKey) e.preventDefault()
     },
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault()
-        onClick(e)
-      }
+      // A key press on a control inside the row bubbles here and belongs to that control.
+      if (e.target === e.currentTarget) activateOnKey(e)
     }
   }
+
+  const marked = capture.method === 'duplicate' || capture.method === 'launched-passive'
+  const describedBy = [
+    citation && citationId,
+    exclusion && exclusionId,
+    view === 'list' && isFavorite && favoriteId,
+    // Each view names these two in the order it draws them.
+    ...(view === 'list' ? [marked && badgeId, hostnameId] : [hostnameId, marked && badgeId]),
+    timeId,
+    view === 'detailed' && shownSelector && selectorNamesId
+  ]
+    .filter(Boolean)
+    .join(' ')
+  // No onClick: a click bubbles to the row, which runs it once with its modifier keys.
+  const title = (
+    <button
+      type="button"
+      aria-current={isSelected ? 'true' : undefined}
+      aria-describedby={describedBy}
+      onKeyDown={activateOnKey}
+      className={`min-w-0 flex-1 cursor-pointer text-left text-xs text-text-primary ${
+        view === 'list' ? 'font-medium' : 'font-semibold'
+      }`}
+    >
+      <span className="block truncate" title={capture.title || hostname}>
+        {capture.title || hostname}
+      </span>
+    </button>
+  )
 
   if (view === 'list') {
     return (
@@ -204,14 +255,17 @@ export function CaptureItem({
         />
         {citation}
         {exclusion}
-        <span
-          className="min-w-0 flex-1 truncate text-xs font-medium text-text-primary"
-          title={capture.title || hostname}
-        >
-          {capture.title || hostname}
-        </span>
+        {title}
         {isFavorite && (
-          <Star aria-hidden="true" className="h-2.5 w-2.5 shrink-0 fill-amber-400 text-amber-600" />
+          <>
+            <Star
+              aria-hidden="true"
+              className="h-2.5 w-2.5 shrink-0 fill-amber-400 text-amber-600"
+            />
+            <span id={favoriteId} className="sr-only">
+              Favorite
+            </span>
+          </>
         )}
         {capture.method === 'duplicate' && (
           <span
@@ -220,7 +274,9 @@ export function CaptureItem({
             className="shrink-0 leading-none"
           >
             <CopyPlus aria-hidden="true" className="h-2.5 w-2.5 text-text-faint" />
-            <span className="sr-only">Duplicate of another capture</span>
+            <span id={badgeId} className="sr-only">
+              Duplicate of another capture
+            </span>
           </span>
         )}
         {capture.method === 'launched-passive' && (
@@ -230,13 +286,19 @@ export function CaptureItem({
             className="shrink-0 leading-none"
           >
             <MousePointerBan aria-hidden="true" className="h-2.5 w-2.5 text-text-faint" />
-            <span className="sr-only">{LAUNCHED_PASSIVE_LABEL}</span>
+            <span id={badgeId} className="sr-only">
+              {LAUNCHED_PASSIVE_LABEL}
+            </span>
           </span>
         )}
-        <span className="w-24 shrink-0 truncate text-right text-[10px] text-text-faint">
+        <span
+          id={hostnameId}
+          className="w-24 shrink-0 truncate text-right text-[10px] text-text-faint"
+        >
           {hostname}
         </span>
         <span
+          id={timeId}
           title={fullTimestamp}
           className="inline-flex w-[38px] shrink-0 items-center justify-end gap-[3px] text-[10px] tabular-nums text-text-faint"
         >
@@ -283,18 +345,14 @@ export function CaptureItem({
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5">
           {citation}
-          <span
-            className="min-w-0 flex-1 truncate text-xs font-semibold text-text-primary"
-            title={capture.title || hostname}
-          >
-            {capture.title || hostname}
-          </span>
+          {title}
           {onToggleFavorite && (
             <button
               onClick={(e) => {
                 e.stopPropagation()
                 onToggleFavorite(e)
               }}
+              {...{ [KEEPS_KEYS_ATTRIBUTE]: 'Space' }}
               aria-label={isFavorite ? 'Unfavorite capture' : 'Favorite capture'}
               aria-pressed={isFavorite}
               className={`${HIT_AREA_CLASS} -m-[4.5px] self-center rounded transition-colors hover:bg-elevated/50`}
@@ -309,7 +367,10 @@ export function CaptureItem({
           )}
         </div>
         <div className="mt-[3px] flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate text-[11px] leading-[1.5] text-text-muted">
+          <span
+            id={hostnameId}
+            className="min-w-0 flex-1 truncate text-[11px] leading-[1.5] text-text-muted"
+          >
             {hostname}
           </span>
           {capture.method === 'background' && (
@@ -332,7 +393,9 @@ export function CaptureItem({
               className="shrink-0 leading-none"
             >
               <CopyPlus aria-hidden="true" className="h-[11px] w-[11px] text-text-faint" />
-              <span className="sr-only">Duplicate of another capture</span>
+              <span id={badgeId} className="sr-only">
+                Duplicate of another capture
+              </span>
             </span>
           )}
           {capture.method === 'launched-passive' && (
@@ -344,10 +407,12 @@ export function CaptureItem({
               className="shrink-0 leading-none"
             >
               <MousePointerBan aria-hidden="true" className="h-[11px] w-[11px] text-text-faint" />
-              <span className="sr-only">{LAUNCHED_PASSIVE_LABEL}</span>
+              <span id={badgeId} className="sr-only">
+                {LAUNCHED_PASSIVE_LABEL}
+              </span>
             </span>
           )}
-          <span className="shrink-0 text-[10px] text-text-faint" title={fullTimestamp}>
+          <span id={timeId} className="shrink-0 text-[10px] text-text-faint" title={fullTimestamp}>
             {formatRelativeTime(capture.timestamp, now)}
           </span>
         </div>
@@ -376,8 +441,8 @@ export function CaptureItem({
               )}
             </div>
           )}
-          {/* Hidden from sight only: the row is a button, so a screen reader
-              reads this as part of the row. */}
+          {/* Hidden from sight only: it describes the title, so a screen reader
+              reads it with the title. */}
           {shownSelector && (
             <span id={selectorNamesId} className="sr-only">
               Matching Selectors: {selectorNames}

@@ -14,6 +14,9 @@ const container = (page: Page) => page.getByTestId('capture-list-rows')
 const row = (page: Page, n: number) =>
   page.getByTestId('capture-item').filter({ hasText: title(n) })
 
+const titleButton = (page: Page, n: number) =>
+  row(page, n).getByRole('button', { name: title(n), exact: true })
+
 /** Moves the list and waits until the rows for its new position are drawn. */
 async function scrollTo(page: Page, top: number) {
   await container(page).evaluate(async (el, top) => {
@@ -118,8 +121,8 @@ test.describe('A long captures list', () => {
     await openCaptures(page, caseId, 316)
     await page.getByRole('button', { name: 'Detailed view' }).click()
 
-    // Tab goes from a row through its checkbox and its Favorite button to the next row, which
-    // is drawn although the list was scrolled away from both.
+    // Tab goes from a row through its checkbox, its title and its Favorite button to the next
+    // row's checkbox, which is drawn although the list was scrolled away from both.
     await row(page, COUNT - 2).focus()
     await scrollTo(page, 6000)
     await expect(row(page, COUNT - 10)).toHaveCount(0)
@@ -127,12 +130,39 @@ test.describe('A long captures list', () => {
     await page.keyboard.press('Tab')
     await expect(row(page, COUNT - 2).getByTestId('capture-select-checkbox')).toBeFocused()
     await page.keyboard.press('Tab')
-    await expect(
-      row(page, COUNT - 2).getByRole('button', { name: 'Favorite capture' })
-    ).toBeFocused()
+    await expect(titleButton(page, COUNT - 2)).toBeFocused()
     await page.keyboard.press('Tab')
-    await expect(row(page, COUNT - 3)).toBeFocused()
+    const favorite = row(page, COUNT - 2).getByRole('button', { name: /^(Unf|F)avorite capture$/ })
+    await expect(favorite).toBeFocused()
+    await page.keyboard.press('Space')
+    await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Enter')
+    await expect(favorite).toHaveAttribute('aria-pressed', 'false')
+    await page.keyboard.press('Tab')
+    const nextCheckbox = row(page, COUNT - 3).getByTestId('capture-select-checkbox')
+    await expect(nextCheckbox).toBeFocused()
     await expect(row(page, COUNT - 3)).toBeInViewport()
+
+    // Real keys: on the checkbox they tick and open nothing, and on the title they act once (#685).
+    const opened = page.locator('[data-testid="capture-list-rows"] [aria-current="true"]')
+    await page.keyboard.press('Space')
+    await expect(nextCheckbox).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('Enter')
+    await expect(nextCheckbox).toHaveAttribute('aria-checked', 'false')
+    await expect(page.getByTestId('capture-details-aside')).toHaveCount(0)
+    await expect(opened).toHaveCount(0)
+    await page.keyboard.press('Tab')
+    await expect(titleButton(page, COUNT - 3)).toBeFocused()
+    // A second click from the browser would take the tick off again.
+    await page.keyboard.press('ControlOrMeta+Space')
+    await expect(nextCheckbox).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect(nextCheckbox).toHaveAttribute('aria-checked', 'false')
+    await expect(opened).toHaveCount(0)
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('capture-details-aside')).toBeVisible()
+    await expect(titleButton(page, COUNT - 3)).toHaveAttribute('aria-current', 'true')
+    await expect(opened).toHaveCount(1)
 
     // A Capture that arrives above the view leaves the rows in view where they were.
     await scrollTo(page, 4000)

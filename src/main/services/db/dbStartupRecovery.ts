@@ -384,8 +384,9 @@ export async function keepUnreadableDatabase(
  * With no log, or an empty one, nothing is written. `onKept` is called once a copy is stored. A
  * log that cannot be kept, or that changes once it is copied, goes to `onError` and leaves the
  * file `unreadable`. So does a file, log or index that cannot be examined, with its own error,
- * and nothing is copied when the look before the copy finds it. The disk is looked at again after
- * the copy, and what that look throws is not caught here.
+ * whether the look before the copy or the one after it finds that, and nothing is copied when the
+ * look before does. The state is then read from the disk again, and what
+ * `startupDatabaseState` throws is not caught here.
  */
 export async function keepLogBeforeBuild(
   dbPath: string,
@@ -585,8 +586,9 @@ export function createUnreadableDatabaseRecovery(
   // Compares what was kept with the live files. The answer is a last look, for the caller to
   // take with nothing awaited after it: whether they matched, and neither the file nor a
   // sidecar was replaced or changed since before the comparison. The comparison waits on the
-  // disk for each file in turn, so one can be rewritten once it has been read. The last look
-  // throws when a file cannot be examined, at the first look or at that one.
+  // disk for each file in turn, so one can be rewritten once it has been read. When the
+  // first look cannot examine a file, nothing is compared and the answer throws that error. The
+  // last look is taken only when the comparison matched, and throws when it cannot examine one.
   const compareForReplace = async ({ path, main }: Kept): Promise<() => boolean> => {
     let before: string
     try {

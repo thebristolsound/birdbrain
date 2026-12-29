@@ -37,6 +37,8 @@ const fsHooks = vi.hoisted(() => ({
   // Gives every file the same change time in a look that asked for `bigint`, so that a test
   // holds the other values of the stamp: a swap and a rewrite both move the change time.
   hideChangeTime: false,
+  // Gives the file at this path another device number in such a look.
+  otherDevice: null as null | string,
   // While this is a list, every synchronous file-system call is added to it by name, and so
   // are the asynchronous copy, the flush of a file handle and the start of a read stream.
   calls: null as null | string[]
@@ -86,7 +88,10 @@ vi.mock('node:fs', async (importOriginal) => {
     statSync: (...args: Parameters<typeof actual.statSync>) => {
       fsHooks.calls?.push('statSync')
       const found = actual.statSync(...args)
-      if (fsHooks.hideChangeTime && found && 'ctimeNs' in found) found.ctimeNs = 0n
+      if (found && 'ctimeNs' in found) {
+        if (fsHooks.hideChangeTime) found.ctimeNs = 0n
+        if (fsHooks.otherDevice === String(args[0])) found.dev += 1n
+      }
       return found
     },
     createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
@@ -325,6 +330,7 @@ describe('startup recovery of an unreadable database', () => {
     fsHooks.onRead = null
     fsHooks.afterRead = null
     fsHooks.hideChangeTime = false
+    fsHooks.otherDevice = null
     fsHooks.calls = null
     vi.useRealTimers()
     closeDatabase()
@@ -764,6 +770,33 @@ describe('startup recovery of an unreadable database', () => {
         expect(onKept).toHaveBeenCalledTimes(1)
         expect(onError).toHaveBeenCalledTimes(1)
         expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('written since')
+      })
+
+      it('refuses when another log of the same size and time takes its place', async () => {
+        const other = Buffer.alloc(LOST_LOG.length, 'another log ')
+        expect(other.equals(LOST_LOG)).toBe(false)
+        setSameTime(`${dbPath}-wal`)
+        onceIndexIsCopied(() => swapFor(`${dbPath}-wal`, other))
+        fsHooks.hideChangeTime = true
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
+
+        expect(onKept).toHaveBeenCalledTimes(1)
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(readFileSync(`${dbPath}-wal`)).toEqual(other)
+      })
+
+      it('refuses with the error of the look when the log cannot be examined once it is copied', async () => {
+        onceIndexIsCopied(() => {
+          rmSync(`${dbPath}-wal`)
+          linkToItself(`${dbPath}-wal`)
+        })
+
+        expect(await keepLogBeforeBuild(dbPath, onError, onKept)).toBe('unreadable')
+
+        expect(onKept).toHaveBeenCalledTimes(1)
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({ code: 'ELOOP' })
       })
 
       it('looks at the disk again after the copy', async () => {
@@ -1736,9 +1769,11 @@ describe('startup recovery of an unreadable database', () => {
       writeFileSync(dbPath, UNREADABLE)
       setSameTime(dbPath)
       writeFileSync(`${dbPath}-shm`, 'index')
-      // So that a coarse clock cannot give both writes one change time.
-      await new Promise((resolve) => setTimeout(resolve, 50))
       onceIndexIsCompared(() => {
+        // The check just before the first look links the file and removes the link, which moves
+        // its change time. The wait is between that look and the rewrite, so that a coarse clock
+        // cannot give both looks one change time.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
         writeFileSync(dbPath, later)
         setSameTime(dbPath)
       })
@@ -1748,6 +1783,41 @@ describe('startup recovery of an unreadable database', () => {
       })
 
       expect(readFileSync(dbPath)).toEqual(later)
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+    })
+
+    // The same file with the same times: only its size tells.
+    it('stops when the file grows in place and its time is set back', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      setSameTime(dbPath)
+      writeFileSync(`${dbPath}-shm`, 'index')
+      fsHooks.hideChangeTime = true
+      onceIndexIsCompared(() => {
+        appendFileSync(dbPath, ' and more')
+        setSameTime(dbPath)
+      })
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      expect(readFileSync(dbPath, 'utf8')).toBe(`${UNREADABLE} and more`)
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
+    })
+
+    // Two file systems can give two files one number, and a test cannot mount another one.
+    it('stops when only the device number of the file differs', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-shm`, 'index')
+      onceIndexIsCompared(() => {
+        fsHooks.otherDevice = dbPath
+      })
+
+      expect(await createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toEqual({
+        status: 'restore_failed'
+      })
+
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
       expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('index')
     })
 
@@ -2732,6 +2802,24 @@ describe('startup recovery of an unreadable database', () => {
           expect(failures).toEqual([['copy', expect.objectContaining({ code: 'ELOOP' })]])
           expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
           expect(readlinkSync(`${dbPath}-shm`)).toBe('birdbrain.db-shm')
+        })
+
+        it('answers for a file that came back before a log it cannot examine', async () => {
+          leaveLogs()
+          fsHooks.failOn = (op, target) => {
+            if (op === 'linkSync' && target === join(snapshotDir, `${KEPT}-wal`)) {
+              rmSync(`${dbPath}-shm`)
+              linkToItself(`${dbPath}-shm`)
+              writeFileSync(dbPath, UNREADABLE)
+            }
+            return null
+          }
+
+          expect(await missing().startEmpty()).toEqual({ status: 'file_present' })
+
+          expect(errors).toEqual([])
+          expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+          expect(readFileSync(`${dbPath}-wal`)).toEqual(LOG)
         })
 
         it('is not offered on a launch that found an unreadable file', async () => {

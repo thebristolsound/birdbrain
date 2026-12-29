@@ -6,6 +6,7 @@ import { captureThumbnailQueryOptions } from '@renderer/lib/api/captures'
 import { noteAge, noteSource, noteSnippet } from '@renderer/components/notes/notesWorkspaceModel'
 import { useNoteCaptureLink } from '@renderer/components/notes/useNoteCaptureLink'
 import type { MentionResolver } from '@renderer/components/notes/mention/useMentionSources'
+import { NoteAuthorName } from '@renderer/components/notes/NoteAuthorName'
 import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 
 export function NoteListRow({
@@ -75,6 +76,7 @@ export function NoteListRow({
         {view === 'detailed' ? (
           <>
             <div className="flex gap-1 text-[10px] text-text-muted">
+              {note.author ? <NoteAuthorName author={note.author} /> : null}
               <span className="truncate">{noteSource(note, captureLink)}</span>
               <span className="shrink-0 text-text-faint">· {noteAge(note.createdAt)}</span>
             </div>

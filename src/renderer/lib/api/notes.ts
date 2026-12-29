@@ -52,8 +52,8 @@ export const noteReferenceEdgesQueryOptions = (caseId: string) =>
     enabled: !!caseId
   })
 
-// Who deleted each Capture of a Case and when, for the notes a deletion kept (#2540). Read for each
-// note opened, since a member's deletion arrives in a sync round, which refetches no note query.
+// Who deleted each Capture of a Case and when, for the notes a deletion kept (#2540). Read again
+// for each note opened.
 export const captureDeletionsQueryOptions = (caseId: string) =>
   queryOptions({
     queryKey: queryKeys.captureDeletions(caseId),

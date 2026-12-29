@@ -189,11 +189,15 @@ describe('NewCaseWizard', () => {
     )
   })
 
-  it('goes back to the dashboard on Cancel', () => {
+  it('goes back to the dashboard on Cancel, and creates nothing', async () => {
     mount()
 
+    fireEvent.change(screen.getByTestId('case-name-input'), { target: { value: 'Nightjar' } })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(navigate).toHaveBeenLastCalledWith({ to: '/' })
+    // Long enough for a create to have started, were Cancel to submit the form.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(createCase).not.toHaveBeenCalled()
   })
 
   // Presets are picked by the operator during case creation, so the selectors
@@ -312,6 +316,8 @@ describe('NewCaseWizard name checks (#1526)', () => {
     listCases.mockResolvedValue([{ id: 'case-1', name: 'Nightjar' }])
     await act(() => client.refetchQueries({ queryKey: ['cases'] }))
     expect(client.getQueryData(['cases'])).toHaveLength(1)
+    // The cache has the new list before the form draws it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(screen.queryByText(IN_USE)).toBeNull()
 
     finishCreate()

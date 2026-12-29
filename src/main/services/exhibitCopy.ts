@@ -19,6 +19,8 @@ import { storedFile } from '@main/services/exhibits'
 // A sentence the Operator can act on. Any other error is the disk's.
 const refusal = (message: string): IpcFailure => new IpcFailure(message, 'EXHIBIT_COPY_REFUSED')
 
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
 // The Exhibit an id names in a Case, once it has a stored file to copy.
 export function copyableExhibit(caseId: string, exhibitId: string): Exhibit {
   const exhibit = getExhibit(exhibitId)
@@ -113,9 +115,14 @@ export async function saveExhibitCopy(
   } catch (err) {
     try {
       await rm(partial, { force: true })
-    } catch {
-      const reason = err instanceof Error ? err.message : String(err)
-      throw refusal(`${reason} The temporary file ${partial} could not be removed.`)
+    } catch (cleanupErr) {
+      // The first failure still leads; the message now names the file left behind. Not a refusal,
+      // so the notice opens by saying that no copy was saved.
+      throw new Error(
+        `${messageOf(err)} (the temporary file ${partial} could not be removed: ` +
+          `${messageOf(cleanupErr)})`,
+        { cause: cleanupErr }
+      )
     }
     throw err
   }

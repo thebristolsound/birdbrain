@@ -18,6 +18,7 @@ import { ensureCaseDir, initStorage } from '@main/services/storage'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getExhibit, insertExhibit } from '@main/services/db/exhibitRepo'
+import { IpcFailure } from '@main/ipcWrap'
 import { copyableExhibit, saveExhibitCopy, suggestedCopyName } from '@main/services/exhibitCopy'
 import type { Exhibit } from '@shared/types'
 
@@ -27,12 +28,17 @@ import type { Exhibit } from '@shared/types'
 const BYTES = randomBytes(200_000)
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
-const renames = vi.hoisted(() => ({ fail: null as Error | null }))
+// `blockRemoval` also puts a folder in the temporary file's place, which `rm` does not remove.
+const renames = vi.hoisted(() => ({ fail: null as Error | null, blockRemoval: false }))
 vi.mock('@main/services/db/dbRestore', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/db/dbRestore')>()
   return {
     ...actual,
     renameWithRetry: async (from: string, to: string) => {
+      if (renames.blockRemoval) {
+        unlinkSync(from)
+        mkdirSync(from)
+      }
       if (renames.fail) throw renames.fail
       await actual.renameWithRetry(from, to)
     }
@@ -90,6 +96,7 @@ describe('a saved copy of a stored evidence file (#1194)', () => {
 
   afterEach(() => {
     renames.fail = null
+    renames.blockRemoval = false
     closeDatabase()
     rmSync(tempDir, { recursive: true, force: true })
   })
@@ -189,6 +196,25 @@ describe('a saved copy of a stored evidence file (#1194)', () => {
   it('leaves the destination as it was when the last step fails', async () => {
     renames.fail = new Error('the file is in use')
     await expectRefusal(commit(), 'the file is in use')
+  })
+
+  it('says why, and names the temporary file, when that cannot be removed either', async () => {
+    renames.fail = new Error('the file is in use')
+    renames.blockRemoval = true
+    writeFileSync(join(out, 'copy.pdf'), 'earlier')
+
+    const err = await saveExhibitCopy(commit(), join(out, 'copy.pdf')).catch((e: unknown) => e)
+
+    const [partial] = readdirSync(out).filter((name) => name !== 'copy.pdf')
+    const { message, cause } = err as Error & { cause: Error }
+    expect(cause).toBeInstanceOf(Error)
+    expect(message).toBe(
+      `the file is in use (the temporary file ${join(out, partial)} could not be removed: ` +
+        `${cause.message})`
+    )
+    // The renderer shows a refusal as it is, and starts any other error with "Couldn't save a copy."
+    expect(err).not.toBeInstanceOf(IpcFailure)
+    expect(readFileSync(join(out, 'copy.pdf'), 'utf-8')).toBe('earlier')
   })
 
   it.each([

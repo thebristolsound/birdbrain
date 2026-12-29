@@ -19,18 +19,16 @@ function describeFailure(err: unknown): string[] {
 }
 
 export function StorageConfig({ settings, onUpdate }: StorageConfigProps) {
-  const [restartNeeded, setRestartNeeded] = useState(false)
   const [actionError, setActionError] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
 
-  // restartNeeded must only flip after the write has persisted: a rejected
-  // onUpdate skips it, so the notice never advertises a change that was
-  // never saved. The main process first compares the files of both folders,
-  // which takes a while on a slow drive.
+  // The restart notice reads the saved setting, so it never advertises a change
+  // that was never saved, and it stays when Settings is opened again. The main
+  // process first compares the files of both folders, which takes a while on a
+  // slow drive.
   const persistStoragePath = async (storagePath: string) => {
     setSaving(true)
     await onUpdate({ storagePath }).finally(() => setSaving(false))
-    setRestartNeeded(true)
   }
 
   const handleBrowse = async () => {
@@ -68,7 +66,7 @@ export function StorageConfig({ settings, onUpdate }: StorageConfigProps) {
               <Button variant="outline" size="sm" disabled={saving} onClick={handleBrowse}>
                 Browse...
               </Button>
-              {settings.storagePath && (
+              {(settings.storagePath || settings.pendingStoragePath) && (
                 <Button variant="ghost" size="sm" disabled={saving} onClick={handleReset}>
                   Reset
                 </Button>
@@ -93,10 +91,15 @@ export function StorageConfig({ settings, onUpdate }: StorageConfigProps) {
             </div>
           )}
 
-          {restartNeeded && (
-            <div className="rounded bg-warning-surface border border-warning-line px-3 py-2 text-sm text-warning-fg">
-              Restart Birdbrain now to use it. Captures taken before the restart stay in the old
-              folder.
+          {settings.pendingStoragePath && (
+            <div className="space-y-1 break-words rounded bg-warning-surface border border-warning-line px-3 py-2 text-sm text-warning-fg">
+              <p>
+                After a restart: <span className="font-mono">{settings.pendingStoragePath}</span>
+              </p>
+              <p>
+                Restart Birdbrain now to use it. Birdbrain compares the folders again as it starts,
+                and keeps the old one if a Case has changed since.
+              </p>
             </div>
           )}
         </div>

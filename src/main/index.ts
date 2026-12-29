@@ -31,6 +31,7 @@ import { dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { registerHandlers } from '@main/ipc/handlers'
 import { initStorage } from '@main/services/storage'
 import { seedDemoCaseIfNeeded } from '@main/services/demoCase'
+import { openPendingStorageFolder } from '@main/services/pendingStorageFolder'
 import { sweepPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
 import { syncPackagedExtension } from '@main/services/extensionPath'
 import {
@@ -1028,6 +1029,10 @@ if (!gotSingleInstanceLock) {
         initStorage(defaultCapturesDir)
         logger.warn('app', 'app.storage_init_failed', undefined, err)
       }
+
+      // A new storage folder chosen in the last run (#2338), checked once more against the one
+      // just opened. Before anything writes to the storage folder.
+      await openPendingStorageFolder()
 
       // The temp roots earlier self-tests left (#1183). Before the capture
       // server, so no self-test can be running. It removes no case.

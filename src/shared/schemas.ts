@@ -1807,6 +1807,8 @@ export const BirdbrainSettingsSchema = z.object({
   dedupeWindowSeconds: z.number(),
   ignoredUrlPatterns: z.array(z.string()),
   storagePath: z.string(),
+  // Lenient, like the launched browser keys below: a value that is not text reads as no change.
+  pendingStoragePath: z.string().catch('').optional().default(''),
   theme: z.enum(['dark', 'light']),
   reduceMotion: z.boolean(),
   density: z.enum(UI_DENSITIES).optional().default(DEFAULT_UI_DENSITY),
@@ -1869,8 +1871,10 @@ export const PartialBirdbrainSettingsSchema = BirdbrainSettingsSchema.partial()
 
 // Used on edit: the load schema with `tsaUrl` strict (see TsaUrlEditSchema), and an
 // Egress the Operator chose, never the unavailable marker. The launched browser keys are
-// stripped: main spawns the chosen executable, so only the main process sets them.
+// stripped: main spawns the chosen executable, so only the main process sets them. So is the
+// storage folder that waits for a restart, which main sets once it has checked the folder.
 export const SettingsUpdateSchema = PartialBirdbrainSettingsSchema.omit({
+  pendingStoragePath: true,
   launchedBrowserExecutable: true,
   launchedBrowserVersions: true
 }).extend({

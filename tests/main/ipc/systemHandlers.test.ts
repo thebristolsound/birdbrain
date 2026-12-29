@@ -19,6 +19,7 @@ const settings = vi.hoisted(() => ({
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
   resetSettings: vi.fn(),
+  setStorageFolders: vi.fn(),
   getDefaultSettings: vi.fn(() => ({ storagePath: '/default/captures' }))
 }))
 const { checkStorageFolder, StorageFolderRefusal } = vi.hoisted(() => ({
@@ -209,26 +210,57 @@ describe('systemHandlers', () => {
       expect(updaterService.applySettingsChange).not.toHaveBeenCalled()
     })
 
-    it('saves a folder that passes', async () => {
+    it('holds a folder that passes for the next start, and saves the rest', async () => {
       const { handlers } = setup()
-      settings.updateSettings.mockReturnValueOnce({ storagePath: '/new' })
-      expect(await handlers['settings:update'](caller, { storagePath: '/new' })).toEqual({
-        storagePath: '/new'
+      const folders = { storagePath: outDir, pendingStoragePath: '/new' }
+      settings.getSettings.mockReturnValueOnce({ storagePath: outDir })
+      settings.setStorageFolders.mockReturnValueOnce({ ...folders, theme: 'light' })
+      const update = { storagePath: '/new', theme: 'light' as const }
+      expect(await handlers['settings:update'](caller, update)).toEqual({
+        ...folders,
+        theme: 'light'
       })
-      expect(settings.updateSettings).toHaveBeenCalledWith({ storagePath: '/new' })
+      expect(settings.updateSettings).toHaveBeenCalledWith({ theme: 'light' })
+      expect(settings.setStorageFolders).toHaveBeenCalledWith(folders)
+    })
+
+    it('stores no folder when another part of the update is invalid', async () => {
+      const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: outDir })
+      settings.updateSettings.mockImplementationOnce(() => {
+        throw new InvalidSettingsError('bad setting')
+      })
+      await expect(
+        handlers['settings:update'](caller, { storagePath: '/new', tsaUrl: 'nope' })
+      ).rejects.toMatchObject({ code: 'INVALID_SETTINGS' })
+      expect(settings.setStorageFolders).not.toHaveBeenCalled()
+    })
+
+    it('resets the other settings and holds the default folder for the next start', async () => {
+      const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: outDir })
+      settings.resetSettings.mockReturnValueOnce({})
+      await handlers['settings:reset'](caller)
+      expect(settings.resetSettings).toHaveBeenCalledWith({
+        storagePath: outDir,
+        pendingStoragePath: '/default/captures'
+      })
     })
 
     it('checks an empty path as the default folder', async () => {
       const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: outDir })
       await handlers['settings:update'](caller, { storagePath: '' })
       expect(checkStorageFolder).toHaveBeenCalledWith('/default/captures')
     })
 
     it('does not run for an update that names no folder', async () => {
       const { handlers } = setup()
-      await handlers['settings:update'](caller, { theme: 'light' })
+      await handlers['settings:update'](caller, { theme: 'light', storagePath: undefined })
       expect(checkStorageFolder).not.toHaveBeenCalled()
-      expect(settings.updateSettings).toHaveBeenCalledWith({ theme: 'light' })
+      // Strict: an undefined path would put the default folder back unchecked.
+      expect(settings.updateSettings.mock.calls).toStrictEqual([[{ theme: 'light' }]])
+      expect(settings.setStorageFolders).not.toHaveBeenCalled()
     })
 
     it('leaves a path that is not text to the settings check', async () => {

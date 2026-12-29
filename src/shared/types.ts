@@ -855,6 +855,9 @@ export interface BirdbrainSettings {
   dedupeWindowSeconds: number
   ignoredUrlPatterns: string[]
   storagePath: string
+  // The storage folder the next start opens, once it has checked it again, or '' for no change
+  // (#2338). Only the main process writes it: a folder gets here by passing the check.
+  pendingStoragePath: string
   theme: 'dark' | 'light'
   reduceMotion: boolean
   density: UiDensity
@@ -1168,6 +1171,7 @@ export const LOG_CODES = [
   'app.render_process_gone',
   'app.child_process_gone',
   'app.storage_init_failed',
+  'app.storage_change_refused',
   'capture.failed',
   'capture.screenshot_dropped',
   'capture.server_started',

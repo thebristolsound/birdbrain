@@ -637,6 +637,15 @@ describe.skipIf(!HAS_VERIFIER_BINARY)('built verifier binary', () => {
     expect(proc.stdout).toContain('cannot tell which')
   })
 
+  // #417: the frozen package at manifest schema 8. tests/shared/verify/schema8Fixture.test.ts
+  // pins its bytes and every check; here the built binary has to pass it too.
+  it('exits 0 with a PASS report on the frozen schema-8 fixture package', () => {
+    const fixtureDir = resolve(__dirname, '..', 'shared', 'verify', 'fixtures', 'schema-8-package')
+    const proc = spawnSync(binaryPath, [fixtureDir], { encoding: 'utf-8' })
+    expect(proc.status, proc.stdout + proc.stderr).toBe(0)
+    expect(proc.stdout).toContain('RESULT: PASS')
+  })
+
   // #853 through the BUILT binary: the CLI and the in-app core are one
   // implementation (cli.ts calls verifyEvidencePackage), and this is the end of
   // that claim — a case-scoped package with its export entry deleted is a FAIL

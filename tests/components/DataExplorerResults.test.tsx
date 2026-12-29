@@ -331,7 +331,7 @@ describe('DataExplorer results and tabs (#1150)', () => {
     )
     expect(text(strip.getByTestId('bucket-unverified'))).toBe('1 unverified')
     expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
-    expect(screen.getByText('No exceptions among the rows checked so far.')).toBeTruthy()
+    expect(screen.getByText('No exceptions among the verified rows.')).toBeTruthy()
     const rail = await tree()
     await waitFor(() =>
       expect(text(rail.getByTestId('data-tree-count-integrity-exceptions'))).toBe('0')

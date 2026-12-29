@@ -12,6 +12,7 @@ import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
 import type { EnqueueResult } from '@shared/ipc'
 import type {
   Capture,
+  InventoryExhibitRow,
   InventoryStagedRow,
   MhtmlPartsListing,
   StagingToolReportResult
@@ -32,7 +33,7 @@ import { queryKeys } from '@renderer/lib/api/keys'
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
-import { CAPTURES, HASH_A, INVENTORY, STAGED_PDF } from '../renderer/dataFixtures'
+import { CAPTURE_A, CAPTURES, HASH_A, INVENTORY, STAGED_PDF } from '../renderer/dataFixtures'
 
 function renderExplorer(
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -539,7 +540,7 @@ describe('DataExplorer (#1149)', () => {
     fireEvent.change(input, { target: { value: '   ' } })
 
     expect(input.value).toBe('   ')
-    expect(screen.getByText('No exceptions among the rows checked so far.')).toBeTruthy()
+    expect(screen.getByText('No exceptions among the verified rows.')).toBeTruthy()
     expect(screen.queryByText('No files match this search.')).toBeNull()
   })
 
@@ -561,7 +562,7 @@ describe('DataExplorer (#1149)', () => {
 })
 
 // A failed inventory read used to look like a clean Case ("No exceptions among
-// the rows checked so far."), and a failed snapshot read like one still in flight.
+// the verified rows."), and a failed snapshot read like one still in flight.
 describe('DataExplorer failed reads (#1656)', () => {
   const EMPTY_SNAPSHOT: CaseManifestSnapshot = {
     caseId: 'case1',
@@ -596,7 +597,7 @@ describe('DataExplorer failed reads (#1656)', () => {
   }
 
   // In this test and the next, the rail is gone, so no node but the default is
-  // in reach, and "No exceptions among the rows checked so far." renders inside the
+  // in reach, and "No exceptions among the verified rows." renders inside the
   // table: the absence of both is what proves no node can show the all-clear.
   it('replaces the screen with the error and a retry when the inventory read fails', async () => {
     const inventory = vi.mocked(window.birdbrain.exhibits.inventory)
@@ -611,7 +612,7 @@ describe('DataExplorer failed reads (#1656)', () => {
     // The retry reads an empty Case, which keeps its existing empty message.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await selectNode('integrity-exceptions')
-    expect(await screen.findByText('No exceptions among the rows checked so far.')).toBeTruthy()
+    expect(await screen.findByText('No exceptions among the verified rows.')).toBeTruthy()
     expect(screen.queryByText(/Failed to load/)).toBeNull()
   })
 
@@ -657,7 +658,7 @@ describe('DataExplorer failed reads (#1656)', () => {
       renderExplorer(new QueryClient({ defaultOptions: appQueryClient.getDefaultOptions() }))
 
       expect(await screen.findByText('Loading case data...')).toBeTruthy()
-      expect(screen.queryByText('No exceptions among the rows checked so far.')).toBeNull()
+      expect(screen.queryByText('No exceptions among the verified rows.')).toBeNull()
 
       await act(async () => captures.resolve(CAPTURES))
       await selectNode('integrity-exceptions')
@@ -1333,9 +1334,9 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
   })
 
   describe('the empty Integrity Exceptions table after a check that did not finish', () => {
-    const ALL_CHECKED = 'No exceptions among the rows checked so far.'
+    const NONE_UNFINISHED = 'No exceptions among the verified rows.'
     const unfinished = (count: string) =>
-      `No exceptions among the rows whose check finished. A check did not finish for ${count}.`
+      `No exceptions among the verified rows. A check did not finish for ${count}.`
 
     // Rejects the check of each named Exhibit; every other one verifies.
     function throwFor(...ids: string[]) {
@@ -1345,7 +1346,7 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
       })
     }
 
-    it('says a check did not finish for 1 row when the only exception’s recheck throws', async () => {
+    it('says a check did not finish for 1 Exhibit when the only exception’s recheck throws', async () => {
       throwFor('cap-a')
       renderExplorer()
       await select('integrity-exceptions')
@@ -1354,11 +1355,11 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
 
       expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
       expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
-      expect(screen.getByText(unfinished('1 row'))).toBeTruthy()
-      expect(screen.queryByText(ALL_CHECKED)).toBeNull()
+      expect(screen.getByText(unfinished('1 Exhibit'))).toBeTruthy()
+      expect(screen.queryByText(NONE_UNFINISHED)).toBeNull()
     })
 
-    it('says a check did not finish for 2 rows when the rechecks of both exceptions throw', async () => {
+    it('says a check did not finish for 2 Exhibits when the rechecks of both exceptions throw', async () => {
       vi.mocked(window.birdbrain.captures.list).mockResolvedValue(
         CAPTURES.map((capture) => ({ ...capture, lastVerifiedStatus: 'tampered' }))
       )
@@ -1370,8 +1371,8 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
 
       expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
       expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
-      expect(screen.getByText(unfinished('2 rows'))).toBeTruthy()
-      expect(screen.queryByText(ALL_CHECKED)).toBeNull()
+      expect(screen.getByText(unfinished('2 Exhibits'))).toBeTruthy()
+      expect(screen.queryByText(NONE_UNFINISHED)).toBeNull()
     })
 
     it('drops the unfinished count once a later check of that row verifies it', async () => {
@@ -1379,14 +1380,51 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
       renderExplorer()
       await select('integrity-exceptions')
       await press('verify-all')
-      expect(screen.getByText(unfinished('1 row'))).toBeTruthy()
+      expect(screen.getByText(unfinished('1 Exhibit'))).toBeTruthy()
 
       verify.mockClear()
       throwFor()
       expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
-      expect(screen.getByText(ALL_CHECKED)).toBeTruthy()
+      expect(screen.getByText(NONE_UNFINISHED)).toBeTruthy()
       expect(screen.queryByText(/A check did not finish/)).toBeNull()
     })
+  })
+
+  // Nothing stores the result of a check of an Exhibit that is not a Capture, so
+  // the exception is gone when the screen opens again, and the row is unverified.
+  it('speaks only of verified rows once a found exception is forgotten with the screen', async () => {
+    const document: InventoryExhibitRow = {
+      ...CAPTURE_A,
+      id: 'doc-a',
+      kind: 'document',
+      origin: 'manual-upload',
+      name: 'statement.pdf',
+      path: 'case1/doc-a.pdf'
+    }
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [document]
+    })
+    vi.mocked(window.birdbrain.captures.list).mockResolvedValue([])
+    verify.mockResolvedValue({
+      exhibitId: 'doc-a',
+      caseId: 'case1',
+      kind: 'document',
+      status: 'tampered'
+    })
+    renderExplorer()
+    await select('integrity-exceptions')
+    expect(await press('verify-all')).toEqual(['doc-a'])
+    expect(await screen.findByTestId('artifact-row-doc-a')).toBeTruthy()
+    cleanup()
+
+    renderExplorer()
+    await select('integrity-exceptions')
+    expect(await screen.findByText('No exceptions among the verified rows.')).toBeTruthy()
+    expect(screen.queryByTestId('artifact-row-doc-a')).toBeNull()
+    expect(text(screen.getByTestId('bucket-unverified'))).toBe('1 unverified')
+    expect(screen.queryByText(/checked so far/)).toBeNull()
+    expect(verify).toHaveBeenCalledOnce()
   })
 
   // A verify that does not settle until released, to hold a run in flight.

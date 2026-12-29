@@ -120,12 +120,16 @@ function nodeTitle(key: DataNodeKey, rows: InventoryRow[]): { title: string; sub
   return { title: key, subtitle: '' }
 }
 
-// The empty Integrity Exceptions table. A check that did not finish takes its
-// row out of the exceptions without clearing it, so the message says so.
+// The empty Integrity Exceptions table. The first sentence speaks of verified
+// rows only: a result found earlier can be forgotten when the screen is left,
+// so the list cannot speak for rows that are not verified now. A check that did
+// not finish takes its row out of the exceptions without clearing it, so the
+// message counts those Exhibits.
 function noExceptionsMessage(unfinishedChecks: number): string {
-  if (unfinishedChecks === 0) return 'No exceptions among the rows checked so far.'
-  const count = unfinishedChecks === 1 ? '1 row' : `${unfinishedChecks} rows`
-  return `No exceptions among the rows whose check finished. A check did not finish for ${count}.`
+  const verified = 'No exceptions among the verified rows.'
+  if (unfinishedChecks === 0) return verified
+  const count = unfinishedChecks === 1 ? '1 Exhibit' : `${unfinishedChecks} Exhibits`
+  return `${verified} A check did not finish for ${count}.`
 }
 
 // Module-level so `useQueries` sees one `combine` and keeps its result stable

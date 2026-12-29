@@ -23,7 +23,7 @@ Every issue carries exactly one of `bug` or `enhancement`, except an issue with 
 | `bug`         | Something does not work as it should      |
 | `enhancement` | A new feature, an improvement, or cleanup |
 
-A `wayfinder:*` issue carries neither label, because it holds a research question, a decision, or a map (see [Wayfinding operations](issue-tracker.md#wayfinding-operations)). It is neither a defect nor a feature request.
+A `wayfinder:*` issue carries neither label, whatever its type or title. It holds a research question, a decision, or a map, or a task or prototype that belongs to a map (see [Wayfinding operations](issue-tracker.md#wayfinding-operations)), and is tracked as neither a defect nor a feature request.
 
 Topic labels such as `documentation`, `security`, and `tech debt` are added to the category and do not replace it.
 

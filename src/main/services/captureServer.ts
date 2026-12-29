@@ -72,7 +72,7 @@ import { createCompanionRelay, parseJson, type CompanionRelay } from '@main/serv
 import { COMPANION_PROTOCOL, PAIRING_ROUTES } from '@shared/companionPairing'
 import { RELAY_PROOF_HEADER, RELAY_ROUTES } from '@shared/companionRelay'
 
-import { CAPTURE_SERVER_PORT, COMPANION_EXTENSION_ID } from '@shared/constants'
+import { CAPTURE_SERVER_PORT, COMPANION_EXTENSION_ID, NO_OPERATOR_NAME } from '@shared/constants'
 import { effectiveIgnorePatternsForCase } from '@main/services/exclusionPolicy'
 import { logger } from '@main/services/logger'
 export { CAPTURE_SERVER_PORT }
@@ -93,9 +93,6 @@ export interface CaptureServerDeps {
   // Drives a tab of a paired browser (#2379). A test passes one that breaks the rules.
   relay?: CompanionRelay
 }
-
-const OPERATOR_NAME_REQUIRED_MSG =
-  'Operator name required. Configure your name in Birdbrain settings before capturing.'
 
 let server: Server | null = null
 // The port this process is actually listening on, which is not always
@@ -149,12 +146,12 @@ const EXTENSION_SCHEME = 'chrome-extension://'
 const COMPANION_ORIGIN = `${EXTENSION_SCHEME}${COMPANION_EXTENSION_ID}`
 
 // The one place an admission refusal becomes a status code. The messages are
-// the wire contract the extension shows the operator, unchanged from when each
-// check lived in the route; the policy itself is the Capture Lifecycle's.
+// the wire contract the extension shows the operator; the policy itself is the
+// Capture Lifecycle's.
 function refusalResponse(c: Context, refusal: AdmissionRefusal): Response {
   switch (refusal.kind) {
     case 'operator_name_required':
-      return c.json({ error: OPERATOR_NAME_REQUIRED_MSG }, 400)
+      return c.json({ error: NO_OPERATOR_NAME }, 400)
     case 'no_active_session':
       return c.json({ error: 'No active session' }, 400)
     case 'no_active_case':
@@ -166,7 +163,10 @@ function refusalResponse(c: Context, refusal: AdmissionRefusal): Response {
     case 'case_archived':
       return c.json({ error: 'Case is archived' }, 400)
     case 'excluded':
-      return c.json({ error: 'URL blocked by ignored pattern', pattern: refusal.pattern }, 403)
+      return c.json(
+        { error: `Ignored by your rule ${refusal.pattern}`, pattern: refusal.pattern },
+        403
+      )
     case 'duplicate':
       return c.json({ error: 'Duplicate capture', status: 'skipped' }, 409)
     case 'failed':
@@ -403,7 +403,7 @@ export function createApp(deps: CaptureServerDeps): Hono {
   // Start session
   app.post('/api/session/start', (c) => {
     if (!sessionService.snapshot().activeCaseId) {
-      return c.json({ error: 'No active case selected' }, 400)
+      return c.json({ error: 'No Active Case' }, 400)
     }
     sessionService.start()
     return c.json({ status: 'ok', sessionActive: true })
@@ -517,10 +517,10 @@ export function createApp(deps: CaptureServerDeps): Hono {
         const { caseId, pattern, label } = c.req.valid('json')
 
         if (!sessionService.snapshot().activeCaseId) {
-          return c.json({ error: 'No active case selected' }, 400)
+          return c.json({ error: 'No Active Case' }, 400)
         }
         if (caseId !== sessionService.snapshot().activeCaseId) {
-          return c.json({ error: 'caseId does not match active case' }, 400)
+          return c.json({ error: 'This is no longer the Active Case in Birdbrain.' }, 400)
         }
 
         const caseData = caseRepo.getCase(caseId)
@@ -600,9 +600,9 @@ export function createApp(deps: CaptureServerDeps): Hono {
     // Same active-case discipline as POST /api/selectors: these are
     // extension-only surfaces and the extension annotates the active case.
     const { activeCaseId } = sessionService.snapshot()
-    if (!activeCaseId) return fail(c.json({ error: 'No active case selected' }, 400))
+    if (!activeCaseId) return fail(c.json({ error: 'No Active Case' }, 400))
     if (caseId !== activeCaseId) {
-      return fail(c.json({ error: 'caseId does not match active case' }, 400))
+      return fail(c.json({ error: 'This is no longer the Active Case in Birdbrain.' }, 400))
     }
     const caseData = caseRepo.getCase(caseId)
     if (!caseData) return fail(c.json({ error: 'Case not found' }, 404))
@@ -616,9 +616,7 @@ export function createApp(deps: CaptureServerDeps): Hono {
 
     const mhtmlField = input.mhtml
     if (!mhtmlField) {
-      return fail(
-        c.json({ error: 'No capture of this URL in the case; retry with an MHTML payload' }, 422)
-      )
+      return fail(c.json({ error: 'The Capture of this page was deleted. Try again.' }, 422))
     }
 
     // The acquisition itself is the Capture Lifecycle's, gate, exclusion and
@@ -835,7 +833,7 @@ export function createApp(deps: CaptureServerDeps): Hono {
           timestamp: new Date().toISOString(),
           error: 'Operator name required'
         })
-        return c.json({ error: OPERATOR_NAME_REQUIRED_MSG }, 400)
+        return c.json({ error: NO_OPERATOR_NAME }, 400)
       }
       const testBody = Buffer.from('<html><body>test</body></html>')
       const { Readable } = await import('stream')

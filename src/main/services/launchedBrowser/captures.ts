@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import type {
   BrowserConnection,
   KnownEgress,
@@ -137,14 +138,14 @@ const TRANSPORTS: Readonly<Record<BrowserConnection, string>> = {
 }
 const HTTP_CACHE =
   "The browser's HTTP cache was disabled with Network.setCacheDisabled on every recorded target " +
-  'for the whole Capture Session, so no response came from an earlier visit.'
+  'for the whole Capture Session. A service worker can still answer from its own storage.'
 const REQUEST_BODIES =
   'Request bodies are not recorded (ADR-0051). A request record holds no body, even where its ' +
   'headers declare one; the inventory counts the withheld bodies.'
 
 const REFUSAL_MESSAGES: Readonly<Record<LaunchedTabRefusal, string>> = {
-  private: 'This tab is in a private window, which Birdbrain never captures.',
-  'not-http': 'Birdbrain captures http and https pages only.',
+  private: 'Private windows are not captured.',
+  'not-http': 'http and https pages only',
   crashed: 'This tab crashed. Reload it in the browser, then capture.'
 }
 
@@ -155,18 +156,18 @@ function isHttp(url: string | undefined): boolean {
 function refusalMessage(refusal: AdmissionRefusal): string {
   switch (refusal.kind) {
     case 'excluded':
-      return `This Case excludes the page (${refusal.pattern}), so nothing was captured.`
+      return `Ignored by your rule ${refusal.pattern}`
     case 'operator_name_required':
-      return 'Operator name required. Configure your name in Birdbrain settings.'
+      return NO_OPERATOR_NAME
     case 'case_not_found':
     case 'missing_case_id':
       return 'The Active Case no longer exists.'
     case 'case_archived':
       return 'The Active Case is archived.'
     case 'failed':
-      return `The Capture could not be stored: ${String(refusal.error)}`
+      return `Could not be stored: ${refusal.error instanceof Error ? refusal.error.message : String(refusal.error)}`
     default:
-      return 'The Capture was refused.'
+      return ''
   }
 }
 

@@ -306,7 +306,7 @@ export function createCaptureStore(deps: { getRoot: () => string }): CaptureStor
         if (streamError) throw streamError
         size += chunk.byteLength
         if (size > maxSizeBytes) {
-          throw new Error(`MHTML size ${size} exceeds cap of ${maxSizeBytes} bytes`)
+          throw new Error(`The page archive is over the ${maxSizeBytes / (1024 * 1024)} MB limit.`)
         }
         hasher.update(chunk)
         if (!writeStream.write(chunk)) {

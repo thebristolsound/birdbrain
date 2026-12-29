@@ -1269,7 +1269,9 @@ describe('createCaptureLifecycle.admit', () => {
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) return
     expect(outcome.screenshotStatus).toBe('dropped')
-    expect(outcome.screenshotWarning).toContain('too large')
+    expect(outcome.screenshotWarning).toBe(
+      'Screenshot not stored: 100.0 MB is over the 100 MB limit'
+    )
     expect(getCapture(outcome.capture.id)!.screenshotPath).toBeFalsy()
     const stored = events.find((e) => e.type === 'stored')!
     expect(stored.screenshotWarning).toBe(outcome.screenshotWarning)
@@ -1293,7 +1295,7 @@ describe('createCaptureLifecycle.admit', () => {
       'upload cut'
     )
     expect(events.map((e) => e.type)).toEqual(['received', 'failed'])
-    expect(events[1].error).toContain('upload cut')
+    expect(events[1].error).toBe('upload cut')
     expect(newCaptures).toEqual([])
     expect(listCaptures(caseId)).toHaveLength(0)
     expect(getManifestHead(join(tempDir, 'captures', caseId)).nextIndex).toBe(0)

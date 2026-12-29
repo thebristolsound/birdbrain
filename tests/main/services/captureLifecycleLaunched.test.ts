@@ -360,7 +360,13 @@ describe('Capture Lifecycle: the launched route', () => {
       launchedRequest(caseId, { transactionRecord: Buffer.from('a record the inventory omits') })
     )
     expect(outcome).toMatchObject({ ok: false, refusal: { kind: 'failed' } })
-    expect(events.at(-1)).toMatchObject({ type: 'failed', source: 'launched' })
+    expect(events.at(-1)).toMatchObject({
+      type: 'failed',
+      source: 'launched',
+      error: expect.stringMatching(
+        /^The capture entry fails the strict schema, so it was not signed: /
+      )
+    })
     expect(listCaptures(caseId)).toEqual([])
   })
 
@@ -371,7 +377,7 @@ describe('Capture Lifecycle: the launched route', () => {
         type: 'failed',
         source: 'launched',
         url: 'https://example.com/launched',
-        error: expect.stringMatching(/^Capture abandoned/)
+        error: 'Capture abandoned: the page changed or the tab crashed while it was being captured'
       })
     ])
     expect(listCaptures(caseId)).toEqual([])

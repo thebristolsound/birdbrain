@@ -46,7 +46,12 @@ import {
   networkHash,
   type VpnWarningService
 } from '@main/services/vpnWarning'
-import { COMPANION_EXTENSION_ID, MAX_SCREENSHOT_SIZE, MANIFEST_FILENAME } from '@shared/constants'
+import {
+  COMPANION_EXTENSION_ID,
+  MAX_SCREENSHOT_SIZE,
+  MANIFEST_FILENAME,
+  NO_OPERATOR_NAME
+} from '@shared/constants'
 import { PAIRING_ROUTES } from '@shared/companionPairing'
 import { RELAY_PROOF_HEADER, RELAY_ROUTES } from '@shared/companionRelay'
 import { openCompanionSession, pairCompanion, type AppSide } from '../../helpers/companionPairing'
@@ -314,6 +319,7 @@ describe('captureServer', () => {
   it('POST /api/session/start fails without active case', async () => {
     const res = await serverPost('/api/session/start')
     expect(res.status).toBe(400)
+    expect(await readJson(res)).toEqual({ error: 'No Active Case' })
   })
 
   it('POST /api/session/start and /stop manage session state', async () => {
@@ -634,6 +640,7 @@ describe('captureServer', () => {
 
     expect(res.status).toBe(403)
     const data = await readJson(res)
+    expect(data.error).toBe('Ignored by your rule facebook.com')
     expect(data.pattern).toBe('facebook.com')
   })
 
@@ -897,7 +904,7 @@ describe('captureServer', () => {
     expect(res.status).toBe(200)
     const data = await readJson(res)
     expect(data.screenshotStatus).toBe('dropped')
-    expect(data.screenshotWarning).toContain('too large')
+    expect(data.screenshotWarning).toBe('Screenshot not stored: 100.0 MB is over the 100 MB limit')
 
     const captures = listCaptures(c.id)
     expect(captures).toHaveLength(1)
@@ -1003,7 +1010,7 @@ describe('captureServer', () => {
 
     expect(res.status).toBe(400)
     const data = await readJson(res)
-    expect(data.error).toContain('active case')
+    expect(data.error).toBe('No Active Case')
   })
 
   it('POST /api/selectors returns 400 for empty pattern', async () => {
@@ -1067,7 +1074,7 @@ describe('captureServer', () => {
 
     expect(res.status).toBe(400)
     const data = await readJson(res)
-    expect(data.error).toContain('active case')
+    expect(data.error).toBe('This is no longer the Active Case in Birdbrain.')
   })
 
   it('POST /api/selectors returns 400 for archived case', async () => {
@@ -1103,7 +1110,7 @@ describe('captureServer', () => {
 
     expect(res.status).toBe(400)
     const data = await readJson(res)
-    expect(data.error).toContain('active case')
+    expect(data.error).toBe('This is no longer the Active Case in Birdbrain.')
   })
 
   it('POST /api/selectors schedules retroactive matching', async () => {
@@ -1249,7 +1256,7 @@ describe('captureServer', () => {
     })
     expect(res.status).toBe(400)
     const data = await readJson(res)
-    expect(data.error).toMatch(/operator name/i)
+    expect(data.error).toBe(NO_OPERATOR_NAME)
   })
 
   it('POST /api/captures/test returns 400 when operator name is blank', async () => {
@@ -1262,7 +1269,7 @@ describe('captureServer', () => {
     })
     expect(res.status).toBe(400)
     const data = await readJson(res)
-    expect(data.error).toMatch(/operator name/i)
+    expect(data.error).toBe(NO_OPERATOR_NAME)
   })
 
   describe('what a caller with no token reads (#2379)', () => {
@@ -1804,7 +1811,9 @@ describe('captureServer', () => {
         )
         expect(dropped.captured).toBe(true)
         expect(dropped.screenshotStatus).toBe('dropped')
-        expect(dropped.screenshotWarning).toContain('exceeds')
+        expect(dropped.screenshotWarning).toBe(
+          'Screenshot not stored: 100.0 MB is over the 100 MB limit'
+        )
 
         // Attaching to that existing capture acquires nothing at all.
         const note = await readJson(
@@ -1968,6 +1977,7 @@ describe('captureServer', () => {
           '<html>blocked</html>'
         )
         expect(res.status).toBe(403)
+        expect((await readJson(res)).error).toBe('Ignored by your rule blocked-site.com')
         expect(listCaptures(testCase.id)).toHaveLength(0)
         expect(listTags()).toHaveLength(0)
       })
@@ -1994,7 +2004,7 @@ describe('captureServer', () => {
           tagName: 'Evidence'
         })
         expect(noActive.status).toBe(400)
-        expect((await readJson(noActive)).error).toBe('No active case selected')
+        expect((await readJson(noActive)).error).toBe('No Active Case')
 
         const other = createCase({ name: 'Other Case' })
         await activateCase(other.id)
@@ -2004,7 +2014,9 @@ describe('captureServer', () => {
           tagName: 'Evidence'
         })
         expect(mismatch.status).toBe(400)
-        expect((await readJson(mismatch)).error).toBe('caseId does not match active case')
+        expect((await readJson(mismatch)).error).toBe(
+          'This is no longer the Active Case in Birdbrain.'
+        )
       })
 
       it('rejects a missing tagName with a field-specific error', async () => {
@@ -2207,6 +2219,7 @@ describe('captureServer', () => {
           noteText: 'orphan-to-be'
         })
         expect(res.status).toBe(422)
+        expect((await readJson(res)).error).toBe('The Capture of this page was deleted. Try again.')
         expect(listNotes(testCase.id)).toHaveLength(0)
         expect(listCaptures(testCase.id)).toHaveLength(0)
       })

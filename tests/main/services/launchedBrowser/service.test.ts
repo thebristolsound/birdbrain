@@ -1193,8 +1193,8 @@ describe('the Egress while the browser runs', () => {
       notice: {
         code: 'EGRESS_BYPASS',
         message:
-          'A response in Google Chrome did not come through the Egress proxy, so Birdbrain ' +
-          'ended the Capture Session and closed the browser.'
+          'A response in Google Chrome did not come from an address and port Birdbrain found for ' +
+          'the Egress proxy, so Birdbrain ended the Capture Session and closed the browser.'
       }
     })
     expect(h.log.warn).toHaveBeenCalledWith(

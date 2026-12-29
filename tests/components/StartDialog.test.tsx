@@ -539,7 +539,7 @@ describe('StartDialog: the Persona picker', () => {
     ['PERSONA_NOT_FOUND', 'Persona not found', 'That Persona was deleted.'],
     [
       'PERSONA_PROFILE_IN_USE',
-      "The Persona's browser profile is in use",
+      "The Persona's browser profile looks to be in use",
       'A Brave left running holds it.'
     ]
   ])('gives the reason main refused the Persona (%s)', async (code, title, message) => {
@@ -611,12 +611,12 @@ describe('StartDialog (S2)', () => {
     await waitFor(() => expect(body.textContent).toContain('Operator: A. Marsh'))
     expect(body.textContent).toBe(
       'Launch a browser for Ferry Linei' +
-        'BrowserGoogle ChromeBraveVersion at its last launch: 149.0.7827.55' +
+        'BrowserGoogle ChromeBraveLast version recorded: 149.0.7827.55' +
         'PersonaNoneThrowaway profile, deleted when the Capture Session ends or the Case or Egress changes, or at a later start' +
         egressRow +
         // What the Capture Session captures without a click, nothing by default (#600).
         'Capture without a click' +
-        'NothingEvery page that loadsPages a Selector matches' +
+        'NothingPages as they load, in the tab in frontPages a Selector matches' +
         // Holds state 17's opt-in (ADR-0034, amended 2026-12-01).
         'Advanced' +
         'Operator: A. MarshCancel' +
@@ -637,7 +637,7 @@ describe('StartDialog (S2)', () => {
     expect(body.textContent).not.toContain('Harbor relay')
   })
 
-  it('shows the version from the last launch, or none', async () => {
+  it('shows the last version recorded, or none', async () => {
     const chosen: LaunchedBrowserOption = {
       ...BRAVE,
       executablePath: '/opt/brave-origin-bin/brave',
@@ -647,8 +647,8 @@ describe('StartDialog (S2)', () => {
     mount({ browsers: [CHROME, BRAVE, chosen] })
     open()
     const body = await dialog()
-    expect((await within(body).findByTitle('Version at its last launch')).textContent).toBe(
-      'Version at its last launch: 149.0.7827.55'
+    expect((await within(body).findByTitle('Last version recorded')).textContent).toBe(
+      'Last version recorded: 149.0.7827.55'
     )
     expect(
       within(body).getByRole('option', { name: 'Brave Origin · /opt/brave-origin-bin/brave' })
@@ -656,7 +656,7 @@ describe('StartDialog (S2)', () => {
     fireEvent.change(within(body).getByRole('combobox', { name: 'Browser' }), {
       target: { value: BRAVE.executablePath }
     })
-    expect(within(body).queryByTitle('Version at its last launch')).toBeNull()
+    expect(within(body).queryByTitle('Last version recorded')).toBeNull()
   })
 
   it('shows the one browser found as text, with its version, and launches it', async () => {
@@ -666,8 +666,8 @@ describe('StartDialog (S2)', () => {
     const only = await within(body).findByTestId('launch-browser-only')
     expect(only.textContent).toBe('Google Chrome')
     expect(within(body).queryByRole('combobox', { name: 'Browser' })).toBeNull()
-    expect(within(body).getByTitle('Version at its last launch').textContent).toBe(
-      'Version at its last launch: 149.0.7827.55'
+    expect(within(body).getByTitle('Last version recorded').textContent).toBe(
+      'Last version recorded: 149.0.7827.55'
     )
     await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
     fireEvent.click(launchButton('Launch'))
@@ -1822,7 +1822,7 @@ describe('StartDialog (S2)', () => {
       const offered = await choices(body)
       expect(offered.map(labelOf)).toEqual([
         'Nothing',
-        'Every page that loads',
+        'Pages as they load, in the tab in front',
         'Pages a Selector matches'
       ])
       expect(offered.map(({ checked }) => checked)).toEqual([true, false, false])
@@ -1835,7 +1835,7 @@ describe('StartDialog (S2)', () => {
     })
 
     it.each([
-      ['Every page that loads', 'every-page'],
+      ['Pages as they load, in the tab in front', 'every-page'],
       ['Pages a Selector matches', 'selector-match']
     ] as const)('sends the rule of "%s"', async (name, rule) => {
       const { launch } = mount({ browsers: [CHROME], egress: DIRECT })
@@ -1859,7 +1859,7 @@ describe('StartDialog (S2)', () => {
       open()
       const body = await dialog()
       await choices(body)
-      fireEvent.click(radio(body, 'Every page that loads'))
+      fireEvent.click(radio(body, 'Pages as they load, in the tab in front'))
       fireEvent.click(within(body).getByRole('button', { name: 'Cancel' }))
       expect(useAppStore.getState().startDialogCaseId).toBeNull()
       open()
@@ -1879,7 +1879,7 @@ describe('StartDialog (S2)', () => {
       [
         'a launch that failed',
         { state: 'none', sessionConnection: 'pipe', sessionPassive: 'every-page' },
-        'Every page that loads',
+        'Pages as they load, in the tab in front',
         { passive: 'every-page' }
       ],
       ['a launch that named none', { state: 'none', sessionConnection: 'pipe' }, 'Nothing', {}]
@@ -1918,7 +1918,7 @@ describe('StartDialog (S2)', () => {
       open()
       const body = await dialog()
       await choices(body)
-      fireEvent.click(radio(body, 'Every page that loads'))
+      fireEvent.click(radio(body, 'Pages as they load, in the tab in front'))
       await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
       fireEvent.click(launchButton('Launch'))
       const card = await within(body).findByRole('status')

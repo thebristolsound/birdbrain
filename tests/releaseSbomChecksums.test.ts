@@ -473,15 +473,25 @@ describe('release.yml publishes through publish.sh', () => {
     expect(text).toContain('Version 1.0.1-beta.27 and earlier can report a genuine record')
   })
 
-  // The first release with pairing gives the extension a new ID. An old entry left in place can
-  // take both away at the next Chrome start, so the notes give the steps in order (#2379).
-  it('tells people coming from beta.27 to reload, remove and pair the extension', () => {
+  // The first release with pairing gives the extension a new ID, and Chrome may keep the old entry
+  // beside it, switched off. Left there, it can take both away at the next Chrome start (#2379).
+  // The whole paragraph is compared, because each step is wrong without the one before it. The
+  // backslashes matter too: without them bash runs the address and the notes lose it.
+  it('tells people coming from beta.27 how to pair the extension, step by step', () => {
     const notes = job.slice(at('Compose release notes'), at('Export the bill of materials'))
     const text = notes.replace(/\s+/g, ' ')
-    expect(text).toMatch(
-      /\*\*Pair the Chrome extension once\.\*\*.*reload the extension.*before you close Chrome, remove the old Birdbrain entry, then pair the new one/
+    expect(text).toContain(
+      '**Pair the Chrome extension once.** Coming from 1.0.1-beta.27 or earlier, wait until ' +
+        'Birdbrain has updated and started. Then reload the extension at ' +
+        '\\`chrome://extensions\\` before you close Chrome. If Chrome shows a second Birdbrain ' +
+        'entry that is switched off, remove that one, then pair the other. The extension takes no ' +
+        'captures until you pair it. The steps are under ' +
+        '[Updating](https://docs.birdbrain.cc/docs/tester-guide#updating).'
     )
-    expect(text).toContain('https://docs.birdbrain.cc/docs/tester-guide#updating')
+    expect(text).toContain(
+      'load that folder in Chrome, then ' +
+        '[pair it](https://docs.birdbrain.cc/docs/tester-guide#install-the-chrome-extension).'
+    )
   })
 
   // A pushed version tag is in the update feed before its files are uploaded, so the run

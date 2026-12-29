@@ -95,3 +95,26 @@ A test that reads source files as text fails the initial run, because each sandb
 The report lands in `.cache/stryker/report/mutation.html`, with every mutant shown in place and the tests that covered it. Each set of arguments keeps its results in its own `.cache/stryker/incremental-<hash>.json`, so a run reports only the mutants in its own scope. The next run with the same arguments retests only mutants whose code or covering tests changed; `--force` retests everything.
 
 Read survivors as you read the probe's: name the input that would expose the mutant, or the reason none exists. Two kinds are usually noise here. A mutated log or error-message string is only a gap when the wording is part of a contract, and a `>=` for `>` survives wherever the two values can never be equal.
+
+## Shared Case session
+
+`pnpm session:shared-case` gives two agents a copy of the app each, so that they can work one Shared Case through the app's own screens, as two colleagues would. Use it to find what a script cannot see: a control that misleads, a change that arrives and never shows, or an edit that disappears without a message. It is exploratory, so two runs differ, and it proves nothing by passing.
+
+The first trial, on 2026-12-29, took 16 minutes, 1,031 commands and about 520,000 tokens. It found [#2771](https://github.com/thebristolsound/birdbrain/issues/2771), [#2772](https://github.com/thebristolsound/birdbrain/issues/2772) and [#2773](https://github.com/thebristolsound/birdbrain/issues/2773).
+
+1. Run `pnpm build`, then `pnpm session:shared-case start` in a terminal of its own. On Linux it needs Xvfb, and a container that runs as root also needs `ELECTRON_DISABLE_SANDBOX=1`. It opens both copies with throwaway profiles, serves five made-up websites on this machine, and prints their addresses and the folder that holds the run.
+2. Start two agents, one as Rowan and one as Imani. Give each the [charter](../../e2e/charters/shared-case-two-people.md), the website addresses, and `<folder>/rowan` or `<folder>/imani` for the diary. Do not give either the answer to the case.
+3. When both have reported, and not before, run `pnpm session:shared-case check`. It verifies every capture in both copies, which records a result that the agents would otherwise see change on screen. It prints:
+   - every capture, note, tag, address or comment that differs between the copies;
+   - every capture that does not read `verified`;
+   - any Manifest chain that is not valid;
+   - the answer to the case, to compare with their conclusion.
+     It does not compare drawings, note links or saved searches, and work that was never saved looks the same in both copies. It waits up to 90 seconds for a sync to settle. It exits 0 when the copies agree, 1 when they differ or one could not be read, and 2 when no session answers.
+4. Run `pnpm session:shared-case stop`, or press Ctrl+C. The folder keeps the pictures, the diaries, the chat, each agent's commands and both profiles. Delete it when you have read them.
+5. Repeat every finding by hand, and file only what the maintainer approves.
+
+Each agent has 300 commands, and `start --limit <n>` changes that. The desk warns an agent that is running out and then refuses, because in the trial both agents went past the limit that their brief gave them. The limit does not count tokens, so watch those too.
+
+The copies reach each other through the end-to-end tests' loopback bridge and need no internet, so a session tells you nothing about the real network. On macOS and Windows the two copies share the desktop and its clipboard, and nobody has tried a session there.
+
+Nothing starts a session on a schedule or in CI, and the command itself calls no model ([ADR-0029](../adr/0029-measure-before-expanding-agent-automation.md)).

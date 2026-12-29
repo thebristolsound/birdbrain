@@ -530,8 +530,16 @@ rotation that would invalidate prior signatures.
 Birdbrain's controls support precise, limited claims:
 
 - SHA-256 checks show whether preserved bytes match their recorded digests.
-- Manifest linkage makes deletion, insertion, reordering, and rewriting
-  detectable when the chain is verified.
+- Manifest linkage and signatures make insertion, reordering, rewriting, and
+  deletion of an entry before the last one detectable when the chain is
+  verified, unless someone who holds the signing key made the change.
+- Two changes need no key and leave a chain that still verifies in the app:
+  removing entries from the end, back to the last import entry at most, and
+  rewriting the whole chain with no signatures. The standalone verifier and
+  `verify.sh` report a chain with no signed entry as a result of its own, not as
+  a pass, unless the package holds a signed export entry that verifies. Every
+  evidence package the app exports holds one, so a chain rewritten that way
+  before the export can pass both.
 - RSA signatures prevent ordinary re-hashing from producing a valid current
   chain without the installation key.
 - RFC 3161 tokens can establish that a content hash existed no later than the

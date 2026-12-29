@@ -34,5 +34,15 @@ export const INSTALL_STEPS: InstallStep[] = [
         <span className="font-mono text-text-secondary">manifest.json</span>.
       </>
     )
+  },
+  {
+    title: 'Pair the browser',
+    brief: (
+      <>
+        In Birdbrain, open{' '}
+        <span className="font-semibold text-text-primary">Settings, Browser extension</span> and
+        show a code, then enter it in the extension&apos;s options.
+      </>
+    )
   }
 ]

@@ -433,7 +433,7 @@ async function runPdfJob(
 // prepended. The artifact loads in a locked-down hidden window with the same
 // hostile-page posture as the background renderer: sandboxed, isolated, no
 // node, in-memory session, every permission and popup denied. Unlike that
-// renderer it reaches no network: prepareExportSession and the window's
+// renderer it reaches no network (ADR-0068): prepareExportSession and the window's
 // webPreferences say how each way out is closed.
 //
 // `trustedTime` is required rather than defaulted: this module renders a Capture

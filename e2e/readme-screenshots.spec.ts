@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -210,9 +211,7 @@ async function seedCapture(
   textContent: string
 ): Promise<string> {
   return page.evaluate(
-    async ({ caseId, url, title, mhtml, screenshotBase64, textContent }) => {
-      const status = await fetch('http://127.0.0.1:19845/api/status').then((r) => r.json())
-      const token: string = status.serverToken ?? ''
+    async ({ caseId, url, title, mhtml, screenshotBase64, textContent, token }) => {
       const shot = Uint8Array.from(atob(screenshotBase64), (c) => c.charCodeAt(0))
       const form = new FormData()
       form.append('source', 'manual')
@@ -235,7 +234,7 @@ async function seedCapture(
       if (body.status !== 'ok') throw new Error('Upload failed: ' + JSON.stringify(body))
       return body.captureId as string
     },
-    { caseId, url, title, mhtml, screenshotBase64, textContent }
+    { caseId, url, title, mhtml, screenshotBase64, textContent, token: await serverToken(page) }
   )
 }
 
@@ -634,7 +633,7 @@ test.describe('README screenshots', () => {
     })
     await page.waitForSelector('[data-testid="tour-install-steps"]', { timeout: 15000 })
     await expect(page.locator('[data-testid="tour-mark"]')).toBeVisible()
-    await expect(page.locator('[data-testid="tour-install-step"]')).toHaveCount(3)
+    await expect(page.locator('[data-testid="tour-install-step"]')).toHaveCount(4)
     await shootBothThemes(page, 'screenshot-extension-setup')
     await page.click('[data-testid="tour-skip"]')
     await page.waitForSelector('[data-testid="onboarding-tour"]', { state: 'hidden' })

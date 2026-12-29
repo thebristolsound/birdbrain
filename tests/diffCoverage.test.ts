@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import {
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -36,6 +45,18 @@ const write = (rel: string, lines: string[]) => {
   writeFileSync(join(repo, rel), lines.join('\n') + '\n')
 }
 
+// Git writes its object files read-only, and on Windows `rmSync` fails with EPERM on a
+// read-only file (`force` only ignores a missing path). Links are skipped because
+// `chmodSync` would change the file or directory they point at.
+const makeTreeWritable = (dir: string) => {
+  chmodSync(dir, 0o700)
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) makeTreeWritable(path)
+    else if (entry.isFile()) chmodSync(path, 0o600)
+  }
+}
+
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'diff-coverage-'))
   git('init', '-q', '-b', 'main')
@@ -46,7 +67,32 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  rmSync(repo, { recursive: true, force: true })
+  makeTreeWritable(repo)
+  // Windows also refuses to remove a file another process, such as a virus scanner, has open.
+  rmSync(repo, { recursive: true, force: true, maxRetries: 5 })
+})
+
+// The cleanup above only fails on Windows, so check on every platform what it depends on.
+describe('makeTreeWritable', () => {
+  const isWritable = (...path: string[]) => (statSync(join(repo, ...path)).mode & 0o200) !== 0
+
+  it('makes the object files git wrote writable', () => {
+    const blob = git('rev-parse', 'HEAD:src/a.ts')
+    const object = ['.git', 'objects', blob.slice(0, 2), blob.slice(2)]
+    expect(isWritable(...object)).toBe(false)
+    makeTreeWritable(repo)
+    expect(isWritable(...object)).toBe(true)
+  })
+
+  it('leaves the target of a link alone', () => {
+    write('outside/kept.txt', ['kept'])
+    chmodSync(join(repo, 'outside/kept.txt'), 0o444)
+    mkdirSync(join(repo, 'tree'))
+    // A junction, because Windows lets an ordinary user create one; elsewhere the type is ignored.
+    symlinkSync(join(repo, 'outside'), join(repo, 'tree/link'), 'junction')
+    makeTreeWritable(join(repo, 'tree'))
+    expect(isWritable('outside/kept.txt')).toBe(false)
+  })
 })
 
 describe('changedLinesByFile', () => {

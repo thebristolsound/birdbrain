@@ -92,6 +92,8 @@ function dispatchWithResponse(message: unknown, senderTab: typeof TAB = TAB): Pr
 
 const STATUS: CaptureServerStatus = {
   running: true,
+  paired: true,
+  protocol: 1,
   activeCase: { id: 'case-a', name: 'Case A' },
   sessionActive: false,
   captureCount: 0,

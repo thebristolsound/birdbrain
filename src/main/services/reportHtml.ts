@@ -3125,6 +3125,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB (${bytes} bytes)`
 }
 
+// Keeps text from a Capture from adding a remote reference to the report (ADR-0068).
 function esc(str: string): string {
   return str
     .replace(/&/g, '&amp;')

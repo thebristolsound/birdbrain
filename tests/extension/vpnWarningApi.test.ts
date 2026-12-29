@@ -1,6 +1,10 @@
 // The popup's three calls for the VPN warning (#2060). The popup test mocks this module and the
 // server test posts to the routes directly, so this is what ties them to one path and shape.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+const TOKEN = 'vpn-route-token'
+vi.mock('@extension/utils/pairing', () => ({ sessionToken: async () => TOKEN }))
+
 import {
   BASE_URL,
   answerVpnWarning,
@@ -8,7 +12,6 @@ import {
   withdrawVpnAnswer
 } from '@extension/utils/api'
 
-const TOKEN = 'vpn-route-token'
 const CHECK = { caseId: 'case-a', warn: true, canMute: true, network: 'net-1' }
 
 let requests: Array<{ url: string; init?: RequestInit }> = []
@@ -26,7 +29,6 @@ beforeEach(() => {
     vi.fn(async (url: string, init?: RequestInit) => {
       requests.push({ url, init })
       const bodies: Record<string, unknown> = {
-        [`${BASE_URL}/api/status`]: { running: true, serverToken: TOKEN },
         [`${BASE_URL}/api/vpn-warning/check`]: checkBody,
         [`${BASE_URL}/api/vpn-warning/answer`]: answerBody,
         [`${BASE_URL}/api/vpn-warning/withdraw`]: withdrawBody

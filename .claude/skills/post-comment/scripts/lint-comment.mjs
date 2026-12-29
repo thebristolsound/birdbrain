@@ -20,9 +20,11 @@ const BOT_TRIGGER = /^@codex (review|security review)$/
 // DISPATCH_CLAIM_TEXT and claim_mark in .github/scripts/dispatch/lib.sh are the same texts.
 const CLAIM = /^(Cycle claim: PR #\d+|Dispatch slot claimed for this issue; a cycle is starting\.)$/
 const claimMark = (runId) => `<!-- dispatch run: ${runId} -->`
-// The leading note an agent adds when posting as the maintainer (global agent instructions).
-// The second form is the current one; the first predates it and still passes.
-const DISCLOSURE = [
+// The leading line an agent adds when posting as the maintainer (global agent instructions).
+const DISCLOSURE_LINE =
+  /^> <sub>\*\*Written by [\w.-]+( via [A-Z][\w.-]*( [A-Z][\w.-]*)*)? on behalf of Matt\.\*\*<\/sub>$/
+// The two-line alert that predates it, with either second line. It still passes.
+const DISCLOSURE_ALERT = [
   /^> \[!NOTE\]$/,
   /^> ([A-Z][\w.-]*( [A-Z][\w.-]*)? responding|Written by [\w.-]+( via [A-Z][\w.-]*( [A-Z][\w.-]*)*)?) on behalf of Matt\.$/
 ]
@@ -202,7 +204,7 @@ export function lintComment(raw) {
   while (all.length && all[0].trim() === '') all.shift()
   stripDisclosure(all)
   if (!all.length) return ['comment is empty; write a first line for one of the kinds in the template']
-  if (all.some((l) => DISCLOSURE[1].test(l))) findings.push('the disclosure note appears more than once or not first; keep one copy at the top')
+  if (all.some((l) => DISCLOSURE_LINE.test(l) || DISCLOSURE_ALERT[1].test(l))) findings.push('the disclosure line appears more than once or not first; keep one copy at the top')
 
   const first = all[0].trim()
   const kind = KINDS.find((k) => k.first.test(first))
@@ -248,10 +250,11 @@ export function lintComment(raw) {
   return findings
 }
 
-// Drops the disclosure note so it counts toward no kind's shape or line cap.
+// Drops the disclosure so it counts toward no kind's shape or line cap.
 function stripDisclosure(all) {
-  if (all.length < 2 || !DISCLOSURE[0].test(all[0]) || !DISCLOSURE[1].test(all[1])) return
-  all.splice(0, 2)
+  const alert = all.length > 1 && DISCLOSURE_ALERT.every((re, i) => re.test(all[i]))
+  if (!alert && !DISCLOSURE_LINE.test(all[0] ?? '')) return
+  all.splice(0, alert ? 2 : 1)
   while (all.length && all[0].trim() === '') all.shift()
 }
 

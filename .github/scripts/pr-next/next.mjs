@@ -129,7 +129,7 @@ export function decideNext(f) {
   if (review?.state === 'CHANGES_REQUESTED')
     return answer('fix', `${f.maintainer} requested changes`)
   if (reviewState === 'review:changes')
-    return answer('fix', 'the requested review found a blocking issue; see its verdict comment')
+    return answer('fix', 'the requested review asked for changes; see its verdict comment')
   if (fleetOwed && ['failure', 'error'].includes(f.fleet))
     return answer('fix', 'the review fleet failed; its state comment says why')
   const second = f.breakGlass ? null : f.secondFamily

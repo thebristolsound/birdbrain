@@ -331,6 +331,27 @@ export function getTagsForNote(noteId: string): Tag[] {
     .all(noteId) as Tag[]
 }
 
+// Every tagged note of the case with its tags, in one read for the Notes screen
+// (#859). A note with no tag is absent rather than present-and-empty.
+export function getNoteTagsForCase(caseId: string): Record<string, Tag[]> {
+  const rows = getDb()
+    .prepare(
+      `SELECT DISTINCT nt.note_id, t.id, t.name, t.color FROM tags t
+       JOIN note_tags nt ON t.id = nt.tag_id
+       JOIN notes n ON n.id = nt.note_id
+       WHERE n.case_id = ? AND n.deleted_at IS NULL
+         AND nt.deleted_at IS NULL AND t.deleted_at IS NULL
+       ORDER BY t.name`
+    )
+    .all(caseId) as Array<Tag & { note_id: string }>
+
+  const byNote: Record<string, Tag[]> = {}
+  for (const { note_id, ...tag } of rows) {
+    ;(byNote[note_id] ??= []).push(tag)
+  }
+  return byNote
+}
+
 // Joined to `exhibits`: another member's application kept on a deleted
 // Capture (#1877) is hidden with it.
 export function getTagsForCapture(captureId: string): Tag[] {

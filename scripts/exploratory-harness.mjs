@@ -12,7 +12,8 @@
  * The throwaway profile isolates the data, not the port: the app the harness launches binds
  * 127.0.0.1:19845 like any other copy, so a real Birdbrain left open holds it and the harness
  * app exits at boot rather than starting a second capture server (#513). It shows the same
- * kind of unattended modal as above on the way out. Quit the real app before a session.
+ * kind of unattended modal as above on the way out. Quit the real app before a session, or set
+ * $BIRDBRAIN_CAPTURE_SERVER_PORT to a free port: `serve` passes its environment to the app.
  *
  * Two modes, one file:
  *
@@ -26,9 +27,12 @@
  *     it is refused here rather than silently becoming a default-sized window. The display
  *     and the 900x600 minimum still clamp what is granted; the realized size is reported at
  *     startup and a mismatch is warned about, because screenshots reflect the realized size.
- *     Starting a second serve against a live info file is refused. A distinct
- *     $BIRDBRAIN_HARNESS_INFO gets past that refusal, but it does not buy a concurrent
- *     session: the second app binds the same port 19845 and exits at boot (#513). One at a time.
+ *     Starting a second serve against a live info file is refused. For several copies at once,
+ *     give each its own $BIRDBRAIN_HARNESS_INFO and its own $BIRDBRAIN_CAPTURE_SERVER_PORT; with
+ *     the port left alone the second app exits at boot (#513). To let the copies share a Case
+ *     without the internet, also give them all one folder in $BIRDBRAIN_E2E_SHARING_BRIDGE, with
+ *     BIRDBRAIN_E2E_SHARING_OFF=0 and BIRDBRAIN_E2E_VPN=seen, as
+ *     scripts/shared-case-stress/app.mjs does.
  *     On start, dead harness profiles with a recorded server pid are swept from $TMPDIR.
  *     Headless hosts (WSL2 shells without $DISPLAY): prefix with
  *     `xvfb-run -a -s "-screen 0 1440x900x24"`.
@@ -154,8 +158,8 @@ async function assertInfoFileFree() {
   if (Number.isSafeInteger(info?.pid) && info.pid > 0 && processIsAlive(info.pid)) {
     console.error(
       `A harness is already running (pid ${info.pid}, info file ${INFO_FILE}).\n` +
-        'Close it first. A different $BIRDBRAIN_HARNESS_INFO gets past this check, but both ' +
-        'apps bind 127.0.0.1:19845 and the second exits at boot (#513).'
+        'Close it first, or give this one its own $BIRDBRAIN_HARNESS_INFO and a free ' +
+        '$BIRDBRAIN_CAPTURE_SERVER_PORT: two apps on one port cannot both start (#513).'
     )
     process.exit(1)
   }

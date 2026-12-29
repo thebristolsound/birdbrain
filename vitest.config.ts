@@ -54,12 +54,14 @@ export default defineConfig({
         'src/renderer/**/*.{ts,tsx}',
         'src/packages/**/*.{ts,mts,cts}',
         'scripts/coverage-badge.mjs',
+        'scripts/shared-case-session/lib/**/*.mjs',
         'scripts/ci/**/*.mjs',
         'scripts/slop-audit/**/*.mjs',
         'scripts/repo-health/**/*.mjs',
         'scripts/roadmap/**/*.mjs',
         'scripts/test-reliability/**/*.mjs',
         'scripts/jev-lens/**/*.mjs',
+        'scripts/shared-case-stress/lib/**/*.mjs',
         'scripts/third-party-notices/**/*.mjs'
       ],
       exclude: [
@@ -211,7 +213,11 @@ export default defineConfig({
             'tests/hooks/**/*.test.ts',
             'src/packages/**/tests/**/*.test.tsx'
           ],
-          setupFiles: ['./tests/setup/jsdom/layout.ts', './tests/setup/jsdom/focus.ts']
+          setupFiles: [
+            './tests/setup/jsdom/layout.ts',
+            './tests/setup/jsdom/focus.ts',
+            './tests/setup/jsdom/cleanup.ts'
+          ]
         }
       }
     ]

@@ -45,6 +45,7 @@ const tagRepo = vi.hoisted(() => ({
   getCapturesWithAnyTag: vi.fn(),
   removeTagFromNote: vi.fn(),
   getTagsForNote: vi.fn(),
+  getNoteTagsForCase: vi.fn(),
   addTagToCaptures: vi.fn(),
   removeTagFromCaptures: vi.fn(),
   getTagCountsForCaptures: vi.fn(),
@@ -183,6 +184,15 @@ describe('tagHandlers', () => {
       noteId: 'n1',
       tagId: 't1'
     })
+  })
+
+  it('tags:noteTagsForCase answers with the note tags of the case asked for', () => {
+    const { handlers } = setup()
+    const byNote = { n1: [{ id: 't1', name: 'evidence', color: '#336699' }] }
+    tagRepo.getNoteTagsForCase.mockReturnValueOnce(byNote)
+
+    expect(handlers['tags:noteTagsForCase'](caller, 'case-1')).toBe(byNote)
+    expect(tagRepo.getNoteTagsForCase).toHaveBeenCalledExactlyOnceWith('case-1')
   })
 
   it('enforces same-case ownership on batch tag channels and validates merge preconditions', () => {

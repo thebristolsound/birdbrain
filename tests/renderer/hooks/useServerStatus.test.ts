@@ -403,7 +403,7 @@ describe('useServerStatus', () => {
       queryKeys.tagsList,
       queryKeys.tagsForCapture('cap-4'),
       queryKeys.tagsForCapture('cap-other'),
-      queryKeys.tagsForNote('note-other'),
+      queryKeys.noteTagsForCase('case-4'),
       queryKeys.tagUsageCounts('case-4'),
       queryKeys.tagCountForCase('case-4'),
       queryKeys.tagCaptureMatrix('case-4')

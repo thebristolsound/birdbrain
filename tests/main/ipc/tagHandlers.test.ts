@@ -284,7 +284,7 @@ describe('tagHandlers', () => {
     })
     await expect(handlers['persona:delete'](caller, 'p1')).rejects.toBe(unreadable)
 
-    // A browser that took the lock after the check, found once the cookies were cleared.
+    // A browser that took the lock after the check, found by the removal once the jobs were stopped.
     const late = Object.assign(new Error('held'), { code: 'PERSONA_PROFILE_IN_USE' })
     personaSessions.clearPersona.mockRejectedValueOnce(late)
     const failure = await Promise.resolve(handlers['persona:delete'](caller, 'p1')).catch(

@@ -4659,7 +4659,7 @@ describe('ipcHandlers — personas (#1497)', () => {
     expect(personaRepo.getPersona(created.id)?.label).toBe('after')
   })
 
-  it('delete goes through the session service, which clears the partition first', async () => {
+  it('delete goes through the session service', async () => {
     clearPersona.mockResolvedValueOnce(true)
     expect(expectOk<boolean>(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-1'))).toBe(true)
     expect(clearPersona).toHaveBeenCalledWith('p-1')
@@ -5009,40 +5009,62 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     await launchedBrowser.endCaptureSession()
   })
 
-  it.each([
-    ['the partition clear fails', () => partition.settle(new Error('clear broke'))],
-    [
-      'a browser takes the profile before its removal',
-      () => {
-        const profileDir = personaProfileDir(userDataPath, personaId, 'chrome')
-        symlinkSync(`${hostname()}-${process.pid}`, join(profileDir, 'SingletonLock'))
-        partition.settle()
-      }
-    ]
-  ])('holds the Persona until a delete that fails settles, when %s', async (_case, fail) => {
+  it('holds the Persona until a delete that fails settles, when the partition clear fails', async () => {
     const launchedBrowser = register()
     const deleting = invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)
     await vi.waitFor(() => expect(partition.clearing).toBe(true))
-    await expect(
-      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
-    ).rejects.toMatchObject({
-      code: 'PERSONA_NOT_FOUND'
-    })
+    await refusedWhileDeleting(launchedBrowser)
 
-    fail()
-    await expect(deleting).rejects.toThrow()
-    expect(personaRepo.getPersona(personaId)?.label).toBe('Harbor Desk')
-    rmSync(join(personaProfileDir(userDataPath, personaId, 'chrome'), 'SingletonLock'), {
-      force: true
-    })
+    partition.settle(new Error('clear broke'))
+    await expect(deleting).rejects.toThrow('clear broke')
+    // Before the launch below, which makes the folder again.
+    expect(existsSync(personaFolder)).toBe(false)
+    expect(partition.cleared).toBe(false)
+    await stillListedAndLaunchable(launchedBrowser)
+  })
+
+  it('holds the Persona until a delete that fails settles, and clears no cookie, when a browser takes the profile before its removal', async () => {
+    const launchedBrowser = register()
+    let release: () => void = () => {}
+    const stopped = new Promise<void>((resolve) => (release = resolve))
+    const stop = vi.mocked(recaptureService.withPersonaStopped)
+    stop.mockClear()
+    stop.mockImplementationOnce((async (_id: string, clear: () => Promise<boolean>) => {
+      await stopped
+      return clear()
+    }) as never)
+    partition.settle()
+
+    const deleting = invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)
+    // The check before the deletion has passed, and the removal has not begun.
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled())
+    const lock = join(personaProfileDir(userDataPath, personaId, 'chrome'), 'SingletonLock')
+    symlinkSync(`${hostname()}-${process.pid}`, lock)
+    await refusedWhileDeleting(launchedBrowser)
+
+    release()
+    await expect(deleting).rejects.toThrow('still holds')
+    expect(partition.clearing).toBe(false)
+    rmSync(lock)
+    await stillListedAndLaunchable(launchedBrowser)
+  })
+
+  async function refusedWhileDeleting(launchedBrowser: LaunchedBrowserService): Promise<void> {
     await expect(
-      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId })
+    ).rejects.toMatchObject({ code: 'PERSONA_NOT_FOUND' })
+  }
+
+  async function stillListedAndLaunchable(launchedBrowser: LaunchedBrowserService): Promise<void> {
+    expect(personaRepo.listPersonas().map(({ id }) => id)).toContain(personaId)
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId })
     ).resolves.toMatchObject({
       state: 'open',
       browser: { persona: { id: personaId, label: 'Harbor Desk' } }
     })
     await launchedBrowser.endCaptureSession()
-  })
+  }
 })
 
 describe('ipcHandlers — the VPN warning (ADR-0032)', () => {

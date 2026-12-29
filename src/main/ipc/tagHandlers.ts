@@ -79,7 +79,8 @@ export function tagHandlers({
   }
 
   // For the delete's check before anything changes, and only there: `clearPersona` can refuse with
-  // the same code after it cleared the cookies, and that failure must not read as this refusal.
+  // the same code after the Persona's jobs were stopped, and that failure must not read as this
+  // refusal.
   const refuseWhileHeld = (personaId: string): void => {
     try {
       refuseHeldPersonaProfiles(sessionDataPath, personaId)
@@ -199,7 +200,8 @@ export function tagHandlers({
 
     // Personas (#1497). The file dialog opens here so the renderer never names
     // a path and the file's bytes never cross IPC; the service reads, loads
-    // into the partition and drops them. Delete clears the partition first.
+    // into the partition and drops them. Delete removes the browser profiles
+    // first, then clears the partition.
     'persona:list': () => personaRepo.listPersonas(),
     'persona:create': (_, params) => {
       const label = params.label.trim()
@@ -213,8 +215,9 @@ export function tagHandlers({
     },
     // The slot check and the profile lock check run before anything changes, and from that turn
     // until the delete settles no launch takes the Persona, so its browser cannot refuse the delete
-    // after a render stopped or the partition cleared (#1833). The queue then ends every render on
-    // the Persona's session and starts none until the session is cleared and the row is deleted.
+    // after a render stopped (#1833). The queue then ends every render on the Persona's session and
+    // starts none until the browser profiles are removed, the session is cleared and the row is
+    // deleted, in that order (#2451).
     'persona:delete': async (_, id) => {
       refuseWhileLaunched(id)
       refuseWhileHeld(id)

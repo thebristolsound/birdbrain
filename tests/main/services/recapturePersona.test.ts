@@ -722,6 +722,12 @@ describe('a Background Job under a Persona', () => {
   describe('deleting the Persona', () => {
     // What `persona:delete` hands the queue: the clear, which soft-deletes the row.
     const clear = vi.fn(async (id: string) => softDeletePersona(id))
+    const stoppedForDelete =
+      'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
+    const skipReasonsOf = (id: string): Array<string | undefined> =>
+      events
+        .filter(({ type, jobId }) => type === 'skipped' && jobId === id)
+        .map(({ skipReason }) => skipReason)
 
     beforeEach(() => {
       clear.mockClear()
@@ -745,23 +751,24 @@ describe('a Background Job under a Persona', () => {
       const order: string[] = []
       const deleted = svc.withPersonaStopped(personaId, async () => {
         order.push(`clear with ${rendering.length} rendering, job ${jobOf(running).state}`)
+        expect(skipReasons()).toEqual([])
         // No job under the Persona starts while the session is cleared.
         await new Promise((resolve) => setTimeout(resolve, 20))
         order.push(`queued job ${jobOf(queued).state}`)
         return clear(personaId)
       })
       await expect(deleted).resolves.toBe(true)
+      // Read as the delete resolves: the stopped job's end is already in its row.
+      expect(jobOf(running)).toMatchObject({ state: 'cancelled', error: stoppedForDelete })
       await svc.idle()
 
-      expect(order).toEqual(['clear with 0 rendering, job cancelled', 'queued job queued'])
-      const stopped =
-        'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
-      expect(jobOf(running)).toMatchObject({ state: 'cancelled', error: stopped })
+      expect(order).toEqual(['clear with 0 rendering, job running', 'queued job queued'])
+      expect(skipReasonsOf(running)).toEqual([stoppedForDelete])
       // The job that waited starts once the delete is done, and finds its Persona gone.
       expect(jobOf(queued)).toMatchObject({ state: 'skipped', failureKind: 'persona-gone' })
       expect(calls.map(({ url }) => url)).toEqual([A])
       expect(skipReasons()).toEqual([
-        stopped,
+        stoppedForDelete,
         'Harbor Desk was deleted, so this attempt was stopped before it sent anything to the site.'
       ])
       expect(listCaptures(caseId)).toEqual([])
@@ -783,13 +790,87 @@ describe('a Background Job under a Persona', () => {
       )
       await svc.idle()
 
-      expect(jobOf(id)).toMatchObject({
-        state: 'cancelled',
-        error:
-          'This job was stopped because Harbor Desk was being deleted or was no longer in the database. Nothing was stored.'
-      })
+      expect(jobOf(id)).toMatchObject({ state: 'cancelled', error: 'Cancelled' })
+      expect(skipReasons()).toEqual(['Cancelled'])
       expect(getPersona(personaId)).toMatchObject({ id: personaId, label: 'Harbor Desk' })
       expect(listCaptures(caseId)).toEqual([])
+    })
+
+    it('runs the job that waited behind the stopped one when the deletion fails', async () => {
+      const { renderPage, hold, finish, rendering } = renders()
+      hold()
+      const svc = makeService(renderPage)
+      const {
+        jobIds: [stopped, waiting]
+      } = svc.enqueue(
+        [
+          { url: A, caseId },
+          { url: B, caseId }
+        ],
+        { personaId }
+      )
+      await vi.waitFor(() => expect(rendering).toEqual([A]))
+
+      const failure = new Error('the profiles could not be removed')
+      await expect(
+        svc.withPersonaStopped(personaId, async () => {
+          expect(jobOf(waiting).state).toBe('queued')
+          throw failure
+        })
+      ).rejects.toBe(failure)
+
+      await vi.waitFor(() => expect(rendering).toEqual([B]))
+      finish(B)
+      await svc.idle()
+      expect(jobOf(stopped)).toMatchObject({ state: 'cancelled', error: 'Cancelled' })
+      expect(jobOf(waiting)).toMatchObject({ state: 'stored', personaId })
+      expect(listCaptures(caseId)).toMatchObject([
+        { url: B, personaId, personaLabel: 'Harbor Desk' }
+      ])
+    })
+
+    // The second call waits for the job the first one stopped, and that job for the first deletion.
+    it('settles two overlapping deletions of a rendering Persona when the first one fails', async () => {
+      const { renderPage, hold, rendering } = renders()
+      hold()
+      const svc = makeService(renderPage)
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(rendering).toEqual([A]))
+
+      const failure = new Error('the profiles could not be removed')
+      const first = svc.withPersonaStopped(personaId, () => Promise.reject(failure))
+      const second = svc.withPersonaStopped(personaId, () => clear(personaId))
+      await expect(first).rejects.toBe(failure)
+      await expect(second).resolves.toBe(true)
+      await svc.idle()
+
+      expect(jobOf(id)).toMatchObject({ state: 'cancelled', error: 'Cancelled' })
+      expect(skipReasons()).toEqual(['Cancelled'])
+      expect(getPersona(personaId)).toBeUndefined()
+    })
+
+    it('counts a cancel of the stopped job and refuses its retry while the deletion runs', async () => {
+      const { renderPage, hold, rendering, calls } = renders()
+      hold()
+      const svc = makeService(renderPage)
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(rendering).toEqual([A]))
+
+      const answers: unknown[] = []
+      await svc.withPersonaStopped(personaId, async () => {
+        answers.push(svc.cancel({ jobId: id }), svc.retry({ jobId: id }))
+        return clear(personaId)
+      })
+      await svc.idle()
+
+      expect(answers).toEqual([{ cancelled: 1, refused: 0 }, { retried: 0 }])
+      expect(jobOf(id)).toMatchObject({ state: 'cancelled', error: stoppedForDelete })
+      expect(skipReasons()).toEqual([stoppedForDelete])
+      expect(calls).toHaveLength(1)
     })
 
     it('lets a job whose render had returned its page store its Capture with the stamp first', async () => {

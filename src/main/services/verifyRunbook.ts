@@ -806,12 +806,12 @@ A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
 with \`subject\` set to \`entry\` that name a \`merge\` entry, which the binary
 reports as \`merge <n> receipt timestamp\`. Each binds the \`entryHash\` of that
 \`merge\` entry, not a content hash, and states that the authority saw that hash
-at the time in the token. Because an Entry Hash covers the entry's \`prevHash\` and a \`merge\` names the head it
-received from each member, the receipt bounds the time by which the writer of
-that chain held every entry before the \`merge\` and every entry up to each
-named head. It is not a trusted time for any Exhibit, it does not say when
-anything was captured, and it does not say the writer held those entries no
-earlier.
+at the time in the token. Because an Entry Hash covers the entry's \`prevHash\`
+and a \`merge\` names the head it received from each member, the receipt bounds
+the time by which the writer of that chain held every entry before the
+\`merge\` and every entry up to each named head. It is not a trusted time for any
+Exhibit, it does not say when anything was captured, and it does not say the
+writer held those entries no earlier.
 
 A package can also carry **chain anchors**: the same kind of entry over an entry
 that is not a \`merge\`, which the binary reports as \`chain anchor <n>\`. Because

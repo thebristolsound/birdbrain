@@ -327,7 +327,12 @@ describe('removing a tag', () => {
     await removeEvidence()
     await waitFor(() => expect(pills()).toEqual(['harbor-ops']))
     expect(removeFromNote).toHaveBeenCalledExactlyOnceWith({ noteId: 'n1', tagId: 't-evidence' })
-    expect(subtitle(await notice('Removed evidence from this Note'))).toBe(line)
+    const item = await notice('Removed evidence from this Note')
+    expect(subtitle(item)).toBe(line)
+    // A sentence is shown whole, where the toaster cuts other subtitles to one line.
+    if (line) {
+      expect(item.querySelector('[data-description]')?.className).toContain('whitespace-normal!')
+    }
     expect(onOpenTag).not.toHaveBeenCalled()
   })
 
@@ -341,6 +346,34 @@ describe('removing a tag', () => {
     await waitFor(() => expect(pills()).toEqual(['evidence']))
     expect(restoreToNote).toHaveBeenCalledExactlyOnceWith({ noteId: 'n1', tagId: 't-evidence' })
     expect(applyToNote).not.toHaveBeenCalled()
+  })
+
+  it('keeps a notice for each of two notes, and each Undo puts the tag back on its own', async () => {
+    const second = { ...NOTE, id: 'n2' }
+    const read = { n1: [tag('evidence')], n2: [tag('evidence')] }
+    window.birdbrain.tags.noteTagsForCase = vi.fn(async () => read)
+    for (const note of [NOTE, second]) {
+      const { unmount } = renderRow(note)
+      await removeEvidence()
+      await waitFor(() =>
+        expect(removeFromNote).toHaveBeenLastCalledWith({ noteId: note.id, tagId: 't-evidence' })
+      )
+      await screen.findAllByText('Removed evidence from this Note')
+      unmount()
+    }
+    // The newest notice is first.
+    await waitFor(() =>
+      expect(screen.getAllByText('Removed evidence from this Note')).toHaveLength(2)
+    )
+    const undos = screen.getAllByRole('button', { name: 'Undo', hidden: true })
+    expect(undos).toHaveLength(2)
+    for (const undo of undos) fireEvent.click(undo)
+    await waitFor(() =>
+      expect(restoreToNote.mock.calls).toEqual([
+        [{ noteId: 'n2', tagId: 't-evidence' }],
+        [{ noteId: 'n1', tagId: 't-evidence' }]
+      ])
+    )
   })
 
   it.each([

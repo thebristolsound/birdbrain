@@ -485,6 +485,25 @@ describe('removeTagFromNote (#2284)', () => {
     expect(rows('note_tags')).toEqual([theirs])
   })
 
+  it('does not name a member who took their own application off', () => {
+    addToRoster('member-1', 'Dana Kerr', 'DK')
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    addTagToNote({ noteId: note.id, tagId: tag.id })
+    applyAsMember(note.id, tag.id)
+    // Their removal reaches this installation as a tombstone.
+    getDb()
+      .prepare(
+        "UPDATE note_tags SET deleted_at = '2026-01-02T00:00:00Z' WHERE author_installation_id = 'member-1'"
+      )
+      .run()
+
+    expect(removeNoteTag({ noteId: note.id, tagId: tag.id })).toMatchObject({
+      removed: true,
+      others: []
+    })
+  })
+
   it('refuses a note that is gone', () => {
     const tag = createTag({ name: 'evidence' })
     expect(() => removeNoteTag({ noteId: 'no-such-note', tagId: tag.id })).toThrow(

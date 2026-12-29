@@ -88,7 +88,8 @@ or apply a label itself**. Where a contract says "open the PR", the workable spl
 this environment is:
 
 1. The implementer pushes its branch and writes the PR body to a file.
-2. The dispatcher opens the draft PR and applies the labels via MCP.
+2. The session that spawned it opens the draft PR and applies the labels via MCP. A dispatch
+   cycle never runs here (ADR-0026).
 
 The implementer must then not claim it opened the PR or applied the labels — it did
 neither. State the handoff explicitly, per the implementer contract's evidence-gate rule
@@ -101,9 +102,10 @@ attach labels atomically even where it does work — `CreatePullRequestInput` ha
 
 ## Local machines
 
-None of this applies outside Claude Code on the web. The session-start hook exits
-immediately unless `CLAUDE_CODE_REMOTE=true`, and a local `gh` install talks to GitHub
-directly with no proxy in between, so the porcelain commands work normally.
+None of this applies outside Claude Code on the web. A local `gh` install talks to GitHub
+directly with no proxy in between, so the porcelain commands work normally. The session-start
+hook installs nothing locally: it refreshes the git refs and puts the pinned Node and Vale on
+`PATH`.
 
 **The inverse also holds: locally there are no GitHub MCP tools.** The `mcp__github__*`
 tools are provisioned by the web sandbox, not by any config in this repo or in
@@ -142,12 +144,12 @@ esac
 ```
 
 Only the pinned-GraphQL 403 documented above identifies a web session; everything else is
-indeterminate. `CLAUDE_CODE_REMOTE=true` corroborates the web case (it is what the
-session-start hook keys off) but is not a substitute for the probe — it says where the
+indeterminate. `CLAUDE_CODE_REMOTE=true` corroborates the web case (the session-start hook
+installs its tools only then) but is not a substitute for the probe — it says where the
 session runs, not whether GitHub is reachable from it.
 
-The dispatch skill (`.claude/skills/dispatch/SKILL.md`) runs this at the top of every
-cycle. It was added after a 2026-08-10 local run stated the web rule unconditionally and
+The dispatch skill (`.claude/skills/dispatch/SKILL.md`) runs this probe at the top of every
+cycle and stops on `WEB`, because the web is never a dispatch host (ADR-0026). It was added after a 2026-08-10 local run stated the web rule unconditionally and
 dead-ended at its first write.
 
 ## The pipeline's identity

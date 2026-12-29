@@ -105,13 +105,17 @@ which knows both URLs.
 ### Middleware stack, in order
 
 1. **Host-header guard.** Any request whose `Host` is not a loopback literal is rejected before
-   the body is read — the DNS-rebinding defense.
+   the body is read — the DNS-rebinding defense. The same step refuses any `chrome-extension://`
+   origin but `COMPANION_EXTENSION_ID`, the ID the `key` in `extension/manifest.json` fixes.
 2. **Body limit.** 250 MB across the request.
-3. **CORS.** Only `chrome-extension://` and localhost origins are granted.
-4. **Token auth.** Every request whose method is not GET, HEAD or OPTIONS requires
-   `X-Birdbrain-Token`, the per-installation secret. Hono applies the guard only to routes
-   registered after it, so register every route below it. GET endpoints are unauthenticated by
-   design and disclosed as such in SECURITY.md.
+3. **CORS.** Only the pinned extension's origin and localhost origins are granted.
+4. **Token auth.** Every request but OPTIONS requires `X-Birdbrain-Token`, reads included. The
+   value is either the app's own token, new at each launch and written to `server-token`, or the
+   token of a session a paired browser opened (`src/main/services/companionPairing.ts`).
+   `TOKENLESS_REQUESTS` lists the exceptions: `/api/status`, which answers a caller with no token only that the app is
+   running, its protocol number and the theme, and the three pairing routes. Hono applies the guard
+   only to routes registered after it, so register every route below it. SECURITY.md states what
+   pairing does and does not stop.
 
 ### Validation order inside the handler
 
@@ -485,11 +489,11 @@ the deletion path with the reason `pipeline-test`, so those chains hold a matchi
   minimum for a repeating alarm — plus once at worker startup, and immediately after the popup
   switches the active case (so highlights and cached counts never lag a case switch by a poll
   interval).
-- The server counts a poll from an extension origin as a heartbeat and reports the extension
-  connected or disconnected to the renderer as that heartbeat appears and lapses.
+- The server counts a poll with a paired browser's token as a heartbeat, because Chrome sends no
+  `Origin` on that request, and reports the extension connected or disconnected to the renderer as that heartbeat appears and lapses.
 - The status response carries what the extension mirrors: active case, session state, capture
-  count, the effective ignored-URL patterns, and the screenshot toggle. The per-installation
-  token is included only for extension and origin-less callers, never for web origins.
+  count, the effective ignored-URL patterns, and the screenshot toggle. No answer carries a token,
+  and a caller without one gets the short answer that the middleware section describes.
 
 ### Badge states
 

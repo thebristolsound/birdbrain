@@ -100,16 +100,15 @@ export async function annotatedCase() {
     return capture.id
   }
 
-  /** Puts this installation and the members named on the Case roster, as its Owner added them. */
-  function share(...members: Array<{ id: string; name: string }>): void {
-    const all = [{ id: getInstallationId(), name: 'Test Operator' }, ...members]
+  /** Puts these people on the Case roster: the first is the Owner, who added the rest in order. */
+  function roster(all: ReadonlyArray<{ id: string; name: string }>): void {
     for (const [index, { id, name }] of all.entries()) {
       const pair = newPair()
       keys.set(id, pair)
       upsertCaseMember({
         caseId,
         installationId: id,
-        publicKeyPem: index === 0 ? getPublicKeyPem() : pair.publicKey,
+        publicKeyPem: id === getInstallationId() ? getPublicKeyPem() : pair.publicKey,
         memberCode: `M${index}`,
         operatorName: name,
         nodeId: `node-${index}`,
@@ -118,6 +117,11 @@ export async function annotatedCase() {
         revokedAtIndex: null
       })
     }
+  }
+
+  /** Puts this installation, as the Owner, and the members named on the Case roster. */
+  function share(...members: Array<{ id: string; name: string }>): void {
+    roster([{ id: getInstallationId(), name: 'Test Operator' }, ...members])
   }
 
   // Signs a row as `author` signs it on its own copy.
@@ -361,6 +365,7 @@ export async function annotatedCase() {
     addCapture,
     deleteCapture: (captureId: string) => lifecycle.delete(captureId),
     share,
+    roster,
     receive,
     receiveNote,
     deletePin,

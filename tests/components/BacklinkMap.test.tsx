@@ -126,14 +126,17 @@ describe('BacklinkMap', () => {
 
   it('opens a note on double-click and does nothing for an entity', () => {
     const { onOpenNote } = renderMap()
+    expect(screen.getByText('Double-click a note to open it.')).toBeTruthy()
     const nodes = screen.getAllByTestId('overview-map-node')
 
     fireEvent.doubleClick(nodes.find((n) => n.dataset.nodeKey === 'note:n1')!)
     expect(onOpenNote).toHaveBeenCalledWith('n1')
 
     onOpenNote.mockClear()
-    fireEvent.doubleClick(nodes.find((n) => n.dataset.nodeKey === 'ent:tag:tag1')!)
-    expect(onOpenNote).not.toHaveBeenCalled()
+    for (const key of ['ent:capture:cap1', 'ent:tag:tag1']) {
+      fireEvent.doubleClick(nodes.find((n) => n.dataset.nodeKey === key)!)
+      expect(onOpenNote).not.toHaveBeenCalled()
+    }
   })
 
   it('ghosts a filtered type instead of removing it', () => {

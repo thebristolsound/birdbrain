@@ -1,7 +1,18 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import Database from 'better-sqlite3'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
@@ -9,8 +20,16 @@ import { createCase, updateCase, listCases } from '@main/services/db/caseRepo'
 import { insertCapture, getCapture, getCaptureTextContent } from '@main/services/db/captureRepo'
 import { AnchorCaseMismatchError } from '@main/services/db/noteRepo'
 import { MentionCaseMismatchError } from '@main/services/db/noteReferenceRepo'
-import { createNote, getNote } from '@main/services/db/noteRepo'
-import { saveAnnotations, upsertPin } from '@main/services/annotations'
+import {
+  collectNotesForCase,
+  createNote,
+  getNote,
+  listShownNotes,
+  searchNotes
+} from '@main/services/db/noteRepo'
+import { createSelector } from '@main/services/db/selectorRepo'
+import { rowVerifiesAsOwn, signLocalRow } from '@main/services/sharing/workingRows'
+import { deletePin, saveAnnotations, upsertPin } from '@main/services/annotations'
 import { addTagToCapture, addTagToNote, createTag } from '@main/services/db/tagRepo'
 import { insertDerivedFile } from '@main/services/db/derivedFileRepo'
 import {
@@ -28,6 +47,10 @@ import {
   findOrphans,
   cleanOrphans,
   exportTableData,
+  backupDatabase,
+  BackupOverDatabaseError,
+  findDriftedNotes,
+  repairDriftedNotes,
   SharedCaseRowError
 } from '@main/services/db/dbAdmin'
 
@@ -640,6 +663,50 @@ describe('dbAdmin', () => {
           /must be a string or NULL/
         )
       })
+
+      // #689: SQLite accepts NULL in a TEXT primary key, and such a row can be neither edited nor
+      // deleted from the table browser.
+      describe('a note with no usable id (#689)', () => {
+        const ids: Array<[string, Record<string, unknown>]> = [
+          ['absent', {}],
+          ['NULL', { id: null }],
+          ['empty', { id: '' }],
+          ['a number', { id: 42 }]
+        ]
+        const cases = ids.flatMap(([name, id]) => [
+          { name: `${name}, with a document`, id, withDoc: true },
+          { name: `${name}, without a document`, id, withDoc: false }
+        ])
+
+        it.each(cases)('refuses an id that is $name, storing nothing', ({ id, withDoc }) => {
+          const data = noteRow('unused', newCase())
+          delete data.id
+          Object.assign(data, id)
+          if (withDoc) data.body_doc = docWith(mentionOf('tag', 'tag-1'))
+
+          expect(() => createRow('notes', data)).toThrow(
+            new Error('notes.id must be a non-empty string')
+          )
+          const count = (table: string) =>
+            getDb().prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()
+          expect(count('notes')).toBe(0)
+          expect(count('note_references')).toBe(0)
+        })
+
+        it('stores no note when its references cannot be written', () => {
+          const caseId = newCase()
+          getDb().exec(`CREATE TRIGGER refuse_references BEFORE INSERT ON note_references
+                        BEGIN SELECT RAISE(ABORT, 'references refused'); END`)
+
+          expect(() =>
+            createRow('notes', {
+              ...noteRow('b-13', caseId),
+              body_doc: docWith(mentionOf('tag', 'tag-1'))
+            })
+          ).toThrow('references refused')
+          expect(anchorRow('b-13')).toBeUndefined()
+        })
+      })
     })
   })
 
@@ -924,6 +991,416 @@ describe('dbAdmin', () => {
 
   // exhibit_tags has no declared primary key since migration 39 (#1512); its
   // row is named by the unique index's columns, author included.
+  describe('backupDatabase (#90)', () => {
+    let dir: string
+    let dbPath: string
+
+    beforeEach(async () => {
+      dir = mkdtempSync(join(tmpdir(), 'bb-db-backup-'))
+      dbPath = join(dir, 'birdbrain.db')
+      closeDatabase()
+      await initDatabase(dbPath)
+      createCase({ name: 'Current' })
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      closeDatabase()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    function caseNamesIn(path: string): unknown[] {
+      const conn = new Database(path, { readonly: true, fileMustExist: true })
+      try {
+        return conn.prepare('SELECT name FROM cases ORDER BY name').pluck().all()
+      } finally {
+        conn.close()
+      }
+    }
+
+    const partials = () => readdirSync(dir).filter((name) => name.includes('.partial'))
+
+    it('replaces a file that is no database, and then an older backup', async () => {
+      const dest = join(dir, 'backup.db')
+      writeFileSync(dest, 'not a database')
+
+      await backupDatabase(dbPath, dest)
+      expect(caseNamesIn(dest)).toEqual(['Current'])
+
+      createCase({ name: 'Later' })
+      await backupDatabase(dbPath, dest)
+      expect(caseNamesIn(dest)).toEqual(['Current', 'Later'])
+      expect(partials()).toEqual([])
+    })
+
+    it('leaves nothing behind when the copy cannot take its name', async () => {
+      const dest = join(dir, 'folder')
+      mkdirSync(dest)
+      writeFileSync(join(dest, 'kept.txt'), 'kept')
+
+      await expect(backupDatabase(dbPath, dest)).rejects.toThrow()
+
+      expect(readFileSync(join(dest, 'kept.txt'), 'utf-8')).toBe('kept')
+      expect(partials()).toEqual([])
+    })
+
+    // The online backup can resolve with nothing copied when its first step finds the source busy.
+    it('keeps the earlier backup when the new copy does not read back', async () => {
+      const dest = join(dir, 'backup.db')
+      await backupDatabase(dbPath, dest)
+      const earlier = readFileSync(dest)
+      const backup = vi.spyOn(getDb(), 'backup').mockImplementation(async (partial) => {
+        new Database(partial).close()
+        return { totalPages: 0, remainingPages: 0 }
+      })
+
+      await expect(backupDatabase(dbPath, dest)).rejects.toThrow('reports schema v0')
+
+      expect(backup).toHaveBeenCalledOnce()
+      expect(readFileSync(dest).equals(earlier)).toBe(true)
+      expect(partials()).toEqual([])
+    })
+
+    it('refuses the open database, a link to it and its log files, and stays whole', async () => {
+      const link = join(dir, 'link.db')
+      symlinkSync(dbPath, link)
+
+      for (const dest of [dbPath, link, `${dbPath}-wal`, `${dbPath}-shm`]) {
+        await expect(backupDatabase(dbPath, dest)).rejects.toBeInstanceOf(BackupOverDatabaseError)
+      }
+      // Had the copy taken the database's name, this would go to a file with no name.
+      createCase({ name: 'After the refusal' })
+      closeDatabase()
+      await initDatabase(dbPath)
+
+      expect(
+        listCases()
+          .map(({ name }) => name)
+          .sort()
+      ).toEqual(['After the refusal', 'Current'])
+      expect(partials()).toEqual([])
+    })
+
+    it('replaces the file a link names, and keeps the link', async () => {
+      const named = join(dir, 'named.db')
+      const link = join(dir, 'link.db')
+      writeFileSync(named, 'an older file')
+      symlinkSync(named, link)
+
+      await backupDatabase(dbPath, link)
+
+      expect(lstatSync(link).isSymbolicLink()).toBe(true)
+      expect(caseNamesIn(named)).toEqual(['Current'])
+      expect(partials()).toEqual([])
+    })
+  })
+
+  describe('notes whose stored text or Mentions drifted (#662)', () => {
+    const NOTHING = { drifted: [], unrepairable: [], inSharedCases: 0 }
+    let dir: string
+    let caseId: string
+
+    beforeEach(() => {
+      // A write in a Shared Case records its version in the Case directory.
+      dir = mkdtempSync(join(tmpdir(), 'bb-db-drift-'))
+      initStorage(dir)
+      caseId = createCase({ name: 'Drift' }).id
+    })
+
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    type Inline = Record<string, unknown>
+    const text = (value: string): Inline => ({ type: 'text', text: value })
+    const mention = (targetType: string, targetId: string, label = ''): Inline => ({
+      type: 'mention',
+      attrs: { targetType, targetId, label }
+    })
+    const docOf = (...paragraphs: Inline[][]): string =>
+      JSON.stringify({
+        type: 'doc',
+        content: paragraphs.map((content) => ({ type: 'paragraph', content }))
+      })
+    const stored = (id: string) =>
+      getDb().prepare('SELECT * FROM notes WHERE id = ?').get(id) as Record<string, unknown>
+    const refs = (id: string) =>
+      getDb().prepare('SELECT * FROM note_references WHERE note_id = ? ORDER BY ord').all(id)
+    const setColumn = (id: string, column: string, value: string | null) =>
+      getDb().prepare(`UPDATE notes SET ${column} = ? WHERE id = ?`).run(value, id)
+    const captureIn = (inCase: string) =>
+      insertCapture({
+        caseId: inCase,
+        url: 'https://example.com',
+        title: 'Page',
+        hash: 'h',
+        timestamp: '2026-01-01T00:00:00.000Z'
+      }).id
+
+    // A Note that says `says` with a tag Mention, and whose stored text and references do not.
+    function driftedNote(inCase = caseId, says = 'What the Note says'): string {
+      const { id } = createNote({
+        caseId: inCase,
+        bodyDoc: docOf([text(says), mention('tag', 't')])
+      })
+      setColumn(id, 'body', 'Old text')
+      getDb().prepare('DELETE FROM note_references WHERE note_id = ?').run(id)
+      return id
+    }
+    const REPAIRED = 'What the Note says#tag'
+
+    // The reference test: literal text in, literal text out.
+    it('rewrites the text, the search index and the references from the document', () => {
+      const selector = createSelector({ caseId, pattern: 'nightjar' })
+      const { id } = createNote({
+        caseId,
+        title: 'Sighting',
+        bodyDoc: docOf(
+          [text('Met '), mention('selector', selector.id, 'nightjar')],
+          [text('Second line')]
+        )
+      })
+      setColumn(id, 'body', 'Old text')
+      getDb().prepare('DELETE FROM note_references WHERE note_id = ?').run(id)
+      const before = stored(id)
+      expect(before.body).toBe('Old text')
+
+      expect(findDriftedNotes()).toEqual({ ...NOTHING, drifted: [{ id, caseId }] })
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 1, casesSkipped: 0 })
+
+      expect(stored(id)).toEqual({ ...before, body: 'Met #nightjar\nSecond line' })
+      expect(refs(id)).toEqual([
+        { note_id: id, ord: 0, target_type: 'selector', target_id: selector.id }
+      ])
+      expect(searchNotes(caseId, 'nightjar').map((note) => note.id)).toEqual([id])
+      expect(searchNotes(caseId, 'Old')).toEqual([])
+      // What notes.md prints, and what an archive writes.
+      expect(listShownNotes(caseId).map((note) => note.body)).toEqual([
+        'Met #nightjar\nSecond line'
+      ])
+      expect(collectNotesForCase(caseId).map((note) => note.body)).toEqual([
+        'Met #nightjar\nSecond line'
+      ])
+      expect(findDriftedNotes()).toEqual(NOTHING)
+    })
+
+    it('lists and repairs a Note whose references alone differ', () => {
+      const missing = createNote({ caseId, bodyDoc: docOf([mention('tag', 'a')]) }).id
+      const reordered = createNote({
+        caseId,
+        bodyDoc: docOf([mention('tag', 'a'), mention('tag', 'b')])
+      }).id
+      const leftOver = createNote({ caseId, body: 'Plain text' }).id
+      const db = getDb()
+      db.prepare('DELETE FROM note_references WHERE note_id = ?').run(missing)
+      db.prepare("UPDATE note_references SET target_id = 'c' WHERE note_id = ? AND ord = 1").run(
+        reordered
+      )
+      db.prepare("INSERT INTO note_references VALUES (?, 0, 'tag', 'gone')").run(leftOver)
+
+      expect(findDriftedNotes().drifted.map(({ id }) => id)).toEqual([missing, reordered, leftOver])
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 3, casesSkipped: 0 })
+
+      expect(refs(missing)).toHaveLength(1)
+      expect(refs(reordered)).toMatchObject([{ target_id: 'a' }, { target_id: 'b' }])
+      expect(refs(leftOver)).toEqual([])
+      expect(stored(leftOver).body).toBe('Plain text')
+      expect(findDriftedNotes()).toEqual(NOTHING)
+    })
+
+    it('lists no Note that agrees, and writes nothing while it checks', () => {
+      createNote({ caseId, bodyDoc: docOf([text('Agrees '), mention('tag', 't')]) })
+      createNote({ caseId, body: 'Plain text' })
+      const empty = createNote({ caseId, body: 'Plain text, empty document' }).id
+      setColumn(empty, 'body_doc', '')
+      const changes = () => getDb().prepare('SELECT total_changes()').pluck().get()
+
+      const agreeing = changes()
+      expect(findDriftedNotes()).toEqual(NOTHING)
+      expect(changes()).toBe(agreeing)
+
+      driftedNote()
+      const drifted = changes()
+      expect(findDriftedNotes().drifted).toHaveLength(1)
+      expect(changes()).toBe(drifted)
+    })
+
+    it.each([
+      ['an unreadable document', () => '{not json'],
+      [
+        'a Mention of another Case’s Capture',
+        () => docOf([mention('capture', captureIn(createCase({ name: 'Elsewhere' }).id))])
+      ]
+    ])('leaves a Case that holds %s, and repairs the others', (_name, badDoc) => {
+      const blocked = driftedNote()
+      const bad = createNote({ caseId, body: 'Kept' }).id
+      setColumn(bad, 'body_doc', badDoc())
+      const otherCase = createCase({ name: 'Other' }).id
+      const repaired = driftedNote(otherCase)
+      // Nothing to repair here, so it is not counted as left unchanged.
+      const quietCase = createCase({ name: 'Quiet' }).id
+      const quiet = createNote({ caseId: quietCase, body: 'Quiet' }).id
+      setColumn(quiet, 'body_doc', '{not json')
+      const before = [stored(blocked), stored(bad), refs(blocked), refs(bad)]
+
+      expect(findDriftedNotes()).toEqual({
+        drifted: [
+          { id: blocked, caseId },
+          { id: repaired, caseId: otherCase }
+        ],
+        unrepairable: [
+          { id: bad, caseId },
+          { id: quiet, caseId: quietCase }
+        ],
+        inSharedCases: 0
+      })
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 1, casesSkipped: 1 })
+
+      expect([stored(blocked), stored(bad), refs(blocked), refs(bad)]).toEqual(before)
+      expect(stored(repaired).body).toBe(REPAIRED)
+      expect(refs(repaired)).toHaveLength(1)
+    })
+
+    // The rebuild of the Case reads deleted Notes too, and the check does not list them.
+    it('leaves a Case whose deleted Note cannot be read, and counts it', () => {
+      const blocked = driftedNote()
+      const deleted = createNote({ caseId, body: 'Deleted' }).id
+      getDb()
+        .prepare("UPDATE notes SET body_doc = '{not json', deleted_at = 'x' WHERE id = ?")
+        .run(deleted)
+
+      expect(findDriftedNotes()).toEqual({ ...NOTHING, drifted: [{ id: blocked, caseId }] })
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 0, casesSkipped: 1 })
+      expect(stored(blocked).body).toBe('Old text')
+      expect(refs(blocked)).toEqual([])
+    })
+
+    it('reports a Note with no id, leaves it, and repairs the rest of its Case', () => {
+      const id = driftedNote()
+      getDb()
+        .prepare(
+          `INSERT INTO notes (id, case_id, title, body, body_doc, created_at, updated_at)
+           VALUES (NULL, ?, 'No id', 'Kept', ?, 'x', 'x')`
+        )
+        .run(caseId, docOf([mention('tag', 't')]))
+      const noId = () => getDb().prepare('SELECT * FROM notes WHERE id IS NULL').all()
+      const before = noId()
+
+      expect(findDriftedNotes()).toEqual({
+        ...NOTHING,
+        drifted: [{ id, caseId }],
+        unrepairable: [{ id: null, caseId }]
+      })
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 1, casesSkipped: 0 })
+      expect(noId()).toEqual(before)
+      expect(stored(id).body).toBe(REPAIRED)
+    })
+
+    it('counts the Notes of a Shared Case and leaves them, and skips other authors’ rows', () => {
+      const sharedCase = createCase({ name: 'Shared' }).id
+      const inShared = driftedNote(sharedCase)
+      const unreadable = createNote({ caseId: sharedCase, body: 'Kept' }).id
+      setColumn(unreadable, 'body_doc', '{not json')
+      getDb().prepare("UPDATE cases SET shared_at = 'x' WHERE id = ?").run(sharedCase)
+      const other = driftedNote()
+      setColumn(other, 'author_installation_id', 'another-member')
+      const before = [stored(inShared), stored(unreadable), stored(other)]
+
+      expect(findDriftedNotes()).toEqual({ ...NOTHING, inSharedCases: 2 })
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 0, casesSkipped: 0 })
+
+      // The other author's row stays, and its Case's references are written from the documents.
+      const own = driftedNote()
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 1, casesSkipped: 0 })
+      expect(stored(own).body).toBe(REPAIRED)
+      expect([stored(inShared), stored(unreadable), stored(other)]).toEqual(before)
+      expect(refs(inShared)).toEqual([])
+      expect(refs(other)).toHaveLength(1)
+    })
+
+    it('leaves a deleted Note out of the check and its text alone', () => {
+      const deleted = driftedNote()
+      getDb().prepare("UPDATE notes SET deleted_at = 'x' WHERE id = ?").run(deleted)
+
+      expect(findDriftedNotes()).toEqual(NOTHING)
+      driftedNote()
+      repairDriftedNotes()
+      expect(stored(deleted).body).toBe('Old text')
+    })
+
+    it('rolls a Case back when a write in it fails, keeping the Cases already repaired', () => {
+      const first = driftedNote()
+      const secondCase = createCase({ name: 'Second' }).id
+      const second = driftedNote(secondCase, 'Refused')
+      getDb().exec(`CREATE TRIGGER refuse_references BEFORE INSERT ON note_references
+                    WHEN new.note_id = '${second}'
+                    BEGIN SELECT RAISE(ABORT, 'references refused'); END`)
+
+      expect(() => repairDriftedNotes()).toThrow('references refused')
+
+      expect(stored(first).body).toBe(REPAIRED)
+      expect(stored(second).body).toBe('Old text')
+    })
+
+    it('signs a Note again only when its signature verified', () => {
+      const signed = driftedNote()
+      const { version } = signLocalRow('notes', { id: signed })
+      const stale = createNote({ caseId, bodyDoc: docOf([text('Signed before the drift')]) }).id
+      signLocalRow('notes', { id: stale })
+      setColumn(stale, 'body', 'Old text')
+      const unsigned = driftedNote()
+      setColumn(unsigned, 'row_signature', null)
+      const signature = ({ version, row_signature }: Record<string, unknown>) => ({
+        version,
+        row_signature
+      })
+      const before = [signature(stored(stale)), signature(stored(unsigned))]
+      expect(rowVerifiesAsOwn('notes', { id: signed })).toBe(true)
+      expect(rowVerifiesAsOwn('notes', { id: stale })).toBe(false)
+      expect(before[1].row_signature).toBeNull()
+
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 3, casesSkipped: 0 })
+
+      expect(stored(signed).body).toBe(REPAIRED)
+      expect(rowVerifiesAsOwn('notes', { id: signed })).toBe(true)
+      expect(stored(signed).version).toBeGreaterThan(version)
+      expect(stored(stale).body).toBe('Signed before the drift')
+      expect([signature(stored(stale)), signature(stored(unsigned))]).toEqual(before)
+    })
+
+    // A pin's copy with other text can be an edit an older release made, which nothing settles.
+    it('writes the text to a pin’s copy only when that copy held the Note’s old text', () => {
+      const captureId = captureIn(caseId)
+      const pin = (body: string) =>
+        upsertPin({ captureId, body: '', bodyDoc: docOf([text(body)]) }).id
+      const same = pin('Pin one')
+      const edited = pin('Pin two')
+      const removed = pin('Pin three')
+      const setCopy = getDb().prepare('UPDATE annotation_pins SET body = ? WHERE id = ?')
+      for (const id of [same, edited, removed]) setColumn(id, 'body', 'Old text')
+      setCopy.run('Old text', same)
+      setCopy.run('Edited in an older release', edited)
+      signLocalRow('annotation_pins', { id: same })
+      deletePin(removed)
+      setCopy.run('Old text', removed)
+      setColumn(removed, 'deleted_at', null)
+      const copy = (id: string) =>
+        getDb().prepare('SELECT body FROM annotation_pins WHERE id = ?').pluck().get(id)
+
+      expect(repairDriftedNotes()).toEqual({ notesRepaired: 3, casesSkipped: 0 })
+
+      expect([same, edited, removed].map((id) => stored(id).body)).toEqual([
+        'Pin one',
+        'Pin two',
+        'Pin three'
+      ])
+      expect(copy(same)).toBe('Pin one')
+      expect(rowVerifiesAsOwn('annotation_pins', { id: same })).toBe(true)
+      expect(copy(edited)).toBe('Edited in an older release')
+      expect(copy(removed)).toBe('Old text')
+    })
+  })
+
   describe('exhibit_tags row key', () => {
     let captureId: string
     let tagId: string

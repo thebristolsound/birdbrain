@@ -173,7 +173,7 @@ function EmptyPane({ captureId }: { captureId: string }) {
 
   if (result && !lookup.isFetching) {
     return result.snapshots.length === 0
-      ? 'No archive.org snapshots found for this URL.'
+      ? 'archive.org listed no successful snapshot of this URL.'
       : 'Choose a snapshot from the list to compare.'
   }
 
@@ -195,12 +195,10 @@ function EmptyPane({ captureId }: { captureId: string }) {
 const NO_STORED_PAGE = 'No stored page archive available'
 
 // The stored side of the comparison. Both formats go through an evidence viewer on
-// a no-network partition: MHTML through MhtmlViewer, the pre-v11 HTML format through
-// LegacyHtmlViewer, which replaced the Page tab's sandboxed srcDoc frame in #906.
-// The timing is what made this mount the worse of the two: it renders when the
-// operator opens the Wayback tab, before they have asked for any archive.org
-// lookup, so a subresource fetched from it would be a disclosure the panel's own
-// consent model says has not happened yet.
+// a no-network partition (ADR-0068): MHTML through MhtmlViewer, the pre-v11 HTML
+// format through LegacyHtmlViewer, which replaced the Page tab's sandboxed srcDoc
+// frame in #906. This pane renders when the operator opens the Wayback tab, before
+// they have asked for any archive.org lookup.
 function CapturePane({ capture }: { capture: Capture }) {
   if (capture.format === 'mhtml')
     // A link click here would move the selection and swap out the page being compared.

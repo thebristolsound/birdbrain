@@ -7,6 +7,7 @@ import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import type { RecaptureService } from '@main/services/recapture'
 import type { UpdaterService } from '@main/services/updater'
 import type { SessionService } from '@main/services/session'
+import { createPairingService, type PairingService } from '@main/services/companionPairing'
 import type { SharingService } from '@main/services/sharing/sharingService'
 import {
   createLaunchedBrowserService,
@@ -26,6 +27,7 @@ import {
   type PopOutWindowControls
 } from '@main/ipc/launchedBrowserHandlers'
 import { noteHandlers } from '@main/ipc/noteHandlers'
+import { pairingHandlers } from '@main/ipc/pairingHandlers'
 import { recaptureHandlers } from '@main/ipc/recaptureHandlers'
 import { createRevealFiles } from '@main/ipc/revealFiles'
 import { selectorHandlers } from '@main/ipc/selectorHandlers'
@@ -43,6 +45,9 @@ export function registerIpcHandlers(deps: {
   recaptureService: RecaptureService
   updaterService: UpdaterService
   sessionService: SessionService
+  // Pairing with the browser extension (#2379). The app passes the one the Capture Server uses.
+  // Optional so tests can register the handlers without one.
+  pairing?: PairingService
   // The launched browser (#1831). Optional so tests can register the handlers without one. The
   // app passes the one wired to the session service's end hook; one made here is not wired to it.
   launchedBrowser?: LaunchedBrowserService
@@ -89,6 +94,7 @@ export function registerIpcHandlers(deps: {
 
   registerHandlers(caseHandlers({ dialog, sessionService, remember: revealFiles.remember }))
   registerHandlers(sessionHandlers({ sessionService }))
+  registerHandlers(pairingHandlers({ pairing: deps.pairing ?? createPairingService() }))
   registerHandlers(
     launchedBrowserHandlers({
       dialog,

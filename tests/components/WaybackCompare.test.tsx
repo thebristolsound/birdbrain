@@ -199,7 +199,9 @@ describe('WaybackCompare', () => {
     fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
 
     await waitFor(() => expect(screen.queryByTestId('wayback-compare-lookup')).toBeNull())
-    expect(screen.getAllByText('No archive.org snapshots found for this URL.')).toHaveLength(2)
+    expect(
+      screen.getAllByText('archive.org listed no successful snapshot of this URL.')
+    ).toHaveLength(2)
   })
 
   it('keeps the button after a failed lookup so it can be run again', async () => {
@@ -236,7 +238,9 @@ describe('WaybackCompare', () => {
 
     fireEvent.click(screen.getByTestId('wayback-compare-lookup'))
 
-    expect(await screen.findByText('No archive.org snapshots found for this URL.')).toBeDefined()
+    expect(
+      await screen.findByText('archive.org listed no successful snapshot of this URL.')
+    ).toBeDefined()
     expect(screen.queryByTestId('wayback-compare-lookup')).toBeNull()
   })
 

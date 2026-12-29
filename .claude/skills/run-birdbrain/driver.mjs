@@ -190,9 +190,10 @@ const COMMANDS = {
     need()
     if (!caseId) throw new Error('run new-case first')
     slug = slug || `page-${Date.now()}`
+    // No route hands out the app's own token, so it is read from its file.
+    const token = fs.readFileSync(path.join(userData, 'server-token'), 'utf-8').trim()
     const result = await page.evaluate(
-      async ({ base, caseId, slug }) => {
-        const { serverToken } = await (await fetch(`${base}/api/status`)).json()
+      async ({ base, caseId, slug, token }) => {
         const form = new FormData()
         form.append('source', 'manual')
         form.append('caseId', caseId)
@@ -224,11 +225,11 @@ const COMMANDS = {
         const r = await fetch(`${base}/api/captures`, {
           method: 'POST',
           body: form,
-          headers: { 'X-Birdbrain-Token': serverToken }
+          headers: { 'X-Birdbrain-Token': token }
         })
         return r.json()
       },
-      { base: SERVER, caseId, slug }
+      { base: SERVER, caseId, slug, token }
     )
     console.log(JSON.stringify(result))
   },

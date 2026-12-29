@@ -11,6 +11,7 @@ import {
 const mutant = (outcome: string, line = 3) => ({
   path: 'src/a.ts',
   line,
+  column: 5,
   start: 0,
   end: 3,
   original: '===',
@@ -21,6 +22,13 @@ const mutant = (outcome: string, line = 3) => ({
 })
 
 const header = { commit: 'c0ffee', base: 'ba5e', e2e: [] }
+
+const mutationReport = (results: ReturnType<typeof mutant>[]) =>
+  renderMarkdown({
+    ...header,
+    revert: null,
+    mutation: { candidates: results.length, selected: results.length, results, files: [] }
+  })
 
 describe('renderMarkdown', () => {
   it('lists the tests that pass without the change and the mutants that survived', () => {
@@ -64,7 +72,7 @@ describe('renderMarkdown', () => {
     )
     expect(markdown).toContain(
       '| Location | Mutation | Test files run |\n| --- | --- | --- |\n' +
-        '| `src/a.ts:3` | replaced `===` with `!==` | 4 |'
+        '| `src/a.ts:3:5` | replaced `===` with `!==` | 4 |'
     )
     expect(markdown).toContain('No unit test imports: `src/b.ts`.')
     expect(markdown).toContain(
@@ -99,12 +107,55 @@ describe('renderMarkdown', () => {
       }
     })
     expect(markdown).not.toContain('| Test |')
-    expect(markdown).not.toContain('| Location |')
+    expect(markdown).not.toContain('Test files run')
     expect(markdown).not.toContain('fail at HEAD')
     expect(markdown).not.toContain('time budget')
     expect(markdown).not.toContain('No unit test imports')
     expect(markdown).not.toContain('fail before any mutation')
     expect(markdown).toContain('Not probed: `e2e/a.spec.ts`.')
+  })
+
+  it('lists every mutant that did not survive, with its edit and outcome', () => {
+    const markdown = mutationReport([
+      mutant('survived', 1),
+      mutant('killed', 2),
+      mutant('timeout', 3),
+      mutant('not-run', 4),
+      mutant('skipped', 5),
+      mutant('no-tests', 6)
+    ])
+    const list = markdown.slice(
+      markdown.indexOf('\n<details>') + 1,
+      markdown.indexOf('</details>') + '</details>'.length
+    )
+    expect(list).toBe(
+      [
+        '<details>',
+        '<summary>The other 5 mutant(s) and what became of each</summary>',
+        '',
+        '| Location | Mutation | Outcome |',
+        '| --- | --- | --- |',
+        '| `src/a.ts:2:5` | replaced `===` with `!==` | caught |',
+        '| `src/a.ts:3:5` | replaced `===` with `!==` | caught, the tests timed out |',
+        '| `src/a.ts:4:5` | replaced `===` with `!==` | not run for time |',
+        '| `src/a.ts:5:5` | replaced `===` with `!==` | skipped, the tests fail before any mutation |',
+        '| `src/a.ts:6:5` | replaced `===` with `!==` | skipped, no unit test imports the file |',
+        '',
+        '</details>'
+      ].join('\n')
+    )
+  })
+
+  it('has no list of other mutants when every one survived', () => {
+    const markdown = mutationReport([mutant('survived')])
+    expect(markdown).toContain('Test files run')
+    expect(markdown).not.toContain('<details>')
+  })
+
+  it('escapes a pipe in a caught mutant, so the row keeps its cells', () => {
+    expect(mutationReport([{ ...mutant('killed'), original: '||', replacement: '&&' }])).toContain(
+      '| `src/a.ts:3:5` | replaced `\\|\\|` with `&&` | caught |'
+    )
   })
 
   it('has no end-to-end section when no spec changed', () => {

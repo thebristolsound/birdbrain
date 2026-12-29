@@ -47,6 +47,7 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { NO_ANNOTATIONS } from '../renderer/annotationSummary'
+import { NO_CONTENTS } from '../renderer/exportContents'
 import { AR, JO, members, sync } from './sharingFixtures'
 import { isDisabledItem, nextTurn, press } from './menuKeys'
 import { exportIconSelector } from './exportIcon'
@@ -93,7 +94,8 @@ const QUIET_PREFLIGHT: ExportDialogPreflight = {
   pendingCaptureCount: 0,
   noneCaptureCount: 0,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
-  annotations: NO_ANNOTATIONS
+  annotations: NO_ANNOTATIONS,
+  contents: NO_CONTENTS
 }
 
 function setup(reads: Reads = {}) {

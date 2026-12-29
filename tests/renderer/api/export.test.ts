@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import type { ExportDialogPreflight, ExportOptions } from '@shared/types'
 import { fakeBridge } from '../fakeBridge'
 import { NO_ANNOTATIONS } from '../annotationSummary'
+import { NO_CONTENTS } from '../exportContents'
 import {
   exportPreflightQueryOptions,
   generateExportMutationOptions
@@ -24,7 +25,8 @@ describe('exportPreflightQueryOptions', () => {
         count: 1,
         sites: [{ site: 'ferrylog.example', count: 1 }]
       },
-      annotations: NO_ANNOTATIONS
+      annotations: NO_ANNOTATIONS,
+      contents: NO_CONTENTS
     } satisfies ExportDialogPreflight
     const preflight = vi.fn(async () => summary)
     fakeBridge({ export: { preflight } })

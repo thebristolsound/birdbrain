@@ -154,9 +154,15 @@ interface Problem {
 }
 
 // Why the Case is not wholly in `next`, or null when it is or has nothing stored.
-async function problemWith(caseId: string, current: string, next: string): Promise<Problem | null> {
+// With `next` the folder in use itself, only a Case that has no files there is a problem.
+async function problemWith(
+  caseId: string,
+  current: string,
+  next: string,
+  isInUse: boolean
+): Promise<Problem | null> {
   const [held, copy] = [join(current, caseId), join(next, caseId)]
-  if (await isFolder(held)) {
+  if (!isInUse && (await isFolder(held))) {
     if (!(await isFolder(copy))) return { remedy: 'copy', text: 'not in the new folder' }
     const different = await firstDifference(held, copy)
     if (!different) return null
@@ -172,7 +178,7 @@ async function problemWith(caseId: string, current: string, next: string): Promi
   if (!hasStoredRecord(caseId) || isPipelineSelfTestResidue(caseId)) return null
   // Nothing in use to compare with, so an empty folder is no sign of a copy.
   if ((await isFolder(copy)) && (await entriesOf(copy)).length > 0) return null
-  return { remedy: 'find', text: 'in neither folder' }
+  return { remedy: 'find', text: isInUse ? 'not in the new folder' : 'in neither folder' }
 }
 
 // Whether both paths lead to one folder, by a link too. A `next` that is not there yet is
@@ -183,26 +189,40 @@ async function isSameFolder(current: string, next: string): Promise<boolean> {
   return (await read(current, realpath(current))) === (await read(next, realpath(next)))
 }
 
+// Whether the start fell back to another folder, because `configured` did not open. A folder that
+// cannot be read is not the one in use.
+async function isNotOpen(current: string, configured: string): Promise<boolean> {
+  return !(await isSameFolder(current, configured).catch(() => false))
+}
+
 /**
  * Resolves when `next` can be the storage folder: with true when it is the one in use, with false
  * when it is another that holds every Case folder of the one in use, archived Cases included.
  * Throws a `StorageFolderRefusal` otherwise, naming each Case that is not there. A folder counts
  * as there when it has every file of the current one at the same size, and the record files
  * with the same bytes.
+ *
+ * `configured` is the folder that Settings names. When the start could not open it and fell back
+ * to another, its Cases are not in the folder in use, so that one is checked for them too.
  */
-export async function checkStorageFolder(next: string): Promise<boolean> {
+export async function checkStorageFolder(
+  next: string,
+  configured = getStorageRoot()
+): Promise<boolean> {
   const current = getStorageRoot()
-  if (await isSameFolder(current, next)) return true
+  const isInUse = await isSameFolder(current, next)
+  const fellBack = await isNotOpen(current, configured)
+  if (isInUse && !fellBack) return true
   if (await statOrNull(next)) await entriesOf(next)
 
   const cases = listAllCases()
-  if (cases.length === 0) return false
+  if (cases.length === 0) return isInUse
   // A drive that went away would otherwise read as Cases that have no folder.
   await entriesOf(current)
 
   const missing: Record<Problem['remedy'], string[]> = { copy: [], keep: [], find: [] }
   for (const { id, name } of cases) {
-    const problem = await problemWith(id, current, next)
+    const problem = await problemWith(id, current, next, isInUse)
     if (!problem) continue
     missing[problem.remedy].push(`${name.replace(/\s+/g, ' ').trim()} (${id}): ${problem.text}`)
   }
@@ -211,9 +231,14 @@ export async function checkStorageFolder(next: string): Promise<boolean> {
   const lines = [
     ...list('copy', `Copy these from ${current}, then choose the new folder again:`),
     ...list('keep', 'Do not copy these, because a copy would destroy records. Keep both folders:'),
-    ...list('find', 'Restore the folders of these, or delete the Cases:')
+    ...list(
+      'find',
+      fellBack
+        ? `These can be in ${configured}, which did not open. Connect its drive and restart Birdbrain. If it is lost, restore the folders of these, or delete the Cases:`
+        : 'Restore the folders of these, or delete the Cases:'
+    )
   ]
-  if (lines.length === 0) return false
+  if (lines.length === 0) return isInUse
   throw new StorageFolderRefusal(
     ['The new folder does not hold every Case folder.', ...lines].join('\n'),
     'STORAGE_FOLDER_INCOMPLETE'

@@ -23,7 +23,9 @@ const settings = vi.hoisted(() => ({
   getDefaultSettings: vi.fn(() => ({ storagePath: '/default/captures' }))
 }))
 const { checkStorageFolder, StorageFolderRefusal } = vi.hoisted(() => ({
-  checkStorageFolder: vi.fn<(next: string) => Promise<boolean>>(async () => false),
+  checkStorageFolder: vi.fn<(next: string, configured?: string) => Promise<boolean>>(
+    async () => false
+  ),
   StorageFolderRefusal: class extends Error {
     constructor(
       message: string,
@@ -178,6 +180,7 @@ describe('systemHandlers', () => {
 
   describe('the storage folder check (#2338)', () => {
     const refuseOnce = (): void => {
+      settings.getSettings.mockReturnValueOnce({ storagePath: outDir })
       checkStorageFolder.mockRejectedValueOnce(
         new StorageFolderRefusal('Harbour: not in the new folder', 'STORAGE_FOLDER_INCOMPLETE')
       )
@@ -194,7 +197,7 @@ describe('systemHandlers', () => {
       await expect(
         handlers['settings:update'](caller, { storagePath: '/new', theme: 'light' })
       ).rejects.toMatchObject(refused)
-      expect(checkStorageFolder).toHaveBeenCalledWith('/new')
+      expect(checkStorageFolder).toHaveBeenCalledWith('/new', outDir)
       expect(settings.updateSettings).not.toHaveBeenCalled()
       expect(updaterService.applySettingsChange).not.toHaveBeenCalled()
     })
@@ -205,7 +208,7 @@ describe('systemHandlers', () => {
       await expect((async () => handlers['settings:reset'](caller))()).rejects.toMatchObject(
         refused
       )
-      expect(checkStorageFolder).toHaveBeenCalledWith('/default/captures')
+      expect(checkStorageFolder).toHaveBeenCalledWith('/default/captures', outDir)
       expect(settings.resetSettings).not.toHaveBeenCalled()
       expect(updaterService.applySettingsChange).not.toHaveBeenCalled()
     })
@@ -251,7 +254,7 @@ describe('systemHandlers', () => {
       const { handlers } = setup()
       settings.getSettings.mockReturnValueOnce({ storagePath: outDir })
       await handlers['settings:update'](caller, { storagePath: '' })
-      expect(checkStorageFolder).toHaveBeenCalledWith('/default/captures')
+      expect(checkStorageFolder).toHaveBeenCalledWith('/default/captures', outDir)
     })
 
     it('does not run for an update that names no folder', async () => {
@@ -276,6 +279,7 @@ describe('systemHandlers', () => {
 
     it('does not report another error as a refusal', async () => {
       const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: outDir })
       checkStorageFolder.mockRejectedValueOnce(new Error('database is closed'))
       await expect(
         handlers['settings:update'](caller, { storagePath: '/new' })

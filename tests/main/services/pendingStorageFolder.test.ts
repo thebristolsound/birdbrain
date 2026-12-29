@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -15,7 +23,8 @@ vi.mock('@main/services/settings', async (importOriginal) => {
 })
 
 import { closeDatabase, initDatabase } from '@main/services/db/core'
-import { createCase } from '@main/services/db/caseRepo'
+import { createCase, deleteCase } from '@main/services/db/caseRepo'
+import { insertCapture } from '@main/services/db/captureRepo'
 import { chooseStorageFolder, openPendingStorageFolder } from '@main/services/pendingStorageFolder'
 import {
   getSettings,
@@ -35,6 +44,17 @@ let caseId: string
 const settingsFile = (): string => join(dir, 'settings.json')
 const stored = (): Record<string, unknown> =>
   JSON.parse(readFileSync(settingsFile(), 'utf-8')) as Record<string, unknown>
+
+function captureRow(): void {
+  insertCapture({
+    caseId,
+    url: 'https://harbour.example.org/',
+    title: 'Harbour',
+    hash: 'c'.repeat(64),
+    timestamp: '2026-05-01T10:00:00.000Z',
+    format: 'mhtml'
+  })
+}
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'birdbrain-pending-folder-'))
@@ -78,6 +98,55 @@ describe('chooseStorageFolder', () => {
     expect(await chooseStorageFolder(next)).toEqual({
       storagePath: current,
       pendingStoragePath: next
+    })
+  })
+
+  // The Case is on a drive that was not connected, and the start fell back to the default folder.
+  describe('after a start that fell back to the default folder', () => {
+    let drive: string
+
+    beforeEach(() => {
+      drive = join(dir, 'unplugged')
+      updateSettings({ storagePath: drive })
+      captureRow()
+      rmSync(join(current, caseId), { recursive: true })
+    })
+
+    it('refuses the folder in use while it lacks a Case that stored something', async () => {
+      const answer = await chooseStorageFolder(current).catch((err: unknown) => err)
+      expect(answer).toMatchObject({ code: 'STORAGE_FOLDER_INCOMPLETE' })
+      const [, advice, ...cases] = (answer as Error).message.split('\n')
+      expect(advice).toContain(`These can be in ${drive}, which did not open. Connect its drive`)
+      expect(cases).toEqual([`Harbour (${caseId}): not in the new folder`])
+    })
+
+    it('says where the Case can be when another folder lacks it too', async () => {
+      const answer = await chooseStorageFolder(join(dir, 'empty')).catch((err: unknown) => err)
+      const [, advice, ...cases] = (answer as Error).message.split('\n')
+      expect(advice).toContain(`These can be in ${drive}`)
+      expect(cases).toEqual([`Harbour (${caseId}): in neither folder`])
+    })
+
+    it('takes the folder in use once it holds the Case, or when there is no Case', async () => {
+      const taken = { storagePath: current, pendingStoragePath: '' }
+      cpSync(join(next, caseId), join(current, caseId), { recursive: true })
+      expect(await chooseStorageFolder(current)).toEqual(taken)
+
+      rmSync(join(current, caseId), { recursive: true })
+      deleteCase(caseId)
+      expect(await chooseStorageFolder(current)).toEqual(taken)
+    })
+  })
+
+  // The configured path is a link to the folder in use, so nothing was left behind.
+  it('takes the folder in use when the configured path is a link to it', async () => {
+    symlinkSync(current, join(dir, 'link'))
+    updateSettings({ storagePath: join(dir, 'link') })
+    rmSync(join(current, caseId), { recursive: true })
+    captureRow()
+    expect(await chooseStorageFolder(current)).toEqual({
+      storagePath: current,
+      pendingStoragePath: ''
     })
   })
 

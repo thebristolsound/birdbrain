@@ -18,11 +18,15 @@ function isFolderInUse(configured: string): boolean {
 }
 
 // The settings that choosing `path` leads to. Throws a `StorageFolderRefusal` when the folder
-// lacks a Case folder of the one in use.
+// lacks a Case folder of the one in use, or when Cases can be in a configured folder that did not
+// open: to replace that setting would leave them behind.
 export async function chooseStorageFolder(path: string): Promise<StorageFolders> {
   const next = path || getDefaultSettings().storagePath
-  if (await checkStorageFolder(next)) return { storagePath: path, pendingStoragePath: '' }
   const { storagePath } = getSettings()
+  const configured = storagePath || getDefaultSettings().storagePath
+  if (await checkStorageFolder(next, configured)) {
+    return { storagePath: path, pendingStoragePath: '' }
+  }
   return {
     // When the configured folder did not open, startup fell back to another. The check compared
     // with that one, so the next start has to open it to compare again.

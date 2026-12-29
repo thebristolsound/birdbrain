@@ -125,3 +125,33 @@ describe('the tool report import rule', () => {
     ])
   })
 })
+
+describe('the rule against unresolved imports', () => {
+  it('refuses an import that resolves to nothing, and reads aliases and exports maps', () => {
+    const root = tree({
+      ...CLEAN,
+      'node_modules/mapped/package.json': JSON.stringify({
+        name: 'mapped',
+        exports: { './sub': './dist/sub.js', './types': { types: './types.d.ts' } }
+      }),
+      'node_modules/mapped/dist/sub.js': 'export const sub = 1\n',
+      'node_modules/mapped/types.d.ts': 'export type Mapped = 1\n',
+      'src/shared/resolved.ts':
+        "import type { Mapped } from 'mapped/types'\nimport { sub } from 'mapped/sub'\nimport { thing } from '@shared/thing'\nexport const used: Mapped[] = [sub, thing]\n",
+      'src/shared/unresolved.ts': "import { gone } from '@nosuch/alias'\nexport const used = gone\n"
+    })
+    try {
+      const { stdout } = cruise(root, '--output-type', 'json')
+      const { violations } = JSON.parse(stdout).summary as { violations: Violation[] }
+      expect(violations.map(({ rule, from, to }) => [rule, from, to])).toEqual([
+        [
+          { name: 'not-to-unresolvable', severity: 'error' },
+          'src/shared/unresolved.ts',
+          '@nosuch/alias'
+        ]
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

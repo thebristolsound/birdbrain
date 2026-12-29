@@ -109,12 +109,14 @@ function asTransportError(err: unknown): unknown {
 }
 
 // A handshake rejects with the QUIC error's display text, not the debug text
-// above. Probed on 1.2.0: a peer that went silent, a peer that closed, and a
-// peer whose ALPN is not this one's.
+// above. Probed on 1.2.0 and 2.0.0: a peer that went silent, a peer that
+// closed, and a peer whose ALPN is not this one's, which reads as the third
+// shape when the peer runs 1.2.0 and as the fourth when it runs 2.0.0.
 const HANDSHAKE_FAILURES: ReadonlyArray<[RegExp, TransportFailure]> = [
   [/^timed out$/, 'TIMED_OUT'],
   [/^aborted by peer: /, 'CONNECTION_CLOSED'],
-  [/^TransportError\(/, 'CONNECTION_LOST']
+  [/^TransportError\(/, 'CONNECTION_LOST'],
+  [/^the cryptographic handshake failed: /, 'CONNECTION_LOST']
 ]
 
 function handshakeFailure(err: unknown): TransportError {

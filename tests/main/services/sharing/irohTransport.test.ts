@@ -228,8 +228,9 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
     for (const t of [...dialers, listener]) await t.close()
   })
 
-  // The messages are the ones @number0/iroh 1.2.0 rejected an incoming
-  // connection with, and one it has not been seen to use.
+  // The messages are the ones @number0/iroh 1.2.0 and 2.0.0 rejected an
+  // incoming connection with, and one neither has been seen to use. The wrong
+  // ALPN reads as the third from a 1.2.0 peer and the fourth from a 2.0.0 one.
   it.each([
     ['timed out', 'TIMED_OUT'],
     [
@@ -240,6 +241,10 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
     [
       'TransportError(Error { code: Code::crypto(78), frame: None, reason: "peer doesn\'t ' +
         'support any known protocol", crypto: Some(NoApplicationProtocol) })',
+      'CONNECTION_LOST'
+    ],
+    [
+      "the cryptographic handshake failed: error 120: peer doesn't support any known protocol",
       'CONNECTION_LOST'
     ],
     ['something new', 'TRANSPORT_FAILED']

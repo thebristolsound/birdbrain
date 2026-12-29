@@ -55,8 +55,9 @@ A ticket that proposes a write by an AI client has to bring all of these:
    `VERIFY.md` in an Evidence Package have to handle the new entry before any build writes one. The
    entry takes a new schema number, so that an older verifier reports it as too new to read, not as
    a broken chain. ADR-0030 set the same order for the Persona fields.
-4. **Corrected public claims.** The docs site says that the server only reads, and that page changes
-   together with the behavior.
+4. **Corrected public claims.** Two docs site pages say that the server only reads and cannot sign:
+   `website/content/docs/mcp.mdx`, and "Integrations and APIs" in
+   `website/content/docs/architecture.mdx`. Both change together with the behavior.
 
 ## Not decided here
 

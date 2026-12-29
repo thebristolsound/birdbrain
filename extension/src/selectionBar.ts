@@ -515,9 +515,10 @@ function selectionOf(doc: Document): Selection | null | undefined {
 }
 
 function shadowRootOf(element: Element): ShadowRoot | null | undefined {
-  return (
-    element.shadowRoot ?? (isHtml(element) ? chrome.dom?.openOrClosedShadowRoot(element) : null)
-  )
+  // A form reports its controls named "shadowRoot" here, so what is read is not always a root.
+  const own = element.shadowRoot
+  if (own && isShadowRoot(own)) return own
+  return isHtml(element) ? chrome.dom?.openOrClosedShadowRoot(element) : null
 }
 
 function shadowRootsUnder(root: Document | ShadowRoot, found: ShadowRoot[] = []): ShadowRoot[] {

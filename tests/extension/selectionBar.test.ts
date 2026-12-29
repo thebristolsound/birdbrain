@@ -2579,6 +2579,32 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       ])
     })
 
+    // A form answers with its own controls for the names they carry, so a page can put anything
+    // where the walk looks for a shadow root. jsdom's forms do not, so the test does.
+    describe.each([1, 2])('with a form that has %i controls named "shadowRoot"', (count) => {
+      it.each(['the page', 'a frame'])('still clears %s and puts it back', (where) => {
+        const frame = addFrame(document, '<p>Framed passage</p>').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        const form = doc.body.appendChild(doc.createElement('form'))
+        form.innerHTML = '<input name="shadowRoot">'.repeat(count)
+        const { elements } = form
+        Object.defineProperty(form, 'shadowRoot', {
+          value: count === 1 ? elements[0] : elements.namedItem('shadowRoot')
+        })
+        expect(form.shadowRoot).not.toBeNull()
+        select(document)
+        select(frame)
+
+        strip()
+        expect([selected(document), selected(frame)]).toEqual(['', ''])
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect([selected(document), selected(frame)]).toEqual(['Report', 'Framed'])
+
+        removeInjectedBirdbrainUi()
+        expect([selected(document), selected(frame)]).toEqual(['', ''])
+      })
+    })
+
     // Chromium moves the focus into an editable area a script selects in only when the frame has
     // the focus. The frame's own focused element is its body in both tests.
     describe('in an editable area the operator has left', () => {

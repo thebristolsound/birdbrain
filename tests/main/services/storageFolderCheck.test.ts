@@ -157,14 +157,7 @@ describe('checkStorageFolder', () => {
     it.each([
       ['another Manifest', 'manifest.jsonl', inUse, original],
       ['another Manifest of the same size', 'manifest.jsonl', inUse, inUse.replace('a1', 'b1')],
-      ['a Manifest that goes on', 'manifest.jsonl', inUse, `${inUse}{"index":1}\n`],
-      ['another chain of a member', 'manifest.m-1.jsonl', inUse, original],
-      [
-        'a later sync state',
-        'sync-state.json',
-        '{"localVersionHighWater":7}\n',
-        '{"localVersionHighWater":8}\n'
-      ]
+      ['another chain of a member', 'manifest.m-1.jsonl', inUse, original]
     ])('does not ask for a copy over %s', async (_name, file, held, other) => {
       const id = storedCase('Harbour')
       writeFileSync(join(current, id, file), held)
@@ -197,6 +190,19 @@ describe('checkStorageFolder', () => {
       }
     )
 
+    it.each([
+      ['a Manifest that goes on', 'manifest.jsonl', '{"index":0}\n{"index":1}\n'],
+      ['a later sync state', 'sync-state.json', '{"localVersionHighWater":8}\n']
+    ])('does not ask for a copy over %s when it lacks a page', async (_name, file, text) => {
+      const id = storedCase('Harbour')
+      copyAll()
+      writeFileSync(join(next, id, file), text)
+      writeFileSync(join(current, id, 'late.mhtml'), 'late page')
+      const { message } = await refusal()
+      expect(message).toContain(keepBoth)
+      expect(message).toContain(`records in ${file}`)
+    })
+
     it('refuses a sync state that it cannot read', async () => {
       const id = storedCase('Harbour')
       copyAll()
@@ -223,6 +229,46 @@ describe('checkStorageFolder', () => {
         'Restore the folders of these, or delete the Cases:',
         `Lost (${lost}): in neither folder`
       ])
+    })
+  })
+
+  // The folder in use is an older copy, so the new one lacks nothing (#2338).
+  describe('a Case that the new folder has later records of', () => {
+    const chain = '{"index":0,"entryHash":"a1"}\n'
+    const longer = `${chain}{"index":1,"entryHash":"a2"}\n`
+
+    it.each([
+      ['a Manifest that goes on', 'manifest.jsonl', chain, longer],
+      ['a chain of a member that goes on', 'manifest.m-1.jsonl', chain, longer],
+      ['the first entries of a member', 'manifest.m-1.jsonl', '', chain],
+      [
+        'a later sync state',
+        'sync-state.json',
+        '{"localVersionHighWater":7}\n',
+        '{"localVersionHighWater":18}\n'
+      ],
+      ['a later member list', 'members.json', '{"members":[]}', '{"members":["m-1"]}'],
+      ['later sync pauses', 'sync-pauses.json', '{"m-1":{}}', '{}']
+    ])('accepts %s, and changes nothing', async (_name, file, held, later) => {
+      const id = storedCase('Harbour')
+      writeFileSync(join(current, id, file), held)
+      copyAll()
+      writeFileSync(join(next, id, file), later)
+      writeFileSync(join(next, id, 'later.mhtml'), 'later page')
+      const before = snapshot()
+
+      expect(await checkStorageFolder(next)).toBe(false)
+      expect(snapshot()).toEqual(before)
+    })
+
+    // An uploaded file is no chain, whatever its name says.
+    it.each(['notes.jsonl', 'manifest.jsonl'])('refuses a pooled %s that goes on', async (name) => {
+      const id = storedCase('Harbour')
+      const file = join('staging', name)
+      writeFileSync(join(current, id, file), chain)
+      copyAll()
+      writeFileSync(join(next, id, file), longer)
+      expect((await refusal()).message).toContain(`${file} is missing or different`)
     })
   })
 

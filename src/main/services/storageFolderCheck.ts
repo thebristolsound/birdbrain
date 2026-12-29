@@ -1,10 +1,14 @@
 import type { Dirent, Stats } from 'fs'
 import { readdir, readFile, realpath, stat } from 'fs/promises'
-import { extname, join, resolve } from 'path'
+import { dirname, extname, join, resolve } from 'path'
 import { z } from 'zod'
 import { hasStoredRecord, listAllCases } from '@main/services/db/caseRepo'
 import { isPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
-import { SYNC_STATE_FILENAME } from '@main/services/sharing/syncState'
+import {
+  MEMBERS_FILENAME,
+  SYNC_PAUSES_FILENAME,
+  SYNC_STATE_FILENAME
+} from '@main/services/sharing/syncState'
 import { getStorageRoot } from '@main/services/storage'
 
 // Whether another folder can take the place of the storage folder in use (#2338). Birdbrain
@@ -32,6 +36,10 @@ const COMPARED_AT_ONCE = 32
 // Birdbrain writes these again in place, so one can change and keep its size: the Manifest and
 // the other chains, and a Shared Case's sync state, whose version mark must not go back.
 const RECORD_EXTENSIONS: ReadonlySet<string> = new Set(['.json', '.jsonl'])
+
+// The other status files of a Shared Case. Each sync writes them again, so neither holds a record
+// that a change of folder could lose.
+const SYNC_STATUS_FILES: ReadonlySet<string> = new Set([MEMBERS_FILENAME, SYNC_PAUSES_FILENAME])
 
 // The one field of the sync state that this reads.
 const SyncMarkSchema = z.object({ localVersionHighWater: z.number() })
@@ -74,19 +82,33 @@ async function isFolder(path: string): Promise<boolean> {
 const entriesOf = (path: string): Promise<Dirent[]> =>
   read(path, readdir(path, { withFileTypes: true }))
 
-async function isSameFile(current: string, next: string): Promise<boolean> {
+// The Manifest or another member's chain, by its path inside the Case folder. An uploaded file can
+// have the same extension, in a folder of its kind.
+const isChain = (path: string): boolean =>
+  dirname(path) === '.' && extname(path).toLowerCase() === '.jsonl'
+
+// Whether `nextCase` holds what the file at `path` in `currentCase` holds. Birdbrain appends to a
+// chain and raises the version mark of the sync state, so either can be further on in `nextCase`,
+// as it is when the Operator goes back to a folder that took later Captures.
+async function isHeld(currentCase: string, nextCase: string, path: string): Promise<boolean> {
+  const [current, next] = [join(currentCase, path), join(nextCase, path)]
   const [held, copy] = [await read(current, stat(current)), await statOrNull(next)]
-  if (!copy?.isFile() || copy.size !== held.size) return false
-  if (!RECORD_EXTENSIONS.has(extname(current).toLowerCase())) return true
+  if (!copy?.isFile()) return false
+  if (SYNC_STATUS_FILES.has(path)) return true
+  if (path === SYNC_STATE_FILENAME) {
+    return (await syncMark(nextCase)) >= (await syncMark(currentCase))
+  }
+  if (isChain(path) ? copy.size < held.size : copy.size !== held.size) return false
+  if (!RECORD_EXTENSIONS.has(extname(path).toLowerCase())) return true
   const [heldBytes, copyBytes] = [
     await read(current, readFile(current)),
     await read(next, readFile(next))
   ]
-  return heldBytes.equals(copyBytes)
+  return copyBytes.subarray(0, heldBytes.length).equals(heldBytes)
 }
 
-// The first file under `current` that `next` lacks or holds differently, as a path inside the
-// Case folder. Files only `next` holds are not looked at.
+// The first file under `current` that `next` does not hold, as a path inside the Case folder.
+// Files only `next` holds are not looked at.
 async function firstDifference(current: string, next: string, inside = ''): Promise<string | null> {
   const entries = await entriesOf(join(current, inside))
   for (let start = 0; start < entries.length; start += COMPARED_AT_ONCE) {
@@ -96,7 +118,7 @@ async function firstDifference(current: string, next: string, inside = ''): Prom
         if (entry.isDirectory()) return null
         // A link to a folder is walked below, like a folder.
         if (entry.isSymbolicLink() && (await isFolder(join(current, path)))) return null
-        return (await isSameFile(join(current, path), join(next, path))) ? null : path
+        return (await isHeld(current, next, path)) ? null : path
       })
     )
     const different = found.find((path) => path !== null)
@@ -117,7 +139,7 @@ async function firstDifference(current: string, next: string, inside = ''): Prom
 // as after the Case was used in both folders.
 async function chainOnlyInNext(current: string, next: string): Promise<string | null> {
   for (const { name } of await entriesOf(next)) {
-    if (extname(name).toLowerCase() !== '.jsonl') continue
+    if (!isChain(name)) continue
     const [inUse, inNext] = [join(current, name), join(next, name)]
     const copy = await read(inNext, readFile(inNext))
     if (copy.length === 0) continue
@@ -139,7 +161,8 @@ async function syncMark(caseDir: string): Promise<number> {
   }
 }
 
-// The file through which `next` is ahead of `current`, so that a copy would lose records.
+// For a Case that `next` does not wholly hold: the file through which it is ahead of `current` all
+// the same, so that a copy would lose records.
 async function recordAhead(current: string, next: string): Promise<string | null> {
   const chain = await chainOnlyInNext(current, next)
   if (chain) return chain
@@ -199,7 +222,7 @@ async function isNotOpen(current: string, configured: string): Promise<boolean> 
  * Resolves when `next` can be the storage folder: with true when it is the one in use, with false
  * when it is another that holds every Case folder of the one in use, archived Cases included.
  * Throws a `StorageFolderRefusal` otherwise, naming each Case that is not there. A folder counts
- * as there when it has every file of the current one at the same size, and the record files
+ * as there when it has every file of the current one, see `isHeld`, and the record files start
  * with the same bytes.
  *
  * `configured` is the folder that Settings names. When the start could not open it and fell back

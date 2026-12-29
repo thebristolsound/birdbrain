@@ -1,9 +1,9 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { JoinCaseCard } from '@renderer/components/dashboard/cases/JoinCaseCard'
 import { CaseStartStep } from '@renderer/components/dashboard/cases/CaseStartStep'
-import { useCasesMutations } from '@renderer/lib/api/cases'
+import { casesQueryOptions, useCasesMutations } from '@renderer/lib/api/cases'
 import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { createSelector } from '@renderer/lib/api/selectors'
@@ -45,6 +45,9 @@ const SELECTOR_PRESETS = [
   { id: 'username', label: 'Usernames', pattern: '@[a-zA-Z0-9_]{1,15}', isRegex: true }
 ]
 
+// Text over a bottom border alone. That border's colour is the field's only focus mark.
+const LINE_FIELD = 'rounded-none border-0 border-b bg-transparent px-0 placeholder:text-text-muted'
+
 const flag = (value: unknown): true | undefined =>
   value === true || value === 'true' ? true : undefined
 
@@ -67,16 +70,29 @@ export function NewCaseWizard() {
   const askName = settings !== undefined && !settings.operatorName?.trim()
 
   const [name, setName] = useState('')
+  const [nameError, setNameError] = useState('')
   const [description, setDescription] = useState('')
   const [selectedSelectors, setSelectedSelectors] = useState<string[]>([])
   const [typedOperatorName, setTypedOperatorName] = useState('')
   const [operatorNameError, setOperatorNameError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const nameRef = useRef<HTMLInputElement>(null)
   const nameId = useId()
+  const nameNoteId = useId()
   const descriptionId = useId()
   const operatorNameId = useId()
   const operatorNameNoteId = useId()
   const selectorsLabelId = useId()
+
+  // Creating the Case refetches the list while the form is still up, so the new Case must not
+  // match its own name. A list that was not read gives no warning.
+  const { data: cases, isSuccess: casesRead } = useQuery(casesQueryOptions)
+  const wantedName = name.trim().toLowerCase()
+  const nameInUse =
+    !submitting &&
+    casesRead &&
+    wantedName !== '' &&
+    cases.some((existing) => existing.name.trim().toLowerCase() === wantedName)
 
   const toggleSelector = (id: string) => {
     setSelectedSelectors((prev) =>
@@ -101,7 +117,12 @@ export function NewCaseWizard() {
   }
 
   const handleSubmit = async () => {
-    if (!name.trim() || submitting) return
+    if (submitting) return
+    if (!name.trim()) {
+      setNameError('Enter a case name.')
+      nameRef.current?.focus()
+      return
+    }
     setSubmitting(true)
 
     if (!(await operatorNameSaved())) {
@@ -165,17 +186,6 @@ export function NewCaseWizard() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl py-12 px-6">
-        {/* Progress indicator */}
-        {/* Decorative: every field is on screen at once and nothing ever advances
-            past the first pip, so announcing "step 1 of 3" would describe a
-            wizard that does not exist. The mock's labelled step buttons (#1537)
-            wait on real steps. */}
-        <div aria-hidden="true" className="mb-8 flex items-center justify-center gap-2">
-          <div className="h-2 w-8 rounded-full bg-accent" />
-          <div className="h-2 w-2 rounded-full bg-elevated" />
-          <div className="h-2 w-2 rounded-full bg-elevated" />
-        </div>
-
         {/* Card */}
         <Card className="p-8">
           <div className="mb-6 flex items-center gap-3">
@@ -185,133 +195,151 @@ export function NewCaseWizard() {
             <h2 className="font-display text-lg font-bold text-text-primary">New Case</h2>
           </div>
 
-          {/* Case Name */}
-          <div className="mb-4">
-            <Label htmlFor={nameId} className="mb-1.5 text-sm font-medium text-text-secondary">
-              Case Name
-            </Label>
-            <Input
-              id={nameId}
-              data-testid="case-name-input"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Phishing Campaign Analysis"
-              className="px-3 py-2 text-sm placeholder:text-text-muted"
-              autoFocus
-            />
-          </div>
-
-          {/* Description */}
-          <div className="mb-6">
-            <Label
-              htmlFor={descriptionId}
-              className="mb-1.5 text-sm font-medium text-text-secondary"
-            >
-              Description
-            </Label>
-            {/* Recessed fill, not the V1 note's bg-elevated (#563): the V2 handoff bundle
-                (prototype/design-handoff-2026-08, style_sync_patch/SCREEN_NOTES.md "New case
-                wizard") rules this textarea "6px, recessed fill", and HANDOFF.md defines
-                recessed as bg-canvas + border-border-strong — it "replaces the
-                elevated/surface/canvas mix". The primitive already bases on that; the call
-                site adds only the wizard's 14px density and rounded-xl, which the globals.css
-                radius collapse aliases to the ruled 6px. The name Input above keeps 4px. */}
-            <Textarea
-              id={descriptionId}
-              data-testid="case-description-input"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Brief description of this case..."
-              rows={3}
-              className="resize-none rounded-xl px-3 py-2 text-sm placeholder:text-text-muted"
-            />
-          </div>
-
-          {/* Operator Name */}
-          {askName && (
-            <div className="mb-6">
-              <Label
-                htmlFor={operatorNameId}
-                className="mb-1.5 text-sm font-medium text-text-secondary"
-              >
-                Operator Name
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              void handleSubmit()
+            }}
+          >
+            {/* Case Name */}
+            <div className="relative mb-4">
+              <Label htmlFor={nameId} className="sr-only">
+                Case Name
               </Label>
               <Input
-                id={operatorNameId}
+                ref={nameRef}
+                id={nameId}
+                data-testid="case-name-input"
                 type="text"
-                value={typedOperatorName}
+                value={name}
                 onChange={(e) => {
-                  setTypedOperatorName(e.target.value)
-                  setOperatorNameError('')
+                  setName(e.target.value)
+                  setNameError('')
                 }}
-                placeholder="e.g. Alex Smith"
-                aria-invalid={operatorNameError ? true : undefined}
-                aria-describedby={operatorNameNoteId}
-                className="px-3 py-2 text-sm placeholder:text-text-muted"
+                placeholder="Name the case…"
+                aria-invalid={nameError ? true : undefined}
+                aria-describedby={nameError || nameInUse ? nameNoteId : undefined}
+                className={`${LINE_FIELD} pb-2.5 pt-1 font-display text-xl font-semibold tracking-tight`}
+                autoFocus
               />
-              {operatorNameError ? (
-                <p id={operatorNameNoteId} role="alert" className="mt-1.5 text-xs text-danger-fg">
-                  {operatorNameError}
+              {nameError ? (
+                <p id={nameNoteId} role="alert" className="mt-1.5 text-xs text-danger-fg">
+                  {nameError}
                 </p>
               ) : (
-                <p id={operatorNameNoteId} className="mt-1.5 text-xs text-text-muted">
-                  Recorded with every Capture, and exports carry it. Captures are refused until a
-                  name is set.
+                // Always drawn, because a status that arrives with its text already in it is not
+                // announced by every screen reader.
+                <p id={nameNoteId} role="status" className="text-xs text-warning-fg">
+                  {nameInUse && (
+                    <span className="mt-1.5 block">A case with this name already exists.</span>
+                  )}
                 </p>
               )}
             </div>
-          )}
 
-          {/* Initial Selectors */}
-          <div className="mb-8">
-            <span
-              id={selectorsLabelId}
-              className="mb-3 block text-sm font-medium text-text-secondary"
-            >
-              Initial Selectors
-            </span>
-            <div role="group" aria-labelledby={selectorsLabelId} className="flex flex-wrap gap-2">
-              {SELECTOR_PRESETS.map((preset) => {
-                const selected = selectedSelectors.includes(preset.id)
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleSelector(preset.id)}
-                    className={`rounded-lg border px-3 py-1.5 text-sm transition ${
-                      selected
-                        ? 'bg-accent-subtle border-accent/25 text-text-primary'
-                        : 'bg-elevated border-border-strong text-text-muted hover:border-accent/30 hover:text-text-secondary'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                )
-              })}
+            {/* Description */}
+            <div className="relative mb-6">
+              <Label htmlFor={descriptionId} className="sr-only">
+                Description
+              </Label>
+              <Textarea
+                id={descriptionId}
+                data-testid="case-description-input"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Optional — scope, subjects, the tip that opened this case"
+                rows={2}
+                className={`${LINE_FIELD} resize-none leading-relaxed`}
+              />
             </div>
-          </div>
 
-          {/* Footer */}
-          <div className="flex items-center justify-between border-t border-border pt-6">
-            <Button
-              variant="ghost"
-              onClick={() => navigate({ to: '/' })}
-              className="gap-2 rounded-xl"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Cancel
-            </Button>
-            <Button
-              data-testid="case-create-btn"
-              onClick={handleSubmit}
-              disabled={!name.trim() || submitting}
-              className="rounded-xl px-6 shadow-lg shadow-accent/20"
-            >
-              {submitting ? 'Creating...' : 'Create Case'}
-            </Button>
-          </div>
+            {/* Operator Name */}
+            {askName && (
+              <div className="mb-6">
+                <Label
+                  htmlFor={operatorNameId}
+                  className="mb-1.5 text-sm font-medium text-text-secondary"
+                >
+                  Operator Name
+                </Label>
+                <Input
+                  id={operatorNameId}
+                  type="text"
+                  value={typedOperatorName}
+                  onChange={(e) => {
+                    setTypedOperatorName(e.target.value)
+                    setOperatorNameError('')
+                  }}
+                  placeholder="e.g. Alex Smith"
+                  aria-invalid={operatorNameError ? true : undefined}
+                  aria-describedby={operatorNameNoteId}
+                  className="px-3 py-2 text-sm placeholder:text-text-muted"
+                />
+                {operatorNameError ? (
+                  <p id={operatorNameNoteId} role="alert" className="mt-1.5 text-xs text-danger-fg">
+                    {operatorNameError}
+                  </p>
+                ) : (
+                  <p id={operatorNameNoteId} className="mt-1.5 text-xs text-text-muted">
+                    Recorded with every Capture, and exports carry it. Captures are refused until a
+                    name is set.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Initial Selectors */}
+            <div className="mb-8">
+              <span
+                id={selectorsLabelId}
+                className="mb-3 block text-sm font-medium text-text-secondary"
+              >
+                Initial Selectors
+              </span>
+              <div role="group" aria-labelledby={selectorsLabelId} className="flex flex-wrap gap-2">
+                {SELECTOR_PRESETS.map((preset) => {
+                  const selected = selectedSelectors.includes(preset.id)
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleSelector(preset.id)}
+                      className={`rounded-lg border px-3 py-1.5 text-sm transition ${
+                        selected
+                          ? 'bg-accent-subtle border-accent/25 text-text-primary'
+                          : 'bg-elevated border-border-strong text-text-muted hover:border-accent/30 hover:text-text-secondary'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between border-t border-border pt-6">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => navigate({ to: '/' })}
+                className="gap-2 rounded-xl"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                data-testid="case-create-btn"
+                disabled={submitting}
+                className="rounded-xl px-6 shadow-lg shadow-accent/20"
+              >
+                {submitting ? 'Creating...' : 'Create Case'}
+              </Button>
+            </div>
+          </form>
         </Card>
       </div>
     </div>

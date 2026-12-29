@@ -293,7 +293,7 @@ describe('background screenshot paths under suppression (#386)', () => {
     expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
     expect(toasts.at(-1)).toEqual({
       status: 'error',
-      message: 'Capture aborted: Birdbrain UI could not be removed from the page'
+      message: 'Not captured: Birdbrain could not clear its own controls from the page.'
     })
   })
 
@@ -481,7 +481,7 @@ describe('a screenshot fallback is reported to the operator (#1667)', () => {
     expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
     expect(toasts.at(-1)).toEqual({
       status: 'error',
-      message: 'Capture aborted: Birdbrain UI could not be removed from the page'
+      message: 'Not captured: Birdbrain could not clear its own controls from the page.'
     })
   })
 
@@ -606,7 +606,7 @@ describe('a screenshot cut short at the size limit is reported as partial (#2508
     })
   })
 
-  it("reports the cut again after the card's Recapture", async () => {
+  it("reports the cut again after the card's Capture again", async () => {
     scrollingResponse = { screenshot: SCROLLING_FRAME, cut: CUT }
     await captureScrolling()
     outcomeMessages.length = 0

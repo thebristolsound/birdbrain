@@ -98,6 +98,7 @@ describe('LAUNCHED_BROWSER_COMMANDS', () => {
       'Network.enable',
       'Network.getResponseBody',
       'Network.setCacheDisabled',
+      'Page.bringToFront',
       'Page.captureScreenshot',
       'Page.captureSnapshot',
       'Page.createIsolatedWorld',

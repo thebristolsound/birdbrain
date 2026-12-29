@@ -4813,6 +4813,24 @@ describe('ipcHandlers — personas (#1497)', () => {
     describePersona.mockRejectedValueOnce(new Error('store locked'))
     await expect(invoke(IPC_CHANNELS.PERSONAS_DESCRIBE, 'p-1')).rejects.toThrow('store locked')
   })
+
+  // #2637: the database's folder is the one BIRDBRAIN_USER_DATA names, not the session folders'.
+  it('lists a kept sign-in only while the database is beside the session folders', async () => {
+    const personaId = '11111111-1111-4111-8111-111111111111'
+    const partition = join(userDataPath, 'Partitions', `persona-${personaId}`)
+    mkdirSync(partition, { recursive: true })
+    writeFileSync(join(partition, 'Cookies'), 'not a database')
+    try {
+      expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_KEPT_SIGN_INS))).toEqual([
+        { personaId, lastUsedAt: null }
+      ])
+      vi.stubEnv('BIRDBRAIN_USER_DATA', join(userDataPath, 'elsewhere'))
+      expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_KEPT_SIGN_INS))).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(partition, { recursive: true, force: true })
+    }
+  })
 })
 
 // #1833: a Persona delete is refused only before anything changes, and from that turn until it

@@ -1079,8 +1079,8 @@ describe('passive capture', () => {
     await expect(ruled.service.launch(CHROME, { connection: 'pipe' })).rejects.toMatchObject({
       code: 'PASSIVE_RULE_MISMATCH',
       message:
-        'This Capture Session captures every page that loads without a click, so a browser ' +
-        'that joins it must do the same. Stop the Capture Session to change what it captures ' +
+        'This Capture Session captures pages as they load without a click, so a browser that ' +
+        'joins it must do the same. Stop the Capture Session to change what it captures ' +
         'without a click.'
     })
     await expect(

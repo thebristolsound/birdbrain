@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { captureHtmlUrlQueryOptions } from '@renderer/lib/api/captures'
+import {
+  GuestLoadFailure,
+  useGuestLoadFailure
+} from '@renderer/components/captures/guestLoadFailure'
 import { LEGACY_HTML_PARTITION } from '@shared/constants'
 
 interface Props {
@@ -26,6 +30,7 @@ interface Props {
 export function LegacyHtmlViewer({ captureId, emptyLabel = 'No HTML available' }: Props) {
   const { data: fileUrl, error } = useQuery(captureHtmlUrlQueryOptions(captureId))
   const ref = useRef<HTMLElement | null>(null)
+  const { failed: loadFailed } = useGuestLoadFailure(ref, error ? null : fileUrl)
 
   // Same defence-in-depth as MhtmlViewer: navigation is already refused by
   // decideWebviewNavigation, and the CSS makes a dead link look dead.
@@ -61,14 +66,17 @@ export function LegacyHtmlViewer({ captureId, emptyLabel = 'No HTML available' }
   // Keyed by its file, so another Capture mounts a new guest rather than loading into
   // this one: the main process admits one file per guest (#896).
   return (
-    <webview
-      key={fileUrl}
-      data-testid="legacy-html-viewer"
-      ref={ref as unknown as React.RefObject<HTMLElement>}
-      src={fileUrl}
-      partition={LEGACY_HTML_PARTITION}
-      webpreferences="javascript=no,contextIsolation=yes,sandbox=yes"
-      style={{ width: '100%', height: '100%', background: 'white' }}
-    />
+    <div className="relative h-full w-full">
+      <webview
+        key={fileUrl}
+        data-testid="legacy-html-viewer"
+        ref={ref as unknown as React.RefObject<HTMLElement>}
+        src={fileUrl}
+        partition={LEGACY_HTML_PARTITION}
+        webpreferences="javascript=no,contextIsolation=yes,sandbox=yes"
+        style={{ width: '100%', height: '100%', background: 'white' }}
+      />
+      {loadFailed && <GuestLoadFailure />}
+    </div>
   )
 }

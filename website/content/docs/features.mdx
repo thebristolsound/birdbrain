@@ -18,7 +18,7 @@ prove and what they do not.
 - Select text on a page to create a selector, add a tag, or save a quote. Tagging or quoting a
   page the case does not hold yet captures it first.
 - After a capture, a card on the page confirms the hash was recorded, and offers tagging,
-  recapture, and a link to the capture in the app.
+  capturing the page again, and a link to the capture in the app.
 - Paste a list of URLs and the desktop app captures them in a hidden window. The app labels these
   captures as background captures, warns when a page shows a login wall, and blocks cookie
   banners using consent filter lists.
@@ -126,6 +126,10 @@ prove and what they do not.
   tab in front, or none, Birdbrain asks which tab to capture. Your desktop may not pass the
   shortcut to Birdbrain; the **Capture** button works either way. The launched browser and its
   captures are not available on macOS.
+- When you capture a tab that is behind another in its window, Birdbrain brings that tab to the
+  front and then captures it. The page can detect that it came into view, and Birdbrain saves it
+  as it is after that. If the tab stays behind the other, Birdbrain stores nothing and asks you to
+  bring it to the front.
 - A capture in the launched browser saves the MHTML, a full-page screenshot at the width of the
   browser window, the page text, a Transaction Record, and a PDF, printed last. Birdbrain draws
   nothing into the page. Its signed entry names the browser product, version, and family, and the
@@ -145,8 +149,9 @@ prove and what they do not.
   while the page is at an address the case does not exclude, and the list saves nothing: a
   capture's selector matches come from the text the capture stores.
 - The launch dialog asks what the Capture Session captures without a click, which this page
-  calls passive capture: **Nothing**, the default, **Every page that loads**, or **Pages a
-  Selector matches**, which takes a page only when its text matches one of the case's selectors.
+  calls passive capture: **Nothing**, the default, **Pages as they load, in the tab in front**, or
+  **Pages a Selector matches**, which takes a page only when its text matches one of the case's
+  selectors.
   A launch that joins a running Capture Session keeps the choice that session started with.
   While the browser is open, the Capture Session panel names the rule you chose, and names none
   when you chose **Nothing**. Birdbrain takes each page once, after it loads, and takes it again
@@ -156,14 +161,15 @@ prove and what they do not.
   time, and refuses a click on **Capture** while it is taking one. The capture list and the
   capture details label such a capture "Taken without a click", and Birdbrain never describes it
   as witnessed by the operator.
-- Each page passive capture does not take goes to Capture Health with the reason: for example an
-  address the case excludes, an address on this computer or a private network, a tab that was not
-  in front, a page not recorded from its first request, a page no selector matched, or a route
-  change inside the page. The panel also shows the latest route change as not captured, with a
-  count of the earlier ones since the Capture Session started or last moved to its current case,
-  so a move to another case and back starts the count again. Stopping the Capture Session stops
-  passive capture, and so does closing the browser. Your everyday browser never captures without
-  a click.
+- Passive capture never takes a page in a private window, or at an address that is not `http` or
+  `https`, and does not report it. Each other page it does not take goes to Capture Health with
+  the reason: for example an address the case excludes, an address on this computer or a private
+  network, a tab that was not in front, a page not recorded from its first request, a page no
+  selector matched, or a route change inside the page. The panel also shows the latest route
+  change as not captured without a click, with a count of the earlier ones since the Capture
+  Session started or last moved to its current case, so a move to another case and back starts the
+  count again. Stopping the Capture Session stops passive capture, and so does closing the
+  browser. Your everyday browser never captures without a click.
 - The launched browser's Transaction Record holds no request body, so a password a sign-in form
   sends in its body is not in it; the signed entry counts the bodies it left out. The values of
   the `Cookie`, `Set-Cookie`, `Authorization`, and `Proxy-Authorization` headers are replaced
@@ -191,6 +197,11 @@ prove and what they do not.
   lists selectors and tags with their counts; you add and edit them on the Signals screen.
 - Filter the capture list by text, format, date, tag, or favourite, and act on a selection in
   bulk: tag, favourite, recapture, export, or delete.
+- To see the search results pages in a case, choose **Searches only** in the capture list's
+  **Filter** menu. Each row then shows the search engine and the search words, read from the page's
+  address. The filter knows the web results pages of Google, Bing, DuckDuckGo, Yahoo, Baidu,
+  Yandex, Brave Search, Startpage, and Ecosia. It covers only results pages that were captured, so
+  an empty list does not mean that no search was made.
 - View each capture as a screenshot, as the archived page with scripts turned off, as extracted
   text, or alongside Wayback Machine snapshots.
 - Right-click a link in a stored page's **Page** tab to copy its address or text, open the case's
@@ -382,10 +393,20 @@ prove and what they do not.
   you add a browser. Do the same for cookies imported in v1.0.1-beta.27 or an earlier release,
   which did not fill browser profiles. Birdbrain reads the cookie file you choose and keeps no
   copy of it. It stores no password, and turns password saving off in a new Persona profile.
+- When you restore a database that does not hold one of your personas, Birdbrain keeps that persona's
+  sign-in on the computer, so that restoring a newer database brings the persona back signed in.
+  In **Settings**, **Personas** lists each kept sign-in with the date it was last used. **Clear**
+  removes its cookies and browser profiles, and restoring a newer database then no longer brings the
+  sign-in back.
 - Problem reports stay local until you send them. The app also includes a log viewer and a
   capture pipeline self-test.
 - Database tools cover backup and restore, snapshots before upgrades, vacuum, and search index
   rebuilds.
+- The storage folder can be on a Windows network share. The share must be reachable when Birdbrain
+  starts: if it is not, Birdbrain stores new captures in its default folder until the next start.
+  It does not move those captures, and does not find them once the share is the storage folder again.
+  You cannot open a saved page while the share is unreachable. Birdbrain does not make a PDF report
+  when the path of the storage folder starts with a server name, as in `\\server\share`.
 
 ## Limits
 
@@ -442,8 +463,10 @@ Birdbrain makes these outbound connections:
   browser's own background connections, such as Chrome's to Google. Under Direct, all of it
   leaves from your connection. The browser follows the Egress setting and fails closed: under a
   proxy or Tor, Birdbrain does not start it when the proxy accepts no connection, and closes it
-  when a check finds its WebRTC or a page's response going around the proxy, or when a tab stays
-  open whose responses Birdbrain could not watch. By default Birdbrain controls it through a
+  when a WebRTC check on its first tab finds an address outside the proxy, when a page's response
+  comes from an address and port other than those Birdbrain found for the proxy (loopback and
+  link-local addresses aside), or when a tab stays open whose responses Birdbrain could not watch.
+  By default Birdbrain controls it through a
   pipe, so no other program can connect to it and control it. If a site refuses to sign you in,
   you can turn on **Use a loopback port for this Capture Session**, under **Advanced** in the
   launch dialog, at the first launch of a Capture Session. Birdbrain then controls the browser through a debugging port on the loopback

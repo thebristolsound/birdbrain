@@ -820,7 +820,7 @@ export function Popup(): React.JSX.Element {
           : "This page can't be captured."
       )
     } else if (response.alreadyRunning) {
-      setBlockedNotice('Not captured: a capture of this page is already running.')
+      setBlockedNotice('Not captured: a capture, Tag or Quote in this tab is already running.')
     } else if (!response.started) {
       setBlockedNotice('Not captured: this tab has no page.')
     }

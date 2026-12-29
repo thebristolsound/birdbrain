@@ -342,9 +342,7 @@ test.describe('How it was taken', () => {
     // Bound TLS Details sit in the Headers & TLS tab, apart from the certificate chain.
     await page.getByRole('button', { name: 'Data', exact: true }).click()
     await page.waitForURL(/#\/cases\/.+\/data/)
-    const rows = page
-      .getByRole('grid', { name: 'Artifacts' })
-      .locator('[data-testid^="artifact-row-"]')
+    const rows = page.getByRole('grid', { name: 'Files' }).locator('[data-testid^="artifact-row-"]')
     await rows.filter({ hasText: 'Method Fixture' }).click()
     const tabs = page.getByTestId('artifact-tabs')
     await tabs.getByRole('tab', { name: 'Headers & TLS' }).click()
@@ -366,7 +364,7 @@ test.describe('How it was taken', () => {
     await page.getByRole('button', { name: 'Data', exact: true }).click()
     await page.waitForURL(/#\/cases\/.+\/data/)
     await page
-      .getByRole('grid', { name: 'Artifacts' })
+      .getByRole('grid', { name: 'Files' })
       .locator('[data-testid^="artifact-row-"]')
       .filter({ hasText: 'Method Fixture' })
       .click()

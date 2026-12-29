@@ -224,8 +224,8 @@ describe('post-capture card', () => {
     }
   )
 
-  it('stays up and shows the refusal when Recapture is refused', async () => {
-    const refusal = 'Not captured — a capture of this page is already running'
+  it('stays up and shows the refusal when Capture again is refused', async () => {
+    const refusal = 'Not captured: a capture, Tag or Quote in this tab is already running.'
     updateToast({ status: 'success', card, scrolling: true })
     send.mockResolvedValueOnce({ ok: false, error: refusal })
     click('.recapture')
@@ -263,6 +263,22 @@ describe('post-capture card', () => {
       expect(document.getElementById('birdbrain-capture-toast')).toBeNull()
     }
   )
+
+  it('labels the button that captures the page in the tab "Capture again"', () => {
+    updateToast({ status: 'success', card })
+    expect(shadow().querySelector('.recapture')!.textContent).toBe('Capture again')
+    expect(shadow().querySelector('.card')!.textContent).not.toContain('Recapture')
+  })
+
+  it('names the extension when its worker sends no answer', async () => {
+    updateToast({ status: 'success', card })
+    send.mockResolvedValueOnce(undefined)
+    click('.view')
+    await settle()
+    expect(shadow().querySelector('[role=alert]')!.textContent).toBe(
+      'The extension did not answer. Try again.'
+    )
+  })
 
   it('holds five seconds, pauses for interaction, and can be dismissed immediately', () => {
     updateToast({ status: 'success', card })
@@ -316,7 +332,7 @@ describe('post-capture card', () => {
 // drawn during the 2000 ms hold must outlive the notice's own dismissal.
 describe('a result arriving while an earlier notice fades', () => {
   const host = () => document.getElementById('birdbrain-capture-toast')
-  const refusal = 'Not captured — a capture of this page is already running'
+  const refusal = 'Not captured: a capture, Tag or Quote in this tab is already running.'
   const results = [
     {
       name: 'success card',

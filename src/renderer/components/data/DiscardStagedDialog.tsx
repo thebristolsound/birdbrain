@@ -46,8 +46,7 @@ export function DiscardStagedDialog({
         <DialogHeader>
           <DialogTitle>Discard &lsquo;{file.name}&rsquo; from the pool?</DialogTitle>
           <DialogDescription>
-            The file is deleted from the Staging Pool. It was never anchored, so nothing in the case
-            manifest will record that it arrived or that it was discarded. This cannot be undone.
+            Never anchored, so the Manifest keeps no record of it. This cannot be undone.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

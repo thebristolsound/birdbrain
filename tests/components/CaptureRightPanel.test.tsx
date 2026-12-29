@@ -400,6 +400,10 @@ describe('the folded strip', () => {
     cleanup()
     const notice = { code: 'EGRESS_BYPASS', message: 'A response did not come through…' }
     mountStrip({ state: 'none', notice }, false)
-    expect(screen.getByTitle('Browser closed: traffic went around the proxy')).toBeTruthy()
+    expect(
+      screen.getByTitle(
+        'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy'
+      )
+    ).toBeTruthy()
   })
 })

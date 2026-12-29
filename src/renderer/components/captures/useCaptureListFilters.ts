@@ -19,6 +19,7 @@ export function useCaptureListFilters() {
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all')
   const [dateFilter, setDateFilter] = useState<DateFilter>('all')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [searchesOnly, setSearchesOnly] = useState(false)
   const activeSelectorFilters = useAppStore((s) => s.activeSelectorFilters)
   const clearSelectorFilters = useAppStore((s) => s.clearSelectorFilters)
   const activeTagFilters = useAppStore((s) => s.activeTagFilters)
@@ -29,8 +30,8 @@ export function useCaptureListFilters() {
   // Memoized so consumers can use `filters` as a useMemo/useEffect dependency:
   // a fresh object literal here would defeat any memo keyed on it.
   const filters: CaptureListFilters = useMemo(
-    () => ({ query, sortBy, formatFilter, dateFilter, favoritesOnly }),
-    [query, sortBy, formatFilter, dateFilter, favoritesOnly]
+    () => ({ query, sortBy, formatFilter, dateFilter, favoritesOnly, searchesOnly }),
+    [query, sortBy, formatFilter, dateFilter, favoritesOnly, searchesOnly]
   )
   const activeFilterCount = countActiveFilters(filters, activeTagFilters.length)
   // One input for both, so the labels and the flag cannot describe different filters.
@@ -51,6 +52,7 @@ export function useCaptureListFilters() {
     setFormatFilter('all')
     setDateFilter('all')
     setFavoritesOnly(false)
+    setSearchesOnly(false)
     clearSelectorFilters()
     clearTagFilters()
   }, [clearSelectorFilters, clearTagFilters])
@@ -80,6 +82,8 @@ export function useCaptureListFilters() {
     dateFilter,
     setDateFilter,
     favoritesOnly,
-    setFavoritesOnly
+    setFavoritesOnly,
+    searchesOnly,
+    setSearchesOnly
   }
 }

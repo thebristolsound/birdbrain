@@ -57,6 +57,7 @@ function fakePage(): FakePage {
         return { result: { value: null } }
       }
     ],
+    ['Page.bringToFront', () => ({})],
     ['Page.getLayoutMetrics', () => ({ cssContentSize: { x: 0, y: 0, width: 20, height: 10 } })],
     ['Page.captureScreenshot', () => ({ data: PNG.toString('base64') })],
     ['Page.captureSnapshot', () => ({ data: 'MIME-Version: 1.0\r\n\r\npage' })],
@@ -297,12 +298,191 @@ describe('captureTab', () => {
     expect(page.sent).not.toContain('Page.printToPDF')
   })
 
-  it('refuses a tab behind another before it takes anything', async () => {
-    const { page, input } = setUp()
-    loadDocument(page)
-    page.replies.set('Runtime.evaluate', () => ({ result: { value: 'hidden' } }))
-    await expect(captureTab(input())).rejects.toBeInstanceOf(TabNotInFront)
-    expect(page.sent).not.toContain('Page.captureScreenshot')
+  describe('a tab behind another when its Capture starts', () => {
+    const activations = (page: FakePage): number =>
+      page.sent.filter((method) => method === 'Page.bringToFront').length
+    // The browser's answer to the activation can come before the page reads visible.
+    const TO_FRONT = { ...TIMINGS, bringToFrontMs: 1_000 }
+
+    function setUpHidden() {
+      const set = setUp()
+      loadDocument(set.page)
+      answerVisibility(set.page, 'hidden')
+      return set
+    }
+
+    // The page reads visible `ms` after the browser is told to bring its tab forward.
+    function comesForwardIn(page: FakePage, ms: number): void {
+      page.replies.set('Page.bringToFront', () => {
+        setTimeout(() => answerVisibility(page, 'visible'), ms)
+        return {}
+      })
+    }
+
+    it('brings the tab forward once, waits for it to read visible, and takes the Capture', async () => {
+      const { page, input } = setUpHidden()
+      comesForwardIn(page, 120)
+      const startedAt = Date.now()
+      const artifacts = await captureTab(input({ timings: TO_FRONT }))
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(110)
+      expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
+        'Page.createIsolatedWorld',
+        'Page.bringToFront',
+        'Page.getLayoutMetrics',
+        'Page.captureScreenshot',
+        'Page.captureSnapshot',
+        'Page.printToPDF'
+      ])
+      expect(artifacts).toMatchObject({ url: 'http://a.test/', title: 'Page title', errors: [] })
+      expect(artifacts.inventory.screenshot).toMatchObject({ present: true })
+    })
+
+    it.each<[string, Reply]>([
+      ['answers the command', () => ({})],
+      ['never answers the command', UNANSWERED]
+    ])(
+      'refuses a tab still hidden at the bound, taking nothing, when the browser %s',
+      async (_name, reply) => {
+        const { page, input } = setUpHidden()
+        page.replies.set('Page.bringToFront', reply)
+        const timings = { ...TIMINGS, artifactMs: 60_000, bringToFrontMs: 80 }
+        await expect(captureTab(input({ timings }))).rejects.toBeInstanceOf(TabNotInFront)
+        expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
+          'Page.createIsolatedWorld',
+          'Page.bringToFront'
+        ])
+      }
+    )
+
+    it('refuses a tab whose page stops answering once it is brought forward', async () => {
+      const { page, input } = setUpHidden()
+      page.replies.set('Page.bringToFront', () => {
+        const evaluate = page.replies.get('Runtime.evaluate')!
+        page.replies.set('Runtime.evaluate', (params) =>
+          params.expression === 'document.visibilityState' ? UNANSWERED() : evaluate(params)
+        )
+        return {}
+      })
+      const timings = { ...TIMINGS, artifactMs: 60_000, bringToFrontMs: 80 }
+      await expect(captureTab(input({ timings }))).rejects.toBeInstanceOf(TabNotInFront)
+      expect(page.sent).not.toContain('Page.captureScreenshot')
+    })
+
+    it('takes a tab that came forward though the browser never answered the command', async () => {
+      const { page, input } = setUpHidden()
+      page.replies.set('Page.bringToFront', () => {
+        answerVisibility(page, 'visible')
+        return UNANSWERED()
+      })
+      const timings = { ...TIMINGS, bringToFrontMs: 50 }
+      expect((await captureTab(input({ timings }))).screenshot.length).toBeGreaterThan(0)
+    })
+
+    it("ends with the browser's own error when it refuses the command", async () => {
+      const { page, input } = setUpHidden()
+      const failed = new Error('Page.bringToFront failed: Not attached to an active page')
+      page.replies.set('Page.bringToFront', () => {
+        throw failed
+      })
+      await expect(captureTab(input({ timings: TO_FRONT }))).rejects.toBe(failed)
+      expect(page.sent).not.toContain('Page.captureScreenshot')
+    })
+
+    it.each(['hidden', 'visible'])(
+      'abandons the Capture when a new document commits as the tab comes forward, and it reads %s',
+      async (state) => {
+        const { page, input } = setUpHidden()
+        page.replies.set('Page.bringToFront', () => {
+          setTimeout(() => {
+            answerVisibility(page, state)
+            leavePage(page)
+          }, 20)
+          return {}
+        })
+        await expect(captureTab(input({ timings: TO_FRONT }))).rejects.toBeInstanceOf(
+          CaptureAbandoned
+        )
+        expect(page.sent).not.toContain('Page.getLayoutMetrics')
+      }
+    )
+
+    it('signs the address a page moved to, without a navigation, as it came forward', async () => {
+      const { page, input } = setUpHidden()
+      page.replies.set('Page.bringToFront', () => {
+        page.emit('Page.navigatedWithinDocument', { frameId: TAB, url: 'http://a.test/#shown' })
+        answerVisibility(page, 'visible')
+        return {}
+      })
+      const artifacts = await captureTab(input({ timings: TO_FRONT }))
+      expect(artifacts.url).toBe('http://a.test/#shown')
+      expect(artifacts.committedUrl).toBe('http://a.test/')
+    })
+
+    it('does not bring the tab forward again when it is hidden again at the cut', async () => {
+      const { page, input } = setUpHidden()
+      let shown = 0
+      page.replies.set('Page.bringToFront', () => {
+        answerVisibility(page, 'visible')
+        const evaluate = page.replies.get('Runtime.evaluate')!
+        page.replies.set('Runtime.evaluate', (params) => {
+          if (params.expression === 'document.visibilityState' && ++shown === 2) {
+            return { result: { value: 'hidden' } }
+          }
+          return evaluate(params)
+        })
+        return {}
+      })
+      page.replies.set('Page.captureScreenshot', UNANSWERED)
+      const timings = { ...TO_FRONT, artifactMs: 60_000, hiddenScreenshotMs: 30 }
+      await expect(captureTab(input({ timings }))).rejects.toBeInstanceOf(TabNotInFront)
+      expect(shown).toBe(2)
+      expect(activations(page)).toBe(1)
+      expect(page.sent).toContain('Page.captureScreenshot')
+    })
+
+    it('brings the tab forward before it waits for an earlier unanswered screenshot', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      let answerEarlier = (): void => {}
+      page.replies.set('Page.captureScreenshot', () => {
+        page.replies.set('Page.captureScreenshot', () => ({ data: PNG.toString('base64') }))
+        return new Promise((resolve) => {
+          answerEarlier = () => resolve({ data: PNG.toString('base64') })
+        })
+      })
+      await expect(captureTab(input({ timings: { ...TIMINGS, artifactMs: 30 } }))).rejects.toThrow(
+        /Page.captureScreenshot/
+      )
+      answerVisibility(page, 'hidden')
+      // The browser answers the screenshot it kept once the tab is back in front.
+      page.replies.set('Page.bringToFront', () => {
+        answerVisibility(page, 'visible')
+        setTimeout(() => answerEarlier(), 20)
+        return {}
+      })
+      const timings = { ...TO_FRONT, hiddenScreenshotMs: 2_000 }
+      expect((await captureTab(input({ timings }))).screenshot.length).toBeGreaterThan(0)
+      expect(activations(page)).toBe(1)
+    })
+
+    it('refuses a passive Capture of it at once, and leaves the tab where it is', async () => {
+      const { page, input } = setUpHidden()
+      comesForwardIn(page, 0)
+      await expect(captureTab(input({ timings: TO_FRONT, passive: true }))).rejects.toBeInstanceOf(
+        TabNotInFront
+      )
+      expect(page.sent.filter((method) => !method.startsWith('Network.'))).toEqual([
+        'Page.createIsolatedWorld',
+        'Runtime.evaluate'
+      ])
+    })
+
+    it('leaves a tab already in front alone', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      await captureTab(input())
+      expect(activations(page)).toBe(0)
+    })
   })
 
   // The tab's second visibility read, after the quiet wait. `duringWait` runs 10 ms from

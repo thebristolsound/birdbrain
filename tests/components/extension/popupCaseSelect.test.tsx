@@ -735,7 +735,9 @@ describe('popup page status', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
 
     expect(
-      await screen.findByText('Not captured: a capture of this page is already running.')
+      await screen.findByText(
+        'Not captured: a capture, Tag or Quote in this tab is already running.'
+      )
     ).toBeTruthy()
     expect(screen.queryByText('Not captured: this tab has no page.')).toBeNull()
   })

@@ -98,7 +98,7 @@ describe('refusalFor', () => {
     const message = 'Birdbrain no longer finds that browser. Choose it again in Settings → Capture.'
     expect(refusalFor(coded(message, 'BROWSER_NOT_FOUND'), 'Brave', DIRECT)).toEqual({
       state: 1,
-      title: 'No supported browser found',
+      title: 'Browser not found',
       detail: message
     })
   })
@@ -118,7 +118,7 @@ describe('refusalFor', () => {
 
   it.each([
     ['PERSONA_NOT_FOUND', 'Persona not found'],
-    ['PERSONA_PROFILE_IN_USE', "The Persona's browser profile is in use"]
+    ['PERSONA_PROFILE_IN_USE', "The Persona's browser profile looks to be in use"]
   ])('names the Persona refusal %s, with the reason main sent', (code, title) => {
     const message =
       "Harbor Desk's browser profile looks to be in use by a Google Chrome from an earlier " +
@@ -369,12 +369,13 @@ describe('passiveRuleOf', () => {
 })
 
 describe('the passive capture choices', () => {
-  // Ruling 1 of 2026-12-13, in the design's order.
+  // Ruling 1 of 2026-12-13, in the design's order; the words for `every-page` are those of the list
+  // of 2026-12-23 on #2361.
   it('are labelled and ordered as ruled, nothing first', () => {
     expect(PASSIVE_LABEL).toBe('Capture without a click')
     expect(PASSIVE_CHOICES).toEqual([
       { value: 'none', label: 'Nothing' },
-      { value: 'every-page', label: 'Every page that loads' },
+      { value: 'every-page', label: 'Pages as they load, in the tab in front' },
       { value: 'selector-match', label: 'Pages a Selector matches' }
     ])
   })

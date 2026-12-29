@@ -537,7 +537,7 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: false,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['row-id', Buffer.from('annotated pixels')]])
+          operatorScreenshots: new Map([['row-id', packageFileOf(Buffer.from('annotated pixels'))]])
         },
         captures: [capture('row-id', 'page')],
         chainNames: new Map([['row-id', { id: 'chain-id', path: null }]]),
@@ -563,7 +563,7 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: false,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['cap-1', Buffer.alloc(0)]])
+          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.alloc(0))]])
         },
         captures: [page]
       })
@@ -590,7 +590,7 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: true,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['cap-1', Buffer.from('pixels')]])
+          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.from('pixels'))]])
         },
         captures: [page, second],
         fileExhibits: [document('doc-1', 'statement')],

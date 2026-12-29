@@ -59,10 +59,10 @@ Behavior:
   with no rules it cannot know whether the operator excluded the page.
 - When the app's status says that no Operator name is saved, the extension stops before it archives
   the page and shows `NO_OPERATOR_NAME`. This covers the popup, the right-click menu, the capture
-  card's **Recapture**, and a Tag or Quote on a page the case does not hold. Each one asks for the
+  card's **Capture again**, and a Tag or Quote on a page the case does not hold. Each one asks for the
   status again when it is used. The popup shows **Set Operator name** in place of **Capture now**.
   The button opens `birdbrain://settings?section=operator`.
-- An in-flight guard keyed by tab and case prevents double submission.
+- An in-flight guard keyed by tab prevents double submission.
 - A toast on the page reports the outcome: success, degraded (screenshot dropped), or error.
 
 ### Auto and selector capture (disabled)
@@ -237,7 +237,7 @@ state before or after the capture window.
 | `success` | "Page captured" | |
 | `degraded` | "Captured (screenshot too large)" | The capture stored; the oversized screenshot was dropped |
 | `degraded` | "Captured (partial screenshot: cut at the size limit, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at the byte budget before the end of the page. The upload does not record the cut |
-| `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "URL is blacklisted", 404 -> "Case not found", 500 -> "Server error - check Birdbrain app", network -> "Can't reach Birdbrain - is it running?", suppression failure -> "Capture aborted: Birdbrain UI could not be removed from the page" |
+| `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "Not captured: the app refused the page. Check your ignore rules." (the notice never names the rule, because the visited page can read it), 404 -> "Case not found", 409 -> "Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.", 500 -> "Not captured: the app could not store the page.", network -> "Can't reach the Birdbrain app. Is it running?", suppression failure -> "Not captured: Birdbrain could not clear its own controls from the page." |
 
 Outcome toasts are held, not dropped, while another capture on the tab is collecting frames — how
 a capture ended is the operator's only signal that it succeeded.
@@ -269,7 +269,8 @@ a capture ended is the operator's only signal that it succeeded.
 5. **The write-ahead manifest seam.** `withCaptureEntry` appends the signed entry, then runs the
    side effects — write the `.txt` and `.png` sidecars, insert the database row. Any failure
    re-throws: the seam truncates the manifest back to its pre-append offset and the store deletes
-   the written artifacts. The manifest never records a capture that did not land.
+   the written artifacts. If the app is killed between the append and the database row, the entry
+   can stay with no row in the database.
 6. **The database row** duplicates the chain-linkage fields (`manifestIndex`, `prevHash`,
    `entryHash`) so the database and manifest can be cross-checked against each other during
    verification.
@@ -326,8 +327,9 @@ run; the displayed state is not a live check, and **Re-verify** produces a curre
 Each case directory carries a hash-chained, append-only manifest (`manifest.jsonl`). Deleting a
 capture removes its database row and its files, and appends a `deletion` entry recording the
 capture id, the time, the content hash and the operator. It does **not** remove the original
-`capture` entry. That is what append-only means, and it is what lets a reader confirm the chain
-was never rewritten.
+`capture` entry. That is what append-only means. A check of the chain detects an entry that was
+edited, reordered or removed from the middle. It misses entries removed from the end, a chain
+rewritten whole with no signatures, and any change made by whoever holds the signing key.
 
 The consequence is that **the deleted capture's URL survives deletion**, along with its capture
 time and hashes, because those fields live on the `capture` entry rather than the `deletion` one.
@@ -359,7 +361,7 @@ row. Nothing about the chain is wrong in that state, so chain verification repor
 which is why **Settings -> Diagnostics -> Unreconciled deletions** exists. It re-verifies the
 chain of every case it can read and joins the deletion entries against live capture rows, listing
 any entry the database has not caught up with. Cases it could not read are named separately, and
-nothing is claimed about them. Archived cases are not scanned at all.
+nothing is claimed about them. Archived cases are scanned too.
 
 What a finding establishes is bounded, and the panel says so: the chain verifies, and the row is
 still present. Whether the capture's files are still on disk is **not** part of the claim — the
@@ -389,9 +391,10 @@ Both sides consult the same pattern grammar (`src/shared/urlPatterns.ts`): regex
 - **The server enforces.** The effective list for a case is the operator's global
   `ignoredUrlPatterns` combined with the case's own exclusions, or the case's alone in
   `override` mode (`exclusionPolicy.ts`). Operator-supplied regexes are evaluated inside a
-  `node:vm` sandbox with a 200 ms budget, so a pathological pattern fails closed as a no-match
-  instead of stalling the app. The exclusion list blocks every capture route into a case,
-  manual included.
+  `node:vm` sandbox with a 200 ms budget, so a pathological pattern cannot stall the app. It fails
+  open for a clicked or background capture: a pattern that runs out of time counts as no match
+  and the capture goes ahead. Passive capture refuses the page instead. The exclusion list
+  applies to every capture route into a case, manual included.
 - **The extension pre-filters.** It mirrors the effective list from the status poll and skips
   blocked URLs client-side — advisory only; the server remains the enforcement point. Until the
   first successful poll loads the rules, manual capture refuses to start rather than guessing.

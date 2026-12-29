@@ -298,7 +298,7 @@ function showCaptureCard(
       <div class="heading">${marker}<span class="heading-text"></span><button class="dismiss" aria-label="Dismiss">×</button></div>
       <div class="title"></div><div class="facts"></div><div class="warning"></div>
       <div class="tags"></div><div class="error" role="alert"></div>
-      <div class="actions"><button class="view">View in Birdbrain</button><button class="recapture">Recapture</button></div>
+      <div class="actions"><button class="view">View in Birdbrain</button><button class="recapture">Capture again</button></div>
     </section>`
   const root = shadow.querySelector<HTMLElement>('.card')!
   shadow.querySelector('.heading-text')!.textContent = `Captured to ${card.caseName}`
@@ -318,7 +318,7 @@ function showCaptureCard(
   facts.title = `SHA-256: ${card.hash}`
   shadow.querySelector('.warning')!.textContent = outcome.warning ?? ''
   const error = shadow.querySelector('.error')!
-  // Recapture's reply can take longer than the hold (#2748), so the card stays for the refusal.
+  // A reply can take longer than the hold (#2748), so the card stays for a refusal.
   let repliesDue = 0
   const pause = (): void => {
     if (removeTimeout) clearTimeout(removeTimeout)
@@ -344,7 +344,7 @@ function showCaptureCard(
         action,
         ...values
       })
-      if (!reply?.ok) throw new Error(reply?.error ?? 'Birdbrain did not answer. Try again.')
+      if (!reply?.ok) throw new Error(reply?.error ?? 'The extension did not answer. Try again.')
       return true
     } catch (err) {
       error.textContent = err instanceof Error ? err.message : 'Could not complete this action.'

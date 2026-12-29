@@ -1,5 +1,4 @@
 import type { Capture, Note, Selector } from '@shared/types'
-import { CHART_SERIES } from '@renderer/lib/chartColors'
 
 export const ACTIVITY_DAYS = 14
 export const DAY_MS = 86_400_000
@@ -44,7 +43,6 @@ export function computeOverview(
     .map(([host, count]) => ({ host, count }))
     .sort((a, b) => b.count - a.count)
     .slice(0, 6)
-    .map((s, i) => ({ ...s, tone: CHART_SERIES[i % CHART_SERIES.length] }))
 
   let verified = 0
   let tampered = 0
@@ -71,7 +69,7 @@ export function computeOverview(
   }
   const dayBuckets = counts.map((count, i) => {
     const dayStart = startOfToday - (ACTIVITY_DAYS - 1 - i) * DAY_MS
-    return { count, fresh: cutoffMs != null && dayStart + DAY_MS > cutoffMs }
+    return { count, fresh: count > 0 && cutoffMs != null && dayStart + DAY_MS > cutoffMs }
   })
 
   const recent = [...captures].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6)
@@ -104,6 +102,7 @@ export function computeOverview(
     dayBuckets,
     recent,
     deltas,
-    newCount: newCaptures + newSelectors + newNotes + newSources
+    // Not newSources: a new source is a new capture seen again, not one more thing to review.
+    newCount: newCaptures + newSelectors + newNotes
   }
 }

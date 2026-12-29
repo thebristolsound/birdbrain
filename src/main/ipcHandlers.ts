@@ -104,7 +104,9 @@ export function registerIpcHandlers(deps: {
     })
   )
   registerHandlers(captureHandlers({ dialog, shell, captureLifecycle }))
-  registerHandlers(tagHandlers({ dialog, launchedBrowser, recaptureService, sessionDataPath }))
+  registerHandlers(
+    tagHandlers({ dialog, launchedBrowser, recaptureService, sessionDataPath, getUserDataPath })
+  )
   registerHandlers(selectorHandlers({ dialog, selectorLifecycle, sessionService }))
   registerHandlers(noteHandlers({ captureLifecycle }))
   registerHandlers(waybackHandlers())

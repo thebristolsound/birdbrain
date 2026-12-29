@@ -546,17 +546,14 @@ function TabStatusLabel({ status }: { status: NonNullable<ReturnType<typeof tabS
 // State 11 and its kin: how the last launched browser closed, until the Operator dismisses it.
 function NoticeBody({ notice }: { notice: LaunchedBrowserNotice }) {
   const dismiss = useAppStore((s) => s.dismissLaunchNotice)
-  const { title, detail, tip } = noticeCard(notice)
+  const { title, detail } = noticeCard(notice)
   return (
     <div className="px-3 py-2.5 text-[11px] leading-[1.45]">
       <div
         role="status"
         className="rounded border border-l-[3px] border-border border-l-danger-fg bg-card px-2.5 py-[7px]"
       >
-        <div className="flex items-center gap-1.5">
-          <span className="font-semibold text-text-primary">{title}</span>
-          {tip && <InfoTip text={tip} />}
-        </div>
+        <div className="font-semibold text-text-primary">{title}</div>
         <div className="text-text-muted">{detail}</div>
         <div className="mt-1.5">
           <Button variant="ghost" onClick={() => dismiss(notice)}>

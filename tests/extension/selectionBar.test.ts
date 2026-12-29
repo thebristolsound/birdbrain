@@ -302,6 +302,17 @@ describe('running an action', () => {
     expect(barMessage()).toBe('Failed to capture page; nothing was attached')
     expect(barRoot()?.querySelector('.status.error')).not.toBeNull()
   })
+
+  it('names the extension when its worker sends no answer', async () => {
+    selectParagraph()
+    await mouseUp()
+
+    actionResponse = undefined
+    await clickAction('tag')
+
+    expect(barMessage()).toBe('The extension did not answer. Try again.')
+    expect(barRoot()?.querySelector('.status.error')).not.toBeNull()
+  })
 })
 
 // jsdom has no layout, so the sizes Chromium gave the built bar stand in for it: the buttons are

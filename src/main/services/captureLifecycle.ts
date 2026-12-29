@@ -267,6 +267,8 @@ export interface BackgroundJobIdentity {
   jobId: string
   batchId: string
   linkedFrom?: NonNullable<CaptureEvent['linkedFrom']>
+  // The name of the job's Persona, for its events alone: the ingest stamps `page.persona`.
+  personaLabel?: string
   // The address the job was queued for. The `stored` event and a Case refusal name it,
   // whatever address the render ended on.
   url: string
@@ -1818,12 +1820,19 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
     }
   }
 
-  // A job's events carry its id and its Batch's, and a Capture link job's its source.
+  // A job's events carry its id and its Batch's, a Capture link job's its source, and those of a
+  // job with a Persona its name.
   function emitJobEvent(
-    { jobId, batchId, linkedFrom }: BackgroundJobIdentity,
+    { jobId, batchId, linkedFrom, personaLabel }: BackgroundJobIdentity,
     event: CaptureEvent
   ): void {
-    emitCaptureEvent({ ...event, jobId, batchId, ...(linkedFrom ? { linkedFrom } : {}) })
+    emitCaptureEvent({
+      ...event,
+      jobId,
+      batchId,
+      ...(linkedFrom ? { linkedFrom } : {}),
+      ...(personaLabel !== undefined ? { personaLabel } : {})
+    })
   }
 
   // The background route's screen: the Case, then the exclusion policy, in the order every

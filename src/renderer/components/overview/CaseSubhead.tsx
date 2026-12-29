@@ -1,18 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, ShieldAlert, Users, Pencil } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { Pencil } from 'lucide-react'
 import type { Case } from '@shared/types'
 import { useCasesMutations } from '@renderer/lib/api/cases'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
-
-// Type pill hues match the case chips in dashboard/caseTypeStyle.ts.
-const TYPE_STYLES: Record<string, { icon: LucideIcon; pill: string }> = {
-  crypto: { icon: FolderOpen, pill: 'border-orange-500/20 bg-orange-500/10 text-hue-orange-fg' },
-  malware: { icon: ShieldAlert, pill: 'border-sky-500/20 bg-sky-500/10 text-hue-sky-fg' },
-  fraud: { icon: Users, pill: 'border-pink-500/20 bg-pink-500/10 text-hue-pink-fg' }
-}
-const DEFAULT_STYLE = { icon: FolderOpen, pill: 'border-accent/20 bg-accent-subtle text-accent' }
+import { getCaseTypeStyle } from '@renderer/components/dashboard/caseTypeStyle'
 
 interface CaseSubheadProps {
   caseData: Case
@@ -109,8 +101,7 @@ export function CaseSubhead({ caseData, glow = true }: CaseSubheadProps) {
     }
   }
 
-  const style = (caseData.type && TYPE_STYLES[caseData.type]) || DEFAULT_STYLE
-  const PillIcon = style.icon
+  const { icon: PillIcon, iconClass } = getCaseTypeStyle(caseData.type)
   const typeLabel = caseData.type ? caseData.type[0].toUpperCase() + caseData.type.slice(1) : 'Case'
 
   return (
@@ -149,10 +140,12 @@ export function CaseSubhead({ caseData, glow = true }: CaseSubheadProps) {
               />
             </button>
           )}
+          {/* The hue stays on the glyph, so the pill does not compete with the case name. */}
           <span
-            className={`inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2.5 ${style.pill}`}
+            data-testid="case-subhead-type-pill"
+            className="inline-flex h-[22px] items-center gap-1.5 rounded-full border border-border-strong bg-surface px-2.5 text-text-secondary"
           >
-            <PillIcon size={11} strokeWidth={1.8} />
+            <PillIcon size={11} strokeWidth={1.8} className={iconClass} />
             <span className="font-display text-[11px] font-semibold">{typeLabel}</span>
           </span>
           {editingNumber ? (

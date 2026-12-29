@@ -104,7 +104,7 @@ describe('the Capture Session pop-out window', () => {
   it('follows the route changes main pushes in the status, on one line', async () => {
     const { push } = mount({ ...OPEN, browser: { ...SUMMARY, passive: 'every-page' } })
     expect((await screen.findByTestId('capture-session-passive')).textContent).toBe(
-      'Capturing every page that loads'
+      'Capturing pages as they load'
     )
     expect(screen.queryByTestId('capture-session-route-change')).toBeNull()
     const routed = (url: string, earlier: number): LaunchedBrowserStatus => ({
@@ -113,12 +113,12 @@ describe('the Capture Session pop-out window', () => {
     })
     push(routed('https://ferry.test/#a', 0))
     expect((await screen.findByTestId('capture-session-route-change')).textContent).toBe(
-      'Route changed, not captured:https://ferry.test/#a'
+      'Route changed, not captured without a click:https://ferry.test/#a'
     )
     push(routed('https://ferry.test/#c', 2))
     await waitFor(() =>
       expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
-        'Route changed, not captured:https://ferry.test/#c· 2 earlier'
+        'Route changed, not captured without a click:https://ferry.test/#c· 2 earlier'
       )
     )
     expect(screen.getAllByTestId('capture-session-route-change')).toHaveLength(1)
@@ -137,7 +137,7 @@ describe('the Capture Session pop-out window', () => {
     await screen.findByRole('button', { name: 'Stop Capture Session' })
     expect(screen.queryByTestId('capture-session-passive')).toBeNull()
     expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
-      'Route changed, not captured:https://ferry.test/#c· 2 earlier'
+      'Route changed, not captured without a click:https://ferry.test/#c· 2 earlier'
     )
     push({ state: 'none' })
     await waitFor(() => expect(screen.queryByTestId('capture-session-route-change')).toBeNull())

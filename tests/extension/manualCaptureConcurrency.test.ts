@@ -99,7 +99,7 @@ function dispatchWithResponse(message: unknown): Promise<unknown> {
   })
 }
 
-const ALREADY_RUNNING = 'Not captured — a capture of this page is already running'
+const ALREADY_RUNNING = 'Not captured: a capture, Tag or Quote in this tab is already running.'
 
 const runningNotices = (tabId: number): number =>
   sentMessages.filter(
@@ -464,7 +464,7 @@ describe('a tab that navigates mid-capture (#982)', () => {
     expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(uploadCalls)
     expect(lastToastTo(tabId)).toMatchObject({
       status: 'error',
-      message: 'Page navigated during capture — nothing saved'
+      message: 'Not captured: the page navigated during capture.'
     })
   }
 
@@ -549,7 +549,10 @@ describe('a tab that navigates mid-capture (#982)', () => {
     await flush()
 
     expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(uploadCalls)
-    expect(lastToastTo(TAB.id)).toMatchObject({ status: 'skipped' })
+    expect(lastToastTo(TAB.id)).toMatchObject({
+      status: 'skipped',
+      message: 'Capture stopped. Nothing saved.'
+    })
   })
 })
 
@@ -696,7 +699,91 @@ describe('capture card acquisition boundary', () => {
     mhtmlCallbacks[cb](new Blob(['must not be stored']))
     await flush()
     expect(uploadResolvers).toHaveLength(uploads)
-    expect(sentMessages.at(-1)).toMatchObject({ type: 'UPDATE_CAPTURE_TOAST', status: 'skipped' })
+    expect(sentMessages.at(-1)).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'skipped',
+      message: 'Capture stopped. Nothing saved.'
+    })
+  })
+})
+
+describe('the notice of an upload that fails', () => {
+  const REFUSED = 'Not captured: the app refused the page. Check your ignore rules.'
+
+  async function failUpload(error: unknown): Promise<void> {
+    const archive = mhtmlCallbacks.length
+    const upload = uploadRejecters.length
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
+    await flush()
+    mhtmlCallbacks[archive](new Blob(['refused']))
+    await flush()
+    uploadRejecters[upload](error)
+    await flush()
+  }
+
+  // The notice is drawn in an open shadow root, which the visited page can read.
+  it('keeps the ignore rule out of the notice when the app refuses the page', async () => {
+    await failUpload({ status: 403, detail: 'Ignored by your rule *secret-target*' })
+
+    const notice = sentMessages.at(-1)
+    expect(notice).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message: REFUSED
+    })
+    expect(JSON.stringify(notice)).not.toContain('secret-target')
+  })
+
+  it.each([
+    {
+      failure: 'a request the app forbids',
+      error: { status: 403, detail: 'Forbidden' },
+      message: REFUSED
+    },
+    {
+      failure: 'a page an app from before #2753 refuses',
+      error: { status: 403, detail: 'URL blocked by ignored pattern' },
+      message: REFUSED
+    },
+    {
+      failure: 'a capture the app rejects, with its reason',
+      error: { status: 400, detail: 'Case is archived' },
+      message: 'Capture rejected: Case is archived'
+    },
+    {
+      failure: 'a Case the app does not have',
+      error: { status: 404, detail: 'Case not found' },
+      message: 'Case not found'
+    },
+    {
+      failure: 'any other refusal only as a failure',
+      error: { status: 401, detail: 'This browser is not paired with Birdbrain' },
+      message: 'Capture failed'
+    },
+    {
+      failure: 'a repeat inside the double-click window',
+      error: { status: 409, detail: 'Duplicate capture' },
+      message:
+        'Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.'
+    },
+    {
+      failure: 'a page the app could not store',
+      error: { status: 500, detail: 'Failed to process capture' },
+      message: 'Not captured: the app could not store the page.'
+    },
+    {
+      failure: 'an app that does not answer',
+      error: new TypeError('Failed to fetch'),
+      message: "Can't reach the Birdbrain app. Is it running?"
+    }
+  ])('names $failure', async ({ error, message }) => {
+    await failUpload(error)
+
+    expect(sentMessages.at(-1)).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message
+    })
   })
 })
 

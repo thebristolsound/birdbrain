@@ -18,36 +18,32 @@ below two.
 
 ## GitHub access — read this before running any command
 
-**The write path depends on where this session runs.** Decide once, at the top of the cycle,
-and do not assume: a session that guesses wrong hits a dead end at its first write, which is
-what happened on 2026-08-10.
+**Whether this session can write depends on where it runs.** Decide once, at the top of the
+cycle, and do not assume: a session that guesses wrong hits a dead end at its first write.
 
 ```
 err="$(gh issue list --repo thebristolsound/birdbrain --limit 1 2>&1 >/dev/null)"
 case $?:$err in
   0:*)                                echo "LOCAL — use gh for reads and writes" ;;
-  *:*"not enabled for this session"*) echo "WEB — gh api REST reads, GitHub MCP writes" ;;
+  *:*"not enabled for this session"*) echo "WEB — not a dispatch host, stop and report" ;;
   *)                                  echo "INDETERMINATE — stop and report: $err" ;;
 esac
 ```
 
 - **Local (WSL/desktop)** — `gh` talks to GitHub with no proxy in front of it, so everything
   works: porcelain (`gh pr create`, `gh issue edit`, `gh label`) and `gh api` writes alike.
-  The local environment has **no GitHub MCP server configured**, so the `mcp__github__*` tools named
-  below will not exist. Use `gh` — subject to authorization, below.
+  The local environment has **no GitHub MCP server configured**. Use `gh` — subject to
+  authorization, below.
 - **GitHub Actions (`.github/workflows/dispatch.yml`, ADR-0026)** reads as `LOCAL`, and is:
   nothing sits between `gh` and GitHub. The workflow has already written
   `~/.config/birdbrain-agent/env` from the repository secret and passed the identity check
   below, `GH_TOKEN` for the whole job is the machine token, and the checkout's git credential
   is the same token, so branch pushes from the implementer go out as the machine account.
   The prompt says when you are on this host.
-- **Claude Code on the web** — **only `gh api` REST works**. Every porcelain command
-  (`gh pr`, `gh issue`, `gh label`) is GraphQL-backed and returns 403, because the session
-  proxy serves only a pinned set of PR-review GraphQL operations. Writes — opening PRs,
-  applying labels, posting comments — go through the GitHub MCP tools.
+- **Claude Code on the web** — never a dispatch host (ADR-0026). Report it and stop.
 - **Indeterminate** — a non-zero exit that is *not* the pinned-GraphQL 403 (network failure,
   expired token, wrong repo) says nothing about which environment this is. Do not guess:
-  report it and stop. Guessing "web" here sends the cycle to MCP tools that may not exist.
+  report it and stop.
 
 **Locally, a working `gh` is not proof of write access.** The probe only lists issues;
 opening a PR, commenting, and labelling are separately permissioned — and locally they are
@@ -58,8 +54,8 @@ is no MCP fallback locally.
 
 Full map, including the endpoints that are 403 for the `GH_TOKEN` identity (check-runs, commit
 statuses) and the ones that return `[]` (the `pulls` list endpoint), is in
-`docs/agents/github-access.md`. Below, **"the write path"** means whichever of the two
-mechanisms the probe selected; on `INDETERMINATE` there is no write path and the cycle stops.
+`docs/agents/github-access.md`. Below, **"the write path"** means `agh`, defined below; on `WEB`
+or `INDETERMINATE` there is no write path and the cycle stops.
 
 **Every write goes out as the machine account, never as the maintainer (ADR-0027).** Agent PRs
 opened by the maintainer's own account cannot be reviewed by the maintainer — GitHub forbids
@@ -90,15 +86,10 @@ agh() { GH_TOKEN="$BIRDBRAIN_AGENT_GH_TOKEN" gh "$@"; }
   identity whatever credential is offered (#960), so a web cycle fails the identity check and
   stops here. Scheduled fires run on GitHub Actions instead.
 
-`.claude/hooks/session-start.sh` installs `gh` and pins Node 24, but **only on the web** — it
-exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
-
-- **On the web**, if `gh` is missing or `node` reports anything but v24, the hook did not run and everything
-  below is unreliable.
-- **Locally**, nothing pins Node for a non-interactive shell: `.mise.toml` pins 24 but mise
-  does not auto-activate, so `node -v` commonly reports mise's global default instead.
-  Check it, and if it is not 24.x, instruct the implementer to prefix every verification
-  command with `mise exec --` (`mise exec -- pnpm lint`, and so on).
+`.claude/hooks/session-start.sh` refreshes the git refs and puts the pinned Node and Vale first on
+`PATH`. Its `pinned tools` line names the versions it found. If `node -v` is not 24.x, the hook
+did not take effect: instruct the implementer to prefix every verification command with
+`mise exec --` (`mise exec -- pnpm lint`, and so on).
 
 ## Session rules
 
@@ -215,12 +206,8 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   spawn `birdbrain-reviewer` at one, and label it `agent-authored` without `agent-pr`, so it
   takes no slot.
 
-  The machinery was calibrated for code, and prose defeats it. PR #1062 changed 48 net lines of
-  one markdown file and drew 7 commits, 6 reviews, 22 review comments and 75,409 characters of
-  review prose across five rounds. All five ended `request changes`, and the fifth landed on the
-  two edits the maintainer had personally scoped. Seventeen open issues target section 2a alone,
-  nearly all of them findings produced by rounds against section 2a. A reviewer aimed at prose
-  that describes a reviewer generates findings rather than converging on them.
+  The machinery is calibrated for code. A reviewer aimed at prose that describes a reviewer
+  generates findings rather than converging on them.
 
   **A mixed diff is not a process-doc change.** Anything also touching `src/**`, `extension/**`,
   `tests/**`, `e2e/**`, `scripts/**` or `.github/**` takes the normal path in full. Check this by
@@ -338,9 +325,8 @@ comments. Classify:
   It **must not** post its replies — the REST comment endpoints do technically work from a
   subagent, and the part-two ledger (finding 2) recorded exactly that
   happening — it returns them as text keyed to the comment or thread ids they answer, and
-  **you** post them via the write path (locally `gh api .../issues/<n>/comments -X POST
-  --input <file>`, or `.../pulls/<n>/comments/<id>/replies` for an inline thread; on the web
-  `mcp__github__add_issue_comment` or `add_reply_to_pull_request_comment`). A reply on an
+  **you** post them via the write path (`agh api .../issues/<n>/comments -X POST
+  --input <file>`, or `.../pulls/<n>/comments/<id>/replies` for an inline thread). A reply on an
   inline thread is in the `post-comment` review-reply shape, `Applied.` with the commit
   collapsed in a `<details>` block, `Applied in the description.` for a finding a body edit
   fixed, or `Not applied: <one plain sentence>`. After the reply to a Codex P0 or P1 thread, resolve
@@ -374,9 +360,7 @@ hygiene checks run from section 1's empty-queue branch.)
 Section 3 claims a slot before dispatching a *new* issue. Nothing claims a cycle on a PR that
 already exists, so two sessions classifying the same open `agent-pr` PR both reach the same
 conclusion and both act on it. That is not a coincidence to design around; it is the routine
-working as intended, deterministically, in two places at once. On 2026-08-17 only write ordering
-kept two cycles off PR #517, and on 2026-08-26 two sessions ran PR #958's round 3 in parallel and
-threw away roughly an hour of Opus (#521, #1016).
+working as intended, deterministically, in two places at once, and it wastes a whole review round.
 
 **Two actions need a claim, and only these two:** spawning `birdbrain-reviewer` (section 4), and
 dispatching `birdbrain-implementer` for a feedback round. Each runs for minutes, costs real
@@ -599,24 +583,12 @@ remove; take the next eligible issue.
 
 **Then check the candidate is not already done — before claiming.** A `ready-for-agent` label
 on an issue whose work already merged is indistinguishable from real work, and costs a full
-cycle: on 2026-08-10 the routine dispatched #268, whose PR #375 had merged two hours earlier.
-Three causes compound. A merging PR only auto-closes its issue when the body says `Closes #N` —
-`Implements #N` leaves the issue open with its label intact; a label removed after a merge can
-be re-added later, as #268's was; and the removal is unreadable to anyone working from the body
-and the current labels, because a missing triage label says "never triaged" and "taken off the
-frontier on purpose" in the same breath.
-
-**The third cause is traced, so do not re-derive it (#536).** #268's `ready-for-agent` came off
-at `2026-08-10T22:28:55Z`, with the reason posted in a comment eleven seconds later, and went
-back on at `2026-08-11T00:41:50Z`. A local Claude Code session answering an unrelated question
-surveyed the frontier from each issue's body and labels, never read the comments, took the gap
-on #268 for an oversight, and recommended the `gh api ... -f 'labels[]=ready-for-agent'` the
-maintainer then ran. That event's `performed_via_github_app` is `null` — a local token — against
-`claude` on the dispatch cycle's own label events earlier that evening. Twenty minutes later the
-next cycle read the restored label and picked #268 as the lowest eligible issue. The reader was
-a triage-shaped session, not this routine, so no guard here would have caught it: the
-consumer-side fix is the read-the-history step on the `ready-for-agent` bar in
-`docs/agents/triage-labels.md`, and the producer-side fix is the never-bare rule below.
+cycle. A merging PR only auto-closes its issue when the body says `Closes #N`: `Implements #N`
+leaves the issue open with its label intact. A label removed after a merge can also be re-added
+later by a session that reads only the body and the current labels, because a missing triage label
+says "never triaged" and "taken off the frontier on purpose" in the same breath. The rule for that
+session is the read-the-history step on the `ready-for-agent` bar in
+`docs/agents/triage-labels.md`; the rule for this routine is the never-bare rule below.
 
 ```
 gh api --paginate "repos/thebristolsound/birdbrain/issues/<n>/timeline?per_page=100" \
@@ -633,8 +605,8 @@ checked, remove `ready-for-agent`, and apply `ready-for-human` so a human closes
 **The issue ends carrying a triage label. Never leave it bare.** Removing `ready-for-agent` and
 applying `ready-for-human` is one swap, not two steps you may stop between: `ready-for-human` is
 what makes the decision legible to a reader who sees only labels, and it is the whole reason to
-apply it here rather than to just drop the issue off the frontier. #268 sat with no triage label
-for just over two hours, and that is the state a passing session read as an oversight.
+apply it here rather than to just drop the issue off the frontier. An issue with no triage label
+reads as an oversight to a passing session.
 
 Then report it as a misdispatch, naming who re-added the label and when. Read the actor,
 `created_at` and `performed_via_github_app` off the `labeled` timeline event — `null` is a local
@@ -695,9 +667,7 @@ justification, backward verification).
 **You open the PR, not the implementer, and you open it as the machine account.** This is a
 control, not merely a capability limit: PR opening and labelling stay with the dispatcher so
 one place owns what enters the slot, and the dispatcher is the only holder of the machine
-token so one identity authors every agent PR (ADR-0027). (On the web it is also a hard limit
-— a subagent's tool list has no GitHub MCP tools and `gh pr create` is 403 there; see
-`docs/agents/github-access.md`.) The implementer pushes its branch — over the git credential
+token so one identity authors every agent PR (ADR-0027). The implementer pushes its branch — over the git credential
 the checkout carries: the maintainer's SSH login in a local session, the machine account over
 HTTPS on the Actions host (ADR-0026) — and returns the PR
 title, head sha, a path to the PR body it wrote, any screenshot paths, and the labels it
@@ -717,17 +687,11 @@ determined are required.
   deliberately not one of its trigger types. A PR created that way has `changes` skip for its
   entire draft life, and with it `build`, `e2e`, `lint`, `test` and `typecheck`, with nothing
   that re-runs them. That is the signal "Wait for CI first" below blocks on, so the
-  poll never completes. #777 and #779 were both opened this way and only recovered because a
-  human marked them ready for review, which fired `ready_for_review`. The `agh pr create
-  --label` command above is the fix, and it **works with the machine token** despite that
-  token lacking `read:org`, verified on #788 and again on #790 (#784). Bare `gh` is still
+  poll never completes. The `agh pr create --label` command above avoids it, and it **works with
+  the machine token** despite that token lacking `read:org` (#784). Bare `gh` is still
   forbidden: `agh` is that same command carrying the machine token, and running it bare
   authors the PR as the maintainer, which is the contract violation the confirmation step
   below is there to catch.
-- On the web: not currently possible under the contract — the MCP tools write as the sandbox
-  identity, and the identity check at the top of the cycle already stopped you. (For the
-  record, the mechanism was `mcp__github__create_pull_request` then `mcp__github__issue_write`,
-  with the seeded status `success` until `pending` is posted explicitly.)
 
 Confirm the PR landed **and who authored it**:
 `gh api repos/thebristolsound/birdbrain/pulls/<n> --jq '{author: .user.login, draft}'` must
@@ -766,7 +730,6 @@ top layer, `**Where:**` and `**Reproduce:**` collapsed in a `<details>` block, c
 
 - Locally: `agh issue comment <n> --body-file <path>`, then `agh issue edit <n>` with
   `--remove-label ready-for-agent --remove-label agent-wip --add-label ready-for-human`.
-- On the web: `mcp__github__add_issue_comment` and `mcp__github__issue_write`.
 
 The never-bare rule holds here too: this is a swap, never a bare removal, so the issue leaves
 the frontier carrying a triage label and its state reads as a decision rather than as never
@@ -839,8 +802,7 @@ Three rules that matter more than the mechanics:
 
 - **Never leave a sha without a status.** If the reviewer fails, times out, or you abandon the
   round, post `failure` with why. A missing status is indistinguishable from a pre-pass still
-  running, which is the exact ambiguity this replaces — on PR #455 a verdict sat unread for 19
-  minutes because nothing indicated whether more was coming.
+  running, and a reader cannot tell whether more is coming.
 - **`pending` means work is genuinely in flight.** Do not post it speculatively and do not
   leave it up after you stop.
 - **The pre-pass is the only draft-phase reporter (ADR-0025).** Put no reporter tally on the
@@ -849,12 +811,10 @@ Three rules that matter more than the mechanics:
 `.github/workflows/pre-pass-gate.yml` seeds the status so non-agent PRs pass automatically and
 agent PRs start `pending`. It never overwrites a verdict you posted.
 
-**You do not approve these PRs and neither does the reviewer.** The pipeline could now post a
-formal review — agent PRs are opened by the machine account, not the maintainer (ADR-0027) —
-but the pre-pass stays a commit status plus a comment by design: a review from the same
-identity that authored the PR would sit in the review list looking like a verdict from
-someone else. Approval and `CHANGES_REQUESTED` belong to the maintainer, who can now actually
-post them.
+**You do not approve these PRs and neither does the reviewer.** The pre-pass is a commit status
+plus a comment by design: a formal review from the machine account, which also authored the PR
+(ADR-0027), would sit in the review list looking like a verdict from someone else. Approval and
+`CHANGES_REQUESTED` belong to the maintainer.
 
 ### Wait for CI first — the pre-pass is the expensive instrument
 
@@ -877,10 +837,9 @@ not run the pre-pass, and report the exit.
   the instruction to read `gh run view --job <id> --log-failed` itself. Re-poll after its push.
   A red check means the diff is about to change, so an adversarial pass over it is spent on a
   tree that will not survive. One exception: a check that is also failing on `main`'s own
-  latest run of the same workflow is not this PR's red. `Dependency audit` (security.yml) is one
-  on 2026-10-06: red on `main` at fdd421e0 (run 37507444052) from advisories the lockfile
-  already carried, and not required by the ruleset. Name such a check in the report, with the
-  `main` run that shows it, and treat the rest of the list as the whole of CI.
+  latest run of the same workflow is not this PR's red. An advisory that `main`'s lockfile already
+  carries can turn `Dependency audit` (security.yml) red this way. Name such a check in the
+  report, with the `main` run that shows it, and treat the rest of the list as the whole of CI.
 - **CI green** → run the pre-pass.
 
 **The five code jobs reporting `skipped` on a labelled draft agent PR is one of two things.**
@@ -899,10 +858,10 @@ it. Recover in this order, and stop at the first step that fails:
    and the exit status and stop. If `agent-authored` and `agent-pr` are genuinely absent,
    re-apply them through the write path and go to step 3, since a `labeled` event will not
    re-run `ci.yml` but the next push will.
-2. Push to the head branch to re-drive CI, over the git credential the checkout carries
-   (ADR-0026). If the push fails, report the failure and stop. A branch
-   that never landed means the old all-`skipping` result is still the only result, and acting
-   on it is what this whole section exists to prevent.
+2. Have the implementer push to the head branch to re-drive CI, over the git credential the
+   checkout carries (ADR-0026). You do not push it yourself (ADR-0006). If the push fails, report
+   the failure and stop. A branch that never landed means the old all-`skipping` result is still
+   the only result, and acting on it is what this whole section exists to prevent.
 3. Re-read head: `gh api repos/thebristolsound/birdbrain/pulls/<n> --jq .head.sha`. It must
    differ from the one you polled. If it has not moved, the push did not land; report and stop.
 4. Poll `checks.sh` again against the new head until `pending` is empty, then take the red or
@@ -914,13 +873,8 @@ it. Recover in this order, and stop at the first step that fails:
 
 The create-call rule in section 3 is what prevents all of this.
 
-This ordering is not a micro-optimisation. On PR #423 it went wrong twice in one night: CI
-failed on `dffa233` at 23:30:52 and the pre-pass posted a verdict at 23:34:49; CI failed on
-`6118c58` at 00:00:15 and the pre-pass posted at 00:08:53. Both times the reviewer ran the full
-loop — including the whole test suite — and returned findings on a commit CI had already
-rejected, while the actual failure (a diff-coverage gate, see `CLAUDE.md`) went unnoticed for
-hours because nothing in the routine read the check. Two of that PR's six pre-passes were
-avoidable.
+The order matters because a reviewer that starts before CI reports can spend a full pass on a
+commit CI then rejects, and nothing else in the routine reads the failed check.
 
 ### Pin the sha, and re-check it before posting
 
@@ -957,13 +911,9 @@ A branch is updated from `main` only when GitHub says it needs to be (`mergeable
 `mergeable_state` of `dirty`). The ruleset is non-strict, so being behind `main` is not a reason
 to back-merge, and the dispatcher never does it to a branch it does not own.
 
-Also on #423: CodeRabbit reviewed `c7fdc56` at 03:52:26, a `main` merge landed at 03:53:18
-(`55ebe53`), and the pre-pass posted at 04:02:43 still naming `c7fdc56` — nine minutes after
-that sha stopped being head. It had reviewed a tree that no longer existed, and its completion
-controls (`git log origin/main..HEAD`) were computed against a different HEAD than the one it
-named. Harmless there because the merge was main-into-branch, but nothing guaranteed that, and
-ADR-0007's hygiene check keys off the *final* pre-pass verdict — which is ambiguous when the
-sha it names is not head.
+A merge can land while the reviewer is running. A verdict that names the old sha then describes a
+tree that is not head, and ADR-0007's hygiene check, which reads the *final* pre-pass verdict,
+cannot tell which commit it covers.
 
 ### The test pass — when the PR's files include a test
 
@@ -980,10 +930,10 @@ Brief it with the PR number, the pinned sha and the head branch, and tell it to 
 to read the `Test reliability` check's report from CI when the `probe` job on the pinned sha
 succeeded and to run the probe itself otherwise (pending, failed, cancelled or absent), to
 leave the tree clean, and to return its report as its final message. Ask it for no report file.
-Then merge the two reports into the one verdict: `request changes` when
-either has a blocking finding, the five top-layer findings chosen from both by severity, and its
-full report after the reviewer's inside the same collapsed block, under a `Test pass` line. Its
-friction notes join the reviewer's.
+Then merge the two reports into the one verdict: `request changes` when either has a `blocking`
+or `gate` finding, the five top-layer findings chosen from both by severity, and its full report
+after the reviewer's inside the same collapsed block, under a `Test pass` line. Its friction
+notes join the reviewer's.
 
 If it errors, times out or returns no report, post the reviewer's verdict alone, with a
 `Test pass: not run` line inside the collapsed block naming what happened, and name it in the
@@ -992,17 +942,14 @@ section 5 report. A missing test pass does not hold the verdict.
 ### Do not re-trigger a review bot with a reply storm
 
 Post the implementer's inline replies **after** the pre-pass report, in one batch. A review bot
-can react to replies as it does to code. On #423 six inline replies at 23:57:33–38 produced
-seven reviews in the following 34 seconds from CodeRabbit, a bot since removed from this
-repository, and some became findings the next round had to disposition. Batching costs nothing
-and keeps the next round's surface honest.
+can react to replies as it does to code, and what it then reports becomes findings the next round
+has to disposition.
 
 ### Watch the latency curve
 
-Push-to-pre-pass on #423 ran 12 → 14 → 21 → 21 → 31 minutes, because the reviewer re-runs the
-full six-command loop each round and the diff kept growing. A rising curve is a signal, not
-just a cost: it means the change is accreting rather than converging. Read it alongside the
-convergence check below.
+Push-to-pre-pass time grows when the reviewer re-runs the verify loop over a growing diff. A
+rising curve is a signal, not just a cost: it means the change is accreting rather than
+converging. Read it alongside the convergence check below.
 
 Post the reviewer's verdict as a **PR comment** via the write path (not as a formal review — see
 above), in the pre-pass verdict shape from `.claude/skills/post-comment/template.md`:
@@ -1030,12 +977,10 @@ where `<verdict>` is `approve for human review` or `request changes`. Run
 `.claude/skills/post-comment/scripts/check.sh <file>` on the comment file before posting it.
 **The full report goes on the PR only collapsed**, inside that `<details>` block; when it
 exceeds GitHub's comment limit the block holds the table and a `Full report: <link>` line
-(the dispatch-run artifact, since the machine token has no gist scope). On #1125 the full
-report was posted in the open as a second PR comment; that is the pattern this rule ends.
+(the dispatch-run artifact, since the machine token has no gist scope).
 
 **Hard cap: 10 top-layer lines.** A pre-pass comment that does not fit is not a thorough
-pre-pass, it is an unread one — the average verdict on PR #423 ran 1,100 words across 14 comments, and 221,867
-characters of prose accumulated against 2,304 changed lines. One sentence per finding, the
+pre-pass, it is an unread one. One sentence per finding, the
 failure scenario in the linked report. If a finding genuinely needs a paragraph to state, that
 paragraph belongs in the report and the row says which section.
 
@@ -1069,16 +1014,11 @@ design in question to the maintainer.** Say plainly that the rounds are not conv
 the construct, and offer removing or simplifying it alongside the next patch. Then park the PR
 (section 2, "Park a PR for the maintainer").
 
-This is not a hypothetical guard. PR #423 ran six rounds against one function: round two's fix
-created round three's blocking data-loss path, round three's new error class created the state
-round three then had to flag, round four's `try` split created round four's, and round five's
-exhaustive nineteen-cell state enumeration — a good-faith attempt to fix the whole space at
-once — still shipped a sixth, because its axes could not see a file present at entry or an
-interrupted process. What finally worked was round six deleting the construct. A bug-per-round
-rate that stays at 100% means the thing has more reachable states than review can hold, and
-another round of review is the wrong instrument.
+Fix rounds that each uncover a new defect in one construct mean it has more reachable states than
+review can hold, and another round of review is the wrong instrument. Deleting the construct is
+often what works.
 
-Two questions worth asking out loud when the check fires, because they were the answer on #423:
+Two questions worth asking out loud when the check fires:
 
 - **Is the construct even in the ticket?** Machinery added mid-review to satisfy an earlier
   finding is not scope the issue asked for, and it has no acceptance criteria holding it down.
@@ -1089,7 +1029,7 @@ Two questions worth asking out loud when the check fires, because they were the 
 
 **Release every cycle claim you took before writing the report** (section 2), on every exit path.
 
-Finish every invocation with a short report: occupancy found out of one and which PRs or claims
+Finish every invocation with a short report: occupancy found out of two and which PRs or claims
 hold it, every cycle claim you took, lost or cleared as stale, action taken per PR (merged #N /
 dispatched #N / addressed feedback on PR #N / exited idle / violation found), pre-pass verdict if
 one ran, the CI state of every head sha you touched, every piece of untrusted activity you

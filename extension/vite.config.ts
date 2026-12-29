@@ -13,6 +13,10 @@ const isContentBuild = process.env.BUILD_TARGET === 'content'
 // Rollup input and a page the closeBundle fixup below lifts to the dist root.
 const HTML_ENTRIES = ['popup', 'options'] as const
 
+// Vite's default list puts `.js` first, so a leftover `api.js` that a bare `tsc` once wrote beside
+// `api.ts`, which git ignores, would replace the source in the build.
+const EXTENSIONS = ['.ts', '.tsx', '.mts', '.mjs', '.js', '.jsx', '.json']
+
 const contentConfig = defineConfig({
   esbuild: {
     charset: 'ascii'
@@ -32,6 +36,7 @@ const contentConfig = defineConfig({
     }
   },
   resolve: {
+    extensions: EXTENSIONS,
     alias: {
       '@extension': resolve(__dirname, 'src'),
       '@shared': resolve(__dirname, '../src/shared')
@@ -120,6 +125,7 @@ const mainConfig = defineConfig({
     }
   },
   resolve: {
+    extensions: EXTENSIONS,
     alias: {
       '@extension': resolve(__dirname, 'src'),
       '@shared': resolve(__dirname, '../src/shared')

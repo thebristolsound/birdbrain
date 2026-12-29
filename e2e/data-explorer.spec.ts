@@ -72,7 +72,7 @@ test.describe('Data screen', () => {
     await expect(props).toContainText('Mozilla/5.0')
 
     // The ledger tab verifies the hash chain for this case.
-    await tabs.getByRole('tab', { name: 'Manifest Ledger' }).click()
+    await tabs.getByRole('tab', { name: 'Manifest', exact: true }).click()
     const ledger = page.getByTestId('manifest-ledger-tab')
     await expect(ledger.getByTestId('chain-verdict')).toContainText('Chain intact', {
       timeout: 15000

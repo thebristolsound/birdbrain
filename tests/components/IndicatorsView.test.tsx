@@ -98,9 +98,9 @@ describe('IndicatorsView', () => {
   it('uses the rail for category selection and lists the selected subcategories', async () => {
     renderExplorer()
 
-    await screen.findByPlaceholderText('Search indicators...')
+    await screen.findByPlaceholderText('Search Extracted Data…')
     expect(screen.queryByText('Categories')).toBeNull()
-    expect(screen.getByText('Select a category in the Indicators tree')).toBeTruthy()
+    expect(screen.getByText('Select a category under Extracted Data')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
 
@@ -133,6 +133,35 @@ describe('IndicatorsView', () => {
     expect(notifyError).not.toHaveBeenCalled()
   })
 
+  it('counts the Captures that hold each value, in a subcategory and in the search results', async () => {
+    const values = [
+      { value: 'one@example.com', pageCount: 1, sourceUrls: [] },
+      { value: 'two@example.com', pageCount: 2, sourceUrls: [] }
+    ]
+    vi.mocked(window.birdbrain.extractedData.items).mockResolvedValue(values)
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue(
+      values.map((row) => ({ category: 'emails', subcategory: 'personal', ...row }))
+    )
+    renderExplorer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Rail pick' }))
+    fireEvent.click(await screen.findByText('personal'))
+
+    await screen.findByText('two@example.com')
+    expect(screen.getAllByText(/^\d+ Captures?$/).map((count) => count.textContent)).toEqual([
+      '1 Capture',
+      '2 Captures'
+    ])
+
+    fireEvent.change(screen.getByPlaceholderText('Search Extracted Data…'), {
+      target: { value: 'example.com' }
+    })
+    await screen.findAllByTitle('Create a Selector from this value')
+    expect(screen.getAllByText(/^\d+ Captures?$/).map((count) => count.textContent)).toEqual([
+      '1 Capture',
+      '2 Captures'
+    ])
+  })
+
   // 'capture', not 'manual': the search results are the only place
   // CreateSelectorPopover is mounted, and the value it seeds was extracted out
   // of a capture rather than typed by the operator (#395).
@@ -160,10 +189,10 @@ describe('IndicatorsView', () => {
 
     // The query input is debounced by 250ms, so the result row arrives a beat
     // after the change event.
-    fireEvent.change(await screen.findByPlaceholderText('Search indicators...'), {
+    fireEvent.change(await screen.findByPlaceholderText('Search Extracted Data…'), {
       target: { value: 'someone' }
     })
-    fireEvent.click(await screen.findByTitle('Create selector from this indicator'))
+    fireEvent.click(await screen.findByTitle('Create a Selector from this value'))
     fireEvent.click(await screen.findByText('Create'))
 
     await waitFor(() => expect(create).toHaveBeenCalledOnce())
@@ -178,30 +207,30 @@ describe('IndicatorsView', () => {
 
   it('leaves search mode when the rail picks a category, so the pick shows', async () => {
     renderExplorer()
-    const input = (await screen.findByPlaceholderText('Search indicators...')) as HTMLInputElement
+    const input = (await screen.findByPlaceholderText('Search Extracted Data…')) as HTMLInputElement
     fireEvent.change(input, { target: { value: 'someone' } })
-    expect(await screen.findByText(/No indicators match/)).toBeTruthy()
+    expect(await screen.findByText(/No values match/)).toBeTruthy()
 
     fireEvent.click(screen.getByText('Rail pick'))
 
     expect(await screen.findByText('personal')).toBeTruthy()
     expect(input.value).toBe('')
-    expect(screen.queryByText(/No indicators match/)).toBeNull()
+    expect(screen.queryByText(/No values match/)).toBeNull()
   })
 
   it('leaves search mode when the rail re-picks the category already showing', async () => {
     renderExplorer()
     fireEvent.click(await screen.findByText('Rail pick'))
     expect(await screen.findByText('personal')).toBeTruthy()
-    const input = (await screen.findByPlaceholderText('Search indicators...')) as HTMLInputElement
+    const input = (await screen.findByPlaceholderText('Search Extracted Data…')) as HTMLInputElement
     fireEvent.change(input, { target: { value: 'someone' } })
-    expect(await screen.findByText(/No indicators match/)).toBeTruthy()
+    expect(await screen.findByText(/No values match/)).toBeTruthy()
 
     fireEvent.click(screen.getByText('Rail pick'))
 
     expect(await screen.findByText('personal')).toBeTruthy()
     expect(input.value).toBe('')
-    expect(screen.queryByText(/No indicators match/)).toBeNull()
+    expect(screen.queryByText(/No values match/)).toBeNull()
   })
 
   it('runs the whole-case reprocess from its header and refreshes', async () => {
@@ -281,19 +310,39 @@ describe('IndicatorsView', () => {
         search: vi.fn(async () => [])
       }
     })
+    const { client } = renderExplorer()
+    expect(await screen.findAllByText('No data extracted yet')).toHaveLength(1)
+    await waitFor(() =>
+      expect(client.getQueryState(queryKeys.extractedDataCount('case1'))?.status).toBe('success')
+    )
+    // The header says nothing at a count of 0: the one icon is the empty state's.
+    expect(screen.queryByText('No extracted data yet')).toBeNull()
+    expect(screen.queryByText('0 values extracted')).toBeNull()
+    expect(document.querySelectorAll('svg.lucide-database')).toHaveLength(1)
+  })
+
+  it('shows its icon beside a count above 0', async () => {
     renderExplorer()
-    expect(await screen.findByText('No data extracted yet')).toBeTruthy()
-    expect(screen.getByText('No extracted data yet')).toBeTruthy()
+
+    const count = await screen.findByText('1 value extracted')
+    expect(count.parentElement?.querySelectorAll('svg.lucide-database')).toHaveLength(1)
+  })
+
+  it('gives a count above 1 in the plural', async () => {
+    vi.mocked(window.birdbrain.extractedData.count).mockResolvedValue(3)
+    renderExplorer()
+
+    expect(await screen.findByText('3 values extracted')).toBeTruthy()
   })
 })
 
 describe('IndicatorsView when a read fails (#683)', () => {
   const EMPTY_COPY = [
-    'No extracted data yet',
+    '0 values extracted',
     'No data extracted yet',
     'No subcategories',
     'No items found.',
-    /No indicators match/
+    /No values match/
   ]
 
   function expectNoEmptyCopy() {
@@ -320,22 +369,31 @@ describe('IndicatorsView when a read fails (#683)', () => {
     failOnce('categories')
     renderExplorer()
 
-    await failureThenRetry('indicator categories')
-    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    await failureThenRetry('Extracted Data categories')
+    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
   })
 
   it('shows a failed count read in the header, and the count after a Retry', async () => {
     failOnce('count')
     renderExplorer()
 
-    await failureThenRetry('the indicator count')
-    expect(await screen.findByText('1 indicator extracted')).toBeTruthy()
+    await failureThenRetry('the Extracted Data count')
+    expect(await screen.findByText('1 value extracted')).toBeTruthy()
+  })
+
+  it('shows the header icon beside a count that failed to read', async () => {
+    failOnce('count')
+    renderExplorer()
+
+    const failure = await screen.findByTestId('read-failed')
+    expect(failure.textContent).toContain('Failed to load the Extracted Data count')
+    expect(failure.parentElement?.querySelectorAll('svg.lucide-database')).toHaveLength(1)
   })
 
   it('shows a failed subcategories read, and its rows after a Retry', async () => {
     failOnce('subcategories')
     renderExplorer()
-    await screen.findByPlaceholderText('Search indicators...')
+    await screen.findByPlaceholderText('Search Extracted Data…')
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
 
     await failureThenRetry('subcategories')
@@ -345,7 +403,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
   it('shows a failed items read, and its rows after a Retry', async () => {
     failOnce('items')
     renderExplorer()
-    await screen.findByPlaceholderText('Search indicators...')
+    await screen.findByPlaceholderText('Search Extracted Data…')
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
     fireEvent.click(await screen.findByText('personal'))
 
@@ -365,7 +423,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
     ])
     failOnce('search')
     renderExplorer()
-    fireEvent.change(await screen.findByPlaceholderText('Search indicators...'), {
+    fireEvent.change(await screen.findByPlaceholderText('Search Extracted Data…'), {
       target: { value: 'found' }
     })
 
@@ -384,7 +442,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
       }
     ])
     const { client } = renderExplorer()
-    const input = await screen.findByPlaceholderText('Search indicators...')
+    const input = await screen.findByPlaceholderText('Search Extracted Data…')
     fireEvent.change(input, { target: { value: 'found' } })
     await screen.findByText('found@example.com')
     fireEvent.change(input, { target: { value: '' } })
@@ -419,7 +477,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
       }
     ])
     const { client } = renderExplorer()
-    const input = await screen.findByPlaceholderText('Search indicators...')
+    const input = await screen.findByPlaceholderText('Search Extracted Data…')
     fireEvent.change(input, { target: { value: 'found' } })
     await screen.findByText('found@example.com')
     fireEvent.change(input, { target: { value: '' } })
@@ -485,14 +543,15 @@ describe('IndicatorsView when a read fails (#683)', () => {
     vi.mocked(window.birdbrain.extractedData.count).mockReturnValue(new Promise(() => {}))
     renderExplorer()
 
-    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
     expectNoEmptyCopy()
+    expect(document.querySelectorAll('svg.lucide-database')).toHaveLength(0)
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
   it('keeps the count and the rows when every refetch fails', async () => {
     const { client } = renderExplorer()
-    await screen.findByPlaceholderText('Search indicators...')
+    await screen.findByPlaceholderText('Search Extracted Data…')
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
     fireEvent.click(await screen.findByText('personal'))
     await screen.findByText('someone@example.com')
@@ -516,7 +575,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
     }
     expect(screen.getByText('someone@example.com')).toBeTruthy()
     expect(screen.getByRole('button', { name: /personal/ })).toBeTruthy()
-    expect(screen.getByText('1 indicator extracted')).toBeTruthy()
+    expect(screen.getByText('1 value extracted')).toBeTruthy()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 })

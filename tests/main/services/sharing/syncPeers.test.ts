@@ -518,6 +518,7 @@ describe('sync session between peers (#1512)', () => {
     const fromCarol = recordSource(CASE_ID, C)
     await activate(B)
     expect((await pull(CASE_ID, fromCarol)).errors).toEqual([])
+    addDocument(CASE_ID, B, 1)
     const fromBob = recordSource(CASE_ID, B)
 
     await activate(A)

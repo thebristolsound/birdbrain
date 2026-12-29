@@ -8,8 +8,6 @@ type Options = { copies?: number; kill?: number; revoke?: boolean; selfTest?: bo
 type Result = {
   counts: Record<string, number>
   settledAfterRounds: number | null
-  idleEntries: number
-  idleRounds: number
   revokedSync: unknown[]
   selfTest: string
   copies: Array<{ code: string; notes: number }>
@@ -87,16 +85,14 @@ describe('a stress run', () => {
     expect(problems.join('\n')).toMatch(/is missing note "AX note/)
   })
 
-  it('reports copies that never stop fetching', async () => {
-    const { problems, settledAfterRounds } = await run({}, { neverQuiet: true })
-    expect(settledAfterRounds).toBeNull()
-    expect(problems[0]).toMatch(/still fetching after 6 sync rounds at the end/)
-  })
-
-  it('counts the entries signed with nothing to fetch, and those alone', async () => {
-    const { idleEntries, idleRounds } = await run()
-    expect(idleEntries).toBe(3 * idleRounds!)
-  })
+  it.each(['rowsApplied', 'entries'] as const)(
+    'reports copies whose %s never stop',
+    async (kind) => {
+      const { problems, settledAfterRounds } = await run({}, { neverQuiet: kind })
+      expect(settledAfterRounds).toBeNull()
+      expect(problems[0]).toMatch(/still fetching after 6 sync rounds at the end/)
+    }
+  )
 
   it.each([
     ['pins', /^BX cannot verify the signature on pin "[AC]X pin/],

@@ -169,6 +169,17 @@ describe('isPersistableSnapshot', () => {
     ).toBe(false)
   })
 
+  it('rejects a snapshot with no snapshotUrl', () => {
+    const snapshot = { ...valid, snapshotUrl: undefined as unknown as string }
+    expect(isPersistableSnapshot(snapshot, '2026-06-30T00:00:00.000Z')).toBe(false)
+  })
+
+  it('rejects an empty originalUrl', () => {
+    expect(isPersistableSnapshot({ ...valid, originalUrl: '' }, '2026-06-30T00:00:00.000Z')).toBe(
+      false
+    )
+  })
+
   it('rejects a non-ISO checkedAt', () => {
     expect(isPersistableSnapshot(valid, 'not-a-date')).toBe(false)
   })

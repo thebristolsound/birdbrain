@@ -536,12 +536,12 @@ Birdbrain's controls support precise, limited claims:
   who holds that key made the change.
 - At least two changes need no key and leave a chain that still verifies in the
   app: removing entries from the end, unless another installation's signed
-  entries lose the import entry that vouches for them, and rewriting the whole
-  chain with no signatures. The standalone verifier and `verify.sh` report a
-  chain with no signed entry as a result of its own, not as a pass, unless the
-  package holds a signed export entry that verifies. Every evidence package the
-  app exports holds one, so a chain rewritten that way before the export can
-  pass both.
+  entries lose the import entry that vouches for them, and rewriting the chain
+  so that no entry is signed. The chain still verifies after the app adds more
+  entries. The standalone verifier and `verify.sh` report a chain with no signed
+  entry as a result of its own, not as a pass, unless the package holds a signed
+  export entry that verifies. Every evidence package the app exports holds one,
+  so a chain rewritten that way before the export can pass both.
 - RSA signatures prevent ordinary re-hashing from producing a valid current
   chain without the installation key.
 - RFC 3161 tokens can establish that a content hash existed no later than the

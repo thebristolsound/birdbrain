@@ -110,9 +110,7 @@ export function TabPicker({ inPopOut }: { inPopOut: boolean }) {
             <InfoTip text={PICKER_TIP} />
           </div>
           <DialogDescription className="mt-0.5 text-xs">
-            {tabs.length === 0
-              ? 'No tab in the launched browser can be captured.'
-              : 'Pick the tab to capture.'}
+            {tabs.length === 0 ? 'No tab can be captured.' : 'Pick the tab to capture.'}
           </DialogDescription>
           <ol aria-label="Tabs to capture" className="mt-2 flex flex-col gap-1">
             {tabs.map((tab, index) => (

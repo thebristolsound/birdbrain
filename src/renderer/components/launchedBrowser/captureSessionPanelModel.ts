@@ -59,7 +59,6 @@ export function panelView(
 export interface NoticeCard {
   title: string
   detail: string
-  tip?: string
 }
 
 const ENDED = 'The Capture Session ended.'
@@ -68,11 +67,16 @@ const ENDED = 'The Capture Session ended.'
 export function noticeCard({ code, message }: LaunchedBrowserNotice): NoticeCard {
   switch (code) {
     case 'EGRESS_BYPASS':
-      return { title: 'Browser closed: traffic went around the proxy', detail: ENDED, tip: message }
+      return {
+        title:
+          'Browser closed: a response came from an address Birdbrain did not find for the ' +
+          'Egress proxy',
+        detail: ENDED
+      }
     case 'EGRESS_UNWATCHED':
-      return { title: 'Browser closed: a tab could not be watched', detail: ENDED, tip: message }
+      return { title: 'Browser closed: a tab could not be watched', detail: ENDED }
     case 'EGRESS_CHANGED':
-      return { title: 'Browser closed: the Egress changed', detail: ENDED, tip: message }
+      return { title: 'Browser closed: the Egress changed', detail: ENDED }
     case 'BROWSER_DID_NOT_EXIT':
       return {
         title: 'The launched browser may still be running',
@@ -108,7 +112,9 @@ export function tabTitle({ title, url }: LaunchedBrowserTab): string {
 
 // The engine knows an extension by ID only, so the warning names none (state 9).
 export function extensionWarningTitle(count: number): string {
-  return count === 1 ? 'An extension was added.' : `${count} extensions were added.`
+  return count === 1
+    ? 'An extension has run in this browser.'
+    : `${count} extensions have run in this browser.`
 }
 
 // The tabs a clicked Capture can take (#1832): every tab the engine records whose page it may
@@ -166,7 +172,6 @@ export function tabStatus(tab: LaunchedBrowserTab): TabStatus | null {
     case 'crashed':
       return {
         label: 'tab crashed',
-        tip: 'Reload it in the browser, then capture.',
         tone: 'danger'
       }
   }
@@ -199,9 +204,10 @@ export function matchesNow(tab: LaunchedBrowserTab): MatchesNow | null {
   }
 }
 
-// The badge beside the port mode badge, in the words of the maintainer's ruling 2 of 2026-12-13.
+// The badge beside the port mode badge. `every-page` has the words of ruling 23 of #2361, and
+// `selector-match` those of the maintainer's ruling 2 of 2026-12-13.
 const PASSIVE_BADGES: Readonly<Record<PassiveCaptureRule, string>> = {
-  'every-page': 'Capturing every page that loads',
+  'every-page': 'Capturing pages as they load',
   'selector-match': 'Capturing pages a Selector matches'
 }
 
@@ -230,7 +236,7 @@ export function routeChangeLine(view: PanelView): RouteChangeLine | null {
   if (!view.browser.routeChange) return null
   const { url, earlier } = view.browser.routeChange
   return {
-    label: 'Route changed, not captured:',
+    label: 'Route changed, not captured without a click:',
     url,
     earlier: earlier > 0 ? `${earlier} earlier` : null
   }
@@ -278,7 +284,5 @@ export function acceleratorLabel(accelerator: string, modifier: string): string 
 // The shortcut line (`1r`). Birdbrain cannot tell whether a desktop delivers the shortcut, so the
 // line never says it works: it offers it to try, or says the desktop refused it.
 export function shortcutLine({ state }: LaunchedCaptureShortcut): string {
-  return state === 'failed'
-    ? 'This desktop refused the shortcut. Use the Capture button.'
-    : 'Try the shortcut while the browser has focus, or use the Capture button.'
+  return state === 'failed' ? 'Refused by this desktop' : 'Try it while the browser has focus'
 }

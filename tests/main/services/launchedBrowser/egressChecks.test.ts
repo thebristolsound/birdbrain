@@ -559,7 +559,9 @@ describe('the Egress checks in a launch', () => {
     expect(onBypass).toHaveBeenCalledTimes(1)
     const [error, closing] = onBypass.mock.calls[0] as [Error, Promise<unknown>]
     expect(codeOf(error)).toBe('EGRESS_BYPASS')
-    expect(error.message).toBe('A response in Google Chrome did not come through the Egress proxy.')
+    expect(error.message).toBe(
+      'A response in Google Chrome came from an address Birdbrain did not find for the Egress proxy.'
+    )
     expect(browser.methods()).toContain('Browser.close')
     await expect(closing).resolves.toMatchObject({ code: 0 })
   })

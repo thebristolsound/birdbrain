@@ -72,13 +72,13 @@ describe('railFits', () => {
 })
 
 describe('noticeCard', () => {
-  it('names a bypass as state 11 does, with main’s account as the detail behind it', () => {
+  it('names a bypass by what was compared, with no tip', () => {
     expect(
       noticeCard({ code: 'EGRESS_BYPASS', message: 'A response in Google Chrome did not…' })
     ).toEqual({
-      title: 'Browser closed: traffic went around the proxy',
-      detail: 'The Capture Session ended.',
-      tip: 'A response in Google Chrome did not…'
+      title:
+        'Browser closed: a response came from an address Birdbrain did not find for the Egress proxy',
+      detail: 'The Capture Session ended.'
     })
   })
 
@@ -87,16 +87,14 @@ describe('noticeCard', () => {
       noticeCard({ code: 'EGRESS_UNWATCHED', message: 'Birdbrain could not watch the responses…' })
     ).toEqual({
       title: 'Browser closed: a tab could not be watched',
-      detail: 'The Capture Session ended.',
-      tip: 'Birdbrain could not watch the responses…'
+      detail: 'The Capture Session ended.'
     })
   })
 
   it('names an Egress change', () => {
     expect(noticeCard({ code: 'EGRESS_CHANGED', message: 'The Egress changed, so…' })).toEqual({
       title: 'Browser closed: the Egress changed',
-      detail: 'The Capture Session ended.',
-      tip: 'The Egress changed, so…'
+      detail: 'The Capture Session ended.'
     })
   })
 
@@ -144,8 +142,8 @@ describe('the panel’s words', () => {
   })
 
   it('counts the extensions a warning names', () => {
-    expect(extensionWarningTitle(1)).toBe('An extension was added.')
-    expect(extensionWarningTitle(2)).toBe('2 extensions were added.')
+    expect(extensionWarningTitle(1)).toBe('An extension has run in this browser.')
+    expect(extensionWarningTitle(2)).toBe('2 extensions have run in this browser.')
   })
 })
 
@@ -246,7 +244,7 @@ describe('acceleratorLabel', () => {
 describe('passiveBadge', () => {
   it('names the rule the open browser takes passive Captures by', () => {
     expect(passiveBadge({ kind: 'open', browser: { ...SUMMARY, passive: 'every-page' } })).toBe(
-      'Capturing every page that loads'
+      'Capturing pages as they load'
     )
     expect(passiveBadge({ kind: 'open', browser: { ...SUMMARY, passive: 'selector-match' } })).toBe(
       'Capturing pages a Selector matches'
@@ -271,12 +269,12 @@ describe('routeChangeLine', () => {
 
   it('names the latest route change, and counts the earlier ones', () => {
     expect(routeChangeLine({ kind: 'open', browser: routed(0) })).toEqual({
-      label: 'Route changed, not captured:',
+      label: 'Route changed, not captured without a click:',
       url: 'https://ferry.test/#b',
       earlier: null
     })
     expect(routeChangeLine({ kind: 'open', browser: routed(3) })).toEqual({
-      label: 'Route changed, not captured:',
+      label: 'Route changed, not captured without a click:',
       url: 'https://ferry.test/#b',
       earlier: '3 earlier'
     })
@@ -284,7 +282,7 @@ describe('routeChangeLine', () => {
 
   it('keeps the line once the browser has closed, with its count', () => {
     expect(routeChangeLine({ kind: 'closed', browser: routed(2) })).toEqual({
-      label: 'Route changed, not captured:',
+      label: 'Route changed, not captured without a click:',
       url: 'https://ferry.test/#b',
       earlier: '2 earlier'
     })

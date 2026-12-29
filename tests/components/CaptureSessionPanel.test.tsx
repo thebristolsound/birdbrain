@@ -192,7 +192,7 @@ describe('the Capture Session panel while the browser is open', () => {
       }
     })
     await screen.findByText('Proxy · Harbor relay')
-    const card = screen.getByText('An extension was added.')
+    const card = screen.getByText('An extension has run in this browser.')
     expect(screen.getByText('It could change how traffic leaves this browser.')).toBeTruthy()
     const tip = within(card.parentElement as HTMLElement).getByRole('img')
     expect(tip.getAttribute('aria-label')).toBe(
@@ -508,7 +508,7 @@ describe('state 10: the browser closed while its Capture Session runs', () => {
 })
 
 describe('state 11 and the other notices', () => {
-  it('names a bypass, with main’s account behind the "i", until it is dismissed', async () => {
+  it('names a bypass without an "i", until it is dismissed', async () => {
     const notice = {
       code: 'EGRESS_BYPASS',
       message:
@@ -517,9 +517,13 @@ describe('state 11 and the other notices', () => {
     }
     mount({ status: { state: 'none', notice } })
     const status = await screen.findByRole('status')
-    expect(within(status).getByText('Browser closed: traffic went around the proxy')).toBeTruthy()
+    expect(
+      within(status).getByText(
+        'Browser closed: a response came from an address Birdbrain did not find for the Egress proxy'
+      )
+    ).toBeTruthy()
     expect(within(status).getByText('The Capture Session ended.')).toBeTruthy()
-    expect(within(status).getByRole('img').getAttribute('aria-label')).toBe(notice.message)
+    expect(within(status).queryByRole('img')).toBeNull()
     await waitFor(() => expect(screen.queryByText(/^Into /)).toBeNull())
     fireEvent.click(within(status).getByRole('button', { name: 'Dismiss' }))
     expect(useAppStore.getState().dismissedLaunchNotice).toEqual(notice)
@@ -593,7 +597,7 @@ describe('passive capture', () => {
   it.each(FORMS)('names the rule in force beside the port mode badge in %s', async (_, form) => {
     mount({ ...form, status: { state: 'open', browser: { ...EVERY_PAGE, connection: 'port' } } })
     const badge = await screen.findByTestId('capture-session-passive')
-    expect(badge.textContent).toBe('Capturing every page that loads')
+    expect(badge.textContent).toBe('Capturing pages as they load')
     expect(badge.previousElementSibling).toBe(screen.getByTestId('capture-session-port-mode'))
   })
 
@@ -624,7 +628,7 @@ describe('passive capture', () => {
       expect(screen.queryByTestId('capture-session-passive')).toBeNull()
       expect(document.body.textContent).not.toContain('Capturing')
       expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
-        'Route changed, not captured:https://ferry.test/routes/wed· 2 earlier'
+        'Route changed, not captured without a click:https://ferry.test/routes/wed· 2 earlier'
       )
     }
   )
@@ -635,7 +639,7 @@ describe('passive capture', () => {
       mount({ ...form, status: { state: 'open', browser: { ...EVERY_PAGE, routeChange: ROUTED } } })
       const line = await screen.findByTestId('capture-session-route-change')
       expect(line.textContent).toBe(
-        'Route changed, not captured:https://ferry.test/routes/wed· 2 earlier'
+        'Route changed, not captured without a click:https://ferry.test/routes/wed· 2 earlier'
       )
       expect(screen.getAllByTestId('capture-session-route-change')).toHaveLength(1)
     }
@@ -649,7 +653,7 @@ describe('passive capture', () => {
       }
     })
     expect((await screen.findByTestId('capture-session-route-change')).textContent).toBe(
-      'Route changed, not captured:https://ferry.test/#map'
+      'Route changed, not captured without a click:https://ferry.test/#map'
     )
   })
 })

@@ -165,12 +165,10 @@ describe('the Capture control', () => {
 
   it('offers the shortcut to try and never says it works', async () => {
     mount(summary())
-    expect(
-      await screen.findByText(/Try the shortcut while the browser has focus, or use the Capture/)
-    ).toBeTruthy()
+    expect(await screen.findByText('· Try it while the browser has focus')).toBeTruthy()
     cleanup()
     mount(summary({ shortcut: { accelerator: 'CommandOrControl+Shift+F9', state: 'failed' } }))
-    expect(await screen.findByText(/This desktop refused the shortcut/)).toBeTruthy()
+    expect(await screen.findByText('· Refused by this desktop')).toBeTruthy()
   })
 
   it('offers no Capture where the platform has none, and says why', async () => {
@@ -222,6 +220,7 @@ describe('the tab rows', () => {
     ).toBeTruthy()
     expect(within(rows[4]).getByText('tab crashed')).toBeTruthy()
     expect(within(rows[4]).getByText('Reload it in the browser, then capture.')).toBeTruthy()
+    expect(within(rows[4]).queryByRole('img')).toBeNull()
     // Only the two recorded http tabs can be picked.
     expect(
       within(list)
@@ -235,6 +234,16 @@ describe('the tab rows', () => {
 })
 
 describe('the tab picker', () => {
+  it('says so when no tab can be captured', async () => {
+    const { pickTab } = mount(summary({ tabs: [{ ...NOTICES, refusal: 'crashed' }] }), {
+      picker: true
+    })
+    await screen.findByText('tab crashed')
+    pickTab()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('No tab can be captured.')).toBeTruthy()
+  })
+
   it('opens on the shortcut’s request, numbers the tabs it could take, and captures only the pick', async () => {
     const { capture, pickTab } = mount(summary({ tabs: [NOTICES, TIMETABLE] }), { picker: true })
     await screen.findByText('Capture will take')

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Editor } from '@tiptap/react'
-import type { Capture, Note } from '@shared/types'
+import type { Capture, CaptureDeletion, Note } from '@shared/types'
 
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ caseId: 'case1' }),
@@ -66,6 +66,7 @@ const THEIRS: Note = {
 }
 
 let stored: Note[]
+let deletions: CaptureDeletion[]
 let finishRound: (payload: { caseId: string }) => void
 const update = vi.fn()
 const create = vi.fn()
@@ -78,6 +79,7 @@ beforeEach(() => {
   queryClient.clear()
   useAppStore.getState().setSelectedNoteId(null)
   stored = []
+  deletions = []
   listNotes.mockReset()
   listNotes.mockImplementation(async () => [...stored])
   noteTagsForCase.mockReset()
@@ -112,8 +114,8 @@ beforeEach(() => {
       list: listNotes,
       update,
       create,
-      search: vi.fn(async () => []),
-      captureDeletions: vi.fn(async () => [])
+      search: vi.fn(async () => [...stored]),
+      captureDeletions: vi.fn(async () => [...deletions])
     },
     tags: {
       list: vi.fn(async () => []),
@@ -153,7 +155,7 @@ async function show(screenUnderTest: ReactNode) {
 type EditorField = HTMLElement & { editor?: Editor }
 const quickField = () => screen.getByTestId('inline-note-editor') as EditorField
 
-const quickNoteOn = (shown: Capture) => (
+const quickNoteOn = (shown: Capture, onOpenAddNote: () => void = vi.fn()) => (
   <CaptureDetailsPanel
     capture={shown}
     caseId="case1"
@@ -164,7 +166,7 @@ const quickNoteOn = (shown: Capture) => (
     onDuplicate={vi.fn()}
     isDuplicating={false}
     onDelete={vi.fn()}
-    onOpenAddNote={vi.fn()}
+    onOpenAddNote={onOpenAddNote}
   />
 )
 const quickNote = quickNoteOn(capture)
@@ -375,6 +377,54 @@ describe("another member's note", () => {
   })
 })
 
+describe('a sync round while Notes is open', () => {
+  // Rounds end every minute, so a list that emptied at each one would drop the Operator's place.
+  it('keeps the rows of a search up while it searches again', async () => {
+    stored = [THEIRS, MINE]
+    await show(<NotesOverview />)
+    fireEvent.change(screen.getByPlaceholderText('Search notes…'), { target: { value: 'text' } })
+    const search = vi.mocked(window.birdbrain.notes.search)
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(1))
+    await settle()
+    const row = screen.getByTestId('note-row-theirs')
+
+    let answer: (hits: Note[]) => void = () => {}
+    search.mockImplementationOnce(() => new Promise((done) => (answer = done)))
+    act(() => finishRound({ caseId: 'case1' }))
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(screen.getByTestId('note-row-theirs')).toBe(row)
+    expect(screen.queryByText('Searching notes…')).toBeNull()
+    await act(async () => answer([MINE]))
+    await waitFor(() => expect(screen.queryByTestId('note-row-theirs')).toBeNull())
+  })
+
+  it('says who deleted the Capture of the open pin note that the round deleted', async () => {
+    const pinNote = (captureDeleted: boolean): Note => ({
+      ...note('pin1', 'On the pin', '2026-12-18T10:00:00.000Z'),
+      pin: {
+        number: 1,
+        captureId: 'cap1',
+        captureTitle: captureDeleted ? null : 'Example',
+        authorName: null,
+        authorHue: 'accent',
+        captureDeleted,
+        readOnly: false
+      }
+    })
+    stored = [pinNote(false)]
+    await show(<NotesOverview />)
+    expect(screen.queryByText(/deleted this Capture/)).toBeNull()
+
+    stored = [pinNote(true)]
+    deletions = [
+      { captureId: 'cap1', operatorName: 'M. Ashby', timestamp: '2026-12-18T11:00:00.000Z' }
+    ]
+    act(() => finishRound({ caseId: 'case1' }))
+    expect(await screen.findByText(/M\. Ashby deleted this Capture/)).toBeTruthy()
+  })
+})
+
 describe('moving to another Capture from its quick note', () => {
   const next: Capture = { ...capture, id: 'cap2', title: 'Another' }
   const type = (text: string) =>
@@ -411,5 +461,50 @@ describe('moving to another Capture from its quick note', () => {
     expect(create.mock.calls[0][0].captureId).toBe('cap1')
     expect(textOf(create.mock.calls[0][0].bodyDoc)).toBe('Typed in haste')
     expect(quickField().textContent).toBe('')
+  })
+})
+
+// The section moved out of the panel with the Escape key, the blur and the button of its field (#2772).
+describe('the quick note field', () => {
+  const typed = async (text: string) => {
+    stored = [MINE]
+    await show(quickNote)
+    act(() => {
+      quickField().editor!.commands.focus('end')
+      quickField().editor!.commands.insertContent(text)
+    })
+    expect(update).not.toHaveBeenCalled()
+  }
+
+  it('goes back to the stored text on Escape, and stores nothing', async () => {
+    await typed(' and more')
+    fireEvent.keyDown(quickField(), { key: 'Escape' })
+    await settle()
+    expect(quickField().textContent).toBe('Mine')
+    fireEvent.blur(quickField())
+    await settle()
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('stores what was typed when the field loses focus', async () => {
+    await typed(' and more')
+    fireEvent.blur(quickField())
+    await settle()
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0][0].id).toBe('mine')
+    expect(textOf(update.mock.calls[0][0].bodyDoc)).toBe('Mine and more')
+  })
+
+  it('stores what was typed before it opens the form for another note', async () => {
+    stored = [MINE]
+    const order: string[] = []
+    update.mockImplementation(async (change: { id: string }) => {
+      order.push('stored')
+      return { ...MINE, ...change }
+    })
+    await show(quickNoteOn(capture, () => order.push('opened')))
+    act(() => void quickField().editor!.commands.insertContent('First, '))
+    await act(async () => screen.getByTitle('New note').click())
+    await waitFor(() => expect(order).toEqual(['stored', 'opened']))
   })
 })

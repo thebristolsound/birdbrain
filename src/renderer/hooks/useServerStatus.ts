@@ -5,7 +5,7 @@ import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
-import { invalidateNoteQueries } from '@renderer/lib/api/notes'
+import { invalidateNoteQueries, invalidateNotesOfDeletedCaptures } from '@renderer/lib/api/notes'
 import { followPairing } from '@renderer/lib/api/pairing'
 import { sessionQueryOptions } from '@renderer/lib/api/session'
 import {
@@ -155,8 +155,9 @@ export function useServerStatus() {
       // An open Capture shows the members' annotations the round brought, as its report prints them.
       refetchAnnotationsAfterSync(queryClient)
       // A member's note that is open follows its author's edits (#2771). The note being typed is
-      // always this installation's own, and a round never takes its place (#2540).
-      invalidateNoteQueries(queryClient, caseId)
+      // always this installation's own, and a round never takes its place (#2540). A round can bring
+      // a Capture's deletion too, so who deleted it is read with the notes.
+      invalidateNotesOfDeletedCaptures(queryClient, caseId)
     })
 
     // Deep links (birdbrain://) from the extension popup route the window here. The one the window

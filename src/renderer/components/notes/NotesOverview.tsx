@@ -98,7 +98,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const resolve = useMentionResolver(caseId)
   const { collapsed, setCollapsed } = useListColumnCollapsed()
   const listWidth = useListColumnWidth(LIST_PANEL_ID)
-  // Read each time Notes opens: a sync round brings members' notes and refetches no list (#2540).
+  // Read each time Notes opens, so it never opens on a list from before the last write (#2540).
   const notesRead = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
   const { data: allNotes = [], isLoading, refetch } = notesRead
   const notesFailure = failedRead(['notes', notesRead])
@@ -394,7 +394,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
               Retry search
             </button>
           </div>
-        ) : debouncedQuery && search.isFetching ? (
+        ) : debouncedQuery && search.isLoading ? (
           <p className="p-4 text-xs text-text-muted">Searching notes…</p>
         ) : !notes.length ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-5 py-8 text-center">

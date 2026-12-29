@@ -259,7 +259,10 @@ a capture ended is the operator's only signal that it succeeded.
 2. **Content-address the sidecars.** The screenshot and extracted-text digests are computed
    *before* the manifest entry is appended, so the same hex binds the signed manifest body and
    the database mirror. Absent artifacts are omitted (`undefined`, never `null` or empty) so
-   legacy entry bodies stay byte-stable.
+   legacy entry bodies stay byte-stable. Empty text counts as absent here: it gets no digest and no
+   `.txt` file, so the entry of a page with empty text is the same as that of a page with none.
+   Which it was is in the unsigned `captures.text_read` column: 1 when the text was read, 0 when
+   there was none, and null when it is unknown.
 3. **Anchor the transaction facts.** Captured response headers are embedded in the signed entry
    when present, and so are the HTTP status and — for a path that resolved one differing from the
    URL it requested, which today is the background renderer — the final post-redirect URL. Each is
@@ -287,8 +290,9 @@ After ingest returns, two things happen off the request path:
 - The capture id is handed to the **RFC 3161 timestamp worker** without blocking; the capture's
   trusted time stays `pending` until a token lands.
 - `setImmediate` schedules **post-capture work**: selector matching
-  (`selectorLifecycle.runActiveSelectorsForCapture`) against the extracted text, then **data
-  extraction** into `extracted_data` (the indicator categories behind the Data Explorer).
+  (`selectorLifecycle.runActiveSelectorsForCapture`) against the extracted text, unless there was
+  no text to read, then **data extraction** into `extracted_data` (the indicator categories behind
+  the Data Explorer).
   Extraction runs synchronously on the main process and is timed as a slow operation for
   Settings -> Diagnostics; a failure in either task is logged and never fails the capture.
 

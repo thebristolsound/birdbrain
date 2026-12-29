@@ -1041,8 +1041,18 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
     expect(rows[0].matched_at).toEqual(expect.any(String))
   })
 
-  // Pins runPostCaptureWork's shared no-text guard as duplicate reaches it.
-  it('runs no selectors for a copy whose source has no text', async () => {
+  // The copy records what its source's row says about the page's text, and is matched by it (#2164).
+  it.each([
+    { source: 'no text', textContent: undefined, legacy: false, stored: 0, calls: 0 },
+    { source: 'empty text', textContent: '', legacy: false, stored: 1, calls: 1 },
+    {
+      source: 'empty text, from before the column',
+      textContent: '',
+      legacy: true,
+      stored: null,
+      calls: 0
+    }
+  ])('runs selectors $calls times for a copy of $source', async (expected) => {
     const runActiveSelectorsForCapture = vi.fn()
     const stubbed = createCaptureLifecycle({
       selectorLifecycle: { runActiveSelectorsForCapture } as unknown as SelectorLifecycle
@@ -1053,7 +1063,7 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
       title: 'No text',
       timestamp: '2026-04-05T12:00:00.000Z',
       stream: Readable.from([Buffer.from(MHTML_BODY)]) as unknown as ReadableStream<Uint8Array>,
-      textContent: '',
+      textContent: expected.textContent,
       headers: {},
       browserVersion: 'Chrome/120',
       userAgent: 'Mozilla/5.0',
@@ -1063,12 +1073,23 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
       toolVersion: '0.1.0'
     })
     await new Promise<void>((resolve) => setImmediate(resolve))
+    if (expected.legacy) {
+      getDb().prepare('UPDATE captures SET text_read = NULL WHERE id = ?').run(textless.id)
+    }
+    runActiveSelectorsForCapture.mockClear()
 
     const result = await stubbed.duplicate(textless.id)
     if (result.status !== 'duplicated') throw new Error('expected a duplicate')
     await new Promise<void>((resolve) => setImmediate(resolve))
 
-    expect(runActiveSelectorsForCapture).not.toHaveBeenCalled()
+    const { id } = result.capture
+    expect(
+      getDb().prepare('SELECT text_read, text_hash FROM captures WHERE id = ?').get(id)
+    ).toEqual({ text_read: expected.stored, text_hash: null })
+    expect(existsSync(join(caseDir, `${id}.txt`))).toBe(false)
+    expect(runActiveSelectorsForCapture.mock.calls).toEqual(
+      expected.calls === 1 ? [[id, caseId, '']] : []
+    )
   })
 
   it('keeps the committed entry, row and files when the post-commit mirror write fails', async () => {

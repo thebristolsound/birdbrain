@@ -791,6 +791,7 @@ export async function ingestMhtmlCapture(
                 caseId: params.caseId,
                 title: params.title,
                 textContent: params.textContent,
+                textRead: params.textContent !== undefined,
                 mhtmlPath,
                 screenshotPath,
                 extensionVersion: params.extensionVersion,
@@ -1472,7 +1473,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   ): void {
     setImmediate(() => {
       try {
-        if (textContent) {
+        if (textContent !== undefined) {
           deps.selectorLifecycle.runActiveSelectorsForCapture(captureId, caseId, textContent)
         }
       } catch (err) {
@@ -2389,7 +2390,10 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           // does not own. Searchable exactly as far as its own artifacts reach.
           const copiedText = artifacts.txt
             ? store.readArtifact(source.caseId, duplicateId, 'txt')?.toString('utf-8')
-            : undefined
+            : // Empty text has no .txt file, so the source's row is what says it was read (#2164).
+              source.textRead && !sourceEntry.textHash
+              ? ''
+              : undefined
           // A copy is a new Exhibit and takes a number of its own, with no
           // await before the append below (see nextExhibitNumber).
           const exhibitNumber = nextExhibitNumber(source.caseId, store)
@@ -2456,6 +2460,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
                   caseId: source.caseId,
                   title: source.title,
                   textContent: copiedText,
+                  textRead: source.textRead,
                   mhtmlPath: mhtml.rel,
                   screenshotPath: artifacts.png?.rel,
                   // The acquiring browser as the source's row has it: the copy observed nothing.

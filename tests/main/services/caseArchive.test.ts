@@ -402,8 +402,9 @@ describe('caseArchive export', () => {
   // 18 since annotations on image Exhibits (#2552): a pre-18 build drops both tables.
   // 19 since a note can mention a file (#1192): a pre-19 build rejects the Mention's type and
   // abandons the import.
-  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 19 since a note can mention a file', () => {
-    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(19)
+  // 20 since whether a Capture's text was read (#2164): a pre-20 build drops text_read.
+  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 20 since text_read travels', () => {
+    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(20)
   })
 
   // #2538: the record of a deleted pin travels marked deleted, so its number stays retired.
@@ -1203,6 +1204,57 @@ describe('caseArchive import', () => {
     expect(pinId).not.toBe(held.id)
     upsertPin({ captureId: restored.id, id: pinId, body: 'On the copy' })
     expect(getAnnotations(elsewhere.id).pins).toEqual([held])
+  })
+
+  // The column travels as 0 or 1. Any other value makes no claim this build can read, so the
+  // import writes NULL for it, unknown, as it does for an archive with no such column (#2164).
+  it.each([
+    { held: 0, imported: 0 },
+    { held: 1, imported: 1 },
+    { held: null, imported: null },
+    { held: 2, imported: null },
+    { held: -1, imported: null },
+    { held: '1', imported: null },
+    { held: true, imported: null },
+    { held: undefined, imported: null }
+  ])('imports text_read $held as $imported', async ({ held, imported }) => {
+    rewriteDataJson(archivePath, (data) => ({
+      ...data,
+      captures: (data.captures as Record<string, unknown>[]).map((row) => {
+        expect(row).toHaveProperty('text_read')
+        return { ...row, text_read: held }
+      })
+    }))
+
+    const { newCaseId, report } = await importCaseArchive(archivePath)
+
+    expect(report.verification.overallValid).toBe(true)
+    const stored = getDb()
+      .prepare('SELECT text_read FROM captures WHERE case_id = ?')
+      .pluck()
+      .all(newCaseId)
+    expect(stored).toEqual([imported, imported])
+  })
+
+  it('imports a version-18 archive, whose Captures have no text_read, as unknown', async () => {
+    rewriteDataJson(archivePath, (data) => ({
+      ...data,
+      captures: (data.captures as Record<string, unknown>[]).map((row) => {
+        const rest = { ...row }
+        delete rest.text_read
+        return rest
+      })
+    }))
+    rewritePackageJson(archivePath, (header) => ({ ...header, schemaVersion: 18 }))
+
+    const { newCaseId, report } = await importCaseArchive(archivePath)
+
+    expect(report.schemaVersion).toBe(18)
+    expect(report.verification.overallValid).toBe(true)
+    const captures = listCaptures(newCaseId)
+    expect(captures.map((c) => c.hash).sort()).toEqual([...originalHashes].sort())
+    expect(captures.map((c) => c.textRead)).toEqual([undefined, undefined])
+    expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
   })
 
   it('imports a version-16 archive as it did before the bump to 17', async () => {

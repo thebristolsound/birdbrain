@@ -44,11 +44,13 @@ The relay suite, `tests/main/services/companionRelay/relayBrowser.test.ts`, also
 extension (`pnpm build:extension`), `xdotool`, and port 19845, so quit Birdbrain first.
 
 CI runs these suites in two jobs. `relay-browser` runs the relay suite, and `test` fails when that
-job did not pass. `launched-browser` runs every suite, the relay suite included, and no other job
-waits for it. It builds the standalone verifier first (`pnpm build:verifier`), because
-`captureKnownAnswer.test.ts` skips its check with that program when the program is absent. It also
-lifts Ubuntu 24.04's limit on unprivileged user namespaces, which Chrome's sandbox and the Egress
-suite's network namespace need.
+job did not pass. `launched-browser` runs every suite, the relay suite included. The ruleset does not
+require it and no other job waits for it. On a pull request Dispatch opened, a red or running
+`launched-browser` still holds the reviewer pre-pass, and so the merge, because
+`.github/scripts/dispatch/checks.sh` counts every job of the CI workflow. The job builds the
+standalone verifier first (`pnpm build:verifier`), because `captureKnownAnswer.test.ts` skips its
+check with that program when the program is absent. It also lifts Ubuntu 24.04's limit on
+unprivileged user namespaces, which Chrome's sandbox and the Egress suite's network namespace need.
 
 ## sharp under Electron on Linux
 

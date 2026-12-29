@@ -339,7 +339,9 @@ jobs:
   # Runs every suite that drives the pinned Chrome for Testing (#2289). It names no file, so a
   # suite added later runs here too; the relay suite therefore runs in both jobs. `pnpm test`
   # skips these suites, and scripts/test-real-browser.mjs fails when one skipped a test or ran
-  # none. `test` does not wait for this job, so a failure here does not stop a merge.
+  # none. The ruleset does not require this job and `test` does not wait for it. On a pull request
+  # Dispatch opened, a red or running job still holds the reviewer pre-pass, and so the merge:
+  # .github/scripts/dispatch/checks.sh counts every job of this workflow.
   launched-browser:
     runs-on: ubuntu-24.04
     needs: changes

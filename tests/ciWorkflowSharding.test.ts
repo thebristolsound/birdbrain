@@ -895,7 +895,8 @@ describe('every real-browser suite', () => {
     expect(checkout.with).toEqual({ 'persist-credentials': 'false' })
   })
 
-  // Whether it holds a merge is the maintainer's choice.
+  // The ruleset requires `test`, so waiting there would make this job required too. That is the
+  // maintainer's choice. Dispatch's pre-pass waits for the job either way (dispatch/checks.sh).
   it('is waited for by no other job', () => {
     const waiting = [...ci].filter(([, { needs }]) => needs.includes('launched-browser'))
     expect(waiting.map(([id]) => id)).toEqual([])

@@ -82,6 +82,16 @@ async function isFolder(path: string): Promise<boolean> {
 const entriesOf = (path: string): Promise<Dirent[]> =>
   read(path, readdir(path, { withFileTypes: true }))
 
+// Whether a file is anywhere under `path`. Empty folders say nothing about what a Case stored.
+async function holdsFile(path: string): Promise<boolean> {
+  if (!(await isFolder(path))) return false
+  for (const entry of await entriesOf(path)) {
+    if (entry.isFile()) return true
+    if (await holdsFile(join(path, entry.name))) return true
+  }
+  return false
+}
+
 // The Manifest or another member's chain, by its path inside the Case folder. An uploaded file can
 // have the same extension, in a folder of its kind.
 const isChain = (path: string): boolean =>
@@ -185,7 +195,7 @@ async function problemWith(
   isInUse: boolean
 ): Promise<Problem | null> {
   const [held, copy] = [join(current, caseId), join(next, caseId)]
-  if (!isInUse && (await isFolder(held))) {
+  if (!isInUse && (await holdsFile(held))) {
     if (!(await isFolder(copy))) return { remedy: 'copy', text: 'not in the new folder' }
     const different = await firstDifference(held, copy)
     if (!different) return null
@@ -199,8 +209,8 @@ async function problemWith(
   }
   // An interrupted self-test leaves a Case with rows whose files were never stored here.
   if (!hasStoredRecord(caseId) || isPipelineSelfTestResidue(caseId)) return null
-  // Nothing in use to compare with, so an empty folder is no sign of a copy.
-  if ((await isFolder(copy)) && (await entriesOf(copy)).length > 0) return null
+  // Nothing in use to compare with, so a folder without a file is no sign of a copy.
+  if (await holdsFile(copy)) return null
   return { remedy: 'find', text: isInUse ? 'not in the new folder' : 'in neither folder' }
 }
 

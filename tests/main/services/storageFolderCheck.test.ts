@@ -322,6 +322,22 @@ describe('checkStorageFolder', () => {
     expect((await refusal()).message.split('\n')).toContain(line)
   })
 
+  // Two empty folders match, which must not read as a complete copy.
+  it.each([
+    ['empty', []],
+    ['with empty folders in it', ['staging', '.pending-delete']]
+  ])('refuses a Case that stored something when its folder is %s', async (_, inside) => {
+    const id = storedCase('Emptied')
+    rmSync(join(current, id), { recursive: true })
+    for (const folder of [join(current, id), join(next, id)]) {
+      for (const path of ['', ...inside]) mkdirSync(join(folder, path), { recursive: true })
+    }
+    expect((await refusal()).message.split('\n')).toContain(`Emptied (${id}): in neither folder`)
+
+    writeFileSync(join(next, id, 'page.mhtml'), 'page')
+    expect(await checkStorageFolder(next)).toBe(false)
+  })
+
   it('accepts a Case whose folder is only in the new place', async () => {
     const id = storedCase('Harbour')
     copyAll()

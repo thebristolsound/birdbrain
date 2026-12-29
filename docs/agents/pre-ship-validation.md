@@ -19,6 +19,26 @@ reach a tester unnoticed.
 **Human-run, target ≤45 minutes**, scripted where scripting is cheap. Every item is
 pass/fail. Any **must-pass** failure is a no-go: fix, re-tag, and start section 1 again.
 
+## Before you start the release: code scanning findings
+
+Do this step before you run `.github/workflows/release.yml`. That workflow publishes the release
+when it finishes, and the rest of this checklist runs on the published release.
+
+- [ ] The maintainer has read the
+      [open findings](https://github.com/thebristolsound/birdbrain/security/code-scanning).
+
+CodeQL scans pull requests and pushes to `main`, and runs once a week. GitHub's default setup
+runs it from the repository settings, so no file under `.github/workflows/` configures it. The
+rule for its findings, from [#273](https://github.com/thebristolsound/birdbrain/issues/273):
+
+- **On a pull request,** read the report of the `CodeQL` check, not only its result. The check
+  can pass with a medium-severity finding, and a neutral result means that GitHub could not
+  tell which findings the pull request adds.
+- **Before each release,** the maintainer reads the list of open findings.
+- **To accept a finding,** the maintainer, who owns the decision, dismisses it on GitHub. The
+  dismissal comment says why the finding is accepted and what would reopen it. GitHub lets the
+  comment stay empty; this rule does not. A reply on the pull request does not replace it.
+
 ## How to run it
 
 Copy this file's checklist sections into the release's notes (or a scratch file) and tick

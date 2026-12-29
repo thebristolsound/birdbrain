@@ -210,12 +210,13 @@ export interface NotChecked {
   tip: string
 }
 
-// Names no cause (ruling of 2026-12-27 on #2433). The second sentence is conditional because
-// Birdbrain takes no Capture of a page the Case excludes, one of the causes.
+// Names no cause (ruling of 2026-12-27 on #2433), and does not say that a Selector may match: an
+// excluded page is marked even when the Case has no enabled Selector. The second sentence is
+// conditional because Birdbrain takes no Capture of an excluded page.
 const NOT_CHECKED: NotChecked = {
   label: 'Not checked',
   tip:
-    "Birdbrain did not check this page's text against the Case's Selectors, so one may match it. " +
+    "Birdbrain did not check this page's text for the Case's Selectors. " +
     'If the page is captured, the Capture still stores its matches.'
 }
 

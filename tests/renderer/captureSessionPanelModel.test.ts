@@ -247,8 +247,8 @@ describe('notChecked (#2433)', () => {
     expect(notChecked(tab({ notChecked: true }))).toEqual({
       label: 'Not checked',
       tip:
-        "Birdbrain did not check this page's text against the Case's Selectors, so one may match " +
-        'it. If the page is captured, the Capture still stores its matches.'
+        "Birdbrain did not check this page's text for the Case's Selectors. " +
+        'If the page is captured, the Capture still stores its matches.'
     })
     expect(matchesNow(tab({ notChecked: true }))).toBeNull()
   })

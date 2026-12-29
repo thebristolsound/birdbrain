@@ -805,6 +805,10 @@ describe('a page that was not checked', () => {
       () => ({ exclusion: () => ({ kind: 'match', pattern: 'a.test' }) })
     ],
     [
+      'a page the Case excludes, with no enabled Selector',
+      () => ({ exclusion: () => ({ kind: 'match', pattern: 'a.test' }), selectors: () => [] })
+    ],
+    [
       'a page whose exclusion check timed out',
       () => ({ exclusion: () => ({ kind: 'timeout', pattern: '/(a+)+b/' }) })
     ]

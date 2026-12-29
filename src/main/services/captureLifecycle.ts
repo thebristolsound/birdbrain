@@ -770,7 +770,7 @@ async function computeVerification(
   // Reconcile here so the DB mirror self-heals on read, e.g. a stamp landed in
   // the manifest but the worker hasn't refreshed the column yet.
   const tt = record
-    ? reconcileCaptureTrustedTime(capture)
+    ? reconcileCaptureTrustedTime(capture, store)
     : resolveTrustedTime(
         store.caseDir(capture.caseId),
         capture.hash,
@@ -2357,7 +2357,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           // in the retry queue. Whichever row is stamped, the entry anchors
           // both.
           try {
-            reconcileCaptureTrustedTime(capture)
+            reconcileCaptureTrustedTime(capture, store)
           } catch (reconcileErr) {
             // Rebuildable mirror only — it self-heals on the next read
             // (computeVerification reconciles), so a failure here must not

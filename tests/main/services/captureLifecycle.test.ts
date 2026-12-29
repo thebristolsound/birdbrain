@@ -2784,6 +2784,64 @@ describe('createCaptureLifecycle.verify', () => {
     expect(before?.lastVerifiedStatus).toBeUndefined()
   })
 
+  // #943. A lifecycle on a second root beside the storage root, with no timestamp worker.
+  function lifecycleAtOtherRoot() {
+    const otherRoot = join(tempDir, 'other-captures')
+    const store = createCaptureStore({ getRoot: () => otherRoot })
+    mkdirSync(store.caseDir(caseId), { recursive: true })
+    initManifest(store.caseDir(caseId))
+    expect(store.caseDir(caseId)).not.toBe(join(getStorageRoot(), caseId))
+    return { store, lifecycle: createCaptureLifecycle({ selectorLifecycle: selectorStub, store }) }
+  }
+
+  function appendStamp(caseDir: string, contentHash: string): void {
+    const token = buildSyntheticToken({
+      contentHash,
+      genTime: new Date('2026-05-30T09:05:00.000Z'),
+      tsaDnsName: 'tsa.example.com'
+    })
+    appendManifestEntry(caseDir, {
+      type: 'timestamp',
+      caseId,
+      captureContentHash: contentHash,
+      timestamp: '2026-05-30T09:05:00.000Z',
+      tsaToken: token.toString('base64'),
+      operatorId: 'op-1',
+      operatorName: 'Op',
+      toolVersion: '0.1.0'
+    })
+  }
+
+  it("resolves trusted time from the injected store's manifest", async () => {
+    const { store, lifecycle } = lifecycleAtOtherRoot()
+    const { capture } = await lifecycle.ingest(buildIngestParams(caseId, Buffer.from('elsewhere')))
+    appendStamp(store.caseDir(caseId), capture.hash)
+
+    expect(await lifecycle.verify(capture.id)).toMatchObject({
+      status: 'verified',
+      trustedTime: 'rfc3161',
+      tsaName: 'tsa.example.com',
+      stampedAt: '2026-05-30T09:05:00.000Z'
+    })
+    expect(getCapture(capture.id)?.trustedTimeStatus).toBe('rfc3161')
+  })
+
+  it('takes no stamp from the storage root for a Capture in another store', async () => {
+    const { store, lifecycle } = lifecycleAtOtherRoot()
+    const { capture } = await lifecycle.ingest(buildIngestParams(caseId, Buffer.from('unstamped')))
+    appendStamp(join(getStorageRoot(), caseId), capture.hash)
+
+    const recorded = await lifecycle.verify(capture.id)
+    expect(recorded).toMatchObject({ status: 'verified', trustedTime: 'pending' })
+    expect(recorded.tsaName).toBeUndefined()
+    const row = getCapture(capture.id)
+    expect(row?.trustedTimeStatus).toBe('pending')
+
+    const readOnly = await verifyCapture(capture.id, store, { record: false })
+    expect(readOnly).toMatchObject({ status: 'verified', trustedTime: 'pending' })
+    expect(getCapture(capture.id)).toEqual(row)
+  })
+
   it('FAILS verify with a screenshot-specific reason when the on-disk .png is overwritten (#118 AC#5)', async () => {
     const { writeFileSync } = await import('fs')
     const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })

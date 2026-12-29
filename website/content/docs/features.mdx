@@ -445,8 +445,9 @@ Birdbrain makes these outbound connections:
   leaves from your connection. The browser follows the Egress setting and fails closed: under a
   proxy or Tor, Birdbrain does not start it when the proxy accepts no connection, and closes it
   when a WebRTC check on its first tab finds an address outside the proxy, when a page's response
-  does not come from an address and port Birdbrain found for the proxy, or when a tab stays
-  open whose responses Birdbrain could not watch. By default Birdbrain controls it through a
+  comes from an address and port other than those Birdbrain found for the proxy (loopback and
+  link-local addresses aside), or when a tab stays open whose responses Birdbrain could not watch.
+  By default Birdbrain controls it through a
   pipe, so no other program can connect to it and control it. If a site refuses to sign you in,
   you can turn on **Use a loopback port for this Capture Session**, under **Advanced** in the
   launch dialog, at the first launch of a Capture Session. Birdbrain then controls the browser through a debugging port on the loopback

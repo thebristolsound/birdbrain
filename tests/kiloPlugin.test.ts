@@ -8,7 +8,7 @@ import plugin from '../.kilo/plugin/birdbrain-hooks.js'
 
 const root = resolve(__dirname, '..')
 const implementer = 'birdbrain-implementer'
-const skills = ['post-commit-message', 'post-pr-body', 'teardown', 'unslop']
+const skills = ['post-commit-message', 'post-pr-body', 'teardown']
 let tree: string
 
 async function hooks(childDirectory = tree) {
@@ -34,10 +34,7 @@ beforeEach(() => {
   vi.stubEnv('HOME', userHome)
   vi.stubEnv('USERPROFILE', userHome)
   for (const name of skills) {
-    const dir =
-      name === 'unslop'
-        ? join(userHome, '.agents/skills', name)
-        : join(tree, '.claude/skills', name)
+    const dir = join(tree, '.claude/skills', name)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'SKILL.md'), name + ' contents')
   }

@@ -1127,9 +1127,23 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     )
   })
 
+  it('names it by its address in a quote title that holds another title of the page', async () => {
+    await discard()
+    await seed()
+    const { quoteTitled } = marked
+    await writeUserData(tempDir, () => {
+      initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+      updateNote({ id: quoteTitled, title: 'Quote - (1) A later title of the page' })
+      resetSigningKey()
+    })
+    expect(await data('get_note', { noteId: quoteTitled })).toMatchObject({
+      title: `Quote - ${address}`
+    })
+  })
+
   // The flag outlives the Capture. The two titles Birdbrain copied are replaced first: once the
-  // page title is gone they cannot be told from the Operator's words, but the Mentions of those
-  // Notes still hold them. Settings > Database deletes the Capture's row and leaves its Exhibit.
+  // Capture is gone they are returned as the Operator's words, but the Mentions of those Notes
+  // still hold them. Settings > Database deletes the Capture's row and leaves its Exhibit.
   it.each([
     ['the Capture list', deleteCapture],
     ['the database table', (id: string) => deleteRow('captures', { id })]
@@ -1142,9 +1156,10 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
       initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
       for (const id of [titled, quoteTitled]) updateNote({ id, title: 'My title' })
       expect(remove(captureId)).toBe(true)
-      resetSigningKey()
     })
     const given = await answers()
+    resetSigningKey()
+    expect(given.verify_exhibit).not.toContain('Signing key')
     for (const [content, marker] of Object.entries(MARKERS)) {
       expect(holding(given, marker), content).toEqual([])
     }

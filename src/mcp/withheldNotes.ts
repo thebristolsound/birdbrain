@@ -14,8 +14,8 @@ import { WITHHELD_MARK, withheldIn } from './withheld'
 // Capture Withheld from analysis those are left out, or give way to its citation or address
 // (#1827). Stored text does not change.
 //
-// Once such a Capture is deleted its title is gone too, so a title Birdbrain copied into the title
-// of a Note can no longer be told from the Operator's words, and is returned.
+// Once such a Capture is deleted, a page title copied into the title of a Note is no longer compared
+// with anything, and is returned as if it were the Operator's words.
 
 const UNCHECKED_TEXT =
   '[Text not shown: this version of Birdbrain cannot check it for Exhibits withheld from analysis]'
@@ -23,16 +23,17 @@ const UNCHECKED_TEXT =
 // As long as the excerpt `backlinksForTarget` cuts.
 const SNIPPET_LENGTH = 240
 
-// The title the extension's Quote action gives its Note (`quoteNoteTitle` in its background.ts).
-const quoteTitle = (page: string): string => `Quote - ${page}`.slice(0, 160)
+// How a title starts that the extension's Quote action gives its Note (`quoteNoteTitle` in its
+// background.ts).
+const QUOTE = 'Quote - '
 
-// A Note title that is `capture`'s page title as Birdbrain copied it, with the address in its
-// place; any other title as it is.
+// The title of a Note on `capture`, with the address in place of a page title Birdbrain or the
+// extension copied; any other title as it is. The extension names a Note after the tab as it is
+// when the Operator quotes it, which can differ from the title the Capture holds, so the start of
+// the title tells.
 function withAddress(text: string, { title, url }: Capture): string {
-  const page = title?.trim()
-  if (!page) return text
-  if (text.trim() === page) return url
-  return text === quoteTitle(page) ? quoteTitle(url) : text
+  if (text.startsWith(QUOTE)) return `${QUOTE}${url}`.slice(0, 160)
+  return text.trim() && text.trim() === title?.trim() ? url : text
 }
 
 function withoutContent(anchor: NoteAnchor): Partial<NoteAnchor> {

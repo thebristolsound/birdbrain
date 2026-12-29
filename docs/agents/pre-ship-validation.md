@@ -27,9 +27,19 @@ when it finishes, and the rest of this checklist runs on the published release.
 - [ ] The maintainer has read the
       [open findings](https://github.com/thebristolsound/birdbrain/security/code-scanning).
 
-CodeQL scans pull requests and pushes to `main`, and runs once a week. GitHub's default setup
-runs it from the repository settings, so no file under `.github/workflows/` configures it. The
-rule for its findings, from [#273](https://github.com/thebristolsound/birdbrain/issues/273):
+This item is the reading itself: record it in the go/no-go block. The ruling on
+[#273](https://github.com/thebristolsound/birdbrain/issues/273) does not say whether an open
+finding holds the release, so the maintainer decides that each time.
+
+CodeQL scans pull requests opened from a branch of this repository and pushes to `main`, and
+runs once a week. GitHub's default setup runs it from the repository settings, so no file under
+`.github/workflows/` configures it.
+
+A pull request from a fork gets no `CodeQL` check. A missing check means that the change was not
+scanned, not that it passed. Its findings first appear in the list of open findings, after the
+merge to `main`.
+
+The rule for findings, from the same ruling:
 
 - **On a pull request,** read the report of the `CodeQL` check, not only its result. The check
   can pass with a medium-severity finding, and a neutral result means that GitHub could not
@@ -340,6 +350,7 @@ Named here so nobody re-litigates them mid-release:
 | Candidate tag | |
 | CI run (link) | |
 | Security run (link) | |
+| Code scanning findings read | yes / no |
 | Section 1 CI + Security green | pass / fail |
 | Section 2 CI artifacts only | pass / fail |
 | Section 3 Windows NSIS | pass / fail |

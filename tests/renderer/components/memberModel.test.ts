@@ -293,7 +293,7 @@ describe('fingerprints, roles and labels', () => {
     expect(relayUnreachableTitle('2026-09-02T08:11:19.000Z', NOW)).toBe(
       'The relay did not answer at 2026-09-02 08:11'
     )
-    expect(joinRequestLead(JO.receivedAt, NOW)).toBe('An installation used your invite from 14:07.')
+    expect(joinRequestLead(JO.receivedAt, NOW)).toBe('Received 14:07.')
   })
 })
 
@@ -635,7 +635,7 @@ describe('sharePillModel', () => {
       state: 'invite',
       a: 'Share',
       b: 'invite waiting',
-      title: 'Invite expires tomorrow 09:12',
+      title: 'Invite waiting. It works until tomorrow 09:12, or until you quit Birdbrain.',
       dot: true,
       pulse: true,
       sync: null
@@ -645,7 +645,9 @@ describe('sharePillModel', () => {
       members: members({ members: [AR], invites: latestFirst }),
       syncState: noPeers
     })
-    expect(reversed?.title).toBe('Invite expires tomorrow 09:12')
+    expect(reversed?.title).toBe(
+      'Invite waiting. It works until tomorrow 09:12, or until you quit Birdbrain.'
+    )
     const expired = [invite('a', '2026-09-19T14:04:00.000Z')]
     const pill = read({ members: members({ members: [AR], invites: expired }), syncState: noPeers })
     expect(pill?.state).toBe('share')
@@ -716,7 +718,9 @@ describe('sharePillModel', () => {
     expect(shareActionLabel(false)).toBe('Share this Case…')
     expect(shareActionLabel(true)).toBe('Members…')
     expect(youAreLine('AR')).toBe('You are AR in this Case')
-    expect(inviteExpires('2026-09-19T14:07:00.000Z', NOW)).toBe('Invite expires today 14:07')
+    expect(inviteExpires('2026-09-19T14:07:00.000Z', NOW)).toBe(
+      'Invite waiting. It works until today 14:07, or until you quit Birdbrain.'
+    )
   })
 })
 
@@ -727,7 +731,7 @@ describe('caseRoleLine', () => {
   it('needs no roster for a local Case and waits for one on a shared Case', () => {
     expect(caseRoleLine(false, undefined, NOW)).toEqual({
       kind: 'local',
-      text: 'On this machine only'
+      text: 'Not shared'
     })
     expect(caseRoleLine(true, undefined, NOW)).toBeNull()
   })
@@ -760,7 +764,7 @@ describe('caseRoleLine', () => {
   it('waits on an open invite only while the Owner is alone', () => {
     expect(caseRoleLine(true, members({ members: [AR], invites: [invite] }), NOW)).toEqual({
       kind: 'invite',
-      text: 'Invite waiting · expires today 14:07'
+      text: 'Invite waiting · until today 14:07 or you quit'
     })
     expect(caseRoleLine(true, members({ invites: [invite] }), NOW)?.kind).toBe('owner')
     const alone = members({
@@ -782,7 +786,7 @@ describe('caseRoleLine', () => {
     expect(caseMenuSharingLabel(true)).toBe('Members')
     expect(sharedByOwnerLine('A. Renner')).toBe('Shared by A. Renner')
     expect(inviteWaitingLine('2026-09-20T09:12:00.000Z', NOW)).toBe(
-      'Invite waiting · expires tomorrow 09:12'
+      'Invite waiting · until tomorrow 09:12 or you quit'
     )
   })
 })
@@ -913,9 +917,9 @@ describe('joinFailure', () => {
     ['invite-cancelled', 'A. Renner cancelled this invite', NEW_ONE, 'Paste another'],
     [
       'owner-unreachable',
-      'A. Renner is not online',
-      'The Owner has to be running Birdbrain to approve you. If they quit Birdbrain since ' +
-        'sending it, the invite no longer works.',
+      'Could not reach A. Renner',
+      'They may not have Birdbrain open, or a network problem on either side may be stopping ' +
+        'the connection. If they quit Birdbrain since sending it, the invite no longer works.',
       'Try again'
     ],
     [
@@ -1007,17 +1011,16 @@ describe('copy', () => {
     )
     expect(inviteTitle('Operation Nightjar')).toBe('Invite to Operation Nightjar')
     expect(waitingBody('2026-09-20T14:07:00.000Z', NOW)).toBe(
-      'You can close this. The invite stays valid until tomorrow 14:07 or until it is used. A ' +
-        'join request will appear in Members.'
+      'Closing this keeps the invite open until tomorrow 14:07, until it is used, or until you ' +
+        'quit Birdbrain.'
     )
     expect(memberCodeHelper('JO')).toBe(
       'Their Exhibits will read JO-1, JO-2… Up to three characters, A–Z and 0–9. Cannot be ' +
         'changed after approval.'
     )
     expect(trustNote('J. Okafor')).toBe(
-      'The name is what they typed into their own settings. The fingerprint identifies their ' +
-        'installation. If you want to be sure this is J. Okafor, ask them to read the fingerprint ' +
-        'back over a channel you already trust.'
+      'They typed this name themselves. To be sure it is J. Okafor, ask them to read their ' +
+        'fingerprint to you over a channel you already trust.'
     )
     expect(memberAddCaption(32)).toBe('Manifest entry member-add #0032 written to your chain.')
     expect(joinWaitingTitle('A. Renner')).toBe('Waiting for A. Renner to approve')

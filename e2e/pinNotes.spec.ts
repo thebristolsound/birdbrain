@@ -39,7 +39,7 @@ test.describe('A pin note', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await page.locator('[role="button"]', { hasText: 'Pin Notes Page' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Pin Notes Page' }).first().click()
 
     const viewer = page.getByTestId('capture-viewer')
     const tool = (name: string) => viewer.getByRole('button', { name, exact: true })
@@ -185,7 +185,7 @@ test.describe('The pin note search', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await page.locator('[role="button"]', { hasText: 'Page guest' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Page guest' }).first().click()
     await page.getByRole('tab', { name: 'Page' }).click()
 
     const pressInGuest = () =>
@@ -208,7 +208,7 @@ test.describe('The pin note search', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await page.locator('[role="button"]', { hasText: 'Page only' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Page only' }).first().click()
     await page.getByTestId('pins-filter').fill('tern refit')
     await page.getByTestId('pins-tab-search-case').click()
 

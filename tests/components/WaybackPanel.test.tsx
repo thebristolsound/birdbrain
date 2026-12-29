@@ -248,6 +248,8 @@ describe('WaybackPanel', () => {
       ]) {
         expect(control.parentElement?.closest('button, [role="button"]')).toBeNull()
       }
+      // Tab goes to the date and skips the row, which a click still focuses.
+      expect(row.getAttribute('tabindex')).toBe('-1')
     }
   })
 

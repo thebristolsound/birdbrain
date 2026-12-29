@@ -187,7 +187,7 @@ test('a Redaction is hatched in the editor and prints black over the pin made af
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: 'Redaction Page' }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: 'Redaction Page' }).first().click()
   // The Screenshot view opens for reading; Annotate brings the tools (#2530).
   await page.getByTestId('annotate-button').click({ timeout: 10000 })
   await expect(page.locator('.konvajs-content').first()).toBeVisible()
@@ -312,7 +312,7 @@ test('Preview report matches the report, and a pin under a Redaction warns', asy
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: 'Preview Page' }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: 'Preview Page' }).first().click()
   await page.getByTestId('annotate-button').click({ timeout: 10000 })
   await expect(page.locator('.konvajs-content').first()).toBeVisible()
 

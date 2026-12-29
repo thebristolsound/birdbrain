@@ -247,6 +247,10 @@ describe('the rows of a long captures list', () => {
     await screen.findByText('Showing 150 of 2000 captures')
     expect(row(149)).toBeTruthy()
     await waitFor(() => expect(rows().length).toBeLessThanOrEqual(fits() + 20))
+    // The place counts the Captures the search leaves, not all 2,000 (#685).
+    const last = row(149)?.closest('[role="listitem"]')
+    expect(last?.getAttribute('aria-setsize')).toBe('150')
+    expect(last?.getAttribute('aria-posinset')).toBe('150')
 
     // A list this short is drawn whole, and clearing the search windows the list again.
     type('Invoice 14')

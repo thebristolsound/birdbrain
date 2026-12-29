@@ -153,7 +153,8 @@ test.describe('A long captures list', () => {
     await expect(opened).toHaveCount(0)
     await page.keyboard.press('Tab')
     await expect(titleButton(page, COUNT - 3)).toBeFocused()
-    // A second click from the browser would take the tick off again.
+    // The browser clicks a button on Ctrl+Space too, so a key the title did not cancel would take
+    // the tick off again. It sends no click on Ctrl+Enter, which shows only that the title acts.
     await page.keyboard.press('ControlOrMeta+Space')
     await expect(nextCheckbox).toHaveAttribute('aria-checked', 'true')
     await page.keyboard.press('ControlOrMeta+Enter')

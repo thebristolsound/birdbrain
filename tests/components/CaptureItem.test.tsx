@@ -528,6 +528,17 @@ describe('CaptureItem - controls a screen reader can reach (#685)', () => {
     })
   })
 
+  it.each(VIEWS)('describes the title by the duplicate or passive badge in the %s view', (view) => {
+    for (const [method, description] of [
+      ['duplicate', /Duplicate of another capture/],
+      ['launched-passive', /Taken without a click/]
+    ] as const) {
+      renderItem({ view, capture: { ...capture, method } })
+      screen.getByRole('button', { name: 'Example evidence page', description })
+      cleanup()
+    }
+  })
+
   it('says in the list view that a Capture is a favorite, and nothing when it is not', () => {
     renderItem({ view: 'list', isFavorite: true })
     expect(screen.getByText('Favorite').className).toBe('sr-only')

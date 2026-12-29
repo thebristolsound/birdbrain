@@ -16,7 +16,7 @@ async function openForAnnotating(page: Page) {
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: 'Touch Page' }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: 'Touch Page' }).first().click()
   await page.getByTestId('annotate-button').click({ timeout: 10000 })
   await expect(page.getByRole('button', { name: 'Redaction', exact: true })).toBeVisible({
     timeout: 10000

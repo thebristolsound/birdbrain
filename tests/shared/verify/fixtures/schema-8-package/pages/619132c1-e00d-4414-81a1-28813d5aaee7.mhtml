@@ -1,0 +1,14 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://forum.example.invalid/
+Subject: Invented forum
+MIME-Version: 1.0
+Content-Type: multipart/related; type="text/html"; boundary="----FixtureBoundary----"
+
+------FixtureBoundary----
+Content-Type: text/html
+Content-Transfer-Encoding: 7bit
+Content-Location: https://forum.example.invalid/
+
+<!DOCTYPE html><html><head><title>Invented forum</title></head><body><p>One post, by nobody.</p></body></html>
+
+------FixtureBoundary------

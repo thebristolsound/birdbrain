@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 2,
+  "generatedBy": "Birdbrain",
+  "exportedAt": "2026-12-29T18:22:47.645Z",
+  "case": {
+    "id": "003a1964-55a5-4043-aca9-57d46956fa1f",
+    "name": "Frozen schema 8 package",
+    "description": "Invented pages for a known-answer fixture",
+    "caseNumber": null,
+    "isDemo": false,
+    "dateRange": {
+      "first": "2026-12-29T18:22:47.558Z",
+      "last": "2026-12-29T18:22:47.617Z"
+    }
+  },
+  "operator": {
+    "installationId": "82a1be90-4058-43da-95e6-12bb4ac6e09e",
+    "name": "Fixture Operator",
+    "role": "Analyst",
+    "organization": "Example Desk"
+  },
+  "warnings": {
+    "unstampedCaptureCount": 1,
+    "pendingCaptureCount": 1,
+    "noneCaptureCount": 0,
+    "missingContentCaptureCount": 0,
+    "missingContentExhibitCount": 0,
+    "missingContentExhibitIds": [],
+    "unreconciledChainCaptureCount": 0,
+    "unreconciledChainCaptureIds": [],
+    "tsaTrustAnchorNote": "tsa-root.pem is a convenience copy of DigiCert Trusted Root G4 (SHA-256 55:2F:7B:DC:F1:A7:AF:9E:6C:E6:72:01:7F:4F:12:AB:F7:72:40:C7:8E:76:1A:C2:03:D1:D9:D2:0A:C8:99:88). Confirm that fingerprint against DigiCert's published value or your own OS trust store before relying on it as the trust anchor."
+  },
+  "verificationMaterials": {
+    "manifestPath": "manifest.jsonl",
+    "manifestHeadIndex": 4,
+    "manifestHeadHash": "c300d3ce6f05e7d42a6a1df1dcd3031b61a706b23765f63d6d07ea8082b39b75",
+    "exportEntryPath": "export-entry.json",
+    "signingPublicKeyPath": "signing-public-key.pem",
+    "tsaRootPath": "tsa-root.pem",
+    "tsaRootSha256": "55:2F:7B:DC:F1:A7:AF:9E:6C:E6:72:01:7F:4F:12:AB:F7:72:40:C7:8E:76:1A:C2:03:D1:D9:D2:0A:C8:99:88",
+    "tsaIntermediatesPath": "tsa-intermediates.pem",
+    "tsaCaChainBundled": true,
+    "reportPath": "report.html"
+  },
+  "captures": [
+    {
+      "id": "619132c1-e00d-4414-81a1-28813d5aaee7",
+      "title": "Invented forum",
+      "url": "https://forum.example.invalid/",
+      "capturedAt": "2026-12-29T18:22:47.617Z",
+      "manifestIndex": 4,
+      "entryHash": "c300d3ce6f05e7d42a6a1df1dcd3031b61a706b23765f63d6d07ea8082b39b75",
+      "storedHash": "349dc1a468e43733578cc4662e201d6fdfc55f1a5a260e2de63da622d5dd18a7",
+      "integrityStatus": "verified",
+      "trustedTime": "pending",
+      "mhtmlPath": "pages/619132c1-e00d-4414-81a1-28813d5aaee7.mhtml",
+      "mhtmlSha256": "349dc1a468e43733578cc4662e201d6fdfc55f1a5a260e2de63da622d5dd18a7",
+      "screenshotPath": "screenshots/7fa76d9f606465c7565063d9c167accfdd6f288b58bd1e335a67b915eef92c6e.png",
+      "screenshotSha256": "7fa76d9f606465c7565063d9c167accfdd6f288b58bd1e335a67b915eef92c6e",
+      "transactionRecordPath": null,
+      "transactionRecordSha256": null,
+      "pdfPath": null,
+      "pdfSha256": null,
+      "textSha256": "f95f54caff1dbbc973a7a57e1a5c34505a7c4e80a7dfbdc8d85be393aff32026",
+      "tlsCorroboration": {
+        "url": "https://forum.example.invalid/",
+        "refetchedAt": "2026-12-29T18:22:47.635Z",
+        "chain": [
+          {
+            "subject": "CN=forum.example.invalid",
+            "issuer": "CN=Invented Issuing CA",
+            "validFrom": "2026-10-01T00:00:00.000Z",
+            "validTo": "2027-10-01T00:00:00.000Z",
+            "fingerprint256": "2B:81:60:A9:D2:93:DC:84:54:95:D5:27:50:C6:6F:67:5D:33:41:32:DB:D0:D0:13:1E:93:A7:2E:7D:9B:B6:FC",
+            "serialNumber": "0417",
+            "subjectAltNames": [
+              "forum.example.invalid"
+            ]
+          }
+        ]
+      },
+      "timestampTokenPaths": []
+    },
+    {
+      "id": "21f828f3-4e6d-48a3-ab08-44a0db3770b1",
+      "title": "Invented ledger",
+      "url": "https://ledger.example.invalid/",
+      "capturedAt": "2026-12-29T18:22:47.579Z",
+      "manifestIndex": 2,
+      "entryHash": "18449982a740daba5e598b8abdc9917ff271e1471b0201f13b16f7dbd7fafdd1",
+      "storedHash": "a64f4684641b2bf1e352038993a46369f09ebc8447795173f07198cc54ef7969",
+      "integrityStatus": "verified",
+      "trustedTime": "rfc3161",
+      "tsaName": "tsa.example.invalid",
+      "stampedAt": "2026-12-29T18:22:47.615Z",
+      "mhtmlPath": "pages/21f828f3-4e6d-48a3-ab08-44a0db3770b1.mhtml",
+      "mhtmlSha256": "a64f4684641b2bf1e352038993a46369f09ebc8447795173f07198cc54ef7969",
+      "screenshotPath": "screenshots/96201fefb35d2b3a94438f7425f97854149a4eca2915a6904793f4c38d4ccf81.png",
+      "screenshotSha256": "96201fefb35d2b3a94438f7425f97854149a4eca2915a6904793f4c38d4ccf81",
+      "transactionRecordPath": "transaction-records/6a488365976ee363da0a9bf175b14ffbc7bb5212be64f758cc725a55e7d2a9db.warc.gz",
+      "transactionRecordSha256": "6a488365976ee363da0a9bf175b14ffbc7bb5212be64f758cc725a55e7d2a9db",
+      "pdfPath": "pdfs/7d5371d3d9d5588cdb4c7851773488380aa8e9644001ad32ba5dad8084272746.pdf",
+      "pdfSha256": "7d5371d3d9d5588cdb4c7851773488380aa8e9644001ad32ba5dad8084272746",
+      "textSha256": "9ba0261c61269552f8ccec4750a55e67f46db62d55fe08a35d5d9b234c7dabef",
+      "tlsCorroboration": {
+        "url": "https://ledger.example.invalid/",
+        "refetchedAt": "2026-12-29T18:22:47.605Z",
+        "chain": [
+          {
+            "subject": "CN=ledger.example.invalid",
+            "issuer": "CN=Invented Issuing CA",
+            "validFrom": "2026-10-01T00:00:00.000Z",
+            "validTo": "2027-10-01T00:00:00.000Z",
+            "fingerprint256": "D8:A2:2F:65:2F:36:F8:35:CF:B9:BB:84:5C:AC:8A:AD:F7:72:74:C3:A0:60:AE:DE:7C:9A:4C:55:DA:50:33:F8",
+            "serialNumber": "0417",
+            "subjectAltNames": [
+              "ledger.example.invalid"
+            ]
+          }
+        ]
+      },
+      "timestampTokenPaths": [
+        "timestamps/21f828f3-4e6d-48a3-ab08-44a0db3770b1.tst"
+      ]
+    },
+    {
+      "id": "380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d",
+      "title": "Invented storefront",
+      "url": "https://storefront.example.invalid/",
+      "capturedAt": "2026-12-29T18:22:47.558Z",
+      "manifestIndex": 0,
+      "entryHash": "f06787a14d4e537331e572c55fa5d34ce1c590883c3f114dda1eb2ea97436c1d",
+      "storedHash": "e275319bde47325d4cc212dac24eaa0092b3f485d90f906fed0989ae710d2329",
+      "integrityStatus": "verified",
+      "trustedTime": "rfc3161",
+      "tsaName": "tsa.example.invalid",
+      "stampedAt": "2026-12-29T18:22:47.572Z",
+      "mhtmlPath": "pages/380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d.mhtml",
+      "mhtmlSha256": "e275319bde47325d4cc212dac24eaa0092b3f485d90f906fed0989ae710d2329",
+      "screenshotPath": "screenshots/8ec76302ed5dc4d914f97d14bbd3e7d286bf653cce7e7166c1e1f1903e61527b.png",
+      "screenshotSha256": "8ec76302ed5dc4d914f97d14bbd3e7d286bf653cce7e7166c1e1f1903e61527b",
+      "transactionRecordPath": null,
+      "transactionRecordSha256": null,
+      "pdfPath": null,
+      "pdfSha256": null,
+      "textSha256": "7ff054fc7c96de67967991a74e5c81f17db674c93ef9587bfb94e0b1d37b8e52",
+      "tlsCorroboration": {
+        "url": "https://storefront.example.invalid/",
+        "refetchedAt": "2026-12-29T18:22:47.564Z",
+        "chain": [
+          {
+            "subject": "CN=storefront.example.invalid",
+            "issuer": "CN=Invented Issuing CA",
+            "validFrom": "2026-10-01T00:00:00.000Z",
+            "validTo": "2027-10-01T00:00:00.000Z",
+            "fingerprint256": "ED:80:9E:D1:DD:37:52:E9:B0:4A:55:7D:56:4D:14:F0:F4:76:FA:5A:22:17:EA:0D:E1:E5:07:EC:A4:A3:80:EE",
+            "serialNumber": "0417",
+            "subjectAltNames": [
+              "storefront.example.invalid"
+            ]
+          }
+        ]
+      },
+      "timestampTokenPaths": [
+        "timestamps/380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d.tst"
+      ]
+    }
+  ],
+  "exhibits": [
+    {
+      "id": "380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d",
+      "kind": "capture",
+      "origin": "extension",
+      "exhibitNumber": 1,
+      "name": "Invented storefront",
+      "contentHash": "e275319bde47325d4cc212dac24eaa0092b3f485d90f906fed0989ae710d2329",
+      "path": "pages/380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d.mhtml",
+      "derivedFiles": []
+    },
+    {
+      "id": "21f828f3-4e6d-48a3-ab08-44a0db3770b1",
+      "kind": "capture",
+      "origin": "background",
+      "exhibitNumber": 2,
+      "name": "Invented ledger",
+      "contentHash": "a64f4684641b2bf1e352038993a46369f09ebc8447795173f07198cc54ef7969",
+      "path": "pages/21f828f3-4e6d-48a3-ab08-44a0db3770b1.mhtml",
+      "derivedFiles": []
+    },
+    {
+      "id": "619132c1-e00d-4414-81a1-28813d5aaee7",
+      "kind": "capture",
+      "origin": "launched",
+      "exhibitNumber": 3,
+      "name": "Invented forum",
+      "contentHash": "349dc1a468e43733578cc4662e201d6fdfc55f1a5a260e2de63da622d5dd18a7",
+      "path": "pages/619132c1-e00d-4414-81a1-28813d5aaee7.mhtml",
+      "derivedFiles": []
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "timestamps/380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d.tst",
+      "sha256": "fa02661f6f7f4784c2a73cfb62c119a99814ad23393b91effc1da56a9dd66fd4",
+      "sizeBytes": 153
+    },
+    {
+      "path": "timestamps/21f828f3-4e6d-48a3-ab08-44a0db3770b1.tst",
+      "sha256": "9d4a45607f4ebcc1a03d67cb29a529b6afab13a1042caafe334e219bc39a5444",
+      "sizeBytes": 153
+    },
+    {
+      "path": "manifest.jsonl",
+      "sha256": "5da61269a654ba73c1dc0c6ea843f7c57fc7f3516d0a8f40c481d0f0c47bd8cd",
+      "sizeBytes": 8750
+    },
+    {
+      "path": "report.html",
+      "sha256": "db0016f99d5008853159a2f6f12aa168c8914eec9566115ec13bc272836052f8",
+      "sizeBytes": 57844
+    },
+    {
+      "path": "certification.html",
+      "sha256": "95d9691790f61d285cb8ef5b5efbc63627c3e5695f1aee2a9ddd0505099d0e3a",
+      "sizeBytes": 17378
+    },
+    {
+      "path": "signing-public-key.pem",
+      "sha256": "31a91a51e1a85e54431bf84efbcc72bcc63a12ce1fb570d5c1486ee22f35a0c1",
+      "sizeBytes": 451
+    },
+    {
+      "path": "VERIFY.md",
+      "sha256": "4c3f7ef621763b454111be05d8b5589ca09bb52b7960797d22ad7180c56b6649",
+      "sizeBytes": 63762
+    },
+    {
+      "path": "verify.sh",
+      "sha256": "9ab26940be29866385b65e8a5a8fb74dc2f864f6db61bae5d04872ea43cdbc30",
+      "sizeBytes": 98567
+    },
+    {
+      "path": "tsa-intermediates.pem",
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "sizeBytes": 1
+    },
+    {
+      "path": "tsa-root.pem",
+      "sha256": "ce7d6b44f5d510391be98c8d76b18709400a30cd87659bfebe1c6f97ff5181ee",
+      "sizeBytes": 1988
+    },
+    {
+      "path": "pages/619132c1-e00d-4414-81a1-28813d5aaee7.mhtml",
+      "sha256": "349dc1a468e43733578cc4662e201d6fdfc55f1a5a260e2de63da622d5dd18a7",
+      "sizeBytes": 496
+    },
+    {
+      "path": "screenshots/7fa76d9f606465c7565063d9c167accfdd6f288b58bd1e335a67b915eef92c6e.png",
+      "sha256": "7fa76d9f606465c7565063d9c167accfdd6f288b58bd1e335a67b915eef92c6e",
+      "sizeBytes": 146
+    },
+    {
+      "path": "pages/21f828f3-4e6d-48a3-ab08-44a0db3770b1.mhtml",
+      "sha256": "a64f4684641b2bf1e352038993a46369f09ebc8447795173f07198cc54ef7969",
+      "sizeBytes": 504
+    },
+    {
+      "path": "screenshots/96201fefb35d2b3a94438f7425f97854149a4eca2915a6904793f4c38d4ccf81.png",
+      "sha256": "96201fefb35d2b3a94438f7425f97854149a4eca2915a6904793f4c38d4ccf81",
+      "sizeBytes": 153
+    },
+    {
+      "path": "transaction-records/6a488365976ee363da0a9bf175b14ffbc7bb5212be64f758cc725a55e7d2a9db.warc.gz",
+      "sha256": "6a488365976ee363da0a9bf175b14ffbc7bb5212be64f758cc725a55e7d2a9db",
+      "sizeBytes": 541
+    },
+    {
+      "path": "pdfs/7d5371d3d9d5588cdb4c7851773488380aa8e9644001ad32ba5dad8084272746.pdf",
+      "sha256": "7d5371d3d9d5588cdb4c7851773488380aa8e9644001ad32ba5dad8084272746",
+      "sizeBytes": 329
+    },
+    {
+      "path": "pages/380c4293-0f94-4f9d-8dd3-ff6a17f1ba9d.mhtml",
+      "sha256": "e275319bde47325d4cc212dac24eaa0092b3f485d90f906fed0989ae710d2329",
+      "sizeBytes": 515
+    },
+    {
+      "path": "screenshots/8ec76302ed5dc4d914f97d14bbd3e7d286bf653cce7e7166c1e1f1903e61527b.png",
+      "sha256": "8ec76302ed5dc4d914f97d14bbd3e7d286bf653cce7e7166c1e1f1903e61527b",
+      "sizeBytes": 157
+    }
+  ]
+}

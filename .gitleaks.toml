@@ -30,3 +30,15 @@ regexes = [
   '''^6sMlS5iBGgReUNI\+jvFsBxikHrWX2AZNZsV4OhNSe7g=$''',
   '''^Vp6h/yNfhlT2YRG1CDhfuRDs7PEwQY3H3yiwJ5A\+n\+0=$'''
 ]
+
+# The two timestamp tokens in the frozen schema 8 package (#417): built by the test helper
+# `buildSyntheticToken`, with no signer, and stored in the manifest under `tsaToken`.
+[[allowlists]]
+description = "Synthetic timestamp tokens in the frozen schema 8 package"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^tests/shared/verify/fixtures/schema-8-package/manifest\.jsonl$''']
+regexes = [
+  '''^MIGWBgkqhkiG9w0BBwKggYgwgYUCAQMxADB8BgsqhkiG9w0BCRABBKBtBGswaQIBAQYEKgMEBTAvMAsGCWCGSAFlAwQCAQQg4nUxm95HMl1MwhLawk6qAJKz9IXZD5Bv7QmJrnENIykCASoYEzIwMjYxMjI5MTgyMjQ3LjU3MlqgFYITdHNhLmV4YW1wbGUuaW52YWxpZDEA$''',
+  '''^MIGWBgkqhkiG9w0BBwKggYgwgYUCAQMxADB8BgsqhkiG9w0BCRABBKBtBGswaQIBAQYEKgMEBTAvMAsGCWCGSAFlAwQCAQQgpk9GhGQbK/HjUgOJk6RjafCevIRHeVFz8HGYzFTveWkCASoYEzIwMjYxMjI5MTgyMjQ3LjYxNVqgFYITdHNhLmV4YW1wbGUuaW52YWxpZDEA$'''
+]

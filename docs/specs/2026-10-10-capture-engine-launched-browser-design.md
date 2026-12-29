@@ -132,8 +132,8 @@ the Operator's machine and network.
   turns any `domain` it is handed into a subdomain cookie (`cookieFiles/types.ts:5-13`).
   `clearPersona` clears the partition, then soft-deletes the row (`personaSessions.ts:113-119`).
   A partition folder whose Persona row is gone stays in place, and no sweep removes it, because a
-  later restore can bring the row back (#1628). A control to clear one by hand is a later change
-  (#2637).
+  later restore can bring the row back (#1628). **Settings**, **Personas** lists each kept sign-in
+  and can clear it (#2637).
 - **The Capture Session** (`createSessionService`, `src/main/services/session.ts:56`; state at
   :22-27) holds one Active Case, a running flag, a capture count, and the extension's heartbeat.
   The app creates one at startup (`src/main/index.ts:571`).
@@ -771,7 +771,7 @@ Serves E5, S2, S3.
   "Deletion is soft"; #2451). A removal that fails leaves the cookies and the Persona. While the
   Persona's browser runs, Birdbrain asks the Operator to end the Capture Session first. A
   `launched-browsers/persona-*` folder whose Persona row is gone stays in place, and no sweep
-  removes it (#1628). A control to clear one by hand is a later change (#2637).
+  removes it (#1628). **Settings**, **Personas** lists each kept sign-in and can clear it (#2637).
 - **Browser profiles stay out of exports.** No browser profile is part of an Evidence Package, a
   Case Archive, or a database snapshot.
 - **What is not isolated.** Two Personas share the machine (screen, fonts, hardware, time zone),
@@ -1402,8 +1402,8 @@ commands named below.
    connection, Egress, and command-log validation items pass in that suite; the engine denies
    geolocation, and warns of an extension target while the Egress is not Direct, per decisions D16
    and D14; ending a Capture Session deletes a throwaway browser profile; and a browser profile
-   whose Persona row is gone stays in place, because no sweep removes it (#1628). A control to
-   clear one by hand is a later change (#2637).
+   whose Persona row is gone stays in place, because no sweep removes it (#1628).
+   **Settings**, **Personas** lists each kept sign-in and can clear it (#2637).
 4. **Clicked `launched` Captures.** After CE-7, CE-8, CE-10, step 2's release, the ADR that the
    ruling on decision D3 needs, the feasibility pass on the Capture Session panel mock (decisions
    D19 and D22), and the pipe measured on Windows and macOS (P7, decision D1). Carries out the

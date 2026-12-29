@@ -534,7 +534,8 @@ describe('WaybackCompare', () => {
       navigate(OTHER)
 
       const row = screen.getByTestId('wayback-snapshot-row')
-      expect(row.getAttribute('aria-current')).toBe('true')
+      const date = within(row).getByRole('button', { name: / UTC$/ })
+      expect(date.getAttribute('aria-current')).toBe('true')
       fireEvent.click(within(row).getByLabelText('Pin snapshot'))
       await waitFor(() =>
         expect(pin).toHaveBeenCalledExactlyOnceWith({

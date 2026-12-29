@@ -75,7 +75,11 @@ test.describe('Annotations', () => {
     )
 
     // Wait for capture row to render then click it to set selectedCaptureId in the store.
-    await page.locator('[role="button"]', { hasText: 'Annotations E2E Page' }).first().click()
+    await page
+      .getByTestId('capture-item')
+      .filter({ hasText: 'Annotations E2E Page' })
+      .first()
+      .click()
 
     // Screenshot tab is active by default and opens for reading: Annotate brings the tools.
     await page.getByTestId('annotate-button').click({ timeout: 10000 })
@@ -184,7 +188,7 @@ test.describe('Annotations', () => {
       { caseId }
     )
 
-    await page.locator('[role="button"]', { hasText: 'Zoom Pan E2E Page' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Zoom Pan E2E Page' }).first().click()
     await page.getByTestId('annotate-button').click({ timeout: 10000 })
     const rectangleTool = page.getByRole('button', { name: 'Rectangle' })
     await expect(rectangleTool).toBeVisible({ timeout: 10000 })
@@ -261,7 +265,7 @@ test.describe('Annotations', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await page.locator('[role="button"]', { hasText: 'Removed Pins Page' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Removed Pins Page' }).first().click()
 
     const stored = () =>
       page.evaluate(async (id) => {
@@ -359,7 +363,7 @@ test.describe('Annotations', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await page.locator('[role="button"]', { hasText: 'Retired Pins Page' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Retired Pins Page' }).first().click()
 
     const stored = () =>
       page.evaluate(async (id) => {
@@ -490,7 +494,7 @@ test.describe('Annotations', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await page.locator('[role="button"]', { hasText: 'Pins Tab Page' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Pins Tab Page' }).first().click()
 
     const tab = page.getByTestId('capture-details-annotations')
     const rows = tab.getByTestId('pins-tab-row')

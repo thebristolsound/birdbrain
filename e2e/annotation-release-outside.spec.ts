@@ -18,7 +18,7 @@ async function openWithRedactTool(page: Page, name: string) {
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: title }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: title }).first().click()
 
   await page.getByTestId('annotate-button').click({ timeout: 10000 })
   const redactTool = page.getByRole('button', { name: 'Redact' })

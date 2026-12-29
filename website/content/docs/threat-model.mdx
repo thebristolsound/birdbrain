@@ -7,8 +7,9 @@ This document states plainly what Birdbrain's chain-of-custody controls defend
 against, what they deliberately do **not**, and why the default trusted-timestamp
 authority is DigiCert. It is the reference a brief or an expert declaration can
 cite. Scope: the on-disk audit manifest (hash chain + signatures, #115/#117),
-RFC 3161 trusted timestamping (#120), and Shared Cases, where each member's
-installation keeps its own manifest (#1508).
+RFC 3161 trusted timestamping (#120), Shared Cases, where each member's
+installation keeps its own manifest (#1508), and Personas, the browser
+identities a capture can load under (#1499, #1833).
 
 ## The two independent axes
 
@@ -176,6 +177,122 @@ that installation, not only the Shared Case. A pseudonym hides neither the
 key, the installation id, nor the network addresses: teammates and the relay
 see this machine's network addresses during connection setup, as the
 [network use list](/docs/features#network-use) states.
+
+## Personas
+
+A Persona is a signed-in browser identity, yours or a pseudonym, that a Capture
+can load under. It never replaces the operator name: every signed entry that
+names a Persona also carries the operator name that was saved in Settings when
+Birdbrain wrote the entry. To keep your own name out of those entries, set a
+pseudonym as your operator name, with the limits that
+[One key links a member across groups](#one-key-links-a-member-across-groups)
+describes.
+
+### What is kept apart
+
+Each Persona has stores of its own on disk:
+
+- **A background session**, which pasted URLs and **Recapture with Persona…**
+  load in. A background render under a Persona opens that Persona's session and
+  no other. The session keeps its cookies and site storage from one render to
+  the next. A render with no Persona gets a new session that is never written to
+  disk.
+- **A launched-browser profile** for each browser product. Birdbrain starts the
+  browser with account sync turned off.
+
+A sign-in you complete by hand in a launched browser stays in that profile. It
+does not carry over to the background session.
+
+### A Capture under the wrong Persona
+
+Birdbrain signs the Persona you chose. It cannot check which account a site
+showed. Two rules limit a wrong choice:
+
+- Every place that offers a Persona starts at none: pasting URLs, **Recapture
+  with Persona…**, and the launch dialog.
+- A launched browser takes one Persona at launch and holds it until the browser
+  closes, and Birdbrain runs one launched browser at a time.
+
+The second rule also widens a mistake. One wrong choice in the launch dialog
+stamps every Capture taken in that browser, including those taken without a
+click. You cannot take back a request a site has received, or a signed entry:
+deleting a Capture leaves its entry in the Manifest.
+
+A Capture from the extension names no Persona, whichever account the tab was
+signed in to.
+
+### Cookies at rest
+
+The background session stores cookie values unencrypted. Anyone who can read
+your files can take them.
+
+A launched browser protects the cookies in a Persona's profile as that browser
+normally does, and Birdbrain adds no protection. On Linux, a browser that finds
+no usable system keyring encrypts them with a fixed key, so another program
+running as you may be able to read them. Settings warns when Birdbrain itself
+could not use a system keyring.
+
+Port mode, which is off by default, exposes more. You turn it on for one Capture
+Session, and it holds for every browser launched in that session. While such a
+browser runs, any program on the computer, under any user account, can take over
+the browser and read every cookie in the Persona's profile.
+[Network use](/docs/features#network-use) describes port mode in full.
+
+### What deleting a Persona clears
+
+Deleting a Persona removes its launched-browser profiles, then clears its
+background session, then hides the Persona. If the profiles cannot be removed,
+the cookies stay and the Persona stays listed. Captures already taken keep its
+label, and so does the app's database.
+
+Restoring a database that predates a Persona removes the Persona from the app
+but not its stores. The background session and the browser profiles stay on disk,
+cookies included, because a later restore can bring the Persona back.
+
+### Where a Persona's id and label go
+
+Birdbrain writes the Persona's id and label into the signed Manifest Entry of
+each Capture taken under it. From there they reach:
+
+- every evidence package exported from the Case
+- every member of a Shared Case that holds the Capture
+- a case archive of the Case
+- an AI client that reads the Capture or the Manifest through the
+  [MCP server](/docs/mcp)
+
+An evidence package encloses the Case's whole Manifest, so a package of one tag's
+Captures also names the Personas of the Captures it leaves out.
+
+The label is the one the Persona had when the background render started or the
+browser was launched; renaming the Persona changes no earlier entry. The id never changes and is the same in every
+Case on the installation, so anyone who holds two packages can link them by it,
+also after a rename. Two packages that name different Personas can be linked too,
+because the Certification of each prints the installation id and the fingerprint
+of the signing key.
+
+The browser stores themselves are in no evidence package, case archive, or
+database backup.
+
+### What the page itself shows
+
+A Transaction Record replaces the values of the `Cookie`, `Set-Cookie`,
+`Authorization`, and `Proxy-Authorization` headers with a marker. That does not
+hide the account. The saved page, its screenshot, and the response bodies in the
+Transaction Record can show the account name, because the site sent it.
+
+### What Birdbrain does not promise
+
+- **Isolation at the operating system.** The stores of all Personas sit in one
+  data folder under your user account. A program that can read one Persona's
+  files can read the others'.
+- **Separate network origins.** All Personas use the installation's one Egress
+  setting, so a site can see two of them arrive from the same address.
+- **Separate machines.** All Personas share the computer, its screen, fonts, and
+  time zone, and those on one browser share its build. A site can link two
+  Personas through these, and Birdbrain does not disguise them.
+- **Staying undetected.** Over the default connection, a site can tell that
+  software drives the launched browser. A background render names Birdbrain in
+  its user agent.
 
 ## Canonical verification path
 

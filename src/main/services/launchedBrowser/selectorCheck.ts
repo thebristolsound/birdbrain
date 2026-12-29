@@ -89,6 +89,9 @@ export interface SelectorChecks {
   result: (tabId: string) => TabSelectorResult | undefined
   // The Selectors that result matched, as the panel names them.
   matchesNow: (tabId: string) => LaunchedTabSelector[] | undefined
+  // Whether the check of the page the tab holds now ended with no result, for the Active Case
+  // (#2433). False while that check is still to end.
+  notChecked: (tabId: string) => boolean
   closed: (tabId: string) => void
   dispose: () => void
 }
@@ -119,6 +122,8 @@ interface Job {
   tabId: string
   navigationId: number
   deadline: number
+  // The Active Case when the page's turn last came, or absent before its first turn with one.
+  caseId?: string
 }
 
 export function createSelectorChecks(options: SelectorChecksOptions): SelectorChecks {
@@ -134,12 +139,17 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
   } = options
   const timings = { ...SELECTOR_CHECK_TIMINGS, ...options.timings }
   const results = new Map<string, TabSelectorResult>()
+  // The page each tab's last check ended for with no result, and the Case the check was for.
+  const unchecked = new Map<string, Pick<TabSelectorResult, 'navigationId' | 'caseId'>>()
   const turns: Job[] = []
   let running = false
   let disposed = false
 
   // The tab while it still holds the page a check is for.
-  function current({ tabId, navigationId }: Omit<Job, 'deadline'>): CheckableTab | undefined {
+  function current({
+    tabId,
+    navigationId
+  }: Pick<Job, 'tabId' | 'navigationId'>): CheckableTab | undefined {
     if (disposed) return undefined
     const tab = tabOf(tabId)
     return tab?.recording.navigationId() === navigationId ? tab : undefined
@@ -155,9 +165,15 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
   }
 
   // The job's check has ended, with or without a result for its navigation.
-  function ended({ tabId, navigationId }: Job): void {
+  function ended(job: Job): void {
+    const { tabId, navigationId, caseId } = job
     const found = results.get(tabId)
-    onSettled?.(tabId, navigationId, found?.navigationId === navigationId ? found : undefined)
+    const stored = found?.navigationId === navigationId ? found : undefined
+    onSettled?.(tabId, navigationId, stored)
+    // A page the tab has left has no row to mark.
+    if (stored || !caseId || !current(job)) return
+    unchecked.set(tabId, { navigationId, caseId })
+    onChange()
   }
 
   async function settle(job: Job): Promise<void> {
@@ -204,6 +220,7 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
   async function check(job: Job): Promise<boolean> {
     const tab = current(job)
     const caseId = activeCaseId()
+    if (caseId) job.caseId = caseId
     if (!tab || !caseId || !screened(tab.recording, caseId)) return false
     const holds = (): boolean => current(job) !== undefined && activeCaseId() === caseId
     const { session, recording } = tab
@@ -248,12 +265,17 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     onChange()
   }
 
-  function result(tabId: string): TabSelectorResult | undefined {
-    const found = results.get(tabId)
+  // What `found` holds for the tab, while it is for the page the tab holds now and the Active Case.
+  function live<T extends Pick<TabSelectorResult, 'navigationId' | 'caseId'>>(
+    tabId: string,
+    found: T | undefined
+  ): T | undefined {
     if (!found) return undefined
     const holds = current({ tabId, navigationId: found.navigationId })
     return holds && activeCaseId() === found.caseId ? found : undefined
   }
+
+  const result = (tabId: string): TabSelectorResult | undefined => live(tabId, results.get(tabId))
 
   return {
     changed,
@@ -266,13 +288,16 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
           pattern,
           ...(label ? { label } : {})
         })),
+    notChecked: (tabId) => live(tabId, unchecked.get(tabId)) !== undefined,
     closed: (tabId) => {
       results.delete(tabId)
+      unchecked.delete(tabId)
     },
     dispose: () => {
       disposed = true
       turns.length = 0
       results.clear()
+      unchecked.clear()
     }
   }
 }

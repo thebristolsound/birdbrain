@@ -18,6 +18,7 @@ import type { CdpClient, CdpSession } from '@main/services/launchedBrowser/cdpCl
 import { createLaunchedCaptures } from '@main/services/launchedBrowser/captures'
 import {
   createSelectorChecks,
+  SELECTOR_CHECK_TIMINGS,
   type SelectorCheckDeps,
   type SelectorChecksOptions
 } from '@main/services/launchedBrowser/selectorCheck'
@@ -771,6 +772,191 @@ describe('a check that fails', () => {
     await flush()
     expect(h.warn).not.toHaveBeenCalled()
     expect(h.row(TAB).matchesNow).toHaveLength(2)
+  })
+})
+
+// The row of a page whose check ended with no result (#2432, #2433).
+describe('a page that was not checked', () => {
+  const failing = async (): Promise<SelectorCheckOutcome> => ({
+    ok: false,
+    error: new Error('gone'),
+    durationMs: 1
+  })
+
+  it.each<[string, (h: () => ReturnType<typeof harness>) => Options]>([
+    ['a page still loading at the limit', () => ({ read: () => null })],
+    [
+      'a page whose address changed before the read',
+      (h) => ({
+        world: (tabId) => {
+          h().page(tabId).href = 'https://a.test/elsewhere'
+        }
+      })
+    ],
+    ['a check the extraction process failed', () => ({ match: failing })],
+    [
+      'a read that failed',
+      () => ({
+        evaluate: () => ({ result: { type: 'undefined' }, exceptionDetails: { text: 'Uncaught' } })
+      })
+    ],
+    [
+      'a page the Case excludes',
+      () => ({ exclusion: () => ({ kind: 'match', pattern: 'a.test' }) })
+    ],
+    [
+      'a page whose exclusion check timed out',
+      () => ({ exclusion: () => ({ kind: 'timeout', pattern: '/(a+)+b/' }) })
+    ]
+  ])('is marked: %s', async (_, optionsOf) => {
+    const h: ReturnType<typeof harness> = harness(optionsOf(() => h))
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    // The commit's own signal, before its check has run.
+    const changes = h.onChange.mock.calls.length
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+    await flush()
+    expect(h.row(TAB)).toMatchObject({ notChecked: true })
+    expect(h.row(TAB)).not.toHaveProperty('matchesNow')
+    // The panel hears of it once.
+    expect(h.onChange).toHaveBeenCalledTimes(changes + 1)
+  })
+
+  it('marks no page while it loads, within the limit of 60 seconds', async () => {
+    expect(SELECTOR_CHECK_TIMINGS.loadMaxMs).toBe(60_000)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const h = harness({
+      read: () => null,
+      timings: { loadMaxMs: SELECTOR_CHECK_TIMINGS.loadMaxMs }
+    })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    // `vi.waitFor` moves a fake clock on, so the retries are waited for on the real one.
+    const retried = async (): Promise<void> => {
+      const reads = h.reads(TAB)
+      for (let i = 0; i < 100 && h.reads(TAB) === reads; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      await flush()
+    }
+    vi.setSystemTime(Date.now() + 59_999)
+    await retried()
+    await retried()
+    expect(h.reads(TAB)).toBeGreaterThan(2)
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+
+    vi.setSystemTime(Date.now() + 1)
+    await retried()
+    expect(h.row(TAB)).toMatchObject({ notChecked: true })
+  })
+
+  it('marks no page whose check is running or waits its turn', async () => {
+    const client = heldClient()
+    const h = harness({ match: client.match })
+    h.open(TAB)
+    h.open(OTHER)
+    h.commit(TAB, 'https://a.test/')
+    h.commit(OTHER, 'https://b.test/')
+    await flush()
+    expect(client.held).toHaveLength(1)
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+    expect(h.row(OTHER)).not.toHaveProperty('notChecked')
+  })
+
+  it('marks no page that was checked, with a match, with none, or with no Selector', async () => {
+    const matched = harness()
+    const unmatched = harness({ selectors: () => [HARBOR] })
+    const none = harness({ selectors: () => [] })
+    for (const h of [matched, unmatched, none]) {
+      h.open(TAB)
+      h.commit(TAB, 'https://a.test/')
+    }
+    await flush()
+    expect(matched.row(TAB).matchesNow).toHaveLength(2)
+    expect(unmatched.row(TAB).matchesNow).toEqual([])
+    expect(none.row(TAB).matchesNow).toEqual([])
+    for (const h of [matched, unmatched, none]) {
+      expect(h.row(TAB)).not.toHaveProperty('notChecked')
+    }
+  })
+
+  it('clears when another document commits, and not on a move inside the page', async () => {
+    const h = harness({ exclusion: excludesPrivate })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/private/inbox')
+    await flush()
+    h.move(TAB, 'https://a.test/home')
+    expect(h.row(TAB)).toMatchObject({ notChecked: true })
+
+    h.commit(TAB, 'https://a.test/next')
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+    await flush()
+    expect(h.row(TAB).matchesNow).toHaveLength(2)
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+  })
+
+  it('marks no new document for the one a tab left mid-check', async () => {
+    const client = heldClient()
+    const h = harness({ match: client.match })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/first')
+    await flush()
+    h.commit(TAB, 'https://a.test/second')
+    client.release(['match', 'match', 'match'])
+    await flush()
+    expect(client.held).toHaveLength(1)
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+  })
+
+  it('belongs to the Active Case the check was for', async () => {
+    let caseId: string | null = 'case-1'
+    const h = harness({ caseId: () => caseId, match: failing })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    await flush()
+    expect(h.row(TAB)).toMatchObject({ notChecked: true })
+    for (const other of ['case-2', null]) {
+      caseId = other
+      expect(h.row(TAB)).not.toHaveProperty('notChecked')
+    }
+  })
+
+  it.each([
+    ['another Case becomes the Active Case', 'case-2'],
+    ['the Capture Session stops', null]
+  ])('marks nothing when %s during the check', async (_, next) => {
+    let caseId: string | null = 'case-1'
+    const h = harness({
+      caseId: () => caseId,
+      world: () => {
+        caseId = next
+      }
+    })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    await flush()
+    expect(h.reads(TAB)).toBe(0)
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+  })
+
+  it('marks no tab that cannot be captured, which shows why instead', async () => {
+    const h = harness({ match: failing })
+    h.open(TAB)
+    h.open(OTHER, 'private-context')
+    h.commit(TAB, 'about:blank')
+    h.commit(OTHER, 'https://a.test/')
+    await flush()
+    expect(h.row(TAB)).toMatchObject({ refusal: 'not-http' })
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
+    expect(h.row(OTHER)).toMatchObject({ refusal: 'private' })
+    expect(h.row(OTHER)).not.toHaveProperty('notChecked')
+
+    h.commit(TAB, 'https://a.test/')
+    await flush()
+    expect(h.row(TAB)).toMatchObject({ notChecked: true })
+    h.browserEvent('Target.targetCrashed', { targetId: TAB, status: 'crashed', errorCode: 1 })
+    expect(h.row(TAB)).toMatchObject({ refusal: 'crashed' })
+    expect(h.row(TAB)).not.toHaveProperty('notChecked')
   })
 })
 

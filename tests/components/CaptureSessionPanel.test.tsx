@@ -443,6 +443,41 @@ describe('the Selectors a tab matches now (#2423)', () => {
   )
 })
 
+describe('a tab whose page was not checked (#2433)', () => {
+  const NOT_CHECKED: LaunchedBrowserStatus = {
+    state: 'open',
+    browser: {
+      ...SUMMARY,
+      tabs: [
+        ...(MATCHING.state === 'open' ? MATCHING.browser.tabs : []),
+        {
+          targetId: 't3',
+          title: 'Harbor notices',
+          url: 'https://ferry.test/notices',
+          firstRequest: true,
+          notChecked: true
+        }
+      ]
+    }
+  }
+
+  it.each(['rail', 'overlay'] as const)(
+    'reads apart from one that matched and one that matched none, in the %s',
+    async (form) => {
+      mount({ status: NOT_CHECKED, form })
+      const list = await screen.findByRole('list', { name: 'Tabs' })
+      const [matching, unmatched, unchecked] = within(list).getAllByRole('listitem')
+      expect(within(unchecked).getByText('Not checked')).toBeTruthy()
+      expect(within(unchecked).getByRole('img', { name: /still stores its matches/ })).toBeTruthy()
+      expect(within(unchecked).queryByText('matches now')).toBeNull()
+      expect(within(matching).getByText('matches now')).toBeTruthy()
+      for (const row of [matching, unmatched]) {
+        expect(within(row).queryByText('Not checked')).toBeNull()
+      }
+    }
+  )
+})
+
 const CLOSED: LaunchedBrowserStatus = { state: 'closed', browser: { ...SUMMARY, tabs: [] } }
 
 describe('the window form, in the pop-out', () => {

@@ -1,9 +1,11 @@
 import { useId, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { JoinCaseCard } from '@renderer/components/dashboard/cases/JoinCaseCard'
 import { CaseStartStep } from '@renderer/components/dashboard/cases/CaseStartStep'
 import { useCasesMutations } from '@renderer/lib/api/cases'
-import { useSettingsMutations } from '@renderer/lib/api/settings'
+import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { createSelector } from '@renderer/lib/api/selectors'
 import { notify } from '@renderer/lib/notify'
 import { FolderPlus, ArrowLeft } from 'lucide-react'
@@ -57,15 +59,23 @@ export function validateNewCaseSearch(search: Record<string, unknown>): {
 export function NewCaseWizard() {
   const navigate = useNavigate()
   const { join, blank } = useSearch({ from: '/cases/new' })
+  const queryClient = useQueryClient()
   const { create } = useCasesMutations()
   const { update: updateSettings } = useSettingsMutations()
+  const { data: settings } = useQuery(settingsQueryOptions)
+  // Unread settings do not count as no name, so the field never shows and then goes.
+  const askName = settings !== undefined && !settings.operatorName?.trim()
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [selectedSelectors, setSelectedSelectors] = useState<string[]>([])
+  const [typedOperatorName, setTypedOperatorName] = useState('')
+  const [operatorNameError, setOperatorNameError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const nameId = useId()
   const descriptionId = useId()
+  const operatorNameId = useId()
+  const operatorNameNoteId = useId()
   const selectorsLabelId = useId()
 
   const toggleSelector = (id: string) => {
@@ -74,9 +84,30 @@ export function NewCaseWizard() {
     )
   }
 
+  // Saved as typed, as the Operator tab saves it: the name is trimmed only to test for a blank.
+  // A blank is no refusal, since the field is a reminder.
+  const operatorNameSaved = async (): Promise<boolean> => {
+    if (!askName || !typedOperatorName.trim()) return true
+    try {
+      await updateSettings.mutateAsync({ operatorName: typedOperatorName })
+      // Removed, not invalidated: Settings fills its fields once, from the first identity it is
+      // given, and an invalidated read still gives the old one first.
+      queryClient.removeQueries({ queryKey: queryKeys.identity })
+      return true
+    } catch {
+      setOperatorNameError('The name could not be saved.')
+      return false
+    }
+  }
+
   const handleSubmit = async () => {
     if (!name.trim() || submitting) return
     setSubmitting(true)
+
+    if (!(await operatorNameSaved())) {
+      setSubmitting(false)
+      return
+    }
 
     try {
       const newCase = await create.mutateAsync({
@@ -196,6 +227,41 @@ export function NewCaseWizard() {
               className="resize-none rounded-xl px-3 py-2 text-sm placeholder:text-text-muted"
             />
           </div>
+
+          {/* Operator Name */}
+          {askName && (
+            <div className="mb-6">
+              <Label
+                htmlFor={operatorNameId}
+                className="mb-1.5 text-sm font-medium text-text-secondary"
+              >
+                Operator Name
+              </Label>
+              <Input
+                id={operatorNameId}
+                type="text"
+                value={typedOperatorName}
+                onChange={(e) => {
+                  setTypedOperatorName(e.target.value)
+                  setOperatorNameError('')
+                }}
+                placeholder="e.g. Alex Smith"
+                aria-invalid={operatorNameError ? true : undefined}
+                aria-describedby={operatorNameNoteId}
+                className="px-3 py-2 text-sm placeholder:text-text-muted"
+              />
+              {operatorNameError ? (
+                <p id={operatorNameNoteId} role="alert" className="mt-1.5 text-xs text-danger-fg">
+                  {operatorNameError}
+                </p>
+              ) : (
+                <p id={operatorNameNoteId} className="mt-1.5 text-xs text-text-muted">
+                  Recorded with every Capture, and exports carry it. Captures are refused until a
+                  name is set.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Initial Selectors */}
           <div className="mb-8">

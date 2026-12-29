@@ -29,10 +29,13 @@ describe('registry publication guard', () => {
   // involved, and `--dry-run` means even a broken guard could not upload.
   // `--ignore-scripts=false` defeats an `ignore-scripts=true` in a developer's own
   // .npmrc, which would otherwise skip the hook and make this vacuously pass.
+  // On Windows npm is `npm.cmd`, which Node refuses to spawn without a shell
+  // (CVE-2024-27980). A shell is safe here because every argument is a fixed literal.
   it('refuses an actual `npm publish --dry-run`', () => {
     const result = spawnSync('npm', ['publish', '--dry-run', '--ignore-scripts=false'], {
       cwd: ROOT,
       encoding: 'utf8',
+      shell: process.platform === 'win32',
       timeout: 120_000
     })
 

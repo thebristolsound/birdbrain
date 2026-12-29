@@ -202,9 +202,11 @@ const CODE_LABELS: Record<LogCode, string> = {
   'consentBlocker.filter_engine_failed': "Couldn't load the cookie-notice filter lists",
   'selectorLifecycle.retroactive_match_failed':
     "Couldn't match a Selector against existing Captures",
-  'serverToken.token_invalid': 'Extension connection token was invalid',
-  'serverToken.token_read_failed': "Couldn't read the extension connection token",
   'serverToken.token_persist_failed': "Couldn't save the extension connection token",
+  'companionPairing.read_failed': "Couldn't read the paired browsers. Pair each one again.",
+  'companionPairing.file_invalid': 'The list of paired browsers was invalid. Pair each one again.',
+  'companionPairing.last_used_write_failed': "Couldn't save when a paired browser was last used",
+  'companionPairing.request_failed': "Couldn't answer a browser's pairing request",
   'settings.schema_invalid':
     'Saved settings were invalid. Using defaults, except the Egress and timestamping choice.',
   'thumbnails.generate_failed': "Couldn't generate a thumbnail",

@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 import { mkdtemp, rm } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -24,9 +25,7 @@ async function createCase(page: Page, name: string): Promise<string> {
 
 async function seedCapture(page: Page, caseId: string, url: string, title: string): Promise<void> {
   const ok = await page.evaluate(
-    async ({ caseId, url, title, baseUrl }) => {
-      const status = await fetch(`${baseUrl}/api/status`).then((r) => r.json())
-      const token: string = status.serverToken ?? ''
+    async ({ caseId, url, title, baseUrl, token }) => {
       const form = new FormData()
       form.append('source', 'manual')
       form.append('caseId', caseId)
@@ -50,7 +49,7 @@ async function seedCapture(page: Page, caseId: string, url: string, title: strin
       const body = await r.json()
       return body.status === 'ok'
     },
-    { caseId, url, title, baseUrl: CAPTURE_SERVER_BASE_URL }
+    { caseId, url, title, baseUrl: CAPTURE_SERVER_BASE_URL, token: await serverToken(page) }
   )
   if (!ok) throw new Error(`capture upload failed for ${title}`)
 }

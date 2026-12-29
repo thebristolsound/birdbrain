@@ -5,6 +5,7 @@ import type { AnnotationShape } from '@shared/types'
 import { listCaptures } from '@main/services/db/captureRepo'
 import { getCaptureAnnotations } from '@main/services/annotations'
 import { getExportPreflight } from '@main/services/export'
+import { getInstallationId } from '@main/services/installationId'
 import { getStorageRoot } from '@main/services/storage'
 import {
   annotatedCase,
@@ -123,6 +124,35 @@ describe('the report of a Capture that several members annotated', () => {
     // 10 px above each tip, inside the marker and clear of its number.
     const at = await pixelsOf(reportImages(html)[0])
     expect([at(50, 50), at(80, 50), at(20, 50)]).toEqual([rgb(BLUE), rgb(AMBER), rgb(ACCENT)])
+  })
+
+  // #2375: with four members besides the Owner, the Owner's pins had the first member's color.
+  it('gives the Owner’s pins a color of their own in a report from a member’s copy', async () => {
+    const owner = 'A-owner'
+    held.roster([
+      { id: owner, name: 'O. Reyes' },
+      { id: MEMBER, name: 'J. Lind' },
+      { id: getInstallationId(), name: 'Test Operator' },
+      { id: THIRD, name: 'R. Okafor' },
+      { id: 'D-member', name: 'S. Ito' }
+    ])
+    held.receive(captureId, owner, [held.memberPin(captureId, owner, 1, 50, 60)], { 1: 'Owned' })
+    held.receive(captureId, MEMBER, [held.memberPin(captureId, MEMBER, 1, 80, 60)], { 1: 'Theirs' })
+    held.save(captureId, [held.ownPin(captureId, 'Mine', 20, 60)])
+    const html = await held.exportHtml()
+    expect(legendRows(html)).toEqual([
+      ['1', ACCENT, 'Test Operator', 'Mine'],
+      ['1', AMBER, 'O. Reyes', 'Owned'],
+      ['1', BLUE, 'J. Lind', 'Theirs']
+    ])
+    const at = await pixelsOf(reportImages(html)[0])
+    expect([at(20, 50), at(50, 50), at(80, 50)]).toEqual([rgb(ACCENT), rgb(AMBER), rgb(BLUE)])
+    // The hues the screen draws the same pins in.
+    const { others } = getCaptureAnnotations(captureId, getStorageRoot())
+    expect(others?.map((o) => [o.authorName, o.authorHue])).toEqual([
+      ['O. Reyes', 2],
+      ['J. Lind', 1]
+    ])
   })
 
   it('covers a pin under a Redaction in the image, and still lists it', async () => {

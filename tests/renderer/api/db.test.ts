@@ -23,6 +23,8 @@ function installDbBridge() {
     purgeArchived: fn(),
     findOrphans: fn(),
     cleanOrphans: fn(),
+    findDriftedNotes: fn(),
+    repairDriftedNotes: fn(),
     backup: fn(),
     restore: fn(),
     snapshots: fn(),
@@ -123,22 +125,24 @@ describe('dbAdminMutationOptions', () => {
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('backup invalidates only dbStats', async () => {
+  // The online backup reads the database and leaves the write-ahead log as it is.
+  it('backup invalidates nothing', async () => {
     api.backup.mockResolvedValue({ path: '/tmp/backup.sqlite' })
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries')
 
     const opts = dbAdminMutationOptions(qc).backup
-    const data = await opts.mutationFn()
-    opts.onSuccess?.(data)
+    await opts.mutationFn()
 
-    expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.dbStats })
-    expect(spy).toHaveBeenCalledTimes(1)
+    expect(api.backup).toHaveBeenCalledOnce()
+    expect('onSuccess' in opts).toBe(false)
+    expect('onSettled' in opts).toBe(false)
+    expect(spy).not.toHaveBeenCalled()
   })
 
   // The handler SELECTs the table and writes the file outside the database, so
-  // none of the figures db.stats() reports can move — not even on the committed
-  // path, which is why this needs no cancellation guard the way backup does.
+  // none of the figures db.stats() reports can move, not even on the committed
+  // path, which is why this needs no cancellation guard the way restore does.
   it('exportTable invalidates nothing', async () => {
     api.exportTable.mockResolvedValue({ path: '/tmp/cases.csv' })
     const qc = new QueryClient()
@@ -183,6 +187,35 @@ describe('dbAdminMutationOptions', () => {
     const qc = new QueryClient()
     const opts = dbAdminMutationOptions(qc).findOrphans
     expect('onSuccess' in opts).toBe(false)
+  })
+
+  it('findDriftedNotes is a read-only report with no invalidation', async () => {
+    const qc = new QueryClient()
+    const opts = dbAdminMutationOptions(qc).findDriftedNotes
+    await opts.mutationFn()
+
+    expect(api.findDriftedNotes).toHaveBeenCalledOnce()
+    expect('onSuccess' in opts).toBe(false)
+    expect('onSettled' in opts).toBe(false)
+  })
+
+  // The repair commits one Case at a time, so one that fails can have changed earlier Cases.
+  it('repairDriftedNotes invalidates every query, on success and on failure', async () => {
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    const repair = () =>
+      qc
+        .getMutationCache()
+        .build(qc, dbAdminMutationOptions(qc).repairDriftedNotes)
+        .execute(undefined)
+
+    await repair()
+    expect(spy).toHaveBeenCalledExactlyOnceWith()
+
+    spy.mockClear()
+    api.repairDriftedNotes.mockRejectedValueOnce(new Error('a later Case failed'))
+    await expect(repair()).rejects.toThrow('a later Case failed')
+    expect(spy).toHaveBeenCalledExactlyOnceWith()
   })
 
   it('restore invalidates every query', async () => {
@@ -271,18 +304,6 @@ describe('dbAdminMutationOptions', () => {
 // particular used to fire an unfiltered invalidateQueries() — an app-wide
 // refetch for an operation that changed nothing.
 describe('dbAdminMutationOptions cancellation', () => {
-  it('backup does not invalidate when the save dialog is cancelled', async () => {
-    api.backup.mockResolvedValue(null)
-    const qc = new QueryClient()
-    const spy = vi.spyOn(qc, 'invalidateQueries')
-
-    const opts = dbAdminMutationOptions(qc).backup
-    const data = await opts.mutationFn()
-    opts.onSuccess?.(data)
-
-    expect(spy).not.toHaveBeenCalled()
-  })
-
   it('restore does not invalidate when the open dialog is cancelled', async () => {
     api.restore.mockResolvedValue({ restored: false })
     const qc = new QueryClient()

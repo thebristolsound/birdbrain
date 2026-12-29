@@ -186,6 +186,15 @@ because each reads, resolves or sends the address Capture link signs (#1728).
 `src/renderer/components/signals/**` joined the exclusions beside
 `src/renderer/components/selectors/**` (#1083).
 
+On 2026-12-28 three files were added to Acquisition at blocking tier with #2379, in the change that
+creates them: `src/shared/companionPairing.ts`, `src/main/services/companionPairing.ts` and
+`extension/src/utils/pairing.ts`. The extension used to read the app's token from
+`/api/status`, so `serverToken.ts` alone decided who could write a Capture. A paired browser's
+session token now admits an upload as well, and these files issue it. None of the three matched an
+entry before these rows. The two screens that show and take the code, `BrowserExtensionSection.tsx`
+and `PairingSection.tsx`, carry no row, because the checks run in the listed files whatever the
+screens say.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -333,6 +342,9 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/shared/waybackLinkBatch.ts` | advisory | Decides which link addresses a Wayback batch discloses to archive.org (#1738): the list the confirmation shows after de-duplication and the 50-address cap, and main's refusal of a confirmed list that names an address twice or one its own address check rejects. Advisory, because the answers are not stored, anchored or exported, so it changes no evidentiary result; the refusal rule it calls stays in `src/shared/localAddress.ts`, and the single-link refusal sits in `src/main/ipcHandlers.ts`, also advisory. Added 2026-10-26 |
 | `src/main/services/exclusionPolicy.ts` | blocking | Resolves the per-case exclusion list into the answer the acquisition routes check before ingest, so it decides what those routes refuse. Not every route asks: the pipeline self-test (`POST /api/captures/test`) is a documented exception, so read the call sites rather than assuming coverage is total |
 | `src/main/services/serverToken.ts` | blocking | Authenticates ingest; weakening admits spoofed captures into the evidence chain |
+| `src/main/services/companionPairing.ts` | blocking | Decides which browser is paired and which session tokens the Capture Server accepts; the same reasoning as `serverToken.ts`. Added 2026-12-28 (#2379) |
+| `src/shared/companionPairing.ts` | blocking | The key exchange, proofs and session token both ends of a pairing run; a proof that accepts too much admits spoofed captures. Added 2026-12-28 (#2379) |
+| `extension/src/utils/pairing.ts` | blocking | The extension's half of pairing: checks that Birdbrain is what answers before a Capture is sent to it. Added 2026-12-28 (#2379) |
 | `src/main/services/session.ts` | blocking | Active-case state deciding which case a capture is filed under |
 | `src/main/services/recapture.ts` | blocking | Recapture queue re-acquiring URLs as new evidence |
 | `src/main/services/backgroundJobPool.ts` | blocking | The rules `recapture.ts` applies to decide how many background renders run at once, which jobs share a site and so are not started side by side, and when free memory holds a second render (#2132). Added 2026-11-09 |

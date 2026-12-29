@@ -43,15 +43,16 @@ const callOf = (expression) => {
 
 export const findMutants = ({ path, text, lines }) => {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path))
-  const lineOf = (pos) => source.getLineAndCharacterOfPosition(pos).line + 1
   const mutants = []
   const add = (node, replacement, operator) => {
     const start = node.getStart(source)
-    const line = lineOf(start)
+    const position = source.getLineAndCharacterOfPosition(start)
+    const line = position.line + 1
     if (!lines.has(line)) return
     mutants.push({
       path,
       line,
+      column: position.character + 1,
       start,
       end: node.getEnd(),
       original: node.getText(source),

@@ -30,6 +30,9 @@ function harness(initial: NetworkReading = { vpnSeen: false, network: HOME }) {
     mutedNetworks: () => state.muted,
     muteNetwork: vi.fn((hash: string) => {
       state.muted.push(hash)
+    }),
+    unmuteNetwork: vi.fn((hash: string) => {
+      state.muted = state.muted.filter((muted) => muted !== hash)
     })
   }
   return { state, deps, service: createVpnWarningService(deps) }
@@ -178,6 +181,125 @@ describe('the VPN warning', () => {
   })
 })
 
+// The popup withdraws an answer whose press sent nothing (#2428).
+describe('withdrawing an answer', () => {
+  const HOME_HASH = networkHash(HOME)
+  type Service = ReturnType<typeof harness>['service']
+
+  async function answerIn(
+    service: Service,
+    caseId: string,
+    choice: 'continue' | 'mute-network',
+    answerId?: string
+  ): Promise<boolean> {
+    await service.check(caseId, 'site')
+    return service.answer(caseId, 'site', choice, undefined, answerId)
+  }
+
+  it('warns again in the Case', async () => {
+    const { service } = harness()
+    expect(await answerIn(service, 'case-a', 'continue', 'one')).toBe(true)
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: false })
+    service.withdraw('one')
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: true })
+    service.withdraw('one')
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: true })
+  })
+
+  it.each(['continue', 'mute-network'] as const)(
+    'records nothing for a %s answer that arrives after its withdrawal',
+    async (choice) => {
+      const { deps, service } = harness()
+      service.withdraw('one')
+      expect(await answerIn(service, 'case-a', choice, 'one')).toBe(false)
+      expect(deps.muteNetwork).not.toHaveBeenCalled()
+      expect(await service.check('case-a', 'site')).toMatchObject({ warn: true })
+    }
+  )
+
+  it('lifts the mute it asked for', async () => {
+    const { state, service } = harness()
+    await answerIn(service, 'case-a', 'mute-network', 'one')
+    expect(state.muted).toEqual([HOME_HASH])
+    service.withdraw('one')
+    expect(state.muted).toEqual([])
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: true })
+  })
+
+  it('leaves a network muted that was muted before the answer', async () => {
+    const { state, deps, service } = harness()
+    await service.check('case-a', 'site')
+    state.muted = [HOME_HASH]
+    service.answer('case-a', 'site', 'mute-network', undefined, 'one')
+    service.withdraw('one')
+    expect(deps.unmuteNetwork).not.toHaveBeenCalled()
+    expect(state.muted).toContain(HOME_HASH)
+  })
+
+  it.each([
+    ['another press', 'two'],
+    ["the app's own window", undefined]
+  ])('keeps the Case quiet for an answer from %s', async (_from, other) => {
+    const { service } = harness()
+    await answerIn(service, 'case-a', 'continue', 'one')
+    service.answer('case-a', 'site', 'continue', undefined, other)
+    service.withdraw('one')
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: false })
+  })
+
+  it.each([
+    ['another press', 'two'],
+    ["the app's own window", undefined]
+  ])('keeps a mute that %s also asked for', async (_from, other) => {
+    const { state, deps, service } = harness()
+    await service.check('case-a', 'site')
+    await service.check('case-b', 'site')
+    service.answer('case-a', 'site', 'mute-network', undefined, 'one')
+    service.answer('case-b', 'site', 'mute-network', undefined, other)
+    service.withdraw('one')
+    expect(deps.unmuteNetwork).not.toHaveBeenCalled()
+    expect(state.muted).toContain(HOME_HASH)
+    if (other) {
+      service.withdraw(other)
+      expect(state.muted).toEqual([])
+    }
+  })
+
+  it('leaves the session answer of the Case', async () => {
+    const { service } = harness()
+    await answerIn(service, 'case-a', 'continue', 'site-answer')
+    await service.check('case-a', 'session')
+    service.answer('case-a', 'session', 'continue', undefined, 'session-answer')
+    service.withdraw('site-answer')
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: true })
+    expect(await service.check('case-a', 'session')).toMatchObject({ warn: false })
+  })
+
+  it('can be tried again after the mute could not be lifted', async () => {
+    const { state, deps, service } = harness()
+    await answerIn(service, 'case-a', 'mute-network', 'one')
+    vi.mocked(deps.unmuteNetwork).mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+    expect(() => service.withdraw('one')).toThrow('disk full')
+    expect(state.muted).toEqual([HOME_HASH])
+    service.withdraw('one')
+    expect(state.muted).toEqual([])
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: true })
+  })
+
+  // Resetting the settings empties the list while the app runs.
+  it('lifts a mute made after the list was emptied', async () => {
+    const { state, service } = harness()
+    await answerIn(service, 'case-a', 'mute-network', 'one')
+    state.muted = []
+    await answerIn(service, 'case-b', 'mute-network', 'two')
+    expect(state.muted).toEqual([HOME_HASH])
+    service.withdraw('two')
+    expect(state.muted).toEqual([])
+  })
+})
+
 describe('the VPN warning on the installed settings', () => {
   let dir = ''
 
@@ -200,6 +322,17 @@ describe('the VPN warning on the installed settings', () => {
     service.answer('case-b', 'site', 'mute-network')
     expect(getSettings().vpnWarningMutedNetworks).toEqual([networkHash(HOME)])
     expect(await service.check('case-c', 'site')).toMatchObject({ warn: false })
+  })
+
+  it('takes only its own network out of settings when a mute is withdrawn', async () => {
+    const service = createVpnWarningService()
+    updateSettings({ vpnWarningMutedNetworks: [networkHash(CAFE)] })
+    await service.check('case-a', 'site')
+    service.answer('case-a', 'site', 'mute-network', undefined, 'one')
+    expect(getSettings().vpnWarningMutedNetworks).toEqual([networkHash(CAFE), networkHash(HOME)])
+    service.withdraw('one')
+    expect(getSettings().vpnWarningMutedNetworks).toEqual([networkHash(CAFE)])
+    expect(await service.check('case-a', 'site')).toMatchObject({ warn: true })
   })
 
   it('reads the Egress from settings', async () => {

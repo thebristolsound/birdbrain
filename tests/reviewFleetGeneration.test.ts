@@ -251,6 +251,16 @@ describe('routine description edits', () => {
     expect(operationalRecord('Cycle release: PR #7\nActually change the contract.')).toBe(false)
     expect(operationalRecord('Friction notes: changed requirement')).toBe(false)
   })
+  it.each([
+    [
+      'the one-line disclosure',
+      '> <sub>**Written by a-model via A Harness on behalf of Matt.**</sub>'
+    ],
+    ['the older two-line alert', '> [!NOTE]\n> Written by a-model via A Harness on behalf of Matt.']
+  ])('reads an operational record under %s', (_, disclosure) => {
+    expect(operationalRecord(`${disclosure}\n\nCycle release: PR #7`)).toBe(true)
+    expect(operationalRecord(`${disclosure}\n\nChange the contract.`)).toBe(false)
+  })
   it('exempts only attachment replacements backed by a trusted upload for this head', () => {
     const asset = (n: number) =>
       `https://github.com/user-attachments/assets/${String(n).repeat(8)}-aaaa-aaaa-aaaa-aaaaaaaaaaaa`

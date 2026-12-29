@@ -426,12 +426,13 @@ describe('AutoCaptureCard footer copy', () => {
     expect(footer).not.toContain('Privacy')
   })
 
-  it('names every capture route rather than only selectors', async () => {
+  it('states what the list refuses and the two limits', async () => {
     renderCard({ exclusions: [], mode: 'stack' })
     await openDisclosure()
 
     expect(screen.getByTestId('exclusion-footer').textContent).toContain(
-      'by any route, including manual capture'
+      'Birdbrain refuses to capture a matching page on this computer, unless the check fails ' +
+        "or runs too long. In a Shared Case, other members' Captures still arrive."
     )
   })
 

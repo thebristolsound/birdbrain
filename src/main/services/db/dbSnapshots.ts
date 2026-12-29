@@ -339,7 +339,7 @@ function selectRetained(snapshots: StoredSnapshot[], keep: number): Set<string> 
 // being treated as a database (verified against 0.5x, 0.9x and 0.99x
 // truncations of a real database, all of which throw SQLITE_CORRUPT on open).
 // What it does not prove: page-level integrity deeper in the file.
-function assertReadable(path: string, fromVersion: number): void {
+export function assertReadable(path: string, fromVersion: number): void {
   // Opening a WAL-mode file read-only creates -wal/-shm beside it and leaves
   // them behind on close. Only the ones this probe brings into existence are
   // removed again, so verifying a snapshot never deletes state it did not

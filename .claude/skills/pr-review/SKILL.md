@@ -55,7 +55,7 @@ Copy the reviewer's full report to the path the prompt names. Then write
 `.dispatch/verdict.md` in the pre-pass verdict shape of the `post-comment` skill (its
 `template.md` holds the example):
 
-- Line 1 is `**Review verdict: request changes**` when any finding is blocking, and
+- Line 1 is `**Review verdict: request changes**` when any finding is `blocking` or `gate`, and
   `**Review verdict: approve for human review**` otherwise.
 - At most five numbered findings on the top layer, one plain sentence each.
 - One `<details>` block with `<summary>Full report</summary>`. Its first line, after the blank

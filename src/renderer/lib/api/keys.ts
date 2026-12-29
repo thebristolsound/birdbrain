@@ -46,7 +46,10 @@ export const queryKeys = {
   tagSelectionCountsAll: ['tags', 'selectionCounts'] as const,
   tagSelectionCounts: (caseId: string, captureIds: string[]) =>
     ['tags', 'selectionCounts', caseId, [...captureIds].sort()] as const,
-  tagsForNote: (noteId: string) => ['tags', 'note', noteId] as const,
+  // The tags of every note in a case (#859). A note tag write names the note and
+  // not its case, so it invalidates the prefix.
+  noteTagsAll: ['tags', 'noteTags'] as const,
+  noteTagsForCase: (caseId: string) => ['tags', 'noteTags', caseId] as const,
   personas: ['persona'] as const,
   personaStorageState: ['persona', 'storageState'] as const,
   // The launched browser (#1831).
@@ -126,6 +129,7 @@ export const queryKeys = {
   // Under recaptureQueue's prefix, so a cancel, retry or resume reads this list again too.
   waitingJobs: (caseId: string) => ['recaptureQueue', 'waiting', caseId] as const,
   vpnStatus: ['egress', 'vpnStatus'] as const,
+  pairing: ['pairing'] as const,
   diagnostics: ['diagnostics'] as const,
   unreconciledDeletions: ['diagnostics', 'unreconciledDeletions'] as const,
   storageProbe: ['diagnostics', 'storageProbe'] as const,

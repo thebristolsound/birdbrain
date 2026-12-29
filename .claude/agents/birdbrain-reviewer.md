@@ -27,9 +27,7 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
 
    **Bounded work.** Work over stored or uploaded bytes runs on the main process. A limit on
    bytes, parts or rows stops the work when it is reached, rather than trimming a result built
-   in full, and every input path, legacy formats included, applies the same limits. PR #1846
-   shipped both shapes, a row ceiling applied after every header was built and a legacy page
-   that skipped two of the budgets, and an outside review caught them.
+   in full, and every input path, legacy formats included, applies the same limits.
 2. **Conventions.** Style (no semicolons, single quotes, no trailing commas, strict TS, no
    unexplained `any`), IPC through typed channels in `src/shared/ipc.ts` + `handle()` wrapper,
    SQL only inside `src/main/services/db/` repo modules, migrations bump
@@ -43,13 +41,9 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    code predates the PR. "The underlying code is not new" is not a defence for a new sentence
    asserting something untrue about it.
 
-   This class recurs here more than any other. PR #423 produced a finding of exactly this shape
-   in **all five** of its review rounds — a tester-guide retention guarantee the code did not
-   honour, a confirm dialog promising a file was kept when it was not, an Evidence impact
-   section describing a restore path that had been replaced, PR-body coverage figures from a
-   superseded commit. Each was written in good faith and each was false. On an evidence tool a
-   false claim in a gate artifact or an operator-facing string is not a documentation nit: it is
-   the operator acting on something that is not true.
+   Look for it in operator-facing strings, guides, PR-body figures and descriptions of a code path
+   the PR replaced. On an evidence tool a false claim in a gate artifact or an operator-facing
+   string is not a documentation nit: it is the operator acting on something that is not true.
 4. **Verification.** Re-run the verify loop on the branch and compare against what the PR
    claims: `pnpm lint`, `pnpm typecheck`, `pnpm build`
    (plus `pnpm build:extension` if extension/ changed). A PR whose stated results you cannot
@@ -89,21 +83,42 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    reproductions remain part of source review: run one in a tree that has its dependencies (the
    `teardown` skill, "Creating a scratch tree"), with `pnpm test <path> --silent=false`, because
    an agent session otherwise drops console output from a passing test. CI's `test` job also
-   checks changed-line coverage; under 90% is a blocking finding. Inspect uncovered lines, especially error and
+   checks changed-line coverage; under 90% is a `gate` finding. Inspect uncovered lines, especially error and
    rollback paths, before reporting the finding.
 
+   **When one unrelated test fails that run.** The failed run gives no coverage result, and an
+   older `coverage/coverage-final.json` can still be there, so do not run `pnpm coverage:diff`
+   after it. CI's `test` job can stand in for a second full run, but only when all of these hold;
+   otherwise run the whole suite again:
+
+   - The log names one failed test file and no unhandled error.
+   - The diff does not change that file, anything it imports or reads (directly or through
+     another file), the test setup or configuration, or the dependencies.
+   - That file passes alone, with the prefix above.
+   - `gh pr checks <n> --json name,state,link` gives `test` the state `SUCCESS` while the head is
+     still the sha you are reviewing, and the command below prints a report that ends in `PASS`
+     or `NOT SCORED`. A pending, skipped, cancelled or absent check, or an empty report, is
+     missing data and never a pass.
+
+   The check's link ends in the job id:
+   `gh run view --job <id> --log | cut -f3- | cut -d' ' -f2- | sed -nE '/^Diff coverage vs/,/^(PASS|FAIL|NOT SCORED)/p'`.
+   Report the failed test by name, say that the local full run did not pass, and give the
+   changed-line figure as CI's, with any files the report lists as `NOT SCORED`. A run excused
+   this way is not a result you could not reproduce.
+
    **Read the `Test reliability` check.** Diff coverage shows a changed line ran; this job
-   shows whether a test depends on it. Its `probe` job writes two tables to the step summary:
-   tests the PR touched that still pass with the PR's source changes reverted, and changed
-   lines where a mutant left every related test green. The check run's `output` is empty, so
+   shows whether a test depends on it. Its `probe` job writes up to three tables to the step
+   summary: tests the PR touched that still pass with the PR's source changes reverted, changed
+   lines where a mutant left every related test green, and every other mutant it selected with
+   its outcome (caught, not run for time or skipped). The check run's `output` is empty, so
    do not read it through the check-runs API. Find the run with
    `gh run list --workflow test-reliability.yml --commit <sha> --json databaseId,conclusion`
    and read the tables with `gh run view <run id> --log`; the `gh api .../jobs/<id>/logs`
    route refuses the log without an extra flag. The log opens with the install output, and the
    report starts at its `## Test reliability probe` line, with `### Revert probe` and
    `### Mutation probe` under it:
-   `gh run view <run id> --log | sed -n '/## Test reliability probe/,$p' | cut -f3-` prints
-   the report without the job and step columns. The job is advisory and never fails on a
+   `gh run view <run id> --log | cut -f3- | cut -d' ' -f2- | awk '/^## Test reliability probe/{p=1} /^Post job cleanup/{exit} p'` prints
+   the report without the job, step and time columns or the cleanup lines after it. The job is advisory and never fails on a
    finding. For each item on behaviour the PR claims is tested, decide whether a test would
    catch that behaviour breaking: one that would not is a finding, blocking on a blocking-tier
    evidence path, and an equivalent mutant is not. The `test-reliability-reviewer`
@@ -121,8 +136,7 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    about the workflow, silently and with no error. `set -euo pipefail` semantics, array indexing, glob failure (`nomatch`)
    and `[[ ]]` matching differ the same way. Wrap the snippet
    (`bash -c 'OPTS=...; set -- $OPTS; echo $#'`) and say in the report which shell you ran it
-   under. This produced a wrong answer during the PR #477 pre-pass before it was caught, inside
-   a review whose whole purpose is catching claims that are not true.
+   under.
 
 ## Evidence gate — the backstop is yours to enforce
 
@@ -199,11 +213,11 @@ pass above can still be non-compliant here. Check each one explicitly:
   (`gh api repos/{owner}/{repo}/pulls/<n> --jq .auto_merge` must be `null`).
 - **Commit trailers.** Read every commit message on the branch
   (`git log origin/main..HEAD --format=%B`). A `Co-authored-by: Claude` trailer — any model
-  variant, any capitalization — on any commit is a blocking finding. The tooling appends one by
+  variant, any capitalization — on any commit is a `gate` finding. The tooling appends one by
   default, so its presence means the implementer did not strip it, not that it was typed by
   hand. Older commits on `main` predate the rule; only the PR's own commits are in scope.
 
-Report any control that fails — and any you could not check — as a blocking finding. "I did not
+Report any control that fails — and any you could not check — as a `gate` finding. "I did not
 check" and "it passed" are different outcomes; never collapse them.
 
 ## Reporting
@@ -254,9 +268,10 @@ spawned you collects the notes, and a note never becomes an issue.
   checkable, no judgement, and say which command you ran.
 - **advisory** — conventions, scope, nits, and anything you suspect but did not confirm.
 
-Do not file a `gate` item as `blocking`. They are both merge-stoppers, but they need different
-actions from a human — one needs the code re-examined, the other needs a one-line fix — and
-collapsing them is what made "blocking" stop carrying information.
+A `blocking` or `gate` finding makes the verdict `request changes`. Do not file a `gate` item as
+`blocking`. They are both merge-stoppers, but they need different actions from a human — one needs
+the code re-examined, the other needs a one-line fix — and collapsing them is what made
+"blocking" stop carrying information.
 
 Rank findings most-severe first. For
 each: file:line, the defect in one sentence, and the concrete failure scenario. Every factual

@@ -161,7 +161,10 @@ export function HeadersTlsTab({ capture }: { capture: Capture }) {
       <section>
         <h3 className={EYEBROW}>Response headers</h3>
         {headers.length === 0 ? (
-          <p className="text-xs text-text-faint">No headers were recorded for this capture.</p>
+          <p className="text-xs text-text-faint">
+            Not recorded here. A Transaction Record, when present, holds response headers, with
+            Set-Cookie values replaced.
+          </p>
         ) : (
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 font-mono text-[11px]">
             {headers.map(([name, value], index) => (

@@ -21,23 +21,20 @@ export const PARTS_COLUMNS = {
   copy: 'Copy'
 } as const
 
-export const OFFSET_TITLE =
-  'The byte offset in the file where the hashed span starts. To check a part outside ' +
-  'Birdbrain, run tail -c +$((offset+1)) <file> | head -c <size> | sha256sum with its ' +
-  'offset and size.'
+export const OFFSET_TITLE = 'Byte offset of the hashed span in the file'
 
 export const PARTS_CAPTION =
-  'Only the whole MHTML file is anchored in the manifest, and Verify checks it against its ' +
-  "Content Hash. Each part's SHA-256 is computed now, over the part's bytes as stored before " +
-  'transfer decoding, and is not anchored.'
+  'Only the whole file is anchored in the Manifest. Part hashes are computed now, over each ' +
+  "body before transfer decoding, or over the header lines too when a part's headers are " +
+  'unterminated.'
 
 // For a Capture whose Exhibit has no Manifest Entry, which the Data table badges unanchored.
 export const UNANCHORED_PARTS_CAPTION =
-  'This MHTML file has no Manifest Entry (unanchored), so neither the file nor its parts are ' +
-  "anchored. Each part's SHA-256 is computed now, over the part's bytes as stored before " +
-  'transfer decoding.'
+  'This file has no Manifest Entry, so neither it nor its parts are anchored. Part hashes are ' +
+  'computed now, over each body before transfer decoding, or over the header lines too when a ' +
+  "part's headers are unterminated."
 
-export const NO_STORED_MHTML = 'This row has no stored MHTML to read.'
+export const NO_STORED_MHTML = 'No stored MHTML'
 
 export const COPY_LABELS = {
   sha256: 'SHA-256 (computed now, not anchored)',
@@ -74,7 +71,7 @@ export function refusalSentence(refusal: MhtmlPartsRefusal): string {
       return `The stored file is ${countText(refusal.size)} bytes, over the ${countText(refusal.limit)}-byte limit this tab reads. Nothing was listed.`
     case 'no-mime-header':
     case 'no-boundary':
-      return 'The stored file is not a multipart MHTML archive: it has no header block naming a boundary, so it holds no parts to list.'
+      return 'The stored file is not a multipart MHTML archive, so it has no parts to list.'
     case 'no-parts': {
       const boundary = showValue(refusal.boundary)
       const named = refusal.fieldsTruncated
@@ -97,7 +94,7 @@ export function partsBanners(listing: ListedParts): PartsBanner[] {
   if (!listing.closed) {
     banners.push({
       id: 'unclosed',
-      text: 'The file ends without its closing boundary. The last part runs to the end of the file and may be cut short, so this list may be incomplete.'
+      text: 'The file has no closing boundary, so its last part may be cut short and this list may be incomplete.'
     })
   }
   if (listing.truncated) {
@@ -110,18 +107,18 @@ export function partsBanners(listing: ListedParts): PartsBanner[] {
   if (unterminated === 1) {
     banners.push({
       id: 'unterminated',
-      text: '1 part has no blank line ending its headers. Its type and encoding cannot be read, and the HTML readers skip it.'
+      text: '1 part has unterminated headers, so the Links tab, data extraction and search of the stored page skip it.'
     })
   } else if (unterminated > 1) {
     banners.push({
       id: 'unterminated',
-      text: `${countText(unterminated)} parts have no blank line ending their headers. Their type and encoding cannot be read, and the HTML readers skip them.`
+      text: `${countText(unterminated)} parts have unterminated headers, so the Links tab, data extraction and search of the stored page skip them.`
     })
   }
   if (listing.fieldsTruncated || listing.parts.some(({ fieldsTruncated }) => fieldsTruncated)) {
     banners.push({
       id: 'fields-cut',
-      text: 'Some header values are too long to show in full and are cut short. A row with a cut value offers no Content-Location copy.'
+      text: 'Some header values are too long and are cut short. A row with a cut value has no Location button.'
     })
   }
   return banners

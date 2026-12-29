@@ -207,6 +207,25 @@ describe('the arrow keys', () => {
     press('ArrowRight')
     expect(useAppStore.getState().selectedCaptureId).toBe('cap2')
   })
+
+  // A note being typed in is a contenteditable element, which the arrow keys must leave alone.
+  it('leave the cursor to a contenteditable note, and do not page', async () => {
+    await openViewer()
+    press('ArrowRight')
+    expect(useAppStore.getState().selectedCaptureId).toBe('cap2')
+    const note = document.createElement('div')
+    note.contentEditable = 'true'
+    // jsdom has no isContentEditable, so report it as Chromium does.
+    Object.defineProperty(note, 'isContentEditable', { value: true })
+    document.body.append(note)
+    try {
+      note.focus()
+      fireEvent.keyDown(note, { key: 'ArrowLeft' })
+      expect(useAppStore.getState().selectedCaptureId).toBe('cap2')
+    } finally {
+      note.remove()
+    }
+  })
 })
 
 describe('several selected', () => {

@@ -1,0 +1,266 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { closeDatabase, initDatabase } from '@main/services/db/core'
+import { createCase, updateCase } from '@main/services/db/caseRepo'
+import { insertCapture } from '@main/services/db/captureRepo'
+import {
+  createPipelineSelfTestSandbox,
+  PIPELINE_SELF_TEST_URL
+} from '@main/services/pipelineSelfTest'
+import { ensureCaseDir, initStorage } from '@main/services/storage'
+import { checkStorageFolder, StorageFolderRefusal } from '@main/services/storageFolderCheck'
+
+// Every Case, page and host is invented.
+
+let dir: string
+let current: string
+let next: string
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'birdbrain-folder-check-'))
+  current = join(dir, 'current')
+  next = join(dir, 'next')
+  mkdirSync(next)
+  initStorage(current)
+  await initDatabase(':memory:')
+})
+
+afterEach(() => {
+  closeDatabase()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+function captureRow(caseId: string, url = 'https://harbour.example.org/'): void {
+  insertCapture({
+    caseId,
+    url,
+    title: 'Harbour',
+    hash: 'c'.repeat(64),
+    timestamp: '2026-05-01T10:00:00.000Z',
+    format: 'mhtml'
+  })
+}
+
+// A Case with a Capture row, a page, a pooled file, a delete in progress and its record files.
+function storedCase(name: string): string {
+  const { id } = createCase({ name })
+  captureRow(id)
+  const folder = ensureCaseDir(id)
+  writeFileSync(join(folder, 'page.mhtml'), 'page')
+  writeFileSync(join(folder, 'manifest.jsonl'), '{"index":0}\n')
+  writeFileSync(join(folder, 'sync-state.json'), '{"localVersionHighWater":7}\n')
+  mkdirSync(join(folder, 'staging'))
+  writeFileSync(join(folder, 'staging', 'pooled.bin'), 'pooled')
+  mkdirSync(join(folder, '.pending-delete', 'cap-1'), { recursive: true })
+  writeFileSync(join(folder, '.pending-delete', 'cap-1', 'old.mhtml'), 'old page')
+  return id
+}
+
+const copyAll = (): void => cpSync(current, next, { recursive: true })
+
+async function refusal(): Promise<StorageFolderRefusal> {
+  const answer = await checkStorageFolder(next).catch((err: unknown) => err)
+  if (!(answer instanceof StorageFolderRefusal)) {
+    throw new Error(`expected a refusal, got ${String(answer)}`)
+  }
+  return answer
+}
+
+// Every path under the test folder, with a file's bytes and its time of change.
+function snapshot(): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .map((entry) => {
+      const path = join(entry.parentPath, entry.name)
+      if (!entry.isFile()) return path
+      return `${path} ${statSync(path).mtimeMs} ${readFileSync(path, 'utf-8')}`
+    })
+    .sort()
+}
+
+describe('checkStorageFolder', () => {
+  it('refuses an empty folder, naming each Case, its folder and the folder in use', async () => {
+    const harbour = storedCase('Harbour')
+    const quarry = storedCase('Quarry\nroad')
+    const before = snapshot()
+
+    const { code, message } = await refusal()
+
+    expect(code).toBe('STORAGE_FOLDER_INCOMPLETE')
+    const lines = message.split('\n')
+    expect(lines).toContain(`Harbour (${harbour}): not in the new folder`)
+    expect(lines).toContain(`Quarry road (${quarry}): not in the new folder`)
+    expect(lines).toHaveLength(4)
+    expect(message).toContain(`Copy these from ${current},`)
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('refuses a folder that does not exist, and does not create it', async () => {
+    storedCase('Harbour')
+    rmSync(next, { recursive: true })
+    expect((await refusal()).message).toContain('not in the new folder')
+    expect(existsSync(next)).toBe(false)
+  })
+
+  it('accepts a complete copy, with other files beside it', async () => {
+    const id = storedCase('Harbour')
+    copyAll()
+    writeFileSync(join(next, id, 'extra.txt'), 'extra')
+    mkdirSync(join(next, 'holiday photos'))
+    const before = snapshot()
+
+    expect(await checkStorageFolder(next)).toBe(false)
+    expect(snapshot()).toEqual(before)
+  })
+
+  it.each([
+    ['page.mhtml'],
+    ['manifest.jsonl'],
+    [join('staging', 'pooled.bin')],
+    [join('.pending-delete', 'cap-1', 'old.mhtml')]
+  ])('refuses a copy that lacks %s', async (file) => {
+    const id = storedCase('Harbour')
+    copyAll()
+    rmSync(join(next, id, file))
+    expect((await refusal()).message).toContain(`Harbour (${id}): ${file} is missing or different`)
+  })
+
+  it.each([
+    ['a page of another size', 'page.mhtml', 'pag'],
+    ['a changed Manifest of the same size', 'manifest.jsonl', '{"index":1}\n'],
+    ['an older sync state of the same size', 'sync-state.json', '{"localVersionHighWater":6}\n']
+  ])('refuses a copy with %s', async (_name, file, text) => {
+    const id = storedCase('Harbour')
+    copyAll()
+    writeFileSync(join(next, id, file), text)
+    expect((await refusal()).message).toContain(`${file} is missing or different`)
+  })
+
+  it('finds the one bad file among more than one batch', async () => {
+    const id = storedCase('Harbour')
+    for (let i = 0; i < 80; i++) writeFileSync(join(current, id, `cap-${i}.png`), 'image')
+    copyAll()
+    rmSync(join(next, id, 'cap-79.png'))
+    expect((await refusal()).message).toContain('cap-79.png is missing or different')
+  })
+
+  it('names only the Cases that are not there, archived ones included', async () => {
+    const archived = storedCase('Archived')
+    updateCase({ id: archived, archived: true })
+    copyAll()
+    const late = storedCase('Late')
+    rmSync(join(next, archived), { recursive: true })
+
+    const { message } = await refusal()
+    expect(message).toContain(`Archived (${archived}): not in the new folder`)
+    expect(message).toContain(`Late (${late}): not in the new folder`)
+
+    cpSync(join(current, archived), join(next, archived), { recursive: true })
+    expect((await refusal()).message).not.toContain('Archived')
+  })
+
+  it('lists a Case that stored something and has a folder in neither place', async () => {
+    const { id } = createCase({ name: 'Lost' })
+    captureRow(id)
+    const line = `Lost (${id}): in neither folder. Restore its folder or delete the Case`
+    expect((await refusal()).message.split('\n')).toContain(line)
+
+    // An empty folder is no copy.
+    mkdirSync(join(next, id))
+    expect((await refusal()).message.split('\n')).toContain(line)
+  })
+
+  it('accepts a Case whose folder is only in the new place', async () => {
+    const id = storedCase('Harbour')
+    copyAll()
+    rmSync(join(current, id), { recursive: true })
+    expect(await checkStorageFolder(next)).toBe(false)
+  })
+
+  it('passes over a Case with nothing stored and one a self-test left', async () => {
+    createCase({ name: 'Nothing yet' })
+    const { caseId, root } = createPipelineSelfTestSandbox()
+    captureRow(caseId, PIPELINE_SELF_TEST_URL)
+    rmSync(root, { recursive: true, force: true })
+    expect(await checkStorageFolder(next)).toBe(false)
+  })
+
+  it('passes with no Cases, for a folder that is not there yet too', async () => {
+    expect(await checkStorageFolder(next)).toBe(false)
+    expect(await checkStorageFolder(join(dir, 'later'))).toBe(false)
+    expect(existsSync(join(dir, 'later'))).toBe(false)
+  })
+
+  it('knows the folder in use by its path and through a link', async () => {
+    const id = storedCase('Harbour')
+    // In neither place, which refuses any other folder.
+    rmSync(join(current, id), { recursive: true })
+    symlinkSync(current, join(dir, 'link'))
+    expect(await checkStorageFolder(`${current}/`)).toBe(true)
+    expect(await checkStorageFolder(join(dir, 'link'))).toBe(true)
+  })
+
+  it('refuses the original folder after a new Capture until it is copied back', async () => {
+    const id = storedCase('Harbour')
+    copyAll()
+    initStorage(next)
+    writeFileSync(join(next, id, 'second.mhtml'), 'second page')
+
+    const back = await checkStorageFolder(current).catch((err: unknown) => err)
+    expect(back).toMatchObject({ code: 'STORAGE_FOLDER_INCOMPLETE' })
+    expect(String(back)).toContain('second.mhtml is missing or different')
+
+    cpSync(join(next, id), join(current, id), { recursive: true })
+    expect(await checkStorageFolder(current)).toBe(false)
+  })
+
+  describe('a folder it cannot read', () => {
+    // A link to itself fails with ELOOP for every user, root included.
+    const loopAt = (path: string): void => {
+      rmSync(path, { recursive: true, force: true })
+      symlinkSync(path, path)
+    }
+
+    it.each([
+      ['the Case folder in the new place', () => next, ''],
+      ['a file in the new place', () => next, 'page.mhtml'],
+      ['the Case folder in use', () => current, ''],
+      ['a file in use', () => current, 'page.mhtml']
+    ])('refuses when it is %s', async (_name, root, file) => {
+      const id = storedCase('Harbour')
+      copyAll()
+      const path = join(root(), id, file)
+      loopAt(path)
+      const { code, message } = await refusal()
+      expect(code).toBe('STORAGE_FOLDER_UNREADABLE')
+      expect(message).toContain(`Birdbrain could not read ${path}`)
+    })
+
+    it('refuses a file chosen as the folder', async () => {
+      rmSync(next, { recursive: true })
+      writeFileSync(next, 'a file')
+      expect((await refusal()).code).toBe('STORAGE_FOLDER_UNREADABLE')
+    })
+
+    it('refuses when the folder in use has gone', async () => {
+      storedCase('Harbour')
+      copyAll()
+      rmSync(current, { recursive: true })
+      const { code, message } = await refusal()
+      expect(code).toBe('STORAGE_FOLDER_UNREADABLE')
+      expect(message).toContain(current)
+    })
+  })
+})

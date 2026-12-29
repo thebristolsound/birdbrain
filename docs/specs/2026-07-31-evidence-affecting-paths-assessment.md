@@ -441,6 +441,7 @@ independent of the Operator who holds it.
 | `src/main/services/exhibitBackfill.ts` | blocking | Startup backfill that appends signed `renumber` and `derivation` entries and anchors each Derived File's `outputHash`. Added 2026-10-01; it shipped off the list |
 | `src/main/services/thumbnails.ts` | blocking | Renders the thumbnail bytes the backfill hashes into a signed `derivation` entry; those Derived Files ship in evidence packages and the package verifier binds them. Moved from the exclusions on 2026-10-01 |
 | `src/main/services/storage.ts` | blocking | Storage root and case directory layout |
+| `src/main/services/storageFolderCheck.ts` | blocking | Decides whether another folder may become the storage root: a copy it wrongly accepts leaves Captures missing after the restart (#2338). It reads both folders and writes to neither. Added 2026-12-29 |
 | `src/main/services/mhtmlDecoder.ts` | blocking | MHTML parsing feeding text extraction |
 | `src/main/services/mhtmlParts.ts` | blocking | Reads a Capture's stored MHTML and states its parts: the boundaries, types, byte offsets, sizes and per-part SHA-256 it returns over IPC, for the MHTML Parts tab planned in #991. Added 2026-11-10 with #991 |
 | `src/main/services/dataExtractor.ts` | blocking | IOC extraction pipeline entry |

@@ -12,6 +12,7 @@ import type { UpdaterService } from '@main/services/updater'
 import type { VpnWarningService } from '@main/services/vpnWarning'
 import { diagnosticsService } from '@main/services/diagnostics'
 import { scanUnreconciledDeletions } from '@main/services/deletionReconciliation'
+import { checkStorageFolder, StorageFolderRefusal } from '@main/services/storageFolderCheck'
 import { probeLiveStorageRoot } from '@main/services/storageProbe'
 import { flushSync, getLogDir, getLogPath, logger, readRecentEntries } from '@main/services/logger'
 import { buildLogExport } from '@main/services/logExport'
@@ -25,6 +26,17 @@ import type { OpenDialog, OpenPath, SaveDialog, ShowItemInFolder } from '@main/i
 
 function isVpnWarningOccasion(value: unknown): value is VpnWarningOccasion {
   return value === 'site' || value === 'session'
+}
+
+// Runs before a settings write that names a storage folder (#2338). An empty path stands for the
+// default folder.
+async function refuseIncompleteFolder(storagePath: string): Promise<void> {
+  try {
+    await checkStorageFolder(storagePath || settings.getDefaultSettings().storagePath)
+  } catch (err) {
+    if (err instanceof StorageFolderRefusal) throw new IpcFailure(err.message, err.code)
+    throw err
+  }
 }
 
 export interface SystemPorts {
@@ -89,6 +101,8 @@ export function systemHandlers({
     // Settings
     'settings:get': () => settings.getSettings(),
     'settings:update': async (_, partial) => {
+      // Anything but text goes on to the settings schema, which refuses it.
+      if (typeof partial.storagePath === 'string') await refuseIncompleteFolder(partial.storagePath)
       const hadOperatorName = trimmedOperatorName() !== ''
       let updated: BirdbrainSettings
       try {
@@ -111,7 +125,8 @@ export function systemHandlers({
       }
       return updated
     },
-    'settings:reset': () => {
+    'settings:reset': async () => {
+      await refuseIncompleteFolder(settings.getDefaultSettings().storagePath)
       const reset = settings.resetSettings()
       // Reset reverts the channel + auto-check policy, so reconfigure the updater.
       updaterService.applySettingsChange(reset)

@@ -18,7 +18,19 @@ const settings = vi.hoisted(() => ({
   InvalidSettingsError,
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
-  resetSettings: vi.fn()
+  resetSettings: vi.fn(),
+  getDefaultSettings: vi.fn(() => ({ storagePath: '/default/captures' }))
+}))
+const { checkStorageFolder, StorageFolderRefusal } = vi.hoisted(() => ({
+  checkStorageFolder: vi.fn<(next: string) => Promise<boolean>>(async () => false),
+  StorageFolderRefusal: class extends Error {
+    constructor(
+      message: string,
+      readonly code: string
+    ) {
+      super(message)
+    }
+  }
 }))
 const extensionPath = vi.hoisted(() => ({
   getExtensionPath: vi.fn(() => '/ext'),
@@ -45,6 +57,7 @@ vi.mock('@main/services/settings', () => settings)
 vi.mock('@main/services/extensionPath', () => extensionPath)
 vi.mock('@main/services/installationId', () => ({ getInstallationId }))
 vi.mock('@main/services/storage', () => ({ getStorageRoot }))
+vi.mock('@main/services/storageFolderCheck', () => ({ checkStorageFolder, StorageFolderRefusal }))
 vi.mock('@main/services/operatorName', () => ({ trimmedOperatorName }))
 vi.mock('@main/services/diagnostics', () => ({ diagnosticsService }))
 vi.mock('@main/services/deletionReconciliation', () => ({ scanUnreconciledDeletions }))
@@ -159,6 +172,83 @@ describe('systemHandlers', () => {
 
     await expect(handlers['settings:update'](caller, {})).rejects.toMatchObject({
       code: 'INVALID_SETTINGS'
+    })
+  })
+
+  describe('the storage folder check (#2338)', () => {
+    const refuseOnce = (): void => {
+      checkStorageFolder.mockRejectedValueOnce(
+        new StorageFolderRefusal('Harbour: not in the new folder', 'STORAGE_FOLDER_INCOMPLETE')
+      )
+    }
+    const refused = {
+      name: 'IpcFailure',
+      message: 'Harbour: not in the new folder',
+      code: 'STORAGE_FOLDER_INCOMPLETE'
+    }
+
+    it('writes nothing when settings:update names a folder that is refused', async () => {
+      const { handlers, updaterService } = setup()
+      refuseOnce()
+      await expect(
+        handlers['settings:update'](caller, { storagePath: '/new', theme: 'light' })
+      ).rejects.toMatchObject(refused)
+      expect(checkStorageFolder).toHaveBeenCalledWith('/new')
+      expect(settings.updateSettings).not.toHaveBeenCalled()
+      expect(updaterService.applySettingsChange).not.toHaveBeenCalled()
+    })
+
+    it('writes nothing when settings:reset would name a folder that is refused', async () => {
+      const { handlers, updaterService } = setup()
+      refuseOnce()
+      await expect((async () => handlers['settings:reset'](caller))()).rejects.toMatchObject(
+        refused
+      )
+      expect(checkStorageFolder).toHaveBeenCalledWith('/default/captures')
+      expect(settings.resetSettings).not.toHaveBeenCalled()
+      expect(updaterService.applySettingsChange).not.toHaveBeenCalled()
+    })
+
+    it('saves a folder that passes', async () => {
+      const { handlers } = setup()
+      settings.updateSettings.mockReturnValueOnce({ storagePath: '/new' })
+      expect(await handlers['settings:update'](caller, { storagePath: '/new' })).toEqual({
+        storagePath: '/new'
+      })
+      expect(settings.updateSettings).toHaveBeenCalledWith({ storagePath: '/new' })
+    })
+
+    it('checks an empty path as the default folder', async () => {
+      const { handlers } = setup()
+      await handlers['settings:update'](caller, { storagePath: '' })
+      expect(checkStorageFolder).toHaveBeenCalledWith('/default/captures')
+    })
+
+    it('does not run for an update that names no folder', async () => {
+      const { handlers } = setup()
+      await handlers['settings:update'](caller, { theme: 'light' })
+      expect(checkStorageFolder).not.toHaveBeenCalled()
+      expect(settings.updateSettings).toHaveBeenCalledWith({ theme: 'light' })
+    })
+
+    it('leaves a path that is not text to the settings check', async () => {
+      const { handlers } = setup()
+      settings.updateSettings.mockImplementationOnce(() => {
+        throw new InvalidSettingsError('bad setting')
+      })
+      await expect(
+        handlers['settings:update'](caller, { storagePath: 7 } as never)
+      ).rejects.toMatchObject({ code: 'INVALID_SETTINGS' })
+      expect(checkStorageFolder).not.toHaveBeenCalled()
+    })
+
+    it('does not report another error as a refusal', async () => {
+      const { handlers } = setup()
+      checkStorageFolder.mockRejectedValueOnce(new Error('database is closed'))
+      await expect(
+        handlers['settings:update'](caller, { storagePath: '/new' })
+      ).rejects.not.toBeInstanceOf(IpcFailure)
+      expect(settings.updateSettings).not.toHaveBeenCalled()
     })
   })
 

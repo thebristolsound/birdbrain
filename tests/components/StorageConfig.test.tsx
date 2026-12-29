@@ -46,11 +46,11 @@ vi.mock('motion/react', async () => {
 import { StorageConfig } from '@renderer/components/settings/StorageConfig'
 import { fakeBridge } from '../renderer/fakeBridge'
 
-const RESTART_NOTICE = /restart to use it/i
-// Nothing moves a Case folder when the setting changes (#2338), so the notice says so before the
-// restart. Reset can return to the folder that holds the Cases, so it names only files elsewhere.
+const RESTART_NOTICE = /restart birdbrain now/i
+// The main process saves a folder only when every Case folder is in it (#2338). What is captured
+// after that check still goes to the folder in use.
 const NOTICE_TEXT =
-  'Restart to use it. Case files are not moved, so Birdbrain will not find those stored in another folder.'
+  'Restart Birdbrain now to use it. Captures taken before the restart stay in the old folder.'
 const FAILURE = /couldn't update the storage location/i
 
 // StorageConfig reads only storagePath (non-empty so Reset renders), but the
@@ -127,6 +127,24 @@ describe('StorageConfig failure surfacing', () => {
 
     expect(await screen.findByText(FAILURE)).toBeTruthy()
     expect(onUpdate).toHaveBeenCalledWith({ storagePath: '' })
+    expect(screen.queryByText(RESTART_NOTICE)).toBeNull()
+  })
+
+  it('gives each Case of a refusal its own line, with no restart notice', async () => {
+    const cases = ['Harbour (a1): not in the new folder', 'Quarry (b2): page.mhtml is missing']
+    onUpdate.mockRejectedValue(
+      new Error(['The new folder does not hold every Case folder.', ...cases].join('\n'))
+    )
+    renderConfig()
+
+    fireEvent.click(screen.getByText('Browse...'))
+
+    const alert = await screen.findByRole('alert')
+    expect([...alert.children].map((line) => line.textContent)).toEqual([
+      "Couldn't update the storage location.",
+      'The new folder does not hold every Case folder.',
+      ...cases
+    ])
     expect(screen.queryByText(RESTART_NOTICE)).toBeNull()
   })
 

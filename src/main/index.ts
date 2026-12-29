@@ -17,7 +17,6 @@ import {
 import { spawn } from 'child_process'
 import { availableParallelism } from 'os'
 import { join, resolve } from 'path'
-import { pathToFileURL } from 'url'
 import { is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
@@ -71,7 +70,13 @@ import {
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
 import { forwardGuestCopyUrl } from '@main/guestCopyUrl'
 import { forwardGuestFindPins } from '@main/guestFindPins'
-import { allowCallStacksOnAppPages, watchForHangs, watchGuestForHangs } from '@main/windowHang'
+import {
+  allowCallStacksOnAppPages,
+  appPageLocations,
+  type AppPageLocations,
+  watchGuestForHangs,
+  watchMainWindowForHangs
+} from '@main/windowHang'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
@@ -205,15 +210,13 @@ function sessionLogDir(): string {
   return join(process.env.BIRDBRAIN_USER_DATA || app.getPath('userData'), 'logs')
 }
 
-// Where the app's own pages load from, as createWindow chooses: the development server, or the
-// built renderer folder.
-function devRendererUrl(): string | null {
-  return is.dev && process.env['ELECTRON_RENDERER_URL']
-    ? process.env['ELECTRON_RENDERER_URL']
-    : null
-}
-function appPageRoots(): string[] {
-  return [devRendererUrl() ?? pathToFileURL(join(__dirname, '../renderer')).href]
+function appPages(): AppPageLocations {
+  return appPageLocations({
+    dev: is.dev,
+    devServerUrl: process.env['ELECTRON_RENDERER_URL'],
+    appPath: app.getAppPath(),
+    rendererDir: join(__dirname, '../renderer')
+  })
 }
 const hangLog = { warn: logger.warn, flushSync }
 
@@ -403,18 +406,8 @@ function createWindow(): BrowserWindow {
   mainWindow = win
   appWindows.add(win)
 
-  // Frames are relative to the app root, or to the development server's address.
-  const stackRoots = [pathToFileURL(app.getAppPath()).href, devRendererUrl()].filter(
-    (root): root is string => root !== null
-  )
-  watchForHangs(win, {
-    window: 'main',
-    log: hangLog,
-    callStack: {
-      collect: () => win.webContents.mainFrame.collectJavaScriptCallStack(),
-      urlRoots: stackRoots
-    }
-  })
+  const pages = appPages()
+  watchMainWindowForHangs(win, hangLog, pages.stackRoots)
 
   // Not a bare ready-to-show handler: that event can never fire under Wayland on
   // Electron 38+, which strands the window hidden forever (#643).
@@ -497,10 +490,11 @@ function createWindow(): BrowserWindow {
     return { action: 'deny' }
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  const { mainPage } = pages
+  if ('url' in mainPage) {
+    win.loadURL(mainPage.url)
   } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+    win.loadFile(mainPage.file)
   }
 
   return win
@@ -964,7 +958,7 @@ if (!gotSingleInstanceLock) {
         packaged: app.isPackaged
       })
       // Before any window loads a page, so the first main window can give its call stack.
-      allowCallStacksOnAppPages(electronSession, appPageRoots())
+      allowCallStacksOnAppPages(electronSession, appPages().pageRoots)
 
       // A file that is present and is not a database never reaches initDatabase, which
       // would migrate an empty schema into it (#1739). Nor does a missing file of which a copy

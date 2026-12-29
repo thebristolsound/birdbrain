@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { HeadersReceivedResponse, OnHeadersReceivedListenerDetails } from 'electron'
 import { WEBVIEW_PARTITIONS } from '@main/webviewPolicy'
 import { MHTML_PARTITION } from '@shared/constants'
@@ -12,15 +13,17 @@ vi.mock('@main/services/diagnostics', () => ({ diagnosticsService: { snapshot: (
 
 import {
   allowCallStacksOnAppPages,
+  appPageLocations,
   CALL_STACK_POLICY,
   STACK_WAIT_MS,
   watchForHangs,
   watchGuestForHangs,
+  watchMainWindowForHangs,
   type HangLog,
   type HangTarget,
   type HeaderSession
 } from '@main/windowHang'
-import { isValidatedError, type LogContext } from '@main/services/logSafe'
+import { isValidatedError, sanitizeCallStack, type LogContext } from '@main/services/logSafe'
 import { createLogger } from '@main/services/logger'
 import { buildBugReport } from '@main/services/bugReport'
 
@@ -249,6 +252,28 @@ describe('watchForHangs on a webview guest', () => {
   })
 })
 
+describe('watchMainWindowForHangs', () => {
+  it('collects the stack from the main frame the window has when it hangs', async () => {
+    const before = vi.fn(() => Promise.resolve('\n    at old (x.js:1:1)'))
+    const after = vi.fn(() => Promise.resolve(`\n    at spin (${APP_ROOT_URL}/out/x.js:1:2)`))
+    const win = Object.assign(fakeWindow(), {
+      webContents: { mainFrame: { collectJavaScriptCallStack: before } }
+    })
+    const { log, written } = fakeLog()
+    watchMainWindowForHangs(win, log, [APP_ROOT_URL])
+    // A reload or a crash replaces the main frame.
+    win.webContents.mainFrame = { collectJavaScriptCallStack: after }
+    win.emit('unresponsive')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(before).not.toHaveBeenCalled()
+    expect(after).toHaveBeenCalledOnce()
+    expect(written[0].context).toEqual({ window: 'main' })
+    expect(written[1].context).toEqual({ window: 'main', callStack: 'collected' })
+    const { err } = written[1]
+    expect(isValidatedError(err) && err.error.stack).toBe('    at spin (out/x.js:1:2)')
+  })
+})
+
 describe('watchGuestForHangs', () => {
   function contentsOfType(type: string) {
     const target = fakeWindow()
@@ -420,6 +445,73 @@ describe('allowCallStacksOnAppPages', () => {
     expect(guestListeners.size).toBe(3)
     for (const onHeadersReceived of guestListeners.values()) {
       expect(onHeadersReceived).not.toHaveBeenCalled()
+    }
+  })
+})
+
+describe('appPageLocations', () => {
+  const appPath = join('/opt', 'Birdbrain', 'resources', 'app.asar')
+  const rendererDir = join(appPath, 'out', 'renderer')
+  const appRootUrl = pathToFileURL(appPath).href
+  const built = { dev: false, devServerUrl: undefined, appPath, rendererDir }
+
+  // What allowCallStacksOnAppPages answers for a page, with the roots appPageLocations gives.
+  function headerFor(url: string, roots: readonly string[]): HeadersReceivedResponse {
+    const seen: {
+      listener?: Parameters<HeaderSession['webRequest']['onHeadersReceived']>[0]
+      answer?: HeadersReceivedResponse
+    } = {}
+    allowCallStacksOnAppPages(
+      { defaultSession: { webRequest: { onHeadersReceived: (l) => (seen.listener = l) } } },
+      roots
+    )
+    const details = { url, resourceType: 'mainFrame', responseHeaders: {} }
+    seen.listener?.(details as unknown as OnHeadersReceivedListenerDetails, (response) => {
+      seen.answer = response
+    })
+    if (!seen.answer) throw new Error('the listener did not answer')
+    return seen.answer
+  }
+
+  it('loads the built index page, which gets the policy, in a built app', () => {
+    const { mainPage, pageRoots, stackRoots } = appPageLocations(built)
+    expect(mainPage).toEqual({ file: join(rendererDir, 'index.html') })
+    expect(pageRoots).toEqual([pathToFileURL(rendererDir).href])
+    expect(stackRoots).toEqual([appRootUrl])
+    const loaded = 'file' in mainPage ? pathToFileURL(mainPage.file).href : ''
+    expect(headerFor(loaded, pageRoots).responseHeaders).toEqual({
+      'Document-Policy': [CALL_STACK_POLICY]
+    })
+  })
+
+  it('makes a built page frame relative to the app root', () => {
+    const { stackRoots } = appPageLocations(built)
+    const frame = `    at spin (${pathToFileURL(join(rendererDir, 'assets', 'index.js')).href}:8:9)`
+    expect(sanitizeCallStack(`\n${frame}`, stackRoots)).toBe(
+      '    at spin (out/renderer/assets/index.js:8:9)'
+    )
+  })
+
+  it('loads the development server, which gets the policy, in a development run', () => {
+    const { mainPage, pageRoots, stackRoots } = appPageLocations({
+      ...built,
+      dev: true,
+      devServerUrl: 'http://localhost:5173'
+    })
+    expect(mainPage).toEqual({ url: 'http://localhost:5173' })
+    expect(pageRoots).toEqual(['http://localhost:5173'])
+    expect(stackRoots).toEqual([appRootUrl, 'http://localhost:5173'])
+    // Chromium requests the address with its path, which URL adds.
+    const loaded = 'url' in mainPage ? new URL(mainPage.url).href : ''
+    expect(headerFor(loaded, pageRoots).responseHeaders).toHaveProperty('Document-Policy')
+  })
+
+  it('uses the built pages when a development run has no server, or a built app is given one', () => {
+    for (const source of [
+      { ...built, dev: true },
+      { ...built, devServerUrl: 'http://localhost:5173' }
+    ]) {
+      expect(appPageLocations(source)).toEqual(appPageLocations(built))
     }
   })
 })

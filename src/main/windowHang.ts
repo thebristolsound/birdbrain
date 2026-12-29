@@ -1,4 +1,6 @@
 import type { HeadersReceivedResponse, OnHeadersReceivedListenerDetails } from 'electron'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
 import {
   sanitizeCallStack,
   tag,
@@ -111,6 +113,24 @@ export function watchForHangs(target: HangTarget, options: WatchHangsOptions): v
   })
 }
 
+export interface MainWindowTarget extends HangTarget {
+  webContents: { mainFrame: { collectJavaScriptCallStack(): Promise<unknown> } }
+}
+
+// The frame is read when the hang starts, not here: a reload or a crash gives the window a new
+// main frame.
+export function watchMainWindowForHangs(
+  win: MainWindowTarget,
+  log: HangLog,
+  urlRoots: readonly string[]
+): void {
+  watchForHangs(win, {
+    window: 'main',
+    log,
+    callStack: { collect: () => win.webContents.mainFrame.collectJavaScriptCallStack(), urlRoots }
+  })
+}
+
 export interface GuestContents extends HangTarget {
   getType(): string
 }
@@ -123,6 +143,43 @@ export function watchGuestForHangs<C extends GuestContents>(
 ): void {
   if (contents.getType() !== 'webview') return
   watchForHangs(contents, { window: 'guest', partition: partitionOf(contents), log })
+}
+
+export interface RendererSource {
+  // is.dev, and the ELECTRON_RENDERER_URL the development server sets.
+  dev: boolean
+  devServerUrl: string | undefined
+  // app.getAppPath(), and the folder the built renderer pages are in.
+  appPath: string
+  rendererDir: string
+}
+
+export interface AppPageLocations {
+  // What createWindow loads: the development server's address, or the built index.html.
+  mainPage: { url: string } | { file: string }
+  // The roots the app's own documents load from, which get the call stack policy.
+  pageRoots: string[]
+  // The roots the main window's frames are made relative to.
+  stackRoots: string[]
+}
+
+// One source for the address the main window loads and the two root lists.
+export function appPageLocations(source: RendererSource): AppPageLocations {
+  const { dev, devServerUrl, appPath, rendererDir } = source
+  const serverUrl = dev && devServerUrl ? devServerUrl : null
+  const appRootUrl = pathToFileURL(appPath).href
+  if (serverUrl) {
+    return {
+      mainPage: { url: serverUrl },
+      pageRoots: [serverUrl],
+      stackRoots: [appRootUrl, serverUrl]
+    }
+  }
+  return {
+    mainPage: { file: join(rendererDir, 'index.html') },
+    pageRoots: [pathToFileURL(rendererDir).href],
+    stackRoots: [appRootUrl]
+  }
 }
 
 export interface HeaderSession {

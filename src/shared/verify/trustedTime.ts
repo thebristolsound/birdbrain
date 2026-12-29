@@ -119,8 +119,9 @@ export interface MergeReceipt {
 }
 
 // A receipt stamp that binds no `merge`, and why: it names a hash no `merge` in
-// the chain has, which an anchor over another entry does (chainAnchors.ts); or it names a `merge` (`mergeIndex`) and carries no token, or
-// a token that does not parse or attests another hash.
+// the chain has, which an anchor over another entry does (chainAnchors.ts); or
+// it names a `merge` (`mergeIndex`) and carries no token, or a token that does
+// not parse or attests another hash.
 export type UnboundReceiptStamp =
   | { index: number; entryHash: string; reason: 'no-merge' }
   | { index: number; entryHash: string; mergeIndex: number; reason: 'no-token' | 'token-mismatch' }

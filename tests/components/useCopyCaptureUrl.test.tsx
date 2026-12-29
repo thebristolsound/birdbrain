@@ -90,9 +90,10 @@ describe('copyCaptureUrl', () => {
     expect(notifySuccess).not.toHaveBeenCalled()
     expect(notifyError).toHaveBeenCalledOnce()
     const [message, opts] = notifyError.mock.calls[0]
-    // Exact literal with nothing interpolated: the capture URL is evidence
-    // trail, and notify.error's message is what a durable log entry would
-    // otherwise carry. Same contract as the route's open-external failure.
+    // A fixed literal, not a template: notify keys its toast id off the message
+    // so repeats collapse onto one, and interpolating the URL would stack a
+    // separate toast per capture instead. Same contract as the route's
+    // open-external failure.
     expect(message).toBe("Couldn't copy the URL to your clipboard")
     expect(opts.cause).toBe(cause)
   })

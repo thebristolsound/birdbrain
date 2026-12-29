@@ -89,6 +89,8 @@ async function ask<T>(message: unknown): Promise<T | undefined> {
 // effective-list path gets its own describe at the bottom.
 const STATUS: CaptureServerStatus = {
   running: true,
+  paired: true,
+  protocol: 1,
   activeCase: { id: 'case-a', name: 'Case A' },
   sessionActive: true,
   captureCount: 0,

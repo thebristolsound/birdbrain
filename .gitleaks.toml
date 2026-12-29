@@ -18,3 +18,15 @@ paths = [
   '''^design_handoff_birdbrain_prototype/'''
 ]
 regexes = ['''^nj_5f2c9a71e0b4$''']
+
+# The pairing test's known answers (#2379): a secret and a session token that a separate
+# implementation computed from made-up keys. No app holds either value.
+[[allowlists]]
+description = "Known-answer values in the pairing test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^tests/shared/companionPairing\.test\.ts$''']
+regexes = [
+  '''^6sMlS5iBGgReUNI\+jvFsBxikHrWX2AZNZsV4OhNSe7g=$''',
+  '''^Vp6h/yNfhlT2YRG1CDhfuRDs7PEwQY3H3yiwJ5A\+n\+0=$'''
+]

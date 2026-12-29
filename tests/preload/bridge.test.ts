@@ -112,6 +112,7 @@ const ROOT_LEVEL_LEAVES = new Set([
   'onNewCapture',
   'onSessionStateChanged',
   'onExtensionConnection',
+  'onPairingChanged',
   // Landed at the root in #1038, while the allowlist still gated invokes only.
   'onExtensionAttach',
   'onCaptureActivity',

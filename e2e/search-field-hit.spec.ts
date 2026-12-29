@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/electronApp'
+import { serverToken } from './fixtures/seed'
 
 // Case search over mail headers (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md,
 // D6 and D7): a header address found from the top bar opens the Capture's Text tab with
@@ -29,9 +30,7 @@ test.describe('Case search field hits', () => {
     const caseId = page.url().match(/cases\/([^/]+)/)![1]
 
     const result = await page.evaluate(
-      async ({ caseId, text }) => {
-        const status = await fetch('http://127.0.0.1:19845/api/status')
-        const token = (await status.json()).serverToken ?? ''
+      async ({ caseId, text, token }) => {
         const form = new FormData()
         form.append('source', 'manual')
         form.append('caseId', caseId)
@@ -54,7 +53,7 @@ test.describe('Case search field hits', () => {
         })
         return r.json()
       },
-      { caseId, text: HEADER_TEXT }
+      { caseId, text: HEADER_TEXT, token: await serverToken(page) }
     )
     expect(result.status).toBe('ok')
     await page.evaluate((id) => {

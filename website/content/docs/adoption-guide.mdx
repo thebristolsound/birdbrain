@@ -39,7 +39,7 @@ The everyday tooling sits on top: cases, search, tags, notes, screenshot annotat
 
 **No account, no server, no telemetry.** Birdbrain requires no sign-up. The project's security policy states, and the code confirms, that the application sends no analytics, no crash reports, and no usage data. No vendor infrastructure exists that could be breached or subpoenaed.
 
-**Local-first by construction, not configuration.** Captures travel from your browser to the desktop app over a loopback connection on your own machine (127.0.0.1), authenticated with a per-installation token. The connection never touches the network.
+**Local-first by construction, not configuration.** Captures travel from your browser to the desktop app over a loopback connection on your own machine (127.0.0.1), and the app accepts them only from a browser you have paired with it. The connection never touches the network.
 
 **Open formats, no lock-in.** MHTML files open in any Chromium browser. The Manifest is plain-text JSON lines. The database is standard SQLite. If the project dies tomorrow, your evidence remains readable and verifiable with commodity tools.
 

@@ -893,6 +893,20 @@ message shape.
 
 Answered 2026-12-05: (b). Answered 2026-12-06: (d) ships with (b), in step 4.
 
+Settled 2026-12-28, when step 4 (#2379) started. Step 4 is two pull requests: pairing and the
+pinned ID first, then the relay. A caller that is not paired gets three things from `/api/status`:
+that the app is running, its protocol number and the theme. The pinned ID comes from a key
+generated for the unpacked extension, not from a Chrome Web Store draft, so a store launch may
+change the ID, and each browser would then pair again. The app lists a pairing by browser name, the
+time it was paired and the time it was last used.
+
+Two statements in option (d) did not hold when step 4 measured them. The extension's `GET` requests
+carried no `Origin` header on Chrome for Testing 149, Chromium 155 or Brave 157, so `/api/status`
+cannot tell the Companion by its origin; its `POST` requests did carry one. And a second extension
+with host permissions set the pinned `Origin` on its own request through
+`chrome.declarativeNetRequest`, so pinning alone does not close the other-extension case. Pairing
+closes it.
+
 **Q2. Does the stage-2 verifier step also teach `companion`?** If this spec is approved before that
 step merges, `companion` and its absence reasons can ride the same release and schema number. A
 released verifier cannot be recalled, and each verifier release asks Shared Case members to upgrade

@@ -1,5 +1,9 @@
+// The one-line disclosure, or the two-line alert that predates it.
 const undisclosed = (body) =>
-  body.replace(/^> \[!NOTE\]\n> Written by [^\n]+ on behalf of Matt\.\n\n/, '')
+  body.replace(
+    /^> (?:<sub>\*\*Written by [^\n]+ on behalf of Matt\.\*\*<\/sub>|\[!NOTE\]\n> Written by [^\n]+ on behalf of Matt\.)\n\n/,
+    ''
+  )
 
 // Unknown machine text remains contract input. Only complete operational shapes are excluded.
 export function operationalRecord(body) {

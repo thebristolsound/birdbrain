@@ -24,6 +24,7 @@ import {
 import {
   tagsQueryOptions,
   tagsForCaptureQueryOptions,
+  noteTagsForCaseQueryOptions,
   tagCountForCaseQueryOptions,
   tagUsageCountsForCaseQueryOptions,
   tagCaptureMatrixQueryOptions,
@@ -606,8 +607,7 @@ describe('useTagsMutations', () => {
   describe('against a cache holding every tag read', () => {
     const TAG_READS = {
       list: tagsQueryOptions.queryKey,
-      note1: queryKeys.tagsForNote('note1'),
-      note2: queryKeys.tagsForNote('note2'),
+      noteTags: noteTagsForCaseQueryOptions('c1').queryKey,
       cap1: tagsForCaptureQueryOptions('cap1').queryKey,
       cap2: tagsForCaptureQueryOptions('cap2').queryKey,
       caseCount: tagCountForCaseQueryOptions('c1').queryKey,
@@ -633,7 +633,7 @@ describe('useTagsMutations', () => {
       return { client, result, stale }
     }
 
-    it('stales only the list and the note when the tagged note has no capture', async () => {
+    it('stales only the list and the note tags when the tagged note has no capture', async () => {
       const { result, stale } = setupSeeded()
       expect(stale()).toEqual([])
 
@@ -641,7 +641,7 @@ describe('useTagsMutations', () => {
         await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
       })
 
-      expect(stale()).toEqual(['list', 'note1'])
+      expect(stale()).toEqual(['list', 'noteTags'])
     })
 
     it('also stales the capture and the membership reads when main tagged a capture', async () => {
@@ -652,7 +652,7 @@ describe('useTagsMutations', () => {
         await result.current.applyToNote.mutateAsync({ noteId: 'note1', name: 't' })
       })
 
-      expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'note2' && name !== 'cap2'))
+      expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'cap2'))
     })
 
     // Applying a name can restore a deleted tag, which then shows again on every
@@ -692,7 +692,7 @@ describe('useTagsMutations', () => {
       expect(stale()).toEqual(EVERY_READ)
     })
 
-    // Per-capture and per-note lists hold tag names and colors, so a write to the
+    // The per-capture lists and the note tags hold tag names and colors, so a write to the
     // tag itself can stale any of them.
     it.each<[string, (tags: ReturnType<typeof useTagsMutations>) => Promise<unknown>]>([
       ['create', (tags) => tags.create.mutateAsync({ name: 't' })],

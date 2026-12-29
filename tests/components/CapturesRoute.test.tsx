@@ -284,9 +284,9 @@ describe('CapturesRoute', () => {
     await waitFor(() => expect(notifyError).toHaveBeenCalledOnce())
     expect(openExternal).toHaveBeenCalledWith('https://example.com/evidence')
     const [message, opts] = notifyError.mock.calls[0]
-    // Exact match, not a substring: the capture URL is the evidence trail, and
-    // a fixed literal with nothing interpolated into it is what keeps it out of
-    // the durable log. A message that grew the URL would fail here.
+    // Exact match, not a substring: notify keys its toast id off the message so
+    // repeats collapse onto one, and a message that grew the URL would stack a
+    // separate toast per capture. It would fail here.
     expect(message).toBe("Couldn't open the link in your browser")
     expect(opts.cause).toBe(cause)
   })

@@ -27,13 +27,15 @@ export default defineConfig({
         // extraction utility process (#598) is a third, forked by the main
         // process from out/main/extraction.js. The process that lists an MHTML
         // archive's parts (#2183) is a fourth, forked from out/main/mhtmlParts.js,
-        // and the one that reads a PDF (#1190) a fifth, from out/main/pdfReader.js.
+        // and the one that reads a PDF (#1190) a fifth, from out/main/pdfReader.js. The one
+        // that reads an image's EXIF data (#47) is a sixth, from out/main/exifReader.js.
         input: {
           index: resolve('src/main/index.ts'),
           mcp: resolve('src/mcp/index.ts'),
           extraction: resolve('src/main/services/extraction/process.ts'),
           mhtmlParts: resolve('src/main/services/mhtmlPartsProcess.ts'),
-          pdfReader: resolve('src/main/services/pdfReader/process.ts')
+          pdfReader: resolve('src/main/services/pdfReader/process.ts'),
+          exifReader: resolve('src/main/services/exifReader/process.ts')
         }
       }
     }

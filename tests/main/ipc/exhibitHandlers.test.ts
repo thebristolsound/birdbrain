@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
+import type { ExifReader } from '@main/services/exifReader/processClient'
 import type { PdfReader } from '@main/services/pdfReader/processClient'
 
 const caseRepo = vi.hoisted(() => ({ getCase: vi.fn() }))
@@ -23,12 +24,14 @@ const exhibitCopy = vi.hoisted(() => ({
 }))
 const readToolReport = vi.hoisted(() => vi.fn())
 const readStoredPdf = vi.hoisted(() => vi.fn())
+const readStoredExif = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/exhibits', () => exhibits)
 vi.mock('@main/services/exhibitCopy', () => exhibitCopy)
 vi.mock('@main/services/staging', () => staging)
 vi.mock('@main/services/pdfReader/storedPdf', () => ({ readStoredPdf }))
+vi.mock('@main/services/exifReader/storedExif', () => ({ readStoredExif }))
 vi.mock('../../../src/packages/tool-report/index', () => ({ readToolReport }))
 
 const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
@@ -36,7 +39,7 @@ const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
 const caller: IpcCaller = { send: vi.fn() }
 
 describe('exhibitHandlers', () => {
-  function setup(pdfReader?: PdfReader) {
+  function setup(pdfReader?: PdfReader, exifReader?: ExifReader) {
     const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
     const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: '' }))
     const enqueueExhibitTimestamp = vi.fn()
@@ -45,7 +48,8 @@ describe('exhibitHandlers', () => {
       dialog: { showOpenDialog, showSaveDialog },
       rememberRevealOnly,
       enqueueExhibitTimestamp,
-      pdfReader
+      pdfReader,
+      exifReader
     })
     return {
       showOpenDialog,
@@ -191,5 +195,18 @@ describe('exhibitHandlers', () => {
 
     const without = setup().handlers['exhibits:readPdf']
     await expect(without(caller, 'case-1', 'doc-1')).rejects.toThrow('No PDF reader')
+  })
+
+  it('reads EXIF data through the reader it was given, and fails with none (#47)', async () => {
+    const exifReader = { read: vi.fn() }
+    for (const status of ['read', 'none', 'unreadable', 'missing']) {
+      readStoredExif.mockResolvedValueOnce({ status })
+      const read = setup(undefined, exifReader).handlers['exhibits:readExif']
+      await expect(read(caller, 'case-1', 'img-1')).resolves.toEqual({ status })
+      expect(readStoredExif).toHaveBeenLastCalledWith('case-1', 'img-1', exifReader)
+    }
+
+    const without = setup().handlers['exhibits:readExif']
+    await expect(without(caller, 'case-1', 'img-1')).rejects.toThrow('No EXIF reader')
   })
 })

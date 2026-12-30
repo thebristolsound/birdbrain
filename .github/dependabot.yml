@@ -90,6 +90,9 @@ updates:
           # unpdf is pinned exactly because it decides the text shown for an uploaded PDF, so
           # each bump needs its own PR (#1190).
           - 'unpdf'
+          # exif-reader is pinned exactly because it decides the location shown for an uploaded
+          # image, so each bump needs its own PR (#47).
+          - 'exif-reader'
         update-types:
           - minor
           - patch

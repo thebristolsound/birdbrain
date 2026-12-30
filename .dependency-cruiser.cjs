@@ -119,6 +119,15 @@ module.exports = {
       to: { path: '(^|/)node_modules/unpdf/' }
     },
     {
+      name: 'exif-reader-behind-its-package',
+      comment:
+        'The EXIF library is reached only through src/packages/image-exif/ (#47), so it can be ' +
+        'replaced in one place, and so no process but the EXIF reader loads it by accident.',
+      severity: 'error',
+      from: { pathNot: `^${R}/image-exif/` },
+      to: { path: '(^|/)node_modules/exif-reader/' }
+    },
+    {
       name: 'not-to-unresolvable',
       comment:
         'Every import resolves to a file, a package or a Node built-in. The rules above match on ' +

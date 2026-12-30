@@ -12,6 +12,8 @@ import {
   readPooledReport,
   uploadToStaging
 } from '@main/services/staging'
+import type { ExifReader } from '@main/services/exifReader/processClient'
+import { readStoredExif } from '@main/services/exifReader/storedExif'
 import type { PdfReader } from '@main/services/pdfReader/processClient'
 import { readStoredPdf } from '@main/services/pdfReader/storedPdf'
 import { readToolReport } from '../../packages/tool-report/index'
@@ -27,6 +29,8 @@ export interface ExhibitPorts {
   enqueueExhibitTimestamp?: (exhibitId: string) => void
   // Reads a PDF outside the main process (#1190).
   pdfReader?: PdfReader
+  // Reads an image's EXIF data outside the main process (#47).
+  exifReader?: ExifReader
 }
 
 type ExhibitChannel =
@@ -35,6 +39,7 @@ type ExhibitChannel =
   | 'exhibits:readImage'
   | 'exhibits:saveCopy'
   | 'exhibits:readPdf'
+  | 'exhibits:readExif'
   | 'manifest:snapshot'
   | 'staging:upload'
   | 'staging:commit'
@@ -45,7 +50,8 @@ export function exhibitHandlers({
   dialog,
   rememberRevealOnly,
   enqueueExhibitTimestamp,
-  pdfReader
+  pdfReader,
+  exifReader
 }: ExhibitPorts): IpcHandlers<ExhibitChannel> {
   return {
     // Exhibits (ADR-0023). The inventory returns anchored and pooled rows in one
@@ -70,6 +76,10 @@ export function exhibitHandlers({
     'exhibits:readPdf': async (_, caseId, id) => {
       if (!pdfReader) throw new Error('No PDF reader is registered')
       return readStoredPdf(caseId, id, pdfReader)
+    },
+    'exhibits:readExif': async (_, caseId, id) => {
+      if (!exifReader) throw new Error('No EXIF reader is registered')
+      return readStoredExif(caseId, id, exifReader)
     },
     'manifest:snapshot': (_, caseId) => getManifestSnapshot(caseId),
 

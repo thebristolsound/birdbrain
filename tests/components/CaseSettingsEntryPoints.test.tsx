@@ -26,6 +26,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
   useRouter: () => ({ history: { back: vi.fn() } }),
   useMatchRoute: () => matchRoute,
+  useRouterState: () => '/cases/case1',
   useParams: () => ({ caseId: 'case1' })
 }))
 vi.mock('@renderer/hooks/useUpdateStatus', () => ({

@@ -11,7 +11,8 @@ import { fakeBridge } from '../renderer/fakeBridge'
 const navigate = vi.hoisted(() => vi.fn())
 
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => navigate
+  useNavigate: () => navigate,
+  useRouterState: () => '/cases/case1/overview'
 }))
 
 import { PinNoteSearch } from '@renderer/components/notes/PinNoteSearch'

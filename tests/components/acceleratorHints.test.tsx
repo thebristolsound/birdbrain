@@ -12,6 +12,7 @@ import { MAC_PLATFORM, restorePlatform, stubPlatform } from '../renderer/platfor
 // their own data graph.
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
+  useRouterState: () => '/cases/case1',
   useRouter: () => ({ history: { back: vi.fn() } }),
   useMatchRoute: () => (opts: { to: string }) =>
     opts.to === '/cases/$caseId' ? { caseId: 'case1' } : false

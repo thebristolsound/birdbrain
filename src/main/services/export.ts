@@ -818,22 +818,24 @@ function holdsNoCaseFiles(caseDir: string): boolean {
 // Whether a roster names a member whose chain the Case directory does not hold. The rosters are
 // `case_members`, for this Case, and the `member-add` entries of every chain, for this Case and for
 // each earlier one it was copied from. A chain the Manifest records a merge from is named too: that
-// is how the loss of the Owner's own chain shows, since the roster entries go with it. A member
-// revoked before any merge has no chain to miss, as in package verification.
+// is how the loss of the Owner's own chain shows, since the roster entries go with it. A revoked
+// member's chain is still asked for when the chain that revokes them, the Owner's, holds an earlier
+// merge of it. One the Owner never merged is not, as in package verification: sync stores nothing
+// of it after the revocation, so another member's merge of it asks for no file either.
 //
-// The chain an installation wrote for a Case is a file of its own, or the entries of that Case in
-// the Manifest: this installation's, and the earlier Owner's that a copy continues.
+// The chain an installation wrote for a Case is a file of its own, or entries of that Case at the
+// start of the chain that continues it: a copied Case's Owner writes on from the earlier Owner's.
 function lacksNamedChain(
   caseId: string,
   own: Record<string, unknown>[],
   chains: ChainFileSnapshot[],
-  entries: Record<string, unknown>[]
+  others: Record<string, unknown>[][]
 ): boolean {
   const key = (inCase: unknown, installationId: unknown): string =>
     JSON.stringify([inCase, installationId])
   const held = new Set([
     key(caseId, getInstallationId()),
-    ...own.map((entry) => key(entry.caseId, entry.operatorId)),
+    ...[...others, own].flat().map((entry) => key(entry.caseId, entry.operatorId)),
     ...chains.map((chain) => key(chain.sourceCaseId ?? caseId, chain.installationId))
   ])
   const named = new Set(
@@ -841,14 +843,20 @@ function lacksNamedChain(
       .filter(({ revokedAtIndex }) => revokedAtIndex === null)
       .map(({ installationId }) => key(caseId, installationId))
   )
-  for (const { type, caseId: inCase, memberInstallationId } of entries) {
-    if (type === 'member-add') named.add(key(inCase, memberInstallationId))
-    if (type === 'member-revoke') named.delete(key(inCase, memberInstallationId))
+  const mergedBy = ({ type, caseId: inCase, heads }: Record<string, unknown>): string[] =>
+    type === 'merge' && Array.isArray(heads)
+      ? heads.map((head) => key(inCase, head?.installationId))
+      : []
+  for (const chain of [...others, own]) {
+    const merged = new Set<string>()
+    for (const entry of chain) {
+      const member = key(entry.caseId, entry.memberInstallationId)
+      if (entry.type === 'member-add') named.add(member)
+      if (entry.type === 'member-revoke' && !merged.has(member)) named.delete(member)
+      for (const head of mergedBy(entry)) merged.add(head)
+    }
   }
-  for (const { type, caseId: inCase, heads } of own) {
-    if (type !== 'merge' || !Array.isArray(heads)) continue
-    for (const head of heads) named.add(key(inCase, head?.installationId))
-  }
+  for (const head of own.flatMap(mergedBy)) named.add(head)
   return [...named].some((chain) => !held.has(chain))
 }
 
@@ -875,12 +883,14 @@ function readDeletedCaptures(caseId: string, caseDir: string): DeletedCaptureSum
   } catch {
     return { status: 'unreadable' }
   }
-  const others = chains.map(({ jsonl }) => readEntriesStrict(jsonl.toString('utf-8')))
-  if (own === null || others.some((entries) => entries === null)) return { status: 'unreadable' }
+  const others = chains.flatMap(({ jsonl }) => {
+    const entries = readEntriesStrict(jsonl.toString('utf-8'))
+    return entries === null ? [] : [entries]
+  })
+  if (own === null || others.length < chains.length) return { status: 'unreadable' }
+  if (lacksNamedChain(caseId, own, chains, others)) return { status: 'unreadable' }
   // The Manifest last, so its entry answers where two chains hold one for the same Capture.
-  const entries = [...others.flatMap((chain) => chain ?? []), ...own]
-  if (lacksNamedChain(caseId, own, chains, entries)) return { status: 'unreadable' }
-  return { status: 'read', ...resolveDeletedCaptures(entries) }
+  return { status: 'read', ...resolveDeletedCaptures([...others.flat(), ...own]) }
 }
 
 function siteOf(url: unknown): string | null {

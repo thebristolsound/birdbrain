@@ -1076,6 +1076,25 @@ describe('export', () => {
         expect(counted()).toEqual(unreadable)
       })
 
+      // On a member's installation the Owner's merges are in the Owner's chain, not the Manifest.
+      it("asks a member's copy for a revoked member's chain only if the Owner merged it", () => {
+        own(deleted('a'), merged(PEER))
+        const roster = [added(PEER), added(self), added(THIRD)]
+        write(member, ...roster, revoked(THIRD))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        // Another member can have merged a chain the Owner never did. Sync stores none of it here.
+        write(member, ...roster, added('installation-fourth'), revoked(THIRD))
+        write(memberChainPath('installation-fourth'), merged(THIRD))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        write(member, ...roster, merged(THIRD), revoked(THIRD))
+        expect(counted()).toEqual(unreadable)
+
+        write(memberChainPath(THIRD), deleted('b'))
+        expect(counted()).toMatchObject({ status: 'read', count: 2 })
+      })
+
       it('is unreadable for a member of an earlier Case, whose Owner the copy continues', () => {
         const history = [
           { ...added('source-owner', SOURCE), operatorId: 'source-owner' },

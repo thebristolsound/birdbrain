@@ -1087,6 +1087,10 @@ describe('Shared Case export, import and fork (#1511)', () => {
         { site: 'peer.example', count: 1 }
       ]
     }
+    const walkOutcomes = () =>
+      readSharedCaseSnapshot(caseDir(), readManifestSnapshot(caseDir())).verification!.findings.map(
+        ({ outcome }) => outcome
+      )
     const replicas = {
       Owner: () =>
         ownerReplica(
@@ -1121,6 +1125,94 @@ describe('Shared Case export, import and fork (#1511)', () => {
         expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
       }
     )
+
+    // The Owner, a peer, merged the third member's chain and then revoked them. This installation
+    // merged only the Owner's chain, so nothing in its Manifest names the third member.
+    it("misses a revoked member's chain on a member's copy, as the package verifier does", async () => {
+      const THIRD_KEY = keyPair()
+      const THIRD = operator('installation-third-0001', 'Sam Third')
+      const third = new Chain(signWith(THIRD_KEY))
+      deletedCapture(third, 'cap-third', 'third.example', THIRD)
+      memberReplica((owner) => {
+        owner.append(memberAdd(THIRD.operatorId, THIRD_KEY.publicKey, 'ST', 'Sam', 'member', PEER))
+        owner.append({
+          type: 'merge',
+          caseId,
+          heads: [{ ...third.head(THIRD.operatorId), entriesReceived: third.lines.length }],
+          timestamp: TIME,
+          ...PEER,
+          schemaVersion: 4
+        })
+        owner.append({
+          type: 'member-revoke',
+          caseId,
+          memberInstallationId: THIRD.operatorId,
+          timestamp: TIME,
+          ...PEER,
+          schemaVersion: 4
+        })
+      })
+      const path = join(caseDir(), memberChainPath(THIRD.operatorId))
+      writeFileSync(path, third.jsonl)
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'third.example', count: 1 }]
+      })
+      expect(walkOutcomes()).toEqual([])
+
+      rmSync(path)
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+      expect(walkOutcomes()).toContain('member-chain-missing')
+    })
+
+    // A copy of a Case that was shared, shared again: on a member's installation the earlier
+    // Owner's chain is the start of the new Owner's.
+    it("reads the earlier Owner's chain inside another member's", async () => {
+      const inEarlier = { caseId: 'earlier-case' }
+      let sign = signWith(EARLIER_KEY)
+      const owner = new Chain((hash) => sign(hash))
+      owner.append({
+        ...memberAdd(EARLIER.operatorId, EARLIER_KEY.publicKey, 'ZE', 'Zoe', 'owner', EARLIER),
+        ...inEarlier
+      })
+      const common = { captureId: 'cap-earlier', ...inEarlier, timestamp: TIME, ...EARLIER }
+      const contentHash = 'a'.repeat(64)
+      const url = 'https://earlier.example/page'
+      owner.append({
+        type: 'capture',
+        url,
+        sizeBytes: 1,
+        contentHash,
+        ...common,
+        schemaVersion: 2
+      })
+      owner.append({ type: 'deletion', contentHash, ...common, schemaVersion: 2 })
+      sign = signWith(PEER_KEY)
+      owner.append(earlierImport(PEER, 'd'.repeat(64)))
+      owner.append(memberAdd(PEER_ID, PEER_KEY.publicKey, 'CO', 'Robin', 'owner', PEER))
+      owner.append(memberAdd(localId, getPublicKeyPem(), 'RP', 'Casey', 'member', PEER))
+      const local = new Chain(signEntryHash)
+      document(local, LOCAL(), null, 1)
+      local.append({
+        type: 'merge',
+        caseId,
+        heads: [{ ...owner.head(PEER_ID), entriesReceived: owner.lines.length }],
+        timestamp: TIME,
+        ...LOCAL(),
+        schemaVersion: 4
+      })
+      writeFileSync(join(caseDir(), 'manifest.jsonl'), local.jsonl)
+      writeFileSync(join(caseDir(), memberChainPath(PEER_ID)), owner.jsonl)
+      roster(PEER_ID, PEER_KEY.publicKey, localId, getPublicKeyPem())
+
+      expect(walkOutcomes()).toEqual([])
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'earlier.example', count: 1 }]
+      })
+    })
   })
 
   it('refuses a Case Archive whose Owner chain was edited', async () => {

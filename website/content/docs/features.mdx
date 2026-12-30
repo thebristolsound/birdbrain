@@ -205,9 +205,10 @@ prove and what they do not.
   such as an HTML page or a script, is left out of this record and counted with the bodies it
   omitted.
 - If a new page loads in the tab while Birdbrain is capturing it, Birdbrain abandons the capture,
-  stores nothing, and says so in the panel and in the capture activity feed. A tab in a private
-  window, or at an address that is not `http` or `https`, cannot be captured, and the panel says
-  why.
+  stores nothing, and says so in the panel and in the capture activity feed. It does the same when
+  the page's address changes while Birdbrain is taking the files, as when a chat app opens another
+  conversation. A tab in a private window, or at an address that is not `http` or `https`, cannot be
+  captured, and the panel says why.
 - Recapture one page or a selection. The new capture links to the earlier one, which stays in
   the case.
 - Exclude URLs by substring, wildcard, or regular expression. Exclusions apply to all cases or

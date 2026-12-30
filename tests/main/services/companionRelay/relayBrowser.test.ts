@@ -73,10 +73,12 @@ declare const document: {
   body: { append: (node: object) => void }
   documentElement: { clientWidth: number }
   createElement: (tag: 'div') => { setAttribute: (name: string, value: string) => void }
+  querySelector: (selector: string) => { firstChild: { nodeValue: string }; remove: () => void }
 }
 declare const chrome: {
   tabs: {
     query: (query: { active: true; lastFocusedWindow: true }) => Promise<{ id: number }[]>
+    sendMessage: (tabId: number, message: object) => Promise<unknown>
     update: (tabId: number, change: { url: string }) => Promise<unknown>
     setZoom: (factor: number) => Promise<void>
   }
@@ -107,6 +109,8 @@ const GROWING_PAGE = `<title>${TITLE}</title><style>p { height: 600px }</style><
 // quiet, 1.2 s later. Only the wait after the loop can see it.
 const LAST_IMAGE = '/slow.png?4'
 const LAST_IMAGE_MS = 3_700
+const LEDGER = `<title>${TITLE}</title><style>body { margin: 0; font-size: 40px }</style>
+  <p>alice has 5 coins</p>`
 const NAVIGATION_HISTORY: RelayCommand = { id: 1, method: 'Page.getNavigationHistory', params: {} }
 const FRAME_TREE: RelayCommand = { id: 1, method: 'Page.getFrameTree', params: {} }
 const makeWorld = ([{ result }]: RelayResult[]): RelayCommand[] => {
@@ -201,6 +205,7 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
       if (path === '/list.pdf') response.end(PDF)
       else if (path === '/long') response.end(LONG_PAGE)
       else if (path === '/growing') response.end(GROWING_PAGE)
+      else if (path === '/ledger') response.end(LEDGER)
       else if (path === '/framed') {
         const other = host!.replace('127.0.0.1', 'localhost')
         response.end(`<title>${TITLE}</title><p>Deck</p><iframe src="//${other}/crew"></iframe>`)
@@ -589,6 +594,38 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
       })
       const { taken } = await capture({ url: address })
       await expect(taken).rejects.toMatchObject({ code: 'BIRDBRAIN_UI_ON_PAGE' })
+    })
+
+    // The Companion's own marks, in a real browser: jsdom has no such highlights.
+    it('is abandoned while a Selector is highlighted, which leaves the page its nodes', async () => {
+      const address = await visit('/ledger')
+      const kept = await page.evaluateHandle(() => document.querySelector('p').firstChild)
+      const tell = (message: object) =>
+        worker.evaluate(async (message) => {
+          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
+          return chrome.tabs.sendMessage(tab.id, message)
+        }, message)
+      const underline = async (png?: Buffer) =>
+        (await edgeOf(png)).filter(([, colour]) => colour === 'f59e0b').length
+
+      const selector = { id: 'selector-1', pattern: 'alice', isRegex: false, enabled: true }
+      const selectors = [{ caseId, caseName: 'Invented case', selectors: [selector] }]
+      expect(await tell({ type: 'CHECK_SELECTORS', selectors })).toHaveLength(1)
+      expect(await underline(await page.screenshot())).toBe(1)
+
+      // Without its style, the highlight is all that is left of Birdbrain's.
+      await page.evaluate(() => document.querySelector('style[data-birdbrain-highlight]').remove())
+      const { taken } = await capture({ url: address })
+      await expect(taken).rejects.toMatchObject({ code: 'BIRDBRAIN_UI_ON_PAGE' })
+
+      await kept.evaluate((node) => void (node.nodeValue = 'alice has 6 coins'))
+      expect(await tell({ type: 'CHECK_SELECTORS', selectors })).toHaveLength(1)
+      expect(await underline(await page.screenshot())).toBe(1)
+      expect(await tell({ type: 'PREPARE_FOR_CAPTURE' })).toEqual({ ok: true })
+      const artifacts = await (await capture({ url: address })).taken
+      expect(artifacts.text.trim()).toBe('alice has 6 coins')
+      expect(artifacts.mhtml.toString()).toContain('alice has 6 coins')
+      expect(await underline(artifacts.screenshot)).toBe(0)
     })
 
     // Amendment A5: `document.contentType` tells the browser's PDF viewer.

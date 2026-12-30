@@ -320,7 +320,8 @@ into the Operator's pages (ADR-0034 keeps highlights in the Companion). `createC
 while the engine collects, restore after, on the failure path too. It opens before the attach
 and closes after the detach. The engine does not take the Companion's word for the result: before
 the first artifact command and after the last, it runs one listed script in its isolated world
-that counts the nodes `removeInjectedBirdbrainUi` (`extension/src/captureHygiene.ts`) removes. A
+that counts the nodes `removeInjectedBirdbrainUi` (`extension/src/captureHygiene.ts`) removes. The
+selector highlight is not a node but an entry in the page's `CSS.highlights`, and it counts too. A
 count above zero abandons the Capture, which keeps #386's rule that a page that cannot be shown
 clean is not stored. The count uses that function's selectors, and its own comment says a
 page-owned `div` whose id starts `birdbrain-styles-` matches one of them. On such a page, after a

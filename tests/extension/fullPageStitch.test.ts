@@ -7,6 +7,7 @@
 // The size-limit tests below pin when a screenshot is reported as cut short, the
 // height it reached, and that the image itself is stitched from the slices kept.
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { installCustomHighlights } from './customHighlights'
 
 type SendResponse = (response?: unknown) => void
 type Listener = (message: unknown, sender: unknown, sendResponse: SendResponse) => unknown
@@ -65,6 +66,7 @@ async function dispatchWithoutPauses(message: unknown): Promise<unknown> {
 }
 
 beforeAll(async () => {
+  installCustomHighlights()
   vi.stubGlobal('chrome', {
     runtime: {
       onMessage: { addListener: (fn: Listener) => listeners.push(fn) },

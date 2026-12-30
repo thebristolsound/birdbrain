@@ -18,68 +18,22 @@ import type { SelectorMatchInfo } from '@shared/schemas'
 import type { ActiveCaseSelectors } from '@shared/types'
 import { MAX_SCREENSHOT_BITMAP_BYTES } from '@shared/constants'
 
-const HIGHLIGHT_CLASS = 'birdbrain-selector-highlight'
-// Randomize style container ID to prevent fingerprinting
-const STYLE_CONTAINER_ID = `birdbrain-styles-${Math.random().toString(36).slice(2, 11)}`
+// The name the matches are registered under in the page's `CSS.highlights`. removeInjectedBirdbrainUi
+// in captureHygiene.ts deletes it, and the app's count of Birdbrain nodes in companionCapture.ts
+// looks for it, each by its own copy of this text.
+const HIGHLIGHT_NAME = 'birdbrain-selector-highlight'
 
+// A highlight takes no padding, border or radius. The text is black because the browser's own style
+// for <mark>, which the matches were wrapped in before, made it so.
 const HIGHLIGHT_STYLES = `
-  .${HIGHLIGHT_CLASS} {
-    background: rgba(251, 191, 36, 0.35) !important;
-    border-bottom: 2px solid #f59e0b !important;
-    padding: 1px 2px !important;
-    border-radius: 2px !important;
+  ::highlight(${HIGHLIGHT_NAME}) {
+    background-color: rgba(251, 191, 36, 0.35);
+    color: MarkText;
+    text-decoration: underline 2px #f59e0b;
+    text-decoration-skip-ink: none;
+    text-underline-offset: 0.2em;
   }
 `
-
-let shadowRoot: ShadowRoot | null = null
-let stylesInjected = false
-
-function injectHighlightStyles(): void {
-  if (stylesInjected) return
-
-  // Create shadow host if not exists
-  let host = document.getElementById(STYLE_CONTAINER_ID) as HTMLElement | null
-  if (!host) {
-    host = document.createElement('div')
-    host.id = STYLE_CONTAINER_ID
-    host.style.display = 'none'
-    shadowRoot = host.attachShadow({ mode: 'closed' })
-    document.body.appendChild(host)
-  }
-
-  if (!shadowRoot) {
-    shadowRoot = host.shadowRoot
-  }
-
-  // Inject styles into shadow DOM
-  if (shadowRoot) {
-    const style = document.createElement('style')
-    style.textContent = HIGHLIGHT_STYLES
-    shadowRoot.appendChild(style)
-  }
-
-  // Also inject into main document for highlighting (mark elements)
-  // but without the fingerprintable ID
-  const mainStyle = document.createElement('style')
-  mainStyle.textContent = HIGHLIGHT_STYLES
-  mainStyle.dataset.birdbrainHighlight = 'true'
-  document.head.appendChild(mainStyle)
-
-  stylesInjected = true
-}
-
-function removeHighlightStyles(): void {
-  // Remove shadow host
-  const host = document.getElementById(STYLE_CONTAINER_ID)
-  if (host) host.remove()
-  shadowRoot = null
-
-  // Remove main document styles
-  const styles = document.querySelectorAll('style[data-birdbrain-highlight="true"]')
-  styles.forEach((s) => s.remove())
-
-  stylesInjected = false
-}
 
 function extractContext(text: string, index: number, matchLength: number): string {
   const contextRadius = 50
@@ -107,9 +61,8 @@ function matchSelectors(
           const re = new RegExp(selector.pattern, 'gi')
           let match: RegExpExecArray | null
           while ((match = re.exec(text)) !== null) {
-            // An empty match names nothing on the page, and highlightMatches
-            // would search for its empty text without end. exec does not move
-            // past one by itself, so step over it.
+            // An empty match names nothing on the page. exec does not move past
+            // one by itself, so step over it.
             if (match[0].length === 0) {
               re.lastIndex++
               continue
@@ -154,27 +107,20 @@ function matchSelectors(
 function highlightMatches(matches: SelectorMatchInfo[]): void {
   if (matches.length === 0) return
 
-  injectHighlightStyles()
+  const matchStrings = new Set(matches.map((m) => m.matchText.toLowerCase()))
+  // A plain Selector can match past the end of a text that is longer in lower case, which leaves its
+  // match text empty. The search below would never end on that.
+  matchStrings.delete('')
 
-  // Collect unique match strings with their metadata
-  const matchStrings = new Map<string, SelectorMatchInfo[]>()
-  for (const m of matches) {
-    const key = m.matchText.toLowerCase()
-    if (!matchStrings.has(key)) matchStrings.set(key, [])
-    matchStrings.get(key)!.push(m)
-  }
-
-  // Walk text nodes and wrap matches
+  // Walk text nodes and mark matches. The marks are ranges over the page's own text nodes: a script
+  // of the page may hold those nodes and write to them later, so they are never replaced or split.
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      // Skip script/style/our own elements
+      // Skip script/style
       const parent = node.parentElement
       if (!parent) return NodeFilter.FILTER_REJECT
       const tag = parent.tagName
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') {
-        return NodeFilter.FILTER_REJECT
-      }
-      if (parent.classList.contains(HIGHLIGHT_CLASS)) {
         return NodeFilter.FILTER_REJECT
       }
       return NodeFilter.FILTER_ACCEPT
@@ -187,35 +133,22 @@ function highlightMatches(matches: SelectorMatchInfo[]): void {
     textNodes.push(node as Text)
   }
 
+  const highlight = new Highlight()
   for (const textNode of textNodes) {
     const text = textNode.textContent || ''
     if (!text.trim()) continue
 
     const lowerText = text.toLowerCase()
-    let hasMatch = false
-    for (const key of matchStrings.keys()) {
-      if (lowerText.includes(key)) {
-        hasMatch = true
-        break
-      }
-    }
-    if (!hasMatch) continue
 
     // Build list of match ranges in this text node
-    const ranges: Array<{ start: number; end: number; matchIndex: number }> = []
-    for (const [key, matchList] of matchStrings) {
+    const ranges: Array<{ start: number; end: number }> = []
+    for (const key of matchStrings) {
       let pos = 0
       while ((pos = lowerText.indexOf(key, pos)) !== -1) {
-        ranges.push({
-          start: pos,
-          end: pos + key.length,
-          matchIndex: matchList[0].index
-        })
+        ranges.push({ start: pos, end: pos + key.length })
         pos += key.length
       }
     }
-
-    if (ranges.length === 0) continue
 
     // Sort ranges and handle overlaps (keep first)
     ranges.sort((a, b) => a.start - b.start)
@@ -226,43 +159,27 @@ function highlightMatches(matches: SelectorMatchInfo[]): void {
       }
     }
 
-    // Replace text node with highlighted fragments
-    const fragment = document.createDocumentFragment()
-    let lastEnd = 0
-
     for (const r of merged) {
-      if (r.start > lastEnd) {
-        fragment.appendChild(document.createTextNode(text.slice(lastEnd, r.start)))
-      }
-      const mark = document.createElement('mark')
-      mark.className = HIGHLIGHT_CLASS
-      mark.dataset.matchIndex = String(r.matchIndex)
-      mark.textContent = text.slice(r.start, r.end)
-      mark.style.cursor = 'pointer'
-      mark.addEventListener('click', () => {})
-      fragment.appendChild(mark)
-      lastEnd = r.end
+      // Lower case can be longer than the text itself, and a range past the end throws.
+      const range = document.createRange()
+      range.setStart(textNode, Math.min(r.start, text.length))
+      range.setEnd(textNode, Math.min(r.end, text.length))
+      highlight.add(range)
     }
-
-    if (lastEnd < text.length) {
-      fragment.appendChild(document.createTextNode(text.slice(lastEnd)))
-    }
-
-    textNode.parentNode?.replaceChild(fragment, textNode)
   }
+
+  const style = document.createElement('style')
+  style.textContent = HIGHLIGHT_STYLES
+  style.dataset.birdbrainHighlight = 'true'
+  document.head.appendChild(style)
+  CSS.highlights.set(HIGHLIGHT_NAME, highlight)
 }
 
 function removeHighlights(): void {
-  const marks = document.querySelectorAll(`mark.${HIGHLIGHT_CLASS}`)
-  marks.forEach((mark) => {
-    const parent = mark.parentNode
-    if (parent) {
-      const text = document.createTextNode(mark.textContent || '')
-      parent.replaceChild(text, mark)
-      parent.normalize()
-    }
-  })
-  removeHighlightStyles()
+  CSS.highlights.delete(HIGHLIGHT_NAME)
+  document
+    .querySelectorAll('style[data-birdbrain-highlight="true"]')
+    .forEach((style) => style.remove())
 }
 
 // Selector highlights are in-page UI: they tear down on the capture-suppression
@@ -659,7 +576,7 @@ const onMessage: MessageListener = (message, _sender, sendResponse) => {
   }
 
   // Capture hygiene (#379, #386): strip every injected Birdbrain node — toast
-  // host, highlight <mark> wrappers, highlight <style> elements — before the
+  // host, highlight <style> elements — and the highlights before the
   // background takes any frame. This removes what is injected at this moment;
   // keeping the page clean while frames are collected is the background's job
   // (it gates re-highlighting and toasts per tab). Any future in-page UI is

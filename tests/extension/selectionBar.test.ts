@@ -21,6 +21,7 @@ import {
 import type { SelectionActionResponse } from '@extension/messages'
 import { RETRO_MAX_CAPTURES } from '@shared/constants'
 import { SELECTION_QUOTE_MAX_LENGTH } from '@shared/selectionKind'
+import { installCustomHighlights } from './customHighlights'
 import { installTrustedInput, operatorClick, operatorMouseUp } from './trustedInput'
 
 type SendResponse = (response?: unknown) => void
@@ -141,6 +142,7 @@ beforeAll(async () => {
     }
     return {}
   })
+  installCustomHighlights()
   vi.stubGlobal('chrome', {
     runtime: {
       onMessage: { addListener: (fn: Listener) => listeners.push(fn) },

@@ -68,8 +68,8 @@ import type {
   ManifestSnapshot,
   SharedCaseSnapshot
 } from '@main/services/manifest'
-import { writeChunks, writeStoredZip } from '@main/services/zip'
-import { documentChunks, documentFile, readPackageFile } from '@main/services/packageFile'
+import { writeStoredZip } from '@main/services/zip'
+import { documentFile, readPackageFile } from '@main/services/packageFile'
 import { getTsaTrustBundle } from '@main/services/tsaTrust'
 import {
   buildTrustedTimeIndexFromEntries,
@@ -1110,11 +1110,6 @@ async function writeExport(
   }
 
   const workingCopy = options.exportClass === 'working-copy'
-  // A Working Copy has no standalone report to fall back to — its whole output
-  // is the marked zip — so any other format is a caller error, not a variant.
-  if (workingCopy && options.format !== 'zip') {
-    throw new Error('A Working Copy export is always a zip package')
-  }
 
   const caseData = caseRepo.getCase(caseId)
   if (!caseData) throw new Error(`Case not found: ${caseId}`)
@@ -1334,24 +1329,23 @@ async function writeExport(
     caseEntries
   )
   const chainIdOf = (id: string): string => chainNames.get(id)?.id ?? id
-  // Only a zip signs its selection; the documents may still use the inferred names (ADR-0059).
-  const signedSelection =
-    scoped && options.format === 'zip'
-      ? confirmedSelection(join(getStorageRoot(), caseId), manifest, sharedCase, [
-          ...captures.map(({ id, caseId: rowCaseId, title, url }) => ({
-            id,
-            caseId: rowCaseId,
-            name: title || url,
-            citation: data.exhibitCitationByCaptureId.get(id)
-          })),
-          ...scope.fileExhibits.map((exhibit) => ({
-            id: exhibit.id,
-            caseId: exhibit.caseId,
-            name: exhibit.name,
-            citation: cite(exhibit)
-          }))
-        ])
-      : undefined
+  // The entry signs confirmed ids; the documents may still use the inferred names (ADR-0059).
+  const signedSelection = scoped
+    ? confirmedSelection(join(getStorageRoot(), caseId), manifest, sharedCase, [
+        ...captures.map(({ id, caseId: rowCaseId, title, url }) => ({
+          id,
+          caseId: rowCaseId,
+          name: title || url,
+          citation: data.exhibitCitationByCaptureId.get(id)
+        })),
+        ...scope.fileExhibits.map((exhibit) => ({
+          id: exhibit.id,
+          caseId: exhibit.caseId,
+          name: exhibit.name,
+          citation: cite(exhibit)
+        }))
+      ])
+    : undefined
   // An exclusion names the Exhibit by the id its chain carries.
   const inScope = new Set([...captures, ...scope.fileExhibits].map(({ id }) => chainIdOf(id)))
   data.sharedCase = resolveExportSharedCase(sharedCase, (id) => inScope.has(id))
@@ -1376,19 +1370,16 @@ async function writeExport(
   // report reproduces, which comes from data.screenshots, filled only when it
   // is on.
   const contents = decidePackageContents({
-    form:
-      options.format !== 'zip'
-        ? { kind: 'report' }
-        : workingCopy
-          ? {
-              kind: 'working-copy',
-              pageArchives: options.include.captures,
-              pagesHeldBack: hidden,
-              // The copy the report would reproduce: annotation-burned when
-              // the option says so.
-              operatorScreenshots: data.screenshots
-            }
-          : { kind: 'evidence-package', screenshots: options.include.screenshots },
+    form: workingCopy
+      ? {
+          kind: 'working-copy',
+          pageArchives: options.include.captures,
+          pagesHeldBack: hidden,
+          // The copy the report would reproduce: annotation-burned when
+          // the option says so.
+          operatorScreenshots: data.screenshots
+        }
+      : { kind: 'evidence-package', screenshots: options.include.screenshots },
     entries: caseEntries,
     chainNames,
     captures,
@@ -1413,9 +1404,8 @@ async function writeExport(
           pageArchive: pageArchive?.path ?? null,
           screenshot: screenshot?.path ?? null,
           timestampToken: timestampTokenPath,
-          // Recorded regardless of format: the exhibit reproduces the image
-          // either way, so it must be able to label it with the digest of
-          // what it shows.
+          // The digest of the image the exhibit reproduces, so that the report
+          // can label the image with the digest of what it shows.
           screenshotDigest: screenshotDigests.get(capture.id) ?? screenshot?.sha256 ?? null
         }
       ]
@@ -1459,102 +1449,96 @@ async function writeExport(
     manifest.entries
   )
 
-  if (options.format === 'zip') {
-    const packageMeta: PackageMeta = {
-      caseNumber: caseData.caseNumber,
-      isDemo: caseData.isDemo,
-      purposeOrAuthority: options.purposeOrAuthority,
-      notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
-      pinNotesLeftOut,
-      pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
-      deletedCaptureIds: new Set(
-        (notes ?? []).flatMap(({ captureId }) =>
-          captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
-        )
+  const packageMeta: PackageMeta = {
+    caseNumber: caseData.caseNumber,
+    isDemo: caseData.isDemo,
+    purposeOrAuthority: options.purposeOrAuthority,
+    notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
+    pinNotesLeftOut,
+    pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
+    deletedCaptureIds: new Set(
+      (notes ?? []).flatMap(({ captureId }) =>
+        captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
       )
-    }
-    let zip: EvidenceZipResult
-    if (workingCopy) {
-      // No report, no certification: the Working Copy deliberately carries no
-      // evidentiary documents at all (#399, ADR-0010).
-      onProgress?.('Packaging working copy...', 90)
-      zip = buildWorkingCopyZip(caseId, data, packageMeta, contents)
-    } else {
-      onProgress?.('Generating report...', 80)
-      const report = documentFile(buildReportParts(data, options))
-      onProgress?.('Packaging evidence...', 90)
-      zip = buildEvidenceZip(caseId, data, report, manifest, sharedCase, packageMeta, contents)
-    }
-    const { entries, packageHash, verificationResult } = zip
-
-    // Record the export as a signed, hash-chained audit entry (#124) — for
-    // BOTH classes: a Working Copy extraction must not go silent on the audit
-    // trail, it is recorded and marked as one (#399). Ordering is deliberate:
-    // the entries (and thus packageHash) are built from the manifest tail
-    // BEFORE this append, so packageHash does not — and must not — cover this
-    // entry. The bundled manifest.jsonl copy therefore lags the live case
-    // manifest by exactly this one entry; the entry itself ships beside it as
-    // export-entry.json, so a reviewer can still reconcile the two files.
-    //
-    // Write-ahead + rollback (#398): the entry is appended BEFORE the zip is
-    // written so its signed line can be packaged. If the append throws, nothing
-    // has been written; if the zip write then fails, the manifest is truncated
-    // back to its anchor so it never records an export that produced no
-    // package. Everything between the snapshot read above and this append is
-    // synchronous, so the entry's prevHash is the bundled chain head — the link
-    // the verifier checks before trusting the entry's scope.
-    const caseDir = join(getStorageRoot(), caseId)
-    // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
-    // One that has a record and no directory has lost it: the export fails, rather than sign a new
-    // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
-    if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
-    initManifest(caseDir)
-    const appended = appendManifestEntry(caseDir, {
-      type: 'export',
-      caseId,
-      timestamp: data.exportTimestamp,
-      operatorId: data.installationId,
-      operatorName: data.operatorName,
-      toolVersion: resolveToolVersion(),
-      packageHash,
-      verificationResult,
-      // Omitted — never ''/[]/null — on case-scoped exports so their entries
-      // stay byte-identical to pre-scope ones (#398, ADR-0009).
-      //
-      // The list carries the Exhibit ids in scope, of every kind (#1156, D3):
-      // a Capture's Exhibit id IS its capture id, so the field's name, shape
-      // and meaning are unchanged and a capture-only selection produces the
-      // same entry it always did. It is the package's only signed statement of
-      // what it encloses, so an Exhibit left out has to be accounted for here
-      // or the verifier has nothing to read its absence from. Each id is the
-      // one the Exhibit's own entry carries, which is the id the verifier
-      // matches it against (#1657), and a confirmed one (ADR-0059).
-      ...(signedSelection ? { scope: 'selection' as const, captureIds: signedSelection } : {}),
-      // Omitted — never 'evidence'/null — on evidence exports, the same
-      // omit-when-absent discipline as `scope` (#399, ADR-0010).
-      ...(workingCopy ? { exportClass: 'working-copy' as const } : {})
-    })
-    try {
-      // The signed line itself, unshifted exactly like evidence.json: outside
-      // `artifacts` and outside packageHash, which was computed before the
-      // entry existed — covering it would be circular. This is the package's
-      // trusted statement of its own scope: the verifier checks its signature,
-      // its prevHash against the bundled chain head, and its recomputed
-      // entryHash before trusting captureIds (#398).
-      //
-      // Not shipped in a Working Copy: with no bundled manifest or signing key
-      // the line proves nothing there, and shipping evidence-shaped material
-      // in a non-evidentiary export is exactly what the class split forbids.
-      if (!workingCopy)
-        entries.unshift({ name: PACKAGE_ROOT_FILES.exportEntry, data: appended.line })
-      writeStoredZip(options.outputPath, entries)
-    } catch (err) {
-      rollbackManifestEntry(caseDir, appended.anchorBytes)
-      throw err
-    }
+    )
+  }
+  let zip: EvidenceZipResult
+  if (workingCopy) {
+    // No report, no certification: the Working Copy deliberately carries no
+    // evidentiary documents at all (#399, ADR-0010).
+    onProgress?.('Packaging working copy...', 90)
+    zip = buildWorkingCopyZip(caseId, data, packageMeta, contents)
   } else {
     onProgress?.('Generating report...', 80)
-    writeChunks(options.outputPath, documentChunks(buildReportParts(data, options)))
+    const report = documentFile(buildReportParts(data, options))
+    onProgress?.('Packaging evidence...', 90)
+    zip = buildEvidenceZip(caseId, data, report, manifest, sharedCase, packageMeta, contents)
+  }
+  const { entries, packageHash, verificationResult } = zip
+
+  // Record the export as a signed, hash-chained audit entry (#124) — for
+  // BOTH classes: a Working Copy extraction must not go silent on the audit
+  // trail, it is recorded and marked as one (#399). Ordering is deliberate:
+  // the entries (and thus packageHash) are built from the manifest tail
+  // BEFORE this append, so packageHash does not — and must not — cover this
+  // entry. The bundled manifest.jsonl copy therefore lags the live case
+  // manifest by exactly this one entry; the entry itself ships beside it as
+  // export-entry.json, so a reviewer can still reconcile the two files.
+  //
+  // Write-ahead + rollback (#398): the entry is appended BEFORE the zip is
+  // written so its signed line can be packaged. If the append throws, nothing
+  // has been written; if the zip write then fails, the manifest is truncated
+  // back to its anchor so it never records an export that produced no
+  // package. Everything between the snapshot read above and this append is
+  // synchronous, so the entry's prevHash is the bundled chain head — the link
+  // the verifier checks before trusting the entry's scope.
+  const caseDir = join(getStorageRoot(), caseId)
+  // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
+  // One that has a record and no directory has lost it: the export fails, rather than sign a new
+  // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
+  if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
+  initManifest(caseDir)
+  const appended = appendManifestEntry(caseDir, {
+    type: 'export',
+    caseId,
+    timestamp: data.exportTimestamp,
+    operatorId: data.installationId,
+    operatorName: data.operatorName,
+    toolVersion: resolveToolVersion(),
+    packageHash,
+    verificationResult,
+    // Omitted — never ''/[]/null — on case-scoped exports so their entries
+    // stay byte-identical to pre-scope ones (#398, ADR-0009).
+    //
+    // The list carries the Exhibit ids in scope, of every kind (#1156, D3):
+    // a Capture's Exhibit id IS its capture id, so the field's name, shape
+    // and meaning are unchanged and a capture-only selection produces the
+    // same entry it always did. It is the package's only signed statement of
+    // what it encloses, so an Exhibit left out has to be accounted for here
+    // or the verifier has nothing to read its absence from. Each id is the
+    // one the Exhibit's own entry carries, which is the id the verifier
+    // matches it against (#1657), and a confirmed one (ADR-0059).
+    ...(signedSelection ? { scope: 'selection' as const, captureIds: signedSelection } : {}),
+    // Omitted — never 'evidence'/null — on evidence exports, the same
+    // omit-when-absent discipline as `scope` (#399, ADR-0010).
+    ...(workingCopy ? { exportClass: 'working-copy' as const } : {})
+  })
+  try {
+    // The signed line itself, unshifted exactly like evidence.json: outside
+    // `artifacts` and outside packageHash, which was computed before the
+    // entry existed — covering it would be circular. This is the package's
+    // trusted statement of its own scope: the verifier checks its signature,
+    // its prevHash against the bundled chain head, and its recomputed
+    // entryHash before trusting captureIds (#398).
+    //
+    // Not shipped in a Working Copy: with no bundled manifest or signing key
+    // the line proves nothing there, and shipping evidence-shaped material
+    // in a non-evidentiary export is exactly what the class split forbids.
+    if (!workingCopy) entries.unshift({ name: PACKAGE_ROOT_FILES.exportEntry, data: appended.line })
+    writeStoredZip(options.outputPath, entries)
+  } catch (err) {
+    rollbackManifestEntry(caseDir, appended.anchorBytes)
+    throw err
   }
   onProgress?.('Complete', 100)
 }
@@ -1786,7 +1770,7 @@ async function verifyFileExhibits(
  * WORKING-COPY.json in a Working Copy.
  */
 function describeDerivedFiles(decided: readonly DerivedFileContents[]): ExportDerivedFile[] {
-  return decided.map(({ file, verification, anchoring, enclosed }) => ({
+  return decided.map(({ file, anchoring, enclosed }) => ({
     id: file.id,
     derivation: file.derivation,
     toolVersion: file.toolVersion,
@@ -1794,8 +1778,7 @@ function describeDerivedFiles(decided: readonly DerivedFileContents[]): ExportDe
     storedPath: file.path,
     anchoring,
     packagedPath: enclosed?.path ?? null,
-    manifestIndex: file.manifestSeq,
-    ...(verification !== undefined ? { verification } : {})
+    manifestIndex: file.manifestSeq
   }))
 }
 

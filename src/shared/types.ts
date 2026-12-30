@@ -1727,7 +1727,7 @@ export const EXPORT_CLASSES = ['evidence', 'working-copy'] as const
 export type ExportClass = (typeof EXPORT_CLASSES)[number]
 
 export interface ExportOptions {
-  format: 'html' | 'pdf' | 'zip'
+  format: 'zip'
   exportClass: ExportClass
   include: {
     captures: boolean

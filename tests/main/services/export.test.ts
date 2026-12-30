@@ -219,6 +219,9 @@ function readStoredZipEntries(path: string): Map<string, Buffer> {
   return entries
 }
 
+const packagedReport = (path: string): string =>
+  readStoredZipEntries(path).get('report.html')!.toString('utf-8')
+
 async function ingest(
   caseId: string,
   payload: string,
@@ -389,9 +392,9 @@ describe('export', () => {
       'Test Page'
     )
 
-    const outputPath = join(tempDir, 'report.html')
+    const outputPath = join(tempDir, 'report.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -406,7 +409,7 @@ describe('export', () => {
     await generateReport(caseId, options, captureLifecycle)
     expect(existsSync(outputPath)).toBe(true)
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toContain('Export Test Case')
     // The Operator is the only signer vocabulary (#399): the report names the
     // operator from settings, and the Investigator vestige is gone.
@@ -495,42 +498,37 @@ describe('export', () => {
     // document can be missed across a line break. The tags stay, so the markup is pinned too.
     const fold = (html: string): string => html.replace(/\s+/g, ' ').trim()
 
-    for (const format of ['zip', 'html'] as const) {
-      const outputPath = join(tempDir, `self-test-cause.${format}`)
-      await generateReport(
-        caseId,
-        {
-          format,
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: true,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
+    const outputPath = join(tempDir, 'self-test-cause.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
         },
-        captureLifecycle
-      )
-      const report =
-        format === 'zip'
-          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-          : readFileSync(outputPath, 'utf-8')
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+    const report = packagedReport(outputPath)
 
-      const causes = [...report.matchAll(/<p>([\s\S]*?)<\/p>/g)]
-        .map((match) => fold(match[1]))
-        .filter((html) => html.startsWith('The known cause'))
-      expect(causes, format).toEqual([
-        "The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in " +
-          'earlier versions could leave a <code>capture</code> entry with no matching ' +
-          "<code>deletion</code> entry. The self-test no longer writes to an investigator's case. " +
-          'The entries it left carry the URL <code>birdbrain://pipeline-test</code>. An entry with ' +
-          'any other URL is not accounted for by that explanation and should be treated as a gap.'
-      ])
-      expect(fold(report), format).not.toContain('versions before')
-      expect(fold(report), format).not.toContain('this fix')
-    }
+    const causes = [...report.matchAll(/<p>([\s\S]*?)<\/p>/g)]
+      .map((match) => fold(match[1]))
+      .filter((html) => html.startsWith('The known cause'))
+    expect(causes).toEqual([
+      "The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in " +
+        'earlier versions could leave a <code>capture</code> entry with no matching ' +
+        "<code>deletion</code> entry. The self-test no longer writes to an investigator's case. " +
+        'The entries it left carry the URL <code>birdbrain://pipeline-test</code>. An entry with ' +
+        'any other URL is not accounted for by that explanation and should be treated as a gap.'
+    ])
+    expect(fold(report)).not.toContain('versions before')
+    expect(fold(report)).not.toContain('this fix')
   })
 
   it('does not report a chain capture that carries a matching deletion entry', async () => {
@@ -1266,11 +1264,11 @@ describe('export', () => {
     expect(stored).toHaveLength(2)
 
     const network = vi.spyOn(globalThis, 'fetch')
-    const outputPath = join(tempDir, 'mismatched-pin.html')
+    const outputPath = join(tempDir, 'mismatched-pin.zip')
     await generateReport(
       newCaseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -1285,7 +1283,7 @@ describe('export', () => {
     )
     const requests = network.mock.calls.length
     network.mockRestore()
-    const report = readFileSync(outputPath, 'utf-8')
+    const report = packagedReport(outputPath)
 
     expect(report).toContain('The operator pinned 1 archive.org snapshot of this URL')
     const apart = report.indexOf('references not shown to be of the captured URL')
@@ -1329,11 +1327,11 @@ describe('export', () => {
 
     const perCapture = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
     const perCase = vi.spyOn(waybackRefRepo, 'listWaybackRefsForCase')
-    const outputPath = join(tempDir, 'wayback-order.html')
+    const outputPath = join(tempDir, 'wayback-order.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -1347,9 +1345,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const exhibits = readFileSync(outputPath, 'utf-8')
-      .split('<section class="sheet exhibit">')
-      .slice(1)
+    const exhibits = packagedReport(outputPath).split('<section class="sheet exhibit">').slice(1)
     expect(exhibits).toHaveLength(2)
     const pinsOn = (url: string): string[] => {
       const own = exhibits.filter((html) => html.includes(`<p class="exhibit-url mono">${url}</p>`))
@@ -1444,47 +1440,6 @@ describe('export', () => {
     })
   })
 
-  it('states the selection scope in a standalone HTML export without package-only copy', async () => {
-    const { capture: selected } = await ingest(
-      caseId,
-      '<html><body>Selected</body></html>',
-      'https://example.com/selected',
-      'Selected'
-    )
-    await ingest(
-      caseId,
-      '<html><body>Unselected</body></html>',
-      'https://example.com/unselected',
-      'Unselected'
-    )
-
-    const outputPath = join(tempDir, 'selection-report.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath,
-        captureIds: [selected.id]
-      },
-      captureLifecycle
-    )
-
-    const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('Selection-scoped export')
-    expect(html).toContain('1 of the')
-    // A standalone report encloses nothing, so the packaged-manifest sentence
-    // (and its export-entry.json reference) must not appear.
-    expect(html).not.toContain('export-entry.json')
-  })
-
   it('rejects a selection naming captures the case does not hold', async () => {
     await ingest(caseId, '<html><body>Only capture</body></html>', 'https://example.com', 'Only')
 
@@ -1535,7 +1490,7 @@ describe('export', () => {
   })
 
   // ADR-0059, rule 3: a Capture with no Manifest Entry has no confirmed id, so a selection that
-  // includes one refuses before anything is written. A standalone report signs no list.
+  // includes one refuses before anything is written.
   it('refuses a selection that includes a Capture with no Manifest Entry', async () => {
     const { capture: anchored } = await ingest(caseId, '<html><body>Anchored</body></html>')
     const legacy = insertCapture({
@@ -1547,8 +1502,8 @@ describe('export', () => {
     })
     const caseDir = join(tempDir, 'captures', caseId)
     const headBefore = getManifestHead(caseDir)
-    const options = (format: 'zip' | 'html', outputPath: string): ExportOptions => ({
-      format,
+    const options = (outputPath: string): ExportOptions => ({
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -1561,19 +1516,11 @@ describe('export', () => {
       captureIds: [anchored.id, legacy.id]
     })
 
-    const refused = generateReport(
-      caseId,
-      options('zip', join(tempDir, 'no.zip')),
-      captureLifecycle
-    )
+    const refused = generateReport(caseId, options(join(tempDir, 'no.zip')), captureLifecycle)
     await expect(refused).rejects.toThrow(UnconfirmedSelection)
     await expect(refused).rejects.toThrow(/stopped at "Legacy page" \(Exhibit 2\)/)
     expect(existsSync(join(tempDir, 'no.zip'))).toBe(false)
     expect(getManifestHead(caseDir)).toEqual(headBefore)
-
-    const report = join(tempDir, 'selection.html')
-    await generateReport(caseId, options('html', report), captureLifecycle)
-    expect(existsSync(report)).toBe(true)
   })
 
   it('signs a native selection under the ids its entries acquired', async () => {
@@ -2376,12 +2323,12 @@ describe('export', () => {
     return { linked, contentHash }
   }
 
-  async function htmlReport(name: string): Promise<string> {
+  async function reportFor(name: string): Promise<string> {
     const outputPath = join(tempDir, name)
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -2394,7 +2341,7 @@ describe('export', () => {
       },
       captureLifecycle
     )
-    return readFileSync(outputPath, 'utf-8')
+    return packagedReport(outputPath)
   }
 
   // ADR-0040: the report's link rows come from the signed entry, so a Settings -> Database
@@ -2408,7 +2355,7 @@ describe('export', () => {
     )
     expect(getCapture(linked.id)?.linkHref).toBe('http://forged.example/')
 
-    const report = await htmlReport('link-report.html')
+    const report = await reportFor('link-report.zip')
 
     expect(report).toContain('http://example.com/linked')
     expect(report).toContain(contentHash)
@@ -2430,7 +2377,7 @@ describe('export', () => {
     expect(tampered).toContain('e'.repeat(64))
     writeFileSync(manifestPath, tampered, 'utf-8')
 
-    const report = await htmlReport('link-tampered-chain.html')
+    const report = await reportFor('link-tampered-chain.zip')
 
     expect(report).toMatch(
       /<div class="rail-label">From a link in<\/div>\s*<div class="rail-value">not reported: the manifest chain did not verify<\/div>/
@@ -2443,9 +2390,9 @@ describe('export', () => {
   it('renders Trusted Time as a column orthogonal to integrity status', async () => {
     await ingest(caseId, '<html><body>Two axes</body></html>', 'https://example.com', 'Axes')
 
-    const outputPath = join(tempDir, 'axes.html')
+    const outputPath = join(tempDir, 'axes.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -2458,7 +2405,7 @@ describe('export', () => {
     }
 
     await generateReport(caseId, options, captureLifecycle)
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
 
     // Integrity and trusted time are orthogonal: a freshly-captured (un-stamped)
     // capture matches its recorded hash AND is on a local clock carrying no token.
@@ -2628,11 +2575,11 @@ describe('export', () => {
       noneCaptureCount: 0
     })
 
-    const outputPath = join(tempDir, 'warning.html')
+    const outputPath = join(tempDir, 'warning.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -2646,7 +2593,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toMatch(/\d+ exhibits? without trusted time/)
     // Whitespace-tolerant: the sentence wraps across source lines in the
     // template literal, so the emitted HTML carries a newline mid-phrase.
@@ -2656,49 +2603,35 @@ describe('export', () => {
     expect(banner).toMatch(/gives\s+no\s+independent\s+corroboration\s+of\s+that\s+time/)
   })
 
-  it('names a package in the trusted-time banner only when the export is one (#1109)', async () => {
+  it('names the package in the trusted-time banner (#1109)', async () => {
     await ingest(caseId, '<html><body>Banner scope</body></html>', 'https://example.com', 'B')
-    const bannerOf = async (format: 'html' | 'zip'): Promise<string> => {
-      const outputPath = join(tempDir, `banner.${format}`)
-      await generateReport(
-        caseId,
-        {
-          format,
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: false,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
+    const outputPath = join(tempDir, 'banner.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: false,
+          notes: false,
+          annotations: 'none'
         },
-        captureLifecycle
-      )
-      const report =
-        format === 'zip'
-          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-          : readFileSync(outputPath, 'utf-8')
-      const [banner] = report.match(
-        /<div class="note"><p class="note-title">\d+ exhibits? without trusted time[\s\S]*?<\/div>/
-      )!
-      return banner
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+    const [banner] = packagedReport(outputPath).match(
+      /<div class="note"><p class="note-title">\d+ exhibits? without trusted time[\s\S]*?<\/div>/
+    )!
+
+    expect(
+      banner
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-    }
-
-    const standalone = await bannerOf('html')
-    expect(standalone).toBe(
-      '1 exhibit without trusted time 1 exhibit in this report carries no RFC 3161 token for its ' +
-        'Content Hash. For it, the recorded time is the one in the case record, which Birdbrain ' +
-        'takes from the clock of the computer that records an exhibit. This report gives no ' +
-        'independent corroboration of that time.'
-    )
-    expect(standalone).not.toMatch(/package/i)
-
-    expect(await bannerOf('zip')).toBe(
+    ).toBe(
       '1 exhibit without trusted time 1 exhibit in this package carries no RFC 3161 token for its ' +
         'Content Hash. For it, the recorded time is the one in the case record, which Birdbrain ' +
         'takes from the clock of the computer that records an exhibit. This report gives no ' +
@@ -2706,55 +2639,31 @@ describe('export', () => {
     )
   })
 
-  it('names a package and evidence.json in the index sheet only when the export is one (#2095)', async () => {
+  it('names evidence.json in the index sheet (#2095)', async () => {
     await ingest(caseId, '<html><body>Index scope</body></html>', 'https://example.com', 'I')
-    // Returns the note's raw markup; `text` reduces it to the words a reader sees.
-    const indexNoteOf = async (format: 'html' | 'pdf' | 'zip'): Promise<string> => {
-      const outputPath = join(tempDir, `index.${format}`)
-      await generateReport(
-        caseId,
-        {
-          format,
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: false,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
+    const outputPath = join(tempDir, 'index.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: false,
+          notes: false,
+          annotations: 'none'
         },
-        captureLifecycle
-      )
-      const report =
-        format === 'zip'
-          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-          : readFileSync(outputPath, 'utf-8')
-      const [, note] = report.match(
-        /<h2>Exhibit index and verification results<\/h2>\s*<div class="rule-medium"><\/div>\s*<p class="fine">([\s\S]*?)<\/p>/
-      )!
-      return note
-    }
-    const text = (note: string): string =>
-      note
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-
-    const standalone = text(await indexNoteOf('html'))
-    expect(standalone).toBe(
-      'Times are UTC. The digest column shows the first 16 hexadecimal characters of a ' +
-        '64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
-        "every exhibit is printed on that exhibit's page. Exhibit numbers are the ones the Case " +
-        'records. They are not positions in this table and can have gaps.'
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
     )
-    expect(standalone).not.toMatch(/package|evidence\.json/i)
-    // A PDF export writes the same single HTML file as an HTML export, with nothing beside it.
-    expect(text(await indexNoteOf('pdf'))).toBe(standalone)
+    const [, note] = packagedReport(outputPath).match(
+      /<h2>Exhibit index and verification results<\/h2>\s*<div class="rule-medium"><\/div>\s*<p class="fine">([\s\S]*?)<\/p>/
+    )!
 
     // Raw markup, so the package's note is pinned byte for byte.
-    expect(await indexNoteOf('zip')).toBe(
+    expect(note).toBe(
       'Times are UTC. The digest column shows the first 16 hexadecimal characters of a\n' +
         '  64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
         'every exhibit\n' +
@@ -3193,9 +3102,9 @@ describe('export', () => {
   it('generates report without optional sections', async () => {
     await ingest(caseId, 'payload', 'https://example.com', 'Minimal')
 
-    const outputPath = join(tempDir, 'minimal.html')
+    const outputPath = join(tempDir, 'minimal.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -3208,7 +3117,7 @@ describe('export', () => {
     }
 
     await generateReport(caseId, options, captureLifecycle)
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toContain('Export Test Case')
     // With no verification run, the report must decline to make an integrity
     // finding rather than silently reproducing a stale one.
@@ -3221,11 +3130,11 @@ describe('export', () => {
   it('escapes HTML in report output', async () => {
     await ingest(caseId, 'payload', 'https://example.com', '<script>alert("xss")</script>')
 
-    const outputPath = join(tempDir, 'escaped.html')
+    const outputPath = join(tempDir, 'escaped.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3239,7 +3148,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).not.toContain('<script>alert')
     expect(content).toContain('&lt;script&gt;')
   })
@@ -3274,9 +3183,9 @@ describe('export', () => {
       imageHeight: 100
     })
 
-    const outPath = join(tempDir, 'report.html')
+    const outPath = join(tempDir, 'report.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: true,
@@ -3289,7 +3198,7 @@ describe('export', () => {
     }
     await generateReport(c.id, options, captureLifecycle)
 
-    const html = readFileSync(outPath, 'utf-8')
+    const html = packagedReport(outPath)
     const match = html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)
     if (!match) throw new Error('No base64 image found in exported HTML')
     const buf = Buffer.from(match[1], 'base64')
@@ -3428,37 +3337,6 @@ describe('export', () => {
     }
   })
 
-  it('does not describe companion files for a standalone HTML export', async () => {
-    await ingest(caseId, '<html>standalone</html>')
-    const outputPath = join(tempDir, 'standalone.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath
-      },
-      captureLifecycle
-    )
-
-    const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('This is a standalone report, not an evidence package')
-    expect(html).toContain('These steps require an evidence package')
-    expect(html).not.toContain('lists every other file in this package')
-    // The verification steps still name pages/ generically — deliberately, so a
-    // reader knows what to request. What must not appear is a per-exhibit
-    // citation of a file this export did not write.
-    expect(html).not.toMatch(/pages\/[0-9a-f-]{36}\.mhtml/)
-    expect(html).not.toMatch(/timestamps\/[0-9a-f-]{36}\.tst/)
-  })
-
   it('discloses burned annotations when shapes exist but no pins do', async () => {
     const c = createCase({ name: 'Shapes only' })
     ensureCaseDir(c.id)
@@ -3491,11 +3369,11 @@ describe('export', () => {
       imageHeight: 50
     })
 
-    const outputPath = join(tempDir, 'shapes-only.html')
+    const outputPath = join(tempDir, 'shapes-only.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: true,
@@ -3509,7 +3387,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(html).toContain('This image differs from the original on purpose:')
     // The digest belongs to the unannotated original, not to the pixels shown,
     // and the caption must say so rather than inviting a false mismatch.
@@ -3519,6 +3397,7 @@ describe('export', () => {
 
   it('escapes an unparseable capture timestamp instead of emitting it as markup', async () => {
     const c = createCase({ name: 'Bad clock' })
+    ensureCaseDir(c.id)
     insertCapture({
       caseId: c.id,
       url: 'https://example.com',
@@ -3527,11 +3406,11 @@ describe('export', () => {
       timestamp: '<img src=x onerror=alert(1)>'
     })
 
-    const outputPath = join(tempDir, 'bad-timestamp.html')
+    const outputPath = join(tempDir, 'bad-timestamp.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3545,7 +3424,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(html).not.toContain('<img src=x')
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
   })
@@ -3554,11 +3433,11 @@ describe('export', () => {
 
   it('does not have the operator attest to a verification run that did not happen', async () => {
     await ingest(caseId, '<html>unverified</html>')
-    const outputPath = join(tempDir, 'no-verify.html')
+    const outputPath = join(tempDir, 'no-verify.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3572,7 +3451,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     // The signature block is the statement an operator signs; it must not claim
     // digests were recomputed when nothing recomputed them.
     expect(html).not.toMatch(/those produced by the tool at the verification run/)
@@ -3583,11 +3462,11 @@ describe('export', () => {
   it('scopes the signed statement to what the verification run recomputed (#1107)', async () => {
     await ingest(caseId, '<html>signed scope</html>')
     const statementOf = async (auditTrail: boolean): Promise<string> => {
-      const outputPath = join(tempDir, `statement-${auditTrail}.html`)
+      const outputPath = join(tempDir, `statement-${auditTrail}.zip`)
       await generateReport(
         caseId,
         {
-          format: 'html',
+          format: 'zip',
           include: {
             captures: true,
             screenshots: false,
@@ -3600,7 +3479,7 @@ describe('export', () => {
         },
         captureLifecycle
       )
-      const [, section] = readFileSync(outputPath, 'utf-8').match(
+      const [, section] = packagedReport(outputPath).match(
         /<h2>Operator statement<\/h2>([\s\S]*?)<\/section>/
       )!
       return section.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
@@ -3617,7 +3496,7 @@ describe('export', () => {
     expect(verified).not.toMatch(/counts|trusted|digest/i)
 
     expect(await statementOf(false)).toContain(
-      'I have not altered the captures or the manifest. No verification ' +
+      'I have not altered the captures, the manifest or the packaged artifacts. No verification ' +
         'was run for this export, so the digests reproduced here are those recorded for each ' +
         'capture rather than values recomputed from the stored bytes at the time of export, and ' +
         'I make no statement about whether the stored bytes still match them.'
@@ -3710,46 +3589,47 @@ describe('export', () => {
     })
   })
 
-  it('says why it names no head when the last line of the Manifest cannot be read', async () => {
-    await ingest(caseId, '<html>unreadable tail</html>')
-    const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
-    writeFileSync(manifestPath, `${readFileSync(manifestPath, 'utf-8')}not json\n`)
+  it.each(['evidence', 'working-copy'] as const)(
+    'writes no file of class %s when the last line of the Manifest cannot be read',
+    async (exportClass) => {
+      await ingest(caseId, '<html>unreadable tail</html>')
+      const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+      const unreadable = `${readFileSync(manifestPath, 'utf-8')}not json\n`
+      writeFileSync(manifestPath, unreadable)
+      const before = readdirSync(tempDir)
 
-    const outputPath = join(tempDir, 'unreadable-tail.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath
-      },
-      captureLifecycle
-    )
+      await expect(
+        generateReport(
+          caseId,
+          {
+            format: 'zip',
+            include: {
+              captures: true,
+              screenshots: false,
+              auditTrail: exportClass === 'evidence',
+              notes: false,
+              annotations: 'none'
+            },
+            exportClass,
+            outputPath: join(tempDir, 'unreadable-tail.zip')
+          },
+          captureLifecycle
+        )
+      ).rejects.toThrow('is not valid JSON')
 
-    const html = readFileSync(outputPath, 'utf-8')
-    // Once on the cover and once under "Manifest reference".
-    expect(
-      html.split(
-        'Not available: the Manifest holds no entry, or this export could not read its last line.'
-      )
-    ).toHaveLength(3)
-    expect(html).not.toContain('Head entry hash')
-  })
+      // Neither the zip nor the partial file it is written as.
+      expect(readdirSync(tempDir)).toEqual(before)
+      expect(readFileSync(manifestPath, 'utf-8')).toBe(unreadable)
+    }
+  )
 
   it('qualifies the attestation statement rather than claiming it for every capture', async () => {
     await ingest(caseId, '<html>scope</html>')
-    const outputPath = join(tempDir, 'scope.html')
+    const outputPath = join(tempDir, 'scope.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3763,9 +3643,9 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(html).toContain('Of each exhibit marked “Matches the recorded hash”')
-    expect(html).toMatch(/never for the captures described as a whole/)
+    expect(html).toMatch(/never for the package as a whole/)
     // The unconditional form claimed every capture rehashed, contradicting any
     // exhibit recorded as altered, absent or unverified.
     expect(html).not.toMatch(/That the stored bytes of each capture recompute/)
@@ -3777,11 +3657,11 @@ describe('export', () => {
     // cannot support. The exhibit must follow the manifest.
     setCaptureTrustedTime(capture.id, 'rfc3161')
 
-    const outputPath = join(tempDir, 'stale-mirror.html')
+    const outputPath = join(tempDir, 'stale-mirror.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3795,7 +3675,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     // A v2+ capture with no timestamp entry is 'pending' by the manifest, so
     // that is what the exhibit must state — not the mirror's 'rfc3161'.
     expect(html).toContain('Local clock — no RFC 3161 token')
@@ -3823,11 +3703,11 @@ describe('export', () => {
     })
     writeFileSync(defaultCaptureStore.artifactPaths(c.id, cap.id, 'png').abs, png)
 
-    const outputPath = join(tempDir, 'sidecar-drift.html')
+    const outputPath = join(tempDir, 'sidecar-drift.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: true,
@@ -3841,7 +3721,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     const actual = createHash('sha256').update(png).digest('hex')
     expect(html).toContain(`image SHA-256 ${actual}`)
     expect(html).toContain('no longer matches the digest recorded for it')
@@ -3986,34 +3866,6 @@ describe('export', () => {
 
       expect(limitsIn(report)).toEqual([])
       expect(certification).not.toContain('time limit')
-    })
-
-    it('sends the reader of a standalone report to a package for the check', async () => {
-      const first = await ingest(caseId, '<html>one</html>', 'https://example.com/1', 'Stamped')
-      stamp(first.capture.hash)
-      await ingest(caseId, '<html>two</html>', 'https://example.com/2', 'After')
-      const outputPath = join(tempDir, 'limit.html')
-      await generateReport(
-        caseId,
-        {
-          format: 'html',
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: false,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
-        },
-        captureLifecycle
-      )
-
-      expect(sheetOf(readFileSync(outputPath, 'utf-8'), 'After')).toContain(
-        `${sentence(1)} This report has not checked the authority's signature on that token; ` +
-          'VERIFY.md step 6d, in an Evidence Package exported from this Case, gives that check.'
-      )
     })
 
     // The read itself, over chains an export would refuse or cannot make here.
@@ -4328,11 +4180,11 @@ describe('export', () => {
       toolVersion: '0.1.0'
     })
 
-    const outputPath = join(tempDir, 'unnamed-tsa.html')
+    const outputPath = join(tempDir, 'unnamed-tsa.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -4346,7 +4198,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(exhibitSheets(html)).toContain(TRUSTED_TIME_LABELS.rfc3161)
     expect(html).toContain(
       `The retained token states, as the assertion of ${TRUSTED_TIME_UNNAMED_TSA}, that this ` +
@@ -4392,11 +4244,11 @@ describe('export', () => {
     deletePin(p1.id)
     deletePin(p2.id)
 
-    const outputPath = join(tempDir, 'pins.html')
+    const outputPath = join(tempDir, 'pins.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: true,
@@ -4410,7 +4262,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(legendRows(html).map(([number, , , note]) => [number, note])).toEqual([
       ['3', 'Third pin, first surviving entry.'],
       ['4', 'Fourth pin.']
@@ -4749,34 +4601,6 @@ describe('export', () => {
     })
   })
 
-  it('does not make package claims on the cover of a standalone export', async () => {
-    await ingest(caseId, '<html>cover</html>')
-    const outputPath = join(tempDir, 'cover-standalone.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath
-      },
-      captureLifecycle
-    )
-
-    const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('Captures described')
-    expect(html).not.toContain('Captures in package')
-    // No archive is emitted, so the cover must not tally archives as present.
-    expect(html).not.toContain('Page archive present')
-    expect(html).toContain('not enclosed with it')
-  })
-
   it('does not attest cover tallies to a verification run that did not happen', async () => {
     await ingest(caseId, '<html>tally</html>')
     const outputPath = join(tempDir, 'cover-noverify.zip')
@@ -4891,12 +4715,12 @@ describe('export', () => {
   it('generateReport throws when operator name is blank', async () => {
     updateSettings({ operatorName: '' })
     await ingest(caseId, '<html>test</html>')
-    const outputPath = join(tempDir, 'blocked.html')
+    const outputPath = join(tempDir, 'blocked.zip')
     await expect(
       generateReport(
         caseId,
         {
-          format: 'html',
+          format: 'zip',
           include: {
             captures: true,
             screenshots: false,
@@ -4915,12 +4739,12 @@ describe('export', () => {
   it('generateReport throws when operator name is whitespace-only', async () => {
     updateSettings({ operatorName: '   ' })
     await ingest(caseId, '<html>test</html>')
-    const outputPath = join(tempDir, 'blocked-ws.html')
+    const outputPath = join(tempDir, 'blocked-ws.zip')
     await expect(
       generateReport(
         caseId,
         {
-          format: 'html',
+          format: 'zip',
           include: {
             captures: true,
             screenshots: false,
@@ -4943,11 +4767,11 @@ describe('export', () => {
       operatorOrganization: 'Independent Research Group'
     })
     await ingest(caseId, '<html>test</html>')
-    const outputPath = join(tempDir, 'identity.html')
+    const outputPath = join(tempDir, 'identity.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -4961,7 +4785,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toContain('Alex Smith')
     expect(content).toContain('Researcher')
     expect(content).toContain('Independent Research Group')
@@ -5294,16 +5118,14 @@ describe('export', () => {
         'package built before export entries existed has none, and its index is bound to no signed ' +
         'statement.</p>'
       const caseDir = (): string => join(tempDir, 'captures', caseId)
-      const reportOf = async (format: 'zip' | 'html' = 'zip'): Promise<string> => {
-        const outputPath = join(tempDir, `package-hash.${format}`)
+      const reportOf = async (): Promise<string> => {
+        const outputPath = join(tempDir, 'package-hash.zip')
         await generateReport(
           caseId,
-          { format, include: EVIDENCE_INCLUDE, exportClass: 'evidence', outputPath },
+          { format: 'zip', include: EVIDENCE_INCLUDE, exportClass: 'evidence', outputPath },
           captureLifecycle
         )
-        return format === 'html'
-          ? readFileSync(outputPath, 'utf-8')
-          : readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
+        return packagedReport(outputPath)
       }
 
       it('names all three in the package of a Case that held no evidence', async () => {
@@ -5313,13 +5135,12 @@ describe('export', () => {
       })
 
       // The script and the written block compare the hash for that one package.
-      it.each<[string, () => unknown, ('zip' | 'html')?]>([
+      it.each<[string, () => unknown]>([
         [
           'the package of a Case with a Capture',
           () => ingest(caseId, '<html><body>Content</body></html>')
         ],
         ['the second package of a Case that held no evidence', () => reportOf()],
-        ['a report exported on its own', () => {}, 'html'],
         [
           'the package of a Case whose Capture no manifest records',
           async () => {
@@ -5331,9 +5152,9 @@ describe('export', () => {
           "the package of a Shared Case with nothing in the exporter's own chain",
           () => writeFileSync(join(caseDir(), memberChainPath('other-installation')), '')
         ]
-      ])('names only the Birdbrain verifier in %s', async (_, arrange, format) => {
+      ])('names only the Birdbrain verifier in %s', async (_, arrange) => {
         await arrange()
-        const report = await reportOf(format)
+        const report = await reportOf()
         expect(report).toContain(ONLY_BIRDBRAIN)
         expect(report).not.toContain('make this check too')
       })
@@ -5572,22 +5393,35 @@ describe('export', () => {
       expect(Object.prototype.hasOwnProperty.call(entry, 'exportClass')).toBe(false)
     })
 
-    it('rejects a Working Copy with a non-zip format', async () => {
-      await ingest(caseId, '<html><body>Content</body></html>')
+    it.each(['html', 'pdf'] as const)(
+      'writes a zip for a caller that still names the format %s (#846)',
+      async (format) => {
+        await ingest(caseId, '<html><body>Content</body></html>')
+        const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+        const before = readFileSync(manifestPath, 'utf-8')
+        const outputPath = join(tempDir, `named-${format}`)
 
-      await expect(
-        generateReport(
+        await generateReport(
           caseId,
           {
-            format: 'html',
-            include: { ...EVIDENCE_INCLUDE, auditTrail: false },
-            exportClass: 'working-copy',
-            outputPath: join(tempDir, 'wc.html')
+            // @ts-expect-error -- a Case export is always a zip
+            format,
+            include: EVIDENCE_INCLUDE,
+            exportClass: 'evidence',
+            outputPath
           },
           captureLifecycle
         )
-      ).rejects.toThrow(/working copy.*zip/i)
-    })
+
+        expect([...readStoredZipEntries(outputPath).keys()]).toEqual(
+          expect.arrayContaining(['report.html', 'evidence.json', 'export-entry.json'])
+        )
+        const after = readFileSync(manifestPath, 'utf-8')
+        expect(after.startsWith(before)).toBe(true)
+        const added = after.slice(before.length).trimEnd().split('\n')
+        expect(added.map((line) => JSON.parse(line).type)).toEqual(['export'])
+      }
+    )
 
     it('records caseNumber and isDemo in evidence.json and drops investigatorName', async () => {
       updateCase({ id: caseId, caseNumber: 'REF-9' })
@@ -6538,15 +6372,12 @@ describe('export', () => {
         toolVersion: '0.1.0'
       })
 
-      const reportOf = async (
-        format: 'html' | 'pdf' | 'zip',
-        auditTrail: boolean
-      ): Promise<string> => {
-        const outputPath = join(tempDir, `package-wording-${auditTrail}.${format}`)
+      const reportOf = async (auditTrail: boolean): Promise<string> => {
+        const outputPath = join(tempDir, `package-wording-${auditTrail}.zip`)
         await generateReport(
           fixture.caseId,
           {
-            format,
+            format: 'zip',
             include: {
               captures: true,
               screenshots: true,
@@ -6560,12 +6391,10 @@ describe('export', () => {
           },
           captureLifecycle
         )
-        const report =
-          format === 'zip'
-            ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-            : readFileSync(outputPath, 'utf-8')
         // The words a reader sees, so a sentence matches across the source's line breaks.
-        return report.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
+        return packagedReport(outputPath)
+          .replace(/<[^>]+>/g, '')
+          .replace(/\s+/g, ' ')
       }
       const packageSentences = [
         'never for the package as a whole',
@@ -6586,25 +6415,6 @@ describe('export', () => {
         'A different authority was configured when the package was built',
         'I have not altered the captures, the manifest or the packaged artifacts'
       ]
-      const standaloneSentences = [
-        'never for the captures described as a whole',
-        'an exhibit the chain records and this report does not describe',
-        'The chain claims captures this case does not hold',
-        'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
-          'chain and the case therefore disagree',
-        'The original is held by the tool.',
-        'this exhibit holds no copy of it: this report states what was recorded when the ' +
-          'reference was pinned.',
-        'the signature verifies. VERIFY.md, in an Evidence Package exported from this Case, ' +
-          'gives the check and the key to use.',
-        'A reviewer holding an Evidence Package exported from this Case can repeat the checks ' +
-          "below with standard tools; that package's VERIFY.md gives the commands.",
-        'These steps require an evidence package',
-        'An exhibit absent from a package',
-        'configured when this report was generated',
-        'A different authority was configured when this report was generated',
-        'I have not altered the captures or the manifest'
-      ]
 
       const assertTrustWording = (report: string, label: string): void => {
         expect(report, label).toContain(
@@ -6623,25 +6433,10 @@ describe('export', () => {
       }
 
       // Both operator statements: one after a verification run and one without.
-      for (const [format, auditTrail] of [
-        ['html', true],
-        ['html', false],
-        ['pdf', true]
-      ] as const) {
-        const report = await reportOf(format, auditTrail)
-        const label = `${format}, verification ${auditTrail ? 'run' : 'not run'}`
-        for (const sentence of packageSentences) expect(report, label).not.toContain(sentence)
-        for (const sentence of standaloneSentences) expect(report, label).toContain(sentence)
-        assertTrustWording(report, label)
-        // "the package hash" is the field of an export entry, named in a general note.
-        expect(report, label).not.toMatch(/\b(?:this|the) (?:evidence )?package\b(?! hash)/i)
-        expect(report, label).not.toMatch(/\bpackaged\b/i)
-      }
       for (const auditTrail of [true, false]) {
-        const report = await reportOf('zip', auditTrail)
-        const label = `zip, verification ${auditTrail ? 'run' : 'not run'}`
+        const report = await reportOf(auditTrail)
+        const label = `verification ${auditTrail ? 'run' : 'not run'}`
         for (const sentence of packageSentences) expect(report, label).toContain(sentence)
-        for (const sentence of standaloneSentences) expect(report, label).not.toContain(sentence)
         assertTrustWording(report, label)
         // The unsigned documents are named before the alert on the missing trust anchor.
         const unsignedDocuments = report.indexOf('documents with no signed entry of their own')
@@ -6886,79 +6681,6 @@ describe('export', () => {
         )
       )
       expect(existsSync(join(tempDir, 'mixed-broken-chain-gone.zip'))).toBe(false)
-    })
-
-    it('says nothing about enclosure in a standalone HTML report', async () => {
-      // A standalone report assembles no package, so every derived file would
-      // otherwise land in the not-enclosed bucket and be described as a gap
-      // over bytes that are on disk and fine. Reached through the IPC handler
-      // rather than the dialog, which pins format: 'zip' today.
-      const outputPath = join(tempDir, 'standalone.html')
-      await generateReport(
-        fixture.caseId,
-        {
-          format: 'html',
-          include: {
-            captures: true,
-            screenshots: true,
-            auditTrail: true,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
-        },
-        captureLifecycle
-      )
-      const report = readFileSync(outputPath, 'utf-8')
-
-      expect(report).toContain('anchored in the chain by its own entry')
-      expect(report).toContain('the stored bytes recompute to the digest that entry records')
-      expect(report).toContain('This document was exported on its own')
-      // None of the package-only language, in either direction.
-      expect(report).not.toContain('could not be read and is not enclosed')
-      expect(report).not.toContain('is enclosed beside it')
-      expect(report).not.toContain('recorded but not anchored')
-      expect(report).not.toContain('evidence.json</code>, which indexes what this package')
-    })
-
-    it('discloses a lost derived file in a standalone HTML report', async () => {
-      // The chain state alone would leave the operator of a Case with a lost
-      // derived file untold that it is lost; the packaged report says so, and
-      // this one has no reason to be quieter.
-      const thumbnail = listDerivedFilesForCase(fixture.caseId).find(
-        (file) => file.exhibitId === fixture.captureId
-      )!
-      rmSync(join(tempDir, 'captures', thumbnail.path))
-
-      const outputPath = join(tempDir, 'standalone-lost.html')
-      await generateReport(
-        fixture.caseId,
-        {
-          format: 'html',
-          include: {
-            captures: true,
-            screenshots: true,
-            auditTrail: true,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
-        },
-        captureLifecycle
-      )
-      const report = readFileSync(outputPath, 'utf-8')
-
-      expect(report).toContain('the stored file could not be read')
-      expect(report).toContain('anchored in the chain by its own entry')
-      // The note's own sentence states that this document encloses nothing at
-      // all; what must not appear is a per-file enclosure finding, in either
-      // direction, since there is no package for one to be about.
-      expect(report).toContain('This document was exported on its own')
-      expect(report).not.toContain('could not be read and is not enclosed')
-      expect(report).not.toContain('is enclosed beside it')
-      expect(report).not.toContain('evidence.json</code>, which indexes what this package')
     })
 
     it('refuses the export when a capture artifact is present but unreadable', async () => {
@@ -7325,12 +7047,11 @@ describe('export', () => {
       options: Partial<Omit<ExportOptions, 'include'>> = {},
       include: Partial<ExportOptions['include']> = {}
     ): Promise<string> => {
-      const format = options.format ?? 'html'
-      const outputPath = join(outDir, `out.${format}`)
+      const outputPath = join(outDir, 'out.zip')
       await generateReport(
         fixture.caseId,
         {
-          format,
+          format: 'zip',
           include: {
             captures: true,
             screenshots: true,
@@ -7348,7 +7069,7 @@ describe('export', () => {
       return outputPath
     }
 
-    it('prints a stored label and freehand curve in the HTML report image', async () => {
+    it('prints a stored label and freehand curve in the report image', async () => {
       storeLayer(
         JSON.stringify([
           { kind: 'label', id: 't', text: 'A', size: 'S', color: '#ef4444', x: 0, y: 0 },
@@ -7361,7 +7082,7 @@ describe('export', () => {
           }
         ])
       )
-      const html = readFileSync(await exportLayer(), 'utf-8')
+      const html = packagedReport(await exportLayer())
       const image = Buffer.from(
         html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
         'base64'
@@ -7378,7 +7099,7 @@ describe('export', () => {
 
     it('burns a stored layer holding all five kinds into the report image', async () => {
       storeLayer(STORED_LAYER_JSON)
-      const html = readFileSync(await exportLayer(), 'utf-8')
+      const html = packagedReport(await exportLayer())
       const image = Buffer.from(
         html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
         'base64'
@@ -7416,10 +7137,8 @@ describe('export', () => {
     const rows = () => getDb().prepare('SELECT * FROM annotations').all()
 
     it.each<[string, Partial<ExportOptions>]>([
-      ['an HTML report', { format: 'html' }],
-      ['a PDF report', { format: 'pdf' }],
-      ['an Evidence Package', { format: 'zip' }],
-      ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }]
+      ['an Evidence Package', {}],
+      ['a Working Copy', { exportClass: 'working-copy' }]
     ])('stops %s on a kind it cannot draw, and leaves no file', async (_form, options) => {
       const stopped =
         'The export stopped at the Capture "Page" (Exhibit 1), and no file was written. ' +
@@ -7459,9 +7178,9 @@ describe('export', () => {
 
     it('exports without annotations, or without screenshots, whatever kinds a layer holds', async () => {
       storeLayer(UNKNOWN_KIND_LAYER)
-      const html = readFileSync(await exportLayer({}, { annotations: 'none' }), 'utf-8')
+      const html = packagedReport(await exportLayer({}, { annotations: 'none' }))
       expect(html).toMatch(/data:image\/png;base64,/)
-      expect(existsSync(await exportLayer({ format: 'zip' }, { screenshots: false }))).toBe(true)
+      expect(existsSync(await exportLayer({}, { screenshots: false }))).toBe(true)
     })
   })
 })

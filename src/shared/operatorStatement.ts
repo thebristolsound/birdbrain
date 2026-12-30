@@ -14,23 +14,15 @@ export interface StatementPiece {
 export interface OperatorStatementFacts {
   /** Whether the export verified at least one Exhibit. With none to verify, no run took place. */
   verificationRan: boolean
-  /** Whether the report is in an Evidence Package. One on its own encloses no artifacts. */
-  packaged: boolean
 }
 
 /**
  * The statement, in order. The line breaks and indents are the ones the report's bytes hold, so
  * they stay as they are; HTML folds them in both places.
  */
-export function operatorStatement({
-  verificationRan,
-  packaged
-}: OperatorStatementFacts): StatementPiece[] {
-  const altered = packaged
-    ? 'the captures, the manifest or the packaged artifacts'
-    : 'the captures or the manifest'
+export function operatorStatement({ verificationRan }: OperatorStatementFacts): StatementPiece[] {
   const opening = `I generated this report from the Birdbrain case identified on the cover. I have not altered
-  ${altered}`
+  the captures, the manifest or the packaged artifacts`
   if (verificationRan) {
     return [
       {

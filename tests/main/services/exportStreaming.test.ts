@@ -27,7 +27,6 @@ import {
 
 const EVIDENCE = { format: 'zip', exportClass: 'evidence' } as const
 const WORKING_COPY = { format: 'zip', exportClass: 'working-copy' } as const
-const HTML = { format: 'html', exportClass: 'evidence' } as const
 
 const PAGE_BYTES = 5 * PACKAGE_FILE_CHUNK_BYTES + 4321
 
@@ -103,10 +102,8 @@ describe('streamed export', () => {
   })
 
   const small = (n: number): Buffer => Buffer.from(`<html>${n}</html>`)
-  const withScreenshots = (
-    outputPath: string,
-    form: typeof EVIDENCE | typeof WORKING_COPY | typeof HTML
-  ) => streamedExportOptions(outputPath, { screenshots: true }, form)
+  const withScreenshots = (outputPath: string, form: typeof EVIDENCE | typeof WORKING_COPY) =>
+    streamedExportOptions(outputPath, { screenshots: true }, form)
   const manifestTypes = (): string[] =>
     manifest
       .readEntries(readFileSync(join(tempDir, 'captures', caseId, 'manifest.jsonl'), 'utf-8'))
@@ -122,18 +119,16 @@ describe('streamed export', () => {
       await ingestLargePage(caseId, n, small(n), bytes)
     }
     const zipPath = join(tempDir, 'shown.zip')
-    const htmlPath = join(tempDir, 'shown.html')
     await generateReport(caseId, withScreenshots(zipPath, EVIDENCE), lifecycle)
-    await generateReport(caseId, withScreenshots(htmlPath, HTML), lifecycle)
 
     const members = readStoredZip(readFileSync(zipPath))
     const packaged = members.get('report.html')!
-    for (const html of [packaged.toString('utf-8'), readFileSync(htmlPath, 'utf-8')]) {
-      const shown = [...html.matchAll(/data:image\/png;base64,([^"]*)"/g)].map(([, text]) => text)
-      expect(shown.length).toBe(3)
-      for (const bytes of screenshots) {
-        expect(shown.includes(bytes.toString('base64'))).toBe(true)
-      }
+    const shown = [...packaged.toString('utf-8').matchAll(/data:image\/png;base64,([^"]*)"/g)].map(
+      ([, text]) => text
+    )
+    expect(shown.length).toBe(3)
+    for (const bytes of screenshots) {
+      expect(shown.includes(bytes.toString('base64'))).toBe(true)
     }
     const { artifacts } = JSON.parse(members.get('evidence.json')!.toString('utf-8'))
     expect(artifacts).toContainEqual({
@@ -146,12 +141,13 @@ describe('streamed export', () => {
   it('counts an empty screenshot, skips a missing one, and shows an image for neither', async () => {
     await ingestLargePage(caseId, 0, small(0), Buffer.alloc(0))
     await ingestLargePage(caseId, 1, small(1))
-    const htmlPath = join(tempDir, 'empty.html')
-    const copyPath = join(tempDir, 'empty.zip')
-    await generateReport(caseId, withScreenshots(htmlPath, HTML), lifecycle)
+    const packagePath = join(tempDir, 'empty.zip')
+    const copyPath = join(tempDir, 'empty-copy.zip')
+    await generateReport(caseId, withScreenshots(packagePath, EVIDENCE), lifecycle)
     await generateReport(caseId, withScreenshots(copyPath, WORKING_COPY), lifecycle)
 
-    expect(readFileSync(htmlPath, 'utf-8')).not.toContain('data:image')
+    const report = readStoredZip(readFileSync(packagePath)).get('report.html')!.toString('utf-8')
+    expect(report).not.toContain('data:image')
     const copy = readStoredZip(readFileSync(copyPath))
     const marker = JSON.parse(copy.get('WORKING-COPY.json')!.toString('utf-8'))
     expect(marker.contents.screenshotCount).toBe(1)
@@ -163,8 +159,7 @@ describe('streamed export', () => {
 
   it.each([
     ['an Evidence Package', EVIDENCE],
-    ['a Working Copy', WORKING_COPY],
-    ['an HTML report', HTML]
+    ['a Working Copy', WORKING_COPY]
   ])('leaves the file at the chosen place as it was when %s stops part way', async (_, form) => {
     const captures: string[] = []
     for (const n of [0, 1]) {
@@ -172,25 +167,20 @@ describe('streamed export', () => {
       const { capture } = await ingestLargePage(caseId, n, small(n), bytes)
       captures.push(join(tempDir, 'captures', capture.screenshotPath!))
     }
-    const outputPath = join(tempDir, `stopped.${form.format}`)
+    const outputPath = join(tempDir, 'stopped.zip')
     writeFileSync(outputPath, 'an earlier export')
     // Runs after the export has hashed every screenshot. The change is in the last byte of the
     // second one, so the write has begun when it stops.
-    const change = (): void => {
+    const append = manifest.appendManifestEntry
+    vi.spyOn(manifest, 'appendManifestEntry').mockImplementation((...args) => {
       const changed = readFileSync(captures[1])
       changed[changed.length - 1] ^= 0xff
       writeFileSync(captures[1], changed)
-    }
-    const append = manifest.appendManifestEntry
-    vi.spyOn(manifest, 'appendManifestEntry').mockImplementation((...args) => {
-      change()
       return append(...args)
     })
 
     await expect(
-      generateReport(caseId, withScreenshots(outputPath, form), lifecycle, (step) => {
-        if (form === HTML && step === 'Generating report...') change()
-      })
+      generateReport(caseId, withScreenshots(outputPath, form), lifecycle)
     ).rejects.toThrow(`${captures[1]} changed on disk after the export first read it`)
 
     expect(readFileSync(outputPath, 'utf-8')).toBe('an earlier export')
@@ -252,12 +242,6 @@ describe('an image drawn for a streamed export', () => {
     })
     await expect(held.exportZip()).rejects.toThrow('The entry failed.')
     expect(during).toHaveLength(1)
-    expect(readdirSync(drawnDir)).toEqual([])
-  })
-
-  it('goes after an HTML report', async () => {
-    const html = await held.exportHtml()
-    expect((await pixelsOf(reportImages(html)[0]))(80, 80)).toEqual(BLACK)
     expect(readdirSync(drawnDir)).toEqual([])
   })
 })

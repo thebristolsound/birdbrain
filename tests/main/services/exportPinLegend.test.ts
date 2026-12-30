@@ -14,6 +14,7 @@ import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { deletePin, getAnnotations, saveAnnotations, upsertPin } from '@main/services/annotations'
 import { generateReport } from '@main/services/export'
+import { readStoredZip } from '@main/services/zipRead'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { legendRows } from '../../helpers/annotatedCase'
@@ -81,11 +82,11 @@ describe('the report around a removed pin', () => {
     saveAnnotations({ captureId, shapes, imageWidth: SIZE, imageHeight: SIZE })
 
   async function report() {
-    const outputPath = join(tempDir, 'report.html')
+    const outputPath = join(tempDir, 'package.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         exportClass: 'evidence',
         include: {
           captures: true,
@@ -98,7 +99,7 @@ describe('the report around a removed pin', () => {
       },
       lifecycle
     )
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = readStoredZip(readFileSync(outputPath)).get('report.html')!.toString('utf-8')
     const image = html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)" alt="Exhibit/)
     if (!image) throw new Error('no exhibit image in the report')
     const { data, info } = await sharp(Buffer.from(image[1], 'base64'))

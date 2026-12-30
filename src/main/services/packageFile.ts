@@ -50,7 +50,7 @@ function* base64ChunksOf(file: PackageFile): Generator<Buffer> {
 export type DocumentPart = string | PackageFile
 
 /** The bytes of a document in order, one chunk of one file in memory at a time. */
-export function* documentChunks(parts: Iterable<DocumentPart>): Generator<Buffer> {
+function* documentChunks(parts: Iterable<DocumentPart>): Generator<Buffer> {
   for (const part of parts) {
     if (typeof part === 'string') yield Buffer.from(part, 'utf-8')
     else yield* base64ChunksOf(part)

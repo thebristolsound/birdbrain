@@ -466,16 +466,20 @@ describe('CapturesRoute', () => {
       title: `Page ${id}`,
       exhibitCitation: id.slice(3)
     }))
-    const showInList = (displayedCaptureIds: string[]) =>
+    const showInList = (displayedCaptureIds: string[] | null) =>
       useAppStore.setState({ displayedCaptureIds })
     const selected = () => useAppStore.getState().selectedCaptureId
 
     function dropFromList(ids: string[]) {
-      const shown = useAppStore.getState().displayedCaptureIds ?? []
-      showInList(shown.filter((id) => !ids.includes(id)))
+      const shown = useAppStore.getState().displayedCaptureIds
+      showInList(shown && shown.filter((id) => !ids.includes(id)))
     }
 
-    function renderFiltered(selectedId: string, shown = ['cap3', 'cap2', 'cap1']) {
+    function renderFiltered(
+      selectedId: string,
+      shown: string[] | null = ['cap3', 'cap2', 'cap1'],
+      captures = inCase
+    ) {
       const remove = vi.fn(async (id: string) => {
         dropFromList([id])
         return { deleted: true }
@@ -485,7 +489,7 @@ describe('CapturesRoute', () => {
         return cleanDeleteResult(captureIds)
       })
       fakeBridge({
-        captures: { list: vi.fn(async () => inCase), delete: remove, deleteMany },
+        captures: { list: vi.fn(async () => captures), delete: remove, deleteMany },
         settings: { get: vi.fn(async () => ({ detailsPanelCollapsed: false })) },
         launchedBrowser: { popOutState: vi.fn(async () => false) }
       })
@@ -503,16 +507,22 @@ describe('CapturesRoute', () => {
     it('names the Capture in the dialog, and keeps that name while the dialog closes', async () => {
       const remove = renderFiltered('cap2')
       const dialog = await openDelete()
-      expect(within(dialog).getByRole('heading').textContent).toBe(
-        'Delete "Page cap2" (Exhibit 2)?'
-      )
+      expect(within(dialog).getByRole('heading').textContent).toBe('Delete Exhibit 2, "Page cap2"?')
 
       fireEvent.click(within(dialog).getByText('Delete'))
 
       await waitFor(() => expect(selected()).not.toBe('cap2'))
       expect(remove).toHaveBeenCalledExactlyOnceWith('cap2')
       expect(dialog.isConnected).toBe(true)
-      expect(dialog.textContent).toContain('Delete "Page cap2" (Exhibit 2)?')
+      expect(dialog.textContent).toContain('Delete Exhibit 2, "Page cap2"?')
+    })
+
+    it('names a Capture with no title and no Exhibit Number by its address', async () => {
+      renderFiltered('bare', null, [{ ...capture, id: 'bare', title: '' }])
+
+      expect(within(await openDelete()).getByRole('heading').textContent).toBe(
+        `Delete "${capture.url}"?`
+      )
     })
 
     it.each([

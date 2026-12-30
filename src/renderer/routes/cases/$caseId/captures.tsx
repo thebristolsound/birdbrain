@@ -55,12 +55,19 @@ import { NO_OPERATOR_NAME } from '@shared/constants'
 import type { BatchDeleteOutcome, BatchDeleteResult } from '@shared/ipc'
 import type { Capture } from '@shared/types'
 
-// How the delete dialog and a refusal name a Capture: its title, and its Exhibit Number when it
-// has one.
+// How a refusal names a Capture: its title, and its Exhibit Number when it has one.
 function captureName(capture: Capture | undefined): string {
   if (!capture) return 'A capture'
   const citation = capture.exhibitCitation ? ` (Exhibit ${capture.exhibitCitation})` : ''
   return `"${capture.title || capture.url}"${citation}`
+}
+
+// The delete dialog's question. The Exhibit Number comes first, because the dialog cuts a long name
+// at its end and the number tells two Captures of one page apart.
+function deleteQuestion(capture: Capture | null): string {
+  if (!capture) return 'Delete Capture?'
+  const citation = capture.exhibitCitation ? `Exhibit ${capture.exhibitCitation}, ` : ''
+  return `Delete ${citation}"${capture.title || capture.url}"?`
 }
 
 // Why a delete keeps Captures whose ids no signed record of the case confirms (ADR-0059).
@@ -628,7 +635,7 @@ export function CapturesRoute() {
           <DialogHeader className="mb-2">
             {/* A title can be a whole page address: it wraps anywhere, up to four lines. */}
             <DialogTitle className="line-clamp-4 text-sm wrap-anywhere">
-              {selectedCapture ? `Delete ${captureName(selectedCapture)}?` : 'Delete Capture?'}
+              {deleteQuestion(selectedCapture)}
             </DialogTitle>
             <DialogDescription className="text-xs">
               <DeleteDisclosure count={1} />

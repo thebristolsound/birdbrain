@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Konva from 'konva'
-import type { AnnotationShape, AnnotationsBundle } from '@shared/types'
+import type { AnnotationPin, AnnotationShape, AnnotationsBundle } from '@shared/types'
 import type { SaveAnnotationsParams } from '@shared/ipc'
 import { ImageExhibitEditor, ImageTab } from '@renderer/components/data/ImageTab'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -61,12 +61,14 @@ const MALFORMED = [
 ] as AnnotationShape[]
 
 let layer: AnnotationShape[]
+let pins: AnnotationPin[]
 let under: string | null
 const save = vi.fn()
 
 beforeEach(() => {
   localStorage.clear()
   layer = []
+  pins = []
   under = null
   stubMatchMedia(true)
   stubResizeObserver()
@@ -114,7 +116,7 @@ beforeEach(() => {
       updatedAt: JSON.stringify(layer),
       updatedBy: null
     },
-    pins: [],
+    pins,
     deletedPins: []
   })
   save.mockReset().mockImplementation(async ({ shapes }: SaveAnnotationsParams) => {
@@ -315,6 +317,35 @@ describe('the Redaction tool on an image Exhibit (#1195)', () => {
     await waitFor(() => expect(layer).toEqual([]), { timeout: 3000 })
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     await stored(resized)
+  })
+
+  // The report prints no uploaded image, so the note must not name it.
+  it('says in the note of a pin under a box what a Working Copy does with the pin', async () => {
+    pins = [
+      {
+        id: 'pin-row',
+        captureId: 'img-a',
+        number: 1,
+        body: 'The gate',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z'
+      }
+    ]
+    const pin: AnnotationShape = {
+      kind: 'pin',
+      id: 'pin',
+      x: 120,
+      y: 220,
+      number: 1,
+      pinId: 'pin-row'
+    }
+    // Three: the badge on a covered pin has a slot of its own.
+    await openEditor([REDACTION, pin], 3)
+    press('v')
+    drag([[120, 220]], 'pin')
+    expect((await screen.findByTestId('pin-warning')).textContent).toBe(
+      'Under a Redaction. A Working Copy leaves out the pin and keeps its note.'
+    )
   })
 })
 

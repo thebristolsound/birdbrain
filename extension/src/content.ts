@@ -107,6 +107,13 @@ function matchSelectors(
           const re = new RegExp(selector.pattern, 'gi')
           let match: RegExpExecArray | null
           while ((match = re.exec(text)) !== null) {
+            // An empty match names nothing on the page, and highlightMatches
+            // would search for its empty text without end. exec does not move
+            // past one by itself, so step over it.
+            if (match[0].length === 0) {
+              re.lastIndex++
+              continue
+            }
             results.push({
               selectorId: selector.id,
               caseId: group.caseId,
@@ -116,8 +123,6 @@ function matchSelectors(
               context: extractContext(text, match.index, match[0].length),
               index: match.index
             })
-            // Prevent infinite loops on zero-length matches
-            if (match[0].length === 0) re.lastIndex++
           }
         } else {
           const lowerText = text.toLowerCase()

@@ -1313,8 +1313,8 @@ export const LOG_CODES = [
   // Cases. Logged once per Case until a walk of it succeeds again.
   'trustedTime.shared_case_walk_failed',
   // A Case's own `manifest.jsonl` exists but could not be read. The status rebuild at start and
-  // the retry loop's queue pass over that Case, whose stored trusted-time status stays as it was.
-  // Logged once per Case until it reads again.
+  // the retry loop's lists of uploaded Exhibits and sync receipts pass over that Case, whose
+  // stored trusted-time status stays as it was. Logged once per Case until it reads again.
   'trustedTime.local_chain_unreadable',
   // A <webview> was refused at attach because its partition or its src fell
   // outside the policy (#401). Both guests the app mounts are inside it, so this

@@ -62,11 +62,15 @@ describe('createPdfReader', () => {
   })
 
   it('stops a process that does not answer in time, says so, and reads the next PDF', async () => {
-    const { fork, children } = fakePdfFork(['hang'])
+    const { fork, children } = fakePdfFork(['hang', 'hang'])
     const client = createPdfReader({ entryPath: 'x', fork, timeoutMs: 20 })
     expect(await client.read(request)).toEqual({ status: 'timeout', seconds: 0.02 })
     expect(children[0].kills).toBe(1)
-    expect((await client.read(request)).status).toBe('read')
+
+    // Answered here: a real parse can take longer than the 20 ms.
+    const second = client.read(request)
+    children[1].emit('message', { ok: true, result: { status: 'damaged' } })
+    expect(await second).toEqual({ status: 'damaged' })
   })
 
   it('waits 60 seconds for an answer unless told otherwise', async () => {

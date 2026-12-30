@@ -68,8 +68,8 @@ import type {
   ManifestSnapshot,
   SharedCaseSnapshot
 } from '@main/services/manifest'
-import { writeChunks, writeStoredZip } from '@main/services/zip'
-import { documentChunks, documentFile, readPackageFile } from '@main/services/packageFile'
+import { writeStoredZip } from '@main/services/zip'
+import { documentFile, readPackageFile } from '@main/services/packageFile'
 import { getTsaTrustBundle } from '@main/services/tsaTrust'
 import {
   buildTrustedTimeIndexFromEntries,
@@ -1110,11 +1110,6 @@ async function writeExport(
   }
 
   const workingCopy = options.exportClass === 'working-copy'
-  // A Working Copy has no standalone report to fall back to — its whole output
-  // is the marked zip — so any other format is a caller error, not a variant.
-  if (workingCopy && options.format !== 'zip') {
-    throw new Error('A Working Copy export is always a zip package')
-  }
 
   const caseData = caseRepo.getCase(caseId)
   if (!caseData) throw new Error(`Case not found: ${caseId}`)
@@ -1334,24 +1329,23 @@ async function writeExport(
     caseEntries
   )
   const chainIdOf = (id: string): string => chainNames.get(id)?.id ?? id
-  // Only a zip signs its selection; the documents may still use the inferred names (ADR-0059).
-  const signedSelection =
-    scoped && options.format === 'zip'
-      ? confirmedSelection(join(getStorageRoot(), caseId), manifest, sharedCase, [
-          ...captures.map(({ id, caseId: rowCaseId, title, url }) => ({
-            id,
-            caseId: rowCaseId,
-            name: title || url,
-            citation: data.exhibitCitationByCaptureId.get(id)
-          })),
-          ...scope.fileExhibits.map((exhibit) => ({
-            id: exhibit.id,
-            caseId: exhibit.caseId,
-            name: exhibit.name,
-            citation: cite(exhibit)
-          }))
-        ])
-      : undefined
+  // The entry signs confirmed ids; the documents may still use the inferred names (ADR-0059).
+  const signedSelection = scoped
+    ? confirmedSelection(join(getStorageRoot(), caseId), manifest, sharedCase, [
+        ...captures.map(({ id, caseId: rowCaseId, title, url }) => ({
+          id,
+          caseId: rowCaseId,
+          name: title || url,
+          citation: data.exhibitCitationByCaptureId.get(id)
+        })),
+        ...scope.fileExhibits.map((exhibit) => ({
+          id: exhibit.id,
+          caseId: exhibit.caseId,
+          name: exhibit.name,
+          citation: cite(exhibit)
+        }))
+      ])
+    : undefined
   // An exclusion names the Exhibit by the id its chain carries.
   const inScope = new Set([...captures, ...scope.fileExhibits].map(({ id }) => chainIdOf(id)))
   data.sharedCase = resolveExportSharedCase(sharedCase, (id) => inScope.has(id))
@@ -1376,19 +1370,16 @@ async function writeExport(
   // report reproduces, which comes from data.screenshots, filled only when it
   // is on.
   const contents = decidePackageContents({
-    form:
-      options.format !== 'zip'
-        ? { kind: 'report' }
-        : workingCopy
-          ? {
-              kind: 'working-copy',
-              pageArchives: options.include.captures,
-              pagesHeldBack: hidden,
-              // The copy the report would reproduce: annotation-burned when
-              // the option says so.
-              operatorScreenshots: data.screenshots
-            }
-          : { kind: 'evidence-package', screenshots: options.include.screenshots },
+    form: workingCopy
+      ? {
+          kind: 'working-copy',
+          pageArchives: options.include.captures,
+          pagesHeldBack: hidden,
+          // The copy the report would reproduce: annotation-burned when
+          // the option says so.
+          operatorScreenshots: data.screenshots
+        }
+      : { kind: 'evidence-package', screenshots: options.include.screenshots },
     entries: caseEntries,
     chainNames,
     captures,
@@ -1413,9 +1404,8 @@ async function writeExport(
           pageArchive: pageArchive?.path ?? null,
           screenshot: screenshot?.path ?? null,
           timestampToken: timestampTokenPath,
-          // Recorded regardless of format: the exhibit reproduces the image
-          // either way, so it must be able to label it with the digest of
-          // what it shows.
+          // The digest of the image the exhibit reproduces, so that the report
+          // can label the image with the digest of what it shows.
           screenshotDigest: screenshotDigests.get(capture.id) ?? screenshot?.sha256 ?? null
         }
       ]
@@ -1459,7 +1449,7 @@ async function writeExport(
     manifest.entries
   )
 
-  if (options.format === 'zip') {
+  {
     const packageMeta: PackageMeta = {
       caseNumber: caseData.caseNumber,
       isDemo: caseData.isDemo,
@@ -1552,9 +1542,6 @@ async function writeExport(
       rollbackManifestEntry(caseDir, appended.anchorBytes)
       throw err
     }
-  } else {
-    onProgress?.('Generating report...', 80)
-    writeChunks(options.outputPath, documentChunks(buildReportParts(data, options)))
   }
   onProgress?.('Complete', 100)
 }
@@ -1786,7 +1773,7 @@ async function verifyFileExhibits(
  * WORKING-COPY.json in a Working Copy.
  */
 function describeDerivedFiles(decided: readonly DerivedFileContents[]): ExportDerivedFile[] {
-  return decided.map(({ file, verification, anchoring, enclosed }) => ({
+  return decided.map(({ file, anchoring, enclosed }) => ({
     id: file.id,
     derivation: file.derivation,
     toolVersion: file.toolVersion,
@@ -1794,8 +1781,7 @@ function describeDerivedFiles(decided: readonly DerivedFileContents[]): ExportDe
     storedPath: file.path,
     anchoring,
     packagedPath: enclosed?.path ?? null,
-    manifestIndex: file.manifestSeq,
-    ...(verification !== undefined ? { verification } : {})
+    manifestIndex: file.manifestSeq
   }))
 }
 

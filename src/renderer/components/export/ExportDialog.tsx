@@ -297,7 +297,6 @@ export function ExportDialog({
   startWithFiles = false,
   onClose
 }: ExportDialogProps) {
-  const format = 'zip' as const
   const [selection, setSelection] = useState<ExportSelection>(EXPORT_PRESETS.full.selection)
   // Files holds Selector matches, so it is offered for the whole Case and for one Selector.
   const filesOffered = selector !== undefined || selectedCaptureIds === undefined
@@ -499,7 +498,7 @@ export function ExportDialog({
     const outputPath = workingCopy ? `${safeName}_working_copy.zip` : `${safeName}_evidence.zip`
 
     const options: ExportOptions = {
-      format,
+      format: 'zip',
       exportClass: selection.exportClass,
       include: selection.include,
       ...(purposeOrAuthority.trim() ? { purposeOrAuthority: purposeOrAuthority.trim() } : {}),
@@ -1073,8 +1072,7 @@ function OperatorStatement({ preflight, preflightFailed, verifies }: OperatorSta
   if (!settings || !preflight) return null
 
   const pieces = operatorStatement({
-    verificationRan: verifies && preflight.holdsExhibits,
-    packaged: true
+    verificationRan: verifies && preflight.holdsExhibits
   })
   return (
     <section aria-labelledby={titleId} className="mb-3 space-y-1 text-xs text-text-secondary">

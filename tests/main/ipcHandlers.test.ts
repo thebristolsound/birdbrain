@@ -2747,12 +2747,12 @@ describe('ipcHandlers — export', () => {
 
     // Cancelled dialog → no report generated, and the result reports canceled.
     const canceled = expectOk<{ canceled: boolean; filePath?: string }>(
-      await invoke(IPC_CHANNELS.EXPORT_GENERATE, caseId, { format: 'html' })
+      await invoke(IPC_CHANNELS.EXPORT_GENERATE, caseId, { format: 'zip' })
     )
     expect(canceled).toEqual({ canceled: true })
     expect(generateReport).not.toHaveBeenCalled()
 
-    const target = join(userDataPath, 'report.html')
+    const target = join(userDataPath, 'evidence.zip')
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
     generateReport.mockResolvedValue(undefined)
     const done = expectOk<{ canceled: boolean; filePath?: string }>(

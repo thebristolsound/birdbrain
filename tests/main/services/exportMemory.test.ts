@@ -78,8 +78,7 @@ describe('streamed export memory', () => {
 
   onLinux.each([
     ['an Evidence Package', { format: 'zip', exportClass: 'evidence' }],
-    ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }],
-    ['an HTML report on its own', { format: 'html', exportClass: 'evidence' }]
+    ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }]
   ] as const)('holds a small part of the screenshots in memory for %s', async (_, form) => {
     // One buffer refilled for each Capture, so ingest leaves no screenshot in memory to be reused.
     const screenshot = Buffer.alloc(16 * MiB)

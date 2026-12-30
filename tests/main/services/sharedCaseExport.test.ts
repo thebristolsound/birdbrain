@@ -488,6 +488,8 @@ describe('Shared Case export, import and fork (#1511)', () => {
   // it was made in this Case, by this installation or by the peer. Sync brings a member's rows under
   // their own id.
   describe('the report of a Capture this Operator annotated', () => {
+    const PAGE = '<html>Page</html>'
+    const PAGE_HASH = createHash('sha256').update(PAGE).digest('hex')
     let captureId: string
 
     beforeEach(async () => {
@@ -495,13 +497,14 @@ describe('Shared Case export, import and fork (#1511)', () => {
         caseId,
         url: 'https://example.com/page',
         title: 'Page',
-        hash: 'a'.repeat(64),
+        hash: PAGE_HASH,
         timestamp: TIME,
         exhibitNumber: 9
       }).id
       const white = { r: 255, g: 255, b: 255 }
       const path = defaultCaptureStore.artifactPaths(caseId, captureId, 'png').abs
       mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(defaultCaptureStore.artifactPaths(caseId, captureId, 'mhtml').abs, PAGE)
       await sharp({ create: { width: 100, height: 100, channels: 3, background: white } })
         .png()
         .toFile(path)
@@ -521,8 +524,8 @@ describe('Shared Case export, import and fork (#1511)', () => {
         caseId,
         url: 'https://example.com/page',
         timestamp: TIME,
-        contentHash: 'a'.repeat(64),
-        sizeBytes: 1,
+        contentHash: PAGE_HASH,
+        sizeBytes: PAGE.length,
         ...by,
         schemaVersion: 2
       })
@@ -547,14 +550,16 @@ describe('Shared Case export, import and fork (#1511)', () => {
     const cases = Object.entries(replicas)
 
     async function namedAuthors(): Promise<string[]> {
-      const outputPath = join(tempDir, 'report.html')
+      const outputPath = join(tempDir, 'annotated.zip')
       const { include, ...rest } = options(outputPath)
       await generateReport(
         caseId,
-        { ...rest, format: 'html', include: { ...include, annotations: 'burned' } },
+        { ...rest, include: { ...include, annotations: 'burned' } },
         lifecycle
       )
-      return legendRows(readFileSync(outputPath, 'utf-8')).map(([, , author]) => author)
+      return legendRows(
+        readStoredZip(readFileSync(outputPath)).get('report.html')!.toString('utf-8')
+      ).map(([, , author]) => author)
     }
 
     // The roster rows hold this installation as Casey where it is the Owner, else as Robin.

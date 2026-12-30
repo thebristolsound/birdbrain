@@ -281,12 +281,11 @@ export async function annotatedCase() {
   }
 
   async function exportAs(options: Partial<ExportOptions> = {}): Promise<string> {
-    const format = options.format ?? 'html'
-    const outputPath = join(tempDir, `export-${++exported}.${format}`)
+    const outputPath = join(tempDir, `export-${++exported}.zip`)
     await generateReport(
       caseId,
       {
-        format,
+        format: 'zip',
         exportClass: 'evidence',
         include: {
           captures: true,
@@ -305,7 +304,7 @@ export async function annotatedCase() {
 
   /** Exports a zip, unpacks it, and has Package Verification read it. */
   async function exportZip(options: Partial<ExportOptions> = {}) {
-    const outputPath = await exportAs({ ...options, format: 'zip' })
+    const outputPath = await exportAs(options)
     const zip = readStoredZip(readFileSync(outputPath))
     const dir = `${outputPath}-unpacked`
     for (const [name, bytes] of zip) {
@@ -377,7 +376,9 @@ export async function annotatedCase() {
     save,
     exportAs,
     exportHtml: async (options: Partial<ExportOptions> = {}) =>
-      readFileSync(await exportAs({ ...options, format: 'html' }), 'utf-8'),
+      readStoredZip(readFileSync(await exportAs(options)))
+        .get('report.html')!
+        .toString('utf-8'),
     exportZip,
     arrive,
     // Adds each Capture's anchored thumbnail, as the app does when it starts.

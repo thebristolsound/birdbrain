@@ -54,10 +54,11 @@ export interface DerivedFileRestoration {
 
 /**
  * Inserts the database row of each signed Derived File that has none, as a crash between an entry
- * and its row leaves it (#2299), and answers with the paths it restored and the files it found lost. Only the chain the
- * Exhibit's author signed says what was derived from it, and only a file with the signed hash gets
- * a row. A reading that cannot be restored is logged and changes nothing. Captures are left out:
- * the thumbnail backfill restores theirs. Signs nothing and reads no report.
+ * and its row leaves it (#2299), and answers with the paths it restored and the files it found
+ * lost. Only the chain the Exhibit's author signed says what was derived from it, and only a file
+ * with the signed hash gets a row. A reading that cannot be restored is logged and changes nothing.
+ * Captures are left out: the thumbnail backfill restores the row of one whose file is there, and a
+ * lost thumbnail is not reported here. Signs nothing and reads no report.
  *
  * Synchronous, so an export can call it in the same turn as its final snapshot.
  */

@@ -1397,14 +1397,15 @@ async function writeExport(
   const chains = readCaseChains(join(getStorageRoot(), caseId))
   const { lost } = restoreDerivedFiles(caseId, scope.fileExhibits, defaultCaptureStore, chains)
   // No row stands for a lost file, so `decidePackageContents` would not miss it, and the package
-  // would lack a file its own chain requires.
+  // would lack a file its own chain requires. The marker of a Working Copy counts it.
   const [firstLost] = lost
   if (firstLost && !workingCopy) {
     const parent = scope.fileExhibits.find(({ id }) => id === firstLost.exhibitId)!
     throw new IpcFailure(
       `The export stopped at "${parent.name}" (Exhibit ${cite(parent)}), and no file was ` +
         `written. A signed record names a file read from it, ${firstLost.path}, which is missing ` +
-        'or has changed since. Leave this Exhibit out to export the others.'
+        'or has changed since. Put the original file back, or export a Working Copy, which leaves ' +
+        'it out.'
     )
   }
   const derivedByExhibitId = groupDerivedFiles(listDerivedFilesForCase(caseId))
@@ -1570,6 +1571,7 @@ async function writeExport(
     notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
     pinNotesLeftOut,
     pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
+    lostDerivedFileCount: lost.length,
     deletedCaptureIds: new Set(
       (notes ?? []).flatMap(({ captureId }) =>
         captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
@@ -1673,6 +1675,8 @@ interface PackageMeta {
   pinNotesLeftOut: number
   // The Captures whose saved page a Working Copy leaves out, by row id (#2615).
   pagesLeftOut: ReadonlySet<string>
+  // Signed Derived Files that have no row and no file with the signed bytes (#2299).
+  lostDerivedFileCount: number
   deletedCaptureIds: ReadonlySet<string>
 }
 
@@ -2567,6 +2571,7 @@ function buildWorkingCopyZip(
     )
   }
 
+  const counts = exhibitKindCounts(data)
   const marker = {
     exportClass: 'working-copy' as const,
     statement: WORKING_COPY_STATEMENT,
@@ -2597,7 +2602,8 @@ function buildWorkingCopyZip(
       captureCount: data.captures.length,
       screenshotCount: data.screenshots.size,
       noteCount: meta.notes?.length ?? 0,
-      ...exhibitKindCounts(data)
+      ...counts,
+      missingDerivedFileCount: counts.missingDerivedFileCount + meta.lostDerivedFileCount
     },
     captures: captureIndex,
     exhibits: exhibitIndex,

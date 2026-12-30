@@ -481,12 +481,17 @@ describe('recording a committed tool report (#2299)', () => {
       change(file)
       const signed = manifest()
       await expect(exportPackage()).rejects.toThrow(
-        'and no file was written. A signed record names a file read from it, ' +
-          `attachments/${basename(file)}, which is missing or has changed since.`
+        'The export stopped at "report.json" (Exhibit 1), and no file was written. A signed ' +
+          `record names a file read from it, attachments/${basename(file)}, which is missing or ` +
+          'has changed since. Put the original file back, or export a Working Copy, which leaves ' +
+          'it out.'
       )
       expect(manifest()).toBe(signed)
       expect(listDerivedFilesForCase(caseId)).toEqual([])
-      expect(packagedLists(await exportPackage({ exportClass: 'working-copy' }))).toEqual([])
+      const copy = await exportPackage({ exportClass: 'working-copy' })
+      expect(packagedLists(copy)).toEqual([])
+      const marker: unknown = JSON.parse(readFileSync(join(copy, 'WORKING-COPY.json'), 'utf-8'))
+      expect(marker).toMatchObject({ contents: { missingDerivedFileCount: 1 } })
       expect(verifyEvidencePackage(await exportPackage({ captureIds: [other] })).pass).toBe(true)
     })
 
@@ -514,7 +519,7 @@ describe('recording a committed tool report (#2299)', () => {
       signReading(id, change(other))
       const logged = vi.spyOn(logger, 'warn').mockReturnValue('')
       const row = getExhibit(id)!
-      expect(restoreDerivedFiles(caseId, [row]).restored).toEqual([])
+      expect(restoreDerivedFiles(caseId, [row])).toEqual({ restored: [], lost: [] })
       expect(listDerivedFilesForCase(caseId)).toEqual([])
       expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_unrecovered'])
       signReading(id)
@@ -530,6 +535,18 @@ describe('recording a committed tool report (#2299)', () => {
         'attachments/list.json'
       ])
       expect(listDerivedFilesForCase(caseId)).toMatchObject([{ manifestSeq: newest }])
+    })
+
+    it('does not call a file lost that an older entry matches', async () => {
+      const id = await commit()
+      writeFileSync(join(caseDir(), 'attachments', 'list.json'), RECORDS)
+      const older = signReading(id)
+      signReading(id, { outputHash: 'e'.repeat(64) })
+      expect(restoreDerivedFiles(caseId, [getExhibit(id)!])).toEqual({
+        restored: ['attachments/list.json'],
+        lost: []
+      })
+      expect(listDerivedFilesForCase(caseId)).toMatchObject([{ manifestSeq: older }])
     })
 
     it('puts no row back on a chain that does not verify', async () => {

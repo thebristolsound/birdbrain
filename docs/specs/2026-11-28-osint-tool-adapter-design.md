@@ -467,6 +467,9 @@ These limits apply:
   `decidePackageContents()` an Evidence Package refuses an unreadable anchored file with an
   existing row; Working Copy may omit it and report the failure. A missing row is not replaced
   with a fabricated row to force that refusal. An invalid chain adds no blanket refusal.
+  As built, an Evidence Package also stops when a signed file with no row is missing or altered,
+  because the package would lack a file that its own chain requires and would fail verification.
+  A Working Copy is written without the file and counts it as missing.
   This preserves existing refusal and failure reporting, rather than promising every failed
   recovery produces a package. Any package written retains its captured chain for verification.
   A snapshot taken while sync has received an entry but not its file can still report a

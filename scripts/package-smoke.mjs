@@ -67,8 +67,12 @@ const ANSWER_MS = 10_000
 // From the window opening to the verifier's answer.
 const CAPTURE_BUDGET_MS = 90_000
 // The workflows stop this script's step after 5 minutes, and then nothing here prints a reason or
-// clears up. So every wait below also ends with this budget, which leaves 30 s for both.
+// clears up. So the waits for the installer, the app, its port and the verifier also end with this
+// budget. The 30 s it leaves are for what has to happen once it is spent, and so stands outside it:
+// STOP_MS, TASKKILL_MS, and the clean-up's 4 s for each of at most three folders that stay busy.
 const TOTAL_BUDGET_MS = 270_000
+const STOP_MS = 3_000
+const TASKKILL_MS = 5_000
 const timeLeft = startBudget(TOTAL_BUDGET_MS)
 const { scratchDir, pass, fail: endFailed } = startRun()
 
@@ -108,6 +112,10 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+function taskkill(...target) {
+  spawnSync('taskkill', [...target, '/F', '/T'], { stdio: 'ignore', timeout: TASKKILL_MS })
+}
+
 // Returns { command, args } for the launch, having installed or unpacked as needed.
 function prepareLaunch() {
   const v = escapeRegExp(version)
@@ -115,12 +123,13 @@ function prepareLaunch() {
     const installer = findArtifact(new RegExp(`^${escapeRegExp(productName)}-Setup-${v}\\.exe$`))
     console.log(`package-smoke: silent install ${installer}`)
     const install = spawnSync(installer, ['/S'], { stdio: 'inherit', timeout: timeLeft() })
-    if (install.error) fail(`the installer did not finish: ${install.error.message}`)
-    if (install.status !== 0) fail(`installer exited ${install.status}`)
     // A one-click NSIS build launches the app when it finishes, silent or not
     // (runAfterFinish defaults to true). That instance would own the port and
-    // the real userData directory, so end it before launching the probe.
-    spawnSync('taskkill', ['/IM', `${productName}.exe`, '/F', '/T'], { stdio: 'ignore' })
+    // the real userData directory, so end it before launching the probe, and before the two
+    // checks below, since an installer that failed can have started it too.
+    taskkill('/IM', `${productName}.exe`)
+    if (install.error) fail(`the installer did not finish: ${install.error.message}`)
+    if (install.status !== 0) fail(`installer exited ${install.status}`)
     const exe = join(process.env.LOCALAPPDATA ?? '', 'Programs', productName, `${productName}.exe`)
     if (!existsSync(exe)) fail(`installed executable not found at ${exe}`)
     return { command: exe, args: [] }
@@ -150,11 +159,11 @@ async function stop(child) {
     }
   }
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/PID', String(child.pid), '/F', '/T'], { stdio: 'ignore' })
+    taskkill('/PID', String(child.pid))
   } else {
     signalGroup('SIGTERM')
   }
-  await new Promise((r) => setTimeout(r, 3000))
+  await new Promise((r) => setTimeout(r, STOP_MS))
   if (process.platform !== 'win32') signalGroup('SIGKILL')
 }
 
@@ -403,7 +412,7 @@ async function captureOnce(command, args, userData, appTmp) {
     .catch(async (err) => {
       served.server.close()
       // Playwright is still killing the app at this point.
-      await new Promise((r) => setTimeout(r, 3000))
+      await new Promise((r) => setTimeout(r, STOP_MS))
       // Its message carries everything the app printed.
       throw new Error(`capture launch: ${tail(err.message)}`)
     })

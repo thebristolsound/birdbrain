@@ -95,7 +95,8 @@ One multipart/form-data endpoint for all sources, validated by `CaptureUploadSch
 |-------|-------|
 | `source` | `auto`, `manual`, or `selector` — the wire union; `recapture` never arrives here |
 | `caseId` | Required for `manual` and `selector`; inferred from the active case for `auto` |
-| `url`, `title`, `timestamp` | Page identity as the extension observed it |
+| `url`, `title` | Page identity as the extension observed it |
+| `timestamp` | Dropped. The schema does not name it, and no value of it refuses a capture |
 | `mhtml` | The MHTML file part — required |
 | `screenshot` | Optional PNG file part |
 | `textContent` | `document.body.innerText` at capture time |
@@ -108,6 +109,14 @@ settled, so it is already the post-redirect URL and the extension holds no reque
 compare it against. Sending one would restate `url` under a name that claims a redirect was
 observed, so the field stays absent on this path and is written only by the background renderer,
 which knows both URLs.
+
+The capture time is the app's own (#931): the moment the Capture Server had received the whole
+request, the page included. The server reads its clock once and passes it to admission as
+`receivedAt`; the signed entry and the database row both carry that value. The page uploads of
+`POST /api/tags/apply` and `POST /api/notes` follow the same rule, and a request that waits for
+another on the same page keeps the time it arrived. A Capture from a build before #931, and any
+Duplicate of one, keeps the time its extension sent, which nothing checked. A Capture that arrives
+from another installation or in an imported archive keeps the time it came with.
 
 ### Middleware stack, in order
 

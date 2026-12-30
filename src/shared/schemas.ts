@@ -95,6 +95,9 @@ const HeadersFieldSchema = z.preprocess((raw) => {
   return Object.keys(out).length > 0 ? out : undefined
 }, z.record(z.string(), z.string()).optional())
 
+// The extension also sends a `timestamp`, here and on the attach routes below. No schema names it,
+// so parsing drops it: the capture time is the app's own (#931), and no value of the field can
+// refuse an upload.
 export const CaptureUploadSchema = z.object({
   source: CaptureSourceSchema,
   url: z
@@ -113,7 +116,6 @@ export const CaptureUploadSchema = z.object({
       { message: 'URL must use http, https, or birdbrain protocol' }
     ),
   title: z.string().optional().default(''),
-  timestamp: z.string().optional().default(''),
   textContent: z.string().optional().default(''),
   extensionVersion: z.string().optional().default(''),
   browserVersion: z.string().optional().default(''),
@@ -283,7 +285,6 @@ const ExtensionAttachBaseSchema = z.object({
   caseId: z.string().min(1),
   url: HttpUrlField,
   title: z.string().optional().default(''),
-  timestamp: z.string().optional().default(''),
   textContent: z.string().optional().default(''),
   extensionVersion: z.string().optional().default(''),
   browserVersion: z.string().optional().default(''),

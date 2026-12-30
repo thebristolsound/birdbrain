@@ -1312,6 +1312,10 @@ export const LOG_CODES = [
   // chain alone, and the launch's mirror rebuild carries on over the other
   // Cases. Logged once per Case until a walk of it succeeds again.
   'trustedTime.shared_case_walk_failed',
+  // A Case's own `manifest.jsonl` exists but could not be read. The status rebuild at start and
+  // the retry loop's lists of uploaded Exhibits and sync receipts pass over that Case, whose
+  // stored trusted-time status stays as it was. Logged once per Case until it reads again.
+  'trustedTime.local_chain_unreadable',
   // A <webview> was refused at attach because its partition or its src fell
   // outside the policy (#401). Both guests the app mounts are inside it, so this
   // entry means a bug or an attempt, and either is worth having in the log.
@@ -1811,9 +1815,11 @@ export interface DeletedCaptureSite {
   count: number
 }
 
-// The Captures with a recorded deletion in the Case's Manifest. Separate from the
+// The Captures with a recorded deletion in any chain an export of the Case carries: its Manifest,
+// each other member's chain and each chain kept from an earlier Case (#2438). Separate from the
 // `unreconciledChainCaptureCount` in evidence.json, which leaves these Captures out.
-// `unreadable` is its own state so that a Manifest the read could not open never reads as zero.
+// `unreadable` is its own state so that a chain that is missing, or that the read could not open
+// or parse, never reads as zero or as a partial count.
 export type DeletedCaptureSummary =
   { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
 
@@ -1845,6 +1851,10 @@ export interface ExportContentsSummary {
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  // Whether an Evidence Package or a Case Archive of the Case carries a Manifest besides this
+  // installation's: another member's, or one kept from an earlier Case (#2438). The dialog then
+  // says that the deleted Captures' entries are in the Manifests of the export, not in one.
+  carriesOtherManifests: boolean
   annotations: AnnotationSummary
   contents: ExportContentsSummary
   // Whether the scope holds any Exhibit, a Capture or a committed file. An export with none has

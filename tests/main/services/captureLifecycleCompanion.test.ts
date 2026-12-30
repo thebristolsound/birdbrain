@@ -197,7 +197,7 @@ describe('Capture Lifecycle: the companion route', () => {
         caseId,
         url: URL_A,
         title: '',
-        timestamp: '',
+        receivedAt: new Date(),
         stream: new Blob([Buffer.from('MIME-Version: 1.0\r\n\r\npage')]).stream(),
         textContent: '',
         headers: {},

@@ -16,6 +16,9 @@ const END_MARK = /startxref[\0\t\n\f\r ]+(\d+)[\0\t\n\f\r ]+%%EOF(?:\r\n|\r|\n)?
 // line, since a comment, or other bytes after the end of a sound file, can have one within a line.
 const LATER_SAVE =
   /(?:^|[\r\n])[\0\t\f ]*(?:\d+[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+obj|xref[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+\d+)\b/
+// As much of that as a file that ends within it has, down to its first character.
+const LATER_SAVE_CUT =
+  /(?:^|[\r\n])[\0\t\f ]*(?:\d+(?:[\0\t\n\f\r ]+(?:\d+(?:[\0\t\n\f\r ]+(?:ob?)?)?)?)?|x(?:re?)?|xref(?:[\0\t\n\f\r ]+(?:\d+[\0\t\n\f\r ]*)?)?)$/
 
 /** The position after what `pattern` matches at `at`, which is `at` for no match. */
 function after(pattern: RegExp, text: string, at: number): number {
@@ -169,6 +172,8 @@ function followSections(
   }
 }
 
+const hasLaterSave = (rest: string): boolean => LATER_SAVE.test(rest) || LATER_SAVE_CUT.test(rest)
+
 /** Finds the earlier versions a PDF holds, given its bytes as Latin-1 text. */
 export function findSaves(text: string, maxSaves: number): SavedVersions {
   const { sections, record: followed } = followSections(text, maxSaves)
@@ -197,7 +202,7 @@ export function findSaves(text: string, maxSaves: number): SavedVersions {
       if (added || newer.root !== section.root) ends.push(mark.end)
     } else if (
       record === 'whole' &&
-      (mark?.names !== section.at || LATER_SAVE.test(text.slice(mark.end)))
+      (mark?.names !== section.at || hasLaterSave(text.slice(mark.end)))
     ) {
       // A file cut short in a save lost that save's end mark. The end mark left last is then this
       // section's own, or that of the save before the cut, with a part of the later save after it.

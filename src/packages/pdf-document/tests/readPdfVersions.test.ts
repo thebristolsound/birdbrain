@@ -328,6 +328,22 @@ describe('readPdfVersions (#1191)', () => {
         expect(await read(cutAfter(whole, saved, found))).toEqual({ ...NONE, record: 'broken' })
       })
 
+      // Each cut that leaves a byte of the save, up to the first that leaves a whole header.
+      it.each([
+        ['object header', savedAgain(third, says('Amount 999')), '4 0 obj'],
+        ['table', withEmptySection(third), 'xref\n0 0']
+      ])(
+        'says so wherever the cut is in the first %s, also after two saves',
+        async (_n, saved, start) => {
+          expect(saved.toString('latin1', third.length)).toMatch(new RegExp(`^${start}\n`))
+          for (let kept = 1; kept <= start.length + 1; kept += 1) {
+            const cut = await read(saved.subarray(0, third.length + kept))
+            expect(cut, `${kept} bytes`).toMatchObject({ found: 2, record: 'broken' })
+          }
+          expect(await read(third)).toMatchObject({ found: 2, record: 'whole' })
+        }
+      )
+
       it('still counts the versions before the one that was cut into', async () => {
         const cut = await read(cutAfter(second, third, 'endobj'))
         expect(outline(cut)).toEqual([[1, first.length, ['Amount 100']]])
@@ -341,6 +357,9 @@ describe('readPdfVersions (#1191)', () => {
       ['a web page', '\n<html>\n<p>4 0 obj</p>\n2 0 objects of 10\n</html>\n'],
       ['bytes', Buffer.from(Array.from({ length: 256 }, (_, n) => n)).toString('latin1')],
       ['a comment', '% 4 0 obj\n%4 0 obj << >> endobj\n\t% xref 0 1\n'],
+      ['a comment that ends as a save starts', '% 4 0'],
+      ['words that end as a save starts', '\nserved 4 0\nindex\nxrefs'],
+      ['numbers in a line before the last', '\n4 0\nend\n'],
       ['its end mark once more', '']
     ])('takes %s after the end of a file for no part of a save', async (_name, rest) => {
       const web = webOptimisedPdf(textPage('Amount 100'))

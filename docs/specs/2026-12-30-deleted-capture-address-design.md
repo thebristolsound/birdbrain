@@ -15,120 +15,147 @@ would need is written out [below](#proposed-amendment-to-adr-0009), as text only
 
 ## Answer
 
-**It can work, but not in its first form, and it has a cost the maintainer should weigh.** An
-export can leave out the whole Manifest line of a deleted Capture and still prove the chain. A
-trial on a package that the app's own export wrote removed every copy of the address, and a
-patched verifier passed the result.
+**It can be done safely, but only for a Case that started on the exporting computer and was never
+shared.** There, an export can leave out the whole Manifest line of a deleted Capture, put a signed
+line in its place, and still pass verification. For an imported Case or a Shared Case, no rule that
+this design tried was safe, so the address keeps shipping there.
 
-Four findings decide the shape:
+**What it costs the recipient.** Every line before the gap rests on the exporter's word alone.
+Nothing later in the chain, trusted timestamps included, protects those lines any more. In the trial,
+the exporter changed the recorded address of a Capture that was *not* deleted, after two trusted
+timestamps had fixed the chain, and the package passed. With the deleted line kept, the same change
+failed.
 
-1. **An unsigned gap is not safe.** Without the text of a line, nobody can check which line came
-   before it. In the trial, two genuine lines were swapped for two from another Case with no key,
-   and every line still checked out. The gap needs a new statement, signed by the exporter.
-2. **Signing the gap also fixes the message.** Verifiers since 1.0.1-beta.22 then say "verifier too
-   old" instead of calling the package broken.
-3. **It is only safe for lines that the exporter signed.** An imported Case and a Shared Case hold
-   lines signed by another installation. With a gap there, the exporter's key alone could replace
-   that installation's earlier lines, and the package would still pass. So the design allows a gap
-   only in the exporter's own part of the chain. A deleted Capture that came with an import, or from
-   a teammate, keeps its address in the package.
-4. **The cost is a weaker proof of history.** A trusted timestamp over the chain, or a teammate's
-   signed record of having received it, normally fixes every line before it. Neither can reach back
-   past a line whose text is missing. Whoever holds the exporter's key could change older lines, and
-   those later proofs would still match.
+That is no worse than such a Case is today. Birdbrain now puts trusted timestamps over the chain only
+in Shared Cases (`src/main/services/timestampWorker.ts:297`), so an exporter can already sign a Case
+like this again from its first line, and the chain passes. But a gap gives up, for those older lines,
+what the unmerged work for [#586](https://github.com/thebristolsound/birdbrain/issues/586) would add.
 
-The recommendation is to build it, off by default, as the Operator's choice at export, with that
-cost and that limit stated in the package. The
-[open questions](#open-questions-for-the-maintainer) ask for this.
+**What it costs to build.** One large and one medium change, two releases before any address stops
+shipping, and a line type that every later verifier must read.
+
+**Recommendation:** build it with that narrow rule, as the Operator's choice at export, off at first.
+If the addresses that matter to you are mostly in imported or Shared Cases, do not build it. Take the
+[fallback](#fallback-scramble-the-address-in-new-entries) or close the issue. This design has no
+figures on how many Cases qualify. The [questions](#open-questions-for-the-maintainer) are at the
+end.
 
 ## Problem
 
-Deleting a Capture removes its files and its database row. Its `capture` entry stays in the
-Manifest, because lines are never rewritten, and every later Evidence Package holds the whole
-Manifest. So the recipient gets the full address of a page that the Operator deleted, even when it
-was a sign-in link. The delete dialog says "Deleting is not redacting"
-(`src/renderer/routes/cases/$caseId/captures.tsx:83`), and the Export dialog counts the deleted
-Captures the Manifest still names (`src/renderer/components/export/DeletedCapturesNotice.tsx`).
+Deleting a Capture removes its files and its database row. Its `capture` line stays in the Manifest,
+and every later Evidence Package holds the whole Manifest. So the recipient gets the full address of a
+deleted page, even when it was a sign-in link. The delete dialog already says "Deleting is not
+redacting" (`src/renderer/routes/cases/$caseId/captures.tsx:83`).
 
-The issue proposes to store a scrambled `url` in new entries. That alone leaves the address in
-place, because one `capture` entry can repeat it:
+The issue proposes to store a scrambled `url` in new entries. That alone leaves the address in place,
+because one `capture` line can repeat it:
 
-| Field in the entry | What it holds | Where |
+| Field in the entry | What it holds | Where in `src/shared/schemas.ts` |
 | --- | --- | --- |
-| `url` | The address | `src/shared/schemas.ts:747` |
-| `tls.url` | The address again, in the success form and in the error form | `src/shared/schemas.ts:514`, `:522`, filled at `src/main/services/captureLifecycle.ts:685` |
-| `tls.chain`, `boundTls` | The names on the site's certificate | `src/shared/schemas.ts:508`, `:687` |
-| `finalUrl` | The address after a redirect | `src/shared/schemas.ts:763` |
-| `linkHref` | The address of the link that was followed | `src/shared/schemas.ts:814` |
-| `headers` | Whatever the site sent, `location` included | `src/shared/schemas.ts:752` |
+| `url` | The address | `:747` |
+| `tls.url` | The address again | `:514`, `:522` |
+| `tls.chain`, `boundTls` | The names on the site's certificate | `:508`, `:687` |
+| `finalUrl` | The address after a redirect | `:763` |
+| `linkHref` | The address of the link that was followed | `:814` |
+| `headers` | Whatever the site sent, `location` included | `:752` |
 
-Leaving out the whole line covers every row at once, and it works for Captures already signed.
+Leaving out the whole line covers every row, and works for Captures that already exist.
 
-**Constraints**
+**Constraints:** lines in a Manifest are never rewritten, no legacy hash changes, no new dependency, a
+reader ships before a writer ([ADR-0023](../adr/0023-exhibits-are-the-unit-of-evidence.md)), and a
+missing address with no matching deletion must fail.
 
-- Lines in a Manifest are never rewritten, and no legacy hash changes.
-- A verifier must read a new form in a release before any build writes it
-  ([ADR-0023](../adr/0023-exhibits-are-the-unit-of-evidence.md)).
-- A missing address with no matching deletion must fail. Absence never reads as a pass.
-- No new dependency.
+**Terms used here**
 
-## Terms used here
-
-- **Withheld line:** the Manifest line of a deleted Capture whose text the package leaves out.
-  This is not the glossary's **Withheld from analysis**, which is a flag on an Exhibit.
+- **Withheld line:** the line whose text the package leaves out. This is not the glossary's
+  **Withheld from analysis**, which is a flag on an Exhibit.
 - **Stand-in:** the signed line that the exporter puts in its place.
-- **Exporter:** the installation that writes the package, and its signing key.
-- **Own part:** the lines of the exporter's own chain, `manifest.jsonl`, from its last `import` line
-  on, or all of them when there is no `import`. The exporter signed every signed line in it.
-- **Inherited part:** the lines before the last `import`. They came with a Case Archive, usually from
-  another installation.
-- **Anchor:** a trusted timestamp over an Entry Hash
-  ([#586](https://github.com/thebristolsound/birdbrain/issues/586)).
+- **Anchor:** a trusted timestamp over a line's Entry Hash. It fixes that line and every line before.
 
-## Trying to break the simple form
+## Who could cheat, and with what
 
-The first idea was to replace the line with its position, its hashes and its original signature.
-Birdbrain signs only the Entry Hash (`src/main/services/manifest.ts:1050`), and the next line names
-that same hash, so both would still check.
+| Party | Holds | Can do |
+| --- | --- | --- |
+| Exporter | Their own signing key | Sign any text as a line of their own chain, at any time |
+| Another installation: the source of an import, the Owner, a member | Its own key | The same for its own lines. Nobody else can sign them |
+| Timestamp authority | Its own key | Fix one hash at one time |
+| Anybody else who handles the package | No key | Change files, but not sign |
 
-It fails because `prevHash` and `index` are part of the text that is hashed
-(`src/main/services/manifest.ts:1030`-`1045`). Once the text is gone, the gap's claim about the line
-before it is only a claim.
+An exporter can always sign a false history. What limits them is a later line that somebody else has
+fixed, because each line's hash covers the hash of the line before it
+(`src/main/services/manifest.ts:1030`-`1050`). These lines do the fixing:
 
-**The attack.** Take a package with an unsigned gap at line 2. Replace lines 0 and 1 with two
-genuine lines from another Case of the same installation. Point the gap at the new line 1. No key
-is needed. In the trial, every hash, link and signature held. The swapped-in Capture also needs its
-page and its row in the unsigned index, which the same attacker has from the other package. The trial
-did not go that far.
+| Line | Who signs it | What it fixes |
+| --- | --- | --- |
+| An anchor | The authority | Every line of that chain up to the one it names |
+| `merge` | The member who received the work | Another member's chain, up to the line it names |
+| `import` | The importer | The **key** that every line before it must be signed with (`src/shared/verify/manifestChain.ts:408`) |
+| `member-add` | The Owner | The **key** of another member's whole chain (`src/shared/verify/sharedCase.ts:296`) |
+| `merge`, in a member's package | That member | The Owner's **key** too: only this line ties it to the package (`src/shared/verify/sharedCase.ts:988`) |
 
-The Package Hash in the signed export entry would still catch this in `birdbrain-verify`
-(`src/shared/verify/evidencePackage.ts:1678`). It would not in `verify.sh`, which recomputes that
-hash only for a package with an empty Manifest (`src/main/services/verifyScript.ts:1436`), nor in
-the hand checks of `VERIFY.md` (`src/main/services/verifyRunbook.ts:374`).
+**What a stand-in does to this.** The hash of the line before is part of the text that is gone. So the
+link over the gap is only what the stand-in's signer says it is. Nothing after the gap fixes
+anything before it any more.
+
+**What follows.** Before a gap, an exporter can write whatever their own key can sign. That includes
+`import`, `member-add` and `merge`, the lines that say which key belongs to somebody else. The
+exporter can name a key they made themselves, and sign a whole history in the other party's name with
+it. Only a recipient who knows the real key from elsewhere would notice.
+
+### The rule, and the rules that failed
+
+Each rule was put into a patched copy of the verifier and attacked with signed chains made for the
+purpose. In every attack, the exporter used only keys they hold or make, and the original lines after
+the gap kept their exact bytes.
+
+| Where a stand-in is allowed | Attack that passed | Holds? |
+| --- | --- | --- |
+| Anywhere | Swap another installation's earlier lines, or forge its old unsigned ones | No |
+| After the last `import`, in the exporter's own chain | Name a made-up key in the `import`, and forge the whole inherited part. In a Shared Case, do the same to a member through `member-add` | No |
+| The same, with no `import` or `member-add` before it | A **member** names a made-up Owner key through their own `merge`, and forges the Owner's whole chain | No |
+| The same, with no `merge` before it either | Move those lines **behind** the gap. The Owner replaces the start of the chain and writes the member list again at the end, with a made-up key | No |
+| Only in a package that names no other installation at all | None found that shows a line as signed by anybody else | **Yes** |
+
+With the deleted line kept, each of those attacks failed with "Chain link broken".
+
+The last rule holds for a simple reason: one key, the exporter's, then checks every signature in the
+Manifest. No line can pass as signed by anybody else. It is also the only rule that does not depend on
+where a line stands.
+
+**What the exporter can still do under it.** All of these passed, and no rule can stop them:
+
+- Change what their own older lines say: an address, an Operator name, a time.
+- Hide any one line, by signing a deletion of a Capture that never existed.
+- Remove the `import` or the member list, and show an imported or shared history as their own. The
+  lines are then signed with the exporter's key, and not with a made-up key for the other party.
+
+The saved files stay out of reach. A Capture's own trusted timestamp is over its Content Hash, and
+still shows that this file existed by then. What it no longer supports is the address that the
+line gives for that file.
 
 ## Proposed form: a signed stand-in
 
-At export, each withheld line of the own part is replaced by one line at the same place in
-`manifest.jsonl`. The Case's own Manifest is not touched. These are the exact fields:
+At export, one line at the same place in `manifest.jsonl` replaces each withheld line. The Case's own
+Manifest is not touched. The exact fields:
 
 | Field | Value |
 | --- | --- |
-| `type` | `withheld-deleted-capture` |
-| `caseId`, `captureId` | Copied from the `deletion` entry |
+| `type` | `withheld-deleted-capture`. An older verifier prints only this name (`src/shared/verify/manifestChain.ts:95`), so it is long on purpose |
+| `caseId`, `captureId` | Copied from the `deletion` line |
 | `withheldEntryHash` | The Entry Hash of the line left out |
-| `withheldSignature` | The original signature of that line. Omitted only for a version 1 line, which never had to be signed |
-| `deletionEntryHash` | The Entry Hash of the `deletion` entry that accounts for it |
+| `withheldSignature` | The original signature of that line. Omitted only for an old line that never had one |
+| `deletionEntryHash` | The Entry Hash of the `deletion` line that accounts for it |
 | `exhibitNumber` | The Exhibit Number, when the line carried one |
 | `timestamp`, `operatorId`, `operatorName`, `toolVersion` | The export, not the Capture |
 | `index`, `prevHash` | The position and the link of the line left out |
-| `schemaVersion` | The next free number. Plan for 10: `main` reads 8 and unmerged work for the ignore rule record takes 9 |
+| `schemaVersion` | The next free number. Plan for 10: `main` reads 8, and unmerged work takes 9 |
 | `entryHash`, `signature` | The stand-in's own hash and the exporter's signature, made the usual way |
 
-The bytes are the entry as one line of JSON, as for any other line. `entryHash` covers the
-canonical body without `entryHash` and `signature`, so the existing hand recipe works on it.
-
-The type name is long on purpose. It is the only text of the line that an older verifier prints
-(`src/shared/verify/manifestChain.ts:95`-`100`).
+The stand-in must be signed. With an unsigned gap, somebody with no key can swap the lines before it
+for genuine lines from another Case of the same installation. In the trial, every hash, link and
+signature still held. `birdbrain-verify` would catch that through the Package Hash
+(`src/shared/verify/evidencePackage.ts:1678`), but `verify.sh` and the hand checks would not
+(`src/main/services/verifyScript.ts:1436`, `src/main/services/verifyRunbook.ts:374`).
 
 ### What the reader checks
 
@@ -136,158 +163,93 @@ For a stand-in at position *k*:
 
 1. `index` is *k*, and `prevHash` matches the line before.
 2. Its own hash recomputes, and its signature holds under the package's signing key.
-3. `withheldSignature` holds over `withheldEntryHash` under that same key. It may be absent only when
-   no line before it is signed. The stand-in's own signature and version never count as a sign that
-   the chain was signed.
+3. `withheldSignature` holds over `withheldEntryHash` under that key. It may be absent only when no
+   line before it is signed.
 4. The next line's `prevHash` equals `withheldEntryHash`, not the stand-in's own hash.
-5. The same chain holds a later `deletion` with that `deletionEntryHash`, `captureId` and `caseId`.
+5. A later `deletion` line has that `deletionEntryHash`, `captureId` and `caseId`.
 6. No visible `capture` or `exhibit` line, and no other stand-in, carries that `captureId`.
 7. No field is missing, and no unknown field is present.
-8. It sits in the own part: in `manifest.jsonl`, with no `import` line after it. One in the inherited
-   part, in another member's chain or in a chain under `lineage/` is refused.
+8. The package names no other installation. `manifest.jsonl` has no `import`, `member-add`,
+   `member-revoke`, `merge` or `exclude` line **anywhere**, and no `exhibit` line with a `memberCode`.
+   The package holds no `manifest.<id>.jsonl` and no `lineage/` chain. Apart from `import`, this is the test that
+   already decides whether a package is shared (`src/shared/verify/evidencePackage.ts:588`).
 
-Any miss is a FAIL with its own message. A stand-in is accepted only while checking an Evidence
-Package. The same line in a Case's own Manifest, a Case Archive or a sync is refused.
+Any miss is a FAIL with its own message. The same line in a Case's own Manifest, a Case Archive or a
+sync is refused.
 
-### Can it hide some other line?
-
-Rules 5 and 6 allow each deletion to excuse one line. A stand-in that names deleted Capture C but
-hides another line leaves C's real line visible, and rule 6 fails it. If C's line is withheld too,
-two stand-ins name one deletion, and rule 6 fails that as well.
-
-That holds against anyone without the exporter's key. It does not bind the key's holder:
-
-- They can sign a deletion of a Capture that never existed, and hide any line behind it. The trial
-  confirmed that such a package passes.
-- A genuine old chain can hold a deletion that no `capture` line matches
-  ([ADR-0059](../adr/0059-a-signed-entry-names-an-exhibit-only-by-a-confirmed-id.md)), which gives
-  the same room.
-
-So a withheld line proves this much: *one line stood here, it had this hash, the exporter's key
-signed it (unless it is an old unsigned line), and the exporter states that it belonged to this
-deleted Capture.* What the line said is the exporter's word. The recipient can test it: if the
-exporter later hands over the original line, its hash must equal `withheldEntryHash`, and putting it
-back restores the original Manifest.
-
-### Why only the exporter's own part
-
-Rule 8 was missing from the first draft of this design. A review broke it, and a second trial
-repeated the result.
-
-**The attack.** Installation S signs a Case and sends its archive. The exporter imports it, deletes
-an inherited Capture and exports. With a stand-in in S's part, the exporter replaces S's lines before
-it with two genuine lines from another Case of S. The stand-in's own signature, made with the
-exporter's key, is all that links them. Where S's earlier lines are old unsigned ones, the exporter
-can write any text into them, with a false address and a false Operator name. Both chains passed. With
-the full line kept, both failed with "Chain link broken".
-
-The exporter never had S's key. Today S's own later lines stop this, with no timestamp involved. A
-teammate's chain has the same weakness, because it too is signed with a key the exporter does not
-hold. History that carries somebody else's name would then rest on the exporter's word.
-
-**It also breaks genuine packages.** When the source was a Shared Case, the verifier checks the
-inherited part a second time, as a Case of its own, cut off at the `import`
-(`src/shared/verify/sharedCase.ts:550`). The importer's `deletion` comes after the `import`, so that
-second check cannot see it, and rule 5 fails. In the trial this failed a genuine chain. By reading, two
-more conflicts follow:
-
-- The stand-in's `caseId` would be the new Case's, which that second check refuses in the source
-  Case's history (`src/shared/verify/sharedCase.ts:393`).
-- A former teammate's lines sit in a separate file under `lineage/`
-  (`src/main/services/caseArchive.ts:1043`), so the line and its deletion are never in one chain.
-
-Rule 8 removes all of this. What it costs is reach: an address that came with an import or from a
-teammate still ships. [Question 2](#2-in-which-part-of-the-chain-may-a-line-be-left-out) puts that
-choice to the maintainer.
+Rules 5 and 6 let each deletion excuse one line. What a withheld line proves is this: *a line
+stood here with this hash, the exporter's key signed it (unless it is an old unsigned line), and the
+exporter states that it belonged to this deleted Capture.* If the exporter later hands over the
+original, its hash must equal `withheldEntryHash`.
 
 ## What the trial showed
 
-A throwaway script, kept outside the repository, made four packages through the app's own capture,
-delete, archive import and export code, with a test signing key and a test timestamp authority. The
-main one has 10 lines: a private Capture at line 2, its deletion at line 8, and anchors at lines 5
-and 9. A second script replaced line 2 and resealed the package. The reader was a patched copy of
-the verifier.
+A throwaway script, kept outside the repository, made packages through the app's own capture, delete,
+archive import and export code, with a test signing key and a test timestamp authority. The main one
+has 10 lines: a private Capture at line 2, its deletion at line 8, and anchors at lines 5 and 9. A
+second script put a stand-in at line 2 and sealed the package again.
 
-**Does the address go?** Yes. Before, `manifest.jsonl` was the only file that held it. After, no
-file does. Three files changed: `manifest.jsonl`, its row in `evidence.json`, and the Package Hash,
-hash and signature in `export-entry.json`.
+Before, `manifest.jsonl` was the only file that held the address. After, no file does.
 
-| Case tried | Expected | Result |
+| Full package, patched `birdbrain-verify` | Expected | Result |
 | --- | --- | --- |
-| Withheld line, patched verifier | pass | PASS |
-| Same package, steps 2 to 4 by hand with `jq`, `openssl` and `sha256sum` | pass | chain OK, 10 lines |
-| Original packages, patched verifier | pass | PASS, all four |
-| Imported Case, a line of the exporter's own part withheld | pass | PASS |
-| Edit the stand-in without a key | fail | FAIL, hash mismatch |
-| Stand-in signed by another key | fail | FAIL, signature |
+| Withheld line | pass | PASS |
+| Four original packages, imported one included | pass | PASS |
+| Old Case with unsigned lines, one withheld | pass | PASS |
+| Imported Case, genuine, a line of the importer's own withheld | fail | FAIL, rule 8 |
+| The same, with the source's key replaced and its lines forged | fail | FAIL, rule 8 |
+| Edit the stand-in without a key, or sign it with another key | fail | FAIL |
 | Swap the lines before it for another Case's, no key | fail | FAIL, link broken |
 | Hide a second line behind the same deletion | fail | FAIL |
 | Hide a Capture that was not deleted | fail | FAIL |
 | Hide another line and leave the deleted one visible | fail | FAIL |
-| **Exporter** withholds an inherited line that another key signed | fail | FAIL, rule 8 |
-| **Key holder** invents a deletion to hide a line | cannot be caught | **PASS** |
-| **Key holder** rewrites line 0 after the anchors were taken | cannot be caught | **PASS** |
-| The same rewrite with the full line kept | fail | FAIL, link broken |
+| **Limit:** exporter changes the address of a kept Capture at line 0 | cannot be caught | **PASS** |
+| The same change with the deleted line kept | fail | FAIL, link broken |
+| **Limit:** exporter invents a deletion to hide a line | cannot be caught | **PASS** |
 
-Shared, forked and imported Cases were also tried on made-up signed chains, run through a patched
-copy of the member check:
-
-| Case tried | Expected | Result |
+| Made-up signed chains, patched chain and member checks | Expected | Result |
 | --- | --- | --- |
-| A member withholds a line that the Owner's `merge` names as a head | pass | PASS |
-| The same line, also named by an `exclude`, with the exclusion check unchanged | pass | **FAIL**, `roster-invalid` |
-| The same, with an exclusion check that accepts a stand-in | pass | PASS |
-| The Owner withholds a line in a member's chain | fail | FAIL |
-| A forked Case, a line of the exporter's own part withheld | pass | PASS |
-| A forked Case, an inherited line withheld | fail | FAIL, rule 8. Without rule 8 the genuine package still fails, on rule 5 |
-| **Exporter** swaps another key's lines before a stand-in in the inherited part | fail | FAIL, rule 8. PASS without rule 8 |
-| **Exporter** forges another installation's old unsigned line before one | fail | FAIL, rule 8. PASS without rule 8 |
-| **Key holder** rewrites its line 0 after the Owner merged it, line 1 withheld | cannot be caught | **PASS** |
-| The same rewrite with line 1 kept | fail | FAIL, link broken |
+| Shared Case, genuine, the Owner or a member withholds a line | fail | FAIL, rule 8 |
+| Owner replaces a member's key and forges the member's chain | fail | FAIL, rule 8 |
+| The same, with the member list moved behind the gap | fail | FAIL, rule 8 |
+| Member replaces the Owner's key and forges the Owner's chain | fail | FAIL, rule 8 |
+| The same, with the `merge` moved behind the gap | fail | FAIL, rule 8 |
+| **Limit:** the `import` or the member list is removed, and the rest shown as one person's Case | cannot be caught | **PASS** |
 
-The trials did not cover the reports, a Shared Case package written by the app, or `verify.sh`
-itself, whose current version fails step 4 on such a package.
+Steps 2 to 4 of the hand check, run with `jq`, `openssl` and `sha256sum`, also passed on the main
+package. The trials did not cover the reports or `verify.sh`, whose current version fails step 4 on
+such a package.
 
 ## Each verifier
 
-| Verifier | Today | With this design |
-| --- | --- | --- |
-| The app | Never opens an Evidence Package. `verifyEvidencePackage` is used only by the command-line tool. The app checks its own Manifests, Case Archives and synced chains with `verifyManifestChainText` | No change in what it accepts. It keeps refusing a stand-in in all three |
-| `birdbrain-verify` | `src/shared/verify/evidencePackage.ts:497` calls the chain check | Allows stand-ins in `manifest.jsonl` only, and adds one row for each: `line 2 withheld; deleted at line 8`. The row is a skip, never a pass, and the RESULT line states the number |
-| `verify.sh` | Steps 2, 3 and 4 check signatures, hashes and links, and `check_chain` (`src/main/services/verifyScript.ts:466`) does so for member chains | The same eight rules. `check_chain` refuses a stand-in in a member or lineage chain. The script ships inside each package, so it always knows the forms that its own export writes |
-| `VERIFY.md`, by hand | The commands of steps 2, 3 and 4, and blocks that look lines up by hash or place | Six places change, shown next |
+| Verifier | With this design |
+| --- | --- |
+| The app | No change. It never opens an Evidence Package, and it refuses a stand-in in its own Manifests, Case Archives and synced chains |
+| `birdbrain-verify` | Accepts a stand-in in `manifest.jsonl` under the eight rules (`src/shared/verify/evidencePackage.ts:497`). It adds one row for each, `line 2 withheld; deleted at line 8`. The row is a skip, never a pass, and the RESULT line gives the number |
+| `verify.sh` | The same eight rules. The script ships inside each package, so it always knows the forms that its own export writes |
+| `VERIFY.md`, by hand | Five places change, shown next |
 
-### Checks that look a line up
+Three checks beside the chain walk must also read a stand-in:
 
-Beside the chain walk, several checks look for a line by its Entry Hash, its id or its number. Each
-must also read a stand-in, or it gives a wrong answer on a genuine package:
-
-| Check | `birdbrain-verify` | `verify.sh` | Must also accept |
+| Check | `birdbrain-verify` | `verify.sh` | Change |
 | --- | --- | --- | --- |
-| The line that a stamp or an anchor names | `src/shared/verify/chainAnchors.ts:152` | `src/main/services/verifyScript.ts:170` | `withheldEntryHash` |
-| The head that a teammate's `merge` names | `src/shared/verify/sharedCase.ts:863` | `src/main/services/verifyScript.ts:269` | `withheldEntryHash` |
-| The Exhibit that the Owner's `exclude` names | `src/shared/verify/sharedCase.ts:777` | `src/main/services/verifyScript.ts:309` | The stand-in's `captureId`. Without this, a teammate's genuine package fails |
-| The Captures that a chain wrote, for its deletions | `src/shared/verify/evidencePackage.ts:658` | `src/main/services/verifyScript.ts:321` | The stand-in's `captureId` |
-| Exhibit Numbers and citations | `src/shared/verify/exhibitNumbers.ts`, `src/shared/verify/sharedCase.ts:761` | `src/main/services/verifyScript.ts:283`, `:1661` | The stand-in's `exhibitNumber`, so that a number used twice is still found |
-| Time limits and anchor coverage | See [below](#trusted-time-and-anchors) | No limits. It says that an anchor dates "the chain up to that entry" (`src/main/services/verifyScript.ts:1842`, `:2067`) | Nothing more: both must stop at a stand-in |
+| The line that an anchor names | `src/shared/verify/chainAnchors.ts:152` | `src/main/services/verifyScript.ts:170` | Look it up by `withheldEntryHash` too |
+| A number used twice | `src/shared/verify/exhibitNumbers.ts` | `src/main/services/verifyScript.ts:1661` | Read the stand-in's `exhibitNumber` |
+| How far a trusted time reaches | `src/shared/verify/chainAnchors.ts:109`, `src/shared/verify/entryTimeLimits.ts:48` | `src/main/services/verifyScript.ts:1842`, `:2067` | Stop at a stand-in, in both directions |
 
 ### By hand, in `VERIFY.md`
 
-Steps 2 and 3 work on the stand-in as they are. Six places need a change. Every command here was run
-on a trial package or chain, and each old block gave the wrong answer named here. For an anchor over
-the withheld line itself, only the lookup was tried, because the trial has no token for that hash.
+Every command here was run on a trial package.
 
-**1. The unsigned-entries command in the trust model** (`src/main/services/verifyRunbook.ts:195`)
-takes the stand-in for a signed line. In an old Case, it then prints `UNSIGNED ENTRY FAILS` for each
-unsigned line after it. The command must judge a stand-in by the signature of the line left out:
+**1. The unsigned-entries command** (`src/main/services/verifyRunbook.ts:195`) must judge a stand-in by
+the signature of the line left out. In an old Case, it otherwise fails each unsigned line after it:
 
 ```jq
 def standin: .type == "withheld-deleted-capture";
 def unsigned: ((if standin then .withheldSignature else .signature end) // "") == "";
 ```
 
-Its test on `schemaVersion` and `type` then skips stand-ins. The test that no unsigned line follows a
-signed one still applies to them.
+Its test on `schemaVersion` and `type` then skips stand-ins.
 
 **2. Step 2** repeats for the line left out, with the same key:
 
@@ -301,33 +263,27 @@ else
 fi
 ```
 
-When `withheldSignature` is absent, the line left out carried no signature. That passes only if no
-line before it is signed. Otherwise the unsigned-entries command reports a failure.
-
-**3. Step 4** lists `withheldEntryHash` as the hash to follow, and prints each stand-in with every
-line that could account for it or contradict it. The last command must print nothing:
+**3. Step 4** follows `withheldEntryHash`, and prints each stand-in with every line that could account
+for it or contradict it. The reader needs one later deletion with the last two columns equal, and no
+other line with the same id. When the package holds a stand-in, the last two commands must print
+nothing (rule 8):
 
 ```sh
 jq -r '"\(.index) \(.prevHash) \(.withheldEntryHash // .entryHash)"' manifest.jsonl
-jq -r 'select(.type | IN("withheld-deleted-capture", "deletion", "capture", "exhibit", "import"))
-  | "\(.index) \(.type) \(.captureId // .exhibitId // "-") \(.deletionEntryHash // .entryHash)"' manifest.jsonl
-find . -name 'manifest.*.jsonl' -exec jq -r 'select(.type == "withheld-deleted-capture")
-  | "WITHHELD LINE IN ANOTHER CHAIN: \(input_filename)"' {} +
+jq -r 'select(.type | IN("withheld-deleted-capture", "deletion", "capture", "exhibit"))
+  | "\(.index) \(.type) \(.captureId // .exhibitId) \(.deletionEntryHash // .entryHash)"' manifest.jsonl
+find . -name 'manifest.*.jsonl' -exec echo 'ANOTHER CHAIN:' {} \;
+jq -r 'select((.type | IN("import", "member-add", "member-revoke", "merge", "exclude"))
+    or (.type == "exhibit" and has("memberCode")))
+  | "ANOTHER INSTALLATION: line \(.index) \(.type)"' manifest.jsonl
 ```
 
-The reader compares the last two columns by eye. Each stand-in needs one later deletion with both
-values equal, no `capture`, `exhibit` or second stand-in line with the same id, and no `import` line
-after it.
+**4. The block on stamps and chain anchors** (`src/main/services/verifyRunbook.ts:890`) must select on
+`(.withheldEntryHash // .entryHash) == $h`. Otherwise it prints `STAMP NAMES NO ENTRY` for an anchor over
+the withheld line. Only the lookup was tried, because the trial has no token for that hash.
 
-**4. The block on stamps and chain anchors** (`src/main/services/verifyRunbook.ts:890`) looks the
-named line up by `.entryHash`. For an anchor over the withheld line itself it prints
-`STAMP NAMES NO ENTRY`. It must select on
-`(.withheldEntryHash // .entryHash) == $h`. The rule for a reader: a stamp that names a withheld line
-is found by its `withheldEntryHash`.
-
-**5. The block on time limits, step 6d** (`src/main/services/verifyRunbook.ts:1114`) accepts any
-token before the Capture, so it prints `TIME LIMIT OK` across a withheld line. After it sets `at` and
-`stamp`, it must drop a token that comes before the last stand-in before the Capture:
+**5. The block on time limits, step 6d** (`src/main/services/verifyRunbook.ts:1114`) otherwise prints
+`TIME LIMIT OK` across a gap. After it sets `at` and `stamp`, it must drop a token from before the gap:
 
 ```jq
 | (.at as $c | [$all[] | select(.type == "withheld-deleted-capture" and .index < $c) | .index]
@@ -335,299 +291,179 @@ token before the Capture, so it prints `TIME LIMIT OK` across a withheld line. A
 | if $stamp < $gap then .stamp = null else . end
 ```
 
-**6. The block on `merge` heads** (`src/main/services/verifyRunbook.ts:1325`) compares `.entryHash`
-and prints `head MISMATCH` when a head names the withheld line. It must read
-`.withheldEntryHash // .entryHash`.
+The text changes too. It says that "the chain is never sliced" (line 282 of the same file), and that a
+stamp or a time limit covers every earlier line (lines 250, 844, 851 and 1086). Each must stop at a
+withheld line.
 
-The wording changes too. The trust model says that "the chain is never sliced"
-(`src/main/services/verifyRunbook.ts:282`), so it must state the number of withheld lines and what
-they weaken. The paragraphs that say what a stamp, an anchor or a time limit proves speak of every
-earlier entry (lines 250, 844, 851 and 1086 of the same file). Each must stop at a withheld line.
+### What a verifier released earlier says
 
-## Trusted time and anchors
+Verifiers built from the source of each tag were run on the main trial package with its line withheld.
 
-**A Capture's own timestamp.** The trusted timestamp of a deleted Capture is a separate `timestamp`
-entry over its Content Hash, and it stays. A recipient can still see roughly when the deleted
-Capture was taken. Timestamps of other Captures are over their own content and are unaffected.
+| Verifier | Result |
+| --- | --- |
+| 1.0.1-beta.22, 24, 25, 26, 27 and `main` | **VERIFIER TOO OLD**, exit 3, naming `withheld-deleted-capture` |
+| 1.0.1-beta.12, 16, 18, 20 | FAIL. They also fail the untouched package, because they predate its schema |
 
-**Anchors.** `coverageOf` (`src/shared/verify/chainAnchors.ts:109`) spreads an anchor to every
-earlier line, and the verifier prints that it "fixes every entry up to it"
-(`src/shared/verify/evidencePackage.ts:1291`). Past a withheld line that is false. The anchor fixes
-the withheld hash, and nothing in the package proves what that hash points back to.
-
-```mermaid
-flowchart LR
-  A[Lines 0 and 1] -->|link rests on a signature| B[Line 2, withheld]
-  B -->|link proved by hash| C[Lines 3 to 8]
-  C -->|anchored by| D[Trusted timestamp, line 9]
-```
-
-In the trial, the key's holder changed the Operator name in line 0 after both anchors existed, and
-the package passed. With the full line kept, the same change broke the chain.
-
-In the own part, the exporter signed every signed line, so its key can already rebuild a chain that
-nobody else has fixed. What is lost is the protection that others add:
-
-- a trusted timestamp over a later line, and
-- in a Shared Case, a teammate's `merge`, which names a line of the exporter's chain by hash. In the
-  trial, a member rewrote its first line after the Owner had merged it, and the package passed.
-
-The loss reaches the inherited part as a whole. The exporter signed the `import`, so it could write a
-new one after a different genuine history from the same installation, or after a shorter one. It
-cannot change a line there that the other installation signed, or mix lines from two histories. The
-same is possible today when nobody has fixed a later line. All of this holds only because of rule 8.
-
-Three rules follow for the reader and the reports:
-
-- Coverage stops at a withheld line. The line's own hash is covered, and lines before it are not. The
-  same holds for a teammate's `merge`.
-- An anchor that names a line before the withheld one still covers what comes before that line.
-- The limit "signed no earlier than" runs the other way and stops there too
-  (`src/shared/verify/entryTimeLimits.ts:48`). A later Capture takes its limit only from tokens after
-  the withheld line.
-
-The branch for #586 that adds more anchors is unmerged. It makes this loss larger, because more
-packages will have coverage to lose. It changes no rule here.
-
-**Can the loss be avoided?** Not for lines already signed. For later deletions it can: a `deletion`
-entry could also record the Entry Hash and the `prevHash` of the line it deletes. An anchor over the
-deletion would then fix the older history again. The issue puts changes to `deletion` entries out of
-scope, so this is option C of [question 4](#4-what-should-happen-when-a-withheld-line-cuts-off-anchors).
+The first row is as clear as it can be made. It depends on the signature and the new schema number: an
+unsigned gap makes the same builds say "Entry hash mismatch". For the second row, `VERIFY.md` already
+says that a FAIL from such a build does not show tampering (`src/main/services/verifyRunbook.ts:163`).
 
 ## Everything else in and around the package
 
 | Part | Effect |
 | --- | --- |
-| Certificate record (`tls`, `boundTls`) | Goes with the line. Nothing else in the package held it in the trial |
-| Chain head in `evidence.json` and `certification.html` | Unchanged. The deletion always follows the Capture, so the last line is never a withheld one |
-| Export entry | `packageHash` covers the changed `manifest.jsonl` (`src/main/services/export.ts:2076`). `prevHash` and `index` do not change. `verificationResult` counts only exported Captures (`src/main/services/export.ts:2374`), so its numbers do not change. No field is added: this entry stays in the Case, and a new schema number there would make every later package need a newer verifier |
+| Trusted timestamp of the deleted Capture | Its own line stays, so the recipient still sees roughly when the Capture was taken |
+| Certificate record (`tls`, `boundTls`) and headers | Go with the line |
+| Chain head in `evidence.json` and `certification.html` | Unchanged. The deletion always comes later, so the last line is never a withheld one |
+| Export entry | `packageHash` covers the changed `manifest.jsonl` (`src/main/services/export.ts:2076`). The counts cover only exported Captures (`:2374`) and do not change. No field is added |
 | Required reader | `resolveRequiredReaderSchemaVersion` (`src/main/services/export.ts:462`) must read the lines as shipped, so `VERIFY.md` names schema 10 |
-| `report.html` | Says today that "the manifest is never sliced" (`src/main/services/reportHtml.ts:1564`). It must state the number of withheld lines and what they weaken. `VERIFY.md` makes the same claim (`src/main/services/verifyRunbook.ts:282`) and changes with it |
-| `certification.html` | States the same number. Its time limits must be computed over the stand-ins, or it would claim more than the verifier finds |
-| Citations | `exhibitNumber` stays, so a gap in the numbers is explained, and a number used twice is still found |
+| `report.html`, `certification.html` | Give the number of withheld lines and what they weaken. The report says today that "the manifest is never sliced" (`src/main/services/reportHtml.ts:1564`). Time limits must be computed over the stand-ins |
+| Case Archive and sync | Never withhold. The archive's reader checks the full chain (`src/main/services/caseArchive.ts:555`), and a later import must continue it |
+| Imported and forked Cases | Never withhold, also for Captures taken after the import, and also when the archive came from the same computer |
+| Shared Cases and received evidence | Never withhold, for the Owner or a member, also for Captures taken before the Case was shared |
 | Working Copy | Holds no Manifest. No effect |
-| Case Archive | Never withholds. It is the Case itself, its reader checks the full chain (`src/main/services/caseArchive.ts:555`), and a later import must be able to continue it. The address goes out, and the dialog says so |
-| Shared Case, sync | Never withholds. Every member keeps the full line |
-| Shared Case, package | Only lines of the exporter's own chain, so only Captures that the exporter took. Only a Capture's author can delete it (`src/main/services/captureLifecycle.ts:1515`), so its deletion is in the same chain. The checks on `merge` heads and on `exclude` must read a stand-in, as listed [above](#checks-that-look-a-line-up) |
-| Received evidence | Never withheld. A teammate's package keeps the full line of a Capture that somebody else took, also after its author deleted it. Only the author's own package can leave it out |
-| Imported Case | The importer can withhold Captures taken after the import. A Capture that came with the archive keeps its full line, also when the importer deletes it, and also when the importer's own key signed it |
-| Forked Case | The same rule. The second check of the inherited part then never meets a stand-in, and no chain under `lineage/` holds one |
 
-### Where the same address can still be
-
-Withholding removes one line. The address stays wherever another record holds it:
-
-- **A Duplicate** has its own entry with the same `url` and `tls` (`src/main/services/captureLifecycle.ts:2414`).
-  In the trial, a package with a kept Duplicate still held the address in its Manifest, both
-  documents, the index and the page.
-- **A recapture** of the page has its own entry with its own address.
-- **Other Captures** can name it in `linkHref`, in `headers`, on a shared certificate, or in their
-  stored pages and Transaction Records.
-- **Notes**, and the free text of a deletion's `reason`.
-- Earlier packages, Case Archives, backups, and other members' copies.
-
-The export can count some of these. It should look for the exact address in the lines and notes that
-stay, and the dialog should give the number. It cannot promise that nothing is left.
-
-What a recipient still learns: that a Capture was deleted, its place, its id, its Content Hash, its
-Exhibit Number, about when it was taken, and when it was deleted and by whom.
-
-## What a verifier released earlier says
-
-Verifiers were built from the source of each tag and run on the withheld package.
-
-| Verifier | Unsigned gap | Signed stand-in |
-| --- | --- | --- |
-| 1.0.1-beta.12, 16, 18, 20 | FAIL | FAIL. They also fail the untouched package, because they predate its schema |
-| 1.0.1-beta.22, 24, 25, 26, 27 and `main` | FAIL, "Entry hash mismatch" | **VERIFIER TOO OLD**, exit 3, naming `withheld-deleted-capture` |
-
-A signed stand-in is not called broken, because it is a well-formed signed line from a newer
-schema, which is what the "too old" path looks for (`src/shared/verify/manifestChain.ts:119`). The
-same finding settles the schema number: this form does need a new one.
-
-**Rule 8 is also what keeps this true for shared and imported Cases.** A stand-in in a part that
-another key signed makes these verifiers print "Invalid signature" and FAIL. In the own part they say
-"too old". The six verifiers in the second row were run on a package of an imported Case, and the
-member checks of 1.0.1-beta.27 and `main` on made-up chains for a member's, an Owner's and a forked
-Case's export.
-
-The verifiers in the first row read schema 2 or below. `VERIFY.md` already says that a FAIL from such
-a build does not show tampering (`src/main/services/verifyRunbook.ts:163`).
+**Where the same address can still be:** a Duplicate or a recapture has its own line with the same
+address (`src/main/services/captureLifecycle.ts:2414`). In the trial, a package with a kept Duplicate
+still held it in five places. Other Captures can name it in `linkHref`, headers or stored pages. Notes
+and a deletion's `reason` can hold it, and so can earlier packages, archives and backups. The export
+should look for the exact address in the lines and notes that stay, and the dialog should give the
+number.
 
 ## Guessing the address from the hash
 
-The hash has no random value in it. Someone who knows every other field can test guesses.
+The hash has no random value in it, so somebody who knows every other field can test guesses.
 
-**Worked example, run on the trial package.** The address ended in `token=482913`. Everything else
-in the entry was given to the script. It tried six-digit numbers in order and found the token after
-482,914 tries in 2.2 seconds, on one processor core, at about 215,000 tries a second.
+**Worked example, on the trial package.** The address ended in `token=482913`, and the script was given
+the rest of the line. It found the token after 482,914 tries, in about a second on one processor
+core.
 
-A recipient rarely knows everything else. They do see the id, the Content Hash, the place, the link,
-the Operator and the version. They do not see:
+A recipient rarely knows the rest. If the line has a `screenshotHash`, `textHash`, `pdfHash` or
+`transactionRecordHash`, guessing is not practical unless they can recreate that file exactly. The
+worst case is a line with none of those and no headers. The table assumes one billion tries a second,
+which was not measured:
 
-| Unknown field | Effect on guessing |
-| --- | --- |
-| `screenshotHash`, `textHash`, `pdfHash`, `transactionRecordHash` | Each is a hash of a file they do not have. If one is present, guessing is not practical, unless they can recreate that file exactly. The text of a fixed sign-in page might be recreated |
-| `timestamp` | To the millisecond. The kept timestamp entry narrows it to about a second: 1,000 values |
-| `tls.refetchedAt` | To the millisecond, for `https`: about 1,000 more |
-| `sizeBytes` | Perhaps 10,000 values |
-| `headers` | Often a date and one-time values |
-
-The worst case is an entry with none of the file hashes and no headers. The table assumes one
-billion tries a second on rented hardware. That speed is an assumption and was not measured.
-
-| Entry | Tries for a six-digit token | Time |
+| Line | Tries for a six-digit token | Time |
 | --- | --- | --- |
-| `http`, only time and size unknown | 10⁶ × 10³ × 10⁴ = 10¹³ | about 3 hours |
-| `https`, also the certificate time | 10¹⁶ | about 4 months |
-| Any entry with an unknown file hash | more than 10⁷⁰ | not practical |
+| `http`: time (10³) and size (10⁴) unknown | 10¹³ | about 3 hours |
+| `https`: also the certificate time (10³) | 10¹⁶ | about 4 months |
+| Any line with an unknown file hash | more than 10⁷⁰ | not practical |
 
-A long random token cannot be guessed in any of these. The real risk is confirming a suspicion:
-someone who already suspects one address, and can recreate the rest, can check it. The dialog should
-not promise more than that the address "is not in this package".
+A long random token cannot be guessed. The real risk is confirming a suspicion: somebody who already
+suspects one address, and can recreate the rest, can check it. The dialog should promise no more than
+that the address "is not in this package".
 
 ## When it applies, and what the dialog says
 
-**Proposed: the Operator chooses at export, for all deleted Captures of the own part or for none, and
-it is off at first.** Off keeps today's package: a complete Manifest that older verifiers can read and
-that anchors cover in full. Birdbrain does not remember the choice between exports.
-
-It cannot promise "all deleted Captures", because inherited ones and those of teammates keep their
-lines. The dialog and the reports therefore give two numbers: how many entries are left out, and how
-many entries of deleted Captures stay.
-
-The choice sits in the notice that already counts deleted Captures. Proposed words:
+**Proposed: the Operator chooses at export, for all deleted Captures or for none, and it is off at
+first.** Birdbrain does not remember the choice. It sits in the notice that already counts deleted
+Captures (`src/renderer/components/export/DeletedCapturesNotice.tsx`). Proposed words:
 
 > The Manifest holds entries for 3 deleted Captures. Their addresses, times and hashes go out with
 > this export.
 >
 > ☐ **Leave out the entries of deleted Captures**
-> The package shows that 2 entries were left out and when those Captures were deleted. Their hashes
-> stay. Recipients need a verifier that reads schema 10. For the entries that come before one left
-> out, the package rests on your signing key alone: later trusted timestamps and your teammates'
-> records no longer cover them.
->
-> The entry of 1 deleted Capture stays, address included, because it came with an import or from a
-> teammate.
+> The package shows that 3 entries were left out and when those Captures were deleted. Recipients need
+> a verifier that reads schema 10. For the 41 entries that come before one left out, they have only
+> your word: a trusted timestamp no longer shows that those entries are unchanged.
 >
 > 1 other Capture in this Case has one of these addresses. It is not left out.
 
-- Each of the last two paragraphs appears only when its count is above zero. "And your teammates'
-  records" appears only in a Shared Case.
-- When every deleted Capture is inherited or a teammate's, the choice is off and cannot be turned on,
-  and the dialog says why.
-- For a Case Archive, there is no choice: "A Case Archive always holds the full Manifest."
-- The delete dialog keeps "Deleting is not redacting", and adds: "When you export an Evidence
-  Package, you can leave this entry out." For an inherited Capture it says instead that every package
-  of this Case will hold the address. It still says that a Case Archive holds it.
+In an imported or Shared Case, the choice is off and cannot be turned on:
 
-**When the export must not withhold.** It ships the full line, and the dialog says so before the
-export, in any of these cases:
+> Entries cannot be left out of this Case, because it was imported or shared. Leaving one out would
+> weaken the proof of whose records it holds.
 
-- The chain does not verify.
-- Two `capture` lines share the id.
-- No `deletion` in the same chain names it.
-- The line is in the inherited part, which covers every inherited Capture of a forked Case.
-- The line is in another member's chain.
+For a Case Archive, the dialog says that an archive always holds the full Manifest. The delete dialog
+keeps "Deleting is not redacting", and says whether a later package of this Case can leave the entry
+out.
 
-Before it signs the package, the export runs the reader's rules on the lines it built, and stops on
-any failure.
+The export also ships the full line, and says so first, when the chain does not verify, when two
+`capture` lines share the id, or when no `deletion` names it. Before it signs, it runs the reader's
+rules on the lines it built, and stops on any failure.
 
-**Not covered:** files added as Exhibits that are not Captures. Their entries hold a file name, not an
-address. The same form could serve them later.
+**Not covered:** Exhibits that are not Captures. Their lines hold a file name, not an address.
 
 ## Rejected alternatives
 
 | Alternative | Why not |
 | --- | --- |
-| A signed stand-in for any line, inherited and teammates' lines included | The exporter's key alone could then replace history that another installation signed. It also fails genuine packages of forked Cases |
-| An unsigned gap | Lines before it can be swapped without a key, and every verifier so far calls it broken |
-| An unsigned gap, with trust placed in the Package Hash | Only `birdbrain-verify` checks that hash on a normal package. The shell and hand checks would stay open |
-| Remove the line and renumber | It breaks every later hash and signature. It also hides that anything stood there |
-| Sign the statement once, into the Case's own Manifest | It would stay for good, and every later package would need the newer verifier, withheld or not |
-| Prove the link without showing the text | SHA-256 lets a prover hide only the start of a text. The body is hashed in key order, so `tls` and `url` come after `prevHash` and would have to be shown. A zero-knowledge proof would need a new dependency that no reader could check by hand |
-| Leave it as it is | A Working Copy holds no Manifest but proves nothing. A new Case loses the record of the old one |
+| A stand-in in an imported or Shared Case, by any rule on where it stands | [Each one was broken](#the-rule-and-the-rules-that-failed) |
+| Allow a stand-in in any Case, but only when no anchor and no teammate's `merge` has fixed a later line | It would cost no proof, because the exporter could sign those lines again anyway. But once the #586 work lands, each changed Case is anchored every five minutes while timestamping is on, so the choice would seldom be there |
+| An unsigned gap | Lines before it can be swapped without a key, and older verifiers call the package broken |
+| Remove the line and renumber | It breaks every later hash and signature, and hides that anything stood there |
+| Sign the statement once, into the Case's own Manifest | Every later package would need the newer verifier, withheld or not |
+| Prove the link without showing the text | SHA-256 lets a prover hide only the start of a text, and `tls` and `url` come after `prevHash`. Anything stronger needs a new dependency that no reader could check by hand |
 
 ## Fallback: scramble the address in new entries
 
-If the maintainer rejects the weaker history, the fallback is the issue's own idea, widened to every
-field in the first table:
+The issue's own idea, widened to every field in the first table:
 
 - A new `capture` entry holds one hash over a random value and those fields, in place of the fields.
-- Each Capture has its own random value of 32 bytes. A shared value would go out with the other
-  Captures and let a recipient test guesses.
-- The value and the fields sit beside the Manifest in the Case, in Case Archives and in sync, and in
-  a package for live Captures only.
-- A reader tells the forms apart by `schemaVersion`, never by which fields are present.
+  Each Capture has its own 32 random bytes, because a shared value would let a recipient test guesses.
+- The value and the fields sit beside the Manifest in the Case, in Case Archives and in sync, and in a
+  package for live Captures only. A reader tells the forms apart by `schemaVersion`.
 - A deletion erases the value and the fields. A missing record **with** a deletion reads "address
   removed, deleted at line *n*". A missing record **without** one is a FAIL.
 
-It keeps the full strength of anchors, because the line itself stays. It also removes the address
-from the Operator's own computer. It does nothing for any Capture taken before it ships, it makes
-every new Capture need the newest verifier, and it probably needs a database change.
+It weakens nothing, because the line itself stays. It works in imported and Shared Cases, and it takes
+the address off the Operator's own computer. It does nothing for any Capture taken before it ships,
+every new Capture needs the newest verifier, and it probably needs a database change.
 
-| Fallback slice | Size | Order |
+| Slice | Size | Order |
 | --- | --- | --- |
 | 1. Verifiers read the scrambled form. Nothing writes it | L | After approval |
-| 2. Case Archives and Shared Cases carry the value and the fields beside the Manifest | L | After slice 1 |
-| 3. New Captures use the form, and a deletion erases the address | L | Only after a release that contains slices 1 and 2 |
+| 2. Case Archives and Shared Cases carry the value and the fields | L | After slice 1 |
+| 3. New Captures use the form, and a deletion erases the address | L | After a release with slices 1 and 2 |
 
 ### The issue's acceptance criteria
 
 | Criterion | Stand-in (proposed) | Scrambled fields (fallback) |
 | --- | --- | --- |
-| Entry shape, and how a verifier tells the forms apart | A new `type` in the package only. `capture` entries keep their shape | A new `schemaVersion` of `capture` |
+| Entry shape, and how a verifier tells the forms apart | A new `type`, in the package only | A new `schemaVersion` of `capture` |
 | Scope and place of the random value, and what an attacker learns | None is used. See [Guessing the address](#guessing-the-address-from-the-hash) | One for each Capture, beside the Manifest. Without it, guessing is not practical |
 | What a verifier reports when the text is missing | A skip row for each line, and the number in the result. FAIL without a matching deletion | "Address removed", or FAIL without a deletion |
-| Chains that already hold plain addresses | Never rewritten. The deleted lines of the exporter's own part can be withheld in new packages | Never rewritten. Their addresses keep shipping |
+| Chains that already hold plain addresses | Never rewritten. New packages can leave deleted lines out, under rule 8 | Never rewritten. Their addresses keep shipping |
 | No legacy hash changes | Holds: no existing entry type changes | Holds: new fields appear only at the new schema number |
 
 ## Build slices and release order
 
-Sizes are estimates. Each needs the maintainer's yes, and the maintainer merges both, because they
-change what a verifier accepts and what an export contains.
+Sizes are estimates. The maintainer merges both, because they change what a verifier accepts and what
+an export contains.
 
 | Slice | Size | Main files | Order |
 | --- | --- | --- | --- |
-| 1. Read a stand-in. Nothing writes one | L | `schemas.ts`, `constants.ts`, and in `src/shared/verify/`: `manifestChain.ts`, `chainAnchors.ts`, `entryTimeLimits.ts`, `exhibitNumbers.ts`, `evidencePackage.ts`, `sharedCase.ts`. Also `verifyScript.ts`, the six places in `verifyRunbook.ts`, and the ADR amendment | After approval. Best after the #586 branch, which touches the same rules |
-| 2. Write it at export | M | `export.ts`, `reportHtml.ts`, `certification.ts`, `ExportDialog.tsx`, `DeletedCapturesNotice.tsx`, the delete dialog, the docs site pages | Only after a release that contains slice 1 |
+| 1. Read a stand-in. Nothing writes one | L | `schemas.ts`, `constants.ts`, and in `src/shared/verify/`: `manifestChain.ts`, `chainAnchors.ts`, `entryTimeLimits.ts`, `exhibitNumbers.ts`, `evidencePackage.ts`. Also `verifyScript.ts`, `verifyRunbook.ts` and the ADR amendment | After approval. Best after #586, which touches the same rules |
+| 2. Write it at export | M | `export.ts`, `reportHtml.ts`, `certification.ts`, `ExportDialog.tsx`, `DeletedCapturesNotice.tsx`, the delete dialog, the docs site pages | After a release that contains slice 1 |
 
-So the address keeps shipping until two releases after approval. Packages already handed over do not
-change.
+**Tests slice 1 must bring,** with the three verifiers agreeing on each:
 
-**Tests slice 1 must bring:**
-
-- a frozen package with a stand-in and its known result
-- one failing case for each of the eight rules
-- a stand-in in an inherited part, in a member's chain and in a `lineage/` chain, each refused
-- both attacks on another installation's lines, each refused
-- a forked Case and an imported Case with a withheld line in the own part, each passing
-- a withheld line that a `merge` head, an `exclude` and an anchor each name, each passing
-- an old Case with unsigned lines after a stand-in, passing, and a stand-in without
-  `withheldSignature` after a signed line, failing
-- a time limit that stops at the stand-in, and a number used twice that is still found
-- the three limits marked **PASS** above, asserted as limits
-- proof that every existing frozen package still gives the same result
-
-The three verifiers must agree on each, and each changed block of `VERIFY.md` must be run.
+- a frozen package with a stand-in and its known result, and the same result as before for every
+  existing frozen package
+- one failing case for each of the eight rules, and one for each line type and file that rule 8 names,
+  both before and after the gap
+- the forgeries through `import`, `member-add` and `merge`, each refused, and each again with those
+  lines moved behind the gap
+- each case marked **Limit** above, asserted as a limit
+- an old Case with unsigned lines, an anchor that names a withheld line, a time limit that stops at the
+  gap, and a number used twice
 
 ## Proposed amendment to ADR-0009
 
 This text would be added to the ADR if the maintainer accepts the design. It is not in force.
 
 > **Amendment (date, #583).** An Evidence Package still holds a line for every position of every
-> chain. With the Operator's choice at export, the line of a Capture that a later `deletion` in the
-> same chain names is replaced by a signed `withheld-deleted-capture` line. It keeps the position,
-> the Entry Hash and the original signature, and it names the deletion, which is always shown. The
-> Manifest in such a package is therefore no longer byte-identical to the Case's own.
+> chain. With the Operator's choice at export, the line of a Capture that a later `deletion` names is
+> replaced by a signed `withheld-deleted-capture` line. It keeps the position, the Entry Hash and the
+> original signature, and it names the deletion, which is always shown. The Manifest in such a package
+> is therefore no longer byte-identical to the Case's own.
 >
-> Only a line in the exporter's own chain, after its last `import`, may be replaced. A verifier
-> refuses one anywhere else. There, the exporter's key alone could replace lines that another
-> installation signed. The address of an inherited Capture, or of a teammate's, therefore still ships.
+> This is allowed only when the package names no other installation: no import, no member, no other
+> chain. Otherwise the exporter could replace the line that says which key is another person's, and
+> sign a false history in that person's name. In an imported or Shared Case, the address still ships.
 >
-> The cost accepted: the link from a withheld line to the line before it rests on the exporter's
-> signature and not on a hash. An anchor or a teammate's `merge` after it does not cover the lines
-> before it. That the line belonged to the deleted Capture is also the exporter's word. The report,
+> The cost accepted: the lines before a withheld one rest on the exporter's word. No later anchor
+> covers them. That the line belonged to the deleted Capture is also the exporter's word. The report,
 > the certification and every verifier state this. Case Archives and sync always carry the full line.
 
 ## Open questions for the maintainer
@@ -637,44 +473,40 @@ This text would be added to the ADR if the maintainer accepts the design. It is 
 **A. Yes, the reader first. (Recommended)**
 
 - Pro: it is the only form that helps with Captures that exist today.
-- Pro: no signed entry and no database changes.
-- Con: a package that uses it proves less about the lines before the gap. They rest on the exporter's
-  key alone, whatever timestamps or teammates' records come later.
-- Con: it does not help with a deleted Capture that came with an import or from a teammate.
+- Pro: no existing signed entry and no database changes.
+- Con: it does nothing for imported or Shared Cases.
+- Con: in a package that uses it, the exporter could change what any line before the gap says, the
+  address of a kept Capture included, and no later timestamp would show it.
 - Con: it is permanent. Every later verifier has to read it.
 
 **B. No. Build the fallback instead.**
 
-- Pro: anchors keep their full reach, and the address also leaves the Operator's computer.
+- Pro: it weakens no proof, and it also works in imported and Shared Cases.
 - Con: it does nothing for Captures already taken, and it is the larger build.
 
-**C. Neither. Keep the warnings.**
+**C. Neither. Close the issue and keep the warnings.**
 
-- Pro: nothing new to support.
-- Con: the only ways out stay a new Case or a Working Copy.
+- Pro: nothing new to support, and no package gets weaker.
+- Con: the only ways out stay a new Case, or a Working Copy that proves nothing.
 
-A is recommended because the harm that led to the issue was an address in a package handed to
-somebody else, from a Capture that already existed.
+A is recommended because the harm behind the issue was an address in a package already handed over,
+from a Capture that already existed. B is the better answer if imported and Shared Cases matter more.
 
-### 2. In which part of the chain may a line be left out?
+### 2. In which Cases may a line be left out?
 
-**A. Only in the exporter's own part. (Recommended)**
+**A. Only in a Case with no other installation in it. (Recommended)**
 
-- Pro: nobody can use it to replace history that another installation signed.
-- Pro: every verifier since 1.0.1-beta.22 says "too old" and not "broken", and forked Cases need no
-  special rule.
-- Con: after an import, the addresses of inherited Captures ship for good, even when the importer
-  deletes them. The same goes for a teammate's deleted Capture in any package but the teammate's own.
+- Pro: no forged line can pass as signed by another person.
+- Pro: it is the simplest rule to check, by hand too.
+- Con: one import or one invited member switches it off for good, also for Captures from before.
 
-**B. In any part.**
+**B. Also in the exporter's own part of imported and Shared Cases.**
 
-- Pro: every deleted address can be left out, whoever took the Capture.
-- Con: the exporter's key alone could swap another installation's earlier lines for others it signed,
-  or write any text into its old unsigned lines. The recipient would have to trust the exporter for
-  history that carries somebody else's name.
-- Con: older verifiers would call genuine packages broken, and a forked Case would need more rules.
+- Pro: more deleted addresses can be left out.
+- Con: the exporter could replace another person's key and forge everything that person is shown to
+  have signed, even when a timestamp or a teammate had already fixed it.
 
-A is recommended because a package must not let one party rewrite what another party signed.
+A is recommended because a package must not let one person speak for another.
 
 ### 3. When should it apply?
 
@@ -690,35 +522,26 @@ A is recommended because a package must not let one party rewrite what another p
 
 **C. Always.**
 
-- Pro: "deleted" means the same thing in every package, with no choice to get wrong.
-- Con: every Case with one deletion loses anchor coverage, even for a harmless address.
+- Pro: there is no choice to get wrong.
+- Con: every such Case with one deletion loses proof, even for a harmless address.
 
 A is recommended because the notice is already in the dialog, and the cost falls on the recipient.
 
-### 4. What should happen when a withheld line cuts off anchors?
+### 4. What about the timestamps that a gap cuts off?
 
-This is about the exporter's own part only. No answer here would prevent the replacement of another
-installation's lines that question 2 describes: that attack needs no anchor.
+**A. Accept the loss, and state it in the dialog, both documents and the verifier. (Recommended)**
 
-**A. Allow it, and state the loss in the dialog, both documents and the verifier. (Recommended)**
+- Pro: the Operator can always remove a sign-in address from a Case that qualifies.
+- Con: a recipient must read the statement to know that the older lines are less certain.
 
-- Pro: the Operator can always remove a sign-in address.
-- Con: a recipient must read the statement to know that older lines rest on the exporter's key alone,
-  also in a Shared Case where teammates had recorded them.
+**B. Accept it, and also record the hash of the line before in each new `deletion` entry.**
 
-**B. Refuse to withhold when an anchor would lose coverage.**
-
-- Pro: an anchored history never gets weaker.
-- Con: once #586 is built, most Cases will have anchors, and the feature would seldom work. In a Shared
-  Case the refusal would also have to cover every line that a teammate's `merge` fixes.
-
-**C. Allow it, and also record two more hashes in each new `deletion` entry.**
-
-- Pro: for deletions made after that, a later anchor covers the older lines again.
+- Pro: for later deletions, an anchor after the deletion fixes the older lines again, unless the
+  statement was already false when it was signed.
 - Con: it changes a signed entry, which the issue rules out, and every new deletion would then need a
-  newer verifier, withheld or not.
+  newer verifier. This was not tried.
 
-A is recommended as the first step. C can follow later without changing the stand-in.
+A is recommended as the first step. B can follow later without changing the stand-in.
 
 ### 5. Should new `capture` entries also get a random value, against guessing?
 
@@ -730,7 +553,7 @@ A is recommended as the first step. C can follow later without changing the stan
 **B. Yes, 32 random bytes in every new `capture` entry.**
 
 - Pro: guessing stops being practical for those Captures.
-- Con: every new Capture needs the newest verifier, for a risk that needs almost every other field
-  to be known.
+- Con: every new Capture needs the newest verifier, for a risk that needs almost every other field to
+  be known.
 
-A is recommended because most entries hold at least one file hash that a recipient cannot recreate.
+A is recommended because it takes a rare set of known fields to guess even a short token.

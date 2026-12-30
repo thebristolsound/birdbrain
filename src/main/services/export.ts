@@ -901,7 +901,10 @@ export function isPinNote(note: Note): boolean {
   return note.pin !== undefined && !note.pin.captureDeleted
 }
 
-/** What `noteTravelsWithSelection` reads to tell a note's pointers in the selection from others. */
+/**
+ * What `noteTravelsWithSelection` reads to tell a note's pointers in the selection from others.
+ * `captureIds` is for `pinNoteLeftOut`, which names a Capture or a file as the cause.
+ */
 interface NoteScope {
   selectedIds: ReadonlySet<string>
   caseIds: ReadonlySet<string>

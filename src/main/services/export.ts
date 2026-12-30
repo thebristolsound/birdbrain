@@ -15,6 +15,7 @@ import * as captureRepo from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import {
   exhibitCitationResolver,
+  listCaseMembers,
   type ExhibitCitationResolver
 } from '@main/services/db/caseMemberRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
@@ -55,7 +56,9 @@ import {
   initManifest,
   MIN_READER_SCHEMA_VERSION,
   packageHash as computePackageHash,
+  readChainFileSnapshots,
   readEntries,
+  readEntriesStrict,
   readManifestSnapshot,
   readSharedCaseSnapshot,
   rollbackManifestEntry
@@ -63,6 +66,7 @@ import {
 import { buildTrustedTimeIndex } from '@main/services/trustedTime'
 import type {
   ArtifactAccumulator,
+  ChainFileSnapshot,
   ExportVerificationResult,
   HashedZipSource,
   ManifestSnapshot,
@@ -547,9 +551,9 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     selectNotes(listedNotes, withPins, captureIds ? noteScope : null).notes.length
   return {
     ...resolveExportTrustedTime(captures, index).preflight,
-    // Never scoped to the selection: every export that carries the Manifest
-    // carries all of it (ADR-0009), deleted Captures' entries included.
-    deletedCaptures: readDeletedCaptures(caseDir),
+    // Never scoped to the selection: every export that carries the Manifest carries
+    // all of it (ADR-0009) and every other chain, deleted Captures' entries included.
+    deletedCaptures: readDeletedCaptures(caseId, caseDir),
     annotations: {
       ...summarizeAnnotations(layers.map(({ authors }) => authors)),
       pagesLeftOutCount: pagesLeftOut(captures, partlyHidden(layers, new Set())).size
@@ -811,18 +815,72 @@ function holdsNoCaseFiles(caseDir: string): boolean {
   }
 }
 
+// Whether a roster names a member whose chain the Case directory does not hold. The rosters are
+// `case_members`, for this Case, and the `member-add` entries of every chain, for this Case and for
+// each earlier one it was copied from. A chain the Manifest records a merge from is named too: that
+// is how the loss of the Owner's own chain shows, since the roster entries go with it. A member
+// revoked before any merge has no chain to miss, as in package verification.
+//
+// The chain an installation wrote for a Case is a file of its own, or the entries of that Case in
+// the Manifest: this installation's, and the earlier Owner's that a copy continues.
+function lacksNamedChain(
+  caseId: string,
+  own: Record<string, unknown>[],
+  chains: ChainFileSnapshot[],
+  entries: Record<string, unknown>[]
+): boolean {
+  const key = (inCase: unknown, installationId: unknown): string =>
+    JSON.stringify([inCase, installationId])
+  const held = new Set([
+    key(caseId, getInstallationId()),
+    ...own.map((entry) => key(entry.caseId, entry.operatorId)),
+    ...chains.map((chain) => key(chain.sourceCaseId ?? caseId, chain.installationId))
+  ])
+  const named = new Set(
+    listCaseMembers(caseId)
+      .filter(({ revokedAtIndex }) => revokedAtIndex === null)
+      .map(({ installationId }) => key(caseId, installationId))
+  )
+  for (const { type, caseId: inCase, memberInstallationId } of entries) {
+    if (type === 'member-add') named.add(key(inCase, memberInstallationId))
+    if (type === 'member-revoke') named.delete(key(inCase, memberInstallationId))
+  }
+  for (const { type, caseId: inCase, heads } of own) {
+    if (type !== 'merge' || !Array.isArray(heads)) continue
+    for (const head of heads) named.add(key(inCase, head?.installationId))
+  }
+  return [...named].some((chain) => !held.has(chain))
+}
+
+// The deletions of every chain an Evidence Package or a Case Archive carries: the Manifest, each
+// other member's chain and each chain kept from an earlier Case (#2438). By the ruling on #2438,
+// one chain that cannot be opened, holds a line that is not a JSON object, or is missing though a
+// roster names its member leaves the whole count unreadable, never a partial number.
+//
 // readManifestSnapshot returns no entries for a missing file, which would count as no deletions,
 // so a missing Manifest reads as zero only where the Case directory holds no Case files, and as
 // unreadable anywhere else. So a Case whose Captures were all deleted, and which then loses only its
 // Manifest, can read as zero. A read of the Manifest that throws fails the whole preflight, which
 // the dialog shows as a failed read.
-function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
+function readDeletedCaptures(caseId: string, caseDir: string): DeletedCaptureSummary {
   if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
     return holdsNoCaseFiles(caseDir)
       ? { status: 'read', count: 0, sites: [] }
       : { status: 'unreadable' }
   }
-  return { status: 'read', ...resolveDeletedCaptures(readManifestSnapshot(caseDir).entries) }
+  const own = readEntriesStrict(readManifestSnapshot(caseDir).jsonl.toString('utf-8'))
+  let chains: ChainFileSnapshot[]
+  try {
+    chains = readChainFileSnapshots(caseDir)
+  } catch {
+    return { status: 'unreadable' }
+  }
+  const others = chains.map(({ jsonl }) => readEntriesStrict(jsonl.toString('utf-8')))
+  if (own === null || others.some((entries) => entries === null)) return { status: 'unreadable' }
+  // The Manifest last, so its entry answers where two chains hold one for the same Capture.
+  const entries = [...others.flatMap((chain) => chain ?? []), ...own]
+  if (lacksNamedChain(caseId, own, chains, entries)) return { status: 'unreadable' }
+  return { status: 'read', ...resolveDeletedCaptures(entries) }
 }
 
 function siteOf(url: unknown): string | null {
@@ -835,31 +893,40 @@ function siteOf(url: unknown): string | null {
 }
 
 /**
- * The Captures the Manifest records a deletion for, and the sites their
- * entries name (#608). The count is distinct Capture ids across `deletion`
- * entries. Each one's site is the host of the address in its last `capture`
- * entry, the one resolveEntrySignatures also reads; a Capture with no such entry, or
- * no address a host can be read from, counts under a null site, so the sites
- * always add up to the count. Only hosts leave this function: the dialog shows
- * no full address.
+ * The Captures the given chains record a deletion for, and the sites their
+ * entries name (#608). The count is distinct Captures across `deletion` entries,
+ * where one id in two Cases is two Captures and one id in two chains of a Case is
+ * one (#2438). Each one's site is the host of the address in its Case's last
+ * `capture` entry, the one resolveEntrySignatures also reads; for a Capture a copied
+ * Case brought with it, whose entry names the earlier Case, the last of any Case. A
+ * Capture with no such entry, or no address a host can be read from, counts under a
+ * null site, so the sites always add up to the count. Only hosts leave this
+ * function: the dialog shows no full address.
  */
 export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
   count: number
   sites: DeletedCaptureSite[]
 } {
-  const deleted = new Set<string>()
-  for (const { type, captureId } of entries) {
-    if (type === 'deletion' && typeof captureId === 'string') deleted.add(captureId)
+  const inCase = (caseId: unknown, captureId: string): string => JSON.stringify([caseId, captureId])
+  const deleted = new Map<string, string>()
+  for (const { type, captureId, caseId } of entries) {
+    if (type === 'deletion' && typeof captureId === 'string') {
+      deleted.set(inCase(caseId, captureId), captureId)
+    }
   }
-  const siteByCapture = new Map<string, string | null>()
-  for (const { type, captureId, url } of entries) {
-    if (type === 'capture' && typeof captureId === 'string' && deleted.has(captureId)) {
-      siteByCapture.set(captureId, siteOf(url))
+  const deletedIds = new Set(deleted.values())
+  const siteInCase = new Map<string, string | null>()
+  const siteInAnyCase = new Map<string, string | null>()
+  for (const { type, captureId, caseId, url } of entries) {
+    if (type === 'capture' && typeof captureId === 'string' && deletedIds.has(captureId)) {
+      const site = siteOf(url)
+      siteInCase.set(inCase(caseId, captureId), site)
+      siteInAnyCase.set(captureId, site)
     }
   }
   const counts = new Map<string | null, number>()
-  for (const id of deleted) {
-    const site = siteByCapture.get(id) ?? null
+  for (const [key, id] of deleted) {
+    const site = (siteInCase.has(key) ? siteInCase.get(key) : siteInAnyCase.get(id)) ?? null
     counts.set(site, (counts.get(site) ?? 0) + 1)
   }
   const sites = [...counts].map(([site, count]) => ({ site, count }))

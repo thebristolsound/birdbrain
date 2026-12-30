@@ -799,6 +799,299 @@ describe('export', () => {
     })
   })
 
+  // The maintainer's ruling of 2026-12-27 on #2438: the count covers every chain the export
+  // carries, and one that cannot be read leaves no count to show. The chains are written as text,
+  // so each test states the lines it reads; sharedCaseExport.test.ts counts over signed chains.
+  describe('over every chain the export carries (#2438)', () => {
+    const PEER = 'installation-peer'
+    const THIRD = 'installation-third'
+    const SOURCE = 'source-case'
+    const unreadable = { status: 'unreadable' }
+    let dir: string
+    let self: string
+
+    const captured = (captureId: string, site: string, inCase = caseId) => ({
+      type: 'capture',
+      captureId,
+      caseId: inCase,
+      url: `https://${site}/private/path?q=1`
+    })
+    const deleted = (captureId: string, inCase = caseId) => ({
+      type: 'deletion',
+      captureId,
+      caseId: inCase
+    })
+    const added = (memberInstallationId: string, inCase = caseId) => ({
+      type: 'member-add',
+      memberInstallationId,
+      caseId: inCase
+    })
+    const revoked = (memberInstallationId: string) => ({
+      type: 'member-revoke',
+      memberInstallationId,
+      caseId
+    })
+    const merged = (installationId: string, inCase = caseId) => ({
+      type: 'merge',
+      heads: [{ installationId }],
+      caseId: inCase
+    })
+
+    const write = (path: string, ...lines: Array<object | string>): void => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      const text = lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line)))
+      writeFileSync(join(dir, path), text.map((line) => `${line}\n`).join(''))
+    }
+    const own = (...entries: object[]): void =>
+      write('manifest.jsonl', ...entries.map((entry) => ({ operatorId: self, ...entry })))
+    const member = memberChainPath(PEER)
+    const lineage = lineageChainPath(SOURCE, PEER)
+    const counted = () => getExportPreflight(caseId).deletedCaptures
+
+    beforeEach(() => {
+      dir = join(tempDir, 'captures', caseId)
+      self = getInstallationId()
+    })
+
+    it("counts a deletion in another member's chain", () => {
+      own(captured('a', 'a.example'), deleted('a'))
+      write(member, captured('b', 'b.example'), deleted('b'), captured('kept', 'kept.example'))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 2,
+        sites: [
+          { site: 'a.example', count: 1 },
+          { site: 'b.example', count: 1 }
+        ]
+      })
+      // Hosts only, whichever chain an address comes from.
+      expect(JSON.stringify(counted())).not.toMatch(/private|path|q=1/)
+    })
+
+    it('counts a deletion in a chain kept from an earlier Case', () => {
+      own(captured('a', 'a.example'))
+      write(lineage, captured('b', 'b.example', SOURCE), deleted('b', SOURCE))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'b.example', count: 1 }]
+      })
+    })
+
+    it('counts both kinds of chain together, and the same in a selection', () => {
+      own(captured('a', 'a.example'), deleted('a'))
+      write(member, captured('b', 'b.example'), deleted('b'))
+      write(memberChainPath(THIRD), captured('c', 'b.example'), deleted('c'))
+      write(lineage, captured('d', 'd.example', SOURCE), deleted('d', SOURCE))
+      const all = {
+        status: 'read',
+        count: 4,
+        sites: [
+          { site: 'b.example', count: 2 },
+          { site: 'a.example', count: 1 },
+          { site: 'd.example', count: 1 }
+        ]
+      }
+
+      expect(counted()).toEqual(all)
+      expect(getExportPreflight(caseId, []).deletedCaptures).toEqual(all)
+    })
+
+    it('counts a deletion two chains of one Case record once', () => {
+      own(captured('a', 'a.example'), deleted('a'))
+      write(member, deleted('a'))
+      write(lineage, captured('b', 'b.example', SOURCE), deleted('b', SOURCE))
+      write(lineageChainPath(SOURCE, THIRD), deleted('b', SOURCE))
+
+      expect(counted()).toMatchObject({ status: 'read', count: 2 })
+    })
+
+    it('counts one id deleted in two Cases twice, each with the site its own Case names', () => {
+      own(captured('a', 'here.example'), deleted('a'))
+      write(lineage, captured('a', 'there.example', SOURCE), deleted('a', SOURCE))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 2,
+        sites: [
+          { site: 'here.example', count: 1 },
+          { site: 'there.example', count: 1 }
+        ]
+      })
+    })
+
+    it('finds the site when another chain of the Case holds the capture entry', () => {
+      own(captured('a', 'a.example'), deleted('b'))
+      write(member, captured('b', 'b.example'), deleted('a'))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 2,
+        sites: [
+          { site: 'a.example', count: 1 },
+          { site: 'b.example', count: 1 }
+        ]
+      })
+    })
+
+    // A copied Case holds the Captures it brought, whose entries name the earlier Case.
+    it.each([
+      ["this installation's chain", 'manifest.jsonl'],
+      ['a chain kept from it', lineage]
+    ])('finds the site of a Capture that %s says an earlier Case captured', (_, path) => {
+      const entry = captured('a', 'a.example', SOURCE)
+      const history = path === 'manifest.jsonl' ? [entry] : []
+      own(...history, { type: 'import', caseId }, deleted('a'))
+      if (path !== 'manifest.jsonl') write(path, entry)
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'a.example', count: 1 }]
+      })
+    })
+
+    describe.each([
+      ["this installation's chain", 'manifest.jsonl'],
+      ["another member's chain", member],
+      ['a chain kept from an earlier Case', lineage]
+    ])('for %s', (_, path) => {
+      beforeEach(() => {
+        own(captured('a', 'a.example'), deleted('a'))
+        write(member, captured('b', 'b.example'), deleted('b'))
+        write(lineage, captured('c', 'c.example', SOURCE), deleted('c', SOURCE))
+        expect(counted()).toMatchObject({ status: 'read', count: 3 })
+      })
+
+      it.each([
+        ['is not JSON', 'not json'],
+        ['is cut short', '{"type":"deletion","captureId":"z"'],
+        ['is null', 'null'],
+        ['is an array', '[]'],
+        ['is a number', '7'],
+        ['is a string', '"deletion"']
+      ])('is unreadable, with no partial count, when a line of it %s', (_, line) => {
+        const text = readFileSync(join(dir, path), 'utf-8')
+        writeFileSync(join(dir, path), `${line}\n${text}`)
+
+        expect(counted()).toEqual(unreadable)
+      })
+
+      it('reads past the blank lines in it', () => {
+        writeFileSync(join(dir, path), `\n${readFileSync(join(dir, path), 'utf-8')}\n  \n`)
+
+        expect(counted()).toMatchObject({ status: 'read', count: 3 })
+      })
+    })
+
+    // A folder where the file belongs: it is listed, and reading it throws. The preflight as a
+    // whole still answers, so the other things the dialog states are not lost. This installation's
+    // chain fails the whole preflight instead, as the test after this group shows.
+    it.each([
+      ["another member's chain", member],
+      ['a chain kept from an earlier Case', lineage]
+    ])('is unreadable when %s cannot be opened', (_, path) => {
+      own(deleted('a'))
+      mkdirSync(join(dir, path), { recursive: true })
+
+      expect(getExportPreflight(caseId)).toMatchObject({
+        captureCount: 0,
+        deletedCaptures: unreadable
+      })
+    })
+
+    describe('when a chain the roster names is missing', () => {
+      const inDatabase = (installationId: string, revokedAtIndex: number | null = null): void => {
+        upsertCaseMember({
+          caseId,
+          installationId,
+          publicKeyPem: `key of ${installationId}`,
+          memberCode: installationId === self ? 'ME' : 'PE',
+          operatorName: 'Robin',
+          nodeId: 'node',
+          role: 'member',
+          addedAtIndex: 1,
+          revokedAtIndex
+        })
+      }
+
+      it("is unreadable for a member the Owner's chain adds", () => {
+        own(added(self), added(PEER), deleted('a'))
+        expect(counted()).toEqual(unreadable)
+
+        // A member that wrote nothing yet has an empty chain, which is not a missing one.
+        write(member)
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      it("reads the roster in another member's chain, the Owner's here", () => {
+        own(deleted('a'))
+        write(member, added(PEER), added(self), added(THIRD))
+        expect(counted()).toEqual(unreadable)
+
+        write(memberChainPath(THIRD))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      it('asks for no other chain of this installation, which has written nothing yet', () => {
+        own()
+        inDatabase(self)
+        write(member, added(PEER), added(self), deleted('a'))
+
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      // The Owner's chain is the roster, so its loss shows in what this installation merged.
+      it("is unreadable when the Owner's own chain is the missing one", () => {
+        own(deleted('a'), merged(PEER))
+        expect(counted()).toEqual(unreadable)
+
+        write(member, added(PEER), added(self))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      it('is unreadable for a member only the database names', () => {
+        own(deleted('a'))
+        inDatabase(self)
+        inDatabase(PEER)
+        expect(counted()).toEqual(unreadable)
+
+        write(member)
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      // The Owner never held a chain of a member it revoked before merging anything from them, and
+      // package verification does not ask for one either.
+      it('asks for no chain of a member revoked before any merge, and for one revoked after', () => {
+        inDatabase(PEER, 2)
+        own(deleted('a'))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        own(added(self), added(PEER), revoked(PEER), deleted('a'))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        own(added(self), added(PEER), merged(PEER), revoked(PEER), deleted('a'))
+        expect(counted()).toEqual(unreadable)
+      })
+
+      it('is unreadable for a member of an earlier Case, whose Owner the copy continues', () => {
+        const history = [
+          { ...added('source-owner', SOURCE), operatorId: 'source-owner' },
+          { ...added(PEER, SOURCE), operatorId: 'source-owner' }
+        ]
+        own(...history, { type: 'import', caseId }, deleted('a'))
+        // The same installation's chain in this Case is not its chain in the earlier one.
+        write(member)
+        expect(counted()).toEqual(unreadable)
+
+        write(lineage)
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+    })
+  })
+
   it('fails the preflight, rather than counting zero, when the Manifest cannot be read', () => {
     // A directory where the file belongs: it exists, and reading it throws.
     const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
@@ -7610,6 +7903,27 @@ describe('resolveDeletedCaptures', () => {
       { site: 'z.example', count: 1 },
       { site: null, count: 2 }
     ])
+  })
+
+  it('keeps one id apart by the Case its entries name', () => {
+    const inCase = (caseId: string, entry: object) => ({ ...entry, caseId })
+    expect(
+      resolveDeletedCaptures([
+        inCase('one', capture('a', 'https://one.example/')),
+        inCase('two', capture('a', 'not an address')),
+        inCase('one', deletion('a')),
+        inCase('two', deletion('a')),
+        inCase('three', deletion('a')),
+        inCase('three', deletion('a'))
+      ])
+    ).toEqual({
+      count: 3,
+      // The third Case has no capture entry of its own, so the last one any Case has answers.
+      sites: [
+        { site: 'one.example', count: 1 },
+        { site: null, count: 2 }
+      ]
+    })
   })
 
   it('finds nothing in a chain with no deletion entry', () => {

@@ -33,7 +33,7 @@ import {
   readManifestSnapshot,
   readSharedCaseSnapshot
 } from '@main/services/manifest'
-import { generateReport } from '@main/services/export'
+import { generateReport, getExportPreflight } from '@main/services/export'
 import { readCommittedReport } from '@main/services/toolReportReading'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import {
@@ -1058,6 +1058,69 @@ describe('Shared Case export, import and fork (#1511)', () => {
       'RP'
     ])
     expect(inspectCaseArchive(out).verification.overallValid).toBe(true)
+  })
+
+  // #2438: the Export dialog's count, over chains the package verifier passes. The chains the app
+  // writes and imports name their Cases as export.test.ts's hand-written ones do.
+  describe('the count of deleted Captures', () => {
+    const deletedCapture = (
+      chain: Chain,
+      captureId: string,
+      site: string,
+      by: ReturnType<typeof operator>
+    ): void => {
+      const common = { captureId, caseId, timestamp: TIME, contentHash: 'a'.repeat(64), ...by }
+      chain.append({
+        type: 'capture',
+        url: `https://${site}/page`,
+        sizeBytes: 1,
+        ...common,
+        schemaVersion: 2
+      })
+      chain.append({ type: 'deletion', ...common, schemaVersion: 2 })
+    }
+    const both = {
+      status: 'read',
+      count: 2,
+      sites: [
+        { site: 'local.example', count: 1 },
+        { site: 'peer.example', count: 1 }
+      ]
+    }
+    const replicas = {
+      Owner: () =>
+        ownerReplica(
+          (owner) => deletedCapture(owner, 'cap-local', 'local.example', LOCAL()),
+          (peer) => deletedCapture(peer, 'cap-peer', 'peer.example', PEER)
+        ),
+      member: () =>
+        memberReplica(
+          (owner) => deletedCapture(owner, 'cap-peer', 'peer.example', PEER),
+          (local) => deletedCapture(local, 'cap-local', 'local.example', LOCAL())
+        )
+    }
+
+    it.each(Object.entries(replicas))(
+      "covers both members' chains for the %s, and still does in a copy of the Case",
+      async (_, replica) => {
+        replica()
+        expect(getExportPreflight(caseId).deletedCaptures).toEqual(both)
+        const { dir, zip } = await exportPackage()
+        expect(failures(dir)).toEqual([])
+        expect(zip.get(memberChainPath(PEER_ID))!.toString('utf-8')).toContain('"deletion"')
+
+        const out = join(tempDir, 'copied.birdbrain')
+        await exportCaseArchive(caseId, out)
+        const { newCaseId } = await importCaseArchive(out)
+        expect(getExportPreflight(newCaseId).deletedCaptures).toEqual(both)
+
+        // The copy keeps the chain that is not the earlier Owner's beside its own.
+        rmSync(join(caseDir(newCaseId), 'lineage'), { recursive: true })
+        expect(getExportPreflight(newCaseId).deletedCaptures).toEqual({ status: 'unreadable' })
+        rmSync(join(caseDir(), memberChainPath(PEER_ID)))
+        expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+      }
+    )
   })
 
   it('refuses a Case Archive whose Owner chain was edited', async () => {

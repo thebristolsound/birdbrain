@@ -2211,16 +2211,27 @@ describe('ExportDialog', () => {
       )
     })
 
-    it('says the count could not be read when the Manifest is unreadable', async () => {
-      withDeleted({ status: 'unreadable' })
-      renderDialog()
+    // #2438: the count covers every chain the export carries, and one that cannot be read, or is
+    // missing, leaves no number to show.
+    const GOES_OUT = 'The Manifest goes out whole, as always, so any it holds go out too.'
+    it.each([
+      ['an Evidence Package', EVIDENCE, GOES_OUT],
+      ['a Case Archive', ARCHIVE, GOES_OUT],
+      ['a Working Copy', WORKING, 'A Working Copy holds no Manifest, so any it holds are left out.']
+    ])(
+      'says the count could not be read for %s when a chain is unreadable',
+      async (_, label, rest) => {
+        withDeleted({ status: 'unreadable' })
+        renderDialog()
 
-      // The trusted-time counts still arrive; only this count is missing.
-      await screen.findByTestId('export-trusted-time-notice')
-      expect(screen.getByTestId(NOTICE).textContent).toBe(
-        `${FAILED} The Manifest goes out whole, as always, so any it holds go out too.`
-      )
-    })
+        // The trusted-time counts still arrive; only this count is missing.
+        await screen.findByTestId('export-trusted-time-notice')
+        fireEvent.click(screen.getByLabelText(label))
+        const notice = screen.getByTestId(NOTICE)
+        expect(notice.textContent).toBe(`${FAILED} ${rest}`)
+        expect(notice.textContent).not.toMatch(/\d/)
+      }
+    )
   })
 
   // The statement report.html makes in the Operator's name (#2594). The words are literal copies,

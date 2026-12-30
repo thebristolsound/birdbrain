@@ -904,7 +904,7 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 #   sh ${ROOT.verifyScript} -v    The same, with one line per item that count covers.
 #
 # Exit codes: 0 every check passed, 1 at least one check FAILED, 2 the script
-# could not run at all (a missing tool, an unknown option, or no
+# could not run at all (for example a missing tool, an unknown option, or no
 # ${ROOT.manifest} beside it),
 # 3 INCOMPLETE - nothing failed, but a check could not be completed, so this is
 # not a pass either. A check that cannot run is never folded into exit 0.
@@ -1012,7 +1012,7 @@ fi
 cd "$(dirname "$0")" || exit 2
 
 if [ ! -f "$MANIFEST_FILE" ]; then
-  printf "${ROOT.verifyScript}: $MANIFEST_FILE is missing beside this script, so nothing was checked. Either it was removed or this folder is not an Evidence Package.\\n" >&2
+  printf "${ROOT.verifyScript}: $MANIFEST_FILE is missing beside this script, so nothing was checked. Either this copy of the package is incomplete or this folder is not an Evidence Package.\\n" >&2
   exit 2
 fi
 

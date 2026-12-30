@@ -306,10 +306,10 @@ describe('what the verification documents say a check proves', () => {
         'export. A Case can also hold tokens from another authority, from an import, from another ' +
         'member of a Shared Case, or from before the setting changed. Such a token does not chain ' +
         'to the enclosed root, so this command does not verify it, and `verify.sh` prints `FAIL` ' +
-        'for it even when nobody altered the package. Read the authority from the token as step ' +
-        "6c shows, obtain that authority's own root, check it as in step 6a, and run the command " +
-        'again with that root as `-CAfile`. Until the token verifies to a root you checked, the ' +
-        'failure stands: a forged token gives the same result.'
+        'for it when this step requires the token, even when nobody altered the package. Read the ' +
+        "authority from the token as step 6c shows, obtain that authority's own root, check it as " +
+        'in step 6a, and run the command again with that root as `-CAfile`. Until the token ' +
+        'verifies to a root you checked, the failure stands: a forged token gives the same result.'
     )
   })
 
@@ -334,8 +334,8 @@ describe('what the verification documents say a check proves', () => {
   it('says in verify.sh what exit 2, exit 0 and the note on index 0 mean', () => {
     const script = prose(VERIFY_SCRIPT.replace(/\n# /g, ' '))
     expect(script).toContain(
-      '2 the script could not run at all (a missing tool, an unknown option, or no ' +
-        'manifest.jsonl beside it), 3 INCOMPLETE'
+      '2 the script could not run at all (for example a missing tool, an unknown option, ' +
+        'or no manifest.jsonl beside it), 3 INCOMPLETE'
     )
     expect(script).toContain(
       'its page is enclosed and matches that signed entry, and so does its RFC 3161 token where ' +

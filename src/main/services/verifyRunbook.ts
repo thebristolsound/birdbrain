@@ -692,11 +692,11 @@ openssl x509 -in ${ROOT.tsaRoot} -noout -subject -issuer -fingerprint -sha256
 
 If \`${ROOT.tsaRoot}\` is absent, this package encloses no anchor. Birdbrain encloses
 one only when its default authority is the one set at export. If
-\`${ROOT.evidenceIndex}\` still lists the file, it was removed, and ${stepRef(1)} fails. Either
-way, obtain the root of the authority that signed the token yourself and use it as
-\`-CAfile\` below; ${stepRef('6c')} shows how to read which authority that is. Never use
-\`${ROOT.tsaIntermediates}\` as \`-CAfile\` — those certificates came out of the
-tokens being checked, so trusting them proves nothing.
+\`${ROOT.evidenceIndex}\` still lists the file, it is missing from this copy, and ${stepRef(1)}
+fails. Either way, obtain the root of the authority that signed the token yourself
+and use it as \`-CAfile\` below; ${stepRef('6c')} shows how to read which authority that
+is. Never use \`${ROOT.tsaIntermediates}\` as \`-CAfile\` — those certificates came
+out of the tokens being checked, so trusting them proves nothing.
 
 **6b. Verify each token.** Take the list from the signed manifest, not from
 \`ls ${TIMESTAMP_PACKAGE_DIRECTORY}/\`: every token is also carried base64-encoded in its own signed
@@ -806,11 +806,11 @@ The enclosed \`${ROOT.tsaRoot}\` is the root of the authority that was set in Bi
 at export. A Case can also hold tokens from another authority, from an import,
 from another member of a Shared Case, or from before the setting changed. Such a
 token does not chain to the enclosed root, so this command does not verify it, and
-\`${ROOT.verifyScript}\` prints \`FAIL\` for it even when nobody altered the package. Read
-the authority from the token as ${stepRef('6c')} shows, obtain that authority's own root,
-check it as in ${stepRef('6a')}, and run the command again with that root as \`-CAfile\`.
-Until the token verifies to a root you checked, the failure stands: a forged token
-gives the same result.
+\`${ROOT.verifyScript}\` prints \`FAIL\` for it when this step requires the token, even
+when nobody altered the package. Read the authority from the token as ${stepRef('6c')}
+shows, obtain that authority's own root, check it as in ${stepRef('6a')}, and run the
+command again with that root as \`-CAfile\`. Until the token verifies to a root you
+checked, the failure stands: a forged token gives the same result.
 
 A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
 with \`subject\` set to \`entry\`, which the binary reports as \`merge <n> receipt

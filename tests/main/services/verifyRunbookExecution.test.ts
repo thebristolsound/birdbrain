@@ -3730,7 +3730,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       expect(runbook).toContain(
         'If `tsa-root.pem` is absent, this package encloses no anchor. Birdbrain encloses one ' +
           'only when its default authority is the one set at export. If `evidence.json` still ' +
-          'lists the file, it was removed, and step 1 fails.'
+          'lists the file, it is missing from this copy, and step 1 fails.'
       )
       expect(runbook).toContain(
         'as `-CAfile` below; step 6c shows how to read which authority that is.'
@@ -4596,7 +4596,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         expect(run.status, dir).toBe(2)
         expect(run.output, dir).toBe(
           'verify.sh: manifest.jsonl is missing beside this script, so nothing was checked. ' +
-            'Either it was removed or this folder is not an Evidence Package.\n'
+            'Either this copy of the package is incomplete or this folder is not an Evidence ' +
+            'Package.\n'
         )
       }
     }

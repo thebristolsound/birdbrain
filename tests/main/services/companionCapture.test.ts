@@ -433,13 +433,17 @@ describe('an abandoned Capture', () => {
     expect((await capture()).url).toBe(`${ADDRESS}/#top`)
   })
 
-  it('is one whose address changed without a new document', async () => {
-    answers['Page.printToPDF'] = () => {
-      page.url = 'https://example.test/crew/2'
-      return { data: 'JVBERg==' }
+  // An app can show another view by the fragment alone.
+  it.each(['https://example.test/crew/2', `${ADDRESS}#/ledger`])(
+    'is one whose address changed without a new document: %s',
+    async (address) => {
+      answers['Page.printToPDF'] = () => {
+        page.url = address
+        return { data: 'JVBERg==' }
+      }
+      await expect(capture()).rejects.toMatchObject(changed)
     }
-    await expect(capture()).rejects.toMatchObject(changed)
-  })
+  )
 
   it.each([
     ['before the first artifact', 1],

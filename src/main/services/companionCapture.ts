@@ -295,8 +295,9 @@ export async function captureThroughCompanion(
   })
   if (!pdf.present) errors.push(pdf.error)
 
+  // Compared whole, because an app can show another view by changing only the fragment.
   const after = await readCleanPage()
-  if (canonicalizeUrl(after.url) !== canonicalizeUrl(page.url)) throw new CaptureAbandoned()
+  if (after.url !== page.url) throw new CaptureAbandoned()
 
   return {
     capturedAt,

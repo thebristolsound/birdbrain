@@ -66,6 +66,7 @@ declare const window: Record<
   number
 > & {
   addEventListener: (type: 'resize', heard: () => void, options: { once: true }) => void
+  location: { hash: string }
 }
 declare const document: {
   body: { append: (node: object) => void }
@@ -551,6 +552,15 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
       const { taken } = await capture({ url: address }, [
         'Page.captureSnapshot',
         () => page.goto(elsewhere)
+      ])
+      await expect(taken).rejects.toMatchObject({ code: 'CAPTURE_ABANDONED' })
+    })
+
+    it('is abandoned when the page changes the end of its own address', async () => {
+      const address = await visit('/long')
+      const { taken } = await capture({ url: address }, [
+        'Page.captureSnapshot',
+        () => page.evaluate(() => void (window.location.hash = '#/ledger'))
       ])
       await expect(taken).rejects.toMatchObject({ code: 'CAPTURE_ABANDONED' })
     })

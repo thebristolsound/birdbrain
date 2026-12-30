@@ -267,7 +267,7 @@ describe("the capture control's menu", () => {
     expect(screen.getByRole('dialog', { name: 'Paste URLs to capture' }).textContent).toBe('case-1')
   })
 
-  // The palette can change the Case on screen while the dialog is up.
+  // A link can change the Case on screen while the dialog is up.
   it('keeps the paste dialog on the Case it was opened for', () => {
     const { rerender, client } = setup()
     fireEvent.click(within(openMenu()).getByTestId('launch-control-paste'))

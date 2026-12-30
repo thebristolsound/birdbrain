@@ -255,7 +255,7 @@ function CaptureMenu({ caseId, recording, into }: CaptureMenuProps) {
   )
   const { extension, egress } = useContactSignals()
   const session = useExtensionSession(caseId)
-  // The paste dialog keeps the Case it was opened for. The palette can change the Case on screen
+  // The paste dialog keeps the Case it was opened for. A link can change the Case on screen
   // while the dialog is up, and the pasted addresses must not then go into the other Case. Each
   // opening has a number, so a queue that finishes after its dialog closed cannot close a later
   // opening or put its Case back.

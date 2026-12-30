@@ -749,7 +749,7 @@ describe('exporting from the Case menu', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  // The palette can change the Case on screen while the dialog is up. The dialog reads the Case
+  // A link can change the Case on screen while the dialog is up. The dialog reads the Case
   // it exports, so its reads show which Case that is.
   it('keeps the export dialog on the Case it was opened for', async () => {
     const { rerender, client, getCase } = setup()

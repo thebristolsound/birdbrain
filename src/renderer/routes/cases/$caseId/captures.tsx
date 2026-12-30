@@ -211,7 +211,8 @@ function BatchDeleteSummary({
   )
 }
 
-// Keyed on the Case, as Notes is: a dialog left open here would act on the Case it was opened for.
+// Keyed on the Case, as Notes is. A link can open a Capture of another Case while the delete
+// question is up, and a question left open would then name, and delete, that Capture.
 export function CapturesRoute() {
   const { caseId } = useParams({ from: '/cases/$caseId/captures' })
   return <CapturesScreen key={caseId} caseId={caseId} />

@@ -17,6 +17,17 @@ const RUNS = Object.keys(STARTING_SUBJECTS) as RunKey[]
 // The rules that join people. The other two join documents.
 const PEOPLE_RULES: RuleId[] = ['same-field', 'shared-identifier']
 
+/** What a key says of each row apart from the names in it. */
+const shape = ({ joints, absences, gaps }: AnswerKey): unknown[] => [
+  joints.map((row) => [row.key, row.runs, row.reach, row.supported]),
+  absences.map((row) => [row.key, row.runs, row.why]),
+  gaps.map((row) => [row.key, row.runs, row.kind])
+]
+
+it('gives the same rows for both variants', () => {
+  expect(shape(answerKey(VARIANTS.b))).toEqual(shape(answerKey(VARIANTS.a)))
+})
+
 describe.each(['a', 'b'] as const)('the answer key of variant %s', (id) => {
   const variant: EvalVariant = VARIANTS[id]
   const key = answerKey(variant)
@@ -74,11 +85,6 @@ describe.each(['a', 'b'] as const)('the answer key of variant %s', (id) => {
     const named = (each: AnswerKey): string[] => JSON.stringify(each).match(/"name":"[^"]*"/g)!
     expect(named(other)).toHaveLength(named(key).length)
     for (const name of named(other)) expect(name).toMatch(/"name":"Other /)
-    const shape = ({ joints, absences, gaps }: AnswerKey): unknown[] => [
-      joints.map((row) => [row.key, row.runs, row.reach, row.supported]),
-      absences.map((row) => [row.key, row.runs, row.why]),
-      gaps.map((row) => [row.key, row.runs, row.kind])
-    ]
     expect(shape(other)).toEqual(shape(key))
   })
 

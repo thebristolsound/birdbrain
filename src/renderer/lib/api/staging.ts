@@ -63,7 +63,7 @@ export function useStagingMutations(caseId: string) {
       const inventory = queryClient.getQueryData<CaseInventory>(queryKeys.exhibitInventory(caseId))
       const unrecorded = derivationNotice(
         outcomes,
-        // A refetch while the PDFs were read already lists them under their Exhibit ids.
+        // A refetch while the files were read already lists them under their Exhibit ids.
         ({ stagingId, exhibitId }) =>
           inventory?.rows.find(({ id }) => id === stagingId || id === exhibitId)?.name
       )

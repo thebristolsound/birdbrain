@@ -111,6 +111,7 @@ beforeAll(async () => {
     windows: { WINDOW_ID_NONE: -1 },
     tabs: {
       onRemoved: listenable,
+      onActivated: { ...listenable, removeListener: () => {} },
       onUpdated: listenable,
       query: (_query: unknown, callback: (tabs: unknown[]) => void) => callback([]),
       get: () => Promise.resolve(TAB),

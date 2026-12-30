@@ -251,6 +251,8 @@ const CODE_LABELS: Record<LogCode, string> = {
     "Couldn't get a trusted timestamp for a sync receipt in a shared case",
   'trustedTime.shared_case_walk_failed':
     "Couldn't read other members' records in a Shared Case. Trusted time shows only timestamps this computer recorded.",
+  'trustedTime.local_chain_unreadable':
+    "Couldn't read a Case's signed records. Its trusted-time status may be out of date.",
   'app.webview_attach_refused': "A page view was blocked by the app's security policy",
   'app.webview_requests_blocked': "Birdbrain blocked requests outside a page view's allow-list",
   'app.quit_note_lost': 'Birdbrain went on without a note change it could not save',

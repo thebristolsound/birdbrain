@@ -8,6 +8,10 @@ import { coveredPixels } from '@shared/annotationOrder'
 import { motionReduced } from '@renderer/components/captures/annotation/canvasMotion'
 import { RedactionIcon } from '@renderer/components/captures/annotation/RedactionIcon'
 import {
+  REDACTION_TEXT,
+  type RedactionScope
+} from '@renderer/components/captures/annotation/redactionScope'
+import {
   DRAFT_FILL,
   HATCH_ROTATION,
   INK,
@@ -27,10 +31,11 @@ interface Props {
   printed?: boolean
   // Off where the canvas draws the tag itself, apart from a dimmed Redaction.
   tagged?: boolean
+  // Which export hides what it covers, for the tag.
+  scope?: RedactionScope
   listening?: boolean
 }
 
-const TAG_TEXT = 'Hidden in report'
 // Not approved yet: the report prints no Redaction of an author whose signatures do not verify, and
 // leaves out the image instead (undrawnText).
 const TAG_TEXT_NOT_IN_REPORT = 'Not in report'
@@ -102,6 +107,7 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
     appear = false,
     printed = false,
     tagged = true,
+    scope = 'report',
     listening = true
   },
   ref
@@ -158,29 +164,38 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
         {printed && <PrintedBox shape={shape} opacity={ink} />}
       </Group>
       {tagged && !isDraft && ink < 1 && (
-        <RedactionTag shape={shape} scale={scale} rise={rise} opacity={rise * (1 - ink)} />
+        <RedactionTag
+          shape={shape}
+          scale={scale}
+          scope={scope}
+          rise={rise}
+          opacity={rise * (1 - ink)}
+        />
       )}
     </>
   )
 })
 
-// What the report does with a Redaction, beneath its bottom left corner at one size on screen.
+// What the export does with a Redaction, beneath its bottom left corner at one size on screen.
 export function RedactionTag({
   shape,
   scale,
+  scope = 'report',
   inReport = true,
   rise = 1,
   opacity
 }: {
   shape: Extract<AnnotationShape, { kind: 'redact' }>
   scale: number
+  scope?: RedactionScope
+  // False for another member's on a Capture that the report leaves out.
   inReport?: boolean
   // How far it has risen into place, 0 to 1.
   rise?: number
   opacity: number
 }) {
   const [icon] = useImage(TAG_ICON_URL)
-  const text = inReport ? TAG_TEXT : TAG_TEXT_NOT_IN_REPORT
+  const text = inReport ? REDACTION_TEXT[scope].tag : TAG_TEXT_NOT_IN_REPORT
   const width = TAG_PAD_X * 2 + TAG_ICON + TAG_ICON_GAP + measureTagText(text)
   const bottom = Math.max(shape.y, shape.y + shape.h)
   return (

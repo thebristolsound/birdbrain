@@ -280,7 +280,7 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect(screen.queryByTestId('image-pins')).toBeNull()
   })
 
-  it('starts the editor with Annotate and with E, without the Redaction tool or its key', async () => {
+  it('starts the editor with Annotate and with E, with every tool and no word of the report', async () => {
     renderExplorer()
     await showImage('img-a', 'pier.jpg')
     await waitFor(() => expect(annotate().disabled).toBe(false))
@@ -309,6 +309,7 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
       'Text label',
       'Free-draw',
       'Pin',
+      'Redaction',
       'Hide annotations'
     ])
     expect(bar.textContent).not.toMatch(/report/i)
@@ -316,11 +317,13 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect(screen.queryByRole('switch', { name: 'Preview report' })).toBeNull()
     expect(screen.getByTestId('annotating-header').textContent).not.toMatch(/report/i)
 
-    press('r')
+    // The report prints no uploaded image, so the tool says what a Working Copy does (#1195).
     press('x')
-    expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe(
-      'true'
+    expect(button('Redaction').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe(
+      'Drag over what a Working Copy should hide. The Case, a Case Archive and an Evidence Package keep the original.'
     )
+    expect(bar.textContent).toContain('Redaction: hidden in a Working Copy only')
     expect(screen.queryByTestId('annotation-eye-nudge')).toBeNull()
 
     // At Fit in the middle: a 400 by 600 picture is narrower than the viewer, so at 100%.
@@ -336,6 +339,25 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect(await screen.findByTestId('annotation-bar')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.queryByTestId('annotation-bar')).toBeNull()
+  })
+
+  // Nothing here can draw a box into a BMP for the export (#1195).
+  it('says of a BMP that a Working Copy leaves the image out', async () => {
+    window.birdbrain.exhibits.readImage = vi.fn(async () => ({
+      status: 'read' as const,
+      dataUrl: 'data:image/bmp;base64,AAAA'
+    }))
+    renderExplorer()
+    await showImage('img-a', 'pier.jpg')
+    await waitFor(() => expect(annotate().disabled).toBe(false))
+    press('e')
+    const bar = await screen.findByTestId('annotation-bar')
+    await waitFor(() => expect(screen.getByTestId('editor-canvas').textContent).toBe('saved'))
+    press('x')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe(
+      'A Working Copy cannot hold a redacted BMP, so it leaves the image out. The Case, a Case Archive and an Evidence Package keep it.'
+    )
+    expect(bar.textContent).toContain('Redaction: leaves the image out of a Working Copy')
   })
 
   // The switches are kept for the whole Case, and Layers is on a Capture only (#2547): an image

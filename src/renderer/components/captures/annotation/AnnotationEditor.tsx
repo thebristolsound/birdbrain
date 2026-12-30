@@ -26,10 +26,11 @@ import {
   pinPopoverStyle,
   type PinAnnotation
 } from '@renderer/components/captures/annotation/pinGeometry'
+import { pinsUnderRedaction } from '@renderer/components/captures/annotation/pinWarning'
 import {
-  PIN_UNDER_REDACTION,
-  pinsUnderRedaction
-} from '@renderer/components/captures/annotation/pinWarning'
+  REDACTION_TEXT,
+  type RedactionScope
+} from '@renderer/components/captures/annotation/redactionScope'
 import {
   OWN_LAYER,
   marked,
@@ -76,9 +77,8 @@ interface Props {
   zoomBy: (delta: number) => void
   fit: () => void
   oneToOne: () => void
-  // False on an image Exhibit, whose report does not print it yet, so a Redaction would hide
-  // nothing (#2552): its key X then does nothing.
-  redaction?: boolean
+  // Which export hides what a Redaction covers: on an image Exhibit, a Working Copy (#1195).
+  redactionScope?: RedactionScope
   // Brings an image point into view, for a pin chosen from the Pins tab or with ] and [.
   reveal: (x: number, y: number) => void
   // A try at changing another member's annotation, which only they can change (#2546).
@@ -137,7 +137,7 @@ export function AnnotationEditor(props: Props) {
     zoomBy,
     fit,
     oneToOne,
-    redaction = true,
+    redactionScope = 'report',
     reveal,
     onReadOnly,
     endPreview,
@@ -294,7 +294,6 @@ export function AnnotationEditor(props: Props) {
     getTool: () => editor.tool,
     // No tool works until the stored layer is here: an edit before it would be saved over it.
     canUseTool: (tool) => held && (canEdit || tool === 'select' || tool === 'hand'),
-    offersTool: (tool) => redaction || tool !== 'redact',
     // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
     // cannot be seen to be selected, moved or deleted. The preview changes nothing stored.
     removeSelected: () => {
@@ -551,7 +550,8 @@ export function AnnotationEditor(props: Props) {
     const when = pin ? formatRelativeTime(pin.createdAt) : ''
     return when ? `Pin ${shape.number} · ${when}` : `Pin ${shape.number}`
   }
-  // Whether the report prints a Redaction over the pin, whoever made either.
+  const { pinWarning } = REDACTION_TEXT[redactionScope]
+  // Whether an export draws a Redaction over the pin, whoever made either.
   const isCovered = (pin: PinAnnotation) =>
     pinsUnderRedaction([pin], [...editor.shapes, ...memberRedactions]).size > 0
   const memberPopoverOf = (pin: MemberPin | null) => {
@@ -625,6 +625,7 @@ export function AnnotationEditor(props: Props) {
         deletion={editor.deletion}
         editable={overlayVisible && editing && held}
         preview={previewing}
+        redactionScope={redactionScope}
         tool={editor.tool}
         color={editor.drawColor}
         strokeWidth={editor.drawStroke}
@@ -678,7 +679,7 @@ export function AnnotationEditor(props: Props) {
         readOnly={popoverPin?.readOnly === true}
         onOpenInNotes={openInNotes(popoverPin)}
         meta={popoverShape ? pinMeta(popoverShape) : ''}
-        warning={popoverShape && isCovered(popoverShape) ? PIN_UNDER_REDACTION : undefined}
+        warning={popoverShape && isCovered(popoverShape) ? pinWarning : undefined}
         style={
           popoverShape
             ? {
@@ -718,9 +719,7 @@ export function AnnotationEditor(props: Props) {
           initialBody={openMember.note?.body ?? ''}
           meta={memberPinMeta(openMember.member, openMember.note?.createdAt)}
           warning={
-            openMember.member.printed && isCovered(openMember.shape)
-              ? PIN_UNDER_REDACTION
-              : undefined
+            openMember.member.printed && isCovered(openMember.shape) ? pinWarning : undefined
           }
           style={pinPopoverStyle(openMember.shape, zoomPan, imageHeight, containerWidth)}
           onOpenInNotes={openInNotes(openMember.note)}

@@ -13,6 +13,8 @@ import { getDb } from '@main/services/db/core'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { recordDerivations } from '@main/services/derivationRecorder'
 import { getStorageRoot } from '@main/services/storage'
+import { getAnnotationsOf, saveAnnotationsOf } from '@main/services/annotations'
+import { getInstallationId } from '@main/services/installationId'
 import {
   annotatedCase,
   BLACK,
@@ -22,8 +24,8 @@ import {
 } from '../../helpers/annotatedCase'
 
 // #1195: a Working Copy holds a redacted copy of an uploaded image that has a Redaction, and never
-// the image itself or a file made from it. The app draws no such box yet, so the layers here are
-// the ones a Shared Case or an archive leaves.
+// the image itself or a file made from it. Most layers here are the ones a Shared Case or an
+// archive leaves; the last tests save theirs as the app's editor does.
 
 // Runs once, while the next picture is drawn.
 const burn = vi.hoisted(() => ({ during: undefined as (() => void) | undefined }))
@@ -536,5 +538,71 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
     expect(counted()).toEqual([2, 1, 2, 0])
     expect(counted([])).toEqual([0, 0, 0, 0])
     expect(listExhibits(held.caseId)).toHaveLength(3)
+  })
+
+  describe('drawn in the app', () => {
+    const save = (shapes: AnnotationShape[], on: Exhibit = image, width = 100, height = 100) =>
+      saveAnnotationsOf({ captureId: on.id, shapes, imageWidth: width, imageHeight: height })
+    const shown = () => getAnnotationsOf(image.id, getStorageRoot()).annotations?.shapes
+
+    it('is redacted where the box is, moved with it, and ships as it is once it is deleted', async () => {
+      save([BOX, RECT])
+      const first = await pixelsOf((await workingCopy()).zip.get(copyPath(image))!)
+      expect([first(35, 35), first(85, 85)]).toEqual([BLACK, WHITE])
+
+      save([box(70, 70, 20, 20), RECT])
+      const moved = await pixelsOf((await workingCopy()).zip.get(copyPath(image))!)
+      expect(isRed(moved(35, 35))).toBe(true)
+      expect(moved(85, 85)).toEqual(BLACK)
+
+      save([RECT])
+      const { zip } = await workingCopy()
+      expect(zip.get(originalPath(image))).toEqual(bytes)
+      expect(zip.has(copyPath(image))).toBe(false)
+    })
+
+    it('leaves out the image where the copy cannot be drawn, once the Operator agrees', async () => {
+      const scan = await held.addImage('scan.bmp', Buffer.from('BM but no picture follows'))
+      save([box(1, 1, 5, 5)], scan, 8, 8)
+      const undrawnAccepted = [{ captureId: scan.id, redaction: true }]
+      const { zip, row } = await workingCopy({ undrawnAccepted })
+      expect(holds(zip, 'BM but no picture')).toBe(false)
+      expect(row(scan.id)).toMatchObject({ path: null, imageLeftOut: expect.any(String) })
+    })
+
+    // An archive a colleague exported brings the Operator's own layer back under this
+    // installation's id. The Image tab opens it as theirs.
+    describe('on a layer an archive brought back', () => {
+      it('replaces it, so a box taken off is off in the Working Copy too', async () => {
+        held.share()
+        held.receiveOnImage(image.id, getInstallationId(), [BOX])
+        expect(shown()).toEqual([BOX])
+        save([])
+        expect(shown()).toEqual([])
+        const { zip } = await workingCopy()
+        expect(zip.get(originalPath(image))).toEqual(bytes)
+      })
+
+      it('keeps it when the tab showed the layer of another member', async () => {
+        held.share({ id: '0-member', name: 'J. Lind' })
+        held.receiveOnImage(image.id, getInstallationId(), [BOX])
+        held.receiveOnImage(image.id, '0-member', [RECT])
+        expect(shown()).toEqual([RECT])
+        save([])
+        const at = await pixelsOf((await workingCopy()).zip.get(copyPath(image))!)
+        expect(at(35, 35)).toEqual(BLACK)
+      })
+    })
+
+    it('keeps the box of another member that this Operator took off their own layer', async () => {
+      held.share({ id: MEMBER, name: 'J. Lind' })
+      held.receiveOnImage(image.id, MEMBER, [BOX])
+      // With no layer of their own, the tab opens the member's, and stores a copy.
+      expect(shown()).toEqual([BOX])
+      save([])
+      const { zip, row } = await workingCopy()
+      expect((await pixelsOf(zip.get(copyPath(image))!))(35, 35)).toEqual(BLACK)
+      expect(row(image.id).redactedCopy?.redactions).toBe(1)
+    })
   })
 })

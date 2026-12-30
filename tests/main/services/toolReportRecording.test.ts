@@ -483,8 +483,8 @@ describe('recording a committed tool report (#2299)', () => {
       await expect(exportPackage()).rejects.toThrow(
         'The export stopped at "report.json" (Exhibit 1), and no file was written. A signed ' +
           `record names a file read from it, attachments/${basename(file)}, which is missing or ` +
-          'has changed since. Put the original file back, or export a Working Copy, which leaves ' +
-          'it out.'
+          'has changed since. Put the original file back, sync the Case if another member has the ' +
+          'file, or export a Working Copy, which leaves it out.'
       )
       expect(manifest()).toBe(signed)
       expect(listDerivedFilesForCase(caseId)).toEqual([])
@@ -547,6 +547,16 @@ describe('recording a committed tool report (#2299)', () => {
         lost: []
       })
       expect(listDerivedFilesForCase(caseId)).toMatchObject([{ manifestSeq: older }])
+    })
+
+    it('names a lost file once when two entries name it', async () => {
+      const id = await commit()
+      signReading(id)
+      signReading(id)
+      expect(restoreDerivedFiles(caseId, [getExhibit(id)!])).toEqual({
+        restored: [],
+        lost: [{ exhibitId: id, path: 'attachments/list.json' }]
+      })
     })
 
     it('puts no row back on a chain that does not verify', async () => {

@@ -472,8 +472,9 @@ These limits apply:
   A Working Copy is written without the file and counts it as missing.
   This preserves existing refusal and failure reporting, rather than promising every failed
   recovery produces a package. Any package written retains its captured chain for verification.
-  A snapshot taken while sync has received an entry but not its file can still report a
-  missing output. That is incomplete received evidence at the captured state, not permission
+  A snapshot taken while sync has received an entry but not its file reports a missing
+  output, so an Evidence Package stops until a sync brings the file. That is incomplete received
+  evidence at the captured state, not permission
   to import a later chain into the export or to mark the reading valid.
 - **Orphan cleanup preserves signed outputs without database rows.** The second pull request
   changes `findOrphans()` and `cleanOrphans()` in `src/main/services/db/dbAdmin.ts`.

@@ -94,7 +94,9 @@ export function restoreDerivedFiles(
         dirname(inCase) === folder &&
         !isRecordedPath(rowPath)
       if (!ofExhibit || !holds(store.resolveAbsolute(rowPath), entry.outputHash)) {
-        if (ofExhibit) lost.push({ exhibitId: exhibit.id, path: inCase })
+        if (ofExhibit && !lost.some(({ path }) => path === inCase)) {
+          lost.push({ exhibitId: exhibit.id, path: inCase })
+        }
         logger.warn('exhibits', 'exhibits.derivation_unrecovered', {
           exhibitId: ident(exhibit.id)
         })

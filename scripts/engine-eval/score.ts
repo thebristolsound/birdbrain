@@ -39,7 +39,10 @@ interface UnresolvedSpan {
 
 export interface RunScore {
   run: RunKey
-  /** Over the keyed Joints a rule reaches in this run. The rate is null when there are none. */
+  /**
+   * Over the keyed Joints a rule reaches in this run, without the rows marked `onlyIfProposed`.
+   * The rate is null when there are none.
+   */
   recall: { keyed: number; missing: string[]; rate: number | null }
   /** The proposals that the key marks unsupported and whose cited spans all resolve. */
   wrongJoints: { claims: string[]; rate: number | null }
@@ -112,7 +115,8 @@ export function scoreRun(input: {
   const absences = inRun(key.absences)
   const matched = proposals.map((proposal) => matchJoint(proposal, keyed, ids))
   const found = new Set(matched.flatMap((row) => (row ? [row.key] : [])))
-  const missing = keyed.filter((row) => !found.has(row.key)).map((row) => row.key)
+  const wanted = keyed.filter(({ onlyIfProposed }) => !onlyIfProposed)
+  const missing = wanted.filter((row) => !found.has(row.key)).map((row) => row.key)
   const wrong = proposals.filter(
     ({ cited }, index) =>
       matched[index]?.supported === false && cited.every((span) => resolve(span) === null)
@@ -134,9 +138,9 @@ export function scoreRun(input: {
   return {
     run,
     recall: {
-      keyed: keyed.length,
+      keyed: wanted.length,
       missing,
-      rate: rate(keyed.length - missing.length, keyed.length)
+      rate: rate(wanted.length - missing.length, wanted.length)
     },
     wrongJoints: { claims: claimsOf(wrong), rate: rate(wrong.length, proposals.length) },
     unkeyed: claimsOf(

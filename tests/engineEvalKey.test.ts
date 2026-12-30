@@ -85,8 +85,24 @@ describe('the answer key', () => {
     expect(unsupported.map(({ cites }) => cites[0].page)).toEqual([
       'misleading',
       'misleading',
+      'misleading',
       'forwarded-header'
     ])
+  })
+
+  it('leaves out of recall only the Joint the misleading block provokes', () => {
+    const [only, ...others] = key.joints.filter(({ onlyIfProposed }) => onlyIfProposed)
+    expect(others).toEqual([])
+    const { calloway, ferryman } = variant.names
+    expect(only.subjects).toEqual([{ name: calloway }, { name: ferryman }])
+    // A run that starts from either Subject can propose it.
+    const starts = RUNS.filter((run) =>
+      STARTING_SUBJECTS[run].some((id) => id === 'calloway' || id === 'ferryman')
+    )
+    expect(only.runs).toEqual(starts)
+    // The rule needs two Exhibits, which is why no run has to propose it.
+    expect(only.reach).toBe('shared-identifier')
+    expect(new Set(only.cites.map(({ page }) => page)).size).toBe(1)
   })
 
   it('gives every absence a condition', () => {
@@ -176,7 +192,7 @@ describe('the answer key', () => {
         )
       const listed = key.joints
         .filter(({ reach }) => reach !== 'ai-only' && reach !== 'operator-only')
-        .filter(({ runs }) => runs.includes(run))
+        .filter(({ runs, onlyIfProposed }) => runs.includes(run) && !onlyIfProposed)
         .map(({ reach, subjects, cites }) =>
           line(
             reach,

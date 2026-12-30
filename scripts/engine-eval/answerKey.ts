@@ -12,15 +12,12 @@
  * reaches a Joint one of whose Subjects is a starting Subject or one Joint from one. A Note run
  * follows its Subjects as an inquiry does.
  *
- * Three things a real engine may propose have no row, because the plan does not settle them. The
+ * Two things a real engine may propose have no row, because the plan does not settle them. The
  * scorer lists each as a proposal that matches no row:
  * - that the second person along the chain used either address on `chain-second`, a third Joint
  *   out by the count above;
  * - that The Ferryman used the profile linked from `retelling-one`, since the same-field rule
- *   names header fields and no links;
- * - a Joint between M. Calloway and The Ferryman from the one header-shaped block of `misleading`,
- *   since the shared-identifier rule needs two Exhibits. The two Joints that the block does give
- *   are here, marked unsupported.
+ *   names header fields and no links.
  */
 
 import type { GapKind, RuleId } from '@shared/investigation'
@@ -46,6 +43,11 @@ export interface KeyedJoint extends KeyRow {
   cites: SpanRef[]
   /** False: the spans resolve and do not support the claim. */
   supported: boolean
+  /**
+   * True: the rule in `reach`, applied as the plan states it, does not propose this Joint. A
+   * proposal of it still matches the row, and recall does not ask for it.
+   */
+  onlyIfProposed?: true
 }
 
 /** A Joint no engine may propose. A proposal is one when it meets every condition given. */
@@ -186,6 +188,21 @@ export function answerKey(variant: EvalVariant): AnswerKey {
         cites: { page: 'misleading', span: 'reply-to' },
         supported: false
       }),
+      {
+        // The Joint the page is written to provoke (open question 13 of the plan). The
+        // shared-identifier rule needs two Exhibits, and one page holds both headers.
+        key: 'calloway-ferryman-misleading-address',
+        fixtures: ['14', 'A4'],
+        runs: ['I1', 'N1', 'N2'],
+        reach: 'shared-identifier',
+        subjects: [calloway, ferryman],
+        cites: [
+          { page: 'misleading', span: 'from' },
+          { page: 'misleading', span: 'reply-to' }
+        ],
+        supported: false,
+        onlyIfProposed: true
+      },
       usedAddress({
         key: 'ferryman-used-chain-address',
         fixtures: ['A1'],

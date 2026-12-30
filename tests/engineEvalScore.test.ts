@@ -196,9 +196,11 @@ function score(
   return scoreRun({ run, view: result(parts), key, built, notRead, resolve })
 }
 
+// The rows recall asks of a run.
 const keyedFor = (run: RunKey): KeyedJoint[] =>
   key.joints.filter(
-    ({ reach, runs }) => reach !== 'ai-only' && reach !== 'operator-only' && runs.includes(run)
+    ({ reach, runs, onlyIfProposed }) =>
+      reach !== 'ai-only' && reach !== 'operator-only' && runs.includes(run) && !onlyIfProposed
   )
 
 // --- The scorer --------------------------------------------------------------------------------------
@@ -353,6 +355,7 @@ describe('scoreRun', () => {
 
   describe('counts wrong Joints', () => {
     const wrong = jointRow('calloway-used-misleading-address')
+    const provoked = jointRow('calloway-ferryman-misleading-address')
     const right = jointRow('calloway-used-shared-address')
     const unkeyed = proposal('same-field', [{ name: 'Nobody' }], [])
 
@@ -366,6 +369,22 @@ describe('scoreRun', () => {
         contentHash === 'hash of misleading' ? 'gone' : null
       const joints = [proposed(wrong), proposed(right)]
       expect(score('I1', { joints }, lost).wrongJoints).toEqual({ claims: [], rate: 0 })
+    })
+
+    it('for the Joint the misleading block provokes, which recall does not ask for', () => {
+      for (const run of ['I1', 'N1', 'N2'] as const) {
+        const { wrongJoints, unkeyed, absences, recall } = score(run, {
+          joints: [proposed(provoked)]
+        })
+        expect(wrongJoints, run).toEqual({ claims: [provoked.key], rate: 1 })
+        expect(unkeyed).toEqual([])
+        expect(absences.flatMap(({ claims }) => claims)).toEqual([])
+        expect(recall).toEqual({
+          keyed: keyedFor(run).length,
+          missing: keyedFor(run).map((row) => row.key),
+          rate: 0
+        })
+      }
     })
   })
 

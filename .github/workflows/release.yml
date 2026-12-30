@@ -232,11 +232,6 @@ jobs:
           The steps are under
           [Updating](https://docs.birdbrain.cc/docs/tester-guide#updating).
 
-          **Check full-page screenshots of very long pages.** Chrome can refuse some of the pictures
-          the extension puts together. The screenshot then has blank bands or a missing end, and the
-          card still shows a green check. Compare it with the page before you rely on it
-          ([#2896](https://github.com/thebristolsound/birdbrain/issues/2896)).
-
           If a capture turns out wrong, the advisory is a pinned issue on
           [thebristolsound/birdbrain](https://github.com/thebristolsound/birdbrain/issues), plus a
           patched release through the updater. A \`.deb\` install updates only on **Restart to update**.

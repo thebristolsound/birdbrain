@@ -86,7 +86,9 @@ before it is only a claim.
 
 **The attack.** Take a package with an unsigned gap at line 2. Replace lines 0 and 1 with two
 genuine lines from another Case of the same installation. Point the gap at the new line 1. No key
-is needed. In the trial, every hash, link and signature held.
+is needed. In the trial, every hash, link and signature held. The swapped-in Capture also needs its
+page and its row in the unsigned index, which the same attacker has from the other package. The trial
+did not go that far.
 
 The Package Hash in the signed export entry would still catch this in `birdbrain-verify`
 (`src/shared/verify/evidencePackage.ts:1678`). It would not in `verify.sh`, which recomputes that
@@ -204,17 +206,17 @@ echo "$line" | jq -r '.withheldSignature' | base64 -d > sig.bin
 openssl dgst -sha256 -verify entry-key.pem -signature sig.bin entryhash.txt
 ```
 
-Step 4 lists `withheldEntryHash` as the hash to follow, and prints each stand-in beside its
-deletion:
+Step 4 lists `withheldEntryHash` as the hash to follow, and prints each stand-in with every line that
+could account for it or contradict it:
 
 ```sh
 jq -r '"\(.index) \(.prevHash) \(.withheldEntryHash // .entryHash)"' manifest.jsonl
-jq -r 'select(.type == "withheld-deleted-capture" or .type == "deletion")
-  | "\(.index) \(.type) \(.captureId) \(.deletionEntryHash // .entryHash)"' manifest.jsonl
+jq -r 'select(.type | IN("withheld-deleted-capture", "deletion", "capture", "exhibit"))
+  | "\(.index) \(.type) \(.captureId // .exhibitId) \(.deletionEntryHash // .entryHash)"' manifest.jsonl
 ```
 
-The reader compares the last two columns by eye: each stand-in needs one later deletion with both
-values equal.
+The reader compares the last two columns by eye. Each stand-in needs one later deletion with both
+values equal, and no `capture`, `exhibit` or second stand-in line with the same id.
 
 ## Trusted time and anchors
 
@@ -229,7 +231,7 @@ the withheld hash, and nothing in the package proves what that hash points back 
 
 ```mermaid
 flowchart LR
-  A[Lines 0 and 1] -->|link rests on the exporter's signature| B[Line 2, withheld]
+  A[Lines 0 and 1] -->|link rests on a signature| B[Line 2, withheld]
   B -->|link proved by hash| C[Lines 3 to 8]
   C -->|anchored by| D[Trusted timestamp, line 9]
 ```
@@ -310,11 +312,11 @@ line sits:
 - in an imported segment that another installation signed, or
 - in another member's chain.
 
-It looks for that line's signature under the wrong key. Released verifiers cannot be changed. Three
-things limit the harm: `birdbrain-verify` is not published as a download, the `verify.sh` in the
-package is always current, and `VERIFY.md` names the schema needed. That section must also say that
-a FAIL from an older verifier does not show tampering here. The Export dialog should warn in both
-cases.
+It expects one key for that whole part of the chain, and the stand-in has the exporter's. Both
+cases were run with 1.0.1-beta.27 and `main`. Released verifiers cannot be changed. Three things
+limit the harm: `birdbrain-verify` is not published as a download, the `verify.sh` in the package
+is always current, and `VERIFY.md` names the schema needed. That section must also say that a FAIL
+from an older verifier does not show tampering here. The Export dialog should warn in both cases.
 
 ## Guessing the address from the hash
 

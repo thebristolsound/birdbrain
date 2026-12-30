@@ -229,7 +229,9 @@ export interface RecaptureDeps {
 
 export interface RecaptureService {
   // `personaId` is the Persona every job of the call renders under. A call that names no live
-  // Persona queues nothing and rejects every address.
+  // Persona queues nothing and rejects every address. Once the call has stored its jobs it answers
+  // as accepted: a failure after that is logged, because a call that throws reads as one that
+  // queued nothing, and a second call would queue every address again.
   enqueue: (jobs: RecaptureJobRequest[], options?: { personaId?: string }) => EnqueueResult
   // Capture link's route (ADR-0040): one job, whose URL is the link address.
   enqueueLink: (payload: RecaptureEnqueuePayload) => EnqueueResult
@@ -497,6 +499,19 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         { caseId: ident(view.caseId) },
         err
       )
+    }
+  }
+
+  // A step of `enqueue` that follows the store. The jobs exist by then, so a failure is logged and
+  // the next step still runs.
+  function afterStore(
+    code: 'backgroundRenderer.job_view_failed' | 'backgroundRenderer.job_queue_failed',
+    step: () => void
+  ): void {
+    try {
+      step()
+    } catch (err) {
+      logger.error('backgroundRenderer', code, undefined, err)
     }
   }
 
@@ -1170,17 +1185,21 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       )
       // Every `queued` event goes out before `drain` starts the first job and emits its `received`.
       for (const job of accepted) {
-        emitJobEvent(job, {
-          type: 'queued',
-          source: 'recapture',
-          url: job.url,
-          timestamp: queuedAt,
-          supersedesCaptureId: job.supersedesCaptureId
-        })
+        afterStore('backgroundRenderer.job_view_failed', () =>
+          emitJobEvent(job, {
+            type: 'queued',
+            source: 'recapture',
+            url: job.url,
+            timestamp: queuedAt,
+            supersedesCaptureId: job.supersedesCaptureId
+          })
+        )
       }
       if (accepted.length > 0) {
-        for (const view of backgroundJobRepo.listJobs({ batchId })) emitJob(view)
-        drain()
+        afterStore('backgroundRenderer.job_queue_failed', () => {
+          for (const view of backgroundJobRepo.listJobs({ batchId })) emitJob(view)
+        })
+        afterStore('backgroundRenderer.job_queue_failed', drain)
       }
       return {
         batchId,

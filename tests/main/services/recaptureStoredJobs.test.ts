@@ -20,6 +20,7 @@ import {
   updateCase
 } from '@main/services/db/caseRepo'
 import { getCapture, insertCapture, listCaptures } from '@main/services/db/captureRepo'
+import * as personaRepo from '@main/services/db/personaRepo'
 import * as backgroundJobRepo from '@main/services/db/backgroundJobRepo'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
@@ -417,6 +418,105 @@ describe('stored background jobs', () => {
       expect(svc.listJobs({ batchId })[0].state).toBe('stored')
       expect(svc.status()).toMatchObject({ running: 0 })
       expect(jobs.filter(({ jobId }) => jobId === orphan || jobId === landed)).toHaveLength(2)
+    })
+
+    // An answer that says nothing was queued would have the Operator send the same list again,
+    // and every address would then be stored twice (review of #2862).
+    describe('a failure once the jobs are stored', () => {
+      const urls = ['https://example.com/a', 'https://example.org/b']
+      const accepted = {
+        batchId: expect.any(String),
+        accepted: 2,
+        jobIds: [expect.any(String), expect.any(String)],
+        rejected: []
+      }
+
+      it('answers accepted and runs the jobs when an event cannot be sent', async () => {
+        const error = vi.spyOn(logger, 'error')
+        const failure = new Error('the window is gone')
+        let refuse = true
+        const svc = createRecaptureService({
+          renderPage: render,
+          captureLifecycle: feedLifecycle(),
+          emitEvent: (event) => {
+            if (refuse) {
+              refuse = false
+              throw failure
+            }
+            events.push(event)
+          },
+          emitJob: (job) => jobs.push(job)
+        })
+
+        const answer = svc.enqueue(urls.map((url) => ({ url, caseId })))
+        expect(answer).toEqual(accepted)
+        expect(error.mock.calls).toContainEqual([
+          'backgroundRenderer',
+          'backgroundRenderer.job_view_failed',
+          undefined,
+          failure
+        ])
+        // The other job's event still goes out.
+        expect(events.filter(({ type }) => type === 'queued').map(({ url }) => url)).toEqual([
+          urls[1]
+        ])
+        await svc.idle()
+        expect(answer.jobIds.map(stateOf)).toEqual(['stored', 'stored'])
+      })
+
+      it('answers accepted and runs the jobs when the stored rows cannot be read back', async () => {
+        const error = vi.spyOn(logger, 'error')
+        const failure = new Error('disk I/O error')
+        vi.spyOn(backgroundJobRepo, 'listJobs').mockImplementationOnce(() => {
+          throw failure
+        })
+        const svc = makeService()
+
+        const answer = svc.enqueue(urls.map((url) => ({ url, caseId })))
+        expect(answer).toEqual(accepted)
+        expect(error.mock.calls).toContainEqual([
+          'backgroundRenderer',
+          'backgroundRenderer.job_queue_failed',
+          undefined,
+          failure
+        ])
+        await svc.idle()
+        expect(answer.jobIds.map(stateOf)).toEqual(['stored', 'stored'])
+      })
+
+      it('answers accepted when the first job cannot be started, and settles its row later', async () => {
+        const error = vi.spyOn(logger, 'error')
+        const failure = new Error('disk I/O error')
+        const persona = personaRepo.createPersona({ label: 'Dana' })
+        vi.spyOn(personaRepo, 'getPersonaLabel').mockImplementationOnce(() => {
+          throw failure
+        })
+        const svc = makeService()
+
+        const answer = svc.enqueue(
+          urls.map((url) => ({ url, caseId })),
+          { personaId: persona.id }
+        )
+        expect(answer).toEqual(accepted)
+        expect(error.mock.calls).toContainEqual([
+          'backgroundRenderer',
+          'backgroundRenderer.job_queue_failed',
+          undefined,
+          failure
+        ])
+        svc.restartQueue()
+        await svc.idle()
+        expect(answer.jobIds.map(stateOf)).toEqual(['failed', 'stored'])
+      })
+
+      it('still rejects a call whose jobs could not be stored', () => {
+        const failure = new Error('disk full')
+        vi.spyOn(backgroundJobRepo, 'insertQueuedJobs').mockImplementationOnce(() => {
+          throw failure
+        })
+        expect(() => makeService().enqueue([{ url: urls[0], caseId }])).toThrow(failure)
+        expect(events).toEqual([])
+      })
     })
 
     it('starts the loop again when asked, as the restore handlers do after a failed restore', async () => {

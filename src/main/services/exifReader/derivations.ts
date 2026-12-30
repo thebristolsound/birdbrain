@@ -37,9 +37,9 @@ type Made = DerivedOutput | DerivationRefusal | null
 function exifOutput(exhibitId: string, reading: ExifReading): Made {
   const { make, model, taken, location, partial, fields, tiffPage } = reading
   if (partial) return 'incomplete'
-  if ([make, model, taken, location].every((field) => field === null)) return null
   if (fields === 'unreadable') return 'incomplete'
   if (fields === 'ambiguous') return 'ambiguous'
+  if ([make, model, taken, location].every((field) => field === null)) return null
   const stored = { format: 'birdbrain-exif', formatVersion: FORMAT_VERSION, fields }
   return {
     derivation: DERIVATION,

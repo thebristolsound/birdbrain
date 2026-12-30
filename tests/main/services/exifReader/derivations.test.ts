@@ -302,6 +302,19 @@ describe('recordExifDerivations (#47)', () => {
     expectOnlyTheImage(idOf(outcomes[0]))
   })
 
+  // Two entries for the make: the second one's tag is that of the model.
+  const twoMakes = (first: string, second: string): Buffer => {
+    const made = makeExif({ image: { [TAG.make]: first, [TAG.model]: second } })
+    made.writeUInt16LE(TAG.make, 8 + 2 + 12)
+    return made
+  }
+  // The last of two links to GPS data leads to the empty table for EXIF data.
+  const twoLocations = makeExif({ photo: {}, gps: PHOTO.gps })
+  twoLocations.writeUInt16LE(TAG.gps, 8 + 2)
+  const links = [18, 30].map((at) => twoLocations.readUInt32LE(at))
+  twoLocations.writeUInt32LE(links[1], 18)
+  twoLocations.writeUInt32LE(links[0], 30)
+
   const block = makeExif(PHOTO)
   const date = { [TAG.taken]: '2024:05:01 10:20:30' }
   const zone = { [TAG.offset]: '+09:00' }
@@ -328,7 +341,11 @@ describe('recordExifDerivations (#47)', () => {
       'a time zone whose date is only in another table',
       jpegWith(makeExif({ image: date, photo: zone })),
       'ambiguous'
-    ]
+    ],
+    ['a camera name and then a blank one', jpegWith(twoMakes('Acme Corp', '  ')), 'ambiguous'],
+    ['a blank camera name and then another', jpegWith(twoMakes('  ', 'Acme Corp')), 'ambiguous'],
+    ['the same in a TIFF', twoMakes('Acme Corp', '  '), 'ambiguous'],
+    ['a location and then an empty table for one', jpegWith(twoLocations), 'ambiguous']
   ])('signs nothing for %s, and says why', async (_name, bytes, reason) => {
     const outcomes = await commit([bytes])
     expect(await derivationsOf(outcomes)).toEqual(refused(reason))

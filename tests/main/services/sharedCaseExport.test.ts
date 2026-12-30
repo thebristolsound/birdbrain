@@ -1686,6 +1686,55 @@ describe('Shared Case export, import and fork (#1511)', () => {
       expect(await limits([theirs])).toEqual([{ report: null, check: null }])
     })
 
+    // Each of the two members holds a Capture and then a token, so whichever chain is read
+    // first, its token stands before the other member's Capture and must not reach it.
+    it("gives a member's Capture none from a third member's token", async () => {
+      const key = keyPair()
+      const id = 'installation-third-0001'
+      const third = operator(id, 'Terry Third')
+      const author = { installationId: id, memberCode: 'TT' }
+      const ids: string[] = []
+      ownerReplica(
+        (owner) => {
+          const chain = new Chain(signWith(key))
+          ids.push(captured(chain, third, author))
+          stamp(chain, third, author, '2026-03-03T00:00:00Z', 'third.example.com')
+          owner.append(memberAdd(id, key.publicKey, 'TT', 'Terry', 'member', LOCAL()))
+          owner.append({
+            type: 'merge',
+            caseId,
+            heads: [{ ...chain.head(id), entriesReceived: chain.lines.length }],
+            timestamp: TIME,
+            ...LOCAL(),
+            schemaVersion: 4
+          })
+          writeFileSync(join(caseDir(), memberChainPath(id)), chain.jsonl)
+          upsertCaseMember({
+            caseId,
+            installationId: id,
+            publicKeyPem: key.publicKey,
+            memberCode: 'TT',
+            operatorName: 'Terry',
+            nodeId: 'node',
+            role: 'member',
+            addedAtIndex: owner.lines.length - 2,
+            revokedAtIndex: null
+          })
+        },
+        (peer) => {
+          ids.push(captured(peer, PEER, AUTHOR))
+          stamp(peer, PEER, AUTHOR, '2026-02-02T00:00:00Z', 'peer.example.com')
+        }
+      )
+      expect(await limits(ids)).toEqual([
+        { report: null, check: null },
+        { report: null, check: null }
+      ])
+      expect(
+        [...(readCaseChains(caseDir()).shared().verification?.entries.keys() ?? [])].sort()
+      ).toEqual([localId, PEER_ID, id].sort())
+    })
+
     it('gives each Capture the limit of its own chain, over one Content Hash', async () => {
       let own = ''
       let theirs = ''

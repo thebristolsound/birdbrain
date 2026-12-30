@@ -1703,11 +1703,20 @@ describe('report.html on a companion Capture', () => {
     expect(html).toContain('printed after network collection stopped')
   })
 
-  // `page-not-recorded` fits a copy of a `companion` Capture too, so the family decides.
-  it('words a launched Duplicate with no source entry by the browser family it signs', () => {
-    const fields = { ...companionFields(), browserFamily: 'chrome' }
-    const html = reportOf([duplicate(fields)], { row: { method: 'duplicate' } })
+  // `page-not-recorded` fits a copy of a `companion` Capture too, and so does the Content Hash of a
+  // `companion` entry with the same bytes. The family decides before either.
+  it.each([
+    ['no other entry', []],
+    [
+      'a companion entry that took the same bytes',
+      [companion(companionFields(), 'companion-of-the-same-bytes')]
+    ]
+  ])('words a launched Duplicate by the family it signs, beside %s', (_beside, others) => {
+    const own = duplicate({ ...companionFields(), browserFamily: 'chrome' })
+    for (const other of others) expect(other.contentHash).toBe(own.contentHash)
+    const html = reportOf([...others, own], { row: { method: 'duplicate' } })
     expect(html).toContain('in a browser Birdbrain launched, so no image was pinned')
+    expect(html).not.toContain('through the Companion, so no image was pinned')
     expect(html).toContain('not taken: the network recording did not cover this page.')
     expect(html).toContain('printed after network collection stopped')
     expect(html).not.toContain('offered as a set of sources and pinned')

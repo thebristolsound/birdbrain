@@ -47,6 +47,7 @@ const resolveTrustedTime = vi.hoisted(() => vi.fn())
 const readCaptureLinks = vi.hoisted(() => vi.fn())
 const readCaptureMethodFacts = vi.hoisted(() => vi.fn())
 const readBackgroundPersonaLabel = vi.hoisted(() => vi.fn())
+const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
 // No Capture of these tests was deleted, unless a test says otherwise.
 const captureDeletion = vi.hoisted(() => vi.fn((): { deletedBy: string | null } | null => null))
 
@@ -66,6 +67,7 @@ vi.mock('@main/services/captureMethodFacts', () => ({
   readCaptureMethodFacts,
   readBackgroundPersonaLabel
 }))
+vi.mock('@main/services/logger', () => ({ logger }))
 vi.mock('@main/services/sharing/captureDeletedBy', () => ({ captureDeletion }))
 
 const { captureHandlers } = await import('@main/ipc/captureHandlers')
@@ -255,31 +257,44 @@ describe('captureHandlers', () => {
     expect(readFileSync(saved!, 'utf-8')).toBe('%PDF-1.7')
   })
 
-  it('writes no PDF and says why on captures:downloadPdf when the signed records cannot be read', async () => {
-    const { handlers } = setup()
-    const mhtmlPath = join(outDir, 'cap-1.mhtml')
-    writeFileSync(mhtmlPath, 'mhtml-bytes')
-    captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
-    defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
-    readBackgroundPersonaLabel.mockImplementation(() => {
-      throw Object.assign(new Error('EISDIR: illegal operation on a directory, read'), {
+  it.each([
+    ['the trusted time', resolveTrustedTime],
+    ['the Persona', readBackgroundPersonaLabel]
+  ])(
+    'writes no PDF, says why and logs the cause on captures:downloadPdf when the signed records cannot be read for %s',
+    async (_, read) => {
+      const { handlers } = setup()
+      const mhtmlPath = join(outDir, 'cap-1.mhtml')
+      writeFileSync(mhtmlPath, 'mhtml-bytes')
+      captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+      defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
+      const cause = Object.assign(new Error('EISDIR: illegal operation on a directory, read'), {
         code: 'EISDIR'
       })
-    })
+      read.mockImplementation(() => {
+        throw cause
+      })
 
-    const failure = await Promise.resolve(handlers['captures:downloadPdf'](caller, 'cap-1')).catch(
-      (err: unknown) => err
-    )
-    expect(failure).toBeInstanceOf(IpcFailure)
-    expect(failure).toMatchObject({
-      code: 'PDF_PERSONA_UNREADABLE',
-      message:
-        "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
-        'tell whether this Capture was taken under a Persona.'
-    })
-    expect(renderCapturePdf).not.toHaveBeenCalled()
-    expect(existsSync(join(outDir, 'saved.out'))).toBe(false)
-  })
+      const failure = await Promise.resolve(
+        handlers['captures:downloadPdf'](caller, 'cap-1')
+      ).catch((err: unknown) => err)
+      expect(failure).toBeInstanceOf(IpcFailure)
+      expect(failure).toMatchObject({
+        code: 'PDF_PERSONA_UNREADABLE',
+        message:
+          "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
+          'tell whether this Capture was taken under a Persona.'
+      })
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        'ipc',
+        'ipc.request_refused',
+        { channel: 'captures:downloadPdf', captureId: 'cap-1' },
+        cause
+      )
+      expect(renderCapturePdf).not.toHaveBeenCalled()
+      expect(existsSync(join(outDir, 'saved.out'))).toBe(false)
+    }
+  )
 
   it('resolves trusted time from the manifest with the recorded author on captures:trustedTime', () => {
     const { handlers } = setup()

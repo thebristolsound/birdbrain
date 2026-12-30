@@ -24,7 +24,7 @@ import { getCaptureServerPort } from '@main/services/captureServer'
 import { getServerToken } from '@main/services/serverToken'
 import { readManifestSnapshot, readSharedCaseSnapshot } from '@main/services/manifest'
 import { getStorageRoot } from '@main/services/storage'
-import { resolveTrustedTime } from '@main/services/trustedTime'
+import { resolveTrustedTime, type TrustedTimeResult } from '@main/services/trustedTime'
 import {
   BatchCrossCaseError,
   UnconfirmedExhibitIdError,
@@ -32,7 +32,7 @@ import {
 } from '@main/services/captureLifecycle'
 import { OperatorNameRequiredError } from '@main/services/operatorName'
 import { logger } from '@main/services/logger'
-import { ident } from '@main/services/logSafe'
+import { channel, ident } from '@main/services/logSafe'
 import { IpcFailure } from '@main/ipcWrap'
 import { snapshotSameCase, validateBatchPayload } from '@main/ipc/batchPayload'
 import type { IpcHandlers } from '@main/ipc/handlers'
@@ -198,18 +198,26 @@ export function captureHandlers({
       // and can disagree with the tokens actually retained (#509). resolveTrustedTime
       // rather than reconcileCaptureTrustedTime: an export is a read path and
       // must not write the mirror as a side effect.
-      const trustedTime = resolveTrustedTime(
-        join(getStorageRoot(), capture.caseId),
-        capture.hash,
-        exhibitRepo.getExhibit(capture.id)?.authorInstallationId
-      )
-      // The Persona of a background render, from the signed entry and never from the row (#543).
-      // A chain file that cannot be read stops the export: a PDF with no Persona row would read as
-      // a Capture taken with none. resolveTrustedTime logs the cause of a failed Shared Case walk.
+      const caseDir = join(getStorageRoot(), capture.caseId)
+      const authorInstallationId = exhibitRepo.getExhibit(capture.id)?.authorInstallationId
+      // The Persona of a background render comes from the signed entry and never from the row
+      // (#543). A chain file that cannot be read stops the export, this installation's own or
+      // another member's: a PDF with no Persona row would read as a Capture taken with none. A
+      // Case with no chain file throws nothing.
+      let trustedTime: TrustedTimeResult
       let personaLabel: string | null
       try {
+        trustedTime = resolveTrustedTime(caseDir, capture.hash, authorInstallationId)
         personaLabel = readBackgroundPersonaLabel(capture)
-      } catch {
+      } catch (err) {
+        // The cause goes to the log alone, under a code that raises no toast: the window shows the
+        // refusal below.
+        logger.warn(
+          'ipc',
+          'ipc.request_refused',
+          { channel: channel('captures:downloadPdf'), captureId: ident(captureId) },
+          err
+        )
         throw new IpcFailure(
           "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
             'tell whether this Capture was taken under a Persona.',

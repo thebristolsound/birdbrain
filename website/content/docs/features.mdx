@@ -367,12 +367,16 @@ prove and what they do not.
   version of the reader, and `completeness` as `not-established`, because the reader does not report
   every fault. The entry of an EXIF file also gives `accuracy` as `not-checked`. When the reader
   reports a fault that can leave a file incomplete, Birdbrain does not sign that file, and a notice
-  says why. It also signs nothing for an image that gives two different values for one field, or
-  when it could read no EXIF data from an image that may hold some. The PDF or the image stays
-  committed, and Birdbrain does not try again. For a scan it signs the metadata only. For an image
-  that states none of the three it signs nothing more, and shows no notice. It makes no files for a
-  PDF or an image committed in an earlier release, or for one that a teammate or an archive brought.
-  That PDF or image comes with the files made when it was committed, if there are any.
+  says why. It also signs nothing when the EXIF data it reads can be taken in more than one way, such
+  as when one field has two different values, or when only different tables hold the date and its
+  time zone. The same holds when it could read no EXIF data from an image that may hold some. An
+  image can have more than one EXIF block, and a TIFF more than one page. Birdbrain takes the first
+  block, or the first page that states one of the three, and does not compare it with the others.
+  The PDF or the image stays committed, and Birdbrain does not try again. For a scan it signs the
+  metadata only. For an image that states none of the three it signs nothing more, and shows no
+  notice. It makes no files for a PDF or an image committed in an earlier release, or for one that a
+  teammate or an archive brought. That PDF or image comes with the files made when it was committed,
+  if there are any.
 - The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
   each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a

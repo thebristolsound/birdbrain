@@ -405,9 +405,8 @@ async function expectNotInProfile(app: ElectronApplication, words: string): Prom
   }
 }
 
-// No screen exports with a passphrase yet, so the tests call the channel the export dialog will use.
 test.describe('Case archive encrypted with a passphrase (#418)', () => {
-  test('asks for the passphrase on import, and brings the Case in with the right one', async ({
+  test('goes from the export dialog to a file and back in by its passphrase', async ({
     electronApp,
     page
   }) => {
@@ -420,10 +419,22 @@ test.describe('Case archive encrypted with a passphrase (#418)', () => {
       const caseId = await createCase(page, 'Encrypted Import Case')
       await seedCapture(page, caseId, 'https://example.com/locked', 'Locked Capture')
       await stubSaveDialog(electronApp, archivePath)
-      await page.evaluate(
-        ({ id, words }) => (window as unknown as Bridge).birdbrain.cases.exportArchive(id, words),
-        { id: caseId, words: passphrase }
-      )
+      await page.getByTestId('topbar-case-name').click()
+      await page.getByRole('menuitem', { name: 'Export…', exact: true }).click()
+      const form = page.getByRole('dialog', { name: 'Export Encrypted Import Case' })
+      await form.getByRole('radio', { name: /^Case Archive/ }).check()
+      await form.getByRole('switch', { name: 'Encrypt with a passphrase' }).click()
+      await form.getByLabel('Passphrase', { exact: true }).fill(passphrase)
+      await form.getByLabel('Repeat the passphrase').fill(passphrase.trim())
+      await form.getByTestId('export-submit').click()
+      await expect(form.getByRole('alert')).toHaveText('The two passphrases do not match.')
+      await form.getByLabel('Repeat the passphrase').fill(passphrase)
+      await form.getByTestId('export-submit').click()
+      // The dialog first: as it closes it says the same words as the notice.
+      await expect(form).toHaveCount(0, { timeout: 15000 })
+      await expect(page.getByText('Case Archive saved')).toBeVisible()
+      const written = await readFile(archivePath)
+      expect(written.toString('latin1', 0, 22)).toBe('age-encryption.org/v1\n')
 
       await page.evaluate(() => {
         window.location.hash = '/'

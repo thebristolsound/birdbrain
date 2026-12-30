@@ -262,6 +262,11 @@ the bounded read that the already-listed `staging.ts` used for a pooled tool rep
 that a committed report is read the same way. The second checks a committed file against its signed
 entry before the Data screen lists its records. Neither file matched an entry before these rows.
 
+On the same day `src/renderer/components/export/ArchiveEncryption.tsx` was added to Export,
+reporting, archive at blocking tier with #418, in the change that creates it. It decides whether
+the passphrase typed twice in the Export dialog is accepted, as `AnnotationChoices.tsx` holds
+another part of that dialog's choices.
+
 On the same day `src/main/services/derivationRecorder.ts` and `src/main/services/signedFiles.ts`
 were added to the Capture lifecycle table at blocking tier, in the change that creates them
 (#1190). The first stores what was computed from an Exhibit at its commit and signs a `derivation`
@@ -554,6 +559,7 @@ independent of the Operator who holds it.
 | `src/main/services/csvEscape.ts` | blocking | Escaping behind CSV exports of case data |
 | `src/renderer/components/export/ExportDialog.tsx` | blocking | Export options directly shape the package. Narrowed from `src/renderer/components/export/**` on 2026-08-23. See the tier amendment |
 | `src/renderer/components/export/AnnotationChoices.tsx` | blocking | The switches that choose which annotations the report draws, Redactions among them. Added 2026-12-18 |
+| `src/renderer/components/export/ArchiveEncryption.tsx` | blocking | The switch and the two passphrase fields that encrypt a Case Archive (ADR-0071). A defect here can lock an archive with words the Operator did not mean, which nobody can then open. Added 2026-12-30 with #418 |
 | `src/renderer/components/export/UndrawnPrompt.tsx` | blocking | Names the Captures whose annotations cannot be drawn and asks before the export goes on without them. Added 2026-12-18 |
 
 ### Interpretation surfaces (renderer)

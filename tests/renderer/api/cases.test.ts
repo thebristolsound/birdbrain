@@ -12,6 +12,7 @@ import {
 import { notify } from '@renderer/lib/notify'
 import { useStatusStore } from '@renderer/stores/statusStore'
 import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
+import type { ArchiveExportResult } from '@shared/ipc'
 
 describe('inspectCaseArchive', () => {
   it('returns null when the operator cancels the file dialog', async () => {
@@ -62,6 +63,57 @@ describe('an encrypted Case Archive (#418)', () => {
 
     unmount()
     await vi.waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]))
+  })
+})
+
+describe('an export with a passphrase (#418)', () => {
+  const PASSPHRASE = '  brass anchor  tidal maple '
+
+  function renderExport(client: QueryClient) {
+    return renderHook(() => useCasesMutations().exportArchive, {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children)
+    })
+  }
+
+  // A closed dialog's export goes on, so its arguments can go only when it has ended.
+  it('drops the passphrase soon after the export, for a screen that closed meanwhile', async () => {
+    let finish!: (result: ArchiveExportResult) => void
+    const exportArchive = vi.fn(
+      () => new Promise<ArchiveExportResult>((resolve) => (finish = resolve))
+    )
+    fakeBridge({ cases: { exportArchive } })
+    const client = new QueryClient()
+    const { result, unmount } = renderExport(client)
+
+    let ended!: Promise<unknown>
+    act(() => {
+      ended = result.current.mutateAsync({ caseId: 'case-1', passphrase: PASSPHRASE })
+    })
+    await vi.waitFor(() =>
+      expect(exportArchive).toHaveBeenCalledExactlyOnceWith('case-1', PASSPHRASE)
+    )
+    unmount()
+    finish({ canceled: false, filePath: '/a.birdbrain.age' })
+    await ended
+
+    await vi.waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]), {
+      timeout: 5000
+    })
+  })
+
+  // The dialog stays open after a closed save box, and holds the passphrase itself until then.
+  it('drops the passphrase once a screen that outlived the export closes', async () => {
+    fakeBridge({ cases: { exportArchive: vi.fn(async () => ({ canceled: true })) } })
+    const client = new QueryClient()
+    const { result, unmount } = renderExport(client)
+    await act(() => result.current.mutateAsync({ caseId: 'case-1', passphrase: PASSPHRASE }))
+
+    unmount()
+
+    await vi.waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]), {
+      timeout: 5000
+    })
   })
 })
 

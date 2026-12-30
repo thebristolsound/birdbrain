@@ -198,7 +198,7 @@ function useContactSignals(): { extension: Signal; egress: Signal } {
 // rule 3), and activates the Case before it starts: main refuses a start with no Active Case.
 function useExtensionSession(caseId: string | null) {
   const setSessionActive = useAppStore((s) => s.setSessionActive)
-  const { activateCase, start, stop } = useSessionMutations()
+  const { openCase, start, stop } = useSessionMutations()
   const [working, setWorking] = useState(false)
 
   // Resolves to whether the session changed.
@@ -221,8 +221,8 @@ function useExtensionSession(caseId: string | null) {
       run(async () => {
         if (!caseId) return false
         if (!(await confirmContact({ caseId }, 'session'))) return false
-        await activateCase.mutateAsync(caseId)
-        await start.mutateAsync()
+        await openCase.mutateAsync(caseId)
+        await start.mutateAsync(caseId)
         setSessionActive(true)
         return true
       }),

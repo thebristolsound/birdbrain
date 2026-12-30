@@ -1076,8 +1076,12 @@ describe('report.html for a Capture taken in a launched browser', () => {
     expect(ofBackground.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
     expect(render(ofBackground)).toContain(BACKGROUND_BODIES)
 
-    // A source missing from the chain names no browser.
+    // A source missing from the chain names no browser, so only a family the Duplicate signs does.
     expect(launchedFacts([duplicate]).get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
+    const withFamily = launchedFacts([{ ...duplicate, browserFamily: 'chrome' }])
+    expect(withFamily.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBe(true)
+    expect(render(withFamily)).toContain(LAUNCHED_BODIES_LABEL)
+    expect(render(withFamily)).not.toContain(BACKGROUND_BODIES)
   })
 })
 
@@ -1693,13 +1697,30 @@ describe('report.html on a companion Capture', () => {
     expect(html).not.toContain('network collection stopped')
   })
 
-  it.each([
-    ['background', engineFields()],
-    ['launched', { ...companionFields(), browserFamily: 'chrome' }]
-  ])('leaves the wording of a %s Duplicate with no source entry as it was', (_method, fields) => {
-    const html = reportOf([duplicate(fields)], { row: { method: 'duplicate' } })
+  it('leaves the wording of a background Duplicate with no source entry as it was', () => {
+    const html = reportOf([duplicate(engineFields())], { row: { method: 'duplicate' } })
     expect(html).toContain('offered as a set of sources and pinned')
     expect(html).toContain('printed after network collection stopped')
+  })
+
+  // `page-not-recorded` fits a copy of a `companion` Capture too, and so does the Content Hash of a
+  // `companion` entry with the same bytes. The family decides before either.
+  it.each([
+    ['no other entry', []],
+    [
+      'a companion entry that took the same bytes',
+      [companion(companionFields(), 'companion-of-the-same-bytes')]
+    ]
+  ])('words a launched Duplicate by the family it signs, beside %s', (_beside, others) => {
+    const own = duplicate({ ...companionFields(), browserFamily: 'chrome' })
+    for (const other of others) expect(other.contentHash).toBe(own.contentHash)
+    const html = reportOf([...others, own], { row: { method: 'duplicate' } })
+    expect(html).toContain('in a browser Birdbrain launched, so no image was pinned')
+    expect(html).not.toContain('through the Companion, so no image was pinned')
+    expect(html).toContain('not taken: the network recording did not cover this page.')
+    expect(html).toContain('printed after network collection stopped')
+    expect(html).not.toContain('offered as a set of sources and pinned')
+    expect(html).not.toContain('do not include the one this capture was copied from')
   })
 })
 

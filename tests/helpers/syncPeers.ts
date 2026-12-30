@@ -91,7 +91,7 @@ export async function activate(peer: Peer): Promise<void> {
   resetInstallationId()
   initInstallationId(peer.dir)
   resetSigningKey()
-  initSigningKey(peer.dir, { confirmUnprotectedKey: () => true })
+  await initSigningKey(peer.dir, { confirmUnprotectedKey: () => true })
   initSettings(peer.dir)
   updateSettings({ operatorName: peer.operatorName })
 }

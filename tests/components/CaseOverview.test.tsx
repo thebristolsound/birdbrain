@@ -8,9 +8,10 @@ import type { Capture, Case, Note, Selector, Tag } from '@shared/types'
 vi.mock('@renderer/hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 
 const navigate = vi.hoisted(() => vi.fn())
+const route = vi.hoisted(() => ({ caseId: 'case1' }))
 
 vi.mock('@tanstack/react-router', () => ({
-  useParams: () => ({ caseId: 'case1' }),
+  useParams: () => ({ ...route }),
   useNavigate: () => navigate
 }))
 
@@ -148,6 +149,7 @@ function renderOverview() {
 }
 
 beforeEach(() => {
+  route.caseId = 'case1'
   navigate.mockClear()
   localStorage.clear()
   seedBridge()
@@ -394,6 +396,44 @@ describe('CaseOverview', () => {
       screen.getByTestId('overview-quick-note-input')
     ])
     expect(updateSelector).not.toHaveBeenCalled()
+  })
+
+  it('does not carry a typed quick note to another Case', async () => {
+    const create = vi.fn(async () => NOTES[0])
+    seedBridge({
+      notes: {
+        list: vi.fn(async () => NOTES),
+        referenceEdges: vi.fn(async () => REFERENCE_EDGES),
+        create
+      }
+    })
+    const { rerender } = renderOverview()
+    const field = () => screen.findByTestId<HTMLInputElement>('overview-quick-note-input')
+    const submit = async () => fireEvent.submit((await field()).form!)
+    // Moves the window to another Case. The route keeps this screen mounted.
+    const openCase = (caseId: string) => {
+      route.caseId = caseId
+      rerender(<CaseOverview />)
+    }
+    await field()
+    // Each Case is opened once first. A read still to come would close the card and hide the fault.
+    openCase('case2')
+    await field()
+    openCase('case1')
+    fireEvent.change(await field(), { target: { value: 'Call the registrar' } })
+    expect((await field()).value).toBe('Call the registrar')
+
+    openCase('case2')
+    expect((await field()).value).toBe('')
+    await submit()
+    expect(create).not.toHaveBeenCalled()
+
+    // The other Case's own note is still saved there.
+    fireEvent.change(await field(), { target: { value: 'Check the mooring' } })
+    await submit()
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ caseId: 'case2', title: 'Check the mooring' })
+    )
   })
 
   it('routes the map header and the quick-notes header to the notes screen', async () => {

@@ -461,12 +461,12 @@ describe('the transport provider and the relay setting (#1809)', () => {
   })
 
   const provide = (relayUrl = getSettings().sharingRelayUrl) =>
-    startIrohTransport({ userDataDir: dir, cipher: null, relayUrl, load: () => net.binding() })
+    startIrohTransport({ userDataDir: dir, keyStore: null, relayUrl, load: () => net.binding() })
 
   it('returns no transport where the binding does not load', async () => {
     const transport = await startIrohTransport({
       userDataDir: dir,
-      cipher: null,
+      keyStore: null,
       relayUrl: '',
       load: () => null
     })

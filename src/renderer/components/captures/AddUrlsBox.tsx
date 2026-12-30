@@ -152,8 +152,8 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
         >
           <Info className="mt-px h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
           <span>
-            Each site above receives {persona.label}&rsquo;s cookies, and a sent request cannot be
-            taken back.
+            Each site, and any site it embeds or redirects to, can receive the cookies{' '}
+            {persona.label} holds for it. A sent request cannot be taken back.
           </span>
         </p>
       )}

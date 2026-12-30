@@ -12,8 +12,9 @@
 // 2026-11-05), the body fetch, the artifact commands, and `Page.bringToFront`, for a clicked tab
 // behind another (the maintainer's ruling of 2026-12-04). No command that reads a request body
 // (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051). Port mode
-// adds `SystemInfo.getProcessInfo`, which names the process behind the port. The seeding launch
-// (#1833) adds `Storage.setCookies`, which writes cookies and returns none.
+// adds `SystemInfo.getProcessInfo`, which names the process behind the port; on Linux every launch
+// sends it, to read that process's command line (#2073). The seeding launch (#1833) adds
+// `Storage.setCookies`, which writes cookies and returns none.
 
 export interface TargetInfo {
   targetId: string
@@ -103,8 +104,8 @@ export interface CdpCommandMap {
     }
   }
   'Browser.close': { params: NoParams; result: NoResult }
-  // Port mode's check that the listener reports the pid of the browser Birdbrain started: the
-  // `browser` entry's `id` is that process's pid (ADR-0034, amended 2026-12-01).
+  // The `browser` entry's `id` is the browser process's pid. Port mode checks that it is the pid of
+  // the browser Birdbrain started (ADR-0034, amended 2026-12-01).
   'SystemInfo.getProcessInfo': {
     params: NoParams
     result: { processInfo: Array<{ type: string; id: number; cpuTime?: number }> }

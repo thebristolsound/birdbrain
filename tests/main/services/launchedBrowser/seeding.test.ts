@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { KnownEgress } from '@shared/types'
@@ -79,7 +79,7 @@ function start(
   const fake = fakeBrowser(options)
   const seeding = seedPersonaProfile(
     { browser: CHROME, egress, sessionDataPath: sessionData, personaId: PERSONA, cookies, signal },
-    { spawn: fake.spawn, ...deps }
+    { spawn: fake.spawn, readCommandLine: fake.readCommandLine, ...deps }
   )
   return { ...fake, seeding }
 }
@@ -147,6 +147,7 @@ describe('seedPersonaProfile', () => {
     expect(await seeding).toEqual({ accepted: 2, rejected: [] })
     expect(browser.methods()).toEqual([
       'Browser.getVersion',
+      'SystemInfo.getProcessInfo',
       'Storage.setCookies',
       'Storage.setCookies',
       'Browser.close'
@@ -260,6 +261,53 @@ describe('seedPersonaProfile', () => {
       respond: ({ method }) => (method === 'Browser.getVersion' ? { result: other } : undefined)
     })
     await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_UNRECOGNIZED' })
+  })
+
+  it('refuses a browser with an added switch before it writes a cookie, and keeps the profile', async () => {
+    const { browser, readPids, seeding } = start({
+      commandLine: (args) => ['--password-store=gnome-libsecret', ...args],
+      exitOnKill: false
+    })
+    await expect(seeding).rejects.toMatchObject({
+      code: 'BROWSER_SWITCHES_ADDED',
+      message:
+        'Google Chrome started with more than the switches Birdbrain set: --password-store. ' +
+        'Birdbrain closed it. Choose the browser program itself in Settings → Capture, not a ' +
+        'launcher that adds switches.'
+    })
+    expect(readPids).toEqual([4242])
+    expect(browser.methods()).toEqual([
+      'Browser.getVersion',
+      'SystemInfo.getProcessInfo',
+      'Browser.close'
+    ])
+    expect(browser.exited).toBe(true)
+    expect(existsSync(personaProfileDir(sessionData, PERSONA, 'chrome'))).toBe(true)
+  })
+
+  it('refuses a browser whose command line it cannot check', async () => {
+    const { browser, seeding } = start({ commandLine: () => [] })
+    await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_SWITCHES_UNCHECKED' })
+    expect(browser.methods()).not.toContain('Storage.setCookies')
+  })
+
+  it('kills a refused browser that does not close', async () => {
+    const { browser, seeding } = start(
+      { commandLine: () => [], exitOnClose: false },
+      { deps: { timeouts: { closeMs: 20 } } }
+    )
+    await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_SWITCHES_UNCHECKED' })
+    expect(browser.signals).toEqual(['SIGKILL'])
+    expect(browser.exited).toBe(true)
+  })
+
+  it('checks nothing and sends nothing more on a platform with no command line reader', async () => {
+    const { browser, seeding } = start(
+      { commandLine: (args) => ['--password-store=basic', ...args] },
+      { deps: { readCommandLine: null } }
+    )
+    expect(await seeding).toEqual({ accepted: 2, rejected: [] })
+    expect(browser.methods()).not.toContain('SystemInfo.getProcessInfo')
   })
 
   it('fails the store when a cookie goes unanswered, and kills the browser', async () => {

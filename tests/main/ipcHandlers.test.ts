@@ -19,7 +19,7 @@ import { join } from 'path'
 import { readStoredZip } from '@main/services/zipRead'
 import { hostname, tmpdir } from 'os'
 import { pathToFileURL } from 'url'
-import { generateKeyPairSync } from 'crypto'
+import { createHash, generateKeyPairSync } from 'crypto'
 import sharp from 'sharp'
 import type { IpcMainInvokeEvent, Session } from 'electron'
 
@@ -2800,6 +2800,34 @@ describe('ipcHandlers — export', () => {
   })
 })
 
+describe('ipcHandlers — a saved copy of an Exhibit (#1194)', () => {
+  it('can be revealed and never opened, and the stored original can be neither', async () => {
+    const stored = 'stored-bytes'
+    const cap = seedCapture({
+      format: 'mhtml',
+      hash: createHash('sha256').update(stored).digest('hex'),
+      mhtmlPath: 'pending'
+    })
+    const original = defaultCaptureStore.artifactPaths(caseId, cap.id, 'mhtml')
+    writeFileSync(original.abs, stored)
+    getDb().prepare('UPDATE exhibits SET path = ? WHERE id = ?').run(original.rel, cap.id)
+
+    const target = join(userDataPath, 'copy.mhtml')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+    expect(expectOk(await invoke(IPC_CHANNELS.EXHIBITS_SAVE_COPY, caseId, cap.id))).toBe(target)
+    expect(readFileSync(target, 'utf-8')).toBe(stored)
+
+    expectOk(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, target))
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(target)
+    const forbidden = { ok: false, error: 'Path not permitted', code: 'FORBIDDEN_PATH' }
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, target)).toEqual(forbidden)
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, original.abs)).toEqual(forbidden)
+    expect(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, original.abs)).toEqual(forbidden)
+    expect(openPath).not.toHaveBeenCalled()
+    expect(showItemInFolder).toHaveBeenCalledOnce()
+  })
+})
+
 describe('ipcHandlers — case archive', () => {
   it('writes a file on the export happy path and reports canceled on dialog dismissal', async () => {
     const canceled = expectOk<{ canceled: boolean; filePath?: string }>(
@@ -4939,7 +4967,10 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
       sessionDataPath: userDataPath,
       readSettings: () => ({ operatorName: 'Matt', egress: { kind: 'direct' } }),
       saveVersion: () => {},
-      launch: (request) => launchBrowser(request, { spawn: fakeBrowser().spawn }),
+      launch: (request) => {
+        const { spawn, readCommandLine } = fakeBrowser()
+        return launchBrowser(request, { spawn, readCommandLine })
+      },
       prepareEgress: (setting, label) =>
         prepareEgressChecks(setting, label, { connect: async () => {} }),
       subscribeEgressChange: () => () => {}

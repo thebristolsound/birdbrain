@@ -11,7 +11,13 @@ import * as personaRepo from '@main/services/db/personaRepo'
 import { listKeptSignIns } from '@main/services/persona/keptSignIns'
 import * as personaSessions from '@main/services/persona/personaSessions'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
-import { applyTagToNote, NoteNotFoundError } from '@main/services/noteTags'
+import {
+  applyTagToNote,
+  NoteNotFoundError,
+  removeTagFromNote,
+  restoreTagToNote,
+  TagNotFoundError
+} from '@main/services/noteTags'
 import type { LaunchedBrowserService } from '@main/services/launchedBrowser/service'
 import {
   PERSONA_PROFILE_IN_USE,
@@ -49,6 +55,7 @@ type TagChannel =
   | 'tags:capturesWithAnyTag'
   | 'tags:applyToNote'
   | 'tags:removeFromNote'
+  | 'tags:restoreToNote'
   | 'tags:getForNote'
   | 'tags:noteTagsForCase'
   | 'tags:addToCaptures'
@@ -65,6 +72,34 @@ type TagChannel =
   | 'persona:describe'
   | 'persona:keptSignIns'
   | 'persona:clearKeptSignIn'
+
+const invalidNoteTag = (): IpcFailure =>
+  new IpcFailure('Invalid note tag payload', 'INVALID_NOTE_TAG_PAYLOAD')
+
+function noteTagPair(params: unknown): NoteTagParams {
+  const p = params as Partial<NoteTagParams> | null | undefined
+  if (!p || typeof p.noteId !== 'string' || typeof p.tagId !== 'string') throw invalidNoteTag()
+  return { noteId: p.noteId, tagId: p.tagId }
+}
+
+// By name or by id, never both: a payload with both does not say which tag it means.
+function noteTagApplication(params: unknown): ApplyTagToNoteParams {
+  const p = params as { noteId?: unknown; name?: unknown; tagId?: unknown } | null | undefined
+  if (!p || typeof p.noteId !== 'string') throw invalidNoteTag()
+  if (p.name === undefined) return noteTagPair(p)
+  if (p.tagId !== undefined || typeof p.name !== 'string' || !p.name.trim()) throw invalidNoteTag()
+  return { noteId: p.noteId, name: p.name }
+}
+
+function namingWhatIsGone<T>(write: () => T): T {
+  try {
+    return write()
+  } catch (err) {
+    if (err instanceof NoteNotFoundError) throw new IpcFailure(err.message, 'NOTE_NOT_FOUND')
+    if (err instanceof TagNotFoundError) throw new IpcFailure(err.message, 'TAG_NOT_FOUND')
+    throw err
+  }
+}
 
 export function tagHandlers({
   dialog,
@@ -133,29 +168,20 @@ export function tagHandlers({
     'tags:captureMatrix': (_, caseId, limit) => tagRepo.getTagCaptureMatrix(caseId, limit),
     'tags:capturesWithAnyTag': (_, caseId, tagIds) => tagRepo.getCapturesWithAnyTag(caseId, tagIds),
 
-    // Note-level tags (#391). A payload channel, so it gets the same shape check
-    // the other payload channels get: a missing noteId would otherwise reach the
-    // repo and come back as a foreign-key error the renderer cannot interpret.
+    // Note-level tags (#391, #2284). Payload channels, so they get the same shape
+    // check the other payload channels get: a missing noteId would otherwise reach
+    // the repo and come back as a foreign-key error the renderer cannot interpret.
     'tags:applyToNote': (_, params) => {
-      const p = params as Partial<ApplyTagToNoteParams> | null | undefined
-      if (!p || typeof p.noteId !== 'string' || typeof p.name !== 'string' || !p.name.trim()) {
-        throw new IpcFailure('Invalid note tag payload', 'INVALID_NOTE_TAG_PAYLOAD')
-      }
-      try {
-        return applyTagToNote({ noteId: p.noteId, name: p.name })
-      } catch (err) {
-        if (err instanceof NoteNotFoundError) {
-          throw new IpcFailure(err.message, 'NOTE_NOT_FOUND')
-        }
-        throw err
-      }
+      const applied = noteTagApplication(params)
+      return namingWhatIsGone(() => applyTagToNote(applied))
     },
     'tags:removeFromNote': (_, params) => {
-      const p = params as Partial<NoteTagParams> | null | undefined
-      if (!p || typeof p.noteId !== 'string' || typeof p.tagId !== 'string') {
-        throw new IpcFailure('Invalid note tag payload', 'INVALID_NOTE_TAG_PAYLOAD')
-      }
-      tagRepo.removeTagFromNote({ noteId: p.noteId, tagId: p.tagId })
+      const p = noteTagPair(params)
+      return namingWhatIsGone(() => removeTagFromNote(p))
+    },
+    'tags:restoreToNote': (_, params) => {
+      const p = noteTagPair(params)
+      namingWhatIsGone(() => restoreTagToNote(p))
     },
     'tags:getForNote': (_, noteId) => tagRepo.getTagsForNote(noteId),
     'tags:noteTagsForCase': (_, caseId) => tagRepo.getNoteTagsForCase(caseId),

@@ -1599,8 +1599,8 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     await openPooled('staged-report')
     const props = within(await screen.findByTestId('properties-tab'))
     expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
-      'Not read as a tool report. No adapter reads this format. ' +
-        'Birdbrain reads Maigret JSON and Sherlock CSV.'
+      'Not read as a tool report. ' +
+        "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
     )
     expect(tabNames()).toEqual(['Properties'])
   })

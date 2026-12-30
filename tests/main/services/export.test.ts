@@ -833,6 +833,48 @@ describe('export', () => {
     expect(entry.packageHash).toBe(expectedHash)
   })
 
+  // A reader compares the printed head with the chain, so both documents must print its last hash.
+  it('prints the head hash of the enclosed chain in the report and the certification', async () => {
+    await ingest(caseId, '<html><body>First</body></html>', 'https://example.com/1', 'First')
+    await ingest(caseId, '<html><body>Second</body></html>', 'https://example.com/2', 'Second')
+
+    const outputPath = join(tempDir, 'head-evidence.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+
+    const entries = readStoredZipEntries(outputPath)
+    const { prevHash } = JSON.parse(entries.get('export-entry.json')!.toString('utf-8')) as {
+      prevHash: string
+    }
+    expect(prevHash).toMatch(/^[0-9a-f]{64}$/)
+    for (const [name, label] of [
+      ['report.html', 'Manifest head at generation'],
+      ['certification.html', 'Manifest head at export']
+    ]) {
+      const text = entries
+        .get(name)!
+        .toString('utf-8')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+      const printed = text.slice(text.indexOf(label)).match(/[0-9a-f]{64}/)?.[0]
+      expect(printed, name).toBe(prevHash)
+    }
+  })
+
   // #398: the export entry's signed line ships inside the package it records,
   // outside `artifacts` and outside packageHash, exactly like evidence.json.
   it('ships the signed export entry as export-entry.json, outside artifacts and packageHash', async () => {
@@ -2778,7 +2820,7 @@ describe('export', () => {
     expect(report).toContain(
       'A stored file of this capture no longer matches the hash recorded for it.'
     )
-    expect(report).toMatch(/capture recorded there as changed since capture,\s+chain-broken/)
+    expect(report).toMatch(/capture recorded there as changed since capture,\s+chain check failed/)
     expect(report).not.toMatch(/\bAltered\b|\bTampered\b/)
   })
 
@@ -4092,6 +4134,10 @@ describe('export', () => {
 
     const html = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
     expect(html).toContain('No trust anchor is bundled for the configured authority')
+    expect(html.replace(/\s+/g, ' ')).toContain(
+      'A different authority was configured when the package was built, so no root file is bundled'
+    )
+    expect(html).not.toContain('configured for this case')
     expect(html).toContain('trust anchor you obtain independently')
     // Must not tell a reviewer that chaining to the bundled file proves anything.
     expect(html).not.toContain('which carries the authority’s trust anchor')
@@ -4136,6 +4182,10 @@ describe('export', () => {
     // The document may not both deny and assert that an authority is configured.
     expect(html).not.toContain('None — trusted timestamping is switched off')
     expect(html).toContain('No trust anchor is bundled for the configured authority')
+    expect(html.replace(/\s+/g, ' ')).toContain(
+      'A different authority was configured when the package was built, so no root file is bundled'
+    )
+    expect(html).not.toContain('configured for this case')
     // The cover states configuration, not who signed a retained token, so neither
     // the step nor the alert may take the issuer from it — and the issuer the
     // tokens name is a self-assertion until the independent anchor validates it.
@@ -5841,6 +5891,7 @@ describe('export', () => {
           'their own.',
         'An exhibit absent from the package',
         'configured when the package was built',
+        'A different authority was configured when the package was built',
         'I have not altered the captures, the manifest or the packaged artifacts'
       ]
       const standaloneSentences = [
@@ -5859,6 +5910,7 @@ describe('export', () => {
         'These steps require an evidence package',
         'An exhibit absent from a package',
         'configured when this report was generated',
+        'A different authority was configured when this report was generated',
         'I have not altered the captures or the manifest'
       ]
 

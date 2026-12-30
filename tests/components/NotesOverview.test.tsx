@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, cleanup, waitFor, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Editor } from '@tiptap/react'
-import type { Capture, CaptureDeletion, Note, NotePin, Tag } from '@shared/types'
+import type { Capture, CaptureDeletion, Note, NotePin, NoteTag } from '@shared/types'
 import { useAppStore } from '@renderer/stores/appStore'
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), blocker: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
@@ -38,7 +38,7 @@ let create: ReturnType<typeof vi.fn>
 let list: ReturnType<typeof vi.fn>
 let search: ReturnType<typeof vi.fn>
 let deletions: CaptureDeletion[]
-let noteTags: Record<string, Tag[]>
+let noteTags: Record<string, NoteTag[]>
 let noteTagsForCase: ReturnType<typeof vi.fn>
 function renderNotes(
   client = new QueryClient({
@@ -839,8 +839,9 @@ describe('pin notes in Notes', () => {
 
 // #859: a tag on a note that has no Capture shows nowhere else in the app.
 describe('the tags of the open note', () => {
-  const EVIDENCE: Tag = { id: 't1', name: 'evidence', color: '#336699' }
-  const WIRE: Tag = { id: 't2', name: 'wire-transfer', color: '#996633' }
+  const mine = { own: true, others: [] }
+  const EVIDENCE: NoteTag = { id: 't1', name: 'evidence', color: '#336699', ...mine }
+  const WIRE: NoteTag = { id: 't2', name: 'wire-transfer', color: '#996633', ...mine }
   const shownTags = () =>
     within(screen.getByTestId('note-tags'))
       .getAllByRole('listitem')
@@ -854,14 +855,27 @@ describe('the tags of the open note', () => {
     await screen.findByTestId('note-tags')
     expect(shownTags()).toEqual(['evidence', 'wire-transfer'])
     expect(screen.getByTestId('note-tags').closest('header')).toBeTruthy()
-    expect(within(screen.getByTestId('note-tags')).queryByRole('button')).toBeNull()
     expect(screen.getByTestId('notes-list').textContent).not.toContain('evidence')
 
     fireEvent.click(screen.getByTestId('note-row-b'))
     await waitFor(() => expect(shownTags()).toEqual(['wire-transfer']))
   })
 
-  it('shows no tag row over a note that carries none', async () => {
+  it('opens a tag from its pill, on the Signals screen (#2284)', async () => {
+    notes = [makeNote('a', 'First')]
+    noteTags = { a: [WIRE] }
+    renderNotes()
+    fireEvent.click(await screen.findByRole('button', { name: 'wire-transfer' }))
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({
+        to: '/cases/$caseId/signals',
+        params: { caseId: 'case-1' }
+      })
+    )
+    expect(useAppStore.getState().selectedSignalId).toBe('t2')
+  })
+
+  it('shows only the add control over a note that carries no tag', async () => {
     notes = [makeNote('a', 'First'), makeNote('b', 'Second')]
     noteTags = { b: [WIRE] }
     useAppStore.getState().setSelectedNoteId('a')
@@ -870,6 +884,7 @@ describe('the tags of the open note', () => {
     await waitFor(() => expect(noteTagsForCase).toHaveBeenCalled())
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(screen.queryByTestId('note-tags')).toBeNull()
+    expect(screen.getByTestId('note-tag-add').closest('header')).toBeTruthy()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
@@ -958,5 +973,6 @@ describe('the tags of the open note', () => {
     fireEvent.click(rows[1])
     await waitFor(() => expect(screen.getByTestId('note-body-input').textContent).toBe('Pin text'))
     expect(screen.queryByTestId('note-tags')).toBeNull()
+    expect(screen.queryByTestId('note-tag-add')).toBeNull()
   })
 })

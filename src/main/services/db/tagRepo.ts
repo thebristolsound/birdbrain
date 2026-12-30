@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid'
-import type { Tag } from '@shared/types'
+import type { CaseMember, NoteTag, NoteTagMember, Tag } from '@shared/types'
 import type {
   CreateTagParams,
   UpdateTagParams,
@@ -8,6 +8,8 @@ import type {
   MergeTagsParams,
   MergeTagsResult
 } from '@shared/ipc'
+import { hueFor } from '@shared/memberHues'
+import { listCaseMembers } from '@main/services/db/caseMemberRepo'
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
 import { UNDATED_TAG_CREATED_AT } from '@main/services/db/migrations'
 import {
@@ -15,6 +17,7 @@ import {
   importedRowCheck,
   isLiveLocalRow
 } from '@main/services/db/workingRowRepo'
+import { getInstallationIdIfSet } from '@main/services/installationId'
 import {
   allocateLocalVersion,
   deleteLocalRow,
@@ -316,8 +319,9 @@ export function addTagToNote(params: NoteTagParams): void {
   )
 }
 
-export function removeTagFromNote(params: NoteTagParams): void {
-  deleteLocalRow('note_tags', { note_id: params.noteId, tag_id: params.tagId })
+// Removes only this installation's application, and says whether there was one.
+export function removeTagFromNote(params: NoteTagParams): boolean {
+  return deleteLocalRow('note_tags', { note_id: params.noteId, tag_id: params.tagId })
 }
 
 export function getTagsForNote(noteId: string): Tag[] {
@@ -331,23 +335,72 @@ export function getTagsForNote(noteId: string): Tag[] {
     .all(noteId) as Tag[]
 }
 
-// Every tagged note of the case with its tags, in one read for the Notes screen
-// (#859). A note with no tag is absent rather than present-and-empty.
-export function getNoteTagsForCase(caseId: string): Record<string, Tag[]> {
+// Names the other members among the installations that applied a tag, in the order the Owner added
+// them, and after them each installation the Case's roster does not hold. The roster is read once,
+// and only when another member applied something.
+function otherMembers(caseId: string): (applied: Array<string | null>) => NoteTagMember[] {
+  let roster: CaseMember[] | undefined
+  return (applied) => {
+    const others = applied.filter((author) => author !== null)
+    if (others.length === 0) return []
+    const members = (roster ??= listCaseMembers(caseId))
+    const self = getInstallationIdIfSet() ?? ''
+    const rank = (id: string): number => {
+      const at = members.findIndex((m) => m.installationId === id)
+      return at === -1 ? members.length : at
+    }
+    return others
+      .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+      .map((author) => {
+        const member = members.at(rank(author))
+        return {
+          name: member?.operatorName ?? null,
+          code: member?.memberCode ?? null,
+          hue: hueFor(members, self, author)
+        }
+      })
+  }
+}
+
+/** The other members whose application keeps the tag on the note (#2284). */
+export function otherMembersOnNoteTag(caseId: string, params: NoteTagParams): NoteTagMember[] {
   const rows = getDb()
     .prepare(
-      `SELECT DISTINCT nt.note_id, t.id, t.name, t.color FROM tags t
-       JOIN note_tags nt ON t.id = nt.tag_id
-       JOIN notes n ON n.id = nt.note_id
-       WHERE n.case_id = ? AND n.deleted_at IS NULL
-         AND nt.deleted_at IS NULL AND t.deleted_at IS NULL
-       ORDER BY t.name`
+      `SELECT author_installation_id AS author FROM note_tags
+        WHERE note_id = ? AND tag_id = ? AND author_installation_id IS NOT NULL
+          AND deleted_at IS NULL`
     )
-    .all(caseId) as Array<Tag & { note_id: string }>
+    .all(params.noteId, params.tagId) as Array<{ author: string }>
+  return otherMembers(caseId)(rows.map(({ author }) => author))
+}
 
-  const byNote: Record<string, Tag[]> = {}
-  for (const { note_id, ...tag } of rows) {
-    ;(byNote[note_id] ??= []).push(tag)
+// Every tagged note of the case with its tags, in one read for the Notes screen
+// (#859), and who applied each (#2284). A note with no tag is absent rather than
+// present-and-empty.
+export function getNoteTagsForCase(caseId: string): Record<string, NoteTag[]> {
+  const rows = getDb()
+    .prepare(
+      `SELECT nt.note_id, t.id, t.name, t.color,
+              json_group_array(nt.author_installation_id) AS applied
+         FROM tags t
+         JOIN note_tags nt ON t.id = nt.tag_id
+         JOIN notes n ON n.id = nt.note_id
+        WHERE n.case_id = ? AND n.deleted_at IS NULL
+          AND nt.deleted_at IS NULL AND t.deleted_at IS NULL
+        GROUP BY nt.note_id, t.id
+        ORDER BY t.name, t.id`
+    )
+    .all(caseId) as Array<Tag & { note_id: string; applied: string }>
+
+  const othersOf = otherMembers(caseId)
+  const byNote: Record<string, NoteTag[]> = {}
+  for (const { note_id, applied, ...tag } of rows) {
+    const authors = JSON.parse(applied) as Array<string | null>
+    ;(byNote[note_id] ??= []).push({
+      ...tag,
+      own: authors.includes(null),
+      others: othersOf(authors)
+    })
   }
   return byNote
 }

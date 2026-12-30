@@ -287,7 +287,7 @@ describe('the port mode tooltip', () => {
   })
 })
 
-describe('refusalFor, port mode', () => {
+describe('refusalFor, the browser started', () => {
   it("names the browser it closed when the port's listener was not that browser", () => {
     const message = 'Google Chrome could not be confirmed on port 9333: the listener is process 7.'
     expect(refusalFor(coded(message, 'BROWSER_PORT_NOT_OURS'), 'Google Chrome', DIRECT)).toEqual({
@@ -295,6 +295,17 @@ describe('refusalFor, port mode', () => {
       detail: message
     })
   })
+
+  it.each(['BROWSER_SWITCHES_ADDED', 'BROWSER_SWITCHES_UNCHECKED'])(
+    "names the browser it closed over its switches, with main's message: %s",
+    (code) => {
+      const message = 'Google Chrome started with more than the switches Birdbrain set: --x.'
+      expect(refusalFor(coded(message, code), 'Google Chrome', DIRECT)).toEqual({
+        title: 'Birdbrain closed Google Chrome',
+        detail: message
+      })
+    }
+  )
 
   it("keeps main's message when the session holds the other connection", () => {
     const message = 'This Capture Session uses port mode.'

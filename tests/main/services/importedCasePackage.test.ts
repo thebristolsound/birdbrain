@@ -974,7 +974,7 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
 
   // The report's integrity statement on the one Exhibit its package names by
   // `exhibitId`, the id its entry signed. A row whose entry the binding could
-  // not resolve reads "Chain broken" here.
+  // not resolve reads "Chain check failed" here.
   function expectVerifiedInReport(dir: string, exhibitId: string): void {
     const report = readFileSync(join(dir, PACKAGE_ROOT_FILES.report), 'utf-8')
     const sections = report

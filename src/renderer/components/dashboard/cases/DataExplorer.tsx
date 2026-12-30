@@ -13,6 +13,7 @@ import {
   exhibitInventoryQueryOptions,
   manifestSnapshotQueryOptions,
   storedImageQueryOptions,
+  useExhibitsMutations,
   useVerifyAll
 } from '@renderer/lib/api/exhibits'
 import {
@@ -59,6 +60,7 @@ import { UnreviewedView } from '@renderer/components/data/UnreviewedView'
 import { DiscardStagedDialog } from '@renderer/components/data/DiscardStagedDialog'
 import { useDataContextMenu } from '@renderer/components/data/useDataContextMenu'
 import { copyDigest, copyValue } from '@renderer/components/data/copy'
+import { notifyExportWritten } from '@renderer/components/export/exportNotice'
 import { targetExhibitId, type LedgerRow } from '@renderer/components/data/ledgerModel'
 import {
   buildDataTree,
@@ -274,6 +276,7 @@ export function DataExplorer() {
   // absent, the same as a first read that failed.
   const snapshot = snapshotFailed ? undefined : lastSnapshot
   const { run: verifyAll, progress } = useVerifyAll(caseId)
+  const { mutateAsync: saveCopy } = useExhibitsMutations(caseId).saveCopy
   const { upload, commit } = useStagingMutations(caseId)
 
   const keywordSelectorId = node.startsWith('keyword:') ? node.slice('keyword:'.length) : null
@@ -452,6 +455,20 @@ export function DataExplorer() {
     [verifyAll, recordVerification, recordVerifyFailure]
   )
 
+  // The notice names its path, so it shows even when the Operator has left the screen meanwhile.
+  // A failure raises its own notice, from the mutation.
+  const saveACopy = useCallback(
+    (exhibitId: string) => {
+      saveCopy(exhibitId).then(
+        (filePath) => {
+          if (filePath) notifyExportWritten('Copy saved', filePath, filePath)
+        },
+        () => {}
+      )
+    },
+    [saveCopy]
+  )
+
   // Discard always goes through the dialog (X38); the inline button and the
   // menu item both land here.
   const requestDiscard = useCallback(
@@ -577,6 +594,7 @@ export function DataExplorer() {
     captureIds,
     onOpenCapture: openCapture,
     onVerify: verifyIds,
+    onSaveCopy: saveACopy,
     onSelectNode: pickFromRail,
     onSetExpanded: setExpandedKeys,
     onCommit: (id) => commit.mutate([id]),
@@ -743,6 +761,7 @@ export function DataExplorer() {
           }
           onCopy={(value, label) => void copyValue(value, label)}
           onCopyDigest={(value, label) => void copyDigest(value, label)}
+          onSaveCopy={saveACopy}
         />
       )
     })

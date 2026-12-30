@@ -48,7 +48,7 @@ export function refusalReason(refusal: ToolReportRefusal): string {
     case 'empty-file':
       return 'The file is empty, so no tool can be told from it.'
     case 'unknown-format':
-      return 'No adapter reads this format. Birdbrain reads Maigret JSON and Sherlock CSV.'
+      return "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
     case 'ambiguous-format':
       return 'More than one adapter claims this file.'
     case 'invalid-record':

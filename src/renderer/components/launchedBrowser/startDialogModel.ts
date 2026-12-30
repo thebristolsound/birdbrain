@@ -202,6 +202,8 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
     case 'BROWSER_ALREADY_RUNNING':
       return { state: 4, title: BUSY_TITLES.open }
     case 'BROWSER_PORT_NOT_OURS':
+    case 'BROWSER_SWITCHES_ADDED':
+    case 'BROWSER_SWITCHES_UNCHECKED':
       return { title: `Birdbrain closed ${label}`, detail: message }
     case 'BROWSER_CONNECTION_MISMATCH':
       return { title: 'The Capture Session uses another connection', detail: message }

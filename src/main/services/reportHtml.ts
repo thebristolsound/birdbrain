@@ -896,7 +896,7 @@ function exhibitIntegrityView(exhibit: ExportFileExhibit): StateView {
       }
     case 'chain-broken':
       return {
-        label: 'Chain broken',
+        label: 'Chain check failed',
         detail:
           CHAIN_BROKEN_DETAIL +
           (verification.reason ? ` Reported reason: ${verification.reason}.` : '')
@@ -959,7 +959,7 @@ function integrityView(verification: HashVerification | undefined, capture: Capt
       }
     case 'chain-broken':
       return {
-        label: 'Chain broken',
+        label: 'Chain check failed',
         detail:
           CHAIN_BROKEN_DETAIL +
           (verification.reason ? ` Reported reason: ${verification.reason}.` : '')
@@ -1282,7 +1282,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       checked the authority's signature. This is stated for each exhibit and never for the ${
         isPackagedExport(options) ? 'package' : 'captures described'
       } as a whole: the exhibit index gives each result, and any
-      capture recorded there as changed since capture, chain-broken, absent, legacy or not
+      capture recorded there as changed since capture, chain check failed, absent, legacy or not
       verified is excluded from this statement.</dd>
     </div>
     <div class="scope-row">
@@ -1599,7 +1599,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     <p class="box-title">How to read the state column</p>
     ${legendRow('Matches the recorded hash', 'The stored page or file matches the hash recorded for it. The exhibit says whether a Manifest Entry holds that hash too.')}
     ${legendRow('Changed since capture', 'A stored file no longer matches the hash recorded for it.')}
-    ${legendRow('Chain broken', 'The Manifest chain did not verify, or the check found no entry in it that matches this exhibit. This does not say whether the bytes changed.')}
+    ${legendRow('Chain check failed', 'The Manifest chain did not verify, or the check found no entry in it that matches this exhibit. This does not say whether the bytes changed.')}
     ${legendRow('Absent', 'The stored artifact could not be read at verification time. The row is retained rather than removed.')}
     ${legendRow('Legacy record', 'The capture predates the hash-chained manifest; its digest is recorded but not chain-bound.')}
     ${legendRow('Not verified in this export', 'No verification ran for this exhibit, so no result is stated.')}
@@ -1708,7 +1708,11 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     digest and that its signing chain, built with <code>tsa-intermediates.pem</code>, terminates in
     ${
       data.tsaTrustAnchorBundled
-        ? `the self-signed root shipped as <code>tsa-root.pem</code>. That file is a convenience copy,
+        ? `the self-signed root shipped as <code>tsa-root.pem</code>. It is the root of
+    the authority configured when ${
+      isPackagedExport(options) ? 'the package was built' : 'this report was generated'
+    }, so a token from another authority does not chain to it and needs that authority's own
+    root. The file is a convenience copy,
     not an independent anchor: check its SHA-256 fingerprint against the authority’s published
     value or your own trust store first (<code>VERIFY.md</code> ${stepRef('6a')} prints the expected
     fingerprint and the exact <code>openssl</code> command)`
@@ -1757,7 +1761,9 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       : `<div class="alert">
     <p class="alert-title">No trust anchor is bundled for the configured authority</p>
     <p>Birdbrain ships a trust anchor only for its default time-stamping authority. A different
-    authority is configured for this case, so no root file is bundled and
+    authority was configured when ${
+      isPackagedExport(options) ? 'the package was built' : 'this report was generated'
+    }, so no root file is bundled and
     <code>tsa-intermediates.pem</code> holds only certificates carried inside the tokens
     themselves. Validating a token against certificates it
     supplied is circular and establishes nothing about who issued it. ${sentenceStart(stepRef(6))} therefore requires a

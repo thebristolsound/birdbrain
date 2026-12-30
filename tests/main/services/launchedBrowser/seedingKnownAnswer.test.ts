@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChildProcess } from 'child_process'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -45,12 +46,15 @@ import {
 import { processesNaming } from '../../../helpers/browserProcesses'
 import {
   buildSuiteLaunchArgs,
+  COMMAND_LINE_FORMS,
+  INVENTED_SWITCH,
   NEVER_SENT,
   PINNED_BROWSER,
   PINNED_VERSION,
   realBrowserSkipReason,
   suiteSpawn,
-  withSwitches
+  withSwitches,
+  writeLauncher
 } from '../../../helpers/launchedBrowserSuite'
 import { startSocks5Fixture } from '../../../helpers/socks5Fixture'
 
@@ -370,6 +374,7 @@ describe.skipIf(skipReason !== null)(
         expect(seeding.clients).toHaveLength(1)
         expect(seeding.clients[0].commandLog()).toEqual([
           'Browser.getVersion',
+          'SystemInfo.getProcessInfo',
           'Storage.setCookies',
           'Storage.setCookies',
           'Storage.setCookies',
@@ -546,6 +551,7 @@ describe.skipIf(skipReason !== null)(
         })
         expect(h.clients[0].commandLog()).toEqual([
           'Browser.getVersion',
+          'SystemInfo.getProcessInfo',
           'Storage.setCookies',
           'Browser.close'
         ])
@@ -563,6 +569,62 @@ describe.skipIf(skipReason !== null)(
       },
       LAUNCH_MS
     )
+
+    describe.each(COMMAND_LINE_FORMS)('with the command line %s', (form, busAddress) => {
+      beforeEach(() => vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', busAddress))
+      afterEach(() => vi.unstubAllEnvs())
+
+      it(
+        "fills a profile through a browser that runs with Birdbrain's arguments and nothing else",
+        async () => {
+          const persona = createPersona({ label: `Tide Gate ${form}` }).id
+          const result = await importCookies(persona, cookieFile, {
+            fromPartition: () => partition,
+            seedProfiles: (cookies) =>
+              harness(DIRECT).service.seedPersonaProfiles(persona, [BROWSER], cookies)
+          })
+          expect(result.profiles).toMatchObject({ stores: [{ state: 'seeded', accepted: 2 }] })
+        },
+        LAUNCH_MS
+      )
+
+      it.each(['in its place', 'as its child'] as const)(
+        'writes no cookie through a launcher that adds a switch and starts the browser %s',
+        async (starts) => {
+          const persona = createPersona({ label: `Lock Gate ${form} ${starts}` }).id
+          const h = harness(DIRECT)
+          const executablePath = writeLauncher(join(root, `launcher ${starts}`), starts)
+          const result = await importCookies(persona, cookieFile, {
+            fromPartition: () => partition,
+            seedProfiles: (cookies) =>
+              h.service.seedPersonaProfiles(persona, [{ ...BROWSER, executablePath }], cookies)
+          })
+          expect(result.profiles).toEqual({
+            state: 'seeded',
+            stores: [
+              {
+                family: FAMILY,
+                label: 'Google Chrome for Testing',
+                state: 'failed',
+                message:
+                  'Google Chrome for Testing started with more than the switches Birdbrain set: ' +
+                  `${INVENTED_SWITCH}. Birdbrain closed it. Choose the browser program itself in ` +
+                  'Settings → Capture, not a launcher that adds switches.'
+              }
+            ]
+          })
+          expect(h.clients[0].commandLog()).toEqual([
+            'Browser.getVersion',
+            'SystemInfo.getProcessInfo',
+            'Browser.close'
+          ])
+          const profileDir = personaProfileDir(sessionData, persona, FAMILY)
+          await waitFor(() => processesNaming(profileDir).length === 0, 'the browser to exit')
+          expect(existsSync(profileDir)).toBe(true)
+        },
+        LAUNCH_MS
+      )
+    })
 
     describe('after every run above', () => {
       it('sent no seeding command outside the list, and none the engine must never send', () => {

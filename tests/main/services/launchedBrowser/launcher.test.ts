@@ -93,7 +93,12 @@ function start(setup: Setup = {}) {
       personaId,
       sessionProfile
     },
-    { spawn: fake.spawn, ...deps, timeouts: { tabRefreshMs: 3_600_000, ...deps?.timeouts } }
+    {
+      spawn: fake.spawn,
+      readCommandLine: fake.readCommandLine,
+      ...deps,
+      timeouts: { tabRefreshMs: 3_600_000, ...deps?.timeouts }
+    }
   )
   // Asserted later; marked handled so an early rejection is not reported before then.
   launching.catch(() => {})
@@ -157,6 +162,7 @@ describe('launchBrowser: starting', () => {
     const { browser, launched: handle } = await launched()
     expect(browser.methods()).toEqual([
       'Browser.getVersion',
+      'SystemInfo.getProcessInfo',
       'Browser.setPermission',
       'Target.setDiscoverTargets',
       'Target.setAutoAttach',
@@ -211,7 +217,7 @@ describe('launchBrowser: starting', () => {
     }
     const handle = await launchBrowser(
       { browser: CHROME, egress: TOR, sessionDataPath: sessionData, hooks: { checkFirstTab } },
-      { spawn: fake.spawn }
+      { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
     )
     await settle()
     expect(checked).toEqual({ targetId: 'first-tab', sessionId: 'session-1' })
@@ -235,7 +241,7 @@ describe('launchBrowser: starting', () => {
     }
     const launching = launchBrowser(
       { browser: CHROME, egress: TOR, sessionDataPath: sessionData, hooks: { checkFirstTab } },
-      { spawn: fake.spawn }
+      { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
     )
     await expect(launching).rejects.toBe(refused)
     expect(fake.browser.signals).toEqual(['SIGKILL'])
@@ -459,11 +465,157 @@ describe('launchBrowser: refusing a browser', () => {
   })
 })
 
+describe('launchBrowser: switches Birdbrain did not set', () => {
+  const ADDED: FakeBrowserOptions = {
+    commandLine: (args) => ['--load-extension=/home/op/ext', ...args]
+  }
+
+  it("reads the browser process's command line after the version, and opens on its own list", async () => {
+    // The browser process is not the one spawned: a launcher started it and stayed.
+    const {
+      browser,
+      readPids,
+      launched: handle
+    } = await launched({
+      options: {
+        respond: ({ method }) =>
+          method === 'SystemInfo.getProcessInfo'
+            ? { result: { processInfo: [{ type: 'browser', id: 5151, cpuTime: 0 }] } }
+            : undefined
+      }
+    })
+    expect(readPids).toEqual([5151])
+    expect(browser.methods().slice(0, 3)).toEqual([
+      'Browser.getVersion',
+      'SystemInfo.getProcessInfo',
+      'Browser.setPermission'
+    ])
+    expect(handle.pid).toBe(4242)
+  })
+
+  it('refuses a launch with an added switch before any setup, and closes the browser itself', async () => {
+    // A kill does not end it, as it does not end a browser whose launcher took the kill.
+    const { browser, calls, launching } = start({ options: { ...ADDED, exitOnKill: false } })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_SWITCHES_ADDED')
+    expect((error as Error).message).toBe(
+      'Google Chrome started with more than the switches Birdbrain set: --load-extension. ' +
+        'Birdbrain closed it. Choose the browser program itself in Settings → Capture, not a ' +
+        'launcher that adds switches.'
+    )
+    expect(browser.methods()).toEqual([
+      'Browser.getVersion',
+      'SystemInfo.getProcessInfo',
+      'Browser.close'
+    ])
+    expect(browser.exited).toBe(true)
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
+  it('compares with the list the browser was spawned with, switches a caller adds included', async () => {
+    const { calls, launched: handle } = await launched({
+      egress: TOR,
+      deps: { buildArgs: buildSuiteLaunchArgs }
+    })
+    expect(calls[0].args).toContain('--proxy-bypass-list=<-loopback>')
+    expect(handle.firstTab.targetId).toBe('first-tab')
+  })
+
+  it("keeps a Persona's profile after a refusal", async () => {
+    const { calls, launching } = start({ options: ADDED, personaId: 'p-a' })
+    expect(codeOf(await launching.catch((err: unknown) => err))).toBe('BROWSER_SWITCHES_ADDED')
+    expect(existsSync(profileDirOf(calls[0].args))).toBe(true)
+  })
+
+  it('kills a refused browser that does not close', async () => {
+    const { browser, calls, launching } = start({
+      options: { ...ADDED, exitOnClose: false },
+      deps: { timeouts: { closeMs: 20 } }
+    })
+    expect(codeOf(await launching.catch((err: unknown) => err))).toBe('BROWSER_SWITCHES_ADDED')
+    expect(browser.signals).toEqual(['SIGKILL'])
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
+  it.each<[string, FakeBrowserOptions, Omit<LauncherDeps, 'spawn'>]>([
+    ['lacks its own switches', { commandLine: () => [] }, {}],
+    [
+      'cannot be read',
+      {},
+      {
+        readCommandLine: () => {
+          throw new Error('EACCES')
+        }
+      }
+    ],
+    [
+      'belongs to no process the browser named',
+      {
+        respond: ({ method }) =>
+          method === 'SystemInfo.getProcessInfo' ? { result: { processInfo: [] } } : undefined
+      },
+      {}
+    ],
+    [
+      'goes unnamed because the browser does not answer',
+      {
+        respond: ({ method }) => (method === 'SystemInfo.getProcessInfo' ? 'silent' : undefined)
+      },
+      { timeouts: { connectMs: 20 } }
+    ]
+  ])('refuses a browser whose command line %s', async (_, options, deps) => {
+    const { browser, calls, launching } = start({ options, deps })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_SWITCHES_UNCHECKED')
+    expect(browser.methods().at(-1)).toBe('Browser.close')
+    expect(browser.exited).toBe(true)
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
+  it('kills the browser at once when the launch is cancelled during the check', async () => {
+    const controller = new AbortController()
+    const { browser, launching } = start({
+      signal: controller.signal,
+      options: {
+        respond: ({ method }) => (method === 'SystemInfo.getProcessInfo' ? 'silent' : undefined)
+      }
+    })
+    await settle()
+    controller.abort()
+    expect(browser.signals).toEqual(['SIGKILL'])
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_LAUNCH_CANCELLED')
+  })
+
+  it('kills a refused browser at once when the launch is cancelled while it closes', async () => {
+    const controller = new AbortController()
+    const { browser, launching } = start({
+      signal: controller.signal,
+      options: { ...ADDED, exitOnClose: false }
+    })
+    await settle()
+    expect(browser.methods().at(-1)).toBe('Browser.close')
+    expect(browser.signals).toEqual([])
+    controller.abort()
+    expect(browser.signals).toEqual(['SIGKILL'])
+    expect(codeOf(await launching.catch((err: unknown) => err))).toBe('BROWSER_LAUNCH_CANCELLED')
+  })
+
+  it('checks nothing and sends nothing more on a platform with no command line reader', async () => {
+    const { browser, readPids } = await launched({
+      options: ADDED,
+      deps: { readCommandLine: null }
+    })
+    expect(readPids).toEqual([])
+    expect(browser.methods()).not.toContain('SystemInfo.getProcessInfo')
+  })
+})
+
 describe('launchBrowser: attaching', () => {
   it('sets up a popup and a new tab before resuming each, without waiting for answers', async () => {
     const seen: string[] = []
     // An answer that never comes: the resume must not wait for it (probe P4).
-    const { browser, spawn } = fakeBrowser({
+    const { browser, spawn, readCommandLine } = fakeBrowser({
       respond: ({ method, sessionId }) =>
         method === 'Network.enable' && sessionId === 'session-2' ? 'silent' : undefined
     })
@@ -478,7 +630,7 @@ describe('launchBrowser: attaching', () => {
         sessionDataPath: sessionData,
         hooks: { onRecordedSession }
       },
-      { spawn }
+      { spawn, readCommandLine }
     )
     browser.attach(targetInfo('popup', 'page', ''))
     browser.attach(targetInfo('new-tab', 'page', 'chrome://newtab/'))
@@ -508,7 +660,7 @@ describe('launchBrowser: attaching', () => {
       waiting: false
     })
     await settle()
-    expect(browser.methods().slice(8)).toEqual([
+    expect(browser.methods().slice(9)).toEqual([
       'Runtime.runIfWaitingForDebugger@session-2',
       'Runtime.runIfWaitingForDebugger@session-3'
     ])
@@ -539,7 +691,7 @@ describe('launchBrowser: attaching', () => {
       `Target.setAutoAttach@${sessionId}`,
       `Runtime.runIfWaitingForDebugger@${sessionId}`
     ]
-    expect(browser.methods().slice(8)).toEqual([
+    expect(browser.methods().slice(9)).toEqual([
       ...setupOf('session-2'),
       ...setupOf('session-3'),
       ...setupOf('session-4'),
@@ -697,7 +849,7 @@ describe('launchBrowser: attaching', () => {
         sessionDataPath: sessionData,
         hooks: { checkFirstTab, onTargetSetupFailed: ({ targetId }) => failures.push(targetId) }
       },
-      { spawn: fake.spawn }
+      { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
     )
     await settle()
     expect(failures).toEqual(['component'])
@@ -1096,6 +1248,7 @@ describe('launchBrowser: port mode', () => {
       },
       {
         spawn: fake.spawn,
+        readCommandLine: fake.readCommandLine,
         pickPort: async () => PORT,
         readEndpoint: async (port) => {
           asked.push(port)
@@ -1137,6 +1290,66 @@ describe('launchBrowser: port mode', () => {
       'Browser.getVersion',
       'Browser.setPermission'
     ])
+  })
+
+  it('checks the command line of the process it confirmed, without asking for it twice', async () => {
+    const { browser, readPids, launching } = startPort()
+    await launching
+    expect(readPids).toEqual([4242])
+    expect(
+      browser.methods().filter((method) => method === 'SystemInfo.getProcessInfo')
+    ).toHaveLength(1)
+  })
+
+  it('refuses an added switch, and closes the browser it confirmed', async () => {
+    const { browser, calls, launching } = startPort({
+      options: { commandLine: (args) => [...args, '--remote-allow-origins=*'], exitOnKill: false }
+    })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_SWITCHES_ADDED')
+    expect((error as Error).message).toContain('--remote-allow-origins. ')
+    expect(browser.methods()).toEqual([
+      'SystemInfo.getProcessInfo',
+      'Browser.getVersion',
+      'Browser.close'
+    ])
+    expect(browser.exited).toBe(true)
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
+  it('refuses and closes a browser that a launcher started as its child with an added switch', async () => {
+    const { browser, calls, readPids, launching } = startPort({
+      options: {
+        respond: ({ method }) =>
+          method === 'SystemInfo.getProcessInfo'
+            ? { result: { processInfo: [{ type: 'browser', id: 5151, cpuTime: 0 }] } }
+            : undefined,
+        commandLine: (args) => ['--no-sandbox', ...args],
+        exitOnKill: false
+      }
+    })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_SWITCHES_ADDED')
+    expect((error as Error).message).toContain('--no-sandbox. ')
+    expect(readPids).toEqual([5151])
+    expect(browser.methods()).toEqual(['SystemInfo.getProcessInfo', 'Browser.close'])
+    expect(browser.exited).toBe(true)
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
+  it("sends nothing to another program's browser, whose command line is not this launch's", async () => {
+    const { browser, launching } = startPort({
+      options: {
+        respond: ({ method }) =>
+          method === 'SystemInfo.getProcessInfo'
+            ? { result: { processInfo: [{ type: 'browser', id: 777, cpuTime: 0 }] } }
+            : undefined,
+        commandLine: () => ['--user-data-dir=/home/op/other', '--no-sandbox']
+      }
+    })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_PORT_NOT_OURS')
+    expect(browser.methods()).toEqual(['SystemInfo.getProcessInfo'])
   })
 
   it('reports the pipe as the connection when none is asked for', async () => {

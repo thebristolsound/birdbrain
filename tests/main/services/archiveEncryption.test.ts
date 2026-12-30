@@ -1,7 +1,8 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
+  ArchiveDecryptError,
   decryptArchive,
   encryptArchive,
   isEncryptedArchive
@@ -27,6 +28,11 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
   let encrypted: Buffer
   // The header ends with the line that starts `--- `; the encrypted contents follow it.
   let contentsStart: number
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   beforeAll(async () => {
     encrypted = await encryptArchive(PLAINTEXT, PASSPHRASE)
@@ -102,6 +108,7 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
     ['a byte changed in the middle', () => withByteChanged(encrypted, encrypted.length >> 1)],
     ['its last byte changed', () => withByteChanged(encrypted, encrypted.length - 1)],
     ['its last byte cut off', () => encrypted.subarray(0, -1)],
+    ['its last chunk cut short', () => encrypted.subarray(0, contentsStart + 16 + 65_536 + 31)],
     ['its last chunk cut off', () => encrypted.subarray(0, contentsStart + 16 + 65_536 + 16)]
   ])('reports a file with %s as damaged', async (_, damage) => {
     await expect(decryptArchive(damage(), PASSPHRASE)).rejects.toMatchObject({
@@ -109,6 +116,42 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
       problem: 'contents'
     })
   })
+
+  // The damaged files above are the other half of this: none of them may give this message.
+  it.each([
+    [
+      'derive the key',
+      () => {
+        // The package's one large array is the workspace for the key. This one asks for more than
+        // the engine can give, so the error is the engine's own.
+        class Int32ArrayTooLarge extends Int32Array {
+          constructor(length: number) {
+            super(length > 1_000_000 ? Number.MAX_SAFE_INTEGER : length)
+          }
+        }
+        vi.stubGlobal('Int32Array', Int32ArrayTooLarge)
+      }
+    ],
+    [
+      'hold the archive',
+      () => {
+        vi.spyOn(Response.prototype, 'arrayBuffer').mockImplementation(
+          async () => new ArrayBuffer(Number.MAX_SAFE_INTEGER)
+        )
+      }
+    ]
+  ])(
+    'blames neither passphrase nor file when too little memory is free to %s',
+    async (_, limit) => {
+      limit()
+      const error = await decryptArchive(encrypted, PASSPHRASE).catch((err: unknown) => err)
+      expect(error).toMatchObject({
+        message: 'This computer does not have enough free memory to open the file.',
+        cause: expect.any(RangeError)
+      })
+      expect(error).not.toBeInstanceOf(ArchiveDecryptError)
+    }
+  )
 
   it('knows an encrypted archive by its first bytes', () => {
     expect(isEncryptedArchive(encrypted)).toBe(true)

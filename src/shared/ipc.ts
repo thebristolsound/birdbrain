@@ -1451,9 +1451,10 @@ export interface IpcInvokeContract {
   // Null when the file picker was cancelled. An encrypted archive is answered as that and nothing
   // more, and `cases:openEncryptedArchive` then gives its report.
   'cases:inspectArchive': { args: []; result: ArchiveInspectReport | EncryptedArchive | null }
-  // Refused with a code when the passphrase gives no archive: `passphrase-or-header` or `contents`,
-  // where another try can help, and `unsupported-lock` or `encrypted-again`, where none can. A file
-  // that decrypts to something this build cannot report on rejects with no code.
+  // Refused with a code when the passphrase gives no archive: `passphrase-or-header`, where another
+  // try can help, and `contents`, `unsupported-lock` or `encrypted-again`, where none can. A file
+  // that decrypts to something this build cannot report on rejects with no code, and so does one
+  // that there is too little free memory to decrypt.
   'cases:openEncryptedArchive': {
     args: [archivePath: string, passphrase: string]
     result: ArchiveInspectReport
@@ -1907,7 +1908,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 // with SHARING_ERROR_CODES (types.ts), which the sharing screens read with
 // their own sharingErrorCode.
 export const IPC_REFUSALS = {
-  'cases:openEncryptedArchive': ['passphrase-or-header', 'contents'],
+  'cases:openEncryptedArchive': ['passphrase-or-header'],
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED', 'PERSONA_BROWSER_OPEN'],
   'persona:delete': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'persona:clearKeptSignIn': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],

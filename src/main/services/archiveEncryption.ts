@@ -8,7 +8,8 @@ import { Decrypter, Encrypter } from 'age-encryption'
 // The passphrase is used exactly as it was typed, spaces included. It is an argument here and
 // nothing more: no caller may log it, store it or put it in an error.
 //
-// Deriving the key takes one long blocking call and about 256 MB, whatever the archive's size.
+// Deriving the key takes one long blocking call. It needs about 256 MB at the usual work factor,
+// and up to 1 GB for a file made with the highest one accepted.
 
 // The first line of every binary age file of this version, which is how one is known. The armored
 // text form, which `age -a` writes, starts with another line and is not recognised.
@@ -44,6 +45,11 @@ const PROBLEM_MESSAGES: Record<ArchiveDecryptProblem, string> = {
     'The passphrase is right, but the file inside is encrypted again. Birdbrain cannot import it.'
 }
 
+// Running out of memory says nothing about the passphrase or the file, so it is not one of the
+// problems above. The engine reports it as a RangeError, which no damage to a file raises: the
+// package refuses a damaged file with a plain Error.
+const NO_MEMORY = 'This computer does not have enough free memory to open the file.'
+
 export class ArchiveDecryptError extends Error {
   constructor(
     readonly problem: ArchiveDecryptProblem,
@@ -73,7 +79,10 @@ export async function encryptArchive(archive: Buffer, passphrase: string): Promi
   return asBuffer(await encrypter.encrypt(archive))
 }
 
-/** Returns the archive's bytes, or throws an ArchiveDecryptError and returns none of them. */
+/**
+ * Returns the archive's bytes, or throws and returns none of them. The error is an
+ * ArchiveDecryptError, or a plain one when there is too little free memory.
+ */
 export async function decryptArchive(encrypted: Buffer, passphrase: string): Promise<Buffer> {
   const decrypter = new Decrypter()
   decrypter.addPassphrase(passphrase)
@@ -89,6 +98,7 @@ export async function decryptArchive(encrypted: Buffer, passphrase: string): Pro
   try {
     contents = await decrypter.decrypt(file)
   } catch (err) {
+    if (err instanceof RangeError) throw new Error(NO_MEMORY, { cause: err })
     const takesPassphrase = PASSPHRASE_HEADER.test(encrypted.toString('latin1', 0, 128))
     throw new ArchiveDecryptError(
       takesPassphrase ? 'passphrase-or-header' : 'unsupported-lock',
@@ -99,6 +109,7 @@ export async function decryptArchive(encrypted: Buffer, passphrase: string): Pro
   try {
     archive = Buffer.from(await new Response(contents).arrayBuffer())
   } catch (err) {
+    if (err instanceof RangeError) throw new Error(NO_MEMORY, { cause: err })
     throw new ArchiveDecryptError('contents', err)
   }
   if (isEncryptedArchive(archive)) throw new ArchiveDecryptError('encrypted-again')

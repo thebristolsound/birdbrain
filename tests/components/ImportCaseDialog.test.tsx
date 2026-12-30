@@ -458,15 +458,12 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
     )
   })
 
-  it.each([
-    [WRONG, 'passphrase-or-header'],
-    ['The passphrase is right, but the file is damaged.', 'contents']
-  ])('reports "%s", offers no import, and takes another try', async (message, code) => {
-    openEncryptedSpy.mockRejectedValueOnce(refused(message, code))
+  it('reports a wrong passphrase, offers no import, and takes another try', async () => {
+    openEncryptedSpy.mockRejectedValueOnce(refused(WRONG, 'passphrase-or-header'))
     render(<ImportCaseDialog report={LOCKED} onClose={vi.fn()} />)
 
     tryPassphrase('brass anchor')
-    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect((await screen.findByRole('alert')).textContent).toBe(WRONG)
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByText(/Import anyway/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Import case' })).toBeNull()
@@ -479,6 +476,14 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
   })
 
   it.each([
+    [
+      'a file damaged after its header',
+      refused('The passphrase is right, but the file is damaged.', 'contents')
+    ],
+    [
+      'a file too large for the free memory',
+      new Error('This computer does not have enough free memory to open the file.')
+    ],
     [
       'an archive from a newer version',
       new Error(

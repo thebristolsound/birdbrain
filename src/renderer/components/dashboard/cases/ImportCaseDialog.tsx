@@ -125,8 +125,8 @@ function PassphraseStep({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setOpening(false)
-      // Only these refusals are about the passphrase or a damaged file. After any other failure,
-      // such as an archive from a newer version, no passphrase helps.
+      // Only this refusal can mean a wrong passphrase. After any other failure, such as damage
+      // behind the header or an archive from a newer version, no passphrase helps.
       if (refusalCode(err, 'cases:openEncryptedArchive') === undefined) {
         setCanRetry(false)
         setPassphrase('')

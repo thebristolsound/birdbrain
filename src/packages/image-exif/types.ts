@@ -19,7 +19,10 @@ export interface ExifDate {
   offset: { text: string } | 'unreadable' | null
 }
 
-/** What an image's EXIF data says of the camera, the date and the place. Null is not recorded. */
+/**
+ * What an image's EXIF data says of the camera, the date and the place. Null is not recorded. Of a
+ * TIFF file with several pages, it is the first page that has any of them.
+ */
 export interface ExifReading {
   status: 'read'
   make: string | null
@@ -33,7 +36,7 @@ export interface ExifReading {
 
 export type ExifResult =
   | ExifReading
-  /** The file was read to where its EXIF data would be, and has none. */
+  /** The file was read to where its EXIF data would be, on each page of a TIFF, and has none. */
   | { status: 'none' }
   /** EXIF data that cannot be read, or a file too damaged to say whether it has any. */
   | { status: 'unreadable' }

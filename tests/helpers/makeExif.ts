@@ -30,6 +30,11 @@ export const TAG = {
 } as const
 
 export function makeExif(tables: ExifTables, bigEndian = false): Buffer {
+  return tiffWith([tables], bigEndian)
+}
+
+/** A TIFF file with a page for each set of tables. An EXIF block is one with a single page. */
+export function tiffWith(pages: ExifTables[], bigEndian = false): Buffer {
   const u16 = (value: number): Buffer => {
     const out = Buffer.alloc(2)
     if (bigEndian) out.writeUInt16BE(value)
@@ -50,8 +55,8 @@ export function makeExif(tables: ExifTables, bigEndian = false): Buffer {
     if (!Array.isArray(value)) return value
     return { type: 5, count: value.length, bytes: Buffer.concat(value.flat().map(u32)) }
   }
-  // A table at `offset`, followed by the values too long for their entries.
-  const table = (entries: [tag: number, value: ExifValue][], offset: number): Buffer => {
+  // A table at `offset` with its link to the next, then the values too long for their entries.
+  const table = (entries: [tag: number, value: ExifValue][], offset: number, next = 0): Buffer => {
     let after = offset + 2 + entries.length * 12 + 4
     const rows: Buffer[] = []
     const values: Buffer[] = []
@@ -70,33 +75,38 @@ export function makeExif(tables: ExifTables, bigEndian = false): Buffer {
       values.push(bytes)
       after += bytes.length
     }
-    return Buffer.concat([u16(entries.length), ...rows, u32(0), ...values])
+    return Buffer.concat([u16(entries.length), ...rows, u32(next), ...values])
   }
   const entriesOf = (values: Record<number, ExifValue> = {}): [number, ExifValue][] =>
     Object.entries(values).map(([tag, value]) => [Number(tag), value])
   const pointer = (to: number): ExifValue => ({ type: 4, count: 1, bytes: u32(to) })
 
-  const image = (photoAt: number, gpsAt: number): Buffer =>
-    table(
-      [
-        ...entriesOf(tables.image),
-        ...(tables.photo ? [[TAG.photo, pointer(photoAt)] as [number, ExifValue]] : []),
-        ...(tables.gps ? [[TAG.gps, pointer(gpsAt)] as [number, ExifValue]] : [])
-      ],
-      8
-    )
-  const photoAt = 8 + image(0, 0).length
-  const photo = tables.photo ? table(entriesOf(tables.photo), photoAt) : Buffer.alloc(0)
-  const gpsAt = photoAt + photo.length
-  const gps = tables.gps ? table(entriesOf(tables.gps), gpsAt) : Buffer.alloc(0)
-  return Buffer.concat([
-    Buffer.from(bigEndian ? 'MM' : 'II', 'latin1'),
-    u16(42),
-    u32(8),
-    image(photoAt, gpsAt),
-    photo,
-    gps
-  ])
+  const page = (tables: ExifTables, at: number, last: boolean): Buffer => {
+    const image = (photoAt: number, gpsAt: number, next: number): Buffer =>
+      table(
+        [
+          ...entriesOf(tables.image),
+          ...(tables.photo ? [[TAG.photo, pointer(photoAt)] as [number, ExifValue]] : []),
+          ...(tables.gps ? [[TAG.gps, pointer(gpsAt)] as [number, ExifValue]] : [])
+        ],
+        at,
+        next
+      )
+    const photoAt = at + image(0, 0, 0).length
+    const photo = tables.photo ? table(entriesOf(tables.photo), photoAt) : Buffer.alloc(0)
+    const gpsAt = photoAt + photo.length
+    const gps = tables.gps ? table(entriesOf(tables.gps), gpsAt) : Buffer.alloc(0)
+    return Buffer.concat([image(photoAt, gpsAt, last ? 0 : gpsAt + gps.length), photo, gps])
+  }
+
+  const parts = [Buffer.from(bigEndian ? 'MM' : 'II', 'latin1'), u16(42), u32(8)]
+  let at = 8
+  for (const [index, tables] of pages.entries()) {
+    const part = page(tables, at, index === pages.length - 1)
+    parts.push(part)
+    at += part.length
+  }
+  return Buffer.concat(parts)
 }
 
 /** A phone's photo: camera, date with its offset, and the Royal Observatory in Greenwich. */

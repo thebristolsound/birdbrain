@@ -154,6 +154,39 @@ function readBlock(block: Buffer, isTiff: boolean): ExifResult {
   return { status: 'read', ...fields, partial }
 }
 
+// More than a scanned document has. The links between pages can also form a loop.
+const MAX_PAGES = 1_000
+
+// Each page of a TIFF file has tables of its own. The first page that states a camera, date taken
+// or location gives them all, so that no page's date shows beside the place of another.
+function readTiff(file: Buffer): ExifResult {
+  const bigEndian = file[0] === 0x4d
+  const u16 = (at: number) => (bigEndian ? file.readUInt16BE(at) : file.readUInt16LE(at))
+  const u32 = (at: number) => (bigEndian ? file.readUInt32BE(at) : file.readUInt32LE(at))
+  let block = file
+  let table = u32(4)
+  let without: ExifResult = { status: 'none' }
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const result = readBlock(block, true)
+    if (result.status === 'read') {
+      const { make, model, taken, location } = result
+      if ([make, model, taken, location].some((field) => field !== null)) {
+        return { ...result, partial: result.partial || without.status === 'unreadable' }
+      }
+    }
+    // What could not be read outweighs EXIF data without these fields, and that outweighs none.
+    if (result.status === 'unreadable' || without.status === 'none') without = result
+    // A table that is cut off has no link to read, which throws.
+    table = u32(table + 2 + u16(table) * 12)
+    if (table === 0) return without
+    // exif-reader reads the page that the header points to, so point a copy's at the next one.
+    if (block === file) block = Buffer.from(file)
+    if (bigEndian) block.writeUInt32BE(table, 4)
+    else block.writeUInt32LE(table, 4)
+  }
+  return { status: 'unreadable' }
+}
+
 /**
  * Reads the camera, date and location from the EXIF data of a JPEG, PNG, WebP or TIFF file. No
  * picture is decoded and nothing is fetched. What it returns is what the file says: only the
@@ -164,7 +197,7 @@ export function readExif(file: Buffer): ExifResult {
   if (block === 'none') return { status: 'none' }
   if (block === 'unreadable') return { status: 'unreadable' }
   try {
-    return readBlock(block, block === file)
+    return block === file ? readTiff(file) : readBlock(block, false)
   } catch {
     return { status: 'unreadable' }
   }

@@ -7,6 +7,7 @@ import {
   PHOTO,
   pngWith,
   TAG,
+  tiffWith,
   webpWith,
   type ExifTables,
   type ExifValue
@@ -108,6 +109,78 @@ describe('readExif', () => {
     for (const tables of [{ photo: {} }, { gps: {} }, ...otherDates]) {
       expect(readExif(makeExif(tables))).toEqual({ status: 'read', ...empty })
     }
+  })
+
+  describe('of a TIFF with several pages', () => {
+    const picture: ExifTables = {
+      image: { [TAG.orientation]: { type: 3, count: 1, bytes: Buffer.from([1, 0]) } }
+    }
+    const dated: ExifTables = { image: { [TAG.dateTime]: '2024:01:01 10:00:00' } }
+    const lostGps: ExifTables = {
+      image: { [TAG.gps]: { type: 4, count: 1, bytes: Buffer.alloc(4, 0x7f) } }
+    }
+    const nothing = { make: null, model: null, taken: null, location: null, partial: false }
+
+    it.each([false, true])('reads the first page that has these fields, big-endian %s', (big) => {
+      const other: ExifTables = {
+        image: { [TAG.make]: 'Other', [TAG.taken]: '2020:01:01 00:00:00' }
+      }
+      const file = tiffWith([picture, dated, PHOTO, other], big)
+      const before = Buffer.from(file)
+      expect(readExif(file)).toEqual(FULL)
+      expect(file.equals(before)).toBe(true)
+    })
+
+    it('does not add a field from another page', () => {
+      const camera = { image: PHOTO.image }
+      expect(readExif(tiffWith([camera, { photo: PHOTO.photo }]))).toEqual({
+        ...FULL,
+        taken: null,
+        location: null
+      })
+    })
+
+    it('says there is no EXIF data only when no page has any', () => {
+      expect(readExif(tiffWith([picture, picture, picture]))).toEqual({ status: 'none' })
+      for (const pages of [
+        [picture, dated],
+        [dated, picture]
+      ]) {
+        expect(readExif(tiffWith(pages))).toEqual({ status: 'read', ...nothing })
+      }
+    })
+
+    it('says so when a page could not be read', () => {
+      const unreadable = { status: 'unreadable' }
+      expect(readExif(tiffWith([lostGps, dated]))).toEqual(unreadable)
+      expect(readExif(tiffWith([dated, lostGps]))).toEqual(unreadable)
+      expect(readExif(tiffWith([lostGps, PHOTO]))).toEqual({ ...FULL, partial: true })
+      const first = tiffWith([picture]).length
+      const file = tiffWith([picture, PHOTO])
+      // Cut inside the link to the second page, before its table, and inside it.
+      for (const end of [first - 2, first, first + 10]) {
+        expect(readExif(file.subarray(0, end))).toEqual(unreadable)
+      }
+    })
+
+    it('reads 1,000 pages, and never says that a file with more has none', () => {
+      const pages = Array.from({ length: 999 }, () => picture)
+      expect(readExif(tiffWith([...pages, PHOTO]))).toEqual(FULL)
+      expect(readExif(tiffWith([...pages, picture]))).toEqual({ status: 'none' })
+      expect(readExif(tiffWith([...pages, picture, PHOTO]))).toEqual({ status: 'unreadable' })
+    })
+
+    it('ends when the links between pages form a loop', () => {
+      const file = tiffWith([picture, picture])
+      file.writeUInt32LE(8, file.length - 4)
+      expect(readExif(file)).toEqual({ status: 'unreadable' })
+    })
+  })
+
+  // The second table of a photo's EXIF data describes its small preview, not the photo.
+  it('does not take the preview in a JPEG for a page', () => {
+    const file = jpegWith(tiffWith([{ image: {} }, PHOTO]))
+    expect(readExif(file)).toMatchObject({ status: 'read', make: null, taken: null })
   })
 
   describe('of a damaged file', () => {

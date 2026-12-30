@@ -5,9 +5,10 @@ import { tmpdir } from 'os'
 import { createHash } from 'crypto'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
-import { createCase } from '@main/services/db/caseRepo'
+import { createCase, listCases } from '@main/services/db/caseRepo'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { insertCapture, getCapture, setCaptureTrustedTime } from '@main/services/db/captureRepo'
+import { insertExhibit } from '@main/services/db/exhibitRepo'
 import { initManifest, appendManifestEntry, withManifestSlot } from '@main/services/manifest'
 import { resolveReceiptStamps, resolveTrustedTime } from '@main/services/trustedTime'
 import { initSettings, updateSettings } from '@main/services/settings'
@@ -38,20 +39,20 @@ describe('timestampWorker', () => {
   let caseDir: string
 
   // A capture present both in the DB and as a v2 capture entry in the manifest.
-  function seedCapture(content: string): { id: string; hash: string } {
+  function seedCapture(content: string, inCase = caseId): { id: string; hash: string } {
     const hash = createHash('sha256').update(content).digest('hex')
     const cap = insertCapture({
-      caseId,
+      caseId: inCase,
       url: 'https://example.com/' + hash.slice(0, 8),
       title: content,
       hash,
       timestamp: '2026-05-30T09:00:00.000Z',
       format: 'mhtml'
     })
-    appendManifestEntry(caseDir, {
+    appendManifestEntry(join(getStorageRoot(), inCase), {
       type: 'capture',
       captureId: cap.id,
-      caseId,
+      caseId: inCase,
       url: cap.url,
       timestamp: cap.timestamp,
       contentHash: hash,
@@ -62,6 +63,42 @@ describe('timestampWorker', () => {
     })
     setCaptureTrustedTime(cap.id, 'pending')
     return { id: cap.id, hash }
+  }
+
+  const PEER_ID = 'installation-peer-0001'
+
+  function shareCase(id = caseId): void {
+    const base = { caseId: id, nodeId: 'node', revokedAtIndex: null }
+    upsertCaseMember({
+      ...base,
+      installationId: getInstallationId(),
+      publicKeyPem: getPublicKeyPem(),
+      memberCode: 'OW',
+      operatorName: 'Op',
+      role: 'owner',
+      addedAtIndex: 0
+    })
+    upsertCaseMember({
+      ...base,
+      installationId: PEER_ID,
+      publicKeyPem: 'peer-pem',
+      memberCode: 'PE',
+      operatorName: 'Peer',
+      role: 'member',
+      addedAtIndex: 1
+    })
+  }
+
+  function appendMerge(dir = caseDir, id = caseId): { index: number; entryHash: string } {
+    return appendManifestEntry(dir, {
+      type: 'merge',
+      caseId: id,
+      heads: [{ installationId: PEER_ID, index: 0, entryHash: 'f'.repeat(64), entriesReceived: 1 }],
+      timestamp: '2026-10-17T10:00:00.000Z',
+      operatorId: getInstallationId(),
+      operatorName: 'Op',
+      toolVersion: '0.1.0'
+    })
   }
 
   // A token requester that fakes the TSA: returns a valid token over the same
@@ -399,6 +436,127 @@ describe('timestampWorker', () => {
   // nothing leaves the process — so every test below injects a requester that
   // fails the test by being called at all, rather than asserting on what it
   // returned.
+  describe("when one Case's manifest.jsonl cannot be read", () => {
+    let otherId: string
+    let otherDir: string
+
+    // `listCases` is newest first, so the Case that will not read, `caseId`, is reached before the
+    // older one.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2020-01-01T00:00:00.000Z'))
+      otherId = createCase({ name: 'Readable' }).id
+      vi.useRealTimers()
+      otherDir = join(getStorageRoot(), otherId)
+      ensureCaseDir(otherId)
+      initManifest(otherDir)
+      expect(listCases().map(({ id }) => id)).toEqual([caseId, otherId])
+    })
+
+    // A folder of that name: the file exists, and reading it fails with EISDIR.
+    function breakManifest(): void {
+      rmSync(join(caseDir, 'manifest.jsonl'))
+      mkdirSync(join(caseDir, 'manifest.jsonl'))
+    }
+
+    function chainErrors(logged: { mock: { calls: unknown[][] } }): unknown[][] {
+      return logged.mock.calls.filter(([, code]) => code === 'trustedTime.local_chain_unreadable')
+    }
+
+    const loggedOnce = (id: string): unknown[][] => [
+      [
+        'trustedTime',
+        'trustedTime.local_chain_unreadable',
+        { caseId: ident(id) },
+        expect.objectContaining({ code: 'EISDIR' })
+      ]
+    ]
+
+    it("starts, rebuilds the other Case's status, and logs the Case once", () => {
+      const unreadable = seedCapture('unreadable-case')
+      const readable = seedCapture('readable-case', otherId)
+      // Neither value is what its manifest says, so a rebuilt status shows.
+      setCaptureTrustedTime(unreadable.id, 'rfc3161')
+      setCaptureTrustedTime(readable.id, 'none')
+      breakManifest()
+      updateSettings({ tsaEnabled: false })
+      const logged = vi.spyOn(logger, 'error').mockImplementation(() => 'log-id')
+      const worker = createTimestampWorker({ requestToken: grantingRequester() })
+
+      try {
+        expect(() => worker.start()).not.toThrow()
+      } finally {
+        worker.stop()
+      }
+
+      expect(getCapture(readable.id)?.trustedTimeStatus).toBe('pending')
+      expect(getCapture(unreadable.id)?.trustedTimeStatus).toBe('rfc3161')
+      expect(logged.mock.calls).toEqual(loggedOnce(caseId))
+    })
+
+    it('processPending stamps the uploaded Exhibit of the Case it can read', async () => {
+      const seedDocument = (id: string, dir: string): string => {
+        const contentHash = createHash('sha256').update(id).digest('hex')
+        const document = {
+          caseId: id,
+          kind: 'document' as const,
+          origin: 'manual-upload' as const,
+          name: 'statement.pdf',
+          contentHash,
+          sizeBytes: 1
+        }
+        const { index } = appendManifestEntry(dir, {
+          ...document,
+          type: 'exhibit',
+          exhibitId: `doc-${id}`,
+          exhibitNumber: 1,
+          path: 'exhibits/statement.pdf',
+          timestamp: '2026-05-30T09:00:00.000Z',
+          operatorId: getInstallationId(),
+          operatorName: 'Op',
+          toolVersion: '0.1.0'
+        })
+        insertExhibit({
+          ...document,
+          id: `doc-${id}`,
+          committedAt: '2026-05-30T09:00:00.000Z',
+          manifestSeq: index
+        })
+        return contentHash
+      }
+      seedDocument(caseId, caseDir)
+      const readable = seedDocument(otherId, otherDir)
+      breakManifest()
+      const logged = vi.spyOn(logger, 'error').mockImplementation(() => 'log-id')
+      const requestToken = grantingRequester()
+      const worker = createTimestampWorker({ requestToken })
+
+      expect(await worker.processPending()).toEqual({ stamped: 1, failed: 0 })
+
+      expect(requestToken.mock.calls).toEqual([[readable, 'http://tsa.example.com']])
+      expect(resolveTrustedTime(otherDir, readable).trustedTime).toBe('rfc3161')
+      // The next tick reads the Case again and does not log it again.
+      expect(await worker.processPending()).toEqual({ stamped: 0, failed: 0 })
+      expect(chainErrors(logged)).toEqual(loggedOnce(caseId))
+    })
+
+    it('processPending stamps the sync receipt of the Shared Case it can read', async () => {
+      shareCase()
+      shareCase(otherId)
+      appendMerge()
+      const readable = appendMerge(otherDir, otherId)
+      breakManifest()
+      const logged = vi.spyOn(logger, 'error').mockImplementation(() => 'log-id')
+      const requestToken = grantingRequester()
+      const worker = createTimestampWorker({ requestToken })
+
+      expect(await worker.processPending()).toEqual({ stamped: 1, failed: 0 })
+
+      expect(requestToken.mock.calls).toEqual([[readable.entryHash, 'http://tsa.example.com']])
+      expect(chainErrors(logged)).toEqual(loggedOnce(caseId))
+    })
+  })
+
   describe('with trusted timestamping declined (tsaEnabled=false)', () => {
     function refusingRequester() {
       return vi.fn(async () => {
@@ -481,44 +639,6 @@ describe('timestampWorker', () => {
   // writer, as the sync session writes them; the roster is what makes the
   // Case a Shared Case to the retry loop.
   describe('receipt stamps on merge entries', () => {
-    const PEER_ID = 'installation-peer-0001'
-
-    function shareCase(id = caseId): void {
-      const base = { caseId: id, nodeId: 'node', revokedAtIndex: null }
-      upsertCaseMember({
-        ...base,
-        installationId: getInstallationId(),
-        publicKeyPem: getPublicKeyPem(),
-        memberCode: 'OW',
-        operatorName: 'Op',
-        role: 'owner',
-        addedAtIndex: 0
-      })
-      upsertCaseMember({
-        ...base,
-        installationId: PEER_ID,
-        publicKeyPem: 'peer-pem',
-        memberCode: 'PE',
-        operatorName: 'Peer',
-        role: 'member',
-        addedAtIndex: 1
-      })
-    }
-
-    function appendMerge(dir = caseDir, id = caseId): { index: number; entryHash: string } {
-      return appendManifestEntry(dir, {
-        type: 'merge',
-        caseId: id,
-        heads: [
-          { installationId: PEER_ID, index: 0, entryHash: 'f'.repeat(64), entriesReceived: 1 }
-        ],
-        timestamp: '2026-10-17T10:00:00.000Z',
-        operatorId: getInstallationId(),
-        operatorName: 'Op',
-        toolVersion: '0.1.0'
-      })
-    }
-
     function receiptEntries(dir = caseDir): Array<Record<string, unknown>> {
       return readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')
         .split('\n')

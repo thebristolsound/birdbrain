@@ -74,6 +74,8 @@ export interface VerifyRunbookVersions {
 export interface VerifyRunbookContents {
   // At least one enclosed Capture's signed entry has method `launched-passive` (#600).
   holdsPassiveCapture: boolean
+  // `holdsCompanionCapture` (reportHtml.ts) of the same export (#2380). Absent means none does.
+  holdsCompanionCapture?: boolean
 }
 
 // Ruling 47's wording and ruling 48's rule (#600), and the Capture Scope the design states
@@ -90,9 +92,22 @@ browser: the entry states that boundary through its method, as one the capture
 engine enforced, not as an operator declaration.
 `
 
+// What the method means (the Companion design, D13), and where the entry says why it has no
+// screenshot.
+const COMPANION_CAPTURE_PARAGRAPH = `
+**Captures taken through the Companion.** At least one capture entry this
+package encloses has \`method: "companion"\`. The Operator took such a capture
+in their own browser, through the Birdbrain Companion and after the page had
+loaded, so it is operator-witnessed. It holds no Transaction Record and no Bound
+TLS Details, its entry records no HTTP status, and the page was not sent through
+the Egress. When it has no screenshot, its \`inventory.screenshot.reason\` says
+why: \`"failed"\` when Birdbrain tried to take one and stored none, or
+\`"turned-off"\` when the setting for screenshots was off.
+`
+
 export function buildVerifyRunbook(
   { requiredSchemaVersion, readerSchemaVersion, appVersion }: VerifyRunbookVersions,
-  { holdsPassiveCapture }: VerifyRunbookContents
+  { holdsPassiveCapture, holdsCompanionCapture }: VerifyRunbookContents
 ): string {
   return `# Verifying this evidence package by hand
 
@@ -101,8 +116,8 @@ You can check this package **without running Birdbrain**, using \`sha256sum\`,
 whether each signed entry verifies under the key that applies to it, and whether
 a time-stamping authority (TSA) signed each token ${stepRef(6)} requires, once you have
 confirmed that authority's root by ${stepRef('6a')}. ${sentenceStart(stepRef(6))} requires the token of each
-timestamped exhibit that is active and in scope, and of each receipt stamp on a
-\`merge\` entry. The checks do not show that a page was genuine, and they do not
+timestamped exhibit that is active and in scope, and of each timestamp over an
+entry of a chain. The checks do not show that a page was genuine, and they do not
 constrain the Operator, who holds this installation's signing key (see Trust
 model). No step here binds \`${ROOT.report}\`, \`${ROOT.certification}\` or
 \`${ROOT.notes}\` beyond the unsigned index, except in the package of a Case that
@@ -118,11 +133,12 @@ sh ${ROOT.verifyScript}
 \`\`\`
 
 It prints its verdict, then a line per check, then the verdict in full, and exits
-non-zero naming the step that failed — 2 if
-a tool it needs is missing, and 3 (\`INCOMPLETE\`) if a check could not be run at
-all, which this package can cause by enclosing no root for a non-default
-timestamp authority, or, in a Shared Case package, by carrying a member chain
+non-zero naming the step that failed — 2 if it could not start, for example
+because a tool it needs or \`${ROOT.manifest}\` is missing, and 3 (\`INCOMPLETE\`) if a
+check could not be run at all, which this package can cause by enclosing no root
+of a timestamp authority, or, in a Shared Case package, by carrying a member chain
 with an entry from a newer schema than the script reads. A skipped check is never folded into its \`PASS\`.
+Exit 2 is not a pass: a package with no \`${ROOT.manifest}\` fails verification.
 It exits 4 (\`NO SIGNED ENTRY\`) when nothing failed and no entry is signed, which
 is not a plain \`PASS\` either (see Trust model). It is
 a convenience, not the authority: what makes this package checkable is that every
@@ -229,8 +245,12 @@ ${KEY_COMPARISON}
 A Timestamp Token is the one check that does not rest on the Operator, once you
 have confirmed the authority's root by ${stepRef('6a')}: ${stepRef(6)} then shows the
 authority saw an exhibit's Content Hash no later than the time in the token. It
-dates that hash only, not the Manifest Entry or the chain around it. A receipt
-stamp, in a Shared Case, dates the Entry Hash of a \`merge\` entry instead.
+dates that hash only, not the Manifest Entry or the chain around it. A
+\`timestamp\` entry whose \`subject\` is \`entry\` dates an Entry Hash instead, and
+with it the chain up to that entry: a receipt stamp dates a \`merge\` entry, in a
+Shared Case, and a chain anchor dates any other entry. A token of either kind also
+sets a limit the other way: an entry that follows it in the same chain was signed
+no earlier than the time in the token (see ${stepRef('6d')}).
 
 **Not every signed entry is signed by the enclosed key.** A case imported from a case
 archive continues a chain the archive holds, and its \`import\` entry carries,
@@ -368,8 +388,9 @@ blocks have no entry to read. Five of them print \`CHAIN MISSING OR EMPTY\` and
 exit non-zero on an empty \`${ROOT.manifest}\`, which is a failure for every other
 package: the two in ${stepRef(5)} on exhibits of other kinds and on derived
 files, the one in ${stepRef(6)} that reads token imprints, the one on receipt
-stamps and the one on \`merge\` heads. The block in "Shared Case packages" that
-looks for chains with no signed entry prints nothing and exits 0.
+stamps and chain anchors, and the one on \`merge\` heads. The block in "Shared
+Case packages" that looks for chains with no signed entry prints nothing and
+exits 0.
 
 An empty \`${ROOT.manifest}\` also fails the package when \`${ROOT.exportEntry}\` is
 absent, whatever version the index states, when the block above finds a member
@@ -439,7 +460,7 @@ internal consistency*, **not** timestamp authenticity — this runbook's
 | \`${ROOT.manifest}\` | The Manifest: hash-linked entries, each signed except those older than per-entry signing (root of trust) |
 | \`${ROOT.signingPublicKey}\` | RSA public key for the per-entry signatures, except those of entries before an \`import\` entry, which verify under the key the first \`import\` after them carries (see ${stepRef(2)}) |
 | \`${ROOT.verifyScript}\` | The steps below as a runnable script (see above) |
-| \`${ROOT.tsaRoot}\` | A copy of the authority's self-signed root. It becomes the anchor for ${stepRef(6)} only once ${stepRef('6a')} checks its fingerprint against a source outside this package (absent when no root is bundled for the configured authority) |
+| \`${ROOT.tsaRoot}\` | A copy of the authority's self-signed root. It becomes the anchor for ${stepRef(6)} only once ${stepRef('6a')} checks its fingerprint against a source outside this package (enclosed only when Birdbrain's default authority was the one set at export) |
 | \`${ROOT.tsaIntermediates}\` | Responder + intermediate certs lifted from the tokens (chain-building only, never trusted on their own) |
 | \`${capturePagePath('{captureId}')}\` | Captured content (hashed as \`contentHash\`) |
 | \`${screenshotPath('{sha256}')}\` | Captured screenshot (hashed as \`screenshotHash\`) |
@@ -595,7 +616,9 @@ was replaced, and Birdbrain's verifier quotes that list. A token anywhere else
 stays in the record: in a URL, in a response body, in any other header, and in
 a request body of a \`background\` record, the record a \`background\` Capture
 made, which a Duplicate of that Capture carries byte for byte.
-${holdsPassiveCapture ? PASSIVE_CAPTURE_PARAGRAPH : ''}
+${holdsPassiveCapture ? PASSIVE_CAPTURE_PARAGRAPH : ''}${
+    holdsCompanionCapture ? COMPANION_CAPTURE_PARAGRAPH : ''
+  }
 **Exhibits of other kinds.** A capture is one kind of exhibit; an attachment,
 image or document committed to the case is another, and each has its own signed
 \`exhibit\` entry carrying an exhibit number, the path the tool stores it at and
@@ -689,11 +712,13 @@ openssl x509 -in ${ROOT.tsaRoot} -noout -subject -issuer -fingerprint -sha256
 # subject and issuer must be identical (self-signed); fingerprint must match above
 \`\`\`
 
-If \`${ROOT.tsaRoot}\` is absent, Birdbrain was set to a non-default authority at
-export and no anchor is bundled: obtain the root of the authority that signed the
-token yourself and use it as \`-CAfile\` below. Never use \`${ROOT.tsaIntermediates}\` as
-\`-CAfile\` — those certificates came out of the tokens being checked, so
-trusting them proves nothing.
+If \`${ROOT.tsaRoot}\` is absent, this package encloses no anchor. Birdbrain encloses
+one only when its default authority is the one set at export. If
+\`${ROOT.evidenceIndex}\` still lists the file, it is missing from this copy, and ${stepRef(1)}
+fails. Either way, obtain the root of the authority that signed the token yourself
+and use it as \`-CAfile\` below; ${stepRef('6c')} shows how to read which authority that
+is. Never use \`${ROOT.tsaIntermediates}\` as \`-CAfile\` — those certificates came
+out of the tokens being checked, so trusting them proves nothing.
 
 **6b. Verify each token.** Take the list from the signed manifest, not from
 \`ls ${TIMESTAMP_PACKAGE_DIRECTORY}/\`: every token is also carried base64-encoded in its own signed
@@ -799,18 +824,39 @@ A token whose imprint matches the content hash but whose TSA signature is invali
 here. That is why this runbook's \`openssl ts -verify\` — not the binary — is the
 check that shows the authority signed the token.
 
+The enclosed \`${ROOT.tsaRoot}\` is the root of the authority that was set in Birdbrain
+at export. A Case can also hold tokens from another authority, from an import,
+from another member of a Shared Case, or from before the setting changed. Such a
+token does not chain to the enclosed root, so this command does not verify it, and
+\`${ROOT.verifyScript}\` prints \`FAIL\` for it when this step requires the token, even
+when nobody altered the package. Read the authority from the token as ${stepRef('6c')}
+shows, obtain that authority's own root, check it as in ${stepRef('6a')}, and run the
+command again with that root as \`-CAfile\`. Until the token verifies to a root you
+checked, the failure stands: a forged token gives the same result.
+
 A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
-with \`subject\` set to \`entry\`, which the binary reports as \`merge <n> receipt
-timestamp\`. Each binds the \`entryHash\` of a \`merge\` entry, not a content hash,
-and states that the authority saw that hash at the time in the token. Because an
-Entry Hash covers the entry's \`prevHash\` and a \`merge\` names the head it
-received from each member, the receipt bounds the time by which the writer of
-that chain held every entry before the \`merge\` and every entry up to each
-named head. It is not a trusted time for any Exhibit, it does not say when
-anything was captured, and it does not say the writer held those entries no
-earlier. The token sits only in the signed line, with no \`.tst\` file, so decode
-it from there and verify it over the \`merge\` entry's \`entryHash\`. A receipt binds
-a \`merge\` of the chain it sits in, so look the \`merge\` up in that same file,
+with \`subject\` set to \`entry\` that name a \`merge\` entry, which the binary
+reports as \`merge <n> receipt timestamp\`. Each binds the \`entryHash\` of that
+\`merge\` entry, not a content hash, and states that the authority saw that hash
+at the time in the token. Because an Entry Hash covers the entry's \`prevHash\`
+and a \`merge\` names the head it received from each member, the receipt bounds
+the time by which the writer of that chain held every entry before the
+\`merge\` and every entry up to each named head. It is not a trusted time for any
+Exhibit, it does not say when anything was captured, and it does not say the
+writer held those entries no earlier.
+
+A package can also carry **chain anchors**: the same kind of entry over an entry
+that is not a \`merge\`, which the binary reports as \`chain anchor <n>\`. Because
+an Entry Hash covers the entry's \`prevHash\`, a chain anchor whose token verifies
+to a root you checked shows that the entry it names, and every entry before it in
+that chain, existed by the time in the token. It is not a trusted time for any
+Exhibit, and it does not show by when the entries after the one it names existed.
+An entry that follows the chain anchor itself was signed no earlier than that time
+(see ${stepRef('6d')}).
+
+The token of either sits only in the signed line, with no \`.tst\` file, so decode
+it from there and verify it over the named entry's \`entryHash\`. Each names an
+earlier entry of the chain it sits in, so look that entry up in the same file,
 for \`${ROOT.manifest}\` and for every member and lineage chain alike:
 
 \`\`\`sh
@@ -829,7 +875,7 @@ while IFS= read -r chain; do
   [ -e "$chain" ] || continue
   # A member who has written nothing holds an empty chain, which passes; the package's own
   # chain must hold an entry.
-  if ! jq -c '${VERIFY_RECIPES.receiptTokenFilter}' "$chain" >"$list"; then
+  if ! jq -c '${VERIFY_RECIPES.entryStampFilter}' "$chain" >"$list"; then
     echo "CHAIN UNREADABLE: $chain"; failed=1
   elif [ "$chain" = ${ROOT.manifest} ] &&
     ! jq -en 'any(inputs; type == "object")' "$chain" >/dev/null; then
@@ -839,19 +885,30 @@ while IFS= read -r chain; do
   # jq's, and sh and bash run a piped loop in a subshell, which drops the loop's flag.
   while IFS= read -r r; do
     hash=$(printf '%s' "$r" | jq -r '.captureContentHash')
-    idx=$(jq -rn --arg h "$hash" \\
-      'first(inputs | select(.type == "merge" and .entryHash == $h) | .index) // empty' "$chain")
-    if [ -z "$idx" ]; then
-      echo "RECEIPT NAMES NO MERGE: entry $(printf '%s' "$r" | jq -r '.index') of $chain"
+    at=$(printf '%s' "$r" | jq -r '.index')
+    named=$(jq -rn --arg h "$hash" --argjson at "$at" 'first(inputs
+      | select(.entryHash == $h and .index < $at)
+      | if .type == "merge" then "merge #\\(.index)" else "entry #\\(.index)" end) // empty' "$chain")
+    if [ -z "$named" ]; then
+      echo "STAMP NAMES NO ENTRY: entry $at of $chain"
       failed=1
       continue
     fi
+    if [ "$(printf '%s' "$r" | jq 'has("tsaToken")')" != true ]; then
+      echo "STAMP HAS NO TOKEN: entry $at of $chain"
+      failed=1
+      continue
+    fi
+    case "$named" in
+    merge*) kind=receipt failure='RECEIPT FAIL' ;;
+    *) kind='chain anchor' failure='CHAIN ANCHOR FAIL' ;;
+    esac
     printf '%s' "$r" | jq -r '.tsaToken' | openssl base64 -d -A >"$receipt"
     if openssl ts -verify -digest "$hash" -in "$receipt" -token_in \\
       -CAfile ${ROOT.tsaRoot} -untrusted ${ROOT.tsaIntermediates} >/dev/null 2>&1; then
-      echo "receipt OK: merge #$idx of $chain"
+      echo "$kind OK: $named of $chain"
     else
-      echo "RECEIPT FAIL: merge #$idx of $chain"
+      echo "$failure: $named of $chain"
       failed=1
     fi
   done <"$list"
@@ -935,17 +992,31 @@ rm -f "$receipt" "$chains" "$list" "$owners"
 [ "$failed" = 0 ]
 \`\`\`
 
-The block exits non-zero on any \`RECEIPT FAIL\` or \`RECEIPT NAMES NO MERGE\`, in any
-chain it reads. It also exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\`
-fails on, and on \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or
-holds no JSON object.
+The block exits non-zero on any \`RECEIPT FAIL\`, \`CHAIN ANCHOR FAIL\`,
+\`STAMP NAMES NO ENTRY\` or \`STAMP HAS NO TOKEN\`, in any chain it reads. It also
+exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on
+\`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or holds no JSON
+object.
+
+A token from another authority does not chain to the enclosed root here either:
+the block prints \`RECEIPT FAIL\` or \`CHAIN ANCHOR FAIL\` for it, even when nobody
+altered the package. It prints the same for each token it reads when
+\`${ROOT.tsaRoot}\` is absent. To check such a token by hand, take it from its chain with
+\`jq -r 'select(.type == "timestamp" and .subject == "entry" and .captureContentHash == "<entryHash>") | .tsaToken' <chain>\`,
+where \`<entryHash>\` is that of the entry the printed line names. Decode it with
+\`openssl base64 -d -A\` into a file outside the package, and use that file as the
+token in ${stepRef('6c')}, which shows how to read the authority. Then obtain that
+authority's own root, check it as in ${stepRef('6a')}, and run the \`openssl ts -verify\`
+command of ${stepRef('6b')} over \`<entryHash>\` with that root as \`-CAfile\`. Until the token
+verifies to a root you checked, the failure stands: a forged token gives the same
+result.
 
 On \`CHAINS NOT LISTED\` it exits non-zero as well: \`find\` did not read the whole
 package or the list could not be written, so a chain can be missing from the
 result.
 
 It also exits non-zero on \`MEMBER CHAIN MISSING\`, naming a member chain the roster
-requires and the package does not hold, whether or not any chain holds a receipt.
+requires and the package does not hold, whether or not any chain holds a stamp.
 The roster is the one in \`${ROOT.manifest}\` unless its entries since its last
 \`import\` hold no \`member-add\`. Then it is the member chain whose own first
 \`member-add\` since its last \`import\` names that chain's member with role
@@ -974,8 +1045,7 @@ prints the index of each such entry. Run it over \`${ROOT.manifest}\` and every
 member and lineage chain: any index it prints is a failure.
 
 **6c. A parser that enforces the Distinguished Encoding Rules (DER) may refuse
-to read the token. That is an encoding deviation by the authority, not
-tampering.** DER requires the members of a \`SET OF\` — which is what the CMS
+to read a token that nobody altered.** DER requires the members of a \`SET OF\` — which is what the CMS
 \`certificates\` field carrying the responder's chain is — to appear sorted by their encodings
 (X.690 §11.6). Birdbrain's default authority, DigiCert, returns tokens whose
 \`certificates\` are not in that order, so a library that enforces the rule
@@ -983,13 +1053,14 @@ rejects the token outright instead of reporting a verdict — \`rfc3161-client\`
 for one, raises \`Invalid Set Ordering Error\`. Birdbrain keeps the certificates
 in the order the authority sent them.
 
-Such a refusal is **not** evidence that this package was altered, and it is not a
-failed verification. The \`certificates\` set sits outside the data the TSA's
-signature covers, so its order can neither break nor repair that signature, and
-the imprint that binds the token to the content hash is untouched by it. Treat
-\`openssl ts -verify\` (${stepRef('6b')}) as the reference check: it accepts the encoding,
-and it is the check that shows the authority signed the token. A strict
-parser's refusal is a statement about the issuing authority's encoder.
+The refusal alone does not show whether the file was changed. Compare the file with
+the token in its signed entry, whose SHA-256 the block in ${stepRef('6b')} prints, and run
+\`openssl ts -verify\` from ${stepRef('6b')}. The \`certificates\` set sits outside the data the
+TSA's signature covers, so its order can neither break nor repair that signature,
+and the imprint that binds the token to the content hash is untouched by it. Treat
+\`openssl ts -verify\` as the reference check: it accepts the encoding, and it is the
+check that shows the authority signed the token. A file whose bytes differ from the
+signed token fails, whatever a parser says of it.
 
 Which authority issued a token is carried by the responder certificate embedded
 in the token, not by its \`TSTInfo\`: DigiCert leaves \`TSTInfo\`'s optional
@@ -1007,6 +1078,89 @@ Central Bank of Costa Rica, do not, so an authority of the latter kind is not
 expected to produce it. That measurement covers \`SET\` ordering and length form
 only, so a token it finds clean is not thereby guaranteed to satisfy every DER
 rule.
+
+**6d. Check a time limit on a capture with no token of its own.** For such a
+capture, \`${ROOT.report}\`, \`${ROOT.certification}\` and \`birdbrain-verify\` can state
+that its Manifest Entry was signed no earlier than a time, and name the Manifest
+Entry whose token states that time. An \`entryHash\` covers the \`prevHash\` of its
+entry, and so every entry before it, tokens included. The limit holds once three
+things are true: the chain passes ${stepRange(2, 4)} (another member's chain with that
+member's key, as "Shared Case packages" below states), the token verifies to a
+root you checked in ${stepRef('6a')}, and the entry that holds the token comes before
+the capture's own in the same chain. This block checks the last two. Give it the
+capture's \`captureId\`, which \`${ROOT.report}\` prints as the Capture identifier, and the
+number of the entry named, without the \`#\`:
+
+\`\`\`sh
+capture=<captureId>
+stamp=<entryIndex>
+chains=$(mktemp)
+token=$(mktemp)
+failed=0
+held=0
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r chain; do
+  chain=\${chain#./}
+  if [ ! -e "$chain" ]; then
+    echo "CHAIN MISSING: $chain"; failed=1; continue
+  fi
+  # The capture's first entry in this chain, and the named entry when it comes before that one.
+  if ! found=$(jq -cn --arg id "$capture" --argjson stamp "$stamp" '[inputs | objects] as $all
+      | ([$all[] | select(.type == "capture" and .captureId == $id) | .index] | min) as $at
+      | select($at != null)
+      | {at: $at, stamp: ([$all[] | select(.type == "timestamp" and .index == $stamp
+          and .index < $at and (.tsaToken | type) == "string")] | first)}' "$chain"); then
+    echo "CHAIN UNREADABLE: $chain"; failed=1; continue
+  fi
+  [ -n "$found" ] || continue
+  held=1
+  at=$(printf '%s' "$found" | jq -r '.at')
+  hash=$(printf '%s' "$found" | jq -r '.stamp.captureContentHash // empty')
+  if [ -z "$hash" ]; then
+    echo "NO TOKEN BEFORE THE CAPTURE: entry $stamp of $chain holds no token, or does not come before entry $at"
+    failed=1; continue
+  fi
+  printf '%s' "$found" | jq -r '.stamp.tsaToken' | openssl base64 -d -A >"$token"
+  if openssl ts -verify -digest "$hash" -in "$token" -token_in \\
+    -CAfile ${ROOT.tsaRoot} -untrusted ${ROOT.tsaIntermediates} >/dev/null 2>&1; then
+    echo "TIME LIMIT OK: entry $at of $chain, for the capture, follows the token in entry $stamp"
+    openssl ts -reply -in "$token" -token_in -text 2>/dev/null | grep 'Time stamp:' ||
+      { echo "TIME NOT READ: entry $stamp of $chain"; failed=1; }
+  else
+    echo "TIME LIMIT FAIL: the token in entry $stamp of $chain does not verify"; failed=1
+  fi
+done <"$chains"
+if [ "$held" = 0 ]; then
+  echo "NO CHAIN HOLDS CAPTURE: $capture"; failed=1
+fi
+rm -f "$chains" "$token"
+[ "$failed" = 0 ]
+\`\`\`
+
+On \`TIME LIMIT OK\` the block also prints the time in the token: compare it with
+the time the document states. It exits non-zero on every other line it prints in
+capitals.
+
+A token from another authority does not chain to the enclosed root here either:
+the block prints \`TIME LIMIT FAIL\` for it, even when nobody altered the package.
+It prints the same for every token when \`${ROOT.tsaRoot}\` is absent. To check such
+a token by hand, take it from its chain with
+\`jq -r 'select(.type == "timestamp" and .index == <entryIndex>) | .tsaToken' <chain>\`,
+where \`<entryIndex>\` and \`<chain>\` are the entry and the chain the printed line
+names. Decode it with \`openssl base64 -d -A\` into a file outside the package, and use
+that file as the token in ${stepRef('6c')}, which shows how to read the authority. Then
+obtain that authority's own root, check it as in ${stepRef('6a')}, and run the block above
+again with that root as \`-CAfile\`. Until the token verifies to a root you checked,
+the failure stands: a forged token gives the same result.
+
+A limit dates the entry, not the capture. It does not show when the page loaded,
+and it does not show how long after that time the entry was signed. The token can
+belong to an exhibit that was deleted, or that this package leaves out: its signed
+line still holds it. \`${ROOT.verifyScript}\` states no limits, and it does not check
+the token of such an exhibit, so this block is the only check of it.
 
 ## Shared Case packages (manifest schema ${SHARED_CASE_SCHEMA_VERSION})
 

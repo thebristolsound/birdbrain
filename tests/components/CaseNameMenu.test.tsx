@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ArchiveExportResult, ArchiveProgressEvent } from '@shared/ipc'
+import type { ArchiveExportResult, ArchiveProgressEvent, ExportResult } from '@shared/ipc'
 import type {
   ArchiveInspectReport,
+  BirdbrainSettings,
   Case,
   ExportDialogPreflight,
   SharingMembers,
@@ -47,6 +48,7 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { NO_ANNOTATIONS } from '../renderer/annotationSummary'
+import { NO_CONTENTS } from '../renderer/exportContents'
 import { AR, JO, members, sync } from './sharingFixtures'
 import { isDisabledItem, nextTurn, press } from './menuKeys'
 import { exportIconSelector } from './exportIcon'
@@ -66,6 +68,7 @@ const LOCAL = members({ members: [], invites: [], pendingJoins: [] })
 const NO_PEERS = sync({ peersTotal: 0, peersReachable: 0, peers: [] })
 const NEVER = new Promise<never>(() => {})
 const ARCHIVE_PATH = '/home/tester/Harbour.bbcase'
+const PACKAGE_PATH = '/home/tester/Harbour_evidence.zip'
 
 interface Reads {
   available?: boolean
@@ -76,6 +79,7 @@ interface Reads {
 }
 
 let exportArchive: ReturnType<typeof vi.fn>
+let generateReport: ReturnType<typeof vi.fn>
 let inspectArchive: ReturnType<typeof vi.fn>
 let showItemInFolder: ReturnType<typeof vi.fn>
 // Every listener the app has for archive progress, minus those it has stopped. A step reaches
@@ -93,8 +97,17 @@ const QUIET_PREFLIGHT: ExportDialogPreflight = {
   pendingCaptureCount: 0,
   noneCaptureCount: 0,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
-  annotations: NO_ANNOTATIONS
+  carriesOtherManifests: false,
+  annotations: NO_ANNOTATIONS,
+  contents: NO_CONTENTS,
+  holdsExhibits: true
 }
+
+const OPERATOR = {
+  operatorName: 'Riley Quinn',
+  operatorRole: '',
+  operatorOrganization: ''
+} as BirdbrainSettings
 
 function setup(reads: Reads = {}) {
   const { available = true, roster = LOCAL, syncState = NO_PEERS, counts = { 'case-1': 3 } } = reads
@@ -110,7 +123,9 @@ function setup(reads: Reads = {}) {
     },
     captures: { countsByCase: vi.fn(async () => counts) },
     cases: { exportArchive, inspectArchive, get: getCase },
-    export: { preflight: vi.fn(async () => QUIET_PREFLIGHT) },
+    export: { preflight: vi.fn(async () => QUIET_PREFLIGHT), generateReport },
+    settings: { get: vi.fn(async () => OPERATOR) },
+    selectors: { matchCounts: vi.fn(async () => ({})) },
     wayback: { listForCase: vi.fn(async () => []) },
     shell: { showItemInFolder },
     onArchiveProgress: vi.fn((cb: (event: ArchiveProgressEvent) => void) => {
@@ -148,6 +163,7 @@ beforeEach(() => {
   notifyError.mockReset()
   progressListeners.clear()
   exportArchive = vi.fn(async () => ({ canceled: false, filePath: ARCHIVE_PATH }))
+  generateReport = vi.fn(async () => ({ canceled: false, filePath: PACKAGE_PATH }))
   inspectArchive = vi.fn(async () => null)
   showItemInFolder = vi.fn(async () => undefined)
   useAppStore.setState({ commandPaletteOpen: false, shareMarkOpen: false })
@@ -198,18 +214,16 @@ describe('the Case menu on the Case name', () => {
     expect(screen.getByTestId('import-case-btn').textContent).toBe(inMenu)
   })
 
-  it('says how many Captures the Case holds and that it is on this machine only', async () => {
+  it('says how many Captures the Case holds and that it is not shared', async () => {
     setup()
     const menu = openMenu()
     await waitFor(() =>
       expect(within(menu).getByTestId('case-menu-about').textContent).toBe(
-        '3 Captures · On this machine only'
+        '3 Captures · Not shared'
       )
     )
     // The label is hidden from assistive technology, so the menu's name carries its words.
-    expect(menu.getAttribute('aria-label')).toBe(
-      'Harbour ledger review: 3 Captures · On this machine only'
-    )
+    expect(menu.getAttribute('aria-label')).toBe('Harbour ledger review: 3 Captures · Not shared')
   })
 
   it('counts one Capture in the singular', async () => {
@@ -301,7 +315,7 @@ describe('sharing in the Case menu', () => {
       )
     )
     expect(within(menu).getByTestId('case-menu-sharing').getAttribute('title')).toMatch(
-      /^Early access\. Invite expires (today|tomorrow) \d\d:\d\d$/
+      /^Early access\. Invite waiting\. It works until (today|tomorrow) \d\d:\d\d, or until you quit Birdbrain\.$/
     )
   })
 
@@ -464,6 +478,14 @@ function exportArchiveFromMenu() {
   fireEvent.click(screen.getByTestId('export-submit'))
 }
 
+// The dialog opens on Evidence Package. It is returned to tell it from one opened later.
+function exportPackageFromMenu(): HTMLElement {
+  fireEvent.click(within(theMenu()).getByTestId('case-menu-export'))
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(screen.getByTestId('export-submit'))
+  return dialog
+}
+
 // Escape closes the dialog in either phase, as Close and Cancel do. The export it started
 // carries on, and the menu is within reach again.
 function closeExportDialog() {
@@ -510,7 +532,7 @@ describe('exporting from the Case menu', () => {
     exportArchive.mockResolvedValue({ canceled: true } satisfies ArchiveExportResult)
     setup()
     exportArchiveFromMenu()
-    await waitFor(() => expect(exportArchive).toHaveBeenCalledWith('case-1'))
+    await waitFor(() => expect(exportArchive).toHaveBeenCalledWith('case-1', undefined))
     await nextTurn()
     expect(notifySuccess).not.toHaveBeenCalled()
   })
@@ -564,7 +586,7 @@ describe('exporting from the Case menu', () => {
     expect(screen.queryByTestId('case-export-progress')).toBeNull()
     expect(isDisabledItem(within(theMenu()).getByTestId('case-menu-export'))).toBe(false)
     exportArchiveFromMenu()
-    await waitFor(() => expect(exportArchive).toHaveBeenLastCalledWith('case-2'))
+    await waitFor(() => expect(exportArchive).toHaveBeenLastCalledWith('case-2', undefined))
   })
 
   it('keeps a failed export on screen until the Operator dismisses it', async () => {
@@ -754,6 +776,37 @@ describe('exporting from the Case menu', () => {
     await nextTurn()
     await nextTurn()
     expect(getCase.mock.calls.map(([id]) => id)).toEqual(['case-1'])
+  })
+
+  // A closed dialog stays in the document while it fades, and the menu is within reach of the
+  // keyboard by then.
+  it('opens a fresh form when Export is chosen while the last dialog fades', async () => {
+    setup()
+    const last = exportPackageFromMenu()
+    await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
+
+    fireEvent.click(within(theMenu()).getByTestId('case-menu-export'))
+    expect(document.contains(last)).toBe(true)
+    await waitFor(() => expect(document.contains(last)).toBe(false), { timeout: 3000 })
+    expect(within(screen.getByRole('dialog')).getByTestId('export-submit')).toBeTruthy()
+  })
+
+  it('keeps a reopened dialog open when the export of the last one ends', async () => {
+    let finish!: (result: ExportResult) => void
+    generateReport.mockReturnValue(new Promise<ExportResult>((resolve) => (finish = resolve)))
+    setup()
+    const last = exportPackageFromMenu()
+    await waitFor(() => expect(generateReport).toHaveBeenCalledOnce())
+    closeExportDialog()
+
+    fireEvent.click(within(theMenu()).getByTestId('case-menu-export'))
+    expect(document.contains(last)).toBe(true)
+    await act(async () => finish({ canceled: false, filePath: PACKAGE_PATH }))
+    expect(notifySuccess).toHaveBeenCalledOnce()
+    // The export ended before the fade did, so its dialog was still there to close something.
+    expect(document.contains(last)).toBe(true)
+    await waitFor(() => expect(document.contains(last)).toBe(false), { timeout: 3000 })
+    expect(within(screen.getByRole('dialog')).getByTestId('export-submit')).toBeTruthy()
   })
 
   it('holds Export while the Case has not loaded', () => {

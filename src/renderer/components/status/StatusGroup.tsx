@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, useState } from 'react'
+import { createElement, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useMatchRoute, useNavigate } from '@tanstack/react-router'
 import { Activity, Clock, Loader2, Puzzle, type LucideIcon } from 'lucide-react'
@@ -12,10 +12,12 @@ import {
   failedRead
 } from '@renderer/components/ui'
 import { useAppStore } from '@renderer/stores/appStore'
+import { setStatusPopover, useStatusStore } from '@renderer/stores/statusStore'
 import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { vpnStatusQueryOptions } from '@renderer/lib/api/egress'
-import { recaptureQueueQueryOptions, useResumeHeldBatch } from '@renderer/lib/api/recapture'
+import { recaptureQueueQueryOptions } from '@renderer/lib/api/recapture'
 import { cn } from '@renderer/lib/utils'
+import { useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { versionsDiffer } from '@renderer/lib/extensionVersion'
 import { egressIcon } from '@renderer/components/status/egressText'
 import {
@@ -23,8 +25,10 @@ import {
   type Severity,
   type Signal
 } from '@renderer/components/status/statusGroupModel'
+import { BackgroundJobs, LINK } from '@renderer/components/status/BackgroundJobs'
 import { CaptureLog, useSelfTest } from '@renderer/components/status/CaptureHealth'
 import { SignalText } from '@renderer/components/status/SignalText'
+import { WarningRing } from '@renderer/components/status/WarningRing'
 
 // The top bar's one status control (docs/design-handoff/2026-11-08-top-bar/, Option B): the
 // Egress, the extension connection and Capture Health as three faint dots in a neutral pill.
@@ -35,8 +39,9 @@ import { SignalText } from '@renderer/components/status/SignalText'
 // word). The pill itself stays unfilled. The button's accessible name is the whole state
 // (statusGroupModel's summary), and a
 // polite live region announces severity changes only, never each count. Click opens the three
-// rows, and above the buttons the held Batches, which an earlier session or a restore left
-// waiting, each with its Resume.
+// rows, and above the buttons the Background Jobs list: every Batch, with what each of its jobs
+// waits for or how it ended (#2124). A Batch that ends with failures leaves a ring and a count on
+// the closed control until the popover is opened.
 
 const FG: Record<Severity, string> = {
   nominal: 'text-text-faint',
@@ -53,12 +58,20 @@ const DOT: Record<Severity, string> = {
 
 const UNREAD_EGRESS: EgressSetting = { kind: 'unavailable' }
 
+const keepOpenForVpnWarning = (event: Event) => {
+  if (useVpnWarningStore.getState().open) event.preventDefault()
+}
+
 export function StatusGroup() {
   const navigate = useNavigate()
   const matchRoute = useMatchRoute()
-  const [open, setOpen] = useState(false)
+  const open = useStatusStore((s) => s.popoverOpen)
+  const newFailures = useStatusStore((s) => s.newFailures)
+  const jobsId = useId()
   const [showLog, setShowLog] = useState(false)
   const selfTest = useSelfTest()
+  // The bar of Settings and the bar of every other screen each mount this control anew, closed.
+  useEffect(() => () => setStatusPopover(false), [])
   const connectedToExtension = useAppStore((s) => s.connectedToExtension)
   const extensionVersions = useAppStore((s) => s.extensionVersions)
   const captureStats = useAppStore((s) => s.captureStats)
@@ -90,8 +103,7 @@ export function StatusGroup() {
   }, [latestRecaptureEvent, refetchQueue])
   const pending = queue?.pending ?? 0
   const held = queue?.held ?? 0
-  const heldBatches = queue?.heldBatches ?? []
-  const resume = useResumeHeldBatch()
+  const failures = Object.values(newFailures).reduce((sum, { count }) => sum + count, 0)
 
   const model = statusModel({
     egress,
@@ -105,6 +117,7 @@ export function StatusGroup() {
     sessionActive,
     pending,
     held,
+    newFailures: failures,
     queueUnread: queueFailure ? 'failed' : queue ? undefined : 'reading'
   })
   const [extension, egressSignal, health] = model.signals
@@ -133,11 +146,20 @@ export function StatusGroup() {
           ? Activity
           : null
 
+  // The log takes most of the list's height, so it closes on the way to the list.
+  const showJobs = () => {
+    setShowLog(false)
+    const list = document.getElementById(jobsId)
+    // jsdom has no layout, so it has no scrollIntoView either.
+    list?.scrollIntoView?.({ block: 'nearest' })
+    list?.focus({ preventScroll: true, focusVisible: true })
+  }
+
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next)
+        setStatusPopover(next)
         if (!next) setShowLog(false)
       }}
     >
@@ -202,19 +224,48 @@ export function StatusGroup() {
               {held}
             </span>
           )}
+          {model.newFailures && (
+            <span
+              data-testid="new-failures-indicator"
+              title={model.newFailures}
+              className="inline-flex items-center gap-1 tabular-nums text-text-secondary"
+            >
+              <WarningRing />
+              {failures}
+            </span>
+          )}
         </button>
       </PopoverTrigger>
       <span aria-live="polite" className="sr-only">
         {announcement}
       </span>
-      <PopoverContent align="end" sideOffset={6} aria-label="Status" className="w-[300px] p-0">
+      <PopoverContent
+        align="end"
+        sideOffset={6}
+        aria-label="Status"
+        className="max-h-[var(--radix-popover-content-available-height)] w-[460px] overflow-y-auto p-0"
+        // The first control inside can be a Batch's Resume or a job's Cancel, and the Enter that
+        // opened the popover repeats while it is held down. So focus starts on the popover itself.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement | null)?.focus()
+        }}
+        // Resume and Retry can raise the VPN warning, which takes focus, presses and Escape from
+        // the popover. The list stays open behind it, to show what the answer did.
+        onInteractOutside={keepOpenForVpnWarning}
+        onEscapeKeyDown={keepOpenForVpnWarning}
+      >
         <div className="px-2.5 py-2 font-display text-[10px] font-semibold uppercase tracking-wider text-text-faint">
           Status
         </div>
         <Row icon={Puzzle} signal={extension} />
         {/* An Egress still being read takes the unknown Egress's icon, as a failed read does. */}
         <Row icon={egressIcon(iconEgress ?? UNREAD_EGRESS, vpnSeen)} signal={egressSignal} />
-        <Row icon={Activity} signal={health} />
+        <Row icon={Activity} signal={health}>
+          <button type="button" className={LINK} onClick={showJobs}>
+            Background Jobs
+          </button>
+        </Row>
         {queueFailure && (
           <ReadFailed {...queueFailure} compact className="border-t border-border px-2.5 py-2" />
         )}
@@ -223,32 +274,7 @@ export function StatusGroup() {
             Reading background captures…
           </div>
         )}
-        {model.held && heldBatches.length > 0 && (
-          <div data-testid="recapture-held" className="border-t border-border px-2.5 py-2">
-            <div className="text-[11px] text-text-primary">{model.held}</div>
-            <div className="text-[10px] text-text-faint">
-              Nothing is sent until you resume them.
-            </div>
-            {heldBatches.map((batch) => (
-              <div
-                key={batch.batchId}
-                className="mt-1.5 flex items-center justify-between gap-2 text-[11px]"
-              >
-                <span className="min-w-0 truncate text-text-secondary">
-                  {batch.held} in {batch.caseName}
-                </span>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => resume.mutate(batch)}
-                  disabled={resume.isPending}
-                >
-                  Resume
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
+        <BackgroundJobs id={jobsId} className={showLog ? 'max-h-32' : 'max-h-[55vh]'} />
         <div className="flex gap-2 border-t border-border px-2.5 py-2">
           <Button
             variant="outline"
@@ -262,7 +288,7 @@ export function StatusGroup() {
             variant="outline"
             size="xs"
             onClick={() => {
-              setOpen(false)
+              setStatusPopover(false)
               // From Settings this replaces the entry, so "Return to Birdbrain" still leaves.
               void navigate({
                 to: '/settings',
@@ -276,7 +302,7 @@ export function StatusGroup() {
         </div>
         {showLog && (
           <div className="border-t border-border">
-            <CaptureLog selfTest={selfTest} />
+            <CaptureLog selfTest={selfTest} onShowJobs={showJobs} />
           </div>
         )}
       </PopoverContent>
@@ -294,7 +320,15 @@ function Dot({ severity }: { severity: Severity }) {
   )
 }
 
-function Row({ icon, signal }: { icon: LucideIcon; signal: Signal }) {
+function Row({
+  icon,
+  signal,
+  children
+}: {
+  icon: LucideIcon
+  signal: Signal
+  children?: ReactNode
+}) {
   // A signal with a shorter menu text carries advice, the app's own words, which wraps rather
   // than losing its end to an ellipsis.
   const advice = signal.short !== undefined
@@ -302,7 +336,10 @@ function Row({ icon, signal }: { icon: LucideIcon; signal: Signal }) {
     <div
       data-testid={`status-row-${signal.key}`}
       className={cn(
-        'grid grid-cols-[18px_auto_minmax(0,1fr)] gap-2 border-t border-border px-2.5 py-1.5 text-[11px]',
+        'grid gap-2 border-t border-border px-2.5 py-1.5 text-[11px]',
+        children
+          ? 'grid-cols-[18px_auto_minmax(0,1fr)_auto]'
+          : 'grid-cols-[18px_auto_minmax(0,1fr)]',
         advice ? 'items-start' : 'items-center'
       )}
     >
@@ -323,6 +360,7 @@ function Row({ icon, signal }: { icon: LucideIcon; signal: Signal }) {
           <SignalText text={signal.text} />
         </span>
       </span>
+      {children}
     </div>
   )
 }

@@ -21,6 +21,14 @@ const NoteNotFoundError = vi.hoisted(
       }
     }
 )
+const TagNotFoundError = vi.hoisted(
+  () =>
+    class extends Error {
+      constructor(id: string) {
+        super(`Tag ${id} not found`)
+      }
+    }
+)
 const PersonaNotFoundError = vi.hoisted(
   () =>
     class extends Error {
@@ -43,7 +51,6 @@ const tagRepo = vi.hoisted(() => ({
   getTagUsageCountsForCase: vi.fn(),
   getTagCaptureMatrix: vi.fn(),
   getCapturesWithAnyTag: vi.fn(),
-  removeTagFromNote: vi.fn(),
   getTagsForNote: vi.fn(),
   getNoteTagsForCase: vi.fn(),
   addTagToCaptures: vi.fn(),
@@ -61,11 +68,17 @@ const personaRepo = vi.hoisted(() => ({
 const personaSessions = vi.hoisted(() => ({
   PersonaNotFoundError,
   clearPersona: vi.fn(),
+  clearRemovedPersona: vi.fn(),
   importCookies: vi.fn(),
   getPersonaStorageState: vi.fn(),
   describePersona: vi.fn()
 }))
-const applyTagToNote = vi.hoisted(() => vi.fn())
+const listKeptSignIns = vi.hoisted(() => vi.fn())
+const noteTags = vi.hoisted(() => ({
+  applyTagToNote: vi.fn(),
+  removeTagFromNote: vi.fn(),
+  restoreTagToNote: vi.fn()
+}))
 const refuseHeldPersonaProfiles = vi.hoisted(() => vi.fn())
 const listLaunchableBrowsers = vi.hoisted(() => vi.fn())
 const getSettings = vi.hoisted(() => vi.fn())
@@ -74,7 +87,12 @@ vi.mock('@main/services/db/tagRepo', () => tagRepo)
 vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/personaRepo', () => personaRepo)
 vi.mock('@main/services/persona/personaSessions', () => personaSessions)
-vi.mock('@main/services/noteTags', () => ({ applyTagToNote, NoteNotFoundError }))
+vi.mock('@main/services/persona/keptSignIns', () => ({ listKeptSignIns }))
+vi.mock('@main/services/noteTags', () => ({
+  ...noteTags,
+  NoteNotFoundError,
+  TagNotFoundError
+}))
 vi.mock('@main/services/launchedBrowser/profiles', () => ({
   PERSONA_PROFILE_IN_USE: 'PERSONA_PROFILE_IN_USE',
   refuseHeldPersonaProfiles
@@ -110,7 +128,8 @@ describe('tagHandlers', () => {
       dialog: { showOpenDialog },
       launchedBrowser,
       recaptureService,
-      sessionDataPath: '/session-data'
+      sessionDataPath: '/session-data',
+      getUserDataPath: () => '/user-data'
     })
     return { showOpenDialog, release, launchedBrowser, recaptureService, handlers }
   }
@@ -143,52 +162,70 @@ describe('tagHandlers', () => {
     }
   })
 
-  it('validates note-tag payloads and maps NoteNotFoundError', () => {
+  // The three writes of a note's tags (#391, #2284) share one shape check and the same refusals.
+  const INVALID_NOTE_TAGS: unknown[] = [
+    null,
+    undefined,
+    {},
+    { tagId: 't1' },
+    { noteId: 'n1' },
+    { noteId: 1, tagId: 't1' },
+    { noteId: 'n1', tagId: 1 }
+  ]
+  it.each([
+    ...INVALID_NOTE_TAGS.flatMap((payload) => [
+      ['tags:applyToNote', payload] as const,
+      ['tags:removeFromNote', payload] as const,
+      ['tags:restoreToNote', payload] as const
+    ]),
+    ['tags:applyToNote', { noteId: 'n1', name: '   ' }] as const,
+    ['tags:applyToNote', { noteId: 'n1', name: 1 }] as const,
+    ['tags:applyToNote', { name: 'alpha' }] as const,
+    ['tags:applyToNote', { noteId: 'n1', name: 'alpha', tagId: 't1' }] as const,
+    ['tags:applyToNote', { noteId: 'n1', name: 'alpha', tagId: 1 }] as const
+  ])('%s rejects malformed payload %j without reaching the service', (channel, payload) => {
     const { handlers } = setup()
-    expect(() => handlers['tags:applyToNote'](caller, { noteId: 'n1', name: '   ' })).toThrow(
-      IpcFailure
-    )
 
-    applyTagToNote.mockImplementationOnce(() => {
-      throw new NoteNotFoundError('n1')
-    })
-    try {
-      handlers['tags:applyToNote'](caller, { noteId: 'n1', name: 'alpha' })
-    } catch (err) {
-      expect(err).toMatchObject({ code: 'NOTE_NOT_FOUND' })
-    }
+    expect(() => handlers[channel](caller, payload as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_NOTE_TAG_PAYLOAD' })
+    )
+    for (const write of Object.values(noteTags)) expect(write).not.toHaveBeenCalled()
   })
 
   it.each([
-    [null],
-    [undefined],
-    [{}],
-    [{ tagId: 't1' }],
-    [{ noteId: 'n1' }],
-    [{ noteId: 1, tagId: 't1' }],
-    [{ noteId: 'n1', tagId: 1 }]
-  ])('tags:removeFromNote rejects malformed payload %j without reaching the repo', (payload) => {
-    const { handlers } = setup()
+    ['tags:applyToNote', 'applyTagToNote', { noteId: 'n1', name: 'alpha' }],
+    ['tags:applyToNote', 'applyTagToNote', { noteId: 'n1', tagId: 't1' }],
+    ['tags:removeFromNote', 'removeTagFromNote', { noteId: 'n1', tagId: 't1' }],
+    ['tags:restoreToNote', 'restoreTagToNote', { noteId: 'n1', tagId: 't1' }]
+  ] as const)(
+    '%s passes a valid payload to %s and maps what it refuses',
+    (channel, name, params) => {
+      const { handlers } = setup()
+      const answer = { answered: channel }
+      noteTags[name].mockReturnValueOnce(answer)
 
-    expect(() => handlers['tags:removeFromNote'](caller, payload as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_NOTE_TAG_PAYLOAD' })
-    )
-    expect(tagRepo.removeTagFromNote).not.toHaveBeenCalled()
-  })
+      const extra = { ...params, caseId: 'ignored' }
+      const result = handlers[channel](caller, extra as never)
+      expect(noteTags[name]).toHaveBeenCalledExactlyOnceWith(params)
+      if (channel !== 'tags:restoreToNote') expect(result).toBe(answer)
 
-  it('tags:removeFromNote passes both ids of a valid payload to the repo', () => {
-    const { handlers } = setup()
-
-    handlers['tags:removeFromNote'](caller, { noteId: 'n1', tagId: 't1' })
-    expect(tagRepo.removeTagFromNote).toHaveBeenCalledExactlyOnceWith({
-      noteId: 'n1',
-      tagId: 't1'
-    })
-  })
+      for (const [error, code] of [
+        [new NoteNotFoundError('n1'), 'NOTE_NOT_FOUND'],
+        [new TagNotFoundError('t1'), 'TAG_NOT_FOUND']
+      ] as const) {
+        noteTags[name].mockImplementationOnce(() => {
+          throw error
+        })
+        expect(() => handlers[channel](caller, params as never)).toThrow(
+          expect.objectContaining({ code })
+        )
+      }
+    }
+  )
 
   it('tags:noteTagsForCase answers with the note tags of the case asked for', () => {
     const { handlers } = setup()
-    const byNote = { n1: [{ id: 't1', name: 'evidence', color: '#336699' }] }
+    const byNote = { n1: [{ id: 't1', name: 'evidence', own: true, others: [] }] }
     tagRepo.getNoteTagsForCase.mockReturnValueOnce(byNote)
 
     expect(handlers['tags:noteTagsForCase'](caller, 'case-1')).toBe(byNote)
@@ -293,6 +330,86 @@ describe('tagHandlers', () => {
     expect(failure).toBe(late)
     expect(failure).not.toBeInstanceOf(IpcFailure)
     expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  describe('persona:clearKeptSignIn', () => {
+    const KEPT = [{ personaId: 'gone', lastUsedAt: null }]
+
+    function keptSetup() {
+      listKeptSignIns.mockReturnValue(KEPT)
+      return setup()
+    }
+
+    async function expectRefusedUntouched(
+      { handlers, launchedBrowser, recaptureService }: ReturnType<typeof setup>,
+      id: string,
+      code: string
+    ): Promise<void> {
+      const refusal = await Promise.resolve(handlers['persona:clearKeptSignIn'](caller, id)).catch(
+        (err: unknown) => err
+      )
+      expect(refusal).toBeInstanceOf(IpcFailure)
+      expect(refusal).toMatchObject({ code })
+      expect(launchedBrowser.holdForDeletion).not.toHaveBeenCalled()
+      expect(recaptureService.withPersonaStopped).not.toHaveBeenCalled()
+      expect(personaSessions.clearRemovedPersona).not.toHaveBeenCalled()
+    }
+
+    it('lists from the session folders and the folder of the database', () => {
+      const { handlers } = keptSetup()
+      expect(handlers['persona:keptSignIns'](caller)).toBe(KEPT)
+      expect(listKeptSignIns).toHaveBeenCalledWith({
+        sessionDataPath: '/session-data',
+        userDataPath: '/user-data'
+      })
+    })
+
+    it('refuses an id that is not on the list, before it looks at the browser', async () => {
+      const parts = keptSetup()
+      await expectRefusedUntouched(parts, 'has-a-row', 'PERSONA_SIGN_IN_NOT_KEPT')
+      expect(refuseHeldPersonaProfiles).not.toHaveBeenCalled()
+    })
+
+    it('refuses while the browser launched under the id is open', async () => {
+      const parts = keptSetup()
+      parts.launchedBrowser.launchedPersona.mockReturnValueOnce({ id: 'gone', label: 'Analyst' })
+      await expectRefusedUntouched(parts, 'gone', 'PERSONA_BROWSER_OPEN')
+    })
+
+    it('refuses while a browser holds a profile of the id', async () => {
+      const parts = keptSetup()
+      refuseHeldPersonaProfiles.mockImplementationOnce(() => {
+        throw Object.assign(new Error('held'), { code: 'PERSONA_PROFILE_IN_USE' })
+      })
+      await expectRefusedUntouched(parts, 'gone', 'PERSONA_PROFILE_IN_USE')
+    })
+
+    it('holds launches off and stops the jobs before it clears, and releases once it is done', async () => {
+      const { handlers, launchedBrowser, recaptureService, release } = keptSetup()
+      personaSessions.clearRemovedPersona.mockImplementationOnce(async () => {
+        expect(launchedBrowser.holdForDeletion).toHaveBeenCalledWith('gone')
+        expect(recaptureService.withPersonaStopped).toHaveBeenCalledWith(
+          'gone',
+          expect.any(Function)
+        )
+        expect(release).not.toHaveBeenCalled()
+        return true
+      })
+      await expect(handlers['persona:clearKeptSignIn'](caller, 'gone')).resolves.toBeUndefined()
+      expect(personaSessions.clearRemovedPersona).toHaveBeenCalledWith('gone', {
+        sessionDataPath: '/session-data'
+      })
+      expect(release).toHaveBeenCalledTimes(1)
+    })
+
+    it('refuses when the row came back in the meantime, and releases the hold', async () => {
+      const { handlers, release } = keptSetup()
+      personaSessions.clearRemovedPersona.mockResolvedValueOnce(false)
+      await expect(handlers['persona:clearKeptSignIn'](caller, 'gone')).rejects.toMatchObject({
+        code: 'PERSONA_SIGN_IN_NOT_KEPT'
+      })
+      expect(release).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('opens the cookie file dialog on persona:import and maps cookie/not-found errors', async () => {

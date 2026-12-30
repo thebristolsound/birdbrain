@@ -11,8 +11,10 @@ import {
 } from '@renderer/lib/api/captures'
 import {
   exhibitInventoryQueryOptions,
+  exhibitToolReportQueryOptions,
   manifestSnapshotQueryOptions,
   storedImageQueryOptions,
+  useExhibitsMutations,
   useVerifyAll
 } from '@renderer/lib/api/exhibits'
 import {
@@ -30,6 +32,7 @@ import { DataTree } from '@renderer/components/data/DataTree'
 import { ArtifactTable, type StagingRowActions } from '@renderer/components/data/ArtifactTable'
 import { ArtifactTabs, type ArtifactTab } from '@renderer/components/data/ArtifactTabs'
 import { PropertiesTab } from '@renderer/components/data/PropertiesTab'
+import { StoredExifRead } from '@renderer/components/data/ExifSection'
 import { ToolReportTab } from '@renderer/components/data/ToolReportTab'
 import { useToolReportCapture } from '@renderer/components/data/useToolReportCapture'
 import {
@@ -47,6 +50,8 @@ import {
 } from '@renderer/components/data/ImageTab'
 import { MhtmlPartsTab } from '@renderer/components/data/MhtmlPartsTab'
 import { PARTS_TAB_HINT } from '@renderer/components/data/mhtmlPartsModel'
+import { StoredPdfRead } from '@renderer/components/data/PdfTab'
+import { PDF_TAB_HINT } from '@renderer/components/data/pdfModel'
 import {
   ChainVerdict,
   ManifestLedgerTab,
@@ -59,6 +64,7 @@ import { UnreviewedView } from '@renderer/components/data/UnreviewedView'
 import { DiscardStagedDialog } from '@renderer/components/data/DiscardStagedDialog'
 import { useDataContextMenu } from '@renderer/components/data/useDataContextMenu'
 import { copyDigest, copyValue } from '@renderer/components/data/copy'
+import { notifyExportWritten } from '@renderer/components/export/exportNotice'
 import { targetExhibitId, type LedgerRow } from '@renderer/components/data/ledgerModel'
 import {
   buildDataTree,
@@ -274,6 +280,7 @@ export function DataExplorer() {
   // absent, the same as a first read that failed.
   const snapshot = snapshotFailed ? undefined : lastSnapshot
   const { run: verifyAll, progress } = useVerifyAll(caseId)
+  const { mutateAsync: saveCopy } = useExhibitsMutations(caseId).saveCopy
   const { upload, commit } = useStagingMutations(caseId)
 
   const keywordSelectorId = node.startsWith('keyword:') ? node.slice('keyword:'.length) : null
@@ -404,18 +411,23 @@ export function DataExplorer() {
     enabled: selectedCapture !== undefined
   })
   // Read whichever tab shows, since an unrecognized file's line belongs in Properties.
-  const pooledReport = selectedRow && readsAsToolReport(selectedRow) ? selectedRow : null
+  const reportRow = selectedRow && readsAsToolReport(selectedRow) ? selectedRow : null
+  const pooledRead = useQuery({
+    ...stagingToolReportQueryOptions(caseId, reportRow?.id ?? ''),
+    enabled: reportRow?.entity === 'staged-file'
+  })
+  const committedRead = useQuery({
+    ...exhibitToolReportQueryOptions(caseId, reportRow?.id ?? ''),
+    enabled: reportRow?.entity === 'exhibit'
+  })
   const {
     data: toolReportRead,
     isFetching: toolReportReading,
     isError: toolReportFailed,
     error: toolReportError,
     refetch: refetchToolReport
-  } = useQuery({
-    ...stagingToolReportQueryOptions(caseId, pooledReport?.id ?? ''),
-    enabled: pooledReport !== null
-  })
-  const reportCapture = useToolReportCapture(caseId, pooledReport?.id ?? null)
+  } = reportRow?.entity === 'exhibit' ? committedRead : pooledRead
+  const reportCapture = useToolReportCapture(caseId, reportRow?.id ?? null)
   const highlightSelector = keywordSelectorId
     ? selectors.find((selector) => selector.id === keywordSelectorId)
     : undefined
@@ -450,6 +462,20 @@ export function DataExplorer() {
       }
     },
     [verifyAll, recordVerification, recordVerifyFailure]
+  )
+
+  // The notice names its path, so it shows even when the Operator has left the screen meanwhile.
+  // A failure raises its own notice, from the mutation.
+  const saveACopy = useCallback(
+    (exhibitId: string) => {
+      saveCopy(exhibitId).then(
+        (filePath) => {
+          if (filePath) notifyExportWritten('Copy saved', filePath, filePath)
+        },
+        () => {}
+      )
+    },
+    [saveCopy]
   )
 
   // Discard always goes through the dialog (X38); the inline button and the
@@ -540,6 +566,19 @@ export function DataExplorer() {
     },
     [rows, selectNode]
   )
+  // A file mentioned in a note (#1192), taken as an image request is, but only selected.
+  const fileRequest = useAppStore((s) => s.fileRequest)
+  const takeFileRequest = useAppStore((s) => s.takeFileRequest)
+  useEffect(() => {
+    if (fileRequest === null || !inventory) return
+    const held = inventory.rows.some((row) => row.entity === 'exhibit' && row.id === fileRequest)
+    if (!held && inventoryFetching) return
+    takeFileRequest()
+    if (!held) return
+    setQuery('')
+    setAnnotatingId(null)
+    showRow(fileRequest)
+  }, [fileRequest, inventory, inventoryFetching, takeFileRequest, showRow])
 
   const selectIndicatorSubcategory = useCallback(
     (category: string, subcategory: string) => {
@@ -564,6 +603,7 @@ export function DataExplorer() {
     captureIds,
     onOpenCapture: openCapture,
     onVerify: verifyIds,
+    onSaveCopy: saveACopy,
     onSelectNode: pickFromRail,
     onSetExpanded: setExpandedKeys,
     onCommit: (id) => commit.mutate([id]),
@@ -643,6 +683,15 @@ export function DataExplorer() {
         )
       })
     }
+    // A pooled PDF too, for the same reason.
+    if (selectedRow.entity !== 'derived-file' && selectedRow.kind === 'document') {
+      tabs.push({
+        id: 'pdf',
+        label: 'PDF',
+        hint: PDF_TAB_HINT,
+        content: <StoredPdfRead key={selectedRow.id} caseId={caseId} id={selectedRow.id} />
+      })
+    }
     // A zero-byte sidecar is no text, not one empty line.
     if (selectedCapture && typeof extractedText === 'string' && extractedText.length > 0) {
       tabs.push({
@@ -711,8 +760,8 @@ export function DataExplorer() {
     }
     // A failed re-read keeps the earlier reading as data; it shows as failed, not as read.
     const lastReport =
-      pooledReport && toolReportRead && !toolReportFailed
-        ? toolReportOutcome(toolReportRead, pooledReport.sizeBytes)
+      reportRow && toolReportRead && !toolReportFailed
+        ? toolReportOutcome(toolReportRead, reportRow)
         : undefined
     // Nothing the earlier reading said shows while the file is read again.
     const toolReport = toolReportReading ? undefined : lastReport
@@ -721,20 +770,26 @@ export function DataExplorer() {
       label: 'Properties',
       hint: 'file and source metadata',
       content: (
-        <PropertiesTab
-          row={selectedRow}
-          rows={rows}
-          capture={selectedCapture}
-          toolReport={
-            toolReport?.place === 'properties' ? `${NOT_READ} ${toolReport.reason}` : undefined
-          }
-          onCopy={(value, label) => void copyValue(value, label)}
-          onCopyDigest={(value, label) => void copyDigest(value, label)}
-        />
+        <>
+          <PropertiesTab
+            row={selectedRow}
+            rows={rows}
+            capture={selectedCapture}
+            toolReport={
+              toolReport?.place === 'properties' ? `${NOT_READ} ${toolReport.reason}` : undefined
+            }
+            onCopy={(value, label) => void copyValue(value, label)}
+            onCopyDigest={(value, label) => void copyDigest(value, label)}
+            onSaveCopy={saveACopy}
+          />
+          {selectedRow.entity !== 'derived-file' && selectedRow.kind === 'image' && (
+            <StoredExifRead key={selectedRow.id} caseId={caseId} id={selectedRow.id} />
+          )}
+        </>
       )
     })
     // A file an earlier reading found to be no report gets no tab while it is read again.
-    if (pooledReport && lastReport?.place !== 'properties') {
+    if (reportRow && lastReport?.place !== 'properties') {
       const outcome = toolReportReading ? undefined : lastReport
       const count = outcome?.place === 'list' ? outcome.report.records.length : null
       tabs.push({
@@ -749,8 +804,9 @@ export function DataExplorer() {
           />
         ) : (
           <ToolReportTab
-            key={pooledReport.id}
+            key={reportRow.id}
             outcome={outcome}
+            committed={reportRow.entity === 'exhibit'}
             captures={captures}
             capture={reportCapture}
             onOpenCapture={openCapture}

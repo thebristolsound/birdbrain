@@ -3,6 +3,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 import type { CaptureDeleteResult, SelfTestResult } from '@shared/ipc'
 import type { Capture } from '@shared/types'
+import type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import { safeFilename } from '@shared/safeFilename'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as exhibitRepo from '@main/services/db/exhibitRepo'
@@ -12,15 +13,20 @@ import { planAnnotations } from '@main/services/reportAnnotations'
 import { captureDeletion } from '@main/services/sharing/captureDeletedBy'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
-import { readMhtmlParts } from '@main/services/mhtmlParts'
-import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
+import { MHTML_PARTS_LIMITS, readMhtmlParts } from '@main/services/mhtmlParts'
+import type { MhtmlPartsReader } from '@main/services/mhtmlPartsClient'
+import {
+  readBackgroundPersonaLabel,
+  readCaptureMethodFacts,
+  readCaptureTimeLimit
+} from '@main/services/captureMethodFacts'
 import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
 import { getCaptureServerPort } from '@main/services/captureServer'
 import { getServerToken } from '@main/services/serverToken'
 import { readManifestSnapshot, readSharedCaseSnapshot } from '@main/services/manifest'
 import { getStorageRoot } from '@main/services/storage'
-import { resolveTrustedTime } from '@main/services/trustedTime'
+import { resolveTrustedTime, type TrustedTimeResult } from '@main/services/trustedTime'
 import {
   BatchCrossCaseError,
   UnconfirmedExhibitIdError,
@@ -28,7 +34,7 @@ import {
 } from '@main/services/captureLifecycle'
 import { OperatorNameRequiredError } from '@main/services/operatorName'
 import { logger } from '@main/services/logger'
-import { ident } from '@main/services/logSafe'
+import { channel, ident } from '@main/services/logSafe'
 import { IpcFailure } from '@main/ipcWrap'
 import { snapshotSameCase, validateBatchPayload } from '@main/ipc/batchPayload'
 import type { IpcHandlers } from '@main/ipc/handlers'
@@ -57,6 +63,7 @@ export interface CapturePorts {
   dialog: SaveDialog
   shell: OpenExternal
   captureLifecycle: Pick<CaptureLifecycle, 'delete' | 'deleteMany' | 'duplicate' | 'verify'>
+  mhtmlParts: MhtmlPartsReader
 }
 
 type CaptureChannel =
@@ -116,7 +123,8 @@ function assertManifestNamesCapture(caseDir: string, capture: Capture): void {
 export function captureHandlers({
   dialog,
   shell,
-  captureLifecycle
+  captureLifecycle,
+  mhtmlParts
 }: CapturePorts): IpcHandlers<CaptureChannel> {
   return {
     // Captures
@@ -192,12 +200,41 @@ export function captureHandlers({
       // and can disagree with the tokens actually retained (#509). resolveTrustedTime
       // rather than reconcileCaptureTrustedTime: an export is a read path and
       // must not write the mirror as a side effect.
-      const trustedTime = resolveTrustedTime(
-        join(getStorageRoot(), capture.caseId),
-        capture.hash,
-        exhibitRepo.getExhibit(capture.id)?.authorInstallationId
+      const caseDir = join(getStorageRoot(), capture.caseId)
+      const authorInstallationId = exhibitRepo.getExhibit(capture.id)?.authorInstallationId
+      // The Persona of a background render comes from the signed entry and never from the row
+      // (#543). A chain file that cannot be read stops the export, this installation's own or
+      // another member's: a PDF with no Persona row would read as a Capture taken with none. A
+      // Case with no chain file throws nothing.
+      let trustedTime: TrustedTimeResult
+      let personaLabel: string | null
+      let timeLimit: EntryTimeLimit | null
+      try {
+        trustedTime = resolveTrustedTime(caseDir, capture.hash, authorInstallationId)
+        personaLabel = readBackgroundPersonaLabel(capture)
+        timeLimit = trustedTime.trustedTime === 'rfc3161' ? null : readCaptureTimeLimit(capture)
+      } catch (err) {
+        // The cause goes to the log alone, under a code that raises no toast: the window shows the
+        // refusal below.
+        logger.warn(
+          'ipc',
+          'ipc.request_refused',
+          { channel: channel('captures:downloadPdf'), captureId: ident(captureId) },
+          err
+        )
+        throw new IpcFailure(
+          "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
+            'tell whether this Capture was taken under a Persona.',
+          'PDF_PERSONA_UNREADABLE'
+        )
+      }
+      const pdf = await renderCapturePdf(
+        capture,
+        artifact.abs,
+        trustedTime,
+        personaLabel,
+        timeLimit
       )
-      const pdf = await renderCapturePdf(capture, artifact.abs, trustedTime)
       writeFileSync(filePath, pdf)
       return filePath
     },
@@ -341,7 +378,14 @@ export function captureHandlers({
     'captures:getLinks': (_, captureId) => readCaptureLinks(captureRepo.getCapture(captureId)),
 
     // The stored MHTML's parts for the MHTML Parts tab (#991): read on demand, writes nothing.
-    'captures:listMhtmlParts': (_, captureId) => readMhtmlParts(captureRepo.getCapture(captureId)),
+    // The read runs in a process of its own (#2183).
+    'captures:listMhtmlParts': (_, captureId) =>
+      readMhtmlParts(
+        captureRepo.getCapture(captureId),
+        defaultCaptureStore,
+        MHTML_PARTS_LIMITS,
+        mhtmlParts.read
+      ),
 
     'captures:getMethodFacts': (_, captureId) => readCaptureMethodFacts(captureId),
 

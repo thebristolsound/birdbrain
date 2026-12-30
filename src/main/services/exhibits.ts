@@ -504,6 +504,42 @@ function numberExceptions(
     }))
 }
 
+export type ExhibitBinding =
+  | { status: 'bound'; entry: Extract<ManifestEntry, { type: 'exhibit' }> }
+  | { status: 'unsupported' | 'chain-broken'; reason: string | undefined }
+
+// The `exhibit` entry that vouches for a row, on the chain its author signed, for `verifyExhibit`
+// and for a reader that needs the signed size and Content Hash rather than the row's (#2299). A
+// chain this build cannot read is `unsupported` (X25), never a broken one.
+export function bindExhibitEntry(
+  exhibit: Exhibit,
+  caseDir: string,
+  author: AuthorChain = authorChain(readCaseChains(caseDir), exhibit)
+): ExhibitBinding {
+  const { chain } = author
+  if (chain.unsupported) {
+    return {
+      status: 'unsupported',
+      reason: 'Manifest holds an entry from a newer schema; this verifier is too old to read it'
+    }
+  }
+  if (!chain.valid) return { status: 'chain-broken', reason: chain.reason }
+  const entry = verifiedEntryAt(author.entries, chain, exhibit.manifestSeq)
+  // The entry names the row through the case's custody records, not by bare id
+  // equality: an archive import keeps the source's `exhibitId` on the entry and
+  // remaps a colliding row id, and only the id map the `import` entry anchors
+  // may reconcile the two (the same binding a Capture gets).
+  if (
+    !entry ||
+    entry.type !== 'exhibit' ||
+    entry.contentHash !== exhibit.contentHash ||
+    !entryDescribesRow({ caseId: entry.caseId, rowId: entry.exhibitId }, exhibit, author, caseDir)
+  ) {
+    return { status: 'chain-broken', reason: 'Exhibit not anchored in manifest chain' }
+  }
+  return { status: 'bound', entry }
+}
+
 // Verify one Exhibit (X37). `capture` delegates to the Capture path and returns
 // its result untouched, so `exhibits:verify` and `captures:verify` cannot drift
 // apart. Every other kind (#1148) hashes the stored bytes and binds them to the
@@ -531,7 +567,6 @@ export async function verifyExhibit(
   }
   const chains = readCaseChains(store.caseDir(caseId))
   const author = authorChain(chains, exhibit)
-  const { chain } = author
   const derived = await verifyDerivedFiles(exhibit, store, chains, author)
   const exceptions = numberExceptions(exhibit, author, store.caseDir(caseId))
   const base = {
@@ -561,35 +596,9 @@ export async function verifyExhibit(
   } catch (err) {
     return { ...base, status: 'missing', reason: 'Exhibit file unreadable: ' + String(err) }
   }
-  if (chain.unsupported) {
-    return {
-      ...base,
-      status: 'unsupported',
-      reason: 'Manifest holds an entry from a newer schema; this verifier is too old to read it'
-    }
-  }
-  if (!chain.valid) {
-    return { ...base, status: 'chain-broken', reason: chain.reason }
-  }
-  const entry = verifiedEntryAt(author.entries, chain, exhibit.manifestSeq)
-  // The entry names the row through the case's custody records, not by bare id
-  // equality: an archive import keeps the source's `exhibitId` on the entry and
-  // remaps a colliding row id, and only the id map the `import` entry anchors
-  // may reconcile the two (the same binding a Capture gets).
-  if (
-    !entry ||
-    entry.type !== 'exhibit' ||
-    entry.contentHash !== exhibit.contentHash ||
-    !entryDescribesRow(
-      { caseId: entry.caseId, rowId: entry.exhibitId },
-      exhibit,
-      author,
-      store.caseDir(caseId)
-    )
-  ) {
-    return { ...base, status: 'chain-broken', reason: 'Exhibit not anchored in manifest chain' }
-  }
-  return { ...base, status: computed === entry.contentHash ? 'verified' : 'tampered' }
+  const binding = bindExhibitEntry(exhibit, store.caseDir(caseId), author)
+  if (binding.status !== 'bound') return { ...base, ...binding }
+  return { ...base, status: computed === binding.entry.contentHash ? 'verified' : 'tampered' }
 }
 
 // The largest image file the Data screen reads (#2551), in bytes. An upload may be twice this,
@@ -610,7 +619,7 @@ const IMAGE_FORMATS: { mimeType: string | null; matches: (head: string) => boole
 
 // The file a row's storage-root-relative path names, with every symbolic link followed. An
 // imported archive supplies the path, so a row is not trusted to stay inside the storage root.
-async function storedFile(path: string, store: CaptureStore): Promise<string> {
+export async function storedFile(path: string, store: CaptureStore): Promise<string> {
   const root = await realpath(store.resolveAbsolute(''))
   const file = await realpath(store.resolveAbsolute(path))
   const rel = relative(root, file)

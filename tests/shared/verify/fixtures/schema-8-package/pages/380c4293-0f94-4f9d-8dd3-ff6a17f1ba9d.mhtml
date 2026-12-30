@@ -1,0 +1,14 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://storefront.example.invalid/
+Subject: Invented storefront
+MIME-Version: 1.0
+Content-Type: multipart/related; type="text/html"; boundary="----FixtureBoundary----"
+
+------FixtureBoundary----
+Content-Type: text/html
+Content-Transfer-Encoding: 7bit
+Content-Location: https://storefront.example.invalid/
+
+<!DOCTYPE html><html><head><title>Invented storefront</title></head><body><p>Lamps, two for one.</p></body></html>
+
+------FixtureBoundary------

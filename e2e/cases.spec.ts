@@ -17,7 +17,8 @@ async function waitForCaseLoaded(page: import('@playwright/test').Page, name: st
 }
 
 test.describe('Cases CRUD', () => {
-  // The smallest window the app allows is shorter than the form, so the form has to scroll.
+  // The smallest window the app allows is shorter than the form with its Operator Name field, so
+  // the form has to scroll. The field shows only while no name is saved.
   test('Create Case is in reach of the mouse wheel at the minimum window size', async ({
     electronApp,
     page
@@ -28,7 +29,18 @@ test.describe('Cases CRUD', () => {
     )
     await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900)
     await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(600)
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          birdbrain: { settings: { update: (p: object) => Promise<unknown> } }
+        }
+      ).birdbrain.settings.update({ operatorName: '' })
+    )
+    // The write goes past the renderer's cache, so the renderer has to read the settings again.
+    await page.reload()
+    await page.waitForSelector('[data-testid="app-ready"]', { timeout: 15000 })
     await goToNewCase(page)
+    await expect(page.getByLabel('Operator Name')).toBeAttached()
     await page.fill('[data-testid="case-name-input"]', 'Small Window Case')
 
     const create = page.getByTestId('case-create-btn')
@@ -58,6 +70,26 @@ test.describe('Cases CRUD', () => {
 
     // Verify case workspace loads with case name in header
     await waitForCaseLoaded(page, 'Test Investigation')
+  })
+
+  test('Enter in the name field creates the Case, and in the description adds a line', async ({
+    page
+  }) => {
+    await goToNewCase(page)
+    const name = page.getByTestId('case-name-input')
+    const description = page.getByTestId('case-description-input')
+
+    await name.press('Enter')
+    await expect(page.getByText('Enter a case name.')).toBeVisible()
+    await expect(name).toBeFocused()
+
+    await description.fill('First line')
+    await description.press('Enter')
+    await expect(description).toHaveValue('First line\n')
+
+    await name.fill('Entered Case')
+    await name.press('Enter')
+    await waitForCaseLoaded(page, 'Entered Case')
   })
 
   test('case lands on the overview page after creation', async ({ page }) => {

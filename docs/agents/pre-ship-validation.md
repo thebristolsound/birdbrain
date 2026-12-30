@@ -19,6 +19,40 @@ reach a tester unnoticed.
 **Human-run, target ≤45 minutes**, scripted where scripting is cheap. Every item is
 pass/fail. Any **must-pass** failure is a no-go: fix, re-tag, and start section 1 again.
 
+## Before you start the release: code scanning findings
+
+Do this step before you run `.github/workflows/release.yml`. That workflow publishes the release
+when it finishes, and the rest of this checklist runs on the published release.
+
+- [ ] The maintainer has read the
+      [open findings](https://github.com/thebristolsound/birdbrain/security/code-scanning).
+
+This item is the reading itself: record it in the go/no-go block. The ruling on
+[#273](https://github.com/thebristolsound/birdbrain/issues/273) does not say whether an open
+finding holds the release, so the maintainer decides that each time.
+
+CodeQL scans most pull requests and pushes to `main`, and runs once a week. GitHub's default
+setup runs it from the repository settings, so no file under `.github/workflows/` configures it.
+
+Some pull requests are not scanned. They include:
+
+- pull requests from forks, which get no `CodeQL` check
+- some that Dependabot opens, which get a neutral `CodeQL` check saying that configurations were
+  not found, and no `Analyze` jobs
+
+Both signs mean that the change was not scanned, not that it passed. Its findings first appear in
+the list of open findings, after the merge to `main`.
+
+The rule for findings, from the same ruling:
+
+- **On a pull request,** read the report of the `CodeQL` check, not only its result. The check
+  can pass with a medium-severity finding. A neutral result means that GitHub could not tell
+  which findings the pull request adds, and with no `Analyze` jobs nothing was scanned.
+- **Before each release,** the maintainer reads the list of open findings.
+- **To accept a finding,** the maintainer, who owns the decision, dismisses it on GitHub. The
+  dismissal comment says why the finding is accepted and what would reopen it. GitHub lets the
+  comment stay empty; this rule does not. A reply on the pull request does not replace it.
+
 ## How to run it
 
 Copy this file's checklist sections into the release's notes (or a scratch file) and tick
@@ -121,9 +155,10 @@ The first step, install then launch, also runs by machine on the CI-built artifa
 (silent NSIS install on Windows, the AppImage on Ubuntu, a throwaway profile, and the
 capture server must answer). A leg whose artifact does not boot uploads nothing, so a tag
 that reaches the release page has passed it. Tick the human step anyway: the script proves
-the packaged main process starts, not that the window is usable.
+the packaged main process starts and one background Capture works, not that every screen is
+usable.
 
-That script launches twice against the same profile and requires the extension folder and
+That script first launches twice against the same profile and requires the extension folder and
 its `extension-version` stamp under user data after both (#653). On the Ubuntu leg each
 launch gets its own `TMPDIR`, which is where `--appimage-extract-and-run` unpacks the app;
 the first is deleted before the second launch, and the script asserts that the two launches
@@ -132,6 +167,13 @@ one thing: the folder under user data is there after a launch from a directory t
 launch never used. It does not tell a copy that was left alone from one the second launch
 rewrote, and it cannot show that Chrome's loaded extension still runs, which is why the
 load goes through **Open extension folder** below and is re-checked after the relaunch.
+
+A third launch takes one background Capture of a page the script serves on the runner, through
+the app's window, and exports the Case. The script fails the leg unless the Case's
+`manifest.jsonl` holds a `capture` entry for the page, the page archive on disk matches the
+entry's hash, and the standalone verifier passes the exported package. This does not cover a
+Capture through the extension, viewing a Capture, or a page on the public web, so those steps
+stay below.
 
 **Windows (NSIS `.exe`) — must pass**
 
@@ -184,19 +226,23 @@ Two halves. The first is a known-answer check that the shipped verification path
 produces the known-good result; the second is an end-to-end pass on evidence this build
 actually produced.
 
-**4a. Known-answer timestamp fixture**
+**4a. Known-answer fixtures**
 
 `tests/fixtures/timestamp/` holds a real DigiCert RFC 3161 token over a fixed content hash,
 with the trust anchor alongside it, so this check needs no network and no system trust
 store.
 
-This decomposes #291's single "run the verifier against `tests/fixtures/timestamp/`" item
-into the three boxes below, because that item was not implementable as written: the
+The first three boxes below decompose #291's single "run the verifier against
+`tests/fixtures/timestamp/`" item, because that item was not implementable as written: the
 standalone verifier has no mode that reads the fixture. `--self-check` routes to
 `runSelfCheck()` in `src/verifier/cli.ts`, which compares a frozen canonical-JSON golden
 vector, and the only other mode takes a package directory. So the fixture is exercised by
-the test suite and by hand with `openssl`, and the verifier's own known-answer check is
-`--self-check` — the same coverage, split across the tools that can actually deliver it.
+the test suite and by hand with `openssl`, and `--self-check` covers the canonical JSON —
+the same coverage, split across the tools that can actually deliver it.
+
+The fourth box is the verifier's known-answer check over a whole package. It reads
+`tests/shared/verify/fixtures/schema-8-package/`, an Evidence Package that is frozen and
+never regenerated ([how it was made](../../tests/shared/verify/fixtures/schema-8-package.README.md)).
 
 - [ ] `BIRDBRAIN_REQUIRE_OPENSSL=1 pnpm test` passed on the tagged commit (section 1
       covers this) — that is what exercises the fixture through
@@ -216,11 +262,16 @@ the test suite and by hand with `openssl`, and the verifier's own known-answer c
       the binary is `dist\verifier\birdbrain-verify.exe`). This asserts the bundled
       canonical-JSON core is byte-identical to the in-app core; it says nothing about any
       particular package.
+- [ ] The same binary passes the frozen package:
+      `dist/verifier/birdbrain-verify tests/shared/verify/fixtures/schema-8-package` prints
+      `RESULT: PASS`. A failure means this build's verifier rejects a package that an earlier
+      build wrote. The package's timestamp tokens are synthetic, so a PASS here says nothing
+      about a timestamp authority; the `openssl` box above covers that.
 
 The verifier binary is **not** a release artifact — `release.yml` publishes installers and
 the extension zip only, and Node SEA builds for the OS it runs on. Build it locally from
-the tagged commit, and note that the verifier is section 2's one exception: both this step
-and the re-verify step in 4b run a locally built binary rather than a CI-built one. That
+the tagged commit, and note that the verifier is section 2's one exception: the last two boxes
+here and the re-verify step in 4b run a locally built binary rather than a CI-built one. That
 exception covers the verifier and nothing else — every installer stays CI-built.
 
 **4b. Live capture → verify → export → re-verify**
@@ -298,10 +349,6 @@ where the 45-minute target usually goes; one is the floor.
 
 Named here so nobody re-litigates them mid-release:
 
-- **Known-answer capture corpus** — a fixed corpus with known hashes, manifest chain and
-  tokens is filed as an ordinary follow-up, not a blocker
-  ([#417](https://github.com/thebristolsound/birdbrain/issues/417)). Gate v1 leans on the
-  timestamp fixture plus the live pass in 4b.
 - **macOS** — ships as a byproduct, unsupported for round 1, untested here.
 - **Code signing / notarization** — out of scope per map #284; the SmartScreen
   click-through in section 3 is expected, not a failure.
@@ -315,12 +362,13 @@ Named here so nobody re-litigates them mid-release:
 | Candidate tag | |
 | CI run (link) | |
 | Security run (link) | |
+| Code scanning findings read | yes / no |
 | Section 1 CI + Security green | pass / fail |
 | Section 2 CI artifacts only | pass / fail |
 | Section 3 Windows NSIS | pass / fail |
 | Section 3 Ubuntu AppImage | pass / fail |
 | Section 3 Ubuntu `.deb` (best-effort) | pass / fail / not run |
-| Section 4a known-answer fixture | pass / fail |
+| Section 4a known-answer fixtures | pass / fail |
 | Section 4b live capture → re-verify | pass / fail |
 | Section 5 upgrade path | pass / fail |
 | Elapsed | |

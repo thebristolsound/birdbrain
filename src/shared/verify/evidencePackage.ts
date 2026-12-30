@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import {
   EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION,
@@ -10,7 +10,10 @@ import {
   WorkingCopyMarkerSchema
 } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
+import { timeLimitStatement } from '@shared/trustedTimeDisclosure'
 import { parseTimestampToken } from '@shared/verify/timestampToken'
+import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
+import { entryTimeLimitsFromEntries } from '@shared/verify/entryTimeLimits'
 import { receiptStampsFromEntries, stampFor } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
@@ -228,11 +231,16 @@ function bindContentAddressed(
 // Joins package-relative segments (which originate from the UNTRUSTED
 // evidence.json) under `base`, returning undefined if the result escapes the
 // package directory. `path.join` normalizes but does not prevent `..` escape.
-function safeJoin(base: string, ...segments: string[]): string | undefined {
-  const resolved = join(base, ...segments)
-  const realBase = realpathSync.native(base)
-  const normalized = resolve(resolved)
-  return normalized.startsWith(realBase + sep) || normalized === realBase ? resolved : undefined
+// Both sides keep the name the caller gave the folder: against its real path, a
+// sound package named through a link or a Windows short name would escape
+// itself. Links are not followed, on either side.
+export function safeJoin(base: string, ...segments: string[]): string | undefined {
+  const joined = join(base, ...segments)
+  const root = resolve(base)
+  const target = resolve(joined)
+  // A drive root already ends in the separator.
+  const inside = root.endsWith(sep) ? root : root + sep
+  return target === root || target.startsWith(inside) ? joined : undefined
 }
 
 // Parses manifest.jsonl into its schema-valid entries. It stops at the first
@@ -513,7 +521,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // export-entry linkage (§7.2b) and the evidence.json head comparison (§7.4).
   // Neither derives a fact about the case from it: both compare one package
   // file against another, and handing either the break-bounded head below would
-  // report a chain break as `index edited`, accusing an index nobody touched.
+  // report a chain break as a head mismatch, accusing an index nobody touched.
   const shippedEntries = parseManifestEntries(manifestJsonl)
 
   // Every fact this verifier derives about the case comes from here: the
@@ -695,6 +703,13 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   const exhibitLabels = new Map<string, number | string>([...exhibitNumbers, ...citationLabels])
   // The exporter's chain answers first; another member's fills what it lacks.
   const trustedTimes = new Map([...remoteTrustedTimes, ...chain.trustedTimes])
+  // The "after" limit of each entry (#798), one chain at a time: the exporter's
+  // when it verified, and each remote chain the walk accepted.
+  const timeLimits = new Map(
+    [chain.valid ? entries : [], ...remoteChains.map((remote) => remote.entries)].flatMap(
+      (chainEntries) => [...entryTimeLimitsFromEntries(chainEntries)]
+    )
+  )
 
   // Where each active Exhibit's bytes sit in the package, which is also where
   // its Derived Files sit (D1). Built from the signed entries and the shared
@@ -940,7 +955,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           `${evidence.schemaVersion}, below the version ` +
           `${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} from which every package was sealed with ` +
           `one. Packages at version ${evidence.schemaVersion} were written both before export ` +
-          'entries (#398) and after, so this verifier cannot tell which this package is: an ' +
+          'entries and after, so this verifier cannot tell which this package is: an ' +
           'old one, or one whose entry was removed. Its artifact index was not bound to a ' +
           'signed statement of what was packaged, and entries may have been removed from the ' +
           'end of the chain'
@@ -1062,7 +1077,17 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
             `past the chain break at index ${breakIndex}`
         )
       } else {
-        add(tsName, 'skip', `${axis?.trustedTime ?? 'none'} — no timestamp token in the manifest`)
+        // A Duplicate states no limit, as in the documents (#798).
+        const limit = cap.method === 'duplicate' ? undefined : timeLimits.get(cap)
+        const after = limit
+          ? `. ${timeLimitStatement(limit, limit.stampedAt)} Structural (imprint only); run ` +
+            "`openssl ts -verify` on that entry's token for TSA authenticity"
+          : ''
+        add(
+          tsName,
+          'skip',
+          `${axis?.trustedTime ?? 'none'} — no timestamp token in the manifest${after}`
+        )
       }
     } else {
       const signedToken = Buffer.from(tsEntry.tsaToken, 'base64')
@@ -1080,7 +1105,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           add(
             tsName,
             'fail',
-            `capture ${cap.captureId}: timestamp token does not match the signed manifest (swapped token)`
+            `capture ${cap.captureId}: timestamp token does not match the signed manifest`
           )
         } else {
           let imprint: string | undefined
@@ -1171,11 +1196,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
       if (!tstPath) {
         add(tsName, 'fail', `${label}: timestamp token file missing`)
       } else if (!readFileSync(tstPath).equals(signedToken)) {
-        add(
-          tsName,
-          'fail',
-          `${label}: timestamp token does not match the signed manifest (swapped token)`
-        )
+        add(tsName, 'fail', `${label}: timestamp token does not match the signed manifest`)
       } else {
         let imprint: string | undefined
         try {
@@ -1225,9 +1246,12 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // like the content rows: the token's imprint against the `merge` entry's
   // hash, with `openssl ts -verify` in VERIFY.md as the authenticity check. A
   // `merge` with no receipt stamp gets no row, so a package written before
-  // receipt stamps existed reports exactly as it did. A receipt stamp naming
-  // no `merge` in its chain is reported and does not fail the package: its
-  // line's signature held, so it is its writer's statement about nothing.
+  // receipt stamps existed reports exactly as it did.
+  //
+  // A stamp over any other entry is a chain anchor (#586) and gets a row under
+  // its own index, on the same structural terms. One that names no earlier
+  // entry of its chain fails the package: no build writes such a stamp, and
+  // its signed line claims a time for an entry the chain does not hold.
   for (const { key, entries: chainEntries } of numberedChains) {
     const where = key === undefined ? '' : ` in the chain of ${key}`
     const { merges, unbound } = receiptStampsFromEntries(chainEntries)
@@ -1242,17 +1266,9 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
       )
     }
     for (const stamp of unbound) {
-      const { index, entryHash } = stamp
-      if (stamp.reason === 'no-merge') {
-        add(
-          `receipt timestamp ${index}${where}`,
-          'skip',
-          `names no merge entry in its chain (hash ${entryHash.slice(0, 12)}): reported, ` +
-            'not counted'
-        )
-        continue
-      }
-      const { mergeIndex } = stamp
+      // Read below, with the anchors.
+      if (stamp.reason === 'no-merge') continue
+      const { index, mergeIndex } = stamp
       add(
         `merge ${mergeIndex} receipt timestamp${where}`,
         'fail',
@@ -1262,6 +1278,39 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           : `the receipt token at index ${index} names merge entry ${mergeIndex} but does not ` +
               'parse or attests another hash'
       )
+    }
+
+    const mergeIndexes = new Set(merges.map(({ mergeIndex }) => mergeIndex))
+    const { anchors, unheld } = chainAnchorsFromEntries(chainEntries)
+    for (const { index, anchoredIndex, tsaName, stampedAt } of anchors) {
+      if (mergeIndexes.has(anchoredIndex)) continue
+      add(
+        `chain anchor ${index}${where}`,
+        'pass',
+        `rfc3161${tsaName ? ` per ${tsaName}` : ''} at ${stampedAt} — the token anchors the ` +
+          `Entry Hash of entry ${anchoredIndex}, which fixes every entry up to it, and no ` +
+          "Exhibit's content; structural (imprint only); run `openssl ts -verify` for TSA " +
+          'authenticity'
+      )
+    }
+    for (const stamp of unheld) {
+      const name = `chain anchor ${stamp.index}${where}`
+      if (stamp.reason === 'no-earlier-entry') {
+        add(
+          name,
+          'fail',
+          `names no earlier entry of its chain (hash ${stamp.entryHash.slice(0, 12)})`
+        )
+      } else if (!mergeIndexes.has(stamp.anchoredIndex)) {
+        add(
+          name,
+          'fail',
+          stamp.reason === 'no-token'
+            ? `names entry ${stamp.anchoredIndex} but carries no token`
+            : `names entry ${stamp.anchoredIndex} but its token does not parse or attests another ` +
+                'hash'
+        )
+      }
     }
   }
 
@@ -1335,7 +1384,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // §7.4 head cross-check (index integrity). Reads the shipped head, not the
   // break-bounded one: the question here is whether evidence.json still points
   // at the manifest it was written for. Comparing it against a truncated chain
-  // would turn every chain break into an `index edited` FAIL over an index the
+  // would turn every chain break into a head-mismatch FAIL over an index the
   // package never touched, and the break is already reported above.
   if (evidence) {
     const head = shippedEntries.at(-1)
@@ -1346,7 +1395,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
       add(
         'evidence.json head',
         'fail',
-        'evidence.json head does not match the verified manifest (index edited)'
+        "evidence.json's head does not match the last entry this verifier read from manifest.jsonl"
       )
     } else {
       add('evidence.json head', 'pass')

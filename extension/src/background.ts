@@ -16,7 +16,11 @@ import type { CachedResponse, CaptureResponseFacts } from '@extension/utils/head
 import { removeInjectedBirdbrainUi } from '@extension/captureHygiene'
 import { CaptureUiSuppressionError, createCaptureSuppression } from '@extension/captureSuppression'
 import { protocolDiffers } from '@shared/companionPairing'
-import { MAX_SCREENSHOT_BITMAP_BYTES } from '@shared/constants'
+import {
+  MANUAL_DEDUPE_WINDOW_MS,
+  MAX_SCREENSHOT_BITMAP_BYTES,
+  NO_OPERATOR_NAME
+} from '@shared/constants'
 import { matchIgnoredUrl } from '@shared/urlPatterns'
 import { isQuoteTextOf, selectionToTagName } from '@shared/selectionKind'
 import { canonicalizeUrl } from '@shared/urlCanonicalize'
@@ -97,6 +101,32 @@ function pageNotCleanError(detail: unknown): CaptureUiSuppressionError {
   return new CaptureUiSuppressionError([detail ?? 'teardown failed'])
 }
 
+/**
+ * A picture of the visible part of this tab. `captureVisibleTab` takes whatever tab is in front in
+ * the window at that moment, so when the operator switches tabs the picture can be of another page.
+ * It is refused when another tab came to the front while it was taken, even if this one is back.
+ */
+async function takeFrameOfTab(tabId: number, windowId: number): Promise<string> {
+  let switched = false
+  const onActivated = (active: { windowId: number }): void => {
+    if (active.windowId === windowId) switched = true
+  }
+  chrome.tabs.onActivated.addListener(onActivated)
+  try {
+    const frame = chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    // The tab is checked after a refusal too: Chrome also refuses because the other tab is one the
+    // extension has no permission for, and that passes when this tab is back.
+    await frame.catch(() => {})
+    const tab = await chrome.tabs.get(tabId)
+    if (switched || !tab.active || tab.windowId !== windowId) {
+      throw new Error('Another tab came to the front; the picture may be of that tab')
+    }
+    return await frame
+  } finally {
+    chrome.tabs.onActivated.removeListener(onActivated)
+  }
+}
+
 async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   let windowId: number
   try {
@@ -115,7 +145,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   // because the MHTML collected alongside it carries the same injected nodes.
   await prepareTabForCapture(tabId)
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    const dataUrl = await takeFrameOfTab(tabId, windowId)
     const res = await fetch(dataUrl)
     return await res.blob()
   } catch (err) {
@@ -127,7 +157,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
 // The two full-page helpers fall back down ScreenshotKind's list rather than
 // fail, so they report what they produced and the caller tells the operator
 // when it is less than what was asked for (#1667). `cut` is set when either
-// full-page kind stopped at the size limit before the end of the page (#2336).
+// full-page kind stopped before the end of the page (#2336, #2896).
 interface ScreenshotResult {
   blob: Blob | undefined
   kind: ScreenshotKind
@@ -148,15 +178,16 @@ const PRODUCED_SCREENSHOT_NOTE: Record<ScreenshotKind, string> = {
   none: 'no screenshot taken'
 }
 
-function cutNote({ reachedHeight, pageHeight }: ScreenshotCut): string {
+function cutNote({ reachedHeight, pageHeight, frameFailed }: ScreenshotCut): string {
   const reached = reachedHeight.toLocaleString('en-US')
   const full = pageHeight.toLocaleString('en-US')
-  return `partial screenshot: cut at the size limit, ${reached} pixels down a ${full}-pixel page`
+  const where = frameFailed ? 'cut where a picture failed' : 'cut at the size limit'
+  return `partial screenshot: ${where}, ${reached} pixels down a ${full}-pixel page`
 }
 
 /**
- * How the screenshot taken falls short of the one asked for: a fallback, a cut
- * at the size limit, or both. Undefined when it does not.
+ * How the screenshot taken falls short of the one asked for: a fallback, a cut,
+ * or both. Undefined when it does not.
  */
 function screenshotShortfallNote(
   requested: 'scrolling' | 'full-page',
@@ -251,7 +282,8 @@ const SELECTOR_CONTEXT_MENU_ID = 'birdbrain-create-selector'
 // with a notice rather than queueing behind or joining the running one; the
 // ruling on #963 gives why.
 const captureRunningTabs = new Set<number>()
-const CAPTURE_RUNNING_NOTICE = 'Not captured — a capture of this page is already running'
+const CAPTURE_RUNNING_NOTICE =
+  'Not captured: a capture, Tag or Quote in this tab is already running.'
 
 // Manual captures in flight, tabId:caseId: what STOP_CAPTURE and the popup's
 // "capturing" state read
@@ -312,7 +344,7 @@ function releaseCaptureUiWhenIdle(tabId: number): Promise<void> {
 // idle it no longer describes anything.
 function sendToastWhenCaptureIdle(tabId: number, message: Record<string, unknown>): void {
   if (captureSuppression.isCollectingFrames(tabId)) return
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  deliverToast(tabId, message).catch(() => {})
 }
 
 // How a capture ended is the operator's only signal that it succeeded or
@@ -329,7 +361,7 @@ function sendCaptureOutcomeToast(tabId: number, message: Record<string, unknown>
   // Anything already held belongs to a capture that settled earlier and is
   // left for the flush below, so a failure is not overwritten by a later
   // capture's success.
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  void deliverOutcomeToast(tabId, message)
 }
 
 function flushHeldToast(tabId: number): void {
@@ -337,17 +369,120 @@ function flushHeldToast(tabId: number): void {
   const message = heldToastByTab.get(tabId)
   if (!message) return
   heldToastByTab.delete(tabId)
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  void deliverOutcomeToast(tabId, message)
+}
+
+// --- Pages without a content script (#2890) ---
+//
+// Chrome runs content.js when a page loads. A page that was open before the extension was
+// installed, updated or reloaded has none that this worker can reach, so it could show no toast
+// and take no full-page screenshot until the operator refreshed it. The worker starts the script
+// there when a capture or a toast needs it.
+
+/** What tabs.sendMessage rejects with when nothing in the page listens. */
+const NO_RECEIVER = /Receiving end does not exist/
+
+const contentScriptStarts = new Map<number, Promise<void>>()
+
+// Shared by every message that waits for the same page, so that they reach it in the order sent.
+function startContentScript(tabId: number): Promise<void> {
+  const running = contentScriptStarts.get(tabId)
+  if (running) return running
+  const target = { tabId }
+  const start = (async () => {
+    // The elements an earlier copy of the script added to the page go first: the new copy's own
+    // teardown does not know the earlier copy's style host. The selection stays, for the new copy to
+    // hold. A page element that a capture cut off by a reload left moved is not put back (#2895).
+    await chrome.scripting.executeScript({ target, func: removeInjectedBirdbrainUi, args: [true] })
+    // Tells the new copy that an earlier one can still be scrolling the page: see content.ts.
+    await chrome.scripting.executeScript({
+      target,
+      func: () => {
+        ;(globalThis as { birdbrainStartedLate?: true }).birdbrainStartedLate = true
+      }
+    })
+    await chrome.scripting.executeScript({ target, files: ['content.js'] })
+  })().finally(() => contentScriptStarts.delete(tabId))
+  contentScriptStarts.set(tabId, start)
+  return start
+}
+
+/**
+ * Sends a message to a tab's content script, and starts the script first where the page has none.
+ * `stillWanted` is asked again after a start, because a capture can open meanwhile; the message is
+ * then not sent, and the answer is false.
+ */
+async function sendStartingScript(
+  tabId: number,
+  message: Record<string, unknown>,
+  stillWanted: () => boolean = () => true
+): Promise<{ sent: boolean; response?: unknown }> {
+  const starting = contentScriptStarts.get(tabId)
+  if (!starting) {
+    try {
+      return { sent: true, response: await chrome.tabs.sendMessage(tabId, message) }
+    } catch (err) {
+      if (!NO_RECEIVER.test(String(err))) throw err
+    }
+  }
+  await startContentScript(tabId)
+  if (!stillWanted()) return { sent: false }
+  return { sent: true, response: await chrome.tabs.sendMessage(tabId, message) }
+}
+
+/** False when a capture began to collect frames first, and the toast was not shown. */
+async function deliverToast(tabId: number, message: Record<string, unknown>): Promise<boolean> {
+  const { sent } = await sendStartingScript(
+    tabId,
+    message,
+    () => !captureSuppression.isCollectingFrames(tabId)
+  )
+  return sent
+}
+
+async function deliverOutcomeToast(tabId: number, message: Record<string, unknown>): Promise<void> {
+  let shown: boolean
+  try {
+    shown = await deliverToast(tabId, message)
+  } catch {
+    showOutcomeOnIcon(tabId, message)
+    return
+  }
+  if (shown) clearIconOutcome(tabId)
+  // One held since this one was sent is newer, and stays.
+  else if (!heldToastByTab.has(tabId)) heldToastByTab.set(tabId, message)
+}
+
+// Where a page cannot show how a capture ended, the toolbar icon does, for that tab alone: a badge,
+// and the text as its tooltip. Chrome drops both when the tab goes to another page.
+function showOutcomeOnIcon(tabId: number, message: Record<string, unknown>): void {
+  const card = message.card as CaptureCardDetails | undefined
+  const title = [card && `Captured to ${card.caseName}`, message.message].filter(Boolean).join('. ')
+  const succeeded = message.status === 'success'
+  // Each rejects when the tab has closed, and then there is no icon to show it on.
+  void Promise.all([
+    chrome.action.setBadgeText({ tabId, text: succeeded ? '✓' : '!' }),
+    chrome.action.setBadgeBackgroundColor({ tabId, color: succeeded ? '#22c55e' : '#f59e0b' }),
+    chrome.action.setTitle({ tabId, title })
+  ]).catch(() => {})
+}
+
+function clearIconOutcome(tabId: number): void {
+  void Promise.all([
+    chrome.action.setBadgeText({ tabId }),
+    chrome.action.setTitle({ tabId, title: chrome.runtime.getManifest().name })
+  ]).catch(() => {})
 }
 
 async function prepareTabForCapture(tabId: number): Promise<void> {
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { type: 'PREPARE_FOR_CAPTURE' })
+    const { response } = (await sendStartingScript(tabId, { type: 'PREPARE_FOR_CAPTURE' })) as {
+      response?: { ok?: boolean; failures?: string[] }
+    }
     if (response?.ok === true) return
     console.warn('[Birdbrain] In-page suppression incomplete:', response?.failures)
-  } catch {
-    // An extension reload can orphan an old content script: its DOM remains but
-    // the new service worker cannot message it.
+  } catch (err) {
+    console.warn('[Birdbrain] No content script to prepare the page:', String(err))
   }
   // Reached when the content script is unreachable or could not clear its own
   // UI. Execute the cleanup from the current extension before collecting
@@ -467,6 +602,9 @@ type StatusRead = {
   paired: boolean
   mismatched: boolean
   activeCaseId: string | null
+  // True only when the app says that no Operator name is saved (#2748). An app from before that
+  // answer says nothing, and it decides once it has the Capture.
+  noOperatorName: boolean
 }
 
 // The app is running and answers this browser nothing (#2379): the two are not paired, or they speak
@@ -493,7 +631,13 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
     const status = await getStatus()
     if (!status.paired) {
       const mismatched = protocolDiffers(status)
-      onAnswered?.({ connected: false, paired: false, mismatched, activeCaseId: null })
+      onAnswered?.({
+        connected: false,
+        paired: false,
+        mismatched,
+        activeCaseId: null,
+        noOperatorName: false
+      })
       forgetApp()
       return
     }
@@ -516,7 +660,8 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
       connected: status.running,
       paired: true,
       mismatched: false,
-      activeCaseId: status.activeCase?.id || null
+      activeCaseId: status.activeCase?.id || null,
+      noOperatorName: status.operatorNameSaved === false
     })
 
     if (connected && !wasConnected) {
@@ -591,16 +736,16 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
   }
 }
 
-// How long a click waits for the app to name its Active Case before it is refused.
+// How long a click waits for the app's status before it is refused.
 const CLICK_STATUS_MS = 10_000
 
-type ClickRefusal = 'unanswered' | 'mismatched' | 'not-paired' | 'no-case'
-type ClickCase = { caseId: string } | { refusal: ClickRefusal }
+type StatusRefusal = 'unanswered' | 'mismatched' | 'not-paired'
+type ClickRefusal = StatusRefusal | 'no-case'
+type ClickTarget = { caseId: string; noOperatorName: boolean }
 
-// The Case a right-click item or a selection-bar button files into, asked of the app at the
-// click (#2516). The copy the 30 s alarm keeps can name the Case the Operator has since left in
-// the app, and nothing tells the worker about a switch made there.
-async function activeCaseAtClick(): Promise<ClickCase> {
+// The app's status, asked for at a click. The copy the 30 s alarm keeps can be out of date, and
+// nothing tells the worker about a change made in the app.
+async function statusAtClick(): Promise<StatusRead | { refusal: StatusRefusal }> {
   let answer: StatusRead | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeUp = new Promise<void>((resolve) => {
@@ -613,8 +758,16 @@ async function activeCaseAtClick(): Promise<ClickCase> {
   if (!answer) return { refusal: 'unanswered' }
   if (answer.mismatched) return { refusal: 'mismatched' }
   if (!answer.paired) return { refusal: 'not-paired' }
-  if (!answer.connected || !answer.activeCaseId) return { refusal: 'no-case' }
-  return { caseId: answer.activeCaseId }
+  return answer
+}
+
+// The Case a right-click item or a selection-bar button files into (#2516). Selectors need no
+// Operator name, so a missing one is for the caller to refuse, before it starts a Capture.
+async function activeCaseAtClick(): Promise<ClickTarget | { refusal: ClickRefusal }> {
+  const read = await statusAtClick()
+  if ('refusal' in read) return read
+  if (!read.connected || !read.activeCaseId) return { refusal: 'no-case' }
+  return { caseId: read.activeCaseId, noOperatorName: read.noOperatorName }
 }
 
 const CLICK_REFUSAL_REASON: Record<ClickRefusal, string> = {
@@ -677,10 +830,10 @@ chrome.runtime.onInstalled.addListener(() => {
   })
 })
 
-// The one-click Selector path (R8): create from the selected text, then
-// re-fetch selectors and re-highlight the page. Shared by the context menu and
-// the in-page selection bar so the two stay one behavior; each caller renders
-// the outcome its own way (toast versus inline bar).
+// Creates a Selector from `pattern` as given, then re-fetches selectors and
+// re-highlights the page. The context menu passes the selected text on one click
+// (R8); the in-page selection bar passes the value its confirm step showed (#824).
+// Each caller renders the outcome its own way (toast versus inline bar).
 async function createSelectorFromSelection(
   tabId: number,
   url: string,
@@ -713,7 +866,7 @@ function selectorFailureMessage(err: unknown): string {
     if (apiErr.status === 400) message = `Selector rejected: ${apiErr.detail}`
     else if (apiErr.status === 404) message = 'Case not found'
   } else if (err instanceof TypeError) {
-    message = "Can't reach Birdbrain — is it running?"
+    message = "Can't reach the Birdbrain app. Is it running?"
   }
   return message
 }
@@ -785,6 +938,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   // Read after the check, which loaded the ignore rules from its answer. A status check
   // already in flight can replace them first; they are advisory either way (see checkStatus).
   if (blockedCaptureReason(tab.url) !== null) return
+  if (target.noOperatorName) {
+    sendCaptureOutcomeToast(tab.id, {
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message: NO_OPERATOR_NAME
+    })
+    return
+  }
 
   const scrolling = info.menuItemId === CONTEXT_MENU_SCROLLING_ID
   manualCaptureTab(tab.id, tab.url, target.caseId, scrolling)
@@ -855,6 +1016,11 @@ function pageStatusForTab(tabId: number, url: string | undefined): PopupPageStat
     activeSelectorCount,
     rulesLoaded: ignoreRulesLoaded
   }
+}
+
+// The app's refusal is a sentence ("Ignored by your rule ‹pattern›"); here it follows a colon.
+function ignoredDetail(detail: string): string {
+  return detail.replace(/^Ignored /, 'ignored ')
 }
 
 async function manualCaptureTab(
@@ -991,28 +1157,33 @@ async function manualCaptureTab(
       sendCaptureOutcomeToast(tabId, {
         type: 'UPDATE_CAPTURE_TOAST',
         status: 'skipped',
-        message: 'Capture stopped — nothing saved'
+        message: 'Capture stopped. Nothing saved.'
       })
     } else if (navigatedAway) {
       sendCaptureOutcomeToast(tabId, {
         type: 'UPDATE_CAPTURE_TOAST',
         status: 'error',
-        message: 'Page navigated during capture — nothing saved'
+        message: 'Not captured: the page navigated during capture.'
       })
     }
   } catch (err) {
     console.error('[Birdbrain] Manual capture failed:', err)
     let message = 'Capture failed'
     if (err instanceof CaptureUiSuppressionError) {
-      message = 'Capture aborted: Birdbrain UI could not be removed from the page'
+      message = 'Not captured: Birdbrain could not clear its own controls from the page.'
     } else if (err && typeof err === 'object' && 'status' in err) {
       const apiErr = err as { status: number; detail: string }
       if (apiErr.status === 400) message = 'Capture rejected: ' + apiErr.detail
-      else if (apiErr.status === 403) message = 'URL is blacklisted'
+      // A fixed text: the detail can hold the Operator's ignore rule, and the visited page can
+      // read this notice.
+      else if (apiErr.status === 403)
+        message = 'Not captured: the app refused the page. Check your ignore rules.'
       else if (apiErr.status === 404) message = 'Case not found'
-      else if (apiErr.status === 500) message = 'Server error - check Birdbrain app'
+      else if (apiErr.status === 409) {
+        message = `Not captured: Birdbrain received this page less than ${MANUAL_DEDUPE_WINDOW_MS / 1000} seconds ago. Check the Case, then try again.`
+      } else if (apiErr.status === 500) message = 'Not captured: the app could not store the page.'
     } else if (err instanceof TypeError) {
-      message = "Can't reach Birdbrain - is it running?"
+      message = "Can't reach the Birdbrain app. Is it running?"
     }
     // Reported outside the boundary, so this capture no longer counts as
     // collecting: the toast is shown only when the tab has no capture left
@@ -1027,15 +1198,41 @@ async function manualCaptureTab(
   }
 }
 
+// The capture card's Capture again, into the card's own Case. The status is asked for at the click,
+// as for the right-click items (#2748). While it is out, a second click can start its own Capture and
+// the page can change, so the tab is looked at again before this one starts.
+async function recaptureFromCard(
+  tabId: number,
+  card: CaptureCardDetails,
+  url: string,
+  scrolling: boolean
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const read = await statusAtClick()
+  if ('refusal' in read) {
+    return { ok: false, error: `Not captured — ${CLICK_REFUSAL_REASON[read.refusal]}` }
+  }
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined)
+  if (captureCardByTab.get(tabId) !== card) {
+    return { ok: false, error: 'This capture card has expired.' }
+  }
+  if (canonicalizeUrl(tab?.url ?? '') !== canonicalizeUrl(url) || blockedCaptureReason(url)) {
+    return { ok: false, error: 'This page cannot be captured now.' }
+  }
+  if (captureRunningTabs.has(tabId)) return { ok: false, error: CAPTURE_RUNNING_NOTICE }
+  if (read.noOperatorName) return { ok: false, error: NO_OPERATOR_NAME }
+  void manualCaptureTab(tabId, url, card.caseId, scrolling)
+  return { ok: true }
+}
+
 // --- In-page selection bar actions (#393) ----------------------------------
 
 // Maps an attach-route failure to the operator-facing line the bar renders
 // verbatim. ApiError details are already written for the operator ('Failed to
 // capture page; nothing was attached', 'Operator name required', ...), so
-// they pass through.
+// they pass through. A 403 gets the lead "Nothing attached".
 function selectionAttachFailureMessage(err: unknown): string {
   if (err instanceof CaptureUiSuppressionError) {
-    return 'Aborted: Birdbrain UI could not be removed from the page'
+    return 'Nothing attached: Birdbrain could not clear its own controls from the page.'
   }
   if (err && typeof err === 'object' && 'status' in err) {
     const apiErr = err as {
@@ -1054,15 +1251,16 @@ function selectionAttachFailureMessage(err: unknown): string {
     if (apiErr.captureId) {
       const clause =
         apiErr.captured === true
-          ? 'the page was captured, but nothing was attached to it'
+          ? 'The page was captured.'
           : apiErr.captured === false
-            ? "the case already held this page's capture; nothing was attached to it"
-            : 'a capture of this page exists in the case, but nothing was attached to it'
-      return `${detail} — ${clause}`
+            ? 'The Case already held a Capture of this page.'
+            : 'The Case holds a Capture of this page.'
+      return `${detail}. ${clause}`
     }
+    if (apiErr.status === 403) return 'Nothing attached: ' + ignoredDetail(detail)
     return detail
   }
-  if (err instanceof TypeError) return "Can't reach Birdbrain — is it running?"
+  if (err instanceof TypeError) return "Can't reach the Birdbrain app. Is it running?"
   return 'Action failed'
 }
 
@@ -1152,7 +1350,6 @@ async function handleSelectionAction(
               : `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
     }
   }
-  const { caseId } = target
   const text = requestText.trim()
   if (!text) return { ok: false, error: 'Nothing selected' }
   const quoteText = requestRawText.trim()
@@ -1162,7 +1359,7 @@ async function handleSelectionAction(
 
   if (action === 'selector') {
     try {
-      await createSelectorFromSelection(tabId, url, caseId, text)
+      await createSelectorFromSelection(tabId, url, target.caseId, text)
       return { ok: true, detail: 'Selector created', captured: false }
     } catch (err) {
       console.error('[Birdbrain] Selection bar selector failed:', err)
@@ -1173,11 +1370,14 @@ async function handleSelectionAction(
   // Held from before the lookup: a manual capture that started after a lookup
   // missed would store the same page the attach is about to store.
   if (captureRunningTabs.has(tabId)) {
-    return { ok: false, error: 'A capture of this page was already running; nothing was attached' }
+    return {
+      ok: false,
+      error: 'Nothing attached: a capture, Tag or Quote in this tab is already running.'
+    }
   }
   captureRunningTabs.add(tabId)
   try {
-    return await attachSelection(tabId, url, action, caseId, text, quoteText)
+    return await attachSelection(tabId, url, action, target, text, quoteText)
   } finally {
     captureRunningTabs.delete(tabId)
   }
@@ -1187,7 +1387,7 @@ async function attachSelection(
   tabId: number,
   url: string,
   action: Exclude<SelectionActionKind, 'selector'>,
-  caseId: string,
+  { caseId, noOperatorName }: ClickTarget,
   text: string,
   quoteText: string
 ): Promise<SelectionActionResponse> {
@@ -1247,10 +1447,12 @@ async function attachSelection(
       return {
         ok: false,
         error: blocked.pattern
-          ? `URL excluded by pattern: ${blocked.pattern}`
-          : 'This URL cannot be captured'
+          ? `Nothing attached: ignored by your rule ${blocked.pattern}`
+          : "Nothing attached: this page can't be captured."
       }
     }
+    // Here and not before the lookup: attaching to a Capture the Case holds takes no archive.
+    if (noOperatorName) return { ok: false, error: NO_OPERATOR_NAME }
 
     // The case holds no capture of this URL, so the extension supplies the
     // bytes (R2) — collected inside the same suppression bracket every
@@ -1303,7 +1505,7 @@ async function attachSelection(
         ) {
           return {
             ok: false,
-            error: 'The page navigated while it was being captured; nothing was attached'
+            error: 'Nothing attached: the page navigated during capture.'
           }
         }
 
@@ -1449,8 +1651,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ error: 'Tab is not the active tab; cannot capture visible tab' })
       return true
     }
-    chrome.tabs
-      .captureVisibleTab(tab.windowId, { format: 'png' })
+    takeFrameOfTab(tab.id, tab.windowId)
       .then((dataUrl) => sendResponse({ dataUrl }))
       .catch((err) => sendResponse({ error: String(err) }))
     return true // keep channel open for async
@@ -1539,15 +1740,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } else if (message.action === 'recapture') {
       const url = sender.tab?.url
       if (!url || !ignoreRulesLoaded || blockedCaptureReason(url)) {
-        sendResponse({ ok: false, error: 'This page cannot be captured now.' })
+        sendResponse({ ok: false, error: "This page can't be captured." })
       } else if (captureRunningTabs.has(tabId)) {
         // Answered here rather than by manualCaptureTab's in-page toast: the
         // card closes the toast host once its action is acknowledged, which
         // would take the notice with it.
         sendResponse({ ok: false, error: CAPTURE_RUNNING_NOTICE })
       } else {
-        void manualCaptureTab(tabId, url, card.caseId, message.scrolling === true)
-        sendResponse({ ok: true })
+        void recaptureFromCard(tabId, card, url, message.scrolling === true).then(sendResponse)
       }
     } else if (
       message.action === 'tag' &&

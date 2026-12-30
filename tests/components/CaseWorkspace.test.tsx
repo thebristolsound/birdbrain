@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CaseWorkspace } from '@renderer/components/dashboard/cases/CaseWorkspace'
+import { takeOpenedHere } from '@renderer/lib/api/session'
 import { useAppStore } from '@renderer/stores/appStore'
 
 let currentCaseId = 'case-1'
@@ -106,6 +107,20 @@ describe('CaseWorkspace field records', () => {
 
     await waitFor(() => expect(ensureSearchFields).toHaveBeenCalledWith('case-2'))
     expect(ensureSearchFields).toHaveBeenCalledTimes(2)
+  })
+})
+
+// useServerStatus reads this, so that main's push for the activation does not reopen the Case.
+describe('CaseWorkspace activation', () => {
+  it('counts its Case as opened here', async () => {
+    const activate = vi.mocked(window.birdbrain.session.activateCase)
+    activate.mockResolvedValue({ sessionActive: false, activeCaseId: 'case-5', captureCount: 0 })
+    currentCaseId = 'case-5'
+    renderWorkspace()
+
+    await waitFor(() => expect(activate).toHaveBeenCalledExactlyOnceWith('case-5'))
+    expect(takeOpenedHere('case-5')).toBe(true)
+    expect(takeOpenedHere('case-5')).toBe(false)
   })
 })
 

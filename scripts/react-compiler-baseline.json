@@ -21,7 +21,6 @@
   "src/renderer/components/settings/NetworkConfig.tsx",
   "src/renderer/components/settings/SettingsView.tsx",
   "src/renderer/components/signals/BulkImportDrawer.tsx",
-  "src/renderer/components/signals/SignalDetailRail.tsx",
   "src/renderer/components/signals/SignalsOverview.tsx",
   "src/renderer/components/status/CaptureHealth.tsx",
   "src/renderer/hooks/useSessionRestore.ts",

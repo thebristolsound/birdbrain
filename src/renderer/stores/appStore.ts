@@ -71,6 +71,9 @@ interface AppState {
   caseSearchRequest: { query: string } | null
   // An image Exhibit to open in its editor on the Data screen, which takes it (#2540).
   imageRequest: string | null
+  // A file a note mentions, to select on the Data screen, which takes it (#1192). Apart from
+  // `imageRequest`, since an image reached this way does not open in its editor.
+  fileRequest: string | null
   // The Case the launched browser's start dialog is open for, or null while it is closed or
   // open with no Case named.
   startDialogCaseId: string | null
@@ -144,6 +147,8 @@ interface AppState {
   takeCaseSearchRequest: () => void
   openImageExhibit: (exhibitId: string) => void
   takeImageRequest: () => void
+  openFileExhibit: (exhibitId: string) => void
+  takeFileRequest: () => void
   openStartDialog: (caseId: string) => void
   openStartDialogPicker: () => void
   closeStartDialog: () => void
@@ -211,20 +216,22 @@ function selectedCaptureState(
 
 const MAX_CAPTURE_EVENTS = 50
 
-// The feed keeps the newest 50 rows, but a running background job's 'received' row goes last: the
-// Recapture controls read it as the job still running, and a large batch's 'queued' rows would
-// otherwise push it out. Those rows go too, oldest first, only when nothing else is left to
-// drop. The event just added, at index 0, always stays.
+// The feed keeps the newest 50 rows, but not all rows are dropped alike. A background job's 'queued'
+// rows go first: the capture log does not show them, and those of a large batch would push out the
+// rows it does. A running job's 'received' row goes last, as the Recapture controls read it as the
+// job still running. The event just added, at index 0, always stays.
 function capCaptureEvents(events: CaptureEvent[]): CaptureEvent[] {
-  let excess = events.length - MAX_CAPTURE_EVENTS
-  if (excess <= 0) return events
   const kept = [...events]
-  for (let i = kept.length - 1; i > 0 && excess > 0; i--) {
-    const { type, source, jobId } = kept[i]
-    if (type === 'received' && source === 'recapture' && jobId !== undefined) continue
-    kept.splice(i, 1)
-    excess--
+  const dropOldest = (droppable: (event: CaptureEvent) => boolean) => {
+    for (let i = kept.length - 1; i > 0 && kept.length > MAX_CAPTURE_EVENTS; i--) {
+      if (droppable(kept[i])) kept.splice(i, 1)
+    }
   }
+  dropOldest(({ type, jobId }) => type === 'queued' && jobId !== undefined)
+  dropOldest(
+    ({ type, source, jobId }) =>
+      type !== 'received' || source !== 'recapture' || jobId === undefined
+  )
   return kept.slice(0, MAX_CAPTURE_EVENTS)
 }
 
@@ -253,6 +260,7 @@ export const useAppStore = create<AppState>((set) => ({
   pinSearch: null,
   caseSearchRequest: null,
   imageRequest: null,
+  fileRequest: null,
   startDialogCaseId: null,
   startDialogPicking: false,
   captureSessionPanelHidden: false,
@@ -290,6 +298,8 @@ export const useAppStore = create<AppState>((set) => ({
   takeCaseSearchRequest: () => set({ caseSearchRequest: null }),
   openImageExhibit: (exhibitId) => set({ imageRequest: exhibitId }),
   takeImageRequest: () => set({ imageRequest: null }),
+  openFileExhibit: (exhibitId) => set({ fileRequest: exhibitId }),
+  takeFileRequest: () => set({ fileRequest: null }),
   openStartDialog: (caseId) => set({ startDialogCaseId: caseId, startDialogPicking: false }),
   openStartDialogPicker: () => set({ startDialogCaseId: null, startDialogPicking: true }),
   closeStartDialog: () => set({ startDialogCaseId: null, startDialogPicking: false }),

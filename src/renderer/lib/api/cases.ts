@@ -1,16 +1,26 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CreateCaseParams, SetAutoCapturePolicyParams, UpdateCaseParams } from '@shared/ipc'
-import type { ArchiveInspectReport } from '@shared/types'
+import type { ArchiveInspectReport, EncryptedArchive } from '@shared/types'
 import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 import { notify } from '@renderer/lib/notify'
+import { dropCaseFailures } from '@renderer/stores/statusStore'
 
 // Opens a file dialog and verifies the chosen archive without importing it;
 // null means the operator cancelled. Nothing is written, so there is nothing
 // to invalidate.
-export function inspectCaseArchive(): Promise<ArchiveInspectReport | null> {
+export function inspectCaseArchive(): Promise<ArchiveInspectReport | EncryptedArchive | null> {
   return birdbrain.cases.inspectArchive()
+}
+
+// Verifies an encrypted archive without importing it. A plain call and not a mutation, because
+// React Query keeps a mutation's variables, and one of them would be the passphrase.
+export function openEncryptedCaseArchive(
+  archivePath: string,
+  passphrase: string
+): Promise<ArchiveInspectReport> {
+  return birdbrain.cases.openEncryptedArchive(archivePath, passphrase)
 }
 
 export const casesQueryOptions = queryOptions({
@@ -86,10 +96,13 @@ export function useEnsureCaseSearchFieldsMutation() {
   })
 }
 
+// The Case itself is gone after this failure.
+const leftFiles = (err: unknown): err is Error =>
+  err instanceof Error && 'code' in err && err.code === 'CASE_FILES_LEFT'
+
 // Main names the folder a delete left behind. Any other failure keeps the general sentence.
 function deleteFailure(err: unknown): string {
-  const named = err instanceof Error && 'code' in err && err.code === 'CASE_FILES_LEFT'
-  return named ? err.message : "Couldn't delete case."
+  return leftFiles(err) ? err.message : "Couldn't delete case."
 }
 
 export function useCasesMutations() {
@@ -115,11 +128,13 @@ export function useCasesMutations() {
     // The queue too: the Case's held background jobs go with it, and the status control reads
     // the held count only on a capture event or while something is pending. On failure as well,
     // since a delete that left files behind still removed the Case.
-    onSettled: () =>
-      Promise.all([
+    onSettled: (_data, err, id) => {
+      if (!err || leftFiles(err)) dropCaseFailures(id)
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.cases }),
         queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
-      ]),
+      ])
+    },
     onError: (err) => notify.error(deleteFailure(err), { code: 'mutation.failed', cause: err }),
     meta: { toast: false }
   })
@@ -141,24 +156,35 @@ export function useCasesMutations() {
     // tag rows, and tags are global, so a picker still holding the cached list
     // would offer one whose row is gone and fail its foreign-key write. The queue
     // as for the ordinary delete: the Case's held background jobs go with it.
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: (_data, id) => {
+      dropCaseFailures(id)
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.cases }),
         queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
         queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
-      ]),
+      ])
+    },
     meta: { action: 'delete demo case' }
   })
 
   const exportArchive = useMutation({
-    mutationFn: (caseId: string) => birdbrain.cases.exportArchive(caseId),
+    mutationFn: ({ caseId, passphrase }: { caseId: string; passphrase?: string }) =>
+      birdbrain.cases.exportArchive(caseId, passphrase),
+    // The variables can hold a passphrase, so they go within about a second of the export's end or
+    // of the dialog closing, whichever is later, and not after five minutes. Not 0 as below: the
+    // dialog can close while its export runs, and React Query would then look again every few
+    // milliseconds until the export ends.
+    gcTime: 1000,
     meta: { action: 'export case archive' }
   })
 
   const importArchive = useMutation({
-    mutationFn: (params: { archivePath: string; overrideTamper: boolean }) =>
-      birdbrain.cases.importArchive(params.archivePath, params.overrideTamper),
+    mutationFn: (params: { archivePath: string; overrideTamper: boolean; passphrase?: string }) =>
+      birdbrain.cases.importArchive(params.archivePath, params.overrideTamper, params.passphrase),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cases }),
+    // The variables can hold a passphrase, so they go when the import dialog does and not five
+    // minutes later.
+    gcTime: 0,
     meta: { action: 'import case archive' }
   })
 

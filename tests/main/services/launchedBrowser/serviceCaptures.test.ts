@@ -159,6 +159,7 @@ function harness(options: Options = {}) {
       // In port mode the fake's descriptors stand in for the WebSocket behind the port.
       return launchBrowser(request, {
         spawn: fake.spawn,
+        readCommandLine: fake.readCommandLine,
         timeouts: { tabRefreshMs: 3_600_000 },
         pickPort: async () => 9333,
         readEndpoint: async () => ({
@@ -577,7 +578,7 @@ describe('clicked Captures in the launched browser', () => {
     expect(status.state === 'open' && status.browser.capture).toEqual({
       state: 'refused',
       targetId: 'first-tab',
-      message: 'This tab is behind another in its window. Bring it to the front, then capture.'
+      message: 'This tab is not visible. Bring it to the front, then capture.'
     })
     expect(h.admitted).toEqual([])
   })
@@ -1079,8 +1080,8 @@ describe('passive capture', () => {
     await expect(ruled.service.launch(CHROME, { connection: 'pipe' })).rejects.toMatchObject({
       code: 'PASSIVE_RULE_MISMATCH',
       message:
-        'This Capture Session captures every page that loads without a click, so a browser ' +
-        'that joins it must do the same. Stop the Capture Session to change what it captures ' +
+        'This Capture Session captures pages as they load without a click, so a browser that ' +
+        'joins it must do the same. Stop the Capture Session to change what it captures ' +
         'without a click.'
     })
     await expect(

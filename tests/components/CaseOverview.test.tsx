@@ -8,15 +8,17 @@ import type { Capture, Case, Note, Selector, Tag } from '@shared/types'
 vi.mock('@renderer/hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 
 const navigate = vi.hoisted(() => vi.fn())
+const route = vi.hoisted(() => ({ caseId: 'case1' }))
 
 vi.mock('@tanstack/react-router', () => ({
-  useParams: () => ({ caseId: 'case1' }),
+  useParams: () => ({ ...route }),
   useNavigate: () => navigate
 }))
 
 import { CaseOverview } from '@renderer/components/overview/CaseOverview'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { INVENTORY, LEDGER_PDF } from '../renderer/dataFixtures'
 
 const CASE: Case = {
   id: 'case1',
@@ -123,6 +125,21 @@ function seedBridge(over: Record<string, unknown> = {}) {
   })
 }
 
+// Two file Mentions: of a committed file, and one that holds a Capture's id.
+function seedFileMentions(inventory: ReturnType<typeof vi.fn>) {
+  const edge = { noteId: 'n1', targetType: 'exhibit' as const, mentionCount: 1 }
+  seedBridge({
+    exhibits: { inventory },
+    notes: {
+      list: vi.fn(async () => NOTES),
+      referenceEdges: vi.fn(async () => [
+        { ...edge, targetId: 'file-a' },
+        { ...edge, targetId: 'cap-a' }
+      ])
+    }
+  })
+}
+
 function renderOverview() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }) {
@@ -132,6 +149,7 @@ function renderOverview() {
 }
 
 beforeEach(() => {
+  route.caseId = 'case1'
   navigate.mockClear()
   localStorage.clear()
   seedBridge()
@@ -215,6 +233,40 @@ describe('CaseOverview', () => {
     renderOverview()
 
     await waitFor(() => expect(screen.getByTitle('Alpha')).toBeTruthy())
+  })
+
+  // The inventory read checks each file on disk, so it runs only for a case that needs it.
+  it('reads no inventory while no note mentions a file', async () => {
+    const inventory = vi.fn(async () => ({ caseId: 'case1', rows: INVENTORY }))
+    seedBridge({ exhibits: { inventory } })
+    renderOverview()
+
+    await waitFor(() => expect(screen.getByTitle('Alpha')).toBeTruthy())
+    expect(inventory).not.toHaveBeenCalled()
+  })
+
+  it('draws a mentioned file with its name, and its type in the legend', async () => {
+    seedFileMentions(vi.fn(async () => ({ caseId: 'case1', rows: [...INVENTORY, LEDGER_PDF] })))
+    renderOverview()
+
+    expect(await screen.findByTitle('ledger.pdf')).toBeTruthy()
+    // A Capture's id in a file Mention names no file.
+    expect(screen.getByTitle('(missing file)')).toBeTruthy()
+    const legend = screen.getByTestId('overview-map-legend-exhibit')
+    expect(legend.textContent).toBe('file')
+    expect(legend.title).toBe('Hide file nodes')
+  })
+
+  it('shows the failure on the map when a mentioned file cannot be named', async () => {
+    seedFileMentions(
+      vi.fn(async () => {
+        throw new Error('database is locked')
+      })
+    )
+    renderOverview()
+
+    const failed = await screen.findByTestId('read-failed')
+    expect(failed.textContent).toContain('Failed to load files: database is locked')
   })
 
   it('hides the since-last-visit card on a first visit', async () => {
@@ -346,6 +398,44 @@ describe('CaseOverview', () => {
     expect(updateSelector).not.toHaveBeenCalled()
   })
 
+  it('does not carry a typed quick note to another Case', async () => {
+    const create = vi.fn(async () => NOTES[0])
+    seedBridge({
+      notes: {
+        list: vi.fn(async () => NOTES),
+        referenceEdges: vi.fn(async () => REFERENCE_EDGES),
+        create
+      }
+    })
+    const { rerender } = renderOverview()
+    const field = () => screen.findByTestId<HTMLInputElement>('overview-quick-note-input')
+    const submit = async () => fireEvent.submit((await field()).form!)
+    // Moves the window to another Case. The route keeps this screen mounted.
+    const openCase = (caseId: string) => {
+      route.caseId = caseId
+      rerender(<CaseOverview />)
+    }
+    await field()
+    // Each Case is opened once first. A read still to come would close the card and hide the fault.
+    openCase('case2')
+    await field()
+    openCase('case1')
+    fireEvent.change(await field(), { target: { value: 'Call the registrar' } })
+    expect((await field()).value).toBe('Call the registrar')
+
+    openCase('case2')
+    expect((await field()).value).toBe('')
+    await submit()
+    expect(create).not.toHaveBeenCalled()
+
+    // The other Case's own note is still saved there.
+    fireEvent.change(await field(), { target: { value: 'Check the mooring' } })
+    await submit()
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ caseId: 'case2', title: 'Check the mooring' })
+    )
+  })
+
   it('routes the map header and the quick-notes header to the notes screen', async () => {
     renderOverview()
 
@@ -471,7 +561,8 @@ describe('CaseOverview when a read fails (#683)', () => {
     renderOverview()
     await failures(2, 'notes')
 
-    // The card would say +0 notes added. The tiles that were read keep their own change.
+    // The card would leave the notes tile out, as if none were new. The tiles that were read keep
+    // their own change.
     expect(screen.queryByTestId('overview-since-last-visit')).toBeNull()
     expect(screen.getByTestId('overview-metric-captures').parentElement?.textContent).toContain(
       '+2'

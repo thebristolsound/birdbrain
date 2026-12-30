@@ -38,6 +38,7 @@ vi.mock('@renderer/components/captures/CaptureSelectionBar', () => ({
 import { CaptureList } from '@renderer/components/captures/CaptureList'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
 
 function makeCapture(id: string, minutesAgo: number): Capture {
   const ts = new Date(Date.UTC(2026, 7, 1, 12, 0, 0) - minutesAgo * 60000).toISOString()
@@ -158,13 +159,40 @@ describe('CaptureList selection', () => {
 
   it('reuses the row gesture for keyboard activation', async () => {
     renderList()
-    const [, second] = await rows()
+    await rows()
+    const title = (id: string) => screen.getByRole('button', { name: `Capture ${id}` })
 
-    fireEvent.keyDown(second, { key: 'Enter' })
+    fireEvent.keyDown(title('cap-b'), { key: 'Enter' })
     expect(useAppStore.getState().selectedCaptureId).toBe('cap-b')
 
-    fireEvent.keyDown(second, { key: ' ', metaKey: true })
+    fireEvent.keyDown(title('cap-b'), { key: ' ', metaKey: true })
     expect([...useAppStore.getState().selectedCaptureIds]).toEqual(['cap-b'])
+
+    fireEvent.keyDown(title('cap-c'), { key: 'Enter', shiftKey: true })
+    expect([...useAppStore.getState().selectedCaptureIds].sort()).toEqual(['cap-b', 'cap-c'])
+  })
+
+  it('is a list whose direct children are its items, one for each Capture (#685)', async () => {
+    renderList()
+    const drawn = await rows()
+
+    const list = screen.getByRole('list')
+    const items = within(list).getAllByRole('listitem')
+    expect(items).toEqual([...list.children])
+    expect(items.map((item) => within(item).getByTestId('capture-item'))).toEqual(drawn)
+    // All of them are on the page, so the browser counts them.
+    expect(items[0].hasAttribute('aria-setsize')).toBe(false)
+    expect(items[0].hasAttribute('aria-posinset')).toBe(false)
+  })
+
+  it('is no list while no Capture is shown (#685)', async () => {
+    stubMatchMedia()
+    renderList()
+    await rows()
+    expect(screen.getByTestId('capture-list-rows').getAttribute('role')).toBe('list')
+
+    act(() => useAppStore.getState().setFilteredCaptureIds([]))
+    expect(screen.queryByRole('list')).toBeNull()
   })
 
   it('suppresses the native text selection a shift-click would otherwise start', async () => {

@@ -39,7 +39,10 @@ marketplace's look), and the result of real trade-offs with genuine alternatives
 - OpenRouter's 20-colour bar palette lives in `src/renderer/lib/chartColors.ts` and feeds the
   categorical `SOURCE_TONES` behind `SourcesBlock`. Single-series visualisations
   (`ActivityTimeline`, `SelectorCoverageBlock`) stay accent-coloured; no `--chart-*` CSS vars
-  are added (no consumer).
+  are added (no consumer). **Amended 2026-12-29:** `SourcesBlock` is a single series too, one
+  count per host, so its rows now take the accent colour
+  ([issue #1547](https://github.com/thebristolsound/birdbrain/issues/1547)). It was the only
+  consumer of the palette, so `chartColors.ts` is deleted.
 - The bar-chart palette is sourced from a third party's running site; the values are functional
   design data (Recharts defaults + CSS/X11 named colours), not copied brand assets. No
   OpenRouter logo, wordmark, or proprietary artwork is adopted.

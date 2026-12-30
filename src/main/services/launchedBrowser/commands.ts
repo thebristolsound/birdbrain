@@ -9,10 +9,12 @@
 // `Log.enable`, `Performance.enable` or `Debugger.enable` (spec, "Attach before request").
 // The client throws on any method not listed here. Clicked Captures (#1832) add the recording
 // setup (`Network.setCacheDisabled`, decision D6; `Page.enable`, the maintainer's P3 ruling of
-// 2026-11-05), the body fetch, and the artifact commands. No command that reads a request body
+// 2026-11-05), the body fetch, the artifact commands, and `Page.bringToFront`, for a clicked tab
+// behind another (the maintainer's ruling of 2026-12-04). No command that reads a request body
 // (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051). Port mode
-// adds `SystemInfo.getProcessInfo`, which names the process behind the port. The seeding launch
-// (#1833) adds `Storage.setCookies`, which writes cookies and returns none.
+// adds `SystemInfo.getProcessInfo`, which names the process behind the port; on Linux every launch
+// sends it, to read that process's command line (#2073). The seeding launch (#1833) adds
+// `Storage.setCookies`, which writes cookies and returns none.
 
 export interface TargetInfo {
   targetId: string
@@ -102,8 +104,8 @@ export interface CdpCommandMap {
     }
   }
   'Browser.close': { params: NoParams; result: NoResult }
-  // Port mode's check that the listener reports the pid of the browser Birdbrain started: the
-  // `browser` entry's `id` is that process's pid (ADR-0034, amended 2026-12-01).
+  // The `browser` entry's `id` is the browser process's pid. Port mode checks that it is the pid of
+  // the browser Birdbrain started (ADR-0034, amended 2026-12-01).
   'SystemInfo.getProcessInfo': {
     params: NoParams
     result: { processInfo: Array<{ type: string; id: number; cpuTime?: number }> }
@@ -168,6 +170,8 @@ export interface CdpCommandMap {
   // For `Page.frameNavigated`, the commit signal of a main-frame document (spec, "From a
   // session-long recording", step 2).
   'Page.enable': { params: NoParams; result: NoResult }
+  // Makes the page's tab the one in front in its window.
+  'Page.bringToFront': { params: NoParams; result: NoResult }
   'Page.getFrameTree': {
     params: NoParams
     result: { frameTree: { frame: FrameInfo } }
@@ -177,6 +181,8 @@ export interface CdpCommandMap {
     result: {
       cssContentSize?: { x: number; y: number; width: number; height: number }
       cssLayoutViewport?: { clientWidth: number; clientHeight: number }
+      // `zoom` is the browser's own zoom of the page, 1 at 100%.
+      cssVisualViewport?: { zoom?: number }
     }
   }
   'Page.captureScreenshot': {
@@ -220,6 +226,7 @@ export const LAUNCHED_BROWSER_COMMANDS = [
   'Network.setCacheDisabled',
   'Network.getResponseBody',
   'Page.enable',
+  'Page.bringToFront',
   'Page.getFrameTree',
   'Page.getLayoutMetrics',
   'Page.captureScreenshot',

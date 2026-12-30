@@ -1,5 +1,6 @@
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
+import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
 import { verifyManifestChainText } from '@shared/verify/manifestChain'
 import type { ChainVerifyResult, UnsupportedEntry } from '@shared/verify/manifestChain'
 
@@ -245,7 +246,8 @@ function verifyMemberChain(jsonl: string, publicKeyPem: string): ChainVerifyResu
     reason: 'no entry in it is signed, so anyone could have written it',
     trustedTimes: new Map(),
     captureHashesByIndex: new Map(),
-    captureEntriesByIndex: new Map()
+    captureEntriesByIndex: new Map(),
+    anchoring: chainAnchorsFromEntries([])
   }
 }
 

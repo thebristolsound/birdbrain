@@ -88,9 +88,10 @@ const listed = () =>
 
 interface HarnessProps {
   outcome: Parameters<typeof ToolReportTab>[0]['outcome']
+  committed: boolean
   captures: Capture[]
   onOpenCapture: (id: string) => void
-  // The selected pooled row, and whether the strip shows this tab, as the Data screen sets them.
+  // The selected row, and whether the strip shows this tab, as the Data screen sets them.
   rowId: string
   shown: boolean
 }
@@ -104,17 +105,26 @@ let stopFollowing: (() => void) | undefined
 
 function renderTab({
   outcome,
+  committed = false,
   captures = [HELD],
   onOpenCapture = vi.fn()
 }: {
   outcome: HarnessProps['outcome']
+  committed?: boolean
   captures?: Capture[]
   onOpenCapture?: (id: string) => void
 }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   // As useServerStatus follows the jobs for the whole app.
   stopFollowing = followWaitingJobs(client)
-  let props: HarnessProps = { outcome, captures, onOpenCapture, rowId: 'staged-1', shown: true }
+  let props: HarnessProps = {
+    outcome,
+    committed,
+    captures,
+    onOpenCapture,
+    rowId: 'staged-1',
+    shown: true
+  }
   const view = render(
     <QueryClientProvider client={client}>
       <Harness {...props} />
@@ -244,6 +254,22 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     expect(screen.getByTestId('tool-report-filter-new').textContent).toBe('Not in this Case 2')
     expect(screen.getByTestId('tool-report-filter-held').textContent).toBe('In this Case 1')
     expect(screen.getByTestId('tool-report-filter-no-address').textContent).toBe('No address 1')
+  })
+
+  // #2299. A committed file's list is a preview too, and committing it again is not on offer.
+  it('says a committed file’s preview is not stored, and nothing about a commit', () => {
+    fakeBridge({ recapture: { listJobs: noJobs } })
+    renderTab({ outcome: list(RECORDS), committed: true })
+    expect(screen.getByTestId('tool-report-not-anchored').textContent).toBe('not anchored')
+    expect(screen.getByTestId('tool-report-adapter').textContent).toBe(
+      'Preview · read by the Maigret adapter maigret-ndjson.v1'
+    )
+    expect(screen.getByTestId('tool-report-notice').textContent).toBe(
+      'This preview is not stored. A Capture made from it carries no record of this report.'
+    )
+    expect(screen.getByTestId('tool-report').textContent).not.toMatch(
+      /commit the file|read as tool report/i
+    )
   })
 
   it('marks exactly the record whose address the Case holds, and opens that Capture', () => {

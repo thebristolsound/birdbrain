@@ -15,6 +15,10 @@ import { mentionedNote, noteLabel } from '@renderer/components/notes/mention/men
 export const copyRowKey = (pinId: string): string => `copy:${pinId}`
 export const rowKey = (note: Note): string => (note.pin?.copy ? copyRowKey(note.id) : note.id)
 
+/** Another member's note, or a pin's own copy: only its author can change it (#2540, #2771). */
+export const isReadOnlyNote = (note: Pick<Note, 'author' | 'pin'>): boolean =>
+  note.author !== undefined || note.pin?.readOnly === true
+
 export type NoteSort = 'newest' | 'oldest' | 'title'
 export type NoteDateFilter = 'all' | 'today' | '7days'
 // Every note, or only the Notes behind pins (#2540).

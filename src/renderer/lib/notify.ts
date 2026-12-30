@@ -1,11 +1,12 @@
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import type { LogCode } from '@shared/types'
 import type { RendererLogPayload } from '@shared/ipc'
 import { NO_OPERATOR_NAME } from '@shared/constants'
 
 // The single boundary where a failure becomes both durable and visible.
-// Errors and warnings are logged AND toasted; success and info are toast-only,
-// because a durable log of "Case exported" is noise in a bug report.
+// Errors and warnings are logged AND toasted; success, info and attention are
+// toast-only, because a durable log of "Case exported" is noise in a bug report.
 
 // message is what the tester reads; code is what survives on disk. They are
 // separate parameters precisely because the first may name a case and the
@@ -15,13 +16,24 @@ export interface NotifyOpts {
   context?: RendererLogPayload['context']
   cause?: unknown
   correlationId?: string
+  // The subtitle line, wrapped like a notice's below.
+  description?: string
 }
 
 // The mock's toast carries a subtitle line and at most one action.
 export interface NotifySuccessOpts {
   description?: string
   action?: { label: string; onClick: () => void }
+  // Tells apart two notices with the same words, when each has an action of its own.
+  key?: string
+  // Shows the whole subtitle, for one that is a sentence. A path stays on one line.
+  wrap?: boolean
+  // Stands in for the medallion of the notice's kind.
+  icon?: ReactNode
 }
+
+// AppToaster cuts a subtitle to one line.
+const WRAPPED = { description: 'whitespace-normal!' }
 
 // A retry loop would otherwise fire dozens of toasts and bury the app, so
 // identical messages collapse onto one sonner id and repeat in place.
@@ -73,6 +85,8 @@ function toastWithReport(kind: 'error' | 'warning', message: string, opts: Notif
   const show = (correlationId?: string): void => {
     const config = {
       id,
+      description: opts.description,
+      classNames: WRAPPED,
       // No correlation id yet means the log write is still in flight. Showing
       // an enabled Report this in that window is worse than showing none: the
       // click opens the dialog with an undefined id, and the later re-render
@@ -91,6 +105,16 @@ function toastWithReport(kind: 'error' | 'warning', message: string, opts: Notif
   })
 }
 
+function noticeConfig(
+  message: string,
+  { description, action, key, wrap, icon }: NotifySuccessOpts
+) {
+  // The subtitle joins the id because it can name a distinct result (two exports'
+  // paths): keyed on the title alone, the second would overwrite the first.
+  const id = toastId([message, description, key].filter((part) => part !== undefined).join('\n'))
+  return { id, description, action, icon, classNames: wrap ? WRAPPED : undefined }
+}
+
 export const notify = {
   error(message: string, opts: NotifyOpts = {}): void {
     toastWithReport('error', message, opts)
@@ -100,15 +124,17 @@ export const notify = {
     toastWithReport('warning', message, opts)
   },
 
-  success(message: string, { description, action }: NotifySuccessOpts = {}): void {
-    // The subtitle joins the id because it can name a distinct result (two exports'
-    // paths): keyed on the title alone, the second would overwrite the first.
-    const id = toastId(description === undefined ? message : `${message}\n${description}`)
-    toast.success(message, { id, description, action })
+  success(message: string, opts: NotifySuccessOpts = {}): void {
+    toast.success(message, noticeConfig(message, opts))
   },
 
-  info(message: string): void {
-    toast.info(message, { id: toastId(message) })
+  // A result to look at, whose parts main has logged already, so it writes no entry of its own.
+  attention(message: string, opts: NotifySuccessOpts = {}): void {
+    toast.warning(message, noticeConfig(message, opts))
+  },
+
+  info(message: string, opts: NotifySuccessOpts = {}): void {
+    toast.info(message, noticeConfig(message, opts))
   }
 }
 
@@ -124,6 +150,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'app.render_process_gone': 'A page process stopped',
   'app.child_process_gone': 'A helper process stopped',
   'app.storage_init_failed': "Couldn't open the storage folder. Using the default location.",
+  'app.storage_change_refused':
+    'The storage folder was not changed: Birdbrain could not confirm that the new one holds every Case folder. Choose it again in Settings → Storage to see why.',
   'app.egress_apply_failed': "Couldn't send the Wayback pane through the Egress",
   'app.vpn_check_failed': "Couldn't read this computer's routing table to check for a VPN",
   'capture.failed': 'Capture failed',
@@ -223,6 +251,8 @@ const CODE_LABELS: Record<LogCode, string> = {
     "Couldn't get a trusted timestamp for a sync receipt in a shared case",
   'trustedTime.shared_case_walk_failed':
     "Couldn't read other members' records in a Shared Case. Trusted time shows only timestamps this computer recorded.",
+  'trustedTime.local_chain_unreadable':
+    "Couldn't read a Case's signed records. Its trusted-time status may be out of date.",
   'app.webview_attach_refused': "A page view was blocked by the app's security policy",
   'app.webview_requests_blocked': "Birdbrain blocked requests outside a page view's allow-list",
   'app.quit_note_lost': 'Birdbrain went on without a note change it could not save',
@@ -250,6 +280,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest. See Settings → Diagnostics.",
   'signingKey.generation_declined': 'Birdbrain quit: the signing key warning was not acknowledged.',
+  'signingKey.re_encrypt_suggested':
+    'The OS credential store has a newer key than the one protecting the signing key',
   'settings.unreadable_timestamping_fail_closed':
     "Couldn't read saved settings. Timestamping stays off unless switched on, and only Shared Case sync is sent unless an Egress is chosen.",
   'settings.unreadable_write_refused':
@@ -276,6 +308,7 @@ const CODE_LABELS: Record<LogCode, string> = {
     "Left an exhibit unnumbered: the case's records do not confirm which entry it is",
   'exhibits.thumbnail_unconfirmed_id':
     "Left an exhibit's thumbnail unrecorded: the case's records do not confirm which entry it is",
+  'exhibits.derivation_failed': "Couldn't record what was read from an exhibit",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",
   'staging.path_unrepaired': "Couldn't repair the file location of an imported pooled file",
   'staging.upload_failed': "Couldn't add a file to the Staging Pool",
@@ -305,8 +338,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'sharing.member_left_unreadable': "Couldn't read when a member left a shared case",
   'launchedBrowser.launch_failed': "Couldn't launch the browser",
   'launchedBrowser.egress_bypass':
-    'Ended the Capture Session: a response in the launched browser did not come through the ' +
-    'Egress proxy',
+    'Ended the Capture Session: a response in the launched browser did not come from an address ' +
+    'and port Birdbrain found for the Egress proxy',
   'launchedBrowser.target_unwatched':
     'Ended the Capture Session: a tab in the launched browser could not be watched',
   'launchedBrowser.egress_changed': 'Ended the Capture Session: the Egress changed',

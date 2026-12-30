@@ -10,6 +10,7 @@ import type {
 } from '@shared/types'
 import type { PersonaCookieSummary } from '@shared/ipc'
 import * as personaRepo from '@main/services/db/personaRepo'
+import { createOsKeyStore } from '@main/services/osKeyStore'
 import { readCookieFile, type ImportedCookie } from '@main/services/persona/cookieFiles'
 import { removePersonaProfiles } from '@main/services/launchedBrowser/profiles'
 import { logger } from '@main/services/logger'
@@ -47,10 +48,20 @@ export interface PersonaSessionDeps {
   nowSeconds?: () => number
 }
 
+// The Personas whose partition this run emptied and has not opened since. The session of one stays
+// open, and Chromium may hold its store file so that nothing else can read it, on Windows above
+// all, so a look at the file could not tell the emptied store from one that holds a sign-in.
+const emptied = new Set<string>()
+
+export function partitionEmptied(personaId: string): boolean {
+  return emptied.has(personaId)
+}
+
 // Electron documents that a session's options cannot change once its
 // partition has been opened, so every opener goes through here: none of them
 // can be the first to open a Persona's partition with the HTTP cache on.
 function resolveSession(personaId: string, deps: PersonaSessionDeps): Session {
+  emptied.delete(personaId)
   const fromPartition =
     deps.fromPartition ??
     ((p: string, options: FromPartitionOptions) => session.fromPartition(p, options))
@@ -182,13 +193,50 @@ export function clearPersona(personaId: string, deps: ClearPersonaDeps = {}): Pr
     if (!personaRepo.getPersona(personaId)) return false
     removeBrowserProfiles(deps.sessionDataPath ?? app.getPath('sessionData'), personaId)
     await resolveSession(personaId, deps).clearStorageData()
+    emptied.add(personaId)
     return personaRepo.softDeletePersona(personaId)
+  })
+}
+
+// Clears the sign-in kept from a Persona with no row, live or deleted (#2637), in the order of
+// `clearPersona`. Resolves false and changes nothing when the row is there, which a restore can
+// bring back while this waits. The store is flushed so that a quit right after leaves no cookie
+// on disk for the next run to list.
+export function clearRemovedPersona(
+  personaId: string,
+  deps: ClearPersonaDeps = {}
+): Promise<boolean> {
+  const { removeBrowserProfiles = removePersonaProfiles } = deps
+  return serialised(personaId, async () => {
+    if (personaRepo.getPersonaLabel(personaId) !== undefined) return false
+    removeBrowserProfiles(deps.sessionDataPath ?? app.getPath('sessionData'), personaId)
+    const ses = resolveSession(personaId, deps)
+    await ses.clearStorageData()
+    await ses.cookies.flushStore()
+    emptied.add(personaId)
+    return true
   })
 }
 
 // Chromium keeps `persist:<name>` under `<sessionData>/Partitions/<name>`,
 // lowercased; persona ids are lowercase UUIDs, so the folder name maps back.
-const PARTITION_FOLDER_PREFIX = 'persona-'
+// The launched browser's profiles use the same folder name under their own root.
+const PERSONA_FOLDER_PREFIX = 'persona-'
+
+export function personaIdOfFolder(name: string): string | undefined {
+  return name.startsWith(PERSONA_FOLDER_PREFIX)
+    ? name.slice(PERSONA_FOLDER_PREFIX.length)
+    : undefined
+}
+
+// False when the database is not beside the session folders (BIRDBRAIN_USER_DATA without a
+// matching --user-data-dir), where a Persona's absence from this database proves nothing.
+export function sessionFoldersBesideDatabase(
+  sessionDataPath: string,
+  userDataPath: string
+): boolean {
+  return resolve(sessionDataPath) === resolve(userDataPath)
+}
 
 export interface OrphanSweepDeps {
   sessionDataPath?: string
@@ -197,12 +245,11 @@ export interface OrphanSweepDeps {
 // The Personas that have a partition folder and no row at all, live or deleted:
 // restoring a database that predates a Persona drops its row but not its
 // folder. The folder and the sign-in in it stay, for a later restore to bring
-// the row back. When the database is not beside the session folders
-// (BIRDBRAIN_USER_DATA without a matching --user-data-dir) absence from this
-// database proves nothing, so none is named.
+// the row back. None is named when the database is not beside the session
+// folders.
 function findOrphans(userDataPath: string, deps: OrphanSweepDeps): string[] | null {
   const sessionDataPath = deps.sessionDataPath ?? app.getPath('sessionData')
-  if (resolve(sessionDataPath) !== resolve(userDataPath)) {
+  if (!sessionFoldersBesideDatabase(sessionDataPath, userDataPath)) {
     logger.info('persona', 'persona.orphan_sweep_skipped')
     return null
   }
@@ -215,8 +262,8 @@ function findOrphans(userDataPath: string, deps: OrphanSweepDeps): string[] | nu
     return null
   }
   return names
-    .filter((name) => name.startsWith(PARTITION_FOLDER_PREFIX))
-    .map((name) => name.slice(PARTITION_FOLDER_PREFIX.length))
+    .map(personaIdOfFolder)
+    .filter((id) => id !== undefined)
     .filter((id) => personaRepo.getPersonaLabel(id) === undefined)
 }
 
@@ -243,8 +290,9 @@ export async function stopJobsOfMissingPersonas(
   )
 }
 
-// Same answer `signingKey.ts` gives for the key: Electron documents this as a
-// plain getter. In a non-Electron test runtime the import above is mocked.
-export function getPersonaStorageState(): PersonaStorageState {
-  return { encryptionAvailable: safeStorage.isEncryptionAvailable() }
+// The answer that decides whether the signing key is stored encrypted (osKeyStore.ts).
+export async function getPersonaStorageState(): Promise<PersonaStorageState> {
+  return {
+    encryptionAvailable: await createOsKeyStore(safeStorage, process.platform).canProtect()
+  }
 }

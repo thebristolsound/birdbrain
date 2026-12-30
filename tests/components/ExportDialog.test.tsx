@@ -3,7 +3,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
-import type { Case, ExportDialogPreflight, ExportOptions } from '@shared/types'
+import type {
+  BirdbrainSettings,
+  Case,
+  ExportContentsSummary,
+  ExportDialogPreflight,
+  ExportOptions
+} from '@shared/types'
 import type {
   ArchiveExportResult,
   ArchiveProgressEvent,
@@ -15,34 +21,29 @@ const presence = vi.hoisted(() => ({ present: true }))
 
 vi.mock('motion/react', async () => {
   const React = await import('react')
-  const motion = new Proxy(
+  // Kept by tag, as motion does: a new component on each render would mount the whole dialog
+  // again, and start its reads again.
+  const motion = new Proxy<Record<string, unknown>>(
     {},
     {
-      get: (_, tag: string) =>
-        React.forwardRef<HTMLElement, Record<string, unknown> & { children?: React.ReactNode }>(
-          ({ children, ...props }, ref) => {
-            const {
-              initial,
-              animate,
-              exit,
-              transition,
-              whileTap,
-              whileHover,
-              layout,
-              ...domProps
-            } = props
-            void initial
-            void animate
-            void exit
-            void transition
-            void whileTap
-            void whileHover
-            void layout
-            // forwardRef wraps P in PropsWithoutRef, which collapses an index-signature
-            // props type through Omit and widens children to unknown. Narrow it back.
-            return React.createElement(tag, { ...domProps, ref }, children as React.ReactNode)
-          }
-        )
+      get: (made, tag: string) =>
+        (made[tag] ??= React.forwardRef<
+          HTMLElement,
+          Record<string, unknown> & { children?: React.ReactNode }
+        >(({ children, ...props }, ref) => {
+          const { initial, animate, exit, transition, whileTap, whileHover, layout, ...domProps } =
+            props
+          void initial
+          void animate
+          void exit
+          void transition
+          void whileTap
+          void whileHover
+          void layout
+          // forwardRef wraps P in PropsWithoutRef, which collapses an index-signature
+          // props type through Omit and widens children to unknown. Narrow it back.
+          return React.createElement(tag, { ...domProps, ref }, children as React.ReactNode)
+        }))
     }
   )
 
@@ -66,9 +67,11 @@ import {
   detectPreset
 } from '@renderer/components/export/ExportDialog'
 import { useCaseExports } from '@renderer/components/export/useCaseExport'
+import { selectorMatchCountsQueryOptions } from '@renderer/lib/api/selectors'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { NO_ANNOTATIONS } from '../renderer/annotationSummary'
+import { STATEMENT_UNVERIFIED, STATEMENT_VERIFIED, folded } from '../helpers/operatorStatementText'
 
 // Literal copies of the three selections the dialog submitted before it had one choice list,
 // which `tests/main/services/exportKnownAnswer.test.ts` pins the bytes of. They are not read
@@ -104,11 +107,14 @@ const WORKING_SELECTION = {
   }
 } as const
 
-// The three choices, each found by the name its label starts with.
+// The three package choices, each found by the name its label starts with.
 const EVIDENCE = /^Evidence Package/
 const WORKING = /^Working Copy/
 const ARCHIVE = /^Case Archive/
+// The fourth, which writes no package.
+const FILES = /^Single files, not an Evidence Package/
 const ARCHIVE_PATH = '/out/Case_One.birdbrain'
+const CSV_PATH = '/out/Case_One_selector_matches.csv'
 
 const CASE: Case = {
   id: 'case-1',
@@ -119,13 +125,46 @@ const CASE: Case = {
   updatedAt: '2026-08-01T00:00:00.000Z'
 }
 
+const MB = 1024 * 1024
+// Each figure differs, so that a row reading the wrong one shows it.
+const CONTENTS: ExportContentsSummary = {
+  pageArchives: { files: 12, bytes: 41 * MB },
+  screenshots: {
+    captureCount: 11,
+    stored: { files: 10, bytes: 9.8 * MB },
+    recorded: { files: 9, bytes: 8.5 * MB }
+  },
+  noteCount: { withPins: 3, withoutPins: 1 }
+}
+const PREFLIGHT: ExportDialogPreflight = {
+  captureCount: 3,
+  stampedCaptureCount: 1,
+  unstampedCaptureCount: 2,
+  pendingCaptureCount: 1,
+  noneCaptureCount: 1,
+  deletedCaptures: { status: 'read', count: 0, sites: [] },
+  carriesOtherManifests: false,
+  annotations: NO_ANNOTATIONS,
+  contents: CONTENTS,
+  holdsExhibits: true
+}
+const SETTINGS = {
+  operatorName: 'Riley Quinn',
+  operatorRole: 'Analyst',
+  operatorOrganization: 'Harbour Watch'
+} as BirdbrainSettings
+
 // The preflight read and the generate write are a query and a mutation now, so
 // the dialog needs a client. retry:false keeps a failed export from being
 // retried behind the assertions.
-function renderDialog(onClose = vi.fn(), selectedCaptureIds?: string[]) {
-  const client = new QueryClient({
+function renderDialog(
+  onClose = vi.fn(),
+  selectedCaptureIds?: string[],
+  scope: { selector?: { id: string; name: string }; startWithFiles?: boolean } = {},
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
   })
+) {
   return render(
     <QueryClientProvider client={client}>
       <ExportDialog
@@ -133,6 +172,7 @@ function renderDialog(onClose = vi.fn(), selectedCaptureIds?: string[]) {
         caseName="Case One"
         selectedCaptureIds={selectedCaptureIds}
         onClose={onClose}
+        {...scope}
       />
     </QueryClientProvider>
   )
@@ -162,12 +202,15 @@ function lastSelection(generateReport: ReturnType<typeof vi.fn>) {
 describe('ExportDialog', () => {
   let preflight: ReturnType<typeof vi.fn>
   let getCase: ReturnType<typeof vi.fn>
+  let getSettings: ReturnType<typeof vi.fn>
   let generateReport: ReturnType<typeof vi.fn>
   let showItemInFolder: ReturnType<typeof vi.fn>
   let openPath: ReturnType<typeof vi.fn>
   let onExportProgress: ReturnType<typeof vi.fn>
   let listCasePins: ReturnType<typeof vi.fn>
   let exportArchive: ReturnType<typeof vi.fn>
+  let matchCounts: ReturnType<typeof vi.fn>
+  let exportMatches: ReturnType<typeof vi.fn>
   let progressCb: ((event: ExportProgressEvent) => void) | null
   // Every listener the app has for archive progress, minus those it has stopped, so a step
   // reaches only these, as it would in the app.
@@ -183,16 +226,9 @@ describe('ExportDialog', () => {
   beforeEach(() => {
     stubMatchMedia(false)
     progressCb = null
-    preflight = vi.fn().mockResolvedValue({
-      captureCount: 3,
-      stampedCaptureCount: 1,
-      unstampedCaptureCount: 2,
-      pendingCaptureCount: 1,
-      noneCaptureCount: 1,
-      deletedCaptures: { status: 'read', count: 0, sites: [] },
-      annotations: NO_ANNOTATIONS
-    } satisfies ExportDialogPreflight)
+    preflight = vi.fn().mockResolvedValue(PREFLIGHT)
     getCase = vi.fn().mockResolvedValue(CASE)
+    getSettings = vi.fn().mockResolvedValue(SETTINGS)
     generateReport = vi.fn().mockResolvedValue({
       canceled: false,
       filePath: 'Case_One_evidence.zip'
@@ -208,13 +244,17 @@ describe('ExportDialog', () => {
       canceled: false,
       filePath: ARCHIVE_PATH
     } satisfies ArchiveExportResult)
+    matchCounts = vi.fn().mockResolvedValue({ s1: 4, s2: 7 })
+    exportMatches = vi.fn().mockResolvedValue({ exported: true, path: CSV_PATH })
     archiveListeners.clear()
     // A Case Archive export and its failure outlive the dialog, so each test starts with none.
     useCaseExports.setState({ pending: {}, failed: {} })
     fakeBridge({
       export: { preflight, generateReport },
       cases: { get: getCase, exportArchive },
+      settings: { get: getSettings },
       shell: { showItemInFolder, openPath },
+      selectors: { matchCounts, exportMatches },
       wayback: { listForCase: listCasePins },
       onExportProgress,
       onArchiveProgress
@@ -262,6 +302,7 @@ describe('ExportDialog', () => {
     fakeBridge({
       export: { preflight, generateReport },
       cases: { get: getCase },
+      settings: { get: getSettings },
       wayback: { listForCase: listCasePins, unpin },
       onExportProgress
     })
@@ -337,6 +378,7 @@ describe('ExportDialog', () => {
     fakeBridge({
       export: { preflight, generateReport },
       cases: { get: getCase },
+      settings: { get: getSettings },
       wayback: { listForCase: listCasePins, unpin },
       onExportProgress
     })
@@ -626,7 +668,8 @@ describe('ExportDialog', () => {
     expect(choices).toEqual([
       'Evidence Package.zipFor handing over. A recipient can check its integrity.',
       'Working Copy.zipFor your own use. No Certification, and a recipient cannot check it.',
-      'Case Archive.birdbrainThe whole Case, to import into another installation.'
+      'Case Archive.birdbrainThe whole Case, to import into another installation.',
+      'Single files, not an Evidence PackageNo Manifest or Certification, and a recipient cannot check these files.'
     ])
     for (const choice of [EVIDENCE, WORKING, ARCHIVE]) {
       fireEvent.click(screen.getByLabelText(choice))
@@ -929,7 +972,7 @@ describe('ExportDialog', () => {
       fireEvent.click(screen.getByTestId('export-submit'))
 
       await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
-      expect(exportArchive).toHaveBeenCalledWith('case-1')
+      expect(exportArchive).toHaveBeenCalledWith('case-1', undefined)
       expect(generateReport).not.toHaveBeenCalled()
       const [title, opts] = notifySuccess.mock.calls[0]
       expect(title).toBe('Case Archive saved')
@@ -992,7 +1035,9 @@ describe('ExportDialog', () => {
       expect(onClose).not.toHaveBeenCalled()
       expect(notifySuccess).not.toHaveBeenCalled()
       // Kept outside the dialog, where the Case menu shows it until it is dismissed.
-      expect(useCaseExports.getState().failed).toEqual({ 'case-1': 'disk full' })
+      expect(useCaseExports.getState().failed).toEqual({
+        'case-1': { message: 'disk full', encrypted: false }
+      })
       // It is the archive's failure, so it does not show against another choice.
       fireEvent.click(screen.getByLabelText(EVIDENCE))
       expect(screen.queryByTestId('export-error')).toBeNull()
@@ -1048,7 +1093,9 @@ describe('ExportDialog', () => {
       await act(async () => gate.reject(new Error('disk full')))
 
       await waitFor(() =>
-        expect(useCaseExports.getState().failed).toEqual({ 'case-1': 'disk full' })
+        expect(useCaseExports.getState().failed).toEqual({
+          'case-1': { message: 'disk full', encrypted: false }
+        })
       )
       expect(useCaseExports.getState().pending).toEqual({})
     })
@@ -1082,6 +1129,536 @@ describe('ExportDialog', () => {
       expect(radio.checked).toBe(false)
       expect(screen.getByRole<HTMLInputElement>('radio', { name: EVIDENCE }).checked).toBe(true)
       expect(screen.getByRole<HTMLInputElement>('radio', { name: WORKING }).disabled).toBe(false)
+    })
+
+    // A passphrase on the archive (#418, ADR-0071).
+    describe('encrypted with a passphrase', () => {
+      const PASSPHRASE = '  brass anchor  tidal maple '
+      const encryption = () => screen.getByRole('switch', { name: 'Encrypt with a passphrase' })
+      const first = () => screen.getByLabelText<HTMLInputElement>('Passphrase')
+      const second = () => screen.getByLabelText<HTMLInputElement>('Repeat the passphrase')
+      const enter = (field: HTMLElement, value: string) =>
+        fireEvent.change(field, { target: { value } })
+      const submit = () => fireEvent.click(screen.getByTestId('export-submit'))
+
+      it('is offered for a Case Archive only, and is off at first', () => {
+        renderDialog()
+        expect(screen.queryByText('Encrypt with a passphrase')).toBeNull()
+
+        chooseArchive()
+
+        expect(encryption().getAttribute('aria-checked')).toBe('false')
+        expect(screen.queryByLabelText('Passphrase')).toBeNull()
+        fireEvent.click(screen.getByLabelText(FILES))
+        expect(screen.queryByText('Encrypt with a passphrase')).toBeNull()
+      })
+
+      it('says beside the fields that a lost passphrase cannot be recovered', () => {
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+
+        expect(first().type).toBe('password')
+        expect(second().type).toBe('password')
+        const describing = (first().getAttribute('aria-describedby') ?? '')
+          .split(' ')
+          .map((id) => document.getElementById(id)?.textContent)
+        expect(describing).toContain(
+          'Birdbrain cannot recover a lost passphrase. Without it, nobody can open this file.'
+        )
+        // The file the export will write.
+        expect(screen.getByText('.birdbrain.age')).toBeDefined()
+      })
+
+      it('exports with the passphrase exactly as it was typed', async () => {
+        const onClose = vi.fn()
+        renderDialog(onClose)
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+
+        submit()
+
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(exportArchive).toHaveBeenCalledExactlyOnceWith('case-1', PASSPHRASE)
+        expect(JSON.stringify(notifySuccess.mock.calls)).not.toContain(PASSPHRASE.trim())
+        expect(JSON.stringify(useCaseExports.getState())).not.toContain(PASSPHRASE.trim())
+      })
+
+      it.each(['', PASSPHRASE])('exports nothing without one, with "%s" repeated', (repeated) => {
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(second(), repeated)
+        expect(screen.queryByRole('alert')).toBeNull()
+
+        submit()
+
+        expect(exportArchive).not.toHaveBeenCalled()
+        expect(screen.getByRole('alert').textContent).toBe('Enter a passphrase.')
+        expect(first().getAttribute('aria-invalid')).toBe('true')
+        expect(document.activeElement).toBe(first())
+      })
+
+      // The last pair differs by one space, which is part of a passphrase.
+      it.each([
+        ['nothing in the second field', PASSPHRASE, ''],
+        ['another word', PASSPHRASE, 'brass anchor tidal elm'],
+        ['one space fewer', PASSPHRASE, PASSPHRASE.trimEnd()]
+      ])('exports nothing with %s, until the two match', async (_name, one, two) => {
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), one)
+        enter(second(), two)
+
+        submit()
+
+        expect(exportArchive).not.toHaveBeenCalled()
+        const problem = screen.getByRole('alert')
+        expect(problem.textContent).toBe('The two passphrases do not match.')
+        expect(second().getAttribute('aria-invalid')).toBe('true')
+        expect(second().getAttribute('aria-describedby')).toBe(problem.id)
+        // Outside the form that scrolls, where a small window still shows it.
+        expect(screen.getByTestId('export-form-scroll').contains(problem)).toBe(false)
+        expect(document.activeElement).toBe(second())
+
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        expect(screen.queryByRole('alert')).toBeNull()
+        submit()
+        await waitFor(() =>
+          expect(exportArchive).toHaveBeenCalledExactlyOnceWith('case-1', PASSPHRASE)
+        )
+      })
+
+      it('forgets the passphrase and exports without one once switched off', async () => {
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        submit()
+        expect(screen.getByRole('alert')).toBeDefined()
+
+        fireEvent.click(encryption())
+        expect(screen.queryByLabelText('Passphrase')).toBeNull()
+        fireEvent.click(encryption())
+        expect(first().value).toBe('')
+        expect(second().value).toBe('')
+        expect(screen.queryByRole('alert')).toBeNull()
+        fireEvent.click(encryption())
+        submit()
+
+        await waitFor(() =>
+          expect(exportArchive).toHaveBeenCalledExactlyOnceWith('case-1', undefined)
+        )
+      })
+
+      it('keeps the passphrase for another try after the save box is closed', async () => {
+        exportArchive.mockResolvedValueOnce({ canceled: true } satisfies ArchiveExportResult)
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        submit()
+        await waitFor(() => expect(exportArchive).toHaveBeenCalledOnce())
+        await screen.findByTestId('export-submit')
+
+        expect(first().value).toBe(PASSPHRASE)
+        submit()
+
+        await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
+        expect(exportArchive).toHaveBeenLastCalledWith('case-1', PASSPHRASE)
+      })
+
+      // An encrypted export whose dialog closed while it ran, and which then failed.
+      async function failAfterClosing() {
+        const gate = deferred<ArchiveExportResult>()
+        exportArchive.mockReturnValueOnce(gate.promise)
+        const { unmount } = renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        submit()
+        await screen.findByTestId('export-close-note')
+        unmount()
+        await act(async () => gate.reject(new Error('disk full')))
+        await waitFor(() => expect(useCaseExports.getState().failed['case-1']).toBeDefined())
+      }
+
+      it('asks for the passphrase again after a failure that came once the dialog had closed', async () => {
+        await failAfterClosing()
+        expect(useCaseExports.getState().failed).toEqual({
+          'case-1': { message: 'disk full', encrypted: true }
+        })
+
+        renderDialog()
+        chooseArchive()
+
+        expect(screen.getByTestId('export-error').textContent).toBe('Error: disk full')
+        expect(encryption().getAttribute('aria-checked')).toBe('true')
+        expect(first().value).toBe('')
+        expect(second().value).toBe('')
+        expect(screen.getByText('.birdbrain.age')).toBeDefined()
+
+        expect(screen.getByTestId('export-submit').textContent).toBe('Try again')
+        submit()
+        expect(exportArchive).toHaveBeenCalledOnce()
+        expect(screen.getByRole('alert').textContent).toBe('Enter a passphrase.')
+
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        submit()
+        await waitFor(() => expect(exportArchive).toHaveBeenCalledTimes(2))
+        expect(exportArchive).toHaveBeenLastCalledWith('case-1', PASSPHRASE)
+      })
+
+      it('lets that switch be turned off, which exports without a passphrase', async () => {
+        await failAfterClosing()
+        renderDialog()
+        chooseArchive()
+
+        fireEvent.click(encryption())
+
+        expect(encryption().getAttribute('aria-checked')).toBe('false')
+        submit()
+        await waitFor(() => expect(exportArchive).toHaveBeenCalledTimes(2))
+        expect(exportArchive).toHaveBeenLastCalledWith('case-1', undefined)
+      })
+
+      it('does not show the last failure beside a passphrase to correct', async () => {
+        exportArchive.mockRejectedValueOnce(new Error('disk full'))
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        submit()
+        expect((await screen.findByTestId('export-error')).textContent).toBe('Error: disk full')
+
+        enter(second(), 'brass anchor tidal elm')
+        submit()
+
+        expect(screen.getByRole('alert').textContent).toBe('The two passphrases do not match.')
+        expect(screen.queryByTestId('export-error')).toBeNull()
+        expect(exportArchive).toHaveBeenCalledOnce()
+      })
+
+      it('says nothing of the passphrase while it is typed, until the next press', () => {
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        submit()
+        expect(screen.getByRole('alert').textContent).toBe('Enter a passphrase.')
+
+        enter(first(), 'b')
+        expect(screen.queryByRole('alert')).toBeNull()
+        expect(second().getAttribute('aria-invalid')).toBeNull()
+
+        submit()
+        expect(screen.getByRole('alert').textContent).toBe('The two passphrases do not match.')
+        enter(second(), 'x')
+        expect(screen.queryByRole('alert')).toBeNull()
+        expect(exportArchive).not.toHaveBeenCalled()
+      })
+
+      it('leaves no passphrase in the other exports', async () => {
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        fireEvent.click(screen.getByLabelText(EVIDENCE))
+
+        submit()
+
+        await waitFor(() => expect(generateReport).toHaveBeenCalledOnce())
+        expect(JSON.stringify(generateReport.mock.calls)).not.toContain(PASSPHRASE.trim())
+        expect(exportArchive).not.toHaveBeenCalled()
+      })
+    })
+  })
+
+  describe('Files', () => {
+    const SELECTOR = { id: 's1', name: 'Acme mentions' }
+    const filesRadio = () => screen.getByRole<HTMLInputElement>('radio', { name: FILES })
+    const renderSelector = (onClose = vi.fn()) =>
+      renderDialog(onClose, ['cap-1', 'cap-2'], { selector: SELECTOR, startWithFiles: true })
+    const reasonOf = (radio: HTMLElement) =>
+      document.getElementById(radio.getAttribute('aria-describedby') ?? '')?.textContent
+
+    it('is offered for the whole Case and for a Selector, and not for other selections', () => {
+      renderDialog()
+      expect(filesRadio().checked).toBe(false)
+      expect(screen.getByRole<HTMLInputElement>('radio', { name: EVIDENCE }).checked).toBe(true)
+      cleanup()
+
+      renderDialog(vi.fn(), ['cap-1'], { selector: SELECTOR })
+      expect(filesRadio().checked).toBe(false)
+      cleanup()
+
+      renderDialog(vi.fn(), ['cap-1'], { startWithFiles: true })
+      expect(screen.queryByRole('radio', { name: FILES })).toBeNull()
+      expect(screen.queryByText('or')).toBeNull()
+      expect(screen.getByRole<HTMLInputElement>('radio', { name: EVIDENCE }).checked).toBe(true)
+      expect(matchCounts).toHaveBeenCalledTimes(2)
+    })
+
+    it('opens on the matches of one Selector, named by the Selector', async () => {
+      renderSelector()
+
+      expect(filesRadio().checked).toBe(true)
+      expect(await screen.findByLabelText('Matches · 4 rows')).toBeDefined()
+      expect(screen.getByTestId('export-files-matches').textContent).toBe('Matches · 4 rowsCSV')
+      expect(screen.getByRole('heading', { name: 'Export Acme mentions' })).toBeDefined()
+      expect(screen.getByTestId('export-scope-row').textContent).toBe(
+        'Selector · 2 Captures from Case One'
+      )
+      expect(screen.getByTestId('export-submit').textContent).toBe('Save 1 file')
+    })
+
+    it('counts the matches of every Selector for the whole Case, and one row as one', async () => {
+      renderDialog(vi.fn(), undefined, { startWithFiles: true })
+      expect(await screen.findByLabelText('Matches · 11 rows')).toBeDefined()
+      cleanup()
+
+      matchCounts.mockResolvedValue({ s2: 1 })
+      renderDialog(vi.fn(), undefined, { startWithFiles: true })
+      expect(await screen.findByLabelText('Matches · 1 row')).toBeDefined()
+    })
+
+    it.each([
+      ['a Selector', ['cap-1'], SELECTOR, 'This Selector has no matches to save.'],
+      ['the whole Case', undefined, undefined, 'This Case has no matches to save.']
+    ])('is held with its reason when %s has no matches', async (_name, ids, selector, reason) => {
+      // Another Selector's matches do not count for this one.
+      matchCounts.mockResolvedValue(selector ? { s2: 7 } : {})
+      renderDialog(vi.fn(), ids, { selector, startWithFiles: true })
+
+      await waitFor(() => expect(filesRadio().disabled).toBe(true))
+      expect(filesRadio().checked).toBe(false)
+      expect(reasonOf(filesRadio())).toBe(reason)
+      expect(screen.queryByTestId('export-files-matches')).toBeNull()
+      // Nothing is chosen in its place, so nothing else can be exported by the same press.
+      const submit = () => screen.getByTestId<HTMLButtonElement>('export-submit')
+      expect(submit().disabled).toBe(true)
+      for (const choice of [EVIDENCE, WORKING, ARCHIVE]) {
+        expect(screen.getByRole<HTMLInputElement>('radio', { name: choice }).checked).toBe(false)
+      }
+
+      fireEvent.click(screen.getByLabelText(EVIDENCE))
+      expect(submit().disabled).toBe(false)
+      fireEvent.click(submit())
+      await waitFor(() => expect(generateReport).toHaveBeenCalledOnce())
+      expect(exportMatches).not.toHaveBeenCalled()
+    })
+
+    it('shows no number and stays open to choose while the count is read, and when it fails', async () => {
+      const gate = deferred<Record<string, number>>()
+      matchCounts.mockReturnValue(gate.promise)
+      renderSelector()
+      expect(screen.getByLabelText('Matches')).toBeDefined()
+
+      await act(async () => gate.reject(new Error('locked')))
+
+      expect(screen.getByLabelText('Matches')).toBeDefined()
+      expect(filesRadio().disabled).toBe(false)
+      fireEvent.click(screen.getByTestId('export-submit'))
+      await waitFor(() => expect(exportMatches).toHaveBeenCalledOnce())
+    })
+
+    // Signals reads the counts before the dialog opens, and they stay fresh for 30 seconds.
+    it('reads a cached count again, and is not held by it when that read fails', async () => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 30_000 } }
+      })
+      client.setQueryData(selectorMatchCountsQueryOptions('case-1').queryKey, { s1: 0 })
+      const gate = deferred<Record<string, number>>()
+      matchCounts.mockReturnValue(gate.promise)
+      renderDialog(vi.fn(), ['cap-1'], { selector: SELECTOR, startWithFiles: true }, client)
+      expect(filesRadio().disabled).toBe(true)
+
+      await act(async () => gate.reject(new Error('locked')))
+
+      await waitFor(() => expect(filesRadio().disabled).toBe(false))
+      expect(filesRadio().checked).toBe(true)
+      expect(screen.getByTestId('export-files-matches').textContent).toBe('MatchesCSV')
+      expect(screen.getByTestId<HTMLButtonElement>('export-submit').disabled).toBe(false)
+    })
+
+    it('hides what only a package has, and brings it back with the package', async () => {
+      listCasePins.mockResolvedValue(PINS)
+      preflight.mockResolvedValue({
+        ...PREFLIGHT,
+        deletedCaptures: { status: 'read', count: 2, sites: [{ site: 'a.example', count: 2 }] }
+      })
+      renderDialog(vi.fn(), ['cap-1'], { selector: SELECTOR })
+      const packageOnly = [
+        'export-trusted-time-notice',
+        'export-pinned-wayback',
+        'export-deleted-captures-notice',
+        'export-scope-manifest-note'
+      ]
+      for (const id of packageOnly) expect(await screen.findByTestId(id)).toBeDefined()
+      expect(screen.getAllByRole('switch').length).toBeGreaterThan(0)
+
+      fireEvent.click(screen.getByLabelText(FILES))
+
+      for (const id of packageOnly) expect(screen.queryByTestId(id)).toBeNull()
+      expect(screen.queryByText('Customise contents')).toBeNull()
+      expect(screen.queryByRole('switch')).toBeNull()
+      expect(screen.queryByPlaceholderText(/Disclosure under/)).toBeNull()
+
+      fireEvent.click(screen.getByLabelText(EVIDENCE))
+      for (const id of packageOnly) expect(screen.getByTestId(id)).toBeDefined()
+      expect(screen.queryByTestId('export-files-matches')).toBeNull()
+    })
+
+    it('does not claim that a CSV says it is from a demonstration Case', async () => {
+      getCase.mockResolvedValue({ ...CASE, isDemo: true })
+      renderSelector()
+
+      expect((await screen.findByTestId('export-demo-notice')).textContent).toBe(
+        'Demonstration Case: the Captures it was seeded with are fixture data, not evidence.'
+      )
+    })
+
+    it('saves the matches of its Selector, says the file is no package, and closes', async () => {
+      const onClose = vi.fn()
+      renderSelector(onClose)
+      await screen.findByLabelText('Matches · 4 rows')
+
+      fireEvent.click(screen.getByTestId('export-submit'))
+
+      await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
+      expect(exportMatches).toHaveBeenCalledExactlyOnceWith('case-1', 's1')
+      expect(generateReport).not.toHaveBeenCalled()
+      expect(exportArchive).not.toHaveBeenCalled()
+      const [title, opts] = notifySuccess.mock.calls[0]
+      expect(title).toBe('Saved 1 file')
+      expect(opts.description).toBe(
+        `Not an Evidence Package: no Manifest or Certification. ${CSV_PATH}`
+      )
+      // A sentence is shown whole; a notice cuts any other subtitle to one line.
+      expect(opts.wrap).toBe(true)
+      opts.action.onClick()
+      expect(showItemInFolder).toHaveBeenCalledWith(CSV_PATH)
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+      expect(screen.queryByTestId('export-submit')).toBeNull()
+    })
+
+    it('saves every match for the whole Case', async () => {
+      renderDialog()
+      fireEvent.click(screen.getByLabelText(FILES))
+      fireEvent.click(screen.getByTestId('export-submit'))
+      await waitFor(() =>
+        expect(exportMatches).toHaveBeenCalledExactlyOnceWith('case-1', undefined)
+      )
+    })
+
+    it('returns to the form and says nothing was saved when the save box is closed', async () => {
+      exportMatches.mockResolvedValueOnce({ exported: false })
+      const onClose = vi.fn()
+      renderSelector(onClose)
+
+      fireEvent.click(screen.getByTestId('export-submit'))
+
+      expect((await screen.findByRole('status')).textContent).toBe(
+        'Nothing saved. You closed the save box.'
+      )
+      expect(screen.getByTestId('export-submit').textContent).toBe('Save 1 file')
+      expect(filesRadio().checked).toBe(true)
+      expect(notifySuccess).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+
+      // It is about Files, so it leaves with that choice and is not there on the way back.
+      fireEvent.click(screen.getByLabelText(EVIDENCE))
+      expect(screen.queryByRole('status')).toBeNull()
+      fireEvent.click(screen.getByLabelText(FILES))
+      expect(screen.queryByRole('status')).toBeNull()
+    })
+
+    it('drops the word on a closed save box when the next save fails', async () => {
+      exportMatches
+        .mockResolvedValueOnce({ exported: false })
+        .mockRejectedValueOnce(new Error('disk full'))
+      renderSelector()
+      fireEvent.click(screen.getByTestId('export-submit'))
+      expect(await screen.findByRole('status')).toBeDefined()
+
+      fireEvent.click(screen.getByTestId('export-submit'))
+
+      expect((await screen.findByTestId('export-error')).textContent).toBe('Error: disk full')
+      expect(screen.queryByRole('status')).toBeNull()
+    })
+
+    it('shows a failed write in the dialog, for this choice only, and offers a retry', async () => {
+      exportMatches.mockRejectedValueOnce(new Error('disk full'))
+      const onClose = vi.fn()
+      renderSelector(onClose)
+
+      fireEvent.click(screen.getByTestId('export-submit'))
+
+      expect((await screen.findByTestId('export-error')).textContent).toBe('Error: disk full')
+      expect(screen.getByTestId('export-submit').textContent).toBe('Try again')
+      expect(onClose).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByLabelText(EVIDENCE))
+      expect(screen.queryByTestId('export-error')).toBeNull()
+
+      fireEvent.click(screen.getByLabelText(FILES))
+      fireEvent.click(screen.getByTestId('export-submit'))
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    })
+
+    it('still raises its notice when the dialog was closed during the save', async () => {
+      const gate = deferred<{ exported: boolean; path?: string }>()
+      exportMatches.mockReturnValue(gate.promise)
+      const onClose = vi.fn()
+      const { unmount } = renderSelector(onClose)
+      fireEvent.click(screen.getByTestId('export-submit'))
+      expect(await screen.findByText('Saving 1 file…')).toBeDefined()
+      expect(screen.getByTestId('export-close-note').textContent).toBe(
+        'The export continues if you close this.'
+      )
+      unmount()
+
+      await act(async () => gate.resolve({ exported: true, path: CSV_PATH }))
+
+      await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    // The options an export is asked for with, whether or not Files was looked at first.
+    it.each([
+      [EVIDENCE, FULL_SELECTION, 'Case One_evidence.zip'],
+      [WORKING, WORKING_SELECTION, 'Case One_working_copy.zip']
+    ])('leaves the options of %s as they were', async (choice, selection, outputPath) => {
+      renderSelector()
+      fireEvent.click(screen.getByLabelText(choice))
+      fireEvent.click(screen.getByTestId('export-submit'))
+
+      await waitFor(() => expect(generateReport).toHaveBeenCalledOnce())
+      expect(lastOptions(generateReport)).toEqual({
+        format: 'zip',
+        ...selection,
+        outputPath,
+        captureIds: ['cap-1', 'cap-2']
+      })
+      expect(exportMatches).not.toHaveBeenCalled()
+    })
+
+    it('leaves a Case Archive export as it was', async () => {
+      renderDialog(vi.fn(), undefined, { startWithFiles: true })
+      fireEvent.click(screen.getByLabelText(ARCHIVE))
+      fireEvent.click(screen.getByTestId('export-submit'))
+
+      await waitFor(() =>
+        expect(exportArchive).toHaveBeenCalledExactlyOnceWith('case-1', undefined)
+      )
+      expect(generateReport).not.toHaveBeenCalled()
+      expect(exportMatches).not.toHaveBeenCalled()
     })
   })
 
@@ -1147,6 +1724,128 @@ describe('ExportDialog', () => {
     })
   })
 
+  // What each item of the checklist holds (#1555).
+  describe('the figures beside the items', () => {
+    const PAGES = 'Captures (page archives)'
+    const customise = () => fireEvent.click(screen.getByText('Customise contents'))
+    const tick = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name }))
+    const settled = () => screen.findByText('Whole Case · 3 Captures')
+    // Found by the item's whole accessible name, so text that joined the name would fail here.
+    const detail = (name: string): string | null => {
+      const id = screen.getByRole('checkbox', { name }).getAttribute('aria-describedby')
+      return id === null ? null : (document.getElementById(id)?.textContent ?? `no element ${id}`)
+    }
+    const details = () =>
+      Object.fromEntries(
+        within(screen.getByTestId('export-checklist'))
+          .getAllByRole('checkbox')
+          .map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent ?? '')
+          .map((name) => [name, detail(name)])
+      )
+
+    it('describes each item of an Evidence Package', async () => {
+      renderDialog()
+      await settled()
+      customise()
+
+      expect(details()).toEqual({
+        'Manifest (always the full chain)': 'SHA-256 per Exhibit',
+        Certification: 'HTML · covered by the Package Hash',
+        [PAGES]: 'MHTML · 12 files · 41 MB',
+        Screenshots: 'PNG · 10 files · 9.8 MB',
+        'Operator notes': '3 notes',
+        'Integrity verification': null
+      })
+    })
+
+    // Its screenshots are drawn again for the copy, one for each Capture, so no size is known.
+    it('describes each item of a Working Copy', async () => {
+      renderDialog()
+      await settled()
+      fireEvent.click(screen.getByLabelText(WORKING))
+      customise()
+
+      expect(details()).toEqual({
+        [PAGES]: 'MHTML · 12 files · 41 MB',
+        Screenshots: 'PNG · 11 files',
+        'Operator notes': '3 notes'
+      })
+    })
+
+    it('leaves the pages a Working Copy holds back out of its count, and gives no size', async () => {
+      preflight.mockResolvedValue({
+        ...PREFLIGHT,
+        annotations: { ...NO_ANNOTATIONS, pagesLeftOutCount: 2 }
+      })
+      renderDialog()
+      await settled()
+      customise()
+      expect(detail(PAGES)).toBe('MHTML · 12 files · 41 MB')
+
+      fireEvent.click(screen.getByLabelText(WORKING))
+      expect(detail(PAGES)).toBe('MHTML · 10 files')
+
+      fireEvent.click(screen.getByRole('switch', { name: 'Redactions' }))
+      expect(detail(PAGES)).toBe('MHTML · 12 files · 41 MB')
+    })
+
+    // A signed entry keeps its screenshot in the package whatever the box says (#1986).
+    it('counts the screenshots an Evidence Package keeps with Screenshots off', async () => {
+      renderDialog()
+      await settled()
+      customise()
+      tick('Screenshots')
+
+      expect(detail('Screenshots')).toBe('PNG · 9 files · 8.5 MB')
+    })
+
+    it('says nothing of an item that is left out', async () => {
+      renderDialog()
+      await settled()
+      fireEvent.click(screen.getByLabelText(WORKING))
+      customise()
+      for (const item of [PAGES, 'Screenshots', 'Operator notes']) tick(item)
+
+      expect(details()).toEqual({ [PAGES]: null, Screenshots: null, 'Operator notes': null })
+    })
+
+    it('counts no pin notes when the export leaves the pins out', async () => {
+      renderDialog()
+      await settled()
+      customise()
+      fireEvent.click(screen.getByRole('switch', { name: 'Pins and notes' }))
+      expect(detail('Operator notes')).toBe('1 note')
+
+      fireEvent.click(screen.getByRole('switch', { name: 'Pins and notes' }))
+      expect(detail('Operator notes')).toBe('3 notes')
+      tick('Screenshots')
+      expect(detail('Operator notes')).toBe('1 note')
+    })
+
+    it.each([
+      ['while the preflight is read', () => new Promise(() => {}), 'Counting deleted Captures'],
+      [
+        'when the preflight failed',
+        () => Promise.reject(new Error('manifest unreadable')),
+        'could not count deleted Captures'
+      ]
+    ])('gives no figure %s', async (_when, read, notice) => {
+      preflight.mockImplementation(read)
+      renderDialog()
+      await screen.findByText(notice, { exact: false })
+      customise()
+
+      expect(details()).toEqual({
+        'Manifest (always the full chain)': 'SHA-256 per Exhibit',
+        Certification: 'HTML · covered by the Package Hash',
+        [PAGES]: null,
+        Screenshots: null,
+        'Operator notes': null,
+        'Integrity verification': null
+      })
+    })
+  })
+
   // Focus, Tab and Escape only (#1536). The known answers are the export
   // options: walking the dialog by keyboard must leave them what the preset
   // table says.
@@ -1173,10 +1872,12 @@ describe('ExportDialog', () => {
 
     // Not onto the checked preset radio, its first control: an arrow key
     // there switches the export to a Working Copy.
-    it('moves focus onto the panel when it opens, with the preset group one Tab away', () => {
+    it('moves focus onto the panel when it opens, with Close first and the preset group second', () => {
       renderDialog()
 
       expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Export Case One' }))
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
       fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
       expect(document.activeElement).toBe(screen.getByRole('radio', { name: EVIDENCE }))
     })
@@ -1187,8 +1888,11 @@ describe('ExportDialog', () => {
       const stops = tabStops()
 
       const label = (el: HTMLElement) =>
-        el.tagName === 'INPUT' ? el.getAttribute('type') : el.textContent || el.getAttribute('role')
+        el.tagName === 'INPUT'
+          ? el.getAttribute('type')
+          : el.getAttribute('aria-label') || el.textContent || el.getAttribute('role')
       expect(stops.map(label)).toEqual([
+        'Close',
         'radio',
         'checkbox',
         'Customise contents',
@@ -1199,6 +1903,16 @@ describe('ExportDialog', () => {
         'Export'
       ])
       expect(document.activeElement).toBe(stops[0])
+    })
+
+    it('closes from the button in the header without exporting', () => {
+      const onClose = vi.fn()
+      renderDialog(onClose)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(generateReport).not.toHaveBeenCalled()
     })
 
     it('closes on Escape without exporting', () => {
@@ -1320,15 +2034,7 @@ describe('ExportDialog', () => {
     const FAILED = 'Birdbrain could not count deleted Captures in the Manifest.'
 
     function withDeleted(deletedCaptures: ExportDialogPreflight['deletedCaptures']) {
-      preflight.mockResolvedValue({
-        captureCount: 3,
-        stampedCaptureCount: 1,
-        unstampedCaptureCount: 2,
-        pendingCaptureCount: 1,
-        noneCaptureCount: 1,
-        deletedCaptures,
-        annotations: NO_ANNOTATIONS
-      } satisfies ExportDialogPreflight)
+      preflight.mockResolvedValue({ ...PREFLIGHT, deletedCaptures })
     }
 
     // The notice reads its reading state first; the trusted-time notice shows once the
@@ -1481,12 +2187,10 @@ describe('ExportDialog', () => {
       renderDialog()
 
       const notice = await screen.findByTestId(NOTICE)
-      expect(notice.textContent).toBe('Counting deleted Captures in the Manifest…')
+      expect(notice.textContent).toBe('Counting deleted Captures…')
 
       fireEvent.click(screen.getByLabelText(WORKING))
-      expect(screen.getByTestId(NOTICE).textContent).toBe(
-        'Counting deleted Captures in the Manifest…'
-      )
+      expect(screen.getByTestId(NOTICE).textContent).toBe('Counting deleted Captures…')
     })
 
     it('says the count could not be read when the preflight fails', async () => {
@@ -1506,15 +2210,271 @@ describe('ExportDialog', () => {
       )
     })
 
-    it('says the count could not be read when the Manifest is unreadable', async () => {
-      withDeleted({ status: 'unreadable' })
+    // #2438: the count covers every chain the export carries, and one that cannot be read, or is
+    // missing, leaves no number to show.
+    const GOES_OUT = 'The Manifest goes out whole, as always, so any it holds go out too.'
+    it.each([
+      ['an Evidence Package', EVIDENCE, GOES_OUT],
+      ['a Case Archive', ARCHIVE, GOES_OUT],
+      ['a Working Copy', WORKING, 'A Working Copy holds no Manifest, so any it holds are left out.']
+    ])(
+      'says the count could not be read for %s when a chain is unreadable',
+      async (_, label, rest) => {
+        withDeleted({ status: 'unreadable' })
+        renderDialog()
+
+        // The trusted-time counts still arrive; only this count is missing.
+        await screen.findByTestId('export-trusted-time-notice')
+        fireEvent.click(screen.getByLabelText(label))
+        const notice = screen.getByTestId(NOTICE)
+        expect(notice.textContent).toBe(`${FAILED} ${rest}`)
+        expect(notice.textContent).not.toMatch(/\d/)
+      }
+    )
+
+    // #2438: an entry can be in another member's Manifest or an earlier Case's, so the notice
+    // names all of them. Every test above has the one Manifest, and keeps the sentences of #608.
+    describe('when the export carries several Manifests', () => {
+      function withSeveral(deletedCaptures: ExportDialogPreflight['deletedCaptures']) {
+        preflight.mockResolvedValue({ ...PREFLIGHT, deletedCaptures, carriesOtherManifests: true })
+      }
+      const ONE = {
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'ferrylog.example', count: 1 }]
+      } satisfies ExportDialogPreflight['deletedCaptures']
+      const GROWS =
+        'Nothing in Birdbrain removes these entries: a Manifest only grows. Cancel if this ' +
+        'export should not go out.'
+      const SEVEN_GO_OUT = 'Their addresses, times and hashes go out with this export. Show sites'
+
+      it.each([
+        ['an Evidence Package', EVIDENCE],
+        ['a Case Archive', ARCHIVE]
+      ])('names the Manifests in this export for %s', async (_, label) => {
+        withSeveral(SEVEN)
+        renderDialog()
+
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(label))
+        const notice = screen.getByTestId(NOTICE)
+        expect([...notice.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+          `The Manifests in this export hold entries for 7 deleted Captures. ${SEVEN_GO_OUT}`,
+          GROWS
+        ])
+      })
+
+      it('words one deleted Capture in the singular', async () => {
+        withSeveral(ONE)
+        renderDialog()
+
+        const notice = await settledNotice()
+        expect(notice.querySelector('p')?.textContent).toBe(
+          'The Manifests in this export hold an entry for 1 deleted Capture. Its address, time ' +
+            'and hashes go out with this export. Show site'
+        )
+      })
+
+      it.each([
+        [SEVEN, `entries for 7 deleted Captures, outside this selection. ${SEVEN_GO_OUT}`],
+        [
+          ONE,
+          'an entry for 1 deleted Capture, outside this selection. Its address, time and hashes ' +
+            'go out with this export. Show site'
+        ]
+      ])('names the full Manifests for a selection: $count', async (deletedCaptures, rest) => {
+        withSeveral(deletedCaptures)
+        renderDialog(vi.fn(), ['cap-1'])
+
+        const notice = await settledNotice()
+        expect(notice.querySelector('p')?.textContent).toBe(
+          `The full Manifests in this export hold ${rest}`
+        )
+      })
+
+      it.each([
+        ['an Evidence Package', EVIDENCE],
+        ['a Case Archive', ARCHIVE]
+      ])('names them when the count could not be read for %s', async (_, label) => {
+        withSeveral({ status: 'unreadable' })
+        renderDialog()
+
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(label))
+        expect(screen.getByTestId(NOTICE).textContent).toBe(
+          'Birdbrain could not count deleted Captures in the Manifests in this export. The ' +
+            'Manifests go out whole, as always, so any they hold go out too.'
+        )
+      })
+
+      it('keeps the sentences of a Working Copy, which holds no Manifest', async () => {
+        withSeveral(SEVEN)
+        const { unmount } = renderDialog()
+
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(WORKING))
+        expect(screen.getByTestId(NOTICE).textContent).toBe(
+          'A Working Copy holds no Manifest, so the entries for 7 deleted Captures are left out.'
+        )
+        unmount()
+
+        withSeveral({ status: 'unreadable' })
+        renderDialog()
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(WORKING))
+        expect(screen.getByTestId(NOTICE).textContent).toBe(
+          `${FAILED} A Working Copy holds no Manifest, so any it holds are left out.`
+        )
+      })
+    })
+  })
+
+  // The statement report.html makes in the Operator's name (#2594). The words are literal copies,
+  // which `tests/main/services/export.test.ts` holds the report to as well.
+  describe('Operator statement', () => {
+    const OPERATOR = 'Operator: Riley Quinn — Analyst, Harbour Watch.'
+    const region = { name: 'Operator statement' }
+    const statement = () => screen.findByRole('region', region)
+    const words = (el: HTMLElement) =>
+      [...el.querySelectorAll('p')].map((paragraph) => folded(paragraph.textContent))
+    const expectNone = () => {
+      expect(screen.queryByRole('region', region)).toBeNull()
+      expect(screen.queryByTestId('export-statement-unread')).toBeNull()
+    }
+    const exportEnabled = () => !(screen.getByTestId('export-submit') as HTMLButtonElement).disabled
+    const customise = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Customise contents' }))
+
+    it('shows the words and the Operator the report prints, above Export', async () => {
       renderDialog()
 
-      // The trusted-time counts still arrive; only this count is missing.
-      await screen.findByTestId('export-trusted-time-notice')
-      expect(screen.getByTestId(NOTICE).textContent).toBe(
-        `${FAILED} The Manifest goes out whole, as always, so any it holds go out too.`
+      const shown = await statement()
+      expect(words(shown)).toEqual([STATEMENT_VERIFIED, OPERATOR])
+      expect(shown.querySelector('strong')).toBeNull()
+      expect(
+        shown.compareDocumentPosition(screen.getByTestId('export-submit')) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      // In the footer, so scrolling the form never takes it out of view.
+      expect(screen.getByTestId('export-form-scroll').contains(shown)).toBe(false)
+      expect(generateReport).not.toHaveBeenCalled()
+    })
+
+    it('changes form at once when Integrity verification is switched', async () => {
+      renderDialog()
+      await statement()
+      customise()
+      const switchVerification = () =>
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Integrity verification' }))
+
+      switchVerification()
+      const shown = screen.getByRole('region', region)
+      expect(words(shown)).toEqual([STATEMENT_UNVERIFIED, OPERATOR])
+      expect(folded(shown.querySelector('strong')?.textContent)).toBe(
+        'No verification was run for this export'
       )
+
+      switchVerification()
+      expect(words(screen.getByRole('region', region))[0]).toBe(STATEMENT_VERIFIED)
+    })
+
+    it('says no verification ran for a Case that holds nothing', async () => {
+      preflight.mockResolvedValue({ ...PREFLIGHT, captureCount: 0, holdsExhibits: false })
+      renderDialog()
+
+      expect(words(await statement())[0]).toBe(STATEMENT_UNVERIFIED)
+    })
+
+    it('refers to the run for a Case that holds only committed files', async () => {
+      preflight.mockResolvedValue({ ...PREFLIGHT, captureCount: 0, holdsExhibits: true })
+      renderDialog()
+
+      expect(words(await statement())[0]).toBe(STATEMENT_VERIFIED)
+    })
+
+    it('shows it for a selection', async () => {
+      renderDialog(vi.fn(), ['cap-1'])
+
+      expect(words(await statement())).toEqual([STATEMENT_VERIFIED, OPERATOR])
+      expect(preflight).toHaveBeenCalledWith('case-1', ['cap-1'])
+    })
+
+    it('shows it for a custom Evidence Package', async () => {
+      renderDialog()
+      await statement()
+      customise()
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Screenshots' }))
+
+      expect(screen.getByRole('button', { name: 'Custom selection' })).toBeDefined()
+      expect(words(await statement())).toEqual([STATEMENT_VERIFIED, OPERATOR])
+    })
+
+    it('names the Operator alone when no role or organisation is set', async () => {
+      getSettings.mockResolvedValue({ ...SETTINGS, operatorRole: '', operatorOrganization: '' })
+      renderDialog()
+
+      expect(words(await statement())[1]).toBe('Operator: Riley Quinn.')
+    })
+
+    it('shows none for a Working Copy, a Case Archive or single files, which have no report', async () => {
+      renderDialog()
+      await statement()
+
+      // Each from the Evidence Package, since a Working Copy stays selected behind the other two.
+      for (const name of [WORKING, ARCHIVE, FILES]) {
+        fireEvent.click(screen.getByRole('radio', { name }))
+        expectNone()
+        fireEvent.click(screen.getByRole('radio', { name: EVIDENCE }))
+        expect(words(await statement())[0]).toBe(STATEMENT_VERIFIED)
+      }
+    })
+
+    it.each([
+      ['the preflight', () => preflight],
+      ['the settings', () => getSettings]
+    ])('shows none while %s is read, and leaves Export enabled', async (_name, read) => {
+      read().mockReturnValue(deferred<never>().promise)
+      renderDialog()
+      // The other read has answered once these waits end.
+      await waitFor(() => expect(getSettings).toHaveBeenCalled())
+      await act(async () => {})
+
+      expectNone()
+      expect(exportEnabled()).toBe(true)
+    })
+
+    it.each([
+      ['the preflight', () => preflight],
+      ['the settings', () => getSettings]
+    ])('says it could not be shown when reading %s fails', async (_name, read) => {
+      read().mockRejectedValue(new Error('unreadable'))
+      renderDialog()
+
+      expect((await screen.findByTestId('export-statement-unread')).textContent).toBe(
+        'Birdbrain could not show the Operator statement. The report still makes it in your name.'
+      )
+      expect(screen.queryByRole('region', region)).toBeNull()
+      expect(exportEnabled()).toBe(true)
+
+      // Each from the Evidence Package with the sentence in view: a statement that mounts again
+      // reads the settings again, and shows nothing until that read fails too.
+      for (const name of [WORKING, FILES]) {
+        fireEvent.click(screen.getByRole('radio', { name }))
+        expectNone()
+        fireEvent.click(screen.getByRole('radio', { name: EVIDENCE }))
+        await screen.findByTestId('export-statement-unread')
+      }
+    })
+
+    // The export refuses to start without a name, and says so itself.
+    it('shows none when no Operator name is set', async () => {
+      getSettings.mockResolvedValue({ ...SETTINGS, operatorName: '  ' })
+      renderDialog()
+      await screen.findByTestId('export-trusted-time-notice')
+      await waitFor(() => expect(getSettings).toHaveBeenCalled())
+      await act(async () => {})
+
+      expectNone()
     })
   })
 })

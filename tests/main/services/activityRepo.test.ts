@@ -5,6 +5,12 @@ import { insertCapture, setCaptureVerification } from '@main/services/db/capture
 import { upsertPin } from '@main/services/annotations'
 import { createNote, updateNote } from '@main/services/db/noteRepo'
 import { listRecentActivity } from '@main/services/db/activityRepo'
+import {
+  createSelector,
+  matchSelectorAgainstCaptures,
+  updateSelector
+} from '@main/services/db/selectorRepo'
+import type { MatchOrigin } from '@shared/types'
 import { MAX_RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 
 // The repository timestamps rows with Date.now(), so ordering fixtures set the
@@ -37,6 +43,25 @@ function seedNote(caseId: string, title: string, updatedAt: string): string {
   return note.id
 }
 
+// Matches one new Selector against each given Capture, as a match pass does.
+function seedMatches(caseId: string, captureIds: string[], origin: MatchOrigin = 'create'): string {
+  const selector = createSelector({ caseId, pattern: 'needle', isRegex: false })
+  matchSelectorAgainstCaptures(
+    selector.id,
+    captureIds.map((captureId) => ({ captureId, text: 'a needle, and one more needle' })),
+    origin
+  )
+  return selector.id
+}
+
+function selectorMatchCounts(limit?: number): Record<string, number> {
+  return Object.fromEntries(
+    listRecentActivity(limit).flatMap((e) =>
+      e.kind === 'capture' ? [[e.title, e.selectorMatchCount]] : []
+    )
+  )
+}
+
 interface PlanStep {
   id: number
   parent: number
@@ -64,20 +89,36 @@ function ancestors(plan: PlanStep[], step: PlanStep): string[] {
   return parent ? [parent.detail, ...ancestors(plan, parent)] : []
 }
 
-// What encloses the step that reads `alias` in one source of the union, from the step out to that
-// source. The notes source reads a `c` of its own for a pin's Capture title, so the side is part
-// of the match.
-function enclosing(plan: PlanStep[], side: 'LEFT' | 'RIGHT', alias: string): string[] {
+// The step that reads `alias` in one source of the union, and what encloses it, from the step out
+// to that source. The notes source reads a `c` of its own for a pin's Capture title, so the side
+// is part of the match.
+function readOf(
+  plan: PlanStep[],
+  side: 'LEFT' | 'RIGHT',
+  alias: string
+): { detail: string; enclosing: string[] } {
   const reads = new RegExp(`^(?:SCAN|SEARCH) ${alias}(?: |$)`)
   const found = plan
     .filter(({ detail }) => reads.test(detail))
-    .map((step) => ancestors(plan, step))
-    .filter((details) => details.includes(side))
+    .map((step) => ({ detail: step.detail, enclosing: ancestors(plan, step) }))
+    .filter(({ enclosing }) => enclosing.includes(side))
   if (found.length !== 1) {
     const steps = plan.map(({ detail }) => detail).join('\n')
     throw new Error(`${found.length} steps read ${alias} under ${side}, expected 1:\n${steps}`)
   }
-  return found[0].slice(0, found[0].indexOf(side))
+  const [{ detail, enclosing }] = found
+  return { detail, enclosing: enclosing.slice(0, enclosing.indexOf(side)) }
+}
+
+const SUBQUERY = /^(?:CO-ROUTINE|MATERIALIZE)\b/
+
+// The sorts inside a source's bounded subquery. The outer ORDER BY sorts once under each side too,
+// over at most `limit` rows, and those sorts stay.
+function sortsInsideSources(plan: PlanStep[]): string[] {
+  return plan
+    .filter(({ detail }) => /^USE TEMP B-TREE/.test(detail))
+    .filter((step) => ancestors(plan, step).some((detail) => SUBQUERY.test(detail)))
+    .map(({ detail }) => detail)
 }
 
 describe('activityRepo.listRecentActivity', () => {
@@ -112,9 +153,52 @@ describe('activityRepo.listRecentActivity', () => {
         title: 'Sign in',
         url: 'https://example.com/Sign in',
         occurredAt: '2026-08-01T10:00:00.000Z',
-        lastVerifiedStatus: 'verified'
+        lastVerifiedStatus: 'verified',
+        selectorMatchCount: 0
       }
     ])
+  })
+
+  it('counts the Selectors that matched each Capture, and 0 when none did', () => {
+    const c = createCase({ name: 'Counted' })
+    seedCapture(c.id, 'none', '2026-08-01T10:00:00.000Z')
+    const one = seedCapture(c.id, 'one', '2026-08-01T11:00:00.000Z')
+    const two = seedCapture(c.id, 'two', '2026-08-01T12:00:00.000Z')
+    seedMatches(c.id, [one, two])
+    // A Selector that is off now still matched, as the Capture list's Selector chips show it.
+    updateSelector({ id: seedMatches(c.id, [two]), enabled: false })
+
+    expect(selectorMatchCounts()).toEqual({ none: 0, one: 1, two: 2 })
+  })
+
+  it('counts a match that has no recorded time', () => {
+    const c = createCase({ name: 'Imported' })
+    const captureId = seedCapture(c.id, 'old', '2026-08-01T10:00:00.000Z')
+    seedMatches(c.id, [captureId])
+    getDb().prepare('UPDATE selector_matches SET matched_at = NULL, match_origin = NULL').run()
+
+    expect(selectorMatchCounts()).toEqual({ old: 1 })
+  })
+
+  it('does not list, move or re-date a Capture that a rescan matches', () => {
+    const c = createCase({ name: 'Rescanned' })
+    const old = seedCapture(c.id, 'old', '2026-01-01T10:00:00.000Z')
+    seedCapture(c.id, 'recent', '2026-08-01T10:00:00.000Z')
+    seedNote(c.id, 'latest', '2026-08-02T10:00:00.000Z')
+    const placed = (limit?: number): unknown[] =>
+      listRecentActivity(limit).map((e) => [e.title, e.occurredAt])
+    const before = placed()
+
+    seedMatches(c.id, [old], 'rescan')
+
+    expect(before).toEqual([
+      ['latest', '2026-08-02T10:00:00.000Z'],
+      ['recent', '2026-08-01T10:00:00.000Z'],
+      ['old', '2026-01-01T10:00:00.000Z']
+    ])
+    expect(placed()).toEqual(before)
+    expect(placed(2)).toEqual(before.slice(0, 2))
+    expect(selectorMatchCounts()).toEqual({ recent: 0, old: 1 })
   })
 
   it('names a pin note by its pin and Capture', () => {
@@ -180,6 +264,19 @@ describe('activityRepo.listRecentActivity', () => {
     expect(first.indexOf('bravo')).toBeLessThan(first.indexOf('alpha'))
   })
 
+  it('returns notes of one instant in descending id, cut to the limit in that order', () => {
+    const c = createCase({ name: 'Tied notes' })
+    const ids = Array.from({ length: 8 }, (_, i) =>
+      seedNote(c.id, `note-${i}`, '2026-08-04T12:00:00.000Z')
+    )
+    const descending = ids.sort().reverse()
+    const listed = (limit: number): unknown[] =>
+      listRecentActivity(limit).map((e) => e.kind === 'note' && e.noteId)
+
+    expect(listed(10)).toEqual(descending)
+    expect(listed(4)).toEqual(descending.slice(0, 4))
+  })
+
   it('bounds the result at the requested limit', () => {
     const c = createCase({ name: 'Busy' })
     for (let i = 0; i < 6; i += 1) {
@@ -197,10 +294,33 @@ describe('activityRepo.listRecentActivity', () => {
   // reads the plan: SQLite keeps a source as a subquery of its own only while it has its LIMIT.
   it('bounds each source before the union', () => {
     const plan = recentActivityPlan(3)
-    const boundedSubquery = expect.stringMatching(/^(?:CO-ROUTINE|MATERIALIZE)\b/)
+    const boundedSubquery = expect.stringMatching(SUBQUERY)
 
-    expect(enclosing(plan, 'LEFT', 'c')).toContainEqual(boundedSubquery)
-    expect(enclosing(plan, 'RIGHT', 'n')).toContainEqual(boundedSubquery)
+    expect(readOf(plan, 'LEFT', 'c').enclosing).toContainEqual(boundedSubquery)
+    expect(readOf(plan, 'RIGHT', 'n').enclosing).toContainEqual(boundedSubquery)
+  })
+
+  it('reads each source newest first through its index, without sorting it', () => {
+    const plan = recentActivityPlan(3)
+
+    expect({
+      captures: readOf(plan, 'LEFT', 'c').detail,
+      notes: readOf(plan, 'RIGHT', 'n').detail,
+      sorts: sortsInsideSources(plan)
+    }).toEqual({
+      captures: 'SCAN c USING INDEX idx_captures_created_at',
+      notes: 'SCAN n USING INDEX idx_notes_updated_at',
+      sorts: []
+    })
+  })
+
+  // Inside the bounded subquery, a plan that sorts the source would run the count for more
+  // Captures than fit the limit.
+  it('counts matches only for the Captures that fit the limit', () => {
+    const matches = readOf(recentActivityPlan(3), 'LEFT', 'm')
+
+    expect(matches.detail).toContain('idx_selector_matches_capture (capture_id=?)')
+    expect(matches.enclosing.filter((detail) => SUBQUERY.test(detail))).toEqual([])
   })
 
   it('clamps a limit that arrives out of range rather than trusting it', () => {

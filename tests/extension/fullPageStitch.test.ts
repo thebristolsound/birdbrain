@@ -27,16 +27,38 @@ let scrollY = 0
 const HEADER_H = 60
 let header: HTMLElement | null = null
 let pageHeight = PAGE_H
-// How far short of the place asked for a scroll past the top ends, as smooth scrolling can.
+// How far short of the place asked for a scroll past the top ends, as smooth scrolling can. An
+// instant scroll always arrives.
 let scrollShortBy = 0
 // Called before each frame with its number from 0; answering false fails the frame.
 let onFrame: (frame: number) => boolean = () => true
 let frames = 0
+let frameError = 'Frame failed'
 
 function dispatchAsync(message: unknown): Promise<unknown> {
   return new Promise((resolve) => {
     for (const listener of listeners) listener(message, {}, resolve)
   })
+}
+
+// How long the pauses that dispatchWithoutPauses skipped add up to, in milliseconds.
+let skippedMs = 0
+
+/** The same without the pauses, for a capture that asks for a frame many times. */
+async function dispatchWithoutPauses(message: unknown): Promise<unknown> {
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  skippedMs = 0
+  try {
+    let settled = false
+    const response = dispatchAsync(message).finally(() => (settled = true))
+    while (!settled) {
+      await vi.advanceTimersByTimeAsync(50)
+      skippedMs += 50
+    }
+    return await response
+  } finally {
+    vi.useRealTimers()
+  }
 }
 
 beforeAll(async () => {
@@ -47,7 +69,7 @@ beforeAll(async () => {
         if (message.type !== 'REQUEST_VIEWPORT_CAPTURE') return {}
         return onFrame(frames++)
           ? { dataUrl: `data:image/png;base64,${scrollY}` }
-          : { error: 'Frame failed' }
+          : { error: frameError }
       })
     }
   })
@@ -81,10 +103,12 @@ beforeAll(async () => {
     get: () => pageHeight + (header?.style.position === 'relative' ? HEADER_H : 0)
   })
   // Browser semantics: scroll requests past the end clamp to the last viewport
-  window.scrollTo = ((_x: number, y: number) => {
+  window.scrollTo = ((x: number | ScrollToOptions, atY?: number) => {
+    const y = typeof x === 'object' ? x.top! : atY!
     scrollRequests.push(y)
+    const short = typeof x === 'object' && x.behavior === 'instant' ? 0 : scrollShortBy
     const end = document.documentElement.scrollHeight - VIEWPORT_H
-    scrollY = Math.max(0, Math.min(y - scrollShortBy, end))
+    scrollY = Math.max(0, Math.min(y - short, end))
   }) as typeof window.scrollTo
   window.scrollBy = () => {}
   await import('../../extension/src/content')
@@ -101,6 +125,7 @@ beforeEach(() => {
   header = null
   onFrame = () => true
   frames = 0
+  frameError = 'Frame failed'
 })
 
 describe('full-page stitching geometry', () => {
@@ -165,15 +190,15 @@ describe.each([
 
   it('measures the height from the last slice kept when frames failed before it', async () => {
     pageHeight = 7000
-    // Frames 1 to 3 fail and cost no budget, so the second slice kept is the fifth one asked
-    // for. Its scroll lands at 2700, 100 short of the place its number gives.
+    // Frames 1 to 3 fail and cost no budget, so the second slice kept is the fifth frame asked
+    // for. Its scroll lands at 600, 100 short of the place its number gives.
     scrollShortBy = 100
     onFrame = (frame) => frame === 0 || frame > 3
     expect(await captureWithRoomFor(2)).toEqual({
       screenshot: SCREENSHOT,
-      cut: { reachedHeight: 3400, pageHeight: 7000 }
+      cut: { reachedHeight: 1300, pageHeight: 7000 }
     })
-    expect(canvasDims?.h).toBe(Math.round(3400 * DPR))
+    expect(canvasDims?.h).toBe(Math.round(1300 * DPR))
   })
 
   it('reports no cut when the page got shorter and the last slice kept reached its end', async () => {
@@ -232,6 +257,114 @@ describe.each([
   })
 })
 
+// The worker started this script after an extension reload (#2890), and an earlier copy, cut off in
+// the middle of a scrolling capture, goes on scrolling the page.
+describe('a page that an earlier copy of the script still scrolls', () => {
+  const world = globalThis as { birdbrainStartedLate?: boolean }
+  const places = (): number[] => drawCalls.map((c) => c[5])
+  const WHOLE_PAGE = [0, Math.round(700 * DPR), Math.round(1300 * DPR)]
+  const captureWithRoomFor = (slices: number): Promise<unknown> =>
+    dispatchAsync({ ...FULL_PAGE, maxBytes: BYTES_PER_SLICE * slices })
+  const scrollAway = (): void => {
+    scrollY = Math.min(scrollY + VIEWPORT_H, PAGE_H - VIEWPORT_H)
+  }
+
+  beforeEach(() => {
+    world.birdbrainStartedLate = true
+    return () => {
+      delete world.birdbrainStartedLate
+    }
+  })
+
+  it('is stored whole when the page moves while a frame is taken', async () => {
+    onFrame = (frame) => {
+      if (frame < 2) scrollAway()
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    // Both frames of a moved page were taken again.
+    expect(frames).toBe(5)
+  })
+
+  it('is stored whole when the page moves before a frame is taken', async () => {
+    const scroller = setTimeout(scrollAway, 75)
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    expect(frames).toBe(3)
+    clearTimeout(scroller)
+  })
+
+  it('counts only the slices kept towards the size limit', async () => {
+    onFrame = (frame) => {
+      if (frame === 0) scrollAway()
+      return true
+    }
+
+    expect(await captureWithRoomFor(3)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('leaves the height a header adds out when the second slice is taken again', async () => {
+    header = document.createElement('header')
+    header.style.position = 'fixed'
+    document.body.append(header)
+    onFrame = (frame) => {
+      if (frame === 1) scrollAway()
+      return true
+    }
+
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 1400, pageHeight: PAGE_H }
+    })
+  })
+
+  it('is stored whole on a page that scrolls smoothly', async () => {
+    scrollShortBy = 100
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('is stored whole when the page holds still after 20 moved slices', async () => {
+    onFrame = (frame) => {
+      if (frame < 20) scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    expect(frames).toBe(23)
+  })
+
+  it('takes no slice again in a page where Chrome started the script', async () => {
+    delete world.birdbrainStartedLate
+    onFrame = () => {
+      scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(frames).toBe(3)
+  })
+
+  it('gives up with an error when the page never holds still', async () => {
+    onFrame = () => {
+      scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({
+      error: 'Error: The page kept moving during the capture'
+    })
+    expect(frames).toBe(21)
+    expect(canvasDims).toBeNull()
+  })
+})
+
 // The limit the page script applies when the background's message names none.
 it('keeps a page below the default limit complete', async () => {
   expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
@@ -246,18 +379,102 @@ describe.each([
   it('answers with an error and builds no image', async () => {
     onFrame = () => false
 
-    expect(await dispatchAsync(request)).toEqual({
+    expect(await dispatchWithoutPauses(request)).toEqual({
       error: 'Error: No frame of the full-page screenshot could be taken'
     })
-    expect(frames).toBe(3)
+    expect(frames).toBe(10)
     expect(canvasDims).toBeNull()
     expect(drawCalls).toEqual([])
   })
 
-  it('still answers with the frames taken when only some were refused', async () => {
-    onFrame = (frame) => frame !== 1
+  // As for a Tag or a Quote from the selection bar, which gives the extension no such permission.
+  it('asks only once when the extension may not photograph the tab', async () => {
+    onFrame = () => false
+    frameError = "Error: Either the '<all_urls>' or 'activeTab' permission is required."
 
-    expect(await dispatchAsync(request)).toEqual({ screenshot: SCREENSHOT })
-    expect(drawCalls.map((c) => c[5])).toEqual([0, Math.round(1300 * DPR)])
+    expect(await dispatchWithoutPauses(request)).toEqual({
+      error: 'Error: No frame of the full-page screenshot could be taken'
+    })
+    expect(frames).toBe(1)
+  })
+})
+
+// Chrome refuses a frame above two a second for the whole extension. A refused frame left a blank
+// band in a screenshot that the card called complete.
+describe.each([
+  { route: 'full-page', request: FULL_PAGE },
+  { route: 'scrolling', request: SCROLLING }
+])('some frames refused on the $route route (#2896)', ({ request }) => {
+  const WHOLE_PAGE = [0, Math.round(700 * DPR), Math.round(1300 * DPR)]
+  const places = (): number[] => drawCalls.map((c) => c[5])
+
+  it('takes a refused frame again, and stores the page whole', async () => {
+    onFrame = (frame) => ![1, 2, 4].includes(frame)
+
+    expect(await dispatchWithoutPauses(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    expect(frames).toBe(6)
+  })
+
+  it('takes a frame again when the request itself fails', async () => {
+    onFrame = (frame) => {
+      if (frame === 1) throw new Error('The message port closed before a response was received.')
+      return true
+    }
+
+    expect(await dispatchWithoutPauses(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('waits out three seconds of refusals', async () => {
+    let refusedSince: number | undefined
+    onFrame = (frame) => {
+      if (frame === 0) return true
+      refusedSince ??= skippedMs
+      return skippedMs - refusedSince > 3000
+    }
+
+    expect(await dispatchWithoutPauses(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('counts the tries for each slice on its own', async () => {
+    onFrame = (frame) => frame % 10 === 9
+
+    expect(await dispatchWithoutPauses(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    expect(frames).toBe(30)
+  })
+
+  it('puts the slice in its place when the page scrolled during the pause', async () => {
+    onFrame = (frame) => {
+      if (frame === 1) scrollY = 50
+      return frame !== 1
+    }
+
+    expect(await dispatchWithoutPauses(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('ends the screenshot at a frame that is refused every time, and says so', async () => {
+    // Only the second slice is refused, so going on would find the third.
+    onFrame = (frame) => frame < 1 || frame > 10
+
+    expect(await dispatchWithoutPauses(request)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 700, pageHeight: PAGE_H, frameFailed: true }
+    })
+    expect(frames).toBe(11)
+    expect(canvasDims).toEqual({ w: BITMAP_W, h: BITMAP_H })
+    expect(places()).toEqual([0])
+  })
+
+  it('reports no cut when the page by then ends at the last slice kept', async () => {
+    onFrame = (frame) => {
+      if (frame === 10) pageHeight = 700
+      return frame === 0
+    }
+
+    expect(await dispatchWithoutPauses(request)).toEqual({ screenshot: SCREENSHOT })
   })
 })

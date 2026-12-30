@@ -19,7 +19,7 @@ import { join } from 'path'
 import { readStoredZip } from '@main/services/zipRead'
 import { hostname, tmpdir } from 'os'
 import { pathToFileURL } from 'url'
-import { generateKeyPairSync } from 'crypto'
+import { createHash, generateKeyPairSync } from 'crypto'
 import sharp from 'sharp'
 import type { IpcMainInvokeEvent, Session } from 'electron'
 
@@ -254,6 +254,8 @@ import { createSelector, matchSelectorAgainstCaptures } from '@main/services/db/
 import * as storage from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import * as settings from '@main/services/settings'
+import type { MhtmlPartsProcess } from '@main/services/mhtmlPartsClient'
+import { inProcessMhtmlParts } from '../helpers/inProcessMhtmlParts'
 import { initInstallationId } from '@main/services/installationId'
 import { initServerToken } from '@main/services/serverToken'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
@@ -295,13 +297,20 @@ import {
 } from '@main/services/captureServer'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import { buildPdfMetadataRows } from '@main/services/pdfExport'
+import type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import { buildSyntheticToken } from '../helpers/timestampFixtures'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import type { Persona, PersonaImportResult } from '@shared/types'
-import type { StagingFile, StagingToolReportResult } from '@shared/types'
-import { uploadToStaging, type BoundedRead, type ReportFileHandle } from '@main/services/staging'
+import type { ExhibitToolReportResult, StagingFile, StagingToolReportResult } from '@shared/types'
+import {
+  commitStagedFiles,
+  uploadToStaging,
+  type BoundedRead,
+  type ReportFileHandle
+} from '@main/services/staging'
+import { getExhibit } from '@main/services/db/exhibitRepo'
 import { getStagingFile } from '@main/services/db/stagingRepo'
 
 const fakeEvent = {} as IpcMainInvokeEvent
@@ -315,6 +324,9 @@ const PEER_PUBLIC_KEY = generateKeyPairSync('rsa', {
 
 // Invoke a registered handler by channel. Returns the raw handler result;
 // `handle()`-wrapped channels return `{ ok, data }`, raw ones return the value.
+// `args` is `unknown[]` because typing it per channel would touch every test
+// here, so payloads are not checked against the channel's types: a wrong field
+// name compiles and the handler ignores it. Assert on what a test sends (#885).
 async function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
   const fn = registered.get(channel)
   if (!fn) throw new Error(`No handler registered for ${channel}`)
@@ -332,6 +344,7 @@ function expectOk<T = unknown>(res: { ok: boolean; data?: T; error?: string }): 
 
 let sessionService: SessionService
 let sharingService: SharingService
+let mhtmlParts: MhtmlPartsProcess
 let dbPath = ''
 let caseId = ''
 let captureId = ''
@@ -399,6 +412,7 @@ beforeEach(async () => {
     finishRestore: vi.fn(),
     restartQueue: vi.fn(),
     listJobs: vi.fn(() => []),
+    listBatches: vi.fn(() => []),
     resume: vi.fn(() => ({ resumed: 2 })),
     dismiss: vi.fn(() => ({ dismissed: 1 })),
     cancel: vi.fn(() => ({ cancelled: 3, refused: 1 })),
@@ -428,7 +442,9 @@ beforeEach(async () => {
   }
   sessionService = createSessionService()
   sharingService = new SharingService({ receivedCaptures: captureLifecycle })
+  mhtmlParts = inProcessMhtmlParts()
   registerIpcHandlers({
+    mhtmlParts,
     selectorLifecycle,
     captureLifecycle,
     recaptureService,
@@ -706,6 +722,7 @@ describe('ipcHandlers — captures', () => {
       defaultCaptureStore.resolveAbsolute(mhtmlPath),
       readFileSync(join(__dirname, 'services/fixtures/mhtml-parts.mhtml'))
     )
+    const read = vi.spyOn(mhtmlParts, 'read')
 
     const listing = expectOk<MhtmlPartsListing | null>(
       await invoke(IPC_CHANNELS.CAPTURES_LIST_MHTML_PARTS, cap.id)
@@ -713,6 +730,21 @@ describe('ipcHandlers — captures', () => {
     if (listing?.status !== 'listed') throw new Error(`expected a listing, got ${listing?.status}`)
     expect(listing.totalParts).toBe(6)
     expect(listing.snapshotLocation).toBe('https://example.com/report')
+    // The archive is read through the process handed in at registration, not here (#2183).
+    expect(read.mock.calls.map(([{ storedPath }]) => storedPath)).toEqual([mhtmlPath])
+  })
+
+  it('passes on a refusal to list the parts, and a failure of the process', async () => {
+    const mhtmlPath = join(caseId, 'not-there.mhtml')
+    const { id } = seedCapture({ format: 'mhtml', mhtmlPath })
+    expect(expectOk(await invoke(IPC_CHANNELS.CAPTURES_LIST_MHTML_PARTS, id))).toMatchObject({
+      status: 'refused',
+      refusal: { reason: 'file-missing', path: mhtmlPath }
+    })
+
+    const exited = Object.assign(new Error('process exited'), { code: 'MHTML_PARTS_EXITED' })
+    vi.spyOn(mhtmlParts, 'read').mockRejectedValueOnce(exited)
+    await expect(invoke(IPC_CHANNELS.CAPTURES_LIST_MHTML_PARTS, id)).rejects.toBe(exited)
   })
 
   // #906. The legacy viewer is a <webview> that loads the artefact by file URL, so
@@ -813,13 +845,14 @@ describe('ipcHandlers — captures', () => {
 
       expectOk(await invoke(IPC_CHANNELS.CAPTURES_DOWNLOAD_PDF, cap.id))
 
-      const [capture, , trustedTime] = renderCapturePdf.mock.calls.at(-1) as [
-        Capture,
-        string,
-        TrustedTimeResult
-      ]
+      const [capture, , trustedTime, personaLabel, timeLimit] = renderCapturePdf.mock.calls.at(
+        -1
+      ) as [Capture, string, TrustedTimeResult, string | null, EntryTimeLimit | null]
       expect(capture.trustedTimeStatus).toBe(mirror)
-      return { id: cap.id, rows: buildPdfMetadataRows(capture, trustedTime) }
+      return {
+        id: cap.id,
+        rows: buildPdfMetadataRows(capture, trustedTime, personaLabel, timeLimit)
+      }
     }
 
     // Appends a timestamp entry for CONTENT_HASH, so the manifest answers
@@ -862,6 +895,40 @@ describe('ipcHandlers — captures', () => {
       expect(trustedTimeRow(rows)).toContain('RFC 3161 token retained')
       expect(trustedTimeRow(rows)).toContain('tsa.example.net')
       expect(trustedTimeRow(rows)).toContain('2026-04-05T12:00:04.000Z')
+    })
+
+    // #543: a missing chain holds no token and no Persona. One that is there and cannot be read,
+    // here a directory at its path, stops the export with a plain message.
+    it('writes the PDF for a case with no chain file', async () => {
+      rmSync(join(storage.getStorageRoot(), caseId, 'manifest.jsonl'))
+
+      const { rows } = await exportPdfCover('none')
+
+      expect(trustedTimeRow(rows)).toBe(
+        'Local clock only: no RFC 3161 token is retained for this capture'
+      )
+      expect(rows.map(([label]) => label)).not.toContain('Persona')
+    })
+
+    it("writes no PDF and says why when this installation's own chain cannot be read", async () => {
+      const chain = join(storage.getStorageRoot(), caseId, 'manifest.jsonl')
+      rmSync(chain)
+      mkdirSync(chain)
+      const cap = seedCapture({ format: 'mhtml', hash: CONTENT_HASH })
+      writeFileSync(defaultCaptureStore.artifactPaths(caseId, cap.id, 'mhtml').abs, 'mhtml-bytes')
+      const filePath = join(userDataPath, 'unreadable.pdf')
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+      renderCapturePdf.mockClear()
+
+      expect(await invoke(IPC_CHANNELS.CAPTURES_DOWNLOAD_PDF, cap.id)).toEqual({
+        ok: false,
+        code: 'PDF_PERSONA_UNREADABLE',
+        error:
+          "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
+          'tell whether this Capture was taken under a Persona.'
+      })
+      expect(renderCapturePdf).not.toHaveBeenCalled()
+      expect(existsSync(filePath)).toBe(false)
     })
 
     // #520: the other half of the constraint. Reading the axis from the manifest
@@ -1121,6 +1188,7 @@ describe('ipcHandlers — captures', () => {
       .mockRejectedValueOnce(fault)
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: { ...createCaptureLifecycle({ selectorLifecycle }), delete: remove },
       recaptureService,
@@ -1413,6 +1481,85 @@ describe('ipcHandlers — tool report of a pooled file', () => {
     expect(readFileSync(join(storage.getStorageRoot(), row.path))).toEqual(
       fixture('maigret-0.6.7-ndjson.json')
     )
+  })
+})
+
+// exhibits:readToolReport (#2299): the same file once it is committed, checked against its entry.
+describe('ipcHandlers — tool report of a committed file', () => {
+  const FIXTURES = join(__dirname, '../../src/packages/tool-report/tests/fixtures')
+  const FORUM = 'https://forum.example/members/fixture_handle_01'
+  const CODE = 'https://code.example/fixture_handle_01'
+  const PHOTOS = 'https://photos.example/u/fixture_handle_01'
+  const identifier = 'fixture_handle_01'
+
+  beforeEach(() => settings.updateSettings({ operatorName: 'Test Operator' }))
+
+  async function commit(name: string, fixture: string): Promise<string> {
+    const source = join(userDataPath, name)
+    copyFileSync(join(FIXTURES, fixture), source)
+    const [row] = await uploadToStaging(caseId, [source])
+    const { outcomes } = await commitStagedFiles(caseId, [row.id])
+    if (outcomes[0].status !== 'committed') throw new Error('commit failed')
+    return outcomes[0].exhibitId
+  }
+
+  const readReport = async (exhibitId: unknown): Promise<ExhibitToolReportResult> =>
+    expectOk(await invoke(IPC_CHANNELS.EXHIBITS_READ_TOOL_REPORT, caseId, exhibitId))
+
+  // Known-answer test through the channel, with the records written out by hand.
+  it('reads a committed Maigret and a committed Sherlock report into their three records', async () => {
+    const maigret = await commit('report.json', 'maigret-0.6.7-ndjson.json')
+    const sherlock = await commit('fixture_handle_01.csv', 'sherlock-0.16.2.csv')
+
+    expect(await readReport(maigret)).toEqual({
+      status: 'report',
+      report: {
+        ok: true,
+        adapter: { id: 'maigret-ndjson', version: 1, tool: 'Maigret', identifierKind: 'handle' },
+        records: [
+          { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
+          { site: 'ExampleCode', address: CODE, identifier, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+        ]
+      }
+    })
+    expect(await readReport(sherlock)).toEqual({
+      status: 'report',
+      report: {
+        ok: true,
+        adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+        records: [
+          { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
+          { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+        ]
+      }
+    })
+  })
+
+  it('writes no Manifest Entry and no Derived File', async () => {
+    const exhibitId = await commit('report.json', 'maigret-0.6.7-ndjson.json')
+    const caseDir = join(storage.getStorageRoot(), caseId)
+    const state = () => ({
+      manifest: readFileSync(join(caseDir, MANIFEST_FILENAME), 'utf-8'),
+      derived: getDb().prepare('SELECT * FROM derived_files').all(),
+      files: readdirSync(caseDir, { recursive: true }).sort()
+    })
+    const before = state()
+
+    expect(await readReport(exhibitId)).toMatchObject({ status: 'report', report: { ok: true } })
+
+    expect(state()).toEqual(before)
+    expect(toolReport.encode).not.toHaveBeenCalled()
+  })
+
+  it('refuses changed bytes before anything is parsed', async () => {
+    const exhibitId = await commit('report.json', 'maigret-0.6.7-ndjson.json')
+    const { path } = getExhibit(exhibitId)!
+    copyFileSync(join(FIXTURES, 'sherlock-0.16.2.csv'), join(storage.getStorageRoot(), path!))
+
+    expect(await readReport(exhibitId)).toEqual({ status: 'refused', reason: 'changed' })
+    expect(toolReport.read).not.toHaveBeenCalled()
   })
 })
 
@@ -1781,7 +1928,7 @@ describe('ipcHandlers — tags', () => {
   // branches on either code is reading this handler, not the service.
   it('applies, reads and removes a note tag, and reports both failure paths', async () => {
     const note = expectOk<{ id: string }>(
-      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, content: 'wire transfer to Meridian' })
+      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, body: 'wire transfer to Meridian' })
     )
 
     const applied = expectOk<{ tag: { id: string; name: string }; captureId?: string }>(
@@ -1823,7 +1970,7 @@ describe('ipcHandlers — tags', () => {
     const note = expectOk<{ id: string }>(
       await invoke(IPC_CHANNELS.NOTES_CREATE, {
         caseId,
-        content: 'on this page',
+        body: 'on this page',
         anchor: JSON.stringify({ kind: 'capture', captureId })
       })
     )
@@ -2036,17 +2183,24 @@ describe('ipcHandlers — selectors', () => {
 
 describe('ipcHandlers — notes', () => {
   it('creates, updates, lists, counts, searches and deletes notes', async () => {
-    const note = expectOk<{ id: string }>(
-      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, content: 'a finding about foxes' })
+    const note = expectOk<{ id: string; body: string }>(
+      await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, body: 'a finding about foxes' })
     )
-    expectOk(await invoke(IPC_CHANNELS.NOTES_UPDATE, { id: note.id, content: 'updated finding' }))
+    expect(note.body).toBe('a finding about foxes')
+    expectOk(await invoke(IPC_CHANNELS.NOTES_UPDATE, { id: note.id, body: 'updated finding' }))
 
     expect(expectOk<{ id: string }[]>(await invoke(IPC_CHANNELS.NOTES_LIST, caseId))).toHaveLength(
       1
     )
-    expect(expectOk(await invoke(IPC_CHANNELS.NOTES_GET, note.id))).toBeDefined()
+    expect(expectOk<{ body: string }>(await invoke(IPC_CHANNELS.NOTES_GET, note.id)).body).toBe(
+      'updated finding'
+    )
     expect(expectOk<number>(await invoke(IPC_CHANNELS.NOTES_COUNT, caseId))).toBe(1)
-    expect(expectOk(await invoke(IPC_CHANNELS.NOTES_SEARCH, caseId, 'finding'))).toBeDefined()
+    expect(
+      expectOk<{ id: string }[]>(await invoke(IPC_CHANNELS.NOTES_SEARCH, caseId, 'finding')).map(
+        (n) => n.id
+      )
+    ).toEqual([note.id])
     // #1590: a domain is searched as a phrase rather than rejected as syntax.
     const domain = expectOk<{ id: string }>(
       await invoke(IPC_CHANNELS.NOTES_CREATE, { caseId, body: 'registrant of example.com' })
@@ -2267,8 +2421,28 @@ describe('ipcHandlers — settings', () => {
     expect(identity.installationId).toBeTruthy()
     expect(identity.operatorName).toBe('Agent Smith')
 
+    // A reset checks the default folder against the one in use (#2338). The default is set once
+    // for the process, so here it is an earlier test's folder; make it the one in use, as it is
+    // in an app that never changed it.
+    storage.initStorage(settings.getDefaultSettings().storagePath)
     const reset = expectOk<{ operatorName?: string }>(await invoke(IPC_CHANNELS.SETTINGS_RESET))
     expect(reset).toBeDefined()
+  })
+
+  it('refuses a storage folder without the Case folders, and saves nothing (#2338)', async () => {
+    const empty = join(userDataPath, 'empty')
+    mkdirSync(empty)
+    const before = expectOk<{ storagePath: string }>(await invoke(IPC_CHANNELS.SETTINGS_GET))
+    const refused = await invoke(IPC_CHANNELS.SETTINGS_UPDATE, {
+      storagePath: empty,
+      operatorName: 'Someone else'
+    })
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'STORAGE_FOLDER_INCOMPLETE',
+      error: expect.stringContaining(`(${caseId}): not in the new folder`)
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.SETTINGS_GET))).toEqual(before)
   })
 
   it('reports a refused settings edit as a structured failure (#1522)', async () => {
@@ -2319,6 +2493,7 @@ describe('ipcHandlers — settings', () => {
     })
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2356,6 +2531,7 @@ describe('ipcHandlers — settings', () => {
     })
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2395,6 +2571,7 @@ describe('ipcHandlers — settings', () => {
     function registerWithHeldWork(processPendingTimestamps: () => Promise<unknown>): void {
       const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
       registerIpcHandlers({
+        mhtmlParts,
         selectorLifecycle,
         captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
         recaptureService,
@@ -2485,6 +2662,7 @@ describe('ipcHandlers — deep links', () => {
 
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2508,6 +2686,7 @@ describe('ipcHandlers — unsaved notes', () => {
     const noteSaves = { reportUnsaved: vi.fn(), answerSave: vi.fn() }
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2568,12 +2747,12 @@ describe('ipcHandlers — export', () => {
 
     // Cancelled dialog → no report generated, and the result reports canceled.
     const canceled = expectOk<{ canceled: boolean; filePath?: string }>(
-      await invoke(IPC_CHANNELS.EXPORT_GENERATE, caseId, { format: 'html' })
+      await invoke(IPC_CHANNELS.EXPORT_GENERATE, caseId, { format: 'zip' })
     )
     expect(canceled).toEqual({ canceled: true })
     expect(generateReport).not.toHaveBeenCalled()
 
-    const target = join(userDataPath, 'report.html')
+    const target = join(userDataPath, 'evidence.zip')
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
     generateReport.mockResolvedValue(undefined)
     const done = expectOk<{ canceled: boolean; filePath?: string }>(
@@ -2740,6 +2919,54 @@ describe('ipcHandlers — export', () => {
     expect(res.ok).toBe(false)
     expect(res.code).toBe('FORBIDDEN_PATH')
     expect(showItemInFolder).not.toHaveBeenCalled()
+  })
+})
+
+describe('ipcHandlers — a saved copy of an Exhibit (#1194)', () => {
+  it('can be revealed and never opened, and the stored original can be neither', async () => {
+    const stored = 'stored-bytes'
+    const cap = seedCapture({
+      format: 'mhtml',
+      hash: createHash('sha256').update(stored).digest('hex'),
+      mhtmlPath: 'pending'
+    })
+    const original = defaultCaptureStore.artifactPaths(caseId, cap.id, 'mhtml')
+    writeFileSync(original.abs, stored)
+    getDb().prepare('UPDATE exhibits SET path = ? WHERE id = ?').run(original.rel, cap.id)
+
+    const target = join(userDataPath, 'copy.mhtml')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+    expect(expectOk(await invoke(IPC_CHANNELS.EXHIBITS_SAVE_COPY, caseId, cap.id))).toBe(target)
+    expect(readFileSync(target, 'utf-8')).toBe(stored)
+
+    expectOk(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, target))
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(target)
+    const forbidden = { ok: false, error: 'Path not permitted', code: 'FORBIDDEN_PATH' }
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, target)).toEqual(forbidden)
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, original.abs)).toEqual(forbidden)
+    expect(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, original.abs)).toEqual(forbidden)
+    expect(openPath).not.toHaveBeenCalled()
+    expect(showItemInFolder).toHaveBeenCalledOnce()
+  })
+})
+
+describe('ipcHandlers — a saved CSV of Selector matches', () => {
+  it('can be revealed and never opened', async () => {
+    const target = join(userDataPath, 'matches.csv')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+    expect(expectOk(await invoke(IPC_CHANNELS.SELECTORS_EXPORT_MATCHES, caseId))).toEqual({
+      exported: true,
+      path: target
+    })
+
+    expectOk(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, target))
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(target)
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, target)).toEqual({
+      ok: false,
+      error: 'Path not permitted',
+      code: 'FORBIDDEN_PATH'
+    })
+    expect(openPath).not.toHaveBeenCalled()
   })
 })
 
@@ -4675,6 +4902,7 @@ describe('ipcHandlers — personas (#1497)', () => {
       return () => order.push(`release ${id}`)
     })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -4803,6 +5031,24 @@ describe('ipcHandlers — personas (#1497)', () => {
     describePersona.mockRejectedValueOnce(new Error('store locked'))
     await expect(invoke(IPC_CHANNELS.PERSONAS_DESCRIBE, 'p-1')).rejects.toThrow('store locked')
   })
+
+  // #2637: the database's folder is the one BIRDBRAIN_USER_DATA names, not the session folders'.
+  it('lists a kept sign-in only while the database is beside the session folders', async () => {
+    const personaId = '11111111-1111-4111-8111-111111111111'
+    const partition = join(userDataPath, 'Partitions', `persona-${personaId}`)
+    mkdirSync(partition, { recursive: true })
+    writeFileSync(join(partition, 'Cookies'), 'not a database')
+    try {
+      expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_KEPT_SIGN_INS))).toEqual([
+        { personaId, lastUsedAt: null }
+      ])
+      vi.stubEnv('BIRDBRAIN_USER_DATA', join(userDataPath, 'elsewhere'))
+      expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_KEPT_SIGN_INS))).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(partition, { recursive: true, force: true })
+    }
+  })
 })
 
 // #1833: a Persona delete is refused only before anything changes, and from that turn until it
@@ -4863,13 +5109,17 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
       sessionDataPath: userDataPath,
       readSettings: () => ({ operatorName: 'Matt', egress: { kind: 'direct' } }),
       saveVersion: () => {},
-      launch: (request) => launchBrowser(request, { spawn: fakeBrowser().spawn }),
+      launch: (request) => {
+        const { spawn, readCommandLine } = fakeBrowser()
+        return launchBrowser(request, { spawn, readCommandLine })
+      },
       prepareEgress: (setting, label) =>
         prepareEgressChecks(setting, label, { connect: async () => {} }),
       subscribeEgressChange: () => () => {}
     })
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService: recapture,
@@ -5083,6 +5333,7 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
       unmuteNetwork: () => {}
     })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle: createSelectorLifecycle({ emitRematched: vi.fn() }),
       captureLifecycle: createCaptureLifecycle({
         selectorLifecycle: createSelectorLifecycle({ emitRematched: vi.fn() })

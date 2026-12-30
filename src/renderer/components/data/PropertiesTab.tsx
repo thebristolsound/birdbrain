@@ -1,5 +1,6 @@
 import type { Capture, InventoryRow } from '@shared/types'
 import {
+  canSaveCopy,
   exhibitLabel,
   formatBytes,
   UNNUMBERED_NO_OPERATOR
@@ -11,13 +12,15 @@ interface PropertiesTabProps {
   rows: InventoryRow[]
   // The Capture row for a Capture Exhibit, for the Collector fields.
   capture?: Capture
-  // Why a pooled file no adapter recognized was not read as a tool report (#2443).
+  // Why a file with no Tool report tab was not read as one (#2443, #2299).
   toolReport?: string
   // The inline route for the menu's Copy SHA-256 and Copy relative path
   // (#1151): a copy button beside each. The SHA-256 goes through
   // onCopyDigest, so an empty or malformed digest is not announced as copied.
   onCopy?: (value: string, label: string) => void
   onCopyDigest?: (value: string, label: string) => void
+  // The inline route for the menu's Save a copy (#1194), beside the path of the file it copies.
+  onSaveCopy?: (exhibitId: string) => void
 }
 
 interface Prop {
@@ -42,6 +45,7 @@ export function propertiesFor(
   const props: Prop[] = []
   if (row.entity === 'exhibit') {
     props.push({ label: 'Kind', value: kindSingular(row.kind) })
+    if (toolReport) props.push({ label: 'Tool report', value: toolReport })
     props.push({ label: 'Origin', value: row.origin })
     props.push({
       label: 'Exhibit Number',
@@ -110,7 +114,8 @@ export function PropertiesTab({
   capture,
   toolReport,
   onCopy,
-  onCopyDigest
+  onCopyDigest,
+  onSaveCopy
 }: PropertiesTabProps) {
   return (
     <dl
@@ -138,6 +143,17 @@ export function PropertiesTab({
                   data-testid={`copy-${prop.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                 >
                   Copy
+                </button>
+              )}
+              {prop.label === 'Relative path' && onSaveCopy && row.entity !== 'staged-file' && (
+                <button
+                  type="button"
+                  className="ml-2 rounded px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent-subtle disabled:pointer-events-none disabled:opacity-40"
+                  disabled={!canSaveCopy(row)}
+                  onClick={() => onSaveCopy(row.id)}
+                  data-testid="save-copy"
+                >
+                  Save a copy…
                 </button>
               )}
             </dd>

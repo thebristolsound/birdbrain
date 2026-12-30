@@ -296,7 +296,8 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
         ...tab,
         firstRequest: state.recording?.fromFirstRequest() ?? false,
         ...(refusal ? { refusal } : {}),
-        ...(matchesNow ? { matchesNow } : {})
+        ...(matchesNow ? { matchesNow } : {}),
+        ...(checks?.notChecked(tab.targetId) ? { notChecked: true } : {})
       }
     })
   }

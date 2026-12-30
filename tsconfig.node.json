@@ -22,7 +22,9 @@
     // fails now rather than the next time someone regenerates the fixture.
     "scripts/demo-fixture/**/*.ts",
     // The retrieval evaluation generator is the same kind of code, for the same reason.
-    "scripts/retrieval-eval/**/*.ts"
+    "scripts/retrieval-eval/**/*.ts",
+    // So is the investigation engine's evaluation.
+    "scripts/engine-eval/**/*.ts"
   ],
   "exclude": ["src/packages/**/tests/**"]
 }

@@ -8,10 +8,10 @@ import { caseOfPinned, PINS } from '@main/services/db/pinNoteRepo'
 // spans captures, notes and cases, so it fits no single-aggregate repo;
 // diagnosticsRepo is the precedent for a read-only module of this shape.
 //
-// Capture and note events only. Hits stayed out because `selector_matches`
-// carried no timestamp (maintainer ruling 2026-08-20, #403). Its `matched_at`
-// (#1069) is NULL on every row from before migration 46, and how hits enter the
-// feed is #675's to rule.
+// Capture and note events only. Selector matches are a count on their Capture's
+// row, never events of their own (maintainer ruling 2026-12-29, #675): the count
+// includes rows whose `matched_at` is NULL, and a rescan that matches an old
+// Capture does not bring that Capture back as new activity.
 
 interface ActivityRow {
   kind: 'capture' | 'note'
@@ -26,6 +26,8 @@ interface ActivityRow {
   pin_capture_title: string | null
   ts: string
   last_verified_status: string | null
+  // Null on a note row, which has no matches.
+  selector_match_count: number | null
 }
 
 // Each source is bounded and ordered before the union, so SQLite never sorts
@@ -33,8 +35,15 @@ interface ActivityRow {
 // ORDER BY breaks ties on id so a page of same-second events is stable across
 // calls — two captures written in the same second must not swap places on a
 // refetch.
+//
+// The match count sits outside the captures source's LIMIT, so it runs once per
+// Capture that fits the limit, whatever plan SQLite picks. Inside, a plan that
+// sorts the source would run it for more Captures than that.
 const RECENT_ACTIVITY_SQL = `
-  SELECT * FROM (
+  SELECT
+    r.*,
+    (SELECT COUNT(*) FROM selector_matches m WHERE m.capture_id = r.id) AS selector_match_count
+  FROM (
     SELECT
       'capture' AS kind,
       c.id AS id,
@@ -52,9 +61,9 @@ const RECENT_ACTIVITY_SQL = `
     WHERE cs.archived = 0
     ORDER BY c.created_at DESC, c.id DESC
     LIMIT :limit
-  )
+  ) r
   UNION ALL
-  SELECT * FROM (
+  SELECT *, NULL AS selector_match_count FROM (
     SELECT
       'note' AS kind,
       n.id AS id,
@@ -123,7 +132,8 @@ function toEvent(row: ActivityRow): RecentActivityEvent {
     kind: 'capture',
     captureId: row.id,
     url: row.url ?? '',
-    lastVerifiedStatus: toVerifiedStatus(row.last_verified_status)
+    lastVerifiedStatus: toVerifiedStatus(row.last_verified_status),
+    selectorMatchCount: row.selector_match_count ?? 0
   }
 }
 

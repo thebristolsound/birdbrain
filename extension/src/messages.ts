@@ -52,10 +52,13 @@ export type SelectionActionKind = 'selector' | 'tag' | 'quote'
 export interface SelectionActionRequest {
   type: 'SELECTION_ACTION'
   action: SelectionActionKind
-  /** The selected passage, whitespace collapsed: what a Selector and a Tag derive from. */
+  /**
+   * For a Selector, the value the confirm step showed, which is stored as it is (#824). Otherwise
+   * the selected passage, whitespace collapsed: what a Tag derives from.
+   */
   text: string
   /**
-   * The same passage with its line breaks kept, from `selectionQuoteText`: a
+   * The selected passage with its line breaks kept, from `selectionQuoteText`: a
    * Quote's body (#1003). The background trims both fields and refuses a Quote
    * whose `rawText` then fails `isQuoteTextOf(rawText, text)`.
    */
@@ -108,6 +111,6 @@ export interface ManualCaptureResponse {
    * may not refuse this URL, and the worker declines to guess.
    */
   notReady: boolean
-  /** Nothing was sent because a capture of this tab was already running (#963). */
+  /** Nothing was sent because a capture, Tag or Quote in this tab was already running (#963). */
   alreadyRunning?: true
 }

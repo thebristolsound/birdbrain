@@ -78,7 +78,7 @@ describe('JoinCaseCard', () => {
   it.each([
     ['invite-expired', 'This invite has expired', 'Paste another'],
     ['invite-reused', 'This invite was already used', 'Paste another'],
-    ['owner-unreachable', 'Alex is not online', 'Try again'],
+    ['owner-unreachable', 'Could not reach Alex', 'Try again'],
     ['invite-unknown', 'This invite no longer works', 'Paste another'],
     ['relay-unreachable', 'Cannot reach the relay', 'Retry'],
     ['sharing-unavailable', 'Sharing is not available on this computer', 'Close'],

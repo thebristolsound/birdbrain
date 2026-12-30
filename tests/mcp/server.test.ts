@@ -19,22 +19,39 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import Database from 'better-sqlite3'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
-import { getExhibit } from '@main/services/db/exhibitRepo'
-import { resetInstallationId } from '@main/services/installationId'
-import { resetSigningKey } from '@main/services/signingKey'
+import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
+import { deleteRow } from '@main/services/db/dbAdmin'
+import { deleteExhibit, getExhibit } from '@main/services/db/exhibitRepo'
+import { listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
+import { insertExtractedData } from '@main/services/db/extractedDataRepo'
+import { createNote, getNote, updateNote } from '@main/services/db/noteRepo'
+import { upsertPinOf } from '@main/services/annotations'
+import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
+import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import { initSigningKey, resetSigningKey } from '@main/services/signingKey'
 import { getStorageRoot } from '@main/services/storage'
 import { createBirdbrainServer } from '../../src/mcp/server'
 import { MAX_IMAGE_BYTES, page, storedFilePath } from '../../src/mcp/results'
+import { WITHHELD_RULE } from '../../src/mcp/withheld'
 import { startReadOnly, withReadConnection } from '../../src/mcp/session'
 import { readCaseRevision } from '@main/services/caseRevision'
 import { getCaseInventory } from '@main/services/exhibits'
+import { IMPORT_ID_MAP_FILENAME } from '@shared/constants'
 import type { CaseInventory, InventoryExhibitRow } from '@shared/types'
 import {
+  MARKERS,
   MCP_MHTML_BODY,
   MCP_PAGE_TEXT,
   MCP_TEXT_FILE,
+  clearWithheld,
+  mention,
+  paragraph,
   seedCaseAwaitingRenumber,
+  seedMarkedExhibits,
   seedMcpUserData,
+  withhold,
+  writeUserData,
+  type MarkedExhibits,
   type McpCase
 } from '../helpers/mcpCase'
 
@@ -221,13 +238,18 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
     )
     expect(description('recent_activity')).toBe(
       'The most recent Captures and Note edits across the Cases that are not archived, ' +
-        'newest first.'
+        'newest first. A Capture carries selectorMatchCount, the number of Selectors that ' +
+        'matched it, unless it is withheld from analysis.'
     )
     expect(description('get_capture')).toBe(
       "One Capture's acquisition record (headers, TLS chain, operator, tool versions, " +
         'manifest position), Tags, matching selectors, favourite, annotations and pinned ' +
         'Wayback snapshots. Notes and extracted data have their own tools. Page content is ' +
-        'read with get_capture_text, get_capture_html and get_capture_screenshot.'
+        `read with get_capture_text, get_capture_html and get_capture_screenshot. ${WITHHELD_RULE}`
+    )
+    expect(description('get_capture_screenshot')).toBe(
+      "A Capture's stored screenshot as an image. It can show only part of the page. One " +
+        `too large to return inline comes back as its size and path on disk. ${WITHHELD_RULE}`
     )
     expect(description('get_manifest')).toContain(
       'its entries, the chain verdict and the key that applies to each segment. No ' +
@@ -387,22 +409,37 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
   })
 
   it('reads Notes, their mentions and backlinks', async () => {
-    const { caseId, captureId, noteId } = fixture
+    const { caseId, captureId, noteId, document } = fixture
     const notes = await data<Array<Record<string, unknown>>>('list_notes', { caseId })
-    expect(notes).toEqual([expect.objectContaining({ id: noteId, body: 'Seen on @Page' })])
+    expect(notes).toEqual([
+      expect.objectContaining({ id: noteId, body: 'Seen on @Page and in @old.pdf' })
+    ])
     expect(notes[0]).not.toHaveProperty('bodyDoc')
 
     expect(await data('get_note', { noteId })).toMatchObject({
       tags: [],
-      references: [expect.objectContaining({ targetType: 'capture', targetId: captureId })]
+      references: [
+        expect.objectContaining({ targetType: 'capture', targetId: captureId }),
+        // Named by the file's own name, not the label the note stored.
+        expect.objectContaining({
+          targetType: 'exhibit',
+          targetId: document.id,
+          label: 'statement.pdf',
+          resolved: true
+        })
+      ]
     })
     expect((await call('get_note', { noteId: 'nope' })).isError).toBe(true)
     expect(await data('search_notes', { caseId, query: 'Seen' })).toHaveLength(1)
     expect(
       await data('note_backlinks', { caseId, targetType: 'capture', targetId: captureId })
     ).toEqual([expect.objectContaining({ noteId })])
+    expect(
+      await data('note_backlinks', { caseId, targetType: 'exhibit', targetId: document.id })
+    ).toEqual([expect.objectContaining({ noteId })])
     expect(await data('note_graph', { caseId })).toEqual([
-      expect.objectContaining({ noteId, targetId: captureId })
+      expect.objectContaining({ noteId, targetId: captureId }),
+      expect.objectContaining({ noteId, targetId: document.id })
     ])
   })
 
@@ -644,4 +681,634 @@ describe('Birdbrain MCP server inventory and the operator name (#2270)', () => {
       expect(row?.unnumberedReason).toBe(reason)
     })
   }
+})
+
+// An Exhibit Withheld from analysis is listed with its mark and gives none of its content, nor a
+// value drawn from it (#1827). Four Exhibits of the fixture are withheld, and three more Captures
+// hold no flag, a cleared one and another member's.
+describe('Birdbrain MCP server and Exhibits withheld from analysis (#1827)', () => {
+  let tempDir: string
+  let fixture: McpCase
+  let manifestBefore: unknown
+  let open: string
+  let cleared: string
+  let teammate: string
+  let withheldIds: string[]
+  const { call, data, start, stop } = mcpClient()
+  type Row = Record<string, unknown> & { id: string }
+
+  const addCapture = (caseId: string, name: string): string =>
+    insertCapture({
+      caseId,
+      url: `https://${name}.example.com/`,
+      title: `The ${name} page`,
+      hash: createHash('sha256').update(name).digest('hex'),
+      timestamp: '2026-04-05T12:40:00.000Z',
+      textContent: `extracted on the ${name} page`
+    }).id
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-mcp-withheld-'))
+    fixture = await seedMcpUserData(tempDir)
+    const { caseId, captureId, mhtmlCaptureId, image, textFileId } = fixture
+    await start(tempDir)
+    await writeUserData(tempDir, () => {
+      open = addCapture(caseId, 'open')
+      cleared = addCapture(caseId, 'cleared')
+      teammate = addCapture(caseId, 'teammate')
+      const shared = [{ category: 'email', subcategory: 'address', value: 'both@example.com' }]
+      insertExtractedData(captureId, caseId, 'https://example.com/page', [
+        ...shared,
+        { category: 'crypto', subcategory: 'bitcoin', value: 'bc1only' }
+      ])
+      insertExtractedData(open, caseId, 'https://open.example.com/', shared)
+    })
+    manifestBefore = await data('get_manifest', { caseId })
+    withheldIds = [captureId, mhtmlCaptureId, image.id, textFileId, teammate]
+    await writeUserData(tempDir, () => {
+      for (const id of [captureId, mhtmlCaptureId, image.id, textFileId]) withhold(caseId, id)
+      withhold(caseId, teammate, {
+        authorInstallationId: 'member-b',
+        holderInstallationId: 'member-b'
+      })
+      clearWithheld(withhold(caseId, cleared))
+    })
+  })
+
+  afterAll(async () => {
+    await stop()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  // The rows that carry the mark, whatever its value.
+  const marked = (rows: Row[]): string[] =>
+    rows.filter((row) => 'withheldFromAnalysis' in row).map((row) => row.id)
+
+  it('marks each withheld Capture in the list, and no other', async () => {
+    const { caseId, captureId, mhtmlCaptureId } = fixture
+    const rows = await data<Row[]>('list_captures', { caseId })
+
+    expect(marked(rows).sort()).toEqual([captureId, mhtmlCaptureId, teammate].sort())
+    expect(rows.find((row) => row.id === captureId)).toMatchObject({
+      withheldFromAnalysis: true,
+      title: null,
+      url: 'https://example.com/page',
+      contentHash: fixture.captureHash,
+      exhibitNumber: expect.any(Number)
+    })
+    expect(rows.find((row) => row.id === open)).toMatchObject({ title: 'The open page' })
+    expect(rows.find((row) => row.id === cleared)).toMatchObject({ title: 'The cleared page' })
+  })
+
+  it('marks each withheld Exhibit in the inventory, a Capture named by its address', async () => {
+    const { caseId, captureId, image, textFileId } = fixture
+    const { rows } = await data<{ rows: Row[] }>('list_exhibits', { caseId })
+
+    expect(marked(rows).sort()).toEqual([...withheldIds].sort())
+    const name = (id: string) => rows.find((row) => row.id === id)?.name
+    expect(name(captureId)).toBe('https://example.com/page')
+    expect(name(open)).toBe('The open page')
+    expect(name(image.id)).toBe('photo.png')
+    expect(name(textFileId)).toBe('statement.txt')
+  })
+
+  it('gives the record of a withheld Capture without its title or matching selectors', async () => {
+    const capture = await data('get_capture', { captureId: fixture.captureId })
+    expect(capture).toMatchObject({
+      withheldFromAnalysis: true,
+      title: null,
+      hash: fixture.captureHash,
+      matchingSelectors: [],
+      tags: [expect.objectContaining({ name: 'Lead' })],
+      waybackRefs: [expect.anything()]
+    })
+    expect(await data('get_capture', { captureId: open })).not.toHaveProperty(
+      'withheldFromAnalysis'
+    )
+  })
+
+  it('verifies a withheld Exhibit, with the mark and no title', async () => {
+    const { caseId, captureId, image, document } = fixture
+    const capture = { status: 'verified', title: null, withheldFromAnalysis: true }
+    expect(await data('verify_capture', { captureId })).toMatchObject(capture)
+    expect(await data('verify_exhibit', { caseId, exhibitId: captureId })).toMatchObject({
+      status: 'verified',
+      withheldFromAnalysis: true,
+      capture
+    })
+    expect(await data('verify_exhibit', { caseId, exhibitId: image.id })).toMatchObject({
+      status: 'verified',
+      withheldFromAnalysis: true
+    })
+    expect(await data('verify_exhibit', { caseId, exhibitId: document.id })).not.toHaveProperty(
+      'withheldFromAnalysis'
+    )
+    expect(await data('verify_capture', { captureId: open })).toMatchObject({
+      title: 'The open page'
+    })
+  })
+
+  it('refuses the content of a withheld Exhibit', async () => {
+    const { captureId, mhtmlCaptureId, image, textFileId } = fixture
+    const requests: Array<[string, Record<string, unknown>]> = [
+      ['get_capture_text', { captureId }],
+      ['get_capture_html', { captureId: mhtmlCaptureId }],
+      ['get_capture_screenshot', { captureId }],
+      ['get_exhibit_file', { exhibitId: image.id }],
+      ['get_exhibit_file', { exhibitId: textFileId }]
+    ]
+    for (const [name, args] of requests) {
+      const id = Object.values(args)[0]
+      expect(await call(name, args), name).toEqual({
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text:
+              `Exhibit ${id} is Withheld from analysis. It is listed, but none of its content ` +
+              'is returned.'
+          }
+        ]
+      })
+    }
+  })
+
+  it('finds no withheld Capture by its text or its selectors', async () => {
+    const { caseId, selectorId } = fixture
+    const found = await data<Row[]>('search_captures', { caseId, query: 'extracted' })
+    expect(found.map((row) => row.id).sort()).toEqual([open, cleared].sort())
+    expect(await data('list_captures', { caseId, selectorIds: [selectorId] })).toEqual([])
+    // A Tag is the Operator's, so its filter still finds the Capture.
+    expect(await data('list_captures', { caseId, tagIds: [fixture.tagId] })).toHaveLength(1)
+  })
+
+  it('leaves withheld Captures out of the values and counts drawn from content', async () => {
+    const { caseId } = fixture
+    expect(await data('list_selectors', { caseId })).toEqual([
+      expect.objectContaining({ pattern: 'extracted', matchCount: 0 })
+    ])
+    expect(await data('list_extracted_data', { caseId })).toEqual([
+      { category: 'email', count: 1, subcategories: [{ subcategory: 'address', count: 1 }] }
+    ])
+    const email = { caseId, category: 'email', subcategory: 'address' }
+    const both = {
+      value: 'both@example.com',
+      pageCount: 1,
+      sourceUrls: ['https://open.example.com/']
+    }
+    expect(await data('list_extracted_data', email)).toEqual([both])
+    expect(await data('search_extracted_data', { caseId, query: 'example.com' })).toEqual([
+      { ...both, category: 'email', subcategory: 'address' }
+    ])
+    expect(await data('search_extracted_data', { caseId, query: 'bc1only' })).toEqual([])
+    expect(await data('get_case', { caseId })).toMatchObject({
+      captureCount: 5,
+      tagsInUse: 1,
+      extractedDataCount: 1,
+      selectorCoverage: { matched: 0, total: 5 }
+    })
+  })
+
+  it('returns the Manifest as signed', async () => {
+    expect(await data('get_manifest', { caseId: fixture.caseId })).toEqual(manifestBefore)
+  })
+})
+
+// The audit the issue asks for: every registered tool, called with arguments that reach a
+// withheld Capture and a withheld file, their Notes and each piece of their content.
+describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit (#1827)', () => {
+  let tempDir: string
+  let fixture: McpCase
+  let marked: MarkedExhibits
+  let rpc: Awaited<ReturnType<typeof connect>>
+  const { call, data, start, stop } = mcpClient()
+  const address = 'https://marked.example.com/a'
+  const UNCHECKED =
+    '[Text not shown: this version of Birdbrain cannot check it for Exhibits withheld from ' +
+    'analysis]'
+  type Row = Record<string, unknown>
+
+  async function seed(): Promise<void> {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-mcp-marked-'))
+    fixture = await seedMcpUserData(tempDir)
+    marked = await seedMarkedExhibits(tempDir, fixture)
+    rpc = await start(tempDir)
+    await writeUserData(tempDir, () => {
+      withhold(fixture.caseId, marked.captureId)
+      withhold(fixture.caseId, marked.fileId)
+    })
+  }
+
+  async function discard(): Promise<void> {
+    await stop()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+
+  beforeAll(seed)
+  afterAll(discard)
+
+  const deleteCaptureRow = (id: string): boolean => deleteRow('captures', { id })
+
+  // Exports the Case and imports it beside itself, and points `fixture` and `marked` at the copy.
+  async function readImportedCopy(): Promise<void> {
+    const archive = join(tempDir, 'copy.birdbrain')
+    await exportCaseArchive(fixture.caseId, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    const { remapped } = JSON.parse(
+      readFileSync(join(getStorageRoot(), newCaseId, IMPORT_ID_MAP_FILENAME), 'utf-8')
+    ) as { remapped: Record<string, string> }
+    const { captureId: deleted, ...others } = marked
+    const copied = Object.entries(others).map(([name, id]) => [name, remapped[id]])
+    marked = { ...Object.fromEntries(copied), captureId: '' }
+    marked.captureId = getNote(marked.quoted)!.anchor!.captureId
+    expect(marked.captureId).not.toBe(deleted)
+    fixture = { ...fixture, caseId: newCaseId, captureId: remapped[fixture.captureId] }
+  }
+
+  // Every tool's answers as one text, by tool name.
+  async function answers(): Promise<Record<string, string>> {
+    const { caseId, captureId: otherId } = fixture
+    const { captureId, fileId, ...notes } = marked
+    const targets = [
+      { targetType: 'capture', targetId: captureId },
+      { targetType: 'note', targetId: marked.pin },
+      { targetType: 'note', targetId: marked.titled }
+    ]
+    const queries = Object.values(MARKERS).map((query) => ({ caseId, query }))
+    const requests: Record<string, Array<Record<string, unknown>>> = {
+      get_capture: [{ captureId }, { captureId: otherId }],
+      get_capture_html: [{ captureId }],
+      get_capture_screenshot: [{ captureId }],
+      get_capture_text: [{ captureId }],
+      get_case: [{ caseId }],
+      get_case_revision: [{ caseId }],
+      get_exhibit_file: [{ exhibitId: fileId }, { exhibitId: captureId }],
+      get_manifest: [{ caseId }],
+      get_note: Object.values(notes).map((noteId) => ({ noteId })),
+      list_captures: [{ caseId }],
+      list_cases: [{}],
+      list_exhibits: [{ caseId }],
+      list_extracted_data: [
+        { caseId },
+        { caseId, category: 'handle' },
+        { caseId, category: 'handle', subcategory: 'forum' }
+      ],
+      list_notes: [{ caseId }],
+      list_selectors: [{ caseId }],
+      list_tags: [{ caseId }],
+      list_wayback_refs: [{ caseId }],
+      note_backlinks: targets.map((target) => ({ caseId, ...target })),
+      note_graph: [{ caseId }],
+      recent_activity: [{ limit: 200 }],
+      search_captures: queries,
+      search_extracted_data: queries,
+      search_notes: [...queries, { caseId, query: 'Compare' }, { caseId, query: 'reading' }],
+      verify_capture: [{ captureId }],
+      verify_exhibit: [
+        { caseId, exhibitId: captureId },
+        { caseId, exhibitId: fileId }
+      ]
+    }
+    expect(Object.keys(requests).sort()).toEqual(TOOLS)
+    const out: Record<string, string> = {}
+    for (const [name, calls] of Object.entries(requests)) {
+      const results: string[] = []
+      for (const args of calls) results.push(JSON.stringify(await call(name, args)))
+      out[name] = results.join('\n')
+    }
+    return out
+  }
+
+  const holding = (given: Record<string, string>, marker: string): string[] =>
+    Object.keys(given).filter((name) => given[name].includes(marker))
+
+  it('returns no marker from any tool', async () => {
+    const given = await answers()
+    for (const [content, marker] of Object.entries(MARKERS)) {
+      expect(holding(given, marker), content).toEqual([])
+    }
+  })
+
+  it('takes the passage and the finding out of an anchor, and keeps the Note', async () => {
+    const { caseId } = fixture
+    const { captureId, quoted, extracted, matched } = marked
+    const notes = await data<Row[]>('list_notes', { caseId })
+    const note = (id: string) => notes.find((row) => row.id === id)
+    const finding = { kind: 'finding', captureId }
+
+    expect(note(quoted)).toMatchObject({ title: 'Quoted', body: 'My reading' })
+    expect(note(quoted)?.anchor).toEqual({ kind: 'text', captureId, textOffset: 9 })
+    expect(note(extracted)?.anchor).toEqual({
+      ...finding,
+      finding: 'extractedData',
+      category: 'handle',
+      subcategory: 'forum'
+    })
+    expect(note(matched)?.anchor).toEqual({ ...finding, finding: 'selectorMatch' })
+    expect(await data('get_note', { noteId: quoted })).toMatchObject({
+      anchor: { kind: 'text', captureId, textOffset: 9 }
+    })
+  })
+
+  it('names the Capture by its address in a Note title Birdbrain copied from the page', async () => {
+    const { titled, quoteTitled } = marked
+    expect(await data('get_note', { noteId: titled })).toMatchObject({ title: address })
+    expect(await data('get_note', { noteId: quoteTitled })).toMatchObject({
+      title: `Quote - ${address}`
+    })
+  })
+
+  it('prints the citation for a Mention of it, in every text that holds one', async () => {
+    const { caseId, captureId: otherId } = fixture
+    const { captureId, pin, titled, mentioning, mentioningPin } = marked
+    const { exhibitCitation } = await data('get_capture', { captureId })
+    const text =
+      `Compare @Exhibit ${String(exhibitCitation)}, @Pin 1 \u00b7 marked.example.com ` +
+      `and @${address}; once @note and @note`
+
+    const note = await data<{ body: string; references: Row[] }>('get_note', {
+      noteId: mentioning
+    })
+    expect(note.body).toBe(text)
+    expect(note.references).toEqual([
+      expect.objectContaining({
+        targetId: captureId,
+        label: null,
+        resolved: true,
+        withheldFromAnalysis: true
+      }),
+      expect.objectContaining({ targetId: pin, label: '' }),
+      expect.objectContaining({ targetId: titled, label: address }),
+      expect.objectContaining({ resolved: false, label: null }),
+      expect.objectContaining({ resolved: false, label: null })
+    ])
+    expect(note.references.filter((row) => 'withheldFromAnalysis' in row)).toHaveLength(1)
+
+    const backlinks = await data<Row[]>('note_backlinks', {
+      caseId,
+      targetType: 'capture',
+      targetId: captureId
+    })
+    expect(backlinks.map((row) => [row.noteId, row.snippet]).sort()).toEqual(
+      [
+        [mentioning, text],
+        [mentioningPin, text]
+      ].sort()
+    )
+
+    const { annotations } = await data<{ annotations: { pins: Row[] } }>('get_capture', {
+      captureId: otherId
+    })
+    expect(annotations.pins).toEqual([
+      expect.objectContaining({ id: mentioningPin, body: text, bodyDoc: expect.any(String) })
+    ])
+  })
+
+  it('names it by its address in recent activity', async () => {
+    const events = await data<Row[]>('recent_activity', { limit: 200 })
+    const { captureId, pin, titled, mentioningPin } = marked
+    expect(events.filter((event) => 'withheldFromAnalysis' in event)).toEqual([
+      expect.objectContaining({
+        captureId,
+        title: null,
+        url: address,
+        withheldFromAnalysis: true
+      })
+    ])
+    const noteTitle = (id: string) => events.find((event) => event.noteId === id)?.title
+    expect(noteTitle(pin)).toBe('Pin 1 \u00b7 marked.example.com')
+    expect(noteTitle(titled)).toBe(address)
+    // A pin on a Capture that is not withheld keeps that Capture's title.
+    expect(noteTitle(mentioningPin)).toBe('Pin 1 \u00b7 Page')
+    // How many Selectors matched a page is drawn from its text.
+    const uncounted = events.filter((e) => e.kind === 'capture' && !('selectorMatchCount' in e))
+    expect(uncounted.map((event) => event.captureId)).toEqual([captureId])
+    expect(events.find((event) => event.captureId === fixture.captureId)).toMatchObject({
+      selectorMatchCount: 1
+    })
+  })
+
+  it('tells the agent the rule, in the instructions and with each content tool', async () => {
+    expect(rpc.instructions).toContain(WITHHELD_RULE)
+    const { result } = await rpc.request('tools/list', {})
+    const tools = (result?.tools ?? []) as Array<{ name: string; description: string }>
+    const stating = tools.filter((t) => t.description.includes(WITHHELD_RULE)).map((t) => t.name)
+    expect(stating.sort()).toEqual([
+      'get_capture',
+      'get_capture_html',
+      'get_capture_screenshot',
+      'get_capture_text',
+      'get_exhibit_file',
+      'list_captures',
+      'list_exhibits',
+      'list_extracted_data',
+      'search_captures',
+      'search_extracted_data',
+      'search_notes'
+    ])
+  })
+
+  // A stored body this build cannot read may still name the page, so its text is not given.
+  it('gives no text for a Note whose stored body it cannot check', async () => {
+    const { mentioning } = marked
+    const damage = (bodyDoc: string) =>
+      writeUserData(tempDir, () => {
+        getDb().prepare('UPDATE notes SET body_doc = ? WHERE id = ?').run(bodyDoc, mentioning)
+      })
+    const stored = await writeUserData(
+      tempDir,
+      () =>
+        getDb().prepare('SELECT body_doc FROM notes WHERE id = ?').pluck().get(mentioning) as string
+    )
+    await damage(stored.slice(0, -1))
+    const { body } = await data('get_note', { noteId: mentioning })
+    await damage(stored)
+
+    expect(body).toBe(UNCHECKED)
+  })
+
+  // As it reads while a member's Note has not arrived: the plain copy holds each Mention's label.
+  it('gives no text for a pin whose plain copy may name the page', async () => {
+    const { captureId, pin, mentioningPin } = marked
+    const moveNote = (from: string, to: string) =>
+      writeUserData(tempDir, () => {
+        getDb().pragma('foreign_keys = OFF')
+        getDb().prepare('UPDATE notes SET id = ? WHERE id = ?').run(to, from)
+      })
+    const pinsOn = async (id: string) =>
+      (await data<{ annotations: { pins: Row[] } }>('get_capture', { captureId: id })).annotations
+        .pins
+    await moveNote(mentioningPin, 'away-1')
+    await moveNote(pin, 'away-2')
+    const [mentioningCopy] = await pinsOn(fixture.captureId)
+    const [plainCopy] = await pinsOn(captureId)
+    await moveNote('away-1', mentioningPin)
+    await moveNote('away-2', pin)
+
+    expect(mentioningCopy).toMatchObject({ noteState: 'pin', body: UNCHECKED })
+    expect(plainCopy).toMatchObject({ noteState: 'pin', body: 'Look here' })
+  })
+
+  // This one clears the flags, and shows that the requests above reach everything they are to
+  // guard. The ones after it seed a Case of their own.
+  it('returns every marker once the flags are cleared', async () => {
+    await writeUserData(tempDir, () => {
+      for (const flag of listWithheldFlags(fixture.caseId)) clearWithheld(flag)
+    })
+    const given = await answers()
+    for (const [content, marker] of Object.entries(MARKERS)) {
+      expect(holding(given, marker), content).not.toEqual([])
+    }
+    expect(holding(given, MARKERS.title)).toEqual(
+      expect.arrayContaining([
+        'get_capture',
+        'get_note',
+        'list_captures',
+        'list_exhibits',
+        'list_notes',
+        'note_backlinks',
+        'recent_activity',
+        'search_captures',
+        'search_notes',
+        'verify_capture',
+        'verify_exhibit'
+      ])
+    )
+    const events = await data<Row[]>('recent_activity', { limit: 200 })
+    expect(events.find((event) => event.captureId === marked.captureId)).toMatchObject({
+      selectorMatchCount: 1
+    })
+  })
+
+  it('names it by its address in a quote title that holds another title of the page', async () => {
+    await discard()
+    await seed()
+    const { quoteTitled } = marked
+    await writeUserData(tempDir, async () => {
+      await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+      updateNote({ id: quoteTitled, title: 'Quote - (1) A later title of the page' })
+      resetSigningKey()
+    })
+    expect(await data('get_note', { noteId: quoteTitled })).toMatchObject({
+      title: `Quote - ${address}`
+    })
+  })
+
+  // The flag outlives the Capture. The two titles Birdbrain copied are replaced first: once the
+  // Capture is gone they are returned as the Operator's words, but the Mentions of those Notes
+  // still hold them. Settings > Database deletes the Capture's row and leaves its Exhibit. An
+  // import gives new ids, and the flag and the Notes must still name the Capture alike.
+  it.each([
+    ['the Capture list', 'the source Case', deleteCapture],
+    ['the Capture list', 'an imported Case', deleteCapture],
+    ['the database table', 'the source Case', deleteCaptureRow],
+    ['the database table', 'an imported Case', deleteCaptureRow]
+  ])(
+    'returns no marker once the withheld Capture is deleted from %s, read in %s',
+    async (_from, read, remove) => {
+      await discard()
+      await seed()
+      await writeUserData(tempDir, async () => {
+        initInstallationId(tempDir)
+        await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+        for (const id of [marked.titled, marked.quoteTitled]) updateNote({ id, title: 'My title' })
+        expect(remove(marked.captureId)).toBe(true)
+        if (read === 'an imported Case') await readImportedCopy()
+      })
+      const { caseId } = fixture
+      const { captureId, quoted, extracted, matched, mentioning } = marked
+      const given = await answers()
+      resetSigningKey()
+      expect(given.verify_exhibit).not.toContain('Signing key')
+      for (const [content, marker] of Object.entries(MARKERS)) {
+        expect(holding(given, marker), content).toEqual([])
+      }
+
+      const notes = await data<Row[]>('list_notes', { caseId })
+      const anchor = (id: string) => notes.find((row) => row.id === id)?.anchor
+      expect(anchor(quoted)).toEqual({ kind: 'text', captureId, textOffset: 9 })
+      expect(anchor(extracted)).toEqual({
+        kind: 'finding',
+        finding: 'extractedData',
+        captureId,
+        category: 'handle',
+        subcategory: 'forum'
+      })
+      expect(anchor(matched)).toEqual({ kind: 'finding', finding: 'selectorMatch', captureId })
+      expect(await data('get_note', { noteId: mentioning })).toMatchObject({
+        body: 'Compare @capture, @note and @My title; once @note and @note',
+        references: expect.arrayContaining([
+          expect.objectContaining({ targetId: captureId, label: null, withheldFromAnalysis: true })
+        ])
+      })
+    }
+  )
+
+  // A Mention of a file holds its name, and so does the name of a pin on an image. A file is missing
+  // from a Shared Case while a Note and a flag that name it arrive before it.
+  it.each([
+    ['held', 'the source Case'],
+    ['held', 'an imported Case'],
+    ['missing', 'the source Case'],
+    ['missing', 'an imported Case']
+  ])('gives no name of a withheld file that is %s in the Notes of %s', async (state, read) => {
+    await discard()
+    await seed()
+    const { fileId } = marked
+    await writeUserData(tempDir, async () => {
+      const { caseId, image, document } = fixture
+      initInstallationId(tempDir)
+      await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+      withhold(caseId, image.id)
+      const pin = upsertPinOf({ captureId: image.id, body: 'A sign' }).id
+      const bodyDoc = paragraph(
+        { type: 'text', text: 'Files ' },
+        mention('exhibit', fileId, 'marked.txt'),
+        { type: 'text', text: ', ' },
+        mention('note', pin, 'Pin 1 \u00b7 photo.png'),
+        { type: 'text', text: ' and ' },
+        mention('exhibit', document.id, 'statement.pdf')
+      )
+      createNote({ caseId, title: 'On files', bodyDoc })
+      if (state === 'missing') expect(deleteExhibit(fileId)).toBe(true)
+      if (read === 'an imported Case') await readImportedCopy()
+      resetSigningKey()
+    })
+    const { caseId } = fixture
+    const { rows } = await data<{ rows: Row[] }>('list_exhibits', { caseId })
+    const cited = (name: string) =>
+      `Exhibit ${String(rows.find((row) => row.name === name)?.citation)}`
+    const pinName = `Pin 1 \u00b7 ${cited('photo.png')}`
+    const file = state === 'held' ? cited('marked.txt') : 'exhibit'
+    const body = `Files @${file}, @${pinName} and @statement.pdf`
+
+    const notes = await data<Array<Row & { id: string }>>('list_notes', { caseId })
+    const { id: noteId, body: listed } = notes.find((note) => note.title === 'On files')!
+    expect(listed).toBe(body)
+    const { references, ...note } = await data<{ references: Row[] }>('get_note', { noteId })
+    expect(note).toMatchObject({ body })
+    const [toFile, toPin, toDocument] = references
+    expect(toFile).toMatchObject({
+      targetType: 'exhibit',
+      label: null,
+      resolved: state === 'held',
+      withheldFromAnalysis: true
+    })
+    expect(toFile.targetId === fileId).toBe(read === 'the source Case')
+    expect(toPin).toMatchObject({ label: '', resolved: true })
+    expect(toDocument).toMatchObject({ label: 'statement.pdf', resolved: true })
+    expect(toDocument).not.toHaveProperty('withheldFromAnalysis')
+    expect(await data('search_notes', { caseId, query: 'Files' })).toMatchObject([{ body }])
+    const target = { caseId, targetType: 'exhibit', targetId: toFile.targetId }
+    expect(await data('note_backlinks', target)).toMatchObject([{ noteId, snippet: body }])
+    const events = await data<Row[]>('recent_activity', { limit: 200 })
+    expect(events.find((event) => event.noteId === toPin.targetId)?.title).toBe(pinName)
+
+    await writeUserData(tempDir, () => {
+      for (const flag of listWithheldFlags(caseId)) clearWithheld(flag)
+    })
+    expect(await data('get_note', { noteId })).toMatchObject({
+      body: 'Files @marked.txt, @Pin 1 \u00b7 photo.png and @statement.pdf'
+    })
+  })
 })

@@ -11,13 +11,7 @@ import {
 import { unlink } from 'fs/promises'
 import { createHash, randomUUID } from 'crypto'
 import { dirname, join } from 'path'
-import {
-  withTransaction,
-  hasRowWithId,
-  isPinTable,
-  ID_PROBE_TABLES,
-  type ImportCtx
-} from '@main/services/db/core'
+import { withTransaction, hasRowWithId, isPinTable, ID_PROBE_TABLES } from '@main/services/db/core'
 import * as caseRepo from '@main/services/db/caseRepo'
 import { collectCaseMembersForCase } from '@main/services/db/caseMemberRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
@@ -74,6 +68,12 @@ import type {
   ChainVerifyResult,
   PackagedArtifact
 } from '@main/services/manifest'
+import {
+  ArchiveDecryptError,
+  decryptArchive,
+  encryptArchive,
+  isEncryptedArchive
+} from '@main/services/archiveEncryption'
 import { createStoredZip } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import {
@@ -214,7 +214,11 @@ import type {
 // 18 since annotations on image Exhibits (#2552, schema v49): data.json carries
 // `exhibitAnnotations` and `exhibitAnnotationPins`. A Birdbrain from before them
 // drops both keys without a word, so the gate refuses and asks for an update.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 18
+// 19 since a note can mention a committed file (#1192): a note's body_doc may
+// carry a Mention of type `exhibit`. A Birdbrain from before it rejects the
+// type in parseNoteDoc and abandons the import with a schema error, as at 3, so
+// the gate refuses and asks for an update.
+export const CASE_ARCHIVE_SCHEMA_VERSION = 19
 
 export interface CaseArchiveData {
   case: Record<string, unknown>
@@ -363,10 +367,16 @@ function sha256(buf: Buffer): string {
 // of it. Mirrors the evidence-export pipeline in export.ts: same shared
 // accumulator + packageHash recipe (owned by @shared/verify/packageHash), same operator-name
 // gate, same orphan-cleanup ordering on manifest-append failure.
+//
+// With a `passphrase` the same archive is encrypted in memory and only the
+// encrypted bytes are written (ADR-0071). The header, the packageHash and the
+// `archive-export` entry describe the archive inside, so nothing signed says
+// that the file was encrypted.
 export async function exportCaseArchive(
   caseId: string,
   outputPath: string,
-  onProgress?: (step: string, percent: number) => void
+  onProgress?: (step: string, percent: number) => void,
+  passphrase?: string
 ): Promise<void> {
   const settings = getSettings()
   if (!settings.operatorName?.trim()) {
@@ -489,11 +499,22 @@ export async function exportCaseArchive(
 
   entries.unshift({ name: 'package.json', data: JSON.stringify(header, null, 2) })
 
+  let encrypted: Buffer | undefined
+  if (passphrase !== undefined) {
+    onProgress?.('Encrypting archive...', 85)
+    encrypted = await encryptArchive(createStoredZip(entries), passphrase)
+    // With age-encryption 0.4.0 the encryption never returns to the event loop, so no other request
+    // is served during it. This check is for a version that does, or a move off the main process: a
+    // delete could then land here, and going on would give the deleted Case a new directory and
+    // chain.
+    if (!caseRepo.getCase(caseId)) throw new Error('Case not found')
+  }
+
   onProgress?.('Writing archive...', 90)
   // Any failure from here on can leave a partial/orphaned .birdbrain on disk:
   // the write itself, initManifest, or the signed append. Clean up on all of them.
   try {
-    writeFileSync(outputPath, createStoredZip(entries))
+    writeFileSync(outputPath, encrypted ?? createStoredZip(entries))
     // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
     // One that has a record and no directory has lost it: the export fails, rather than sign a new
     // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
@@ -788,9 +809,26 @@ function anchoredDerivedFiles(
 // manifest chain (against the archive's OWN bundled signing key, since this
 // is the source instance's signature, not this machine's), and per-capture
 // content hashes — without writing anything to disk or touching the DB.
+//
+// An encrypted archive is not inspected: this throws an ArchiveDecryptError
+// with the problem `not-opened`, and says nothing about the contents.
 export function inspectCaseArchive(archivePath: string): ArchiveInspectReport {
-  const zipData = readFileSync(archivePath)
-  const entries = readStoredZip(zipData)
+  return inspectArchiveBytes(archivePath, readFileSync(archivePath))
+}
+
+// The same inspection of an encrypted archive, once its passphrase has opened
+// it (ADR-0071). The decrypted bytes stay in memory.
+export async function inspectEncryptedCaseArchive(
+  archivePath: string,
+  passphrase: string
+): Promise<ArchiveInspectReport> {
+  const archive = await decryptArchive(readFileSync(archivePath), passphrase)
+  return inspectArchiveBytes(archivePath, archive)
+}
+
+function inspectArchiveBytes(archivePath: string, archive: Buffer): ArchiveInspectReport {
+  if (isEncryptedArchive(archive)) throw new ArchiveDecryptError('not-opened')
+  const entries = readStoredZip(archive)
 
   const packageEntry = entries.get('package.json')
   if (!packageEntry) throw new Error('Not a valid Birdbrain archive: missing package.json')
@@ -1073,9 +1111,13 @@ function attributeForkedExhibits(
 // row is written, so a failure never leaves a half-imported case or an unsigned
 // manifest. On any failure the staging dir (pre-move) or the moved case dir
 // (post-move) is removed and the error rethrown.
+//
+// The file is read once, and with `opts.passphrase` decrypted once, in memory
+// (ADR-0071). What is verified is therefore what is imported, and
+// `overrideTamper` cannot let in a file that did not decrypt.
 export async function importCaseArchive(
   archivePath: string,
-  opts?: { overrideTamper?: boolean; operatorName?: string },
+  opts?: { overrideTamper?: boolean; operatorName?: string; passphrase?: string },
   onProgress?: (step: string, percent: number) => void
 ): Promise<{ newCaseId: string; report: ArchiveInspectReport }> {
   // Step 1: operator gate. `opts.operatorName` is an explicit synthetic
@@ -1092,9 +1134,14 @@ export async function importCaseArchive(
     )
   }
 
-  // Step 2: verify. A tamper failure blocks unless explicitly overridden.
+  // Step 2: read, decrypt and verify. A tamper failure blocks unless explicitly overridden.
+  let archive: Buffer = readFileSync(archivePath)
+  if (opts?.passphrase !== undefined) {
+    onProgress?.('Decrypting archive...', 2)
+    archive = await decryptArchive(archive, opts.passphrase)
+  }
   onProgress?.('Verifying archive...', 5)
-  const report = inspectCaseArchive(archivePath)
+  const report = inspectArchiveBytes(archivePath, archive)
   if (!report.verification.overallValid && !opts?.overrideTamper) {
     throw new Error(
       'Archive failed verification. Import blocked — re-run with override to import anyway; the tamper result will be permanently recorded in the case manifest.'
@@ -1103,11 +1150,11 @@ export async function importCaseArchive(
 
   // Step 3: parse data.json + package.json, allocate the new case id, and build
   // the id-collision remap for every standalone-PK table.
-  const entries = readStoredZip(readFileSync(archivePath))
+  const entries = readStoredZip(archive)
   const header = JSON.parse(entries.get('package.json')!.toString('utf-8')) as CaseArchiveHeader
   const data = JSON.parse(entries.get('data.json')!.toString('utf-8')) as CaseArchiveData
 
-  // Restoration is decided from this read, the one the bytes come from.
+  // Restoration is decided from the same bytes the report above describes.
   const archiveChains = verifyArchiveChains(entries, header.signingPublicKeyPem)
   const plan = planImportChains(entries, header, archiveChains)
   const manifestText = (entries.get(MANIFEST_FILENAME) ?? Buffer.alloc(0)).toString('utf-8')
@@ -1155,8 +1202,14 @@ export async function importCaseArchive(
   // the pins, where hasRowWithId reads both pin tables: an earlier archive can carry a pin whose id
   // is free among pins and taken in `notes`, by the Note that outlived the pin in another Case. The
   // one map then moves the pin and its Note together.
-  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] =>
-    table === 'notes' || isPinTable(table) ? ['notes', 'annotation_pins'] : [table]
+  // A Capture and its Exhibit keep one id too. An archive from before schema 6 carries no Exhibits,
+  // so a Capture's id is looked for among the Exhibits here as well: Settings > Database deletes a
+  // Capture's row and leaves its Exhibit. A Capture that kept such an id would have no Exhibit in
+  // its own Case, because another Case holds the one of that id.
+  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] => {
+    if (table === 'notes' || isPinTable(table)) return ['notes', 'annotation_pins']
+    return table === 'captures' ? ['captures', 'exhibits'] : [table]
+  }
   for (const table of ID_PROBE_TABLES) {
     for (const row of tableRows[table]) {
       const oldId = row.id as string | undefined
@@ -1364,9 +1417,25 @@ function insertImportedRows(
   }
   const mapTag = (id: string): string => tagIdMap[id] ?? id
 
-  const ctx: ImportCtx = {
+  const idsOf = (...tables: Record<string, unknown>[][]): Set<unknown> =>
+    new Set(tables.flatMap((rows) => rows.map((row) => row.id)))
+  // Every Exhibit the Case holds after the import, which gives one to each Capture. The rows, not the
+  // files in the zip: a file whose bytes were gone at export still travels as its row (#1192).
+  const exhibitIds = idsOf(data.captures, data.exhibits ?? [])
+  const carriedIds = {
+    // Settings > Database deletes a Capture's row and leaves its Exhibit. The import gives that
+    // Exhibit an id no other Case's Exhibit has, and the notes on the Capture follow it (#1827).
+    capture: exhibitIds,
+    exhibit: exhibitIds,
+    selector: idsOf(data.selectors),
+    // A pin's Note has the pin's id, and writeImportedPinNotes writes the ones the archive lacks.
+    note: idsOf(data.notes, data.annotationPins, data.exhibitAnnotationPins ?? [])
+  }
+
+  const ctx: noteRepo.NoteImportCtx = {
     newCaseId,
     mapId,
+    carries: (type, archivedId) => carriedIds[type].has(archivedId),
     mapTag,
     getText: (_oldId, newId) =>
       defaultCaptureStore.readArtifact(newCaseId, newId, 'txt')?.toString('utf-8') ?? ''
@@ -1393,7 +1462,7 @@ function insertImportedRows(
   importExhibitAnnotationPinRows(imagePins, ctx)
   extractedDataRepo.importExtractedDataRows(data.extractedData, ctx)
   waybackRefRepo.importWaybackRefRows(data.captureArchiveRefs, ctx)
-  noteRepo.importNoteRows(data.notes, ctx)
+  const mapNoteTarget = noteRepo.importNoteRows(data.notes, ctx)
   // After the notes, so a pin whose Note the archive carries keeps that Note (#2540).
   writeImportedPinNotes(newCaseId)
   // Strictly after the notes, whose rows note_tags has a foreign key onto. An
@@ -1415,7 +1484,15 @@ function insertImportedRows(
   decisionRepo.importSpanDecisionRows(data.spanDecisions ?? [], ctx, src)
   markRepo.importSourceClassMarkRows(data.sourceClassMarks ?? [], ctx, src)
   markRepo.importCopyMarkRows(data.copyMarks ?? [], ctx, src)
-  markRepo.importWithheldFlagRows(data.withheldFlags ?? [], ctx, src)
+  // A flag outlives its Exhibit, and so do the Notes that hold the Exhibit's content or name. The
+  // MCP server finds those Notes by the flag's id, so both take the one new id of an Exhibit the
+  // archive lacks (#1827). The import below leaves an id given here as it is.
+  const withheldFlags = (data.withheldFlags ?? []).map((flag) =>
+    typeof flag.exhibit_id === 'string'
+      ? { ...flag, exhibit_id: mapNoteTarget('exhibit', flag.exhibit_id) }
+      : flag
+  )
+  markRepo.importWithheldFlagRows(withheldFlags, ctx, src)
   markRepo.importOwnIdentifierRows(data.ownIdentifiers ?? [], ctx, src)
   runRepo.importInvestigationRunRows(data.investigationRuns ?? [], ctx, src)
   runRepo.importInvestigationRunBasisRows(data.investigationRunBasis ?? [], ctx, src)

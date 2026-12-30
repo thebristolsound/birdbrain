@@ -82,7 +82,7 @@ const selectorTarget: SelectorMenuTarget = {
     duplicate: vi.fn(),
     showMatches: vi.fn(),
     copyPattern: vi.fn(),
-    exportMatches: vi.fn(),
+    openExport: vi.fn(),
     remove: vi.fn()
   }
 }
@@ -136,8 +136,8 @@ describe('capture menu, single target', () => {
   })
 
   // Ruling 3 forbids a menu-only action. These are the mock's capture items the
-  // app cannot reach any other way, so each must stay out until its own ticket
-  // builds the route (#830 for export).
+  // app cannot reach any other way, except Export…, which W17 on #830 dropped
+  // because the selection bar already exports a selection of one.
   it('offers nothing the app cannot already do inline', () => {
     const shown = labels(captureMenuEntries(captureTarget()))
     expect(shown).not.toContain('Rename')
@@ -349,7 +349,7 @@ describe('note, selector and tag menus', () => {
       'Duplicate…',
       'Show matches in Captures',
       'Copy pattern',
-      'Export matches to CSV',
+      'Export…',
       'Delete selector…'
     ])
   })
@@ -364,12 +364,19 @@ describe('note, selector and tag menus', () => {
     expect(selectorTarget.actions.duplicate).toHaveBeenCalledOnce()
   })
 
-  it('disables the CSV export for a selector that has matched nothing', () => {
-    expect(actionById(selectorMenuEntries(selectorTarget), 'selector-export').disabled).toBe(false)
-    expect(
-      actionById(selectorMenuEntries({ ...selectorTarget, matchCount: 0 }), 'selector-export')
-        .disabled
-    ).toBe(true)
+  it('opens the export dialog from one selector row, with no list of its own', () => {
+    actionById(selectorMenuEntries(selectorTarget), 'selector-export').run()
+    expect(selectorTarget.actions.openExport).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [4, false],
+    [0, true],
+    // An unread count is not a count of zero (#683).
+    [undefined, false]
+  ])('with a match count of %s, has its export disabled: %s', (matchCount, disabled) => {
+    const entries = selectorMenuEntries({ ...selectorTarget, matchCount })
+    expect(actionById(entries, 'selector-export').disabled).toBe(disabled)
   })
 
   it('marks only the tag colour the tag already has', () => {
@@ -487,7 +494,14 @@ describe('data screen kinds', () => {
       entity: 'exhibit',
       canOpen: true,
       hasPath: true,
-      actions: { open: vi.fn(), copyHash: vi.fn(), copyPath: vi.fn(), verify: vi.fn() },
+      canSaveCopy: true,
+      actions: {
+        open: vi.fn(),
+        copyHash: vi.fn(),
+        copyPath: vi.fn(),
+        saveCopy: vi.fn(),
+        verify: vi.fn()
+      },
       ...overrides
     }
   }
@@ -518,22 +532,25 @@ describe('data screen kinds', () => {
     return entry
   }
 
-  it('exhibit: Open in viewer, Copy SHA-256, Copy relative path, Verify — and nothing else', () => {
+  it('exhibit: Open in viewer, Copy SHA-256, Copy relative path, Save a copy, Verify — and nothing else', () => {
     const target = exhibitTarget()
     const entries = exhibitMenuEntries(target)
     expect(labels(entries)).toEqual([
       'Open in viewer',
       'Copy SHA-256',
       'Copy relative path',
+      'Save a copy…',
       'Verify'
     ])
     run(entries, 'exhibit-open')
     run(entries, 'exhibit-copy-hash')
     run(entries, 'exhibit-copy-path')
+    run(entries, 'exhibit-save-copy')
     run(entries, 'exhibit-verify')
     expect(target.actions.open).toHaveBeenCalledOnce()
     expect(target.actions.copyHash).toHaveBeenCalledOnce()
     expect(target.actions.copyPath).toHaveBeenCalledOnce()
+    expect(target.actions.saveCopy).toHaveBeenCalledOnce()
     expect(target.actions.verify).toHaveBeenCalledOnce()
     expect(entityMenuEntries(target)).toEqual(entries)
   })
@@ -546,6 +563,8 @@ describe('data screen kinds', () => {
     // No stored path, nothing to copy: the item is off, like the Properties button.
     const pathless = exhibitMenuEntries(exhibitTarget({ hasPath: false }))
     expect((pathless[2] as MenuAction).disabled).toBe(true)
+    const uncopied = exhibitMenuEntries(exhibitTarget({ canSaveCopy: false }))
+    expect((uncopied[3] as MenuAction).disabled).toBe(true)
     expect(entityMenuHeader(exhibitTarget({ entity: 'derived-file' }))).toMatchObject({
       subtitle: 'derived file',
       ariaLabel: 'Exhibit actions: Example page'

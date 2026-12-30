@@ -53,6 +53,10 @@ export default defineConfig({
         'src/shared/**/*.ts',
         'src/renderer/**/*.{ts,tsx}',
         'src/packages/**/*.{ts,mts,cts}',
+        'src/preload/**/*.ts',
+        'extension/src/**/*.{ts,tsx}',
+        // Of scripts/, only these are scored; the rest stays out. The ruling on #1139 adds just the
+        // two trees above, and #1060, on the unscored scripts, was closed as not planned.
         'scripts/coverage-badge.mjs',
         'scripts/shared-case-session/lib/**/*.mjs',
         'scripts/ci/**/*.mjs',
@@ -71,16 +75,17 @@ export default defineConfig({
         // The MCP entry runs in a child process (tests/mcp/stdio.test.ts), out of v8's reach.
         'src/mcp/index.ts',
         'src/mcp/stdoutGuard.ts',
-        // The extraction utility process's entry runs only under Electron's utilityProcess,
-        // which the unit runner lacks; its handler is tested directly.
+        // The utility processes' entries run only under Electron's utilityProcess, which the
+        // unit runner lacks; their handlers are tested directly.
         'src/main/services/extraction/process.ts',
-        'src/preload/**',
+        'src/main/services/mhtmlPartsProcess.ts',
+        'src/main/services/pdfReader/process.ts',
+        'src/main/services/exifReader/process.ts',
         'src/renderer/main.tsx',
         'src/renderer/routeTree.gen.ts',
         'src/packages/**/tests/**',
         'tests/**',
         'e2e/**',
-        'extension/**',
         'out/**',
         'dist/**'
       ],

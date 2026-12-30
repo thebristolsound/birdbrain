@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { capturesQueryOptions } from '@renderer/lib/api/captures'
+import { exhibitInventoryQueryOptions } from '@renderer/lib/api/exhibits'
 import { notesQueryOptions } from '@renderer/lib/api/notes'
 import { selectorMatchCountsQueryOptions, selectorsQueryOptions } from '@renderer/lib/api/selectors'
 import { tagUsageCountsForCaseQueryOptions, tagsQueryOptions } from '@renderer/lib/api/tags'
 import type { MentionTargetType } from '@shared/noteDoc'
 import {
+  committedFiles,
   resolveMention,
   type MentionResolution,
   type MentionSources,
@@ -38,6 +40,7 @@ export interface UseMentionSourcesResult {
 export function useMentionSources(caseId: string): UseMentionSourcesResult {
   const captures = useQuery(capturesQueryOptions(caseId))
   const notes = useQuery(notesQueryOptions(caseId))
+  const inventory = useQuery(exhibitInventoryQueryOptions(caseId))
   const selectors = useQuery(selectorsQueryOptions(caseId))
   const selectorMatchCounts = useQuery(selectorMatchCountsQueryOptions(caseId))
   const tags = useQuery(tagsQueryOptions)
@@ -47,22 +50,32 @@ export function useMentionSources(caseId: string): UseMentionSourcesResult {
     () => ({
       captures: captures.data ?? [],
       notes: notes.data ?? [],
+      files: committedFiles(inventory.data?.rows ?? []),
       selectors: selectors.data ?? [],
       tags: tags.data ?? [],
       tagUsage: tagUsage.data ?? {},
       selectorMatchCounts: selectorMatchCounts.data ?? {}
     }),
-    [captures.data, notes.data, selectors.data, tags.data, tagUsage.data, selectorMatchCounts.data]
+    [
+      captures.data,
+      notes.data,
+      inventory.data,
+      selectors.data,
+      tags.data,
+      tagUsage.data,
+      selectorMatchCounts.data
+    ]
   )
 
   const loaded = useMemo<MentionSourcesLoaded>(
     () => ({
       capture: captures.isSuccess,
+      exhibit: inventory.isSuccess,
       note: notes.isSuccess,
       selector: selectors.isSuccess,
       tag: tags.isSuccess
     }),
-    [captures.isSuccess, notes.isSuccess, selectors.isSuccess, tags.isSuccess]
+    [captures.isSuccess, inventory.isSuccess, notes.isSuccess, selectors.isSuccess, tags.isSuccess]
   )
 
   // Updated after commit, not during render. A render can be thrown away, and

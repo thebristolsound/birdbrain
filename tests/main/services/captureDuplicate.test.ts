@@ -1294,7 +1294,7 @@ describe('createCaptureLifecycle.duplicate on an imported case (#827)', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     sourceCaseId = createCase({ name: 'Exported' }).id
     ensureCaseDir(sourceCaseId)
     initManifest(join(tempDir, 'captures', sourceCaseId))

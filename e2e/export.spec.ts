@@ -229,6 +229,14 @@ test.describe('Export dialog: the choices and what each one writes', () => {
     await resize(1440, 640)
     await expect.poll(() => form.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
     await expect(submit).toBeInViewport({ ratio: 1 })
+
+    // The longer form of the Operator statement, in the smallest window the app allows.
+    await page.getByRole('checkbox', { name: 'Integrity verification' }).click()
+    await resize(900, 600)
+    const statement = page.getByRole('region', { name: 'Operator statement' })
+    await expect(statement).toContainText('No verification was run for this export')
+    await expect(statement).toBeInViewport({ ratio: 1 })
+    await expect(submit).toBeInViewport({ ratio: 1 })
   })
 
   // Real key handling, which jsdom does not model: an arrow key on a native

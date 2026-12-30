@@ -81,14 +81,12 @@ headless; this skill does not cover it.
 
 ```bash
 pnpm test tests/main/services/csvEscape.test.ts   # one file; no `--`
-env -u ELECTRON_RUN_AS_NODE -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 \
-  xvfb-run --auto-servernum npx playwright test e2e/cases.spec.ts   # after pnpm build
+pnpm test:e2e --virtual e2e/cases.spec.ts         # builds first
 ```
 
-The e2e fixture (`e2e/fixtures/electronApp.ts`) passes no ozone flag, so on a Wayland desktop
-the `env` prefix is what keeps its windows on `Xvfb`; CI needs no prefix. Most main-process
-changes are covered faster by a unit test than by the driver. The full verify block is
-`pnpm preflight`; see `docs/agents/testing.md`.
+To rerun a spec without a build, use `node scripts/test-e2e.mjs --virtual <spec>`. Most
+main-process changes are covered faster by a unit test than by the driver. The full verify
+block is `pnpm preflight`; see `docs/agents/testing.md`.
 
 ## Capture proof
 
@@ -122,6 +120,52 @@ them the response headers, the final address, the TLS Cert Chain, the user agent
 and the browser's product, version and family. `verify` changes one record byte to show the
 verification read the record.
 Output goes to `.preflight/capture-proof/`; `--port` moves the capture server off 29411.
+
+## Extension screenshots
+
+The driver above runs the app only. For the extension, build it and name the states to capture:
+
+```bash
+pnpm build:extension
+node scripts/agent-pipeline/extension-worker.mjs --output /tmp/birdbrain-shots/<branch> \
+  --label after popup-capturing menu-capture
+```
+
+It writes `<scenario>-<label>.png` for each and needs Node 24 and Chromium at
+`/usr/bin/chromium` (override with `CHROMIUM_PATH`), but no display, bubblewrap or running app.
+The built extension runs in a headless Chromium with a new profile, and every address resolves to a
+stand-in for the app, so a running Birdbrain is never asked. `--repo <worktree>` captures another
+tree's build, and `--theme light` changes the popup and options pages from dark.
+
+| scenario | what it shows |
+|---|---|
+| `popup`, `options` | The two pages with the app closed. |
+| `popup-connected` | The popup over a page, with an Active Case. |
+| `popup-capturing` | The same popup while a Capture of that page runs. |
+| `menu-capture`, `menu-selector` | The page after **Capture Full Page** or **Create Selector from Selection**. |
+| `selection-bar`, `selection-tag` | The bar over selected text, and its result after **Tag**. |
+
+`--answer <route>=<value>` changes what the stand-in replies, and repeats. The value is `hold`
+(never answer), `drop` (close the connection), an error status, or JSON merged over the default
+answer. `popup` and `options` take none, because the app is closed there. A scenario fails, and
+writes no image, when it never asks for the route you name. In `selection-tag` the answers change
+just before the click on **Tag**, and only a request after that counts:
+
+```bash
+--answer '/api/status={"activeCase":null}' menu-capture   # "no case is active in Birdbrain"
+--answer /api/status=drop selection-tag                   # "Birdbrain did not answer"
+--answer /api/captures=hold menu-capture                  # the "Capturing page..." message
+--answer /api/tags/apply=hold selection-tag               # the "Tagging page..." message
+```
+
+`selection-bar` fails when the bar is greyed out, unless you change `/api/status`. Every scenario
+fails when its message has gone by the time the image is taken; run it again.
+
+For another state, add a scenario to that file instead of writing a new harness. The browser's own
+menu, the toolbar badge and the frame around the popup are not part of any page, so no scenario
+can show them. A menu scenario fires the item in the service worker and shows its result, and the
+popup opens as a tab. The copy of the build it loads has one more host permission, because a fired
+item does not grant `activeTab`, so no scenario can show a failure that the missing grant causes.
 
 ## Gotchas
 

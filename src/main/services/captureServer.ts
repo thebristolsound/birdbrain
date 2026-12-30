@@ -16,6 +16,7 @@ import * as noteRepo from '@main/services/db/noteRepo'
 import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
 import { getSettings } from '@main/services/settings'
+import { trimmedOperatorName } from '@main/services/operatorName'
 import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
 import type { AdmissionRefusal } from '@main/services/captureLifecycle'
 import {
@@ -362,7 +363,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
       effectiveIgnoredUrlPatterns: effectiveIgnorePatternsForCase(activeCase?.id ?? null),
       captureScreenshots: settings.captureScreenshots,
       dedupeWindowSeconds: settings.dedupeWindowSeconds,
-      theme: settings.theme
+      theme: settings.theme,
+      operatorNameSaved: trimmedOperatorName() !== ''
     }
     return c.json(status)
   })
@@ -461,6 +463,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
       return undefined
     }),
     async (c) => {
+      // Here the validator has read the whole request, the page included.
+      const receivedAt = new Date()
       const input = c.req.valid('form')
       // The wire union, not the domain one: 'recapture' never arrives here.
       // Everything after parsing is the Capture Lifecycle's: the route hands
@@ -470,7 +474,7 @@ export function createApp(deps: CaptureServerDeps): Hono {
         caseId: input.caseId,
         url: input.url,
         title: input.title,
-        timestamp: input.timestamp,
+        receivedAt,
         stream: input.mhtml.stream(),
         textContent: input.textContent,
         headers: input.headers ?? {},
@@ -577,9 +581,11 @@ export function createApp(deps: CaptureServerDeps): Hono {
   const attachChains = new Map<string, Promise<unknown>>()
 
   function resolveOrIngestCapture(c: Context, input: ExtensionAttachBase): Promise<AttachTarget> {
+    // Read before the wait below, which lasts as long as an earlier request for this page.
+    const receivedAt = new Date()
     const key = `${input.caseId}\n${canonicalizeUrl(input.url)}`
     const run = (attachChains.get(key) ?? Promise.resolve()).then(() =>
-      resolveOrIngestCaptureNow(c, input)
+      resolveOrIngestCaptureNow(c, input, receivedAt)
     )
     const tail: Promise<unknown> = run
       .catch(() => undefined)
@@ -592,7 +598,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
 
   async function resolveOrIngestCaptureNow(
     c: Context,
-    input: ExtensionAttachBase
+    input: ExtensionAttachBase,
+    receivedAt: Date
   ): Promise<AttachTarget> {
     const { caseId, url } = input
     const fail = (response: Response): AttachTarget => ({ ok: false, response })
@@ -628,7 +635,7 @@ export function createApp(deps: CaptureServerDeps): Hono {
       caseId,
       url,
       title: input.title,
-      timestamp: input.timestamp,
+      receivedAt,
       stream: mhtmlField.stream(),
       textContent: input.textContent,
       headers: input.headers ?? {},

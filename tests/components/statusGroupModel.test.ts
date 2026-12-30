@@ -178,4 +178,15 @@ describe('statusModel', () => {
     expect(one.summary).toMatch(/No captures logged\. 1 background capture queued or running\.$/)
     expect(one.severity).toBe('nominal')
   })
+
+  it('counts new background failures last in the summary, and gives them no colour of their own', () => {
+    expect(statusModel({ ...base, newFailures: 0 }).newFailures).toBeNull()
+    expect(statusModel(base).newFailures).toBeNull()
+    const one = statusModel({ ...base, newFailures: 1 })
+    expect(one.newFailures).toBe('1 new background capture failure')
+    expect(one.severity).toBe('nominal')
+    expect(statusModel({ ...base, held: 2, newFailures: 3 }).summary).toMatch(
+      /2 background captures are held\. 3 new background capture failures\.$/
+    )
+  })
 })

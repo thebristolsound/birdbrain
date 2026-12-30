@@ -9,9 +9,10 @@ import {
 } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
-import type { EnqueueResult } from '@shared/ipc'
+import type { BackgroundJobView, EnqueueResult } from '@shared/ipc'
 import type {
   Capture,
+  ExhibitToolReportResult,
   InventoryExhibitRow,
   InventoryStagedRow,
   MhtmlPartsListing,
@@ -33,7 +34,14 @@ import { queryKeys } from '@renderer/lib/api/keys'
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
-import { CAPTURE_A, CAPTURES, HASH_A, INVENTORY, STAGED_PDF } from '../renderer/dataFixtures'
+import {
+  CAPTURE_A,
+  CAPTURES,
+  HASH_A,
+  INVENTORY,
+  LEDGER_PDF,
+  STAGED_PDF
+} from '../renderer/dataFixtures'
 
 function renderExplorer(
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -551,8 +559,8 @@ describe('DataExplorer (#1149)', () => {
     )
     fireEvent.click(await screen.findByTestId('artifact-row-staged-1'))
     expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('manual-upload / staging')
-    // A pooled row has nothing but Properties (#1150).
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Properties'])
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['PDF', 'Properties'])
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
     const props = within(await screen.findByTestId('properties-tab'))
     expect(text(props.getByText('Kind').nextSibling)).toBe('Document (not anchored)')
     expect(text(props.getByText('Origin').nextSibling)).toBe('manual-upload')
@@ -1575,11 +1583,10 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     expect(readToolReport).toHaveBeenCalledTimes(1)
   })
 
-  it('does not read a pooled PDF', async () => {
+  it('does not read a pooled PDF as a tool report', async () => {
     renderExplorer()
     await openPooled('staged-1')
-    await screen.findByTestId('properties-tab')
-    expect(tabNames()).toEqual(['Properties'])
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     expect(readToolReport).not.toHaveBeenCalled()
   })
 
@@ -1592,8 +1599,8 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     await openPooled('staged-report')
     const props = within(await screen.findByTestId('properties-tab'))
     expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
-      'Not read as a tool report. No adapter reads this format. ' +
-        'Birdbrain reads Maigret JSON and Sherlock CSV.'
+      'Not read as a tool report. ' +
+        "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
     )
     expect(tabNames()).toEqual(['Properties'])
   })
@@ -1693,7 +1700,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
@@ -1780,9 +1787,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() =>
-      expect(within(screen.getByTestId('properties-tab')).queryByText('Tool report')).toBeNull()
-    )
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     expect(tabNames()).toEqual(['Properties'])
@@ -1805,7 +1810,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(line()).toBeNull())
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     expect(line()).toBeNull()
@@ -1850,7 +1855,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     ).toEqual([`${CODE}: ${reason}`])
 
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
@@ -1953,5 +1958,274 @@ describe('DataExplorer Tool report tab (#2443)', () => {
       await answer(0, WHY_FIRST)
       expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
     })
+  })
+})
+
+// The same tab over a committed attachment (#2299), read through the Exhibit's own channel.
+describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
+  const REPORT: InventoryExhibitRow = {
+    ...LEDGER_PDF,
+    id: 'report-a',
+    kind: 'attachment',
+    name: 'sherlock.csv',
+    path: 'case1/attachments/report-a.csv',
+    // The row's size is not the signed one, and the screen draws no conclusion from it.
+    sizeBytes: 40_000_000
+  }
+  const CODE = 'https://code.example/h'
+  const READING: ExhibitToolReportResult = {
+    status: 'report',
+    report: {
+      ok: true,
+      adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+      records: [{ site: 'ExampleCode', address: CODE, identifier: 'h', line: 2 }]
+    }
+  }
+  let readToolReport: Mock<() => Promise<ExhibitToolReportResult>>
+  let readPooled: Mock<() => Promise<StagingToolReportResult>>
+
+  beforeEach(() => {
+    readToolReport = vi.fn(async () => READING)
+    readPooled = vi.fn(async () => ({ status: 'refused', reason: 'not_found' }) as const)
+    Object.assign(window.birdbrain.exhibits, { readToolReport })
+    Object.assign(window.birdbrain.staging, { readToolReport: readPooled })
+    Object.assign(window.birdbrain.recapture, { listJobs: vi.fn(async () => []) })
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, LEDGER_PDF, REPORT]
+    })
+  })
+
+  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+  const openRow = async (id: string) =>
+    fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
+  const openTab = async () =>
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+  const properties = async () => within(await screen.findByTestId('properties-tab'))
+
+  it('reads a committed attachment once, and lists its records with Capture', async () => {
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(readToolReport.mock.calls).toEqual([['case1', 'report-a']])
+    expect(readPooled).not.toHaveBeenCalled()
+    expect(text(screen.getByTestId('tool-report-not-anchored'))).toBe('not anchored')
+    expect(text(screen.getByTestId('tool-report-notice'))).toBe(
+      'This preview is not stored. A Capture made from it carries no record of this report.'
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select ExampleCode' }))
+    expect((screen.getByTestId('tool-report-capture') as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByText(/Read as tool report/)).toBeNull()
+  })
+
+  it('marks a committed record whose address already waits in the queue', async () => {
+    const waiting: BackgroundJobView = {
+      jobId: 'j1',
+      batchId: 'b1',
+      caseId: 'case1',
+      url: CODE,
+      state: 'queued',
+      attempts: 0,
+      queuedAt: '2026-12-28T09:00:00.000Z'
+    }
+    Object.assign(window.birdbrain.recapture, { listJobs: vi.fn(async () => [waiting]) })
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+
+    expect(text(await screen.findByTestId('tool-report-queued-0'))).toBe('Queued')
+    expect(screen.queryByRole('checkbox', { name: 'Select ExampleCode' })).toBeNull()
+  })
+
+  it('sends a Capture from a committed record, and keeps the answer off another report', async () => {
+    const reason = 'Points at a loopback address'
+    const enqueue = vi.fn<(params: { urls: string[] }) => Promise<EnqueueResult>>(async () => ({
+      batchId: 'b1',
+      accepted: 0,
+      jobIds: [],
+      rejected: [{ url: CODE, reason }]
+    }))
+    Object.assign(window.birdbrain.recapture, { enqueue })
+    Object.assign(window.birdbrain.egress, quietVpnWarning())
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, REPORT, { ...REPORT, id: 'report-b', name: 'sherlock-2.csv' }]
+    })
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select ExampleCode' }))
+    fireEvent.click(screen.getByTestId('tool-report-capture'))
+
+    expect(text(await screen.findByTestId('tool-report-rejections'))).toBe(`${CODE}: ${reason}`)
+    expect(enqueue.mock.calls.map(([{ urls }]) => urls)).toEqual([[CODE]])
+
+    await openRow('report-b')
+    await openTab()
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(readToolReport).toHaveBeenLastCalledWith('case1', 'report-b')
+    expect(screen.queryByTestId('tool-report-sent')).toBeNull()
+  })
+
+  it('reads no committed PDF and no Capture', async () => {
+    renderExplorer()
+    await openRow('file-a')
+    await waitFor(() => expect(tabNames()).toContain('PDF'))
+    await openRow('cap-a')
+    await waitFor(() => expect(tabNames()).not.toContain('PDF'))
+    expect(tabNames()).not.toContain('Tool report')
+    expect(readToolReport).not.toHaveBeenCalled()
+  })
+
+  it('says in Properties that a file no adapter recognized was not read, with no tab', async () => {
+    readToolReport.mockResolvedValue({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    })
+    renderExplorer()
+    await openRow('report-a')
+    expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. ' +
+        "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
+    )
+    expect(tabNames()).not.toContain('Tool report')
+  })
+
+  it('says in Properties that the Manifest does not confirm a file, with no tab', async () => {
+    readToolReport.mockResolvedValue({ status: 'refused', reason: 'unverified' })
+    renderExplorer()
+    await openRow('report-a')
+    expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. The Manifest does not confirm this file.'
+    )
+    expect(tabNames()).not.toContain('Tool report')
+  })
+
+  it('takes the list away when a Verify finds the file changed', async () => {
+    Object.assign(window.birdbrain.exhibits, {
+      verify: vi.fn(async () => ({
+        exhibitId: 'report-a',
+        caseId: 'case1',
+        kind: 'attachment',
+        status: 'tampered'
+      }))
+    })
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+
+    readToolReport.mockResolvedValue({ status: 'refused', reason: 'changed' })
+    fireEvent.click(screen.getByTestId('row-verify'))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
+      'Not read as a tool report. The stored file does not match its recorded hash. ' +
+        'No records are shown.'
+    )
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    expect(readToolReport).toHaveBeenCalledTimes(2)
+  })
+})
+
+// From a Mention of the file in a note (#1192).
+describe('a file asked for from a Mention', () => {
+  const PIER: InventoryExhibitRow = { ...LEDGER_PDF, id: 'file-b', kind: 'image', name: 'pier.jpg' }
+
+  function seedFiles() {
+    const inventory = vi.fn(async () => ({
+      caseId: 'case1',
+      rows: [...INVENTORY, LEDGER_PDF, PIER]
+    }))
+    Object.assign(window.birdbrain.exhibits, {
+      inventory,
+      readImage: vi.fn(() => new Promise(() => {}))
+    })
+    return inventory
+  }
+
+  const rowIds = () =>
+    within(screen.getByTestId('artifact-table'))
+      .getAllByTestId(/^artifact-row-/)
+      .map((row) => row.getAttribute('data-testid'))
+  const selected = (id: string) =>
+    screen.getByTestId(`artifact-row-${id}`).getAttribute('aria-selected')
+
+  it('selects the file on arrival, and once', async () => {
+    seedFiles()
+    useAppStore.getState().openFileExhibit('file-a')
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-file-a')).toBeTruthy()
+    await waitFor(() => expect(selected('file-a')).toBe('true'))
+    expect(useAppStore.getState().fileRequest).toBeNull()
+
+    cleanup()
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+    expect(selected('file-a')).toBe('false')
+  })
+
+  it('selects it whatever the screen showed, and opens no annotation editor on an image', async () => {
+    seedFiles()
+    renderExplorer()
+    const rail = await tree()
+    fireEvent.click(
+      rail.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    fireEvent.change(screen.getByLabelText(/^Search files/), { target: { value: 'report' } })
+    expect(rowIds()).toEqual(['artifact-row-staged-1'])
+
+    act(() => useAppStore.getState().openFileExhibit('file-b'))
+    await waitFor(() => expect(rowIds()).toEqual(['artifact-row-file-b']))
+    expect(selected('file-b')).toBe('true')
+    expect(screen.queryByTestId('image-pins')).toBeNull()
+    expect(screen.getByTestId('artifact-tabs')).toBeTruthy()
+  })
+
+  it('closes the annotation editor when the image open in it is asked for as a file', async () => {
+    seedFiles()
+    useAppStore.getState().openImageExhibit('file-b')
+    renderExplorer()
+    await waitFor(() => expect(useAppStore.getState().imageRequest).toBeNull())
+    expect(screen.queryByTestId('artifact-tabs')).toBeNull()
+
+    act(() => useAppStore.getState().openFileExhibit('file-b'))
+    expect(await screen.findByTestId('artifact-tabs')).toBeTruthy()
+    expect(selected('file-b')).toBe('true')
+  })
+
+  it('drops a request for a file this Case does not hold', async () => {
+    seedFiles()
+    useAppStore.getState().openFileExhibit('gone')
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-file-a')).toBeTruthy()
+    await waitFor(() => expect(useAppStore.getState().fileRequest).toBeNull())
+    expect(rowIds()).toContain('artifact-row-cap-a')
+  })
+
+  it('waits for a read in progress before it drops a request', async () => {
+    const inventory = seedFiles()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // What an earlier visit read, before the file was committed.
+    client.setQueryData(
+      queryKeys.exhibitInventory('case1'),
+      { caseId: 'case1', rows: INVENTORY },
+      { updatedAt: 1 }
+    )
+    let answer = () => {}
+    inventory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ caseId: 'case1', rows: [...INVENTORY, LEDGER_PDF] })
+        })
+    )
+    useAppStore.getState().openFileExhibit('file-a')
+    renderExplorer(client)
+    expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+    expect(useAppStore.getState().fileRequest).toBe('file-a')
+
+    await act(async () => answer())
+    await waitFor(() => expect(rowIds()).toEqual(['artifact-row-file-a']))
+    expect(useAppStore.getState().fileRequest).toBeNull()
   })
 })

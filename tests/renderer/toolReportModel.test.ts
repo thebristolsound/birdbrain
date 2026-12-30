@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import type { Capture, InventoryStagedRow, StagingToolReportResult } from '@shared/types'
+import type {
+  Capture,
+  ExhibitToolReportResult,
+  InventoryStagedRow,
+  StagingToolReportResult
+} from '@shared/types'
 import {
   adapterName,
   adapterShortName,
@@ -12,7 +17,7 @@ import {
   toolReportOutcome
 } from '@renderer/components/data/toolReportModel'
 import type { AdapterDescription, ToolReportRefusal } from '../../src/packages/tool-report/index'
-import { CAPTURE_A, STAGED_PDF } from './dataFixtures'
+import { CAPTURE_A, STAGED_PDF, THUMB_A } from './dataFixtures'
 
 const MAIGRET: AdapterDescription = {
   id: 'maigret-ndjson',
@@ -54,11 +59,15 @@ function refused(kind: ToolReportRefusal['kind'], line?: number): StagingToolRep
 }
 
 describe('readsAsToolReport (decision 1: attachments only, as at commit)', () => {
-  it('reads a pooled attachment and nothing else', () => {
+  it('reads an attachment, pooled or committed, and nothing else', () => {
     expect(readsAsToolReport(staged('attachment'))).toBe(true)
     expect(readsAsToolReport(staged('document'))).toBe(false)
     expect(readsAsToolReport(staged('image'))).toBe(false)
-    expect(readsAsToolReport({ ...CAPTURE_A, kind: 'attachment' })).toBe(false)
+    expect(readsAsToolReport({ ...CAPTURE_A, kind: 'attachment' })).toBe(true)
+    expect(readsAsToolReport({ ...CAPTURE_A, kind: 'document' })).toBe(false)
+    expect(readsAsToolReport({ ...CAPTURE_A, kind: 'image' })).toBe(false)
+    expect(readsAsToolReport(CAPTURE_A)).toBe(false)
+    expect(readsAsToolReport(THUMB_A)).toBe(false)
   })
 })
 
@@ -72,7 +81,9 @@ describe('adapter labels', () => {
 describe('toolReportOutcome (decision 3)', () => {
   // The size the pool recorded when the file arrived, within the 32 MB limit.
   const ARRIVED = 1126
-  const outcome = (result: StagingToolReportResult) => toolReportOutcome(result, ARRIVED)
+  const arrivedAt = (sizeBytes: number | null, result: StagingToolReportResult) =>
+    toolReportOutcome(result, { entity: 'staged-file', sizeBytes })
+  const outcome = (result: StagingToolReportResult) => arrivedAt(ARRIVED, result)
 
   it('puts a file no adapter recognized in Properties, with its reason', () => {
     expect(outcome(refused('empty-file'))).toEqual({
@@ -81,7 +92,7 @@ describe('toolReportOutcome (decision 3)', () => {
     })
     expect(outcome(refused('unknown-format'))).toEqual({
       place: 'properties',
-      reason: 'No adapter reads this format. Birdbrain reads Maigret JSON and Sherlock CSV.'
+      reason: "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
     })
   })
 
@@ -96,10 +107,10 @@ describe('toolReportOutcome (decision 3)', () => {
       place: 'refused',
       reason: 'The stored file does not match its recorded hash.'
     }
-    expect(toolReportOutcome(refused('size-limit'), 33_554_433)).toEqual(tooLarge)
-    expect(toolReportOutcome(refused('size-limit'), null)).toEqual(tooLarge)
-    expect(toolReportOutcome(refused('size-limit'), 33_554_432)).toEqual(changed)
-    expect(toolReportOutcome(refused('size-limit'), ARRIVED)).toEqual(changed)
+    expect(arrivedAt(33_554_433, refused('size-limit'))).toEqual(tooLarge)
+    expect(arrivedAt(null, refused('size-limit'))).toEqual(tooLarge)
+    expect(arrivedAt(33_554_432, refused('size-limit'))).toEqual(changed)
+    expect(arrivedAt(ARRIVED, refused('size-limit'))).toEqual(changed)
   })
 
   it('puts a claimed file’s refusal in the tab, with its reason', () => {
@@ -146,6 +157,56 @@ describe('toolReportOutcome (decision 3)', () => {
     expect(refusalReason({ kind: 'invalid-record', message: 'x' })).toBe(
       'The adapter that claims this file could not read one of its lines.'
     )
+  })
+})
+
+// The same tab over a committed attachment, which main checks against its signed entry (#2299).
+describe('toolReportOutcome of a committed file', () => {
+  // The row's size, which main does not read, is within the limit in every case.
+  const outcome = (result: ExhibitToolReportResult) =>
+    toolReportOutcome(result, { entity: 'exhibit', sizeBytes: 1126 })
+
+  it.each([
+    ['changed', 'refused', 'The stored file does not match its recorded hash.'],
+    [
+      'missing',
+      'refused',
+      'The stored file is gone, so it cannot be checked against its recorded hash.'
+    ],
+    ['not_found', 'refused', 'This Exhibit is no longer in the Case.'],
+    ['unverified', 'properties', 'The Manifest does not confirm this file.'],
+    [
+      'unsupported',
+      'properties',
+      'The Manifest holds an entry from a newer version of Birdbrain, so this file could not be ' +
+        'checked.'
+    ]
+  ] as const)('puts %s in its place, %s, with its reason', (refusal, place, reason) => {
+    expect(outcome({ status: 'refused', reason: refusal })).toEqual({
+      place,
+      reason
+    })
+  })
+
+  it('answers a parsed file as the pooled file is answered', () => {
+    const report = { ok: true as const, adapter: SHERLOCK, records: [] }
+    expect(outcome({ status: 'report', report })).toEqual({
+      place: 'list',
+      report
+    })
+    expect(outcome(refused('unknown-format')).place).toBe('properties')
+    expect(outcome(refused('invalid-record', 214))).toEqual({
+      place: 'refused',
+      reason: 'The adapter that claims this file could not read line 214.'
+    })
+  })
+
+  // Main refuses the signed size before it reads, so there is no grown file to tell apart.
+  it('says a file over the size limit was committed over it', () => {
+    expect(outcome(refused('size-limit'))).toEqual({
+      place: 'properties',
+      reason: 'The file is over 32 MB, the limit for a tool report.'
+    })
   })
 })
 

@@ -53,6 +53,11 @@ export interface ReceiptPackageOptions {
   // The receipt stamp's signature is rewritten, so the exporter's chain breaks
   // at that line.
   breakAtReceipt?: boolean
+  // The Owner's chain goes on with a `timestamping` entry and a chain anchor
+  // (#586): an entry stamp over that entry, which is no `merge`. Written as
+  // `sound`, or with one fault: over a hash its chain does not have, with no
+  // `tsaToken`, or with a token that attests another hash.
+  anchor?: 'sound' | 'foreign-hash' | 'no-token' | 'wrong-imprint'
 }
 
 class Chain {
@@ -165,6 +170,15 @@ const receiptEntry = (entryHash: string, imprint: string | null, by: typeof OWNE
   schemaVersion: 4
 })
 
+const timestampingEntry = (enabled: boolean, by: typeof OWNER) => ({
+  type: 'timestamping',
+  caseId: RECEIPT_CASE_ID,
+  enabled,
+  timestamp: TIME,
+  ...by,
+  schemaVersion: 8
+})
+
 export interface ReceiptPackage {
   // Index of the Owner's `merge` in the Owner's chain.
   mergeIndex: number
@@ -172,6 +186,9 @@ export interface ReceiptPackage {
   memberMergeIndex?: number
   // Index of the Owner's receipt stamp, when written.
   receiptIndex?: number
+  // Index of the chain anchor, when written, and of the entry it is made for.
+  anchorIndex?: number
+  anchoredIndex?: number
 }
 
 /**
@@ -216,6 +233,19 @@ export function writeReceiptPackage(
       options.breakAtReceipt ? signEntryHash('d'.repeat(64)) : undefined
     )
     result.receiptIndex = owner.head.index
+  }
+  if (options.anchor) {
+    const hash = owner.append(timestampingEntry(true, OWNER))
+    result.anchoredIndex = owner.head.index
+    const named = options.anchor === 'foreign-hash' ? 'b'.repeat(64) : hash
+    const imprint = {
+      sound: named,
+      'foreign-hash': named,
+      'no-token': null,
+      'wrong-imprint': 'c'.repeat(64)
+    }[options.anchor]
+    owner.append(receiptEntry(named, imprint, OWNER))
+    result.anchorIndex = owner.head.index
   }
 
   const exportBody = {

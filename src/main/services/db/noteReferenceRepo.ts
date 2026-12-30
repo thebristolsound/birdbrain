@@ -26,9 +26,10 @@ export class MentionCaseMismatchError extends Error {
 // next save.
 const CASE_SCOPED_TARGET_TABLES = {
   capture: 'captures',
+  exhibit: 'exhibits',
   selector: 'selectors',
   note: 'notes'
-} as const
+} as const satisfies Record<Exclude<MentionTargetType, 'tag'>, string>
 
 /**
  * Reject any Mention whose target exists in a different case. Batched per
@@ -81,6 +82,9 @@ export function rewriteReferencesForNote(noteId: string, mentions: NoteMention[]
  * (spike constraint 5): no FK pins the target, so existence — and the
  * target's CURRENT display name — are computed per read. A deleted target
  * comes back as resolved: false with a null label, never silently dropped.
+ *
+ * `exhibits` holds every Capture too, under the Capture's id, so a file is read
+ * from it by kind: an `exhibit` Mention of a Capture's id names no file.
  */
 export function referencesForNote(noteId: string): NoteReference[] {
   const rows = getDb()
@@ -89,6 +93,8 @@ export function referencesForNote(noteId: string): NoteReference[] {
               r.target_type AS targetType, r.target_id AS targetId,
               CASE r.target_type
                 WHEN 'capture' THEN (SELECT c.title FROM captures c WHERE c.id = r.target_id)
+                WHEN 'exhibit' THEN
+                  (SELECT e.name FROM exhibits e WHERE e.id = r.target_id AND e.kind != 'capture')
                 WHEN 'selector' THEN
                   (SELECT COALESCE(NULLIF(s.label, ''), s.pattern) FROM selectors s
                    WHERE s.id = r.target_id)
@@ -99,6 +105,8 @@ export function referencesForNote(noteId: string): NoteReference[] {
               END AS label,
               CASE r.target_type
                 WHEN 'capture' THEN EXISTS (SELECT 1 FROM captures c WHERE c.id = r.target_id)
+                WHEN 'exhibit' THEN
+                  EXISTS (SELECT 1 FROM exhibits e WHERE e.id = r.target_id AND e.kind != 'capture')
                 WHEN 'selector' THEN EXISTS (SELECT 1 FROM selectors s WHERE s.id = r.target_id)
                 WHEN 'tag' THEN
                   EXISTS (SELECT 1 FROM tags t WHERE t.id = r.target_id AND t.deleted_at IS NULL)

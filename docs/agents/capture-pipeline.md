@@ -33,6 +33,7 @@ in a hidden window and feeds the same lifecycle ingest.
 | Toast system | `extension/src/toast.ts` | In-page feedback via Shadow DOM |
 | Extension HTTP client | `extension/src/utils/api.ts` | Typed client for the loopback server |
 | Companion relay | `extension/src/relay.ts`, `src/main/services/companionRelay.ts`, `src/shared/companionRelay.ts` | Drives a tab through `chrome.debugger`, one signed request for each turn. Takes no Capture yet; see the note under the middleware stack |
+| Companion capture engine | `src/main/services/companionCapture.ts` | Takes the artifacts of a Capture over a relay session. Only its tests call it; see the note under the middleware stack |
 | Capture server | `src/main/services/captureServer.ts` | Hono server: capture, selector, attach, self-test and relay routes |
 | Capture Lifecycle | `src/main/services/captureLifecycle.ts` | Ingest, verify, delete — the forensic-bearing path |
 | Capture Store | `src/main/services/captureStore.ts` | On-disk artifact layout, streaming hash-on-write |
@@ -57,7 +58,12 @@ Behavior:
 - The background worker re-reads the tab's URL at capture time (the tab may have navigated since
   the popup rendered) and refuses to start until the ignore rules have loaded from the server —
   with no rules it cannot know whether the operator excluded the page.
-- An in-flight guard keyed by tab and case prevents double submission.
+- When the app's status says that no Operator name is saved, the extension stops before it archives
+  the page and shows `NO_OPERATOR_NAME`. This covers the popup, the right-click menu, the capture
+  card's **Capture again**, and a Tag or Quote on a page the case does not hold. Each one asks for the
+  status again when it is used. The popup shows **Set Operator name** in place of **Capture now**.
+  The button opens `birdbrain://settings?section=operator`.
+- An in-flight guard keyed by tab prevents double submission.
 - A toast on the page reports the outcome: success, degraded (screenshot dropped), or error.
 
 ### Auto and selector capture (disabled)
@@ -89,7 +95,8 @@ One multipart/form-data endpoint for all sources, validated by `CaptureUploadSch
 |-------|-------|
 | `source` | `auto`, `manual`, or `selector` — the wire union; `recapture` never arrives here |
 | `caseId` | Required for `manual` and `selector`; inferred from the active case for `auto` |
-| `url`, `title`, `timestamp` | Page identity as the extension observed it |
+| `url`, `title` | Page identity as the extension observed it |
+| `timestamp` | Dropped. The schema does not name it, and no value of it refuses a capture |
 | `mhtml` | The MHTML file part — required |
 | `screenshot` | Optional PNG file part |
 | `textContent` | `document.body.innerText` at capture time |
@@ -102,6 +109,14 @@ settled, so it is already the post-redirect URL and the extension holds no reque
 compare it against. Sending one would restate `url` under a name that claims a redirect was
 observed, so the field stays absent on this path and is written only by the background renderer,
 which knows both URLs.
+
+The capture time is the app's own (#931): the moment the Capture Server had received the whole
+request, the page included. The server reads its clock once and passes it to admission as
+`receivedAt`; the signed entry and the database row both carry that value. The page uploads of
+`POST /api/tags/apply` and `POST /api/notes` follow the same rule, and a request that waits for
+another on the same page keeps the time it arrived. A Capture from a build before #931, and any
+Duplicate of one, keeps the time its extension sent, which nothing checked. A Capture that arrives
+from another installation or in an imported archive keeps the time it came with.
 
 ### Middleware stack, in order
 
@@ -124,6 +139,10 @@ the app's next commands or the outcome. Both sides hold every command to the lis
 `src/shared/companionRelay.ts`, so a new command, parameter or script has to be added there. A
 session asks for the tab's back and forward history, keeps the current page's address and title, and
 stores nothing. To run one, call `relayCheck()` in the console of the extension's service worker.
+`captureThroughCompanion` is a session task that takes a whole Capture and returns its artifacts, but
+nothing passes it to the relay yet. It sends `Page.getFrameTree` in the same turn as every command and
+abandons the Capture when the tab no longer holds the document it began on. A script it runs is
+matched by the hash of its text, so an edit to one has to change `RELAY_SCRIPTS`.
 The app and the extension each state `COMPANION_PROTOCOL`. Raise it with any change to these
 messages, or to the pairing's, that an older copy cannot read: a mismatch refuses every session, and
 the popup asks for a reload.
@@ -131,7 +150,9 @@ the popup asks for a reload.
 ### Validation order inside the handler
 
 1. **Operator-name gate.** If no operator name is configured in Settings, the capture is refused
-   (400) and a `failed` event is emitted. Nothing is stored without an attributable operator.
+   (400) and a `failed` event is emitted. Nothing is stored without an attributable operator. The
+   extension's earlier stop (section 2) does not replace this gate: an app that does not send
+   `operatorNameSaved` gets the capture and decides here.
 2. **Case resolution.** For `auto`: an active session and active case must exist. For `manual`
    and `selector`: the named case must exist and not be archived. Case resolution runs *before*
    the exclusion check because exclusions are per-case — the case's policy cannot be known until
@@ -179,10 +200,28 @@ parallel:
   scrolls to trigger lazy-loaded content (with a 120-second budget); each falls back to the next
   simpler path, ending at a single viewport shot. A hard byte budget bounds the bitmap. A page that
   runs past it keeps the slices already taken, and the outcome card calls the screenshot partial.
+  Some seconds after the click that started the capture, Chrome refuses frames above two a second
+  for the whole extension, so the content script asks for a refused frame again, ten tries in all.
+  When it still has none, the screenshot ends there and the card calls it partial, because a blank
+  band in the image would read as a blank part of the page. Chrome photographs whatever tab is in
+  front, so the background also refuses a frame when another tab came to the front while it was
+  taken. When the extension has no permission to photograph the captured tab, it asks only once.
 
 **Response headers** are cached per tab from `chrome.webRequest.onHeadersReceived` (main frame
 only) and attached only when the cached URL still matches the captured URL — no headers rather
 than the wrong page's headers. The cache is cleared on navigation start and tab close.
+
+### Pages without a content script
+
+Chrome runs `content.js` when a page loads, so a page that was open before the extension was
+installed, updated or reloaded has none that the background can reach. The background starts it
+there with `chrome.scripting.executeScript` when a capture or a toast needs it, after it strips
+the elements an earlier copy added to the page. It does not put back a fixed page element that a
+capture cut off by a reload left moved (#2895). `content.js` listens only once in each page, because Chrome
+can run it in the same page as well. An earlier copy that a reload cut off in the middle of a capture
+can still be scrolling the page, so a copy the background started takes a slice again when the page
+moved under it, and gives up on the full page when that goes on. Where the script cannot run, how the capture ended shows on
+the toolbar icon of that tab, as a badge and a tooltip.
 
 ### Capture-UI suppression
 
@@ -196,8 +235,8 @@ around every capture:
 - Each piece of in-page UI registers a teardown (`registerCaptureUiTeardown`). One
   `suppressCaptureUi()` call removes all of it; new in-page UI registers there rather than being
   added to each capture path. It must also be added to `removeInjectedBirdbrainUi()`
-  (`extension/src/captureHygiene.ts`), the background's fallback strip for a tab whose content
-  script is orphaned or cannot clear itself: that function is serialised into the page by
+  (`extension/src/captureHygiene.ts`), the background's strip before it starts a content script, and
+  its fallback for a tab where none can start or the one there cannot clear itself: that function is serialised into the page by
   `chrome.scripting.executeScript` and cannot reach the registry, so the two lists are kept in
   step by hand.
 - The background wraps a capture in `withSuppression()`: it strips the UI before any frame or DOM
@@ -230,7 +269,8 @@ state before or after the capture window.
 | `success` | "Page captured" | |
 | `degraded` | "Captured (screenshot too large)" | The capture stored; the oversized screenshot was dropped |
 | `degraded` | "Captured (partial screenshot: cut at the size limit, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at the byte budget before the end of the page. The upload does not record the cut |
-| `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "URL is blacklisted", 404 -> "Case not found", 500 -> "Server error - check Birdbrain app", network -> "Can't reach Birdbrain - is it running?", suppression failure -> "Capture aborted: Birdbrain UI could not be removed from the page" |
+| `degraded` | "Captured (partial screenshot: cut where a picture failed, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at a frame that failed ten times. The upload does not record the cut |
+| `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "Not captured: the app refused the page. Check your ignore rules." (the notice never names the rule, because the visited page can read it), 404 -> "Case not found", 409 -> "Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.", 500 -> "Not captured: the app could not store the page.", network -> "Can't reach the Birdbrain app. Is it running?", suppression failure -> "Not captured: Birdbrain could not clear its own controls from the page." |
 
 Outcome toasts are held, not dropped, while another capture on the tab is collecting frames — how
 a capture ended is the operator's only signal that it succeeded.
@@ -262,7 +302,8 @@ a capture ended is the operator's only signal that it succeeded.
 5. **The write-ahead manifest seam.** `withCaptureEntry` appends the signed entry, then runs the
    side effects — write the `.txt` and `.png` sidecars, insert the database row. Any failure
    re-throws: the seam truncates the manifest back to its pre-append offset and the store deletes
-   the written artifacts. The manifest never records a capture that did not land.
+   the written artifacts. If the app is killed between the append and the database row, the entry
+   can stay with no row in the database.
 6. **The database row** duplicates the chain-linkage fields (`manifestIndex`, `prevHash`,
    `entryHash`) so the database and manifest can be cross-checked against each other during
    verification.
@@ -319,8 +360,9 @@ run; the displayed state is not a live check, and **Re-verify** produces a curre
 Each case directory carries a hash-chained, append-only manifest (`manifest.jsonl`). Deleting a
 capture removes its database row and its files, and appends a `deletion` entry recording the
 capture id, the time, the content hash and the operator. It does **not** remove the original
-`capture` entry. That is what append-only means, and it is what lets a reader confirm the chain
-was never rewritten.
+`capture` entry. That is what append-only means. A check of the chain detects an entry that was
+edited, reordered or removed from the middle. It misses entries removed from the end, a chain
+rewritten whole with no signatures, and any change made by whoever holds the signing key.
 
 The consequence is that **the deleted capture's URL survives deletion**, along with its capture
 time and hashes, because those fields live on the `capture` entry rather than the `deletion` one.
@@ -352,7 +394,7 @@ row. Nothing about the chain is wrong in that state, so chain verification repor
 which is why **Settings -> Diagnostics -> Unreconciled deletions** exists. It re-verifies the
 chain of every case it can read and joins the deletion entries against live capture rows, listing
 any entry the database has not caught up with. Cases it could not read are named separately, and
-nothing is claimed about them. Archived cases are not scanned at all.
+nothing is claimed about them. Archived cases are scanned too.
 
 What a finding establishes is bounded, and the panel says so: the chain verifies, and the row is
 still present. Whether the capture's files are still on disk is **not** part of the claim — the
@@ -382,9 +424,10 @@ Both sides consult the same pattern grammar (`src/shared/urlPatterns.ts`): regex
 - **The server enforces.** The effective list for a case is the operator's global
   `ignoredUrlPatterns` combined with the case's own exclusions, or the case's alone in
   `override` mode (`exclusionPolicy.ts`). Operator-supplied regexes are evaluated inside a
-  `node:vm` sandbox with a 200 ms budget, so a pathological pattern fails closed as a no-match
-  instead of stalling the app. The exclusion list blocks every capture route into a case,
-  manual included.
+  `node:vm` sandbox with a 200 ms budget, so a pathological pattern cannot stall the app. It fails
+  open for a clicked or background capture: a pattern that runs out of time counts as no match
+  and the capture goes ahead. Passive capture refuses the page instead. The exclusion list
+  applies to every capture route into a case, manual included.
 - **The extension pre-filters.** It mirrors the effective list from the status poll and skips
   blocked URLs client-side — advisory only; the server remains the enforcement point. Until the
   first successful poll loads the rules, manual capture refuses to start rather than guessing.
@@ -425,10 +468,12 @@ interface CaptureEvent {
 
 Events flow over the `CAPTURE_ACTIVITY` IPC channel through the preload bridge into the Zustand
 store, which keeps a ring buffer of the 50 most recent events (aggregate success/fail/skip
-counters accumulate independently). The top bar's status control (`StatusGroup`) reads the
+counters accumulate independently). A full buffer drops the rows of waiting background jobs first,
+so a large batch does not push out the rows the log shows. The top bar's status control (`StatusGroup`) reads the
 counters and the connection state, and its popover's **Capture log** button opens the
 `CaptureLog` component from `CaptureHealth.tsx`: the counters, connection and session state, the
-last error, the activity list, and the two self-test buttons. A separate `NEW_CAPTURE` event carries the full capture row so the renderer prepends it
+last error, the activity list, and the two self-test buttons. The list leaves out a background job
+that waits or runs, which the popover's Background Jobs list shows. A separate `NEW_CAPTURE` event carries the full capture row so the renderer prepends it
 to the list without a refetch.
 
 ### Self-tests
@@ -503,7 +548,8 @@ the deletion path with the reason `pipeline-test`, so those chains hold a matchi
 - The server counts a poll with a paired browser's token as a heartbeat, because Chrome sends no
   `Origin` on that request, and reports the extension connected or disconnected to the renderer as that heartbeat appears and lapses.
 - The status response carries what the extension mirrors: active case, session state, capture
-  count, the effective ignored-URL patterns, and the screenshot toggle. No answer carries a token,
+  count, the effective ignored-URL patterns, the screenshot toggle, and whether an Operator name is
+  saved (`operatorNameSaved`, a yes or no that never carries the name). No answer carries a token,
   and a caller without one gets the short answer that the middleware section describes.
 
 ### Badge states

@@ -1,11 +1,9 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Crosshair } from 'lucide-react'
 import type { Capture } from '@shared/types'
 import { useAppStore } from '@renderer/stores/appStore'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
-import { exportSelectorMatches } from '@renderer/lib/api/selectors'
-import { notify } from '@renderer/lib/notify'
 import { ExportIcon } from '@renderer/components/export/exportIcon'
 import { ReadFailed, type ReadFailure } from '@renderer/components/ui'
 import { useForegroundMatchPreview } from '@renderer/components/selectors/useForegroundMatchPreview'
@@ -39,6 +37,8 @@ interface SignalDetailRailProps {
    * Signals screen, which reaches it from a row's context menu too (#701).
    */
   onMerge: (signal: Signal) => void
+  /** Open the export dialog on this selector. It lives on the Signals screen, for the same reason. */
+  onExport: (signal: Signal) => void
 }
 
 const BLOCK_LABEL = 'mb-1.5 text-[10px] font-semibold uppercase tracking-[.05em] text-text-faint'
@@ -70,14 +70,14 @@ export function SignalDetailRail({
   totalCaptures,
   matchFailure,
   onToggleEnabled,
-  onMerge
+  onMerge,
+  onExport
 }: SignalDetailRailProps) {
   const navigate = useNavigate()
   const addSelectorFilter = useAppStore((s) => s.addSelectorFilter)
   const addTagFilter = useAppStore((s) => s.addTagFilter)
   const { update: updateTag } = useTagsMutations(caseId)
   const colorLabelId = useId()
-  const [exporting, setExporting] = useState(false)
   const { previews, run, reset } = useForegroundMatchPreview(caseId, {
     maxCaptures: 5,
     maxMatchesPerCapture: 10
@@ -138,20 +138,6 @@ export function SignalDetailRail({
   const examples = [
     ...new Set((previews ?? []).flatMap((p) => p.matches.map((m) => m.matchText)))
   ].slice(0, 6)
-
-  async function handleExport() {
-    if (!signal) return
-    setExporting(true)
-    try {
-      await exportSelectorMatches(caseId, signal.id)
-    } catch (cause) {
-      // Same reason as the row menu's export in SignalsOverview: the bridge call
-      // is not a mutation, so nothing else reports a failed write.
-      notify.error("Couldn't export the selector's matches", { cause })
-    } finally {
-      setExporting(false)
-    }
-  }
 
   return (
     <aside className="w-[360px] shrink-0 overflow-y-auto border-l border-border bg-surface">
@@ -327,23 +313,18 @@ export function SignalDetailRail({
           >
             Filter in Captures
           </button>
-          {/* Drawn for a tag too, as the mock draws it, but disabled there: the
-              CSV joins selector_matches to captures, so a tag has nothing to
-              export through it. A tag exports from its row menu (#1542). */}
+          {/* Drawn for a tag too, as the mock draws it, but disabled there: a
+              tag exports from its row menu (#1542). */}
           <button
             type="button"
-            data-testid="signal-export-csv"
-            onClick={handleExport}
-            disabled={!isSelector || exporting || signal.count === 0}
-            title={
-              isSelector
-                ? undefined
-                : 'CSV export is for selectors. Right-click the tag to export its captures.'
-            }
+            data-testid="signal-export"
+            onClick={() => onExport(signal)}
+            disabled={!isSelector || signal.count === 0}
+            title={isSelector ? undefined : 'Right-click the tag to export its captures.'}
             className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded border border-border-strong text-xs font-medium text-text-primary hover:bg-elevated disabled:opacity-50"
           >
             <ExportIcon className="h-3 w-3 shrink-0" strokeWidth={1.8} />
-            {exporting ? 'Exporting…' : 'Export CSV'}
+            Export…
           </button>
         </div>
 

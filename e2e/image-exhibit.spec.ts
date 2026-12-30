@@ -9,6 +9,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import { test, expect } from './fixtures/electronApp'
 import { createCase } from './fixtures/seed'
+import { makeExif, PHOTO, TAG } from '../tests/helpers/makeExif'
 
 // An image Exhibit on the Data screen (#2551): real files, read and decoded by the built app.
 
@@ -270,6 +271,92 @@ test.describe('Image Exhibit', () => {
     await page.getByTestId('row-verify').click()
     await openNode(page, 'integrity-exceptions')
     await expect(page.getByTestId('bucket-verified')).toHaveText('1 matched when last checked')
+  })
+
+  // The unit tests call the EXIF reader in-process (#47). Here the app forks its process for it.
+  test('states the camera, date and location of a photo, and signs a file of them at its commit', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(60000)
+    const caseId = await createCase(page, 'Image EXIF E2E')
+    // A trusted timestamp is its own manifest entry, added some time after the commit.
+    await page.evaluate(() =>
+      (window as unknown as Win).birdbrain.settings.update({ tsaEnabled: false })
+    )
+    const block = makeExif(PHOTO)
+    const plain = decoded('jpeg')
+    // After the two bytes every JPEG starts with.
+    const withExif = (exif: Buffer) => {
+      const head = Buffer.from([0xff, 0xe1, 0, 0, ...Buffer.from('Exif\0\0', 'latin1')])
+      head.writeUInt16BE(exif.length + 8, 2)
+      return Buffer.concat([plain.subarray(0, 2), head, exif, plain.subarray(2)])
+    }
+    await upload(electronApp, page, {
+      'photo.jpg': withExif(block),
+      'plain.jpg': plain,
+      'broken.jpg': withExif(block.subarray(0, 30)),
+      'undated.jpg': withExif(makeExif({ photo: { [TAG.taken]: '0000:00:00 00:00:00' } }))
+    })
+    const exif = page.getByTestId('exif-data')
+    const showExif = async (name: string) => {
+      await showRow(page, name)
+      await tabs(page).getByRole('tab', { name: 'Properties' }).click()
+    }
+    const stated = [
+      'Acme',
+      'Model One',
+      '2024:05:01 10:20:30, offset +02:00',
+      '51° 28′ 40.12″ N, 0° 0′ 5.31″ W (51.477811, -0.001475)'
+    ]
+
+    // A pooled image states them before it is committed.
+    await showExif('photo.jpg')
+    for (const text of stated) await expect(exif).toContainText(text)
+    await showExif('plain.jpg')
+    await expect(exif).toContainText('No EXIF data was found in this file.')
+    await showExif('broken.jpg')
+    await expect(exif).toContainText('could not be read')
+    await showExif('undated.jpg')
+    await expect(exif).toContainText('recorded, not a valid date')
+
+    const signed = async () => {
+      const files = await caseFiles(page, caseId)
+      const manifest = await readFile(files.find((f) => f.name === 'manifest.jsonl')!.path, 'utf-8')
+      const entries = manifest
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+      return { files, entries: entries.filter(({ type }) => type === 'derivation') }
+    }
+    const toasts = page.locator('[data-sonner-toast]')
+    // The toast that creating the Case raised lasts six seconds, longer than a fast machine takes here.
+    await expect(toasts).toHaveCount(0, { timeout: 10000 })
+    await commitAll(page, ['plain.jpg'])
+    await commitAll(page, ['photo.jpg'])
+    await expect.poll(async () => (await signed()).entries.length).toBe(1)
+    await expect(toasts).toHaveCount(0)
+    await commitAll(page, ['broken.jpg'])
+    await expect(toasts).toContainText('The EXIF data of broken.jpg was not recorded')
+    await expect(toasts).toContainText('The image is committed.')
+    await openNode(page, 'kind:image')
+    await expect(row(page, 'photo.jpg')).toBeVisible()
+
+    const { files: before, entries } = await signed()
+    expect(entries).toMatchObject([{ derivation: 'exif' }])
+    const derived = before.filter(({ name }) => name.endsWith('_exif.json'))
+    expect(derived.map(({ digest }) => digest)).toEqual([entries[0].outputHash])
+    expect(JSON.parse(await readFile(derived[0].path, 'utf-8'))).toMatchObject({
+      format: 'birdbrain-exif',
+      fields: {
+        Make: 'Acme',
+        DateTimeOriginal: '2024:05:01 10:20:30',
+        OffsetTimeOriginal: '+02:00'
+      }
+    })
+    await showExif('photo.jpg')
+    for (const text of stated) await expect(exif).toContainText(text)
+    expect(await caseFiles(page, caseId)).toEqual(before)
   })
 
   test('shows an error for a missing, damaged, oversized or replaced file', async ({

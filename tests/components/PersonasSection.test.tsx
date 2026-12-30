@@ -4,6 +4,7 @@ import { act, render, screen, fireEvent, waitFor, within, cleanup } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type {
+  KeptSignIn,
   LaunchedBrowserOption,
   LaunchedBrowserStatus,
   LaunchedBrowserSummary,
@@ -37,6 +38,8 @@ let remove: ReturnType<typeof vi.fn>
 let importCookies: ReturnType<typeof vi.fn>
 let storageState: ReturnType<typeof vi.fn>
 let describePersona: ReturnType<typeof vi.fn>
+let keptSignIns: ReturnType<typeof vi.fn>
+let clearKeptSignIn: ReturnType<typeof vi.fn>
 
 const NO_BROWSER: PersonaProfilesResult = { state: 'not-seeded', reason: 'no-browser' }
 const SEEDED = {
@@ -92,6 +95,8 @@ function bridge(
     count: 0,
     earliestExpiry: null
   }))
+  keptSignIns = vi.fn(async (): Promise<KeptSignIn[]> => [])
+  clearKeptSignIn = vi.fn(async () => undefined)
   fakeBridge({
     persona: {
       list,
@@ -100,7 +105,9 @@ function bridge(
       delete: remove,
       import: importCookies,
       storageState,
-      describe: describePersona
+      describe: describePersona,
+      keptSignIns,
+      clearKeptSignIn
     },
     launchedBrowser: { status: vi.fn(async () => launched), list: vi.fn(async () => browsers) }
   })
@@ -1119,6 +1126,118 @@ describe('PersonasSection import result', () => {
       expect(refusal.querySelector('svg')).not.toBeNull()
       expect(screen.queryByTestId('persona-import-summary')).toBeNull()
       expect(notifyError).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('PersonasSection sign-ins kept from removed Personas (#2637)', () => {
+  const DATED: KeptSignIn = { personaId: 'gone-1', lastUsedAt: '2026-11-12T23:30:00.000Z' }
+  const UNDATED: KeptSignIn = { personaId: 'gone-2', lastUsedAt: null }
+  const ENTRY = 'Sign-in kept from a removed Persona'
+
+  const rows = () => screen.queryAllByTestId(/^kept-sign-in-gone-/)
+  const dialog = () => within(screen.getByTestId('clear-kept-sign-in-dialog'))
+
+  async function openDialog(client?: QueryClient) {
+    renderSection(client)
+    const row = await screen.findByTestId('kept-sign-in-gone-1')
+    fireEvent.click(within(row).getByRole('button', { name: 'Clear' }))
+    await screen.findByTestId('clear-kept-sign-in-dialog')
+  }
+
+  it('lists each one with its last-used date and a Clear button', async () => {
+    keptSignIns.mockResolvedValue([DATED, UNDATED])
+    renderSection()
+    await screen.findByTestId('kept-sign-in-gone-1')
+    expect(rows().map((row) => [...row.querySelectorAll('p')].map((p) => p.textContent))).toEqual([
+      [ENTRY, 'Last used 12 Nov 2026.'],
+      [ENTRY, 'Its last use could not be read.']
+    ])
+    const [first, second] = rows().map((row) => within(row).getByRole('button', { name: 'Clear' }))
+    // Two entries read alike, so each button is described by its own entry's date.
+    const described = (button: HTMLElement) =>
+      document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent
+    expect(described(first)).toBe('Last used 12 Nov 2026.')
+    expect(described(second)).toBe('Its last use could not be read.')
+  })
+
+  it('shows nothing new when there is none', async () => {
+    renderSection()
+    await screen.findByTestId('personas-empty')
+    await waitFor(() => expect(keptSignIns).toHaveBeenCalledTimes(1))
+    expect(screen.queryByTestId('kept-sign-ins')).toBeNull()
+    expect(screen.queryByTestId('kept-sign-ins-unreadable')).toBeNull()
+  })
+
+  it('says so when they cannot be listed', async () => {
+    keptSignIns.mockRejectedValue(new Error('EACCES'))
+    renderSection()
+    expect((await screen.findByTestId('kept-sign-ins-unreadable')).textContent).toBe(
+      'Could not check for sign-ins kept from removed Personas.'
+    )
+  })
+
+  it('asks first, says what a clear gives up, and changes nothing on Cancel', async () => {
+    keptSignIns.mockResolvedValue([DATED])
+    await openDialog()
+    expect(
+      dialog().getByText(/restoring a newer database will no longer bring the sign-in back/i)
+    ).toBeTruthy()
+    fireEvent.click(dialog().getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('clear-kept-sign-in-dialog')).toBeNull())
+    expect(clearKeptSignIn).not.toHaveBeenCalled()
+  })
+
+  describe('with the app’s failure toast', () => {
+    beforeEach(() => notifyError.mockReset())
+    afterEach(() => appQueryClient.clear())
+
+    it('clears the one confirmed, closes and drops its entry', async () => {
+      keptSignIns.mockResolvedValueOnce([DATED, UNDATED]).mockResolvedValue([UNDATED])
+      await openDialog(appQueryClient)
+      fireEvent.click(screen.getByTestId('clear-kept-sign-in-confirm'))
+      await waitFor(() => expect(screen.queryByTestId('clear-kept-sign-in-dialog')).toBeNull())
+      expect(clearKeptSignIn).toHaveBeenCalledWith('gone-1')
+      await waitFor(() => expect(screen.queryByTestId('kept-sign-in-gone-1')).toBeNull())
+      expect(screen.getByTestId('kept-sign-in-gone-2')).toBeTruthy()
+      expect(notifyError).not.toHaveBeenCalled()
+    })
+
+    it.each(['PERSONA_PROFILE_IN_USE', 'PERSONA_BROWSER_OPEN'])(
+      'says in the confirmation that a browser still uses it on %s, with no toast',
+      async (code) => {
+        keptSignIns.mockResolvedValue([DATED])
+        clearKeptSignIn.mockRejectedValueOnce({ message: 'held', code })
+        await openDialog(appQueryClient)
+        fireEvent.click(screen.getByTestId('clear-kept-sign-in-confirm'))
+        expect((await dialog().findByRole('alert')).textContent).toBe(
+          'A browser is still using this sign-in. Close it and try again.'
+        )
+        expect(screen.getByTestId('kept-sign-in-gone-1')).toBeTruthy()
+        expect(notifyError).not.toHaveBeenCalled()
+
+        fireEvent.click(screen.getByTestId('clear-kept-sign-in-confirm'))
+        await waitFor(() => expect(screen.queryByTestId('clear-kept-sign-in-dialog')).toBeNull())
+        expect(clearKeptSignIn).toHaveBeenCalledTimes(2)
+      }
+    )
+
+    it('toasts any other failure, and keeps the confirmation and the entry', async () => {
+      keptSignIns.mockResolvedValue([DATED])
+      const failure = new Error('EBUSY')
+      clearKeptSignIn.mockRejectedValueOnce(failure)
+      await openDialog(appQueryClient)
+      fireEvent.click(screen.getByTestId('clear-kept-sign-in-confirm'))
+      await waitFor(() =>
+        expect(notifyError).toHaveBeenCalledWith("Couldn't clear the kept sign-in.", {
+          code: 'mutation.failed',
+          cause: failure
+        })
+      )
+      expect(dialog().queryByRole('alert')).toBeNull()
+      expect(screen.getByTestId('kept-sign-in-gone-1')).toBeTruthy()
+      // Part of it may be gone, so the list is read again.
+      await waitFor(() => expect(keptSignIns).toHaveBeenCalledTimes(2))
     })
   })
 })

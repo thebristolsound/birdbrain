@@ -19,6 +19,7 @@ import {
   SELECTION_BAR_SELECTOR
 } from '../../extension/src/selectionBar'
 import type { SelectionActionResponse } from '@extension/messages'
+import { RETRO_MAX_CAPTURES } from '@shared/constants'
 import { SELECTION_QUOTE_MAX_LENGTH } from '@shared/selectionKind'
 import { installTrustedInput, operatorClick, operatorMouseUp } from './trustedInput'
 
@@ -62,6 +63,12 @@ function clearSelection(): void {
   window.getSelection()?.removeAllRanges()
 }
 
+// Vitest copies jsdom's window onto its own global, the frames listed on it by number left out.
+const { jsdom } = globalThis as unknown as { jsdom: { window: Window } }
+function showFrame(index: number, get: () => unknown = () => jsdom.window[index]): void {
+  Object.defineProperty(window, index, { configurable: true, get })
+}
+
 async function flushTimers(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -101,6 +108,26 @@ async function clickAction(action: string): Promise<void> {
   await flushTimers()
 }
 
+// The step between a click on Selector and the request (#824). Null when it is not on the page.
+function confirmStep(): { kind: string; value: string; note: string; actions: string[] } | null {
+  const step = barRoot()?.querySelector('.confirm')
+  if (!step) return null
+  const text = (part: string): string => step.querySelector(part)?.textContent ?? ''
+  return {
+    kind: text('.kind'),
+    value: text('.value'),
+    note: text('.note'),
+    actions: barButtons().map((b) => b.textContent ?? '')
+  }
+}
+
+async function openConfirmStep(passage?: string): Promise<void> {
+  if (passage !== undefined) document.querySelector('p')!.textContent = passage
+  selectParagraph()
+  await mouseUp()
+  await clickAction('selector')
+}
+
 beforeAll(async () => {
   sendMessageMock.mockImplementation(async (message: { type: string }) => {
     if (message.type === 'GET_STATE') {
@@ -137,6 +164,7 @@ beforeAll(async () => {
       y: 100,
       toJSON: () => ({})
     }) as DOMRect
+  for (const index of [0, 1, 2]) showFrame(index)
   // Before the import below: the bar registers its mouseup listener once, at import
   installTrustedInput()
   const attachShadow = Element.prototype.attachShadow
@@ -302,6 +330,121 @@ describe('running an action', () => {
     expect(barMessage()).toBe('Failed to capture page; nothing was attached')
     expect(barRoot()?.querySelector('.status.error')).not.toBeNull()
   })
+
+  it('names the extension when its worker sends no answer', async () => {
+    selectParagraph()
+    await mouseUp()
+
+    actionResponse = undefined
+    await clickAction('tag')
+
+    expect(barMessage()).toBe('The extension did not answer. Try again.')
+    expect(barRoot()?.querySelector('.status.error')).not.toBeNull()
+  })
+})
+
+describe('the confirm step before a Selector (#824)', () => {
+  const PASSAGE = 'Report abuse to evil@example.com immediately.'
+
+  it.each([
+    ['https://example.com/page', 'domain', 'example.com'],
+    ['evil@example.com', 'email', 'evil@example.com'],
+    // The full stop goes, and the space before it must not stay: the app stores a trimmed value.
+    ['Acme Holdings .', 'text', 'Acme Holdings']
+  ])('shows what %s is stored as, and creates exactly that', async (passage, kind, value) => {
+    await openConfirmStep(passage)
+
+    expect(actionRequests).toEqual([])
+    expect(confirmStep()).toEqual({
+      kind,
+      value,
+      note: `Checks the ${RETRO_MAX_CAPTURES} most recent Captures`,
+      actions: ['Cancel', 'Create']
+    })
+    expect(barRoot()!.querySelector('input')).toBeNull()
+
+    await clickAction('create')
+
+    expect(actionRequests).toEqual([{ action: 'selector', text: value, rawText: passage }])
+    expect(confirmStep()).toBeNull()
+    expect(barMessage()).toBe('Selector created')
+  })
+
+  it('shows progress while the Selector is created, then a refusal', async () => {
+    await openConfirmStep()
+    let resolveAction: (value: unknown) => void = () => {}
+    actionResponse = new Promise((resolve) => {
+      resolveAction = resolve
+    })
+    const clicked = clickAction('create')
+
+    await Promise.resolve()
+    expect(barRoot()?.querySelector('.spinner')).not.toBeNull()
+    expect(barMessage()).toBe('Creating selector...')
+
+    resolveAction({ ok: false, error: 'Case not found' } satisfies SelectionActionResponse)
+    await clicked
+    expect(barMessage()).toBe('Case not found')
+    expect(actionRequests).toHaveLength(1)
+  })
+
+  it('closes on Cancel and sends nothing', async () => {
+    await openConfirmStep()
+    expect(confirmStep()).not.toBeNull()
+    await clickAction('cancel')
+
+    expect(bar()).toBeNull()
+    expect(actionRequests).toEqual([])
+  })
+
+  it('closes on Escape and sends nothing', async () => {
+    await openConfirmStep()
+    expect(confirmStep()).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+
+    expect(bar()).toBeNull()
+    expect(actionRequests).toEqual([])
+  })
+
+  it('closes when a mouseup leaves no usable selection', async () => {
+    await openConfirmStep()
+    expect(confirmStep()).not.toBeNull()
+    clearSelection()
+    await mouseUp()
+
+    expect(bar()).toBeNull()
+  })
+
+  it('does not open from a disabled bar', async () => {
+    stateResponse = { connected: true, activeCaseId: null }
+    await openConfirmStep()
+
+    expect(confirmStep()).toBeNull()
+    expect(barButtons()).toHaveLength(3)
+  })
+
+  it('shows markup in the value as text', async () => {
+    await openConfirmStep('<b>x</b>')
+
+    expect(confirmStep()!.value).toBe('<b>x</b>')
+    expect(barRoot()!.querySelector('b')).toBeNull()
+  })
+
+  it("leaves the focus in the page's field, and keeps the selection when pressed", async () => {
+    setPageHtml(`<main><p>${PASSAGE}</p><input></main>`)
+    const input = document.querySelector('input')!
+    input.focus()
+    await openConfirmStep()
+
+    expect(document.activeElement).toBe(input)
+    expect(window.getSelection()!.toString()).toBe(PASSAGE)
+    // The value and the button: the browser drops the selection on a press nothing cancels.
+    for (const part of ['.value', '[data-action="create"]']) {
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      barRoot()!.querySelector(part)!.dispatchEvent(press)
+      expect(press.defaultPrevented).toBe(true)
+    }
+  })
 })
 
 // jsdom has no layout, so the sizes Chromium gave the built bar stand in for it: the buttons are
@@ -320,7 +463,15 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
   // Restored one by one: restoring every mock would also drop the attachShadow recorder above.
   const spies: Array<{ mockRestore: () => void }> = []
 
+  // The confirm step is as wide as it asks to be; its height is a two-line value's.
+  const CONFIRM_HEIGHT = 112
+
   function layOutHost(this: HTMLElement): DOMRect {
+    if (confirmStep()) {
+      const width = Math.min(parseFloat(this.style.width), parseFloat(this.style.maxWidth))
+      const left = parseFloat(this.style.left) + bodyOffset
+      return new DOMRect(left, parseFloat(this.style.top), width, CONFIRM_HEIGHT)
+    }
     const notice = barRoot()?.querySelector('.icon') != null
     const maxWidth = parseFloat(this.style.maxWidth) || Infinity
     const textWidth = notice ? NOTICE_WIDTH : BUTTONS_WIDTH
@@ -447,6 +598,162 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
 
     expect(noticeBox()).toMatchObject({ right: 1280 - 8, top: 64 })
   })
+
+  describe('and so does the confirm step before a Selector (#824)', () => {
+    async function openStep(): Promise<void> {
+      await clickAction('selector')
+      expect(confirmStep()).not.toBeNull()
+    }
+
+    it('ends where the buttons ended, above the selection', async () => {
+      await raiseAt({ left: 100, top: 300 })
+      await openStep()
+
+      expect(noticeBox()).toMatchObject({ left: 100, width: 296, bottom: 264 + 30 })
+    })
+
+    it('moves left near the right edge', async () => {
+      await raiseAt({ left: 1150, top: 300 })
+      await openStep()
+
+      expect(noticeBox()).toMatchObject({ right: 1280 - 8, width: 296 })
+    })
+
+    it('narrows to a window narrower than it', async () => {
+      windowWidth = 280
+      await raiseAt({ left: 190, top: 300 })
+      await openStep()
+
+      expect(noticeBox()).toMatchObject({ left: 8, right: 280 - 8 })
+    })
+
+    it('goes below a selection near the top', async () => {
+      await raiseAt({ left: 100, top: 60 })
+      expect(bar()!.style.top).toBe('24px')
+      await openStep()
+
+      expect(noticeBox().top).toBe(80 + 8)
+    })
+
+    it('stays above a selection near the bottom', async () => {
+      await raiseAt({ left: 100, top: 770 })
+      await openStep()
+
+      expect(noticeBox().bottom).toBe(734 + 30)
+    })
+  })
+
+  describe('the second click of a double-click stays with the bar (#824)', () => {
+    // The place in the window of the element that keeps the page from the click.
+    function cover(): { element: Element; place: DOMRect } | null {
+      const element = barRoot()?.querySelector<HTMLElement>('.cover')
+      if (!element) return null
+      const host = noticeBox()
+      const { left, top, width, height } = element.style
+      const place = new DOMRect(
+        host.left + parseFloat(left),
+        host.top + parseFloat(top),
+        parseFloat(width),
+        parseFloat(height)
+      )
+      return { element, place }
+    }
+
+    async function clickCover(): Promise<{ selectionKept: boolean }> {
+      const { element } = cover()!
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true })
+      element.dispatchEvent(down)
+      operatorMouseUp(element, { bubbles: true, composed: true })
+      operatorClick(element)
+      await flushTimers()
+      return { selectionKept: down.defaultPrevented }
+    }
+
+    async function doubleClickOver(): Promise<void> {
+      await new Promise((resolve) => setTimeout(resolve, 650))
+    }
+
+    it('covers the place of the buttons when the step opens on the other side', async () => {
+      await raiseAt({ left: 100, top: 60 })
+      const buttons = noticeBox()
+      await clickAction('selector')
+      const step = confirmStep()
+      expect(noticeBox().top).toBeGreaterThan(buttons.bottom)
+      // As JSON: toEqual takes any two of jsdom's DOMRects for equal.
+      expect(cover()!.place.toJSON()).toEqual(buttons.toJSON())
+      // Or a page rule that hides the overflow of every div would clip the cover away.
+      expect(bar()!.style.overflow).toBe('visible')
+
+      expect(await clickCover()).toEqual({ selectionKept: true })
+      expect(step).not.toBeNull()
+      expect(confirmStep()).toEqual(step)
+      expect(actionRequests).toEqual([])
+
+      await doubleClickOver()
+      expect(cover()).toBeNull()
+      expect(confirmStep()).toEqual(step)
+    })
+
+    it('covers the place of the step while the result shows, and keeps the result', async () => {
+      await raiseAt({ left: 100, top: 300 })
+      await clickAction('selector')
+      const step = noticeBox()
+      await clickAction('create')
+      expect(barMessage()).toBe('Selector created')
+      expect(cover()!.place.toJSON()).toEqual(step.toJSON())
+
+      await clickCover()
+      expect(barMessage()).toBe('Selector created')
+      expect(actionRequests).toHaveLength(1)
+
+      await doubleClickOver()
+      expect(cover()).toBeNull()
+      expect(barMessage()).toBe('Selector created')
+    })
+
+    describe('for 600 ms', () => {
+      beforeEach(async () => {
+        await raiseAt({ left: 100, top: 60 })
+        vi.useFakeTimers()
+      })
+
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      function clickNow(action: string): void {
+        operatorClick(barRoot()!.querySelector(`[data-action="${action}"]`)!)
+      }
+
+      it('and no longer', async () => {
+        clickNow('selector')
+
+        await vi.advanceTimersByTimeAsync(599)
+        expect(cover()).not.toBeNull()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(cover()).toBeNull()
+      })
+
+      it('and not again when the answer comes later', async () => {
+        clickNow('selector')
+        await vi.advanceTimersByTimeAsync(600)
+        let answer: (value: unknown) => void = () => {}
+        actionResponse = new Promise((resolve) => {
+          answer = resolve
+        })
+        clickNow('create')
+        const covered = [cover() !== null]
+        await vi.advanceTimersByTimeAsync(600)
+        covered.push(cover() !== null)
+        // Answered before anything can fail: a bar left busy would fail the tests after this one.
+        answer({ ok: true, detail: 'Selector created', captured: false })
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(barMessage()).toBe('Selector created')
+        expect([...covered, cover() !== null]).toEqual([true, false, false])
+      })
+    })
+  })
 })
 
 // The page can select text and dispatch events, and the click tests grant it a button the closed
@@ -483,6 +790,16 @@ describe('page script cannot act for the operator (#992)', () => {
       expect(barButtons().map((b) => b.dataset.action)).toEqual(['selector', 'tag', 'quote'])
     }
   )
+
+  it.each(['create', 'cancel'])('cannot click %s in the confirm step (#824)', async (action) => {
+    await openConfirmStep()
+
+    barRoot()!.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!.click()
+    await flushTimers()
+
+    expect(actionRequests).toEqual([])
+    expect(confirmStep()).not.toBeNull()
+  })
 })
 
 describe('capture suppression round trip (#386)', () => {
@@ -560,6 +877,7 @@ describe('capture suppression round trip (#386)', () => {
     await mouseUp()
     actionResponse = { ok: true, detail: 'Selector created', captured: false }
     await clickAction('selector')
+    await clickAction('create')
     expect(barMessage()).toBe('Selector created')
 
     // The strip clears the pending auto-hide along with the host; the restored
@@ -619,6 +937,51 @@ describe('capture suppression round trip (#386)', () => {
     expect(bar()).toBeNull()
     // The held passage is not put back over the operator's newer selection.
     expect(window.getSelection()!.toString()).toBe('A different passage entirely.')
+  })
+
+  describe('with the confirm step open (#824)', () => {
+    const TWO_PASSAGES =
+      '<main><p>Report abuse to evil@example.com immediately.</p>' +
+      '<p id="second">A different passage entirely.</p></main>'
+
+    it('is out of the page for the capture, and comes back as it was', async () => {
+      const baseline = document.documentElement.outerHTML
+      await openConfirmStep()
+      const step = confirmStep()
+      expect(step).not.toBeNull()
+
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toContainEqual({ ok: true })
+      expect(document.documentElement.outerHTML).toBe(baseline)
+
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(confirmStep()).toEqual(step)
+      await clickAction('create')
+      expect(actionRequests.map((r) => r.text)).toEqual([step!.value])
+    })
+
+    it('does not come back once the selection collapsed', async () => {
+      await openConfirmStep()
+      expect(confirmStep()).not.toBeNull()
+
+      dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+      window.getSelection()!.collapse(document.querySelector('p')!.firstChild, 3)
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect(bar()).toBeNull()
+    })
+
+    it('does not come back once the selection was replaced', async () => {
+      setPageHtml(TWO_PASSAGES)
+      await openConfirmStep()
+      expect(confirmStep()).not.toBeNull()
+
+      dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+      window.getSelection()!.selectAllChildren(document.getElementById('second')!)
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect(bar()).toBeNull()
+      expect(window.getSelection()!.toString()).toBe('A different passage entirely.')
+    })
   })
 
   it('a restored ready bar quotes the line breaks of the selection it comes back to (#1003)', async () => {
@@ -822,6 +1185,7 @@ describe("the operator's selection stays out of the frames (#993)", () => {
     selectParagraph()
     await mouseUp()
     await clickAction('selector')
+    await clickAction('create')
     clearSelection()
     const warn = vi.spyOn(console, 'warn')
 
@@ -1192,6 +1556,27 @@ describe("the operator's selection stays out of the frames (#993)", () => {
 
       expect(duringFrame).toBe(0)
       expect(window.getSelection()!.toString()).toBe(PASSAGE)
+    })
+
+    it('puts a selection in an embedded frame back when the capture throws mid-frame', async () => {
+      const frame = document.body.appendChild(document.createElement('iframe'))
+      const inner = frame.contentDocument!
+      inner.body.innerHTML = '<p>Framed passage</p>'
+      inner.getSelection()!.selectAllChildren(inner.querySelector('p')!)
+      const boom = new Error('captureVisibleTab failed')
+      let duringFrame = -1
+
+      await expect(
+        bracket().withSuppression(1, async ({ collectFrames }) => {
+          await collectFrames(async () => {
+            duringFrame = inner.getSelection()!.rangeCount
+            throw boom
+          })
+        })
+      ).rejects.toBe(boom)
+
+      expect(duringFrame).toBe(0)
+      expect(inner.getSelection()!.toString()).toBe('Framed passage')
     })
   })
 
@@ -2281,6 +2666,7 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       window.getSelection()!.setBaseAndExtent(first, 2, first, 30)
       await mouseUp()
       await clickAction('selector')
+      await clickAction('create')
       const warn = vi.spyOn(console, 'warn')
 
       try {
@@ -2294,6 +2680,534 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       } finally {
         warn.mockRestore()
       }
+    })
+  })
+
+  // An embedded frame keeps a selection of its own, which the page's does not report. jsdom has the
+  // frames and their selections, and paints none: the painted result was checked in Chromium.
+  describe('in an embedded frame (#2168)', () => {
+    const PASSAGE = 'Report abuse to evil@example.com immediately.'
+
+    function addFrame(parent: Document | ShadowRoot, html: string): HTMLIFrameElement {
+      const doc = parent instanceof ShadowRoot ? parent.ownerDocument : parent
+      const frame = doc.createElement('iframe')
+      ;(parent instanceof ShadowRoot ? parent : doc.body).append(frame)
+      // The frame's own parser, so that its nodes have the frame's classes, as a loaded page's do.
+      frame.contentDocument!.body.innerHTML = html
+      return frame
+    }
+
+    function select(doc: Document, start = 0, end = 6): void {
+      const text = doc.querySelector('p')!.firstChild!
+      doc.getSelection()!.setBaseAndExtent(text, start, text, end)
+    }
+
+    function selected(doc: Document): string {
+      return doc.getSelection()!.toString()
+    }
+
+    const otherSites: number[] = []
+
+    // The frame's window as the page sees it when the frame holds another site's document.
+    function makeOtherSite(index: number, frames: Record<number, Window> = {}): void {
+      const other = {
+        ...frames,
+        length: Object.keys(frames).length,
+        get document(): Document {
+          throw new DOMException('Blocked a frame from accessing', 'SecurityError')
+        }
+      }
+      showFrame(index, () => other)
+      otherSites.push(index)
+    }
+
+    function strip(): void {
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toEqual([{ ok: true }])
+    }
+
+    let warn: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn')
+    })
+
+    afterEach(() => {
+      for (const index of otherSites.splice(0)) showFrame(index)
+      expect(warn).not.toHaveBeenCalled()
+      warn.mockRestore()
+    })
+
+    it.each([
+      ['forward', 0, 6],
+      ['backward', 6, 0]
+    ])('takes a %s selection out of every frame shot and puts it back', (_way, start, end) => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc, start, end)
+
+      strip()
+      expect(doc.getSelection()!.rangeCount).toBe(0)
+      strip()
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      const { anchorOffset, focusOffset } = doc.getSelection()!
+      expect([selected(doc), anchorOffset, focusOffset]).toEqual(['Framed', start, end])
+    })
+
+    it('reaches a frame inside a frame', () => {
+      const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+      const inner = addFrame(outer, '<p>Nested passage</p>').contentDocument!
+      select(outer, 0, 5)
+      select(inner)
+
+      strip()
+      expect([selected(outer), selected(inner)]).toEqual(['', ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect([selected(outer), selected(inner)]).toEqual(['Outer', 'Nested'])
+    })
+
+    it("reaches a frame inside a closed web component, in the page or in a frame's page", () => {
+      const stub = chrome
+      const roots = new WeakMap<Element, ShadowRoot>()
+      const closedRootIn = (doc: Document): ShadowRoot => {
+        const host = doc.body.appendChild(doc.createElement('div'))
+        const root = host.attachShadow({ mode: 'closed' })
+        roots.set(host, root)
+        return root
+      }
+      vi.stubGlobal('chrome', {
+        ...chrome,
+        dom: { openOrClosedShadowRoot: (host: Element) => roots.get(host) ?? null }
+      })
+      try {
+        const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+        const docs = [document, outer].map((doc) => {
+          const root = closedRootIn(doc)
+          const frame = root.appendChild(doc.createElement('iframe'))
+          frame.contentDocument!.body.innerHTML = '<p>Shadow passage</p>'
+          return frame.contentDocument!
+        })
+        docs.forEach((doc) => select(doc))
+
+        strip()
+        expect(docs.map(selected)).toEqual(['', ''])
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(docs.map(selected)).toEqual(['Shadow', 'Shadow'])
+      } finally {
+        vi.stubGlobal('chrome', stub)
+      }
+    })
+
+    it("clears the page's selection and the frame's, and puts both back with the bar", async () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      selectParagraph()
+      await mouseUp()
+      expect(bar()).not.toBeNull()
+
+      strip()
+      expect([selected(document), selected(doc)]).toEqual(['', ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect([selected(document), selected(doc)]).toEqual([PASSAGE, 'Framed'])
+      expect(bar()).not.toBeNull()
+    })
+
+    it("clears the frame's selection while a text field in the page has the focus", () => {
+      setPageHtml('<input value="Hello wide world">')
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      const input = document.querySelector('input')!
+      input.focus()
+      input.setSelectionRange(2, 6)
+
+      strip()
+      expect([input.selectionStart, selected(doc)]).toEqual([6, ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect([input.selectionStart, input.selectionEnd, selected(doc)]).toEqual([2, 6, 'Framed'])
+    })
+
+    it("collapses a focused text field in the frame and puts the field's selection back", () => {
+      const doc = addFrame(document, '<textarea>Hello wide world</textarea>').contentDocument!
+      const field = doc.querySelector('textarea')!
+      field.focus()
+      field.setSelectionRange(2, 6, 'backward')
+
+      strip()
+      strip()
+      expect([field.selectionStart, field.selectionEnd]).toEqual([6, 6])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      const { selectionStart, selectionEnd, selectionDirection } = field
+      expect([selectionStart, selectionEnd, selectionDirection]).toEqual([2, 6, 'backward'])
+      expect(doc.activeElement).toBe(field)
+    })
+
+    it('keeps a selection made in the frame during the capture', () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+
+      strip()
+      select(doc, 7, 14)
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(selected(doc)).toBe('passage')
+    })
+
+    // Chromium takes the window away from a document whose frame has gone or shows another page.
+    // jsdom does not, so the test does.
+    it.each(['removed', 'sent to another page'])(
+      'puts nothing back in a frame that was %s during the capture, and goes on',
+      async (change) => {
+        const gone = addFrame(document, '<p>Framed passage</p>')
+        const old = gone.contentDocument!
+        const sibling = addFrame(document, '<p>Second passage</p>').contentDocument!
+        select(old)
+        select(sibling)
+        selectParagraph()
+        await mouseUp()
+
+        strip()
+        if (change === 'removed') gone.remove()
+        Object.defineProperty(old, 'defaultView', { value: null })
+        const set = vi.spyOn(old.getSelection()!, 'setBaseAndExtent')
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+        expect(set).not.toHaveBeenCalled()
+        expect(selected(sibling)).toBe('Second')
+        expect(bar()).not.toBeNull()
+      }
+    )
+
+    it('goes on past a frame whose selection cannot be put back', async () => {
+      const broken = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      const sibling = addFrame(document, '<p>Second passage</p>').contentDocument!
+      select(broken)
+      select(sibling)
+      selectParagraph()
+      await mouseUp()
+
+      strip()
+      vi.spyOn(broken.defaultView!, 'getSelection').mockImplementation(() => {
+        throw new Error('no selection here')
+      })
+      warn.mockImplementation(() => {})
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect(warn.mock.calls).toEqual([
+        ['[Birdbrain] Could not put back the selection in a frame:', new Error('no selection here')]
+      ])
+      warn.mockClear()
+      expect(selected(sibling)).toBe('Second')
+      expect(bar()).not.toBeNull()
+    })
+
+    it('passes over a frame from another site, and reaches the frames beside and inside it', () => {
+      const other = addFrame(document, '<p>Other passage</p>').contentDocument!
+      const sibling = addFrame(document, '<p>Second passage</p>').contentDocument!
+      const inside = addFrame(other, '<p>Inside passage</p>')
+      makeOtherSite(0, { 0: inside.contentWindow! })
+      const docs = [other, sibling, inside.contentDocument!]
+      docs.forEach((doc) => select(doc))
+
+      strip()
+      expect(docs.map(selected)).toEqual(['Other ', '', ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(docs.map(selected)).toEqual(['Other ', 'Second', 'Inside'])
+    })
+
+    // The background then runs the fallback strip. An error thrown in that one does not reach it.
+    it('reports a frame it can read and could not clear', () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      vi.spyOn(doc.getSelection()!, 'removeAllRanges').mockImplementation(() => {
+        throw new Error('not cleared')
+      })
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toEqual([
+        { ok: false, failures: ['Error: not cleared'] }
+      ])
+    })
+
+    it('reaches a frame an object element holds inside a web component', () => {
+      const frame = addFrame(document, '<p>Framed passage</p>')
+      makeOtherSite(0)
+      const host = document.body.appendChild(document.createElement('div'))
+      const object = document.createElement('object')
+      Object.defineProperty(object, 'contentWindow', { value: frame.contentWindow })
+      host.attachShadow({ mode: 'open' }).append(object)
+      const doc = frame.contentDocument!
+      select(doc)
+
+      strip()
+      expect(selected(doc)).toBe('')
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(selected(doc)).toBe('Framed')
+
+      removeInjectedBirdbrainUi()
+      expect(selected(doc)).toBe('')
+    })
+
+    it("puts the frame's selection back when the page's own cannot be", () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      selectParagraph()
+
+      strip()
+      const failure = new Error('not put back')
+      const set = vi.spyOn(window.getSelection()!, 'setBaseAndExtent').mockImplementation(() => {
+        throw failure
+      })
+      warn.mockImplementation(() => {})
+      try {
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      } finally {
+        set.mockRestore()
+      }
+
+      expect(warn.mock.calls).toEqual([
+        ['[Birdbrain] Suppression release listener failed:', failure]
+      ])
+      warn.mockClear()
+      expect(selected(doc)).toBe('Framed')
+    })
+
+    // A form answers with its own controls for the names they carry, so a page can put anything
+    // where the walk looks for a shadow root. jsdom's forms do not, so the test does.
+    describe.each([1, 2])('with a form that has %i controls named "shadowRoot"', (count) => {
+      it.each(['the page', 'a frame'])('still clears %s and puts it back', (where) => {
+        const frame = addFrame(document, '<p>Framed passage</p>').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        const form = doc.body.appendChild(doc.createElement('form'))
+        form.innerHTML = '<input name="shadowRoot">'.repeat(count)
+        const { elements } = form
+        Object.defineProperty(form, 'shadowRoot', {
+          value: count === 1 ? elements[0] : elements.namedItem('shadowRoot')
+        })
+        expect(form.shadowRoot).not.toBeNull()
+        select(document)
+        select(frame)
+
+        strip()
+        expect([selected(document), selected(frame)]).toEqual(['', ''])
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect([selected(document), selected(frame)]).toEqual(['Report', 'Framed'])
+
+        removeInjectedBirdbrainUi()
+        expect([selected(document), selected(frame)]).toEqual(['', ''])
+      })
+    })
+
+    // The same for the climb from a selection to the elements around it, which would not end.
+    describe('with a form that has a control named "parentNode"', () => {
+      function formIn(doc: Document, html: string): HTMLFormElement {
+        const form = doc.body.appendChild(doc.createElement('form'))
+        form.innerHTML = `<input name="parentNode">${html}`
+        let reads = 0
+        Object.defineProperty(form, 'parentNode', {
+          get: () => {
+            if (++reads > 9) throw new Error('climbs in a circle')
+            return form.querySelector('input')
+          }
+        })
+        return form
+      }
+
+      it.each(['the page', 'a frame'])('empties a read-only control in it, in %s', (where) => {
+        const frame = addFrame(document, '').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        const form = formIn(doc, '<input readonly value="Hello">')
+        const selection = doc.getSelection()!
+        selection.collapse(form, 1)
+        const toString = vi.spyOn(selection, 'toString').mockReturnValue('Hello')
+        try {
+          strip()
+        } finally {
+          toString.mockRestore()
+        }
+        expect(selection.rangeCount).toBe(0)
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      })
+
+      it.each(['the page', 'a frame'])('puts back editable text in it, in %s', (where) => {
+        const frame = addFrame(document, '').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        doc.body.replaceChildren()
+        const form = formIn(doc, '<p>Draft reply</p>')
+        for (const element of [form, ...form.children]) {
+          Object.defineProperty(element, 'isContentEditable', { value: true })
+        }
+        const focused = vi.spyOn(doc, 'activeElement', 'get').mockReturnValue(form)
+        select(doc, 0, 5)
+        try {
+          strip()
+          expect(selected(doc)).toBe('')
+          dispatch({ type: 'RELEASE_CAPTURE_UI' })
+          expect(selected(doc)).toBe('Draft')
+        } finally {
+          focused.mockRestore()
+        }
+      })
+    })
+
+    // The document reports a selection in a control as a point before it, as the tests of the
+    // page's own controls above state. These stand in the calls the strip makes on it.
+    describe('in a control', () => {
+      function selectIn(control: HTMLInputElement, at: Element, anchor: number, focus: number) {
+        const selection = control.ownerDocument.getSelection()!
+        const inner = { anchor, focus }
+        const parent = at.parentNode!
+        selection.collapse(parent, Array.from(parent.childNodes).indexOf(at))
+        Object.defineProperties(selection, {
+          direction: { get: () => (inner.anchor <= inner.focus ? 'forward' : 'backward') },
+          toString: {
+            value: () =>
+              control.value.slice(
+                Math.min(inner.anchor, inner.focus),
+                Math.max(inner.anchor, inner.focus)
+              )
+          },
+          modify: {
+            value: (alter: string, direction: string) => {
+              const { anchor: a, focus: f } = inner
+              if (alter === 'extend') inner.focus += direction === 'forward' ? 1 : -1
+              else inner.anchor = inner.focus = Math[direction === 'forward' ? 'max' : 'min'](a, f)
+            }
+          }
+        })
+        return inner
+      }
+
+      it.each([
+        ['', 0, 7],
+        ['', 7, 0],
+        [' of a web component', 0, 7]
+      ])('collapses a focused email input%s and selects again, %i to %i', (where, from, to) => {
+        const doc = addFrame(document, '<div></div>').contentDocument!
+        const holder = doc.querySelector('div')!
+        const input = doc.createElement('input')
+        input.type = 'email'
+        input.value = 'someone@example.com'
+        if (where) holder.attachShadow({ mode: 'open' }).append(input)
+        else holder.replaceWith(input)
+        input.focus()
+        const inner = selectIn(input, where ? holder : input, from, to)
+
+        strip()
+        strip()
+        expect(inner).toEqual({ anchor: from, focus: from })
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(inner).toEqual({ anchor: from, focus: to })
+        expect(doc.activeElement).toBe(where ? holder : input)
+      })
+
+      it("empties a disabled one for good, whatever has the page's focus", () => {
+        setPageHtml(`${PAGE_HTML}<button>Search</button>`)
+        const doc = addFrame(document, '<input disabled value="Hello">').contentDocument!
+        const input = doc.querySelector('input')!
+        selectIn(input, input, 1, 4)
+        document.querySelector('button')!.focus()
+        expect(doc.activeElement).toBe(doc.body)
+
+        strip()
+        expect(doc.getSelection()!.rangeCount).toBe(0)
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(doc.getSelection()!.rangeCount).toBe(0)
+      })
+    })
+
+    // Chromium moves the focus into an editable area a script selects in only when the frame has
+    // the focus. The frame's own focused element is its body in all of these tests.
+    describe('in an editable area the operator has left', () => {
+      function editorIn(doc: Document): void {
+        const editor = doc.querySelector('p')!
+        Object.defineProperty(editor, 'isContentEditable', { value: true })
+        select(doc)
+        expect(doc.activeElement).toBe(doc.body)
+      }
+
+      it('puts the selection back when the focus is outside the frame', () => {
+        const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+        editorIn(doc)
+        expect(document.activeElement).toBe(document.body)
+
+        strip()
+        expect(selected(doc)).toBe('')
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(selected(doc)).toBe('Framed')
+      })
+
+      it('leaves the area without a selection when the focus is in the frame', () => {
+        const outer = addFrame(document, '<p>Outer passage</p>')
+        const inner = addFrame(outer.contentDocument!, '<p>Framed passage</p>')
+        const doc = inner.contentDocument!
+        editorIn(doc)
+        outer.focus()
+        inner.focus()
+        expect(document.activeElement).toBe(outer)
+        expect(outer.contentDocument!.activeElement).toBe(inner)
+
+        strip()
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(selected(doc)).toBe('')
+      })
+
+      it('puts the selection back when the focus is outside the frame around the frame', () => {
+        const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+        const inner = addFrame(outer, '<p>Framed passage</p>')
+        const doc = inner.contentDocument!
+        editorIn(doc)
+        inner.focus()
+        expect(outer.activeElement).toBe(inner)
+        // jsdom would take the focus out of the outer frame's document too; Chromium does not.
+        const active = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(document.body)
+        try {
+          strip()
+          dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        } finally {
+          active.mockRestore()
+        }
+        expect(selected(doc)).toBe('Framed')
+      })
+
+      // As in design mode, where the frame's body is what has the focus.
+      it('puts the selection back in a focused frame that can be edited as a whole', () => {
+        const frame = addFrame(document, '<p>Framed passage</p>')
+        const doc = frame.contentDocument!
+        for (const element of [doc.documentElement, doc.body]) {
+          Object.defineProperty(element, 'isContentEditable', { value: true })
+        }
+        editorIn(doc)
+        frame.focus()
+        expect(document.activeElement).toBe(frame)
+
+        strip()
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(selected(doc)).toBe('Framed')
+      })
+    })
+
+    it("is emptied by the fallback strip, which passes over another site's frame only", () => {
+      const other = addFrame(document, '<p>Other passage</p>').contentDocument!
+      const inside = addFrame(other, '<p>Inside passage</p>')
+      const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+      const inner = addFrame(outer, '<p>Nested passage</p>').contentDocument!
+      makeOtherSite(0, { 0: inside.contentWindow! })
+      const [open, closed] = (['open', 'closed'] as const).map((mode) => {
+        const host = document.body.appendChild(document.createElement('div'))
+        return addFrame(host.attachShadow({ mode }), '<p>Shadow passage</p>').contentDocument!
+      })
+      const docs = [document, other, inside.contentDocument!, outer, inner, open, closed]
+      docs.forEach((doc) => select(doc))
+
+      const runtimeOnly = chrome
+      vi.stubGlobal('chrome', {
+        ...chrome,
+        dom: { openOrClosedShadowRoot: (element: HTMLElement) => shadowRoots.get(element) ?? null }
+      })
+      try {
+        removeInjectedBirdbrainUi()
+      } finally {
+        vi.stubGlobal('chrome', runtimeOnly)
+      }
+      expect(docs.map((doc) => doc.getSelection()!.rangeCount)).toEqual([0, 1, 0, 0, 0, 0, 0])
     })
   })
 })
@@ -2333,6 +3247,56 @@ describe("the bar is the page's guest, not its owner", () => {
     await mouseUp()
 
     expect(pageRoot.querySelector('button')).toBeNull()
+  })
+
+  describe('with a page-forged host first in the body (#824)', () => {
+    // Raises the bar and returns its host, which bar() no longer finds behind the forged one.
+    async function raiseBehindForged(): Promise<HTMLElement> {
+      selectParagraph()
+      await mouseUp()
+      const own = bar()!
+      const forged = document.createElement('div')
+      forged.setAttribute(SELECTION_BAR_MARKER, SELECTION_BAR_MARKER_VALUE)
+      document.body.prepend(forged)
+      expect(bar()).toBe(forged)
+      return own
+    }
+
+    async function openStepIn(host: HTMLElement): Promise<void> {
+      operatorClick(shadowRoots.get(host)!.querySelector('[data-action="selector"]')!)
+      await flushTimers()
+      expect(shadowRoots.get(host)!.querySelector('.confirm')).not.toBeNull()
+    }
+
+    it('a strip takes the real step off the page, and release brings it back', async () => {
+      const baseline = document.documentElement.outerHTML
+      const own = await raiseBehindForged()
+      await openStepIn(own)
+
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toContainEqual({ ok: true })
+      expect(own.isConnected).toBe(false)
+      expect(document.documentElement.outerHTML).toBe(baseline)
+
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(confirmStep()!.actions).toEqual(['Cancel', 'Create'])
+    })
+
+    it('a strip takes the real bar off the page when the page took its marker', async () => {
+      const own = await raiseBehindForged()
+      own.removeAttribute(SELECTION_BAR_MARKER)
+
+      dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+      expect(own.isConnected).toBe(false)
+    })
+
+    it('the unseen cover still goes once a double-click is over', async () => {
+      const own = await raiseBehindForged()
+      await openStepIn(own)
+      expect(shadowRoots.get(own)!.querySelector('.cover')).not.toBeNull()
+
+      await new Promise((resolve) => setTimeout(resolve, 650))
+      expect(shadowRoots.get(own)!.querySelector('.cover')).toBeNull()
+    })
   })
 
   it('raises the bar on a page that stops mouseup propagation', async () => {

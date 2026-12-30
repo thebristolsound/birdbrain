@@ -1,4 +1,5 @@
 import type { MentionTargetType, NoteReferenceEdge } from '@shared/types'
+import { mentionKindName } from '@renderer/components/notes/mention/mentionModel'
 
 /**
  * Geometry and visual state for the Overview backlink map (#402), kept pure and
@@ -109,12 +110,13 @@ export interface BacklinkMapModel {
 const TYPE_COLORS: Record<MapNodeType, string> = {
   note: 'var(--color-accent)',
   capture: '#f59e0b',
+  exhibit: 'var(--color-hue-teal-fg)',
   selector: '#0ea5e9',
   tag: '#ec4899'
 }
 
 /** Fixed legend order — the chips ghost a type, they never hide it. */
-export const MAP_LEGEND_TYPES: MapNodeType[] = ['note', 'capture', 'selector', 'tag']
+export const MAP_LEGEND_TYPES: MapNodeType[] = ['note', 'capture', 'exhibit', 'selector', 'tag']
 
 export function nodeTypeColor(type: MapNodeType): string {
   return TYPE_COLORS[type]
@@ -160,8 +162,8 @@ function labelFor(
   targetType: MentionTargetType,
   targetId: string
 ): string {
-  if (labels[targetType] === null) return `(reading ${targetType}…)`
-  return labels[targetType]?.[targetId] || `(missing ${targetType})`
+  if (labels[targetType] === null) return `(reading ${mentionKindName(targetType)}…)`
+  return labels[targetType]?.[targetId] || `(missing ${mentionKindName(targetType)})`
 }
 
 /**

@@ -128,3 +128,75 @@ describe('verify.sh malformed_token_filter', () => {
     expect(prose).toContain('any index it prints is a failure')
   })
 })
+
+// Step 6 reads every timestamp over a chain entry in one pass over the chains
+// (#586), and each names an earlier entry of its own chain or nothing.
+describe('verify.sh entry_stamps_filter', () => {
+  const FILTER = VERIFY_SCRIPT.match(/entry_stamps_filter='([^']+)'/)?.[1] ?? ''
+  const MERGE = 'b'.repeat(64)
+  const OTHER = 'c'.repeat(64)
+
+  const record = (chain: string, index: number, fields: Record<string, unknown>) => ({
+    chain,
+    e: { index, type: 'exhibit', entryHash: `${chain}-${index}`, ...fields }
+  })
+  const entryStamp = (chain: string, index: number, named: string, tsaToken?: unknown) =>
+    record(chain, index, {
+      type: 'timestamp',
+      subject: 'entry',
+      captureContentHash: named,
+      ...(tsaToken === undefined ? {} : { tsaToken })
+    })
+  const walk = (records: unknown[]): string[] =>
+    execFileSync('jq', ['-rn', FILTER], {
+      input: records.map((line) => JSON.stringify(line)).join('\n'),
+      encoding: 'utf-8'
+    })
+      .split('\n')
+      .filter((line) => line.length > 0)
+
+  it.skipIf(!HAS_JQ)('gives the earlier entry each stamp names, and whether it is a merge', () => {
+    expect(
+      walk([
+        record('', 0, { entryHash: HASH }),
+        record('', 1, { type: 'merge', entryHash: MERGE }),
+        entryStamp('', 2, MERGE, 'one'),
+        entryStamp('', 3, HASH, 'two'),
+        entryStamp('', 4, HASH),
+        entryStamp('', 5, HASH, 7),
+        entryStamp('', 6, OTHER, 'three'),
+        record('', 7, { entryHash: OTHER })
+      ])
+    ).toEqual([
+      `2 1 merge ${MERGE} one `,
+      `3 0 entry ${HASH} two `,
+      `4 0 entry ${HASH} - `,
+      `6 - - ${OTHER} three `
+    ])
+  })
+
+  // A source Case can hold a chain of the same installation, so a name alone
+  // does not tell two chains apart: the second starts at index 0 again.
+  it.skipIf(!HAS_JQ)('finds no entry of another chain, one under the same name included', () => {
+    expect(
+      walk([
+        record('x', 0, { entryHash: HASH }),
+        record('y', 0, { entryHash: OTHER }),
+        entryStamp('y', 1, HASH, 'one'),
+        record('y', 0, {}),
+        entryStamp('y', 1, OTHER, 'two')
+      ])
+    ).toEqual([`1 - - ${HASH} one y`, `1 - - ${OTHER} two y`])
+  })
+
+  it.skipIf(!HAS_JQ)('keeps its columns when a hash or a token holds white space', () => {
+    expect(
+      walk([
+        record('', 0, { entryHash: HASH }),
+        entryStamp('', 1, HASH, 'on\ne'),
+        entryStamp('', 2, 'a hash\n9 0 merge', 'two'),
+        entryStamp('', 3, HASH, ' ')
+      ])
+    ).toEqual([`1 0 entry ${HASH} one `, '2 - - - two ', `3 0 entry ${HASH} - `])
+  })
+})

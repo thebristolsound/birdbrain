@@ -37,7 +37,7 @@ test.describe('Data screen', () => {
     await expect(tree.getByRole('treeitem', { name: /^Integrity Exceptions\s*0$/ })).toBeVisible()
 
     // One table row per capture, each with an exhibit number and a hash.
-    const grid = page.getByRole('grid', { name: 'Artifacts' })
+    const grid = page.getByRole('grid', { name: 'Files' })
     const rows = grid.locator('[data-testid^="artifact-row-"]')
     await expect(rows).toHaveCount(2)
     const alphaRow = rows.filter({ hasText: 'Alpha listing' })
@@ -104,9 +104,7 @@ test.describe('Data screen', () => {
     await page.getByRole('button', { name: 'Data', exact: true }).click()
     await page.waitForURL(/#\/cases\/.+\/data/)
 
-    const rows = page
-      .getByRole('grid', { name: 'Artifacts' })
-      .locator('[data-testid^="artifact-row-"]')
+    const rows = page.getByRole('grid', { name: 'Files' }).locator('[data-testid^="artifact-row-"]')
     await expect(rows).toHaveCount(2, { timeout: 15000 })
     const tabs = page.getByTestId('artifact-tabs')
 
@@ -128,7 +126,7 @@ test.describe('Data screen', () => {
     await tabs.getByRole('tab', { name: 'MHTML Parts' }).click()
     const refused = page.getByTestId('mhtml-parts-refused')
     await expect(refused).toHaveText(
-      'The stored file is not a multipart MHTML archive: it has no header block naming a boundary, so it holds no parts to list.'
+      'The stored file is not a multipart MHTML archive, so it has no parts to list.'
     )
     await expect(refused).toHaveAttribute('data-reason', 'no-mime-header')
   })

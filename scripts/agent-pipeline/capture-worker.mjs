@@ -63,7 +63,6 @@ try {
         caseId: id,
         url: 'https://example.invalid/screenshot',
         title: 'Fictional capture',
-        timestamp: '2026-01-01T00:00:00.000Z',
         textContent: 'Invented screenshot fixture',
         extensionVersion: '0.1.0',
         browserVersion: 'Fixture',

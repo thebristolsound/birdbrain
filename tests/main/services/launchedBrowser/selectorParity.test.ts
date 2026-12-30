@@ -313,8 +313,9 @@ describe.skipIf(skipReason !== null)(
       60_000
     )
 
-    // The check reads a tab behind another too, which a clicked Capture refuses, so the list read
-    // while the tab is hidden is set against a Capture of the same page once it is in front.
+    // The check reads a tab behind another where it is, and a clicked Capture brings that tab to the
+    // front, so the list read while the tab is hidden is set against a Capture of the same page once
+    // it is in front.
     it.each(FIXTURES)(
       'lists for %s in a hidden tab what a Capture of it in front stores',
       async (path, names) => {

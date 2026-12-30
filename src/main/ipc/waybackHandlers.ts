@@ -99,7 +99,7 @@ export function waybackHandlers(): IpcHandlers<WaybackChannel> {
       const routeHolds = () => egressRouteMatches(currentEgress(), egress)
       if (!routeHolds()) {
         throw new IpcFailure(
-          'The Egress setting is not the route you confirmed, so nothing was sent',
+          'The Egress is no longer the one you confirmed, so nothing was sent.',
           'WAYBACK_EGRESS_CHANGED'
         )
       }

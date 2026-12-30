@@ -3129,16 +3129,46 @@ describe('renderPageInHiddenWindow, the Transaction Record', () => {
     })
   }, 30_000)
 
-  it('records the Transaction Record failed, inside the Recapture timeout, when a body fetch never settles', async () => {
-    ctl.bodyHangs = true
-    const startedAt = Date.now()
-    const result = await render()
-    expect(Date.now() - startedAt).toBeLessThan(30_000)
-    expect(result.transactionRecord).toMatchObject({ present: false, reason: 'failed' })
-    expect(String(result.transactionRecord.present || result.transactionRecord.error)).toContain(
-      'The body fetches did not settle'
-    )
-  }, 30_000)
+  // The ruling of 2026-12-29 on #2121. The wait's own timer is the only one shortened, so the
+  // test reads how long the render asked to wait without waiting it.
+  it.each([
+    { name: '30 s on a render with time left', timeoutMs: 120_000, least: 30_000, most: 30_000 },
+    {
+      name: "what the writer's 10 s and the print's 5 s leave of a shorter one",
+      timeoutMs: 29_000,
+      least: 10_000,
+      // 29 s, less the 1 s for handing the page back and the 15 s.
+      most: 13_000
+    }
+  ])(
+    'waits $name for a body that never arrives, then keeps the record',
+    async ({ timeoutMs, least, most }) => {
+      ctl.bodyHangs = true
+      const real = globalThis.setTimeout
+      const waits: number[] = []
+      const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+        run: () => void,
+        ms = 0
+      ) => {
+        // Not the writer's 10 s, the print's 5 s or the render's own deadline.
+        const isWait = ms > 10_000 && ms <= 30_000 && ms !== timeoutMs
+        if (isWait) waits.push(ms)
+        return real(run, isWait ? 20 : ms)
+      }) as typeof setTimeout)
+      try {
+        const { transactionRecord } = await render('https://example.test/', timeoutMs)
+        if (!transactionRecord.present) throw transactionRecord.error
+        expect(transactionRecord.inventory).toMatchObject({ exchanges: 1, bodiesOmitted: 1 })
+        expect(transactionRecord.boundTls).toMatchObject({ subjectName: 'example.test' })
+      } finally {
+        timers.mockRestore()
+      }
+      expect(waits).toHaveLength(1)
+      expect(waits[0]).toBeGreaterThanOrEqual(least)
+      expect(waits[0]).toBeLessThanOrEqual(most)
+    },
+    30_000
+  )
 
   // Ruling (c) of 2026-10-26 on the review of #1999: the end reserve stayed at 35 s for the
   // record phases, and each is cut to the time left, so the render stores before its deadline.
@@ -3150,13 +3180,15 @@ describe('renderPageInHiddenWindow, the Transaction Record', () => {
     expect(above.scrollToLoad.ran).toBe(true)
   }, 30_000)
 
-  it('cuts the body fetches to the time left, so the render returns before its deadline', async () => {
+  it('cuts the wait for bodies to half a short time left, so the record is still written', async () => {
     ctl.bodyHangs = true
-    // Every earlier phase gets nothing under 35 s, so the 5 s collect bound is what is cut.
+    const startedAt = Date.now()
     const result = await render('https://example.test/', 3_000)
-    expect(result.transactionRecord).toMatchObject({ present: false, reason: 'failed' })
-    const error = String(result.transactionRecord.present || result.transactionRecord.error)
-    expect(error).toMatch(/The body fetches did not settle within (1\d{3}|2000)ms/)
+    expect(Date.now() - startedAt).toBeLessThan(3_000)
+    expect(result.transactionRecord).toMatchObject({
+      present: true,
+      inventory: { exchanges: 1, bodiesOmitted: 1 }
+    })
   }, 30_000)
 
   it('cuts the writer to the time left, so the render returns before its deadline', async () => {
@@ -4069,48 +4101,29 @@ describe("renderPageInHiddenWindow's log lines", () => {
     expect(context.settleMs as number).toBeGreaterThanOrEqual(450)
   }, 30_000)
 
-  it.each([
-    {
-      name: 'the body fetches',
-      arrange: () => {
-        ctl.bodyHangs = true
-      },
-      errorName: 'TransactionRecordCollectTimeout',
-      message: /The body fetches did not settle within (\d+)ms/
-    },
-    {
-      name: 'the writer',
-      arrange: () => {
-        ctl.writerHangs = true
-      },
-      errorName: 'TransactionRecordWriteTimeout',
-      message: /The Transaction Record writer did not settle within (\d+)ms/
-    }
-  ])(
-    'names the bound that expired when $name run out, and keeps the time left at the start',
-    async ({ arrange, errorName, message }) => {
-      arrange()
-      // Under the 40 s end reserve, so the record's bounds are cut to the time left.
-      const { info, result } = await renderLogged(3_000)
-      const { transactionRecord } = result
-      if (transactionRecord.present) throw new Error('expected the record to fail')
-      const { error } = transactionRecord
-      expect(error).toMatchObject({ name: errorName })
-      // The name is what the log keeps of the error.
-      expect(sanitizeError(error).name).toBe(errorName)
-      const boundMs = Number(String(error).match(message)?.[1])
-      const { timeLeftMs } = transactionRecord
-      expect(timeLeftMs).toBeGreaterThan(0)
-      expect(timeLeftMs).toBeLessThanOrEqual(2_000)
-      // The bound is the time left, read as the end phases start (less the collect, for the writer).
-      // 100 ms of slack absorbs timer drift on a loaded machine; a bound from any other source
-      // (the 5 s or 10 s constants) would miss by seconds.
-      expect(Math.abs((timeLeftMs as number) - boundMs)).toBeLessThanOrEqual(100)
-      const [[, , context]] = logged(info, 'backgroundRenderer.render_completed')
-      expect(context).not.toHaveProperty('timeLeftMs')
-    },
-    30_000
-  )
+  it('names the bound that expired when the writer runs out, and keeps the time left at the start', async () => {
+    ctl.writerHangs = true
+    // Under the 40 s end reserve, so the record's bounds are cut to the time left.
+    const { info, result } = await renderLogged(3_000)
+    const { transactionRecord } = result
+    if (transactionRecord.present) throw new Error('expected the record to fail')
+    const { error } = transactionRecord
+    expect(error).toMatchObject({ name: 'TransactionRecordWriteTimeout' })
+    // The name is what the log keeps of the error.
+    expect(sanitizeError(error).name).toBe('TransactionRecordWriteTimeout')
+    const boundMs = Number(
+      String(error).match(/The Transaction Record writer did not settle within (\d+)ms/)?.[1]
+    )
+    const { timeLeftMs } = transactionRecord
+    expect(timeLeftMs).toBeGreaterThan(0)
+    expect(timeLeftMs).toBeLessThanOrEqual(2_000)
+    // The bound is the time left, read as the end phases start, less the collect.
+    // 100 ms of slack absorbs timer drift on a loaded machine; a bound from any other source
+    // (the 10 s constant) would miss by seconds.
+    expect(Math.abs((timeLeftMs as number) - boundMs)).toBeLessThanOrEqual(100)
+    const [[, , context]] = logged(info, 'backgroundRenderer.render_completed')
+    expect(context).not.toHaveProperty('timeLeftMs')
+  }, 30_000)
 
   // Review of #2127, finding 7: the teardown after the print is no step's time.
   it('stops timing the PDF step when the print ends, before the teardown', async () => {

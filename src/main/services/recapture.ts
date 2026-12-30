@@ -5,8 +5,10 @@ import { finished } from 'stream/promises'
 import {
   MEMORY_GATE_RETRY_MS,
   MIN_FREE_MEMORY_BYTES,
-  jobSite
+  jobSite,
+  queuePlaces
 } from '@main/services/backgroundJobPool'
+import { isDatabaseOpen } from '@main/services/db/core'
 import * as backgroundJobRepo from '@main/services/db/backgroundJobRepo'
 import type { JobEnd, RunningAttempt, SettledJobs } from '@main/services/db/backgroundJobRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
@@ -43,6 +45,7 @@ import { ManifestEntrySchema } from '@shared/schemas'
 import type { ScrollToLoadRecord } from '@shared/schemas'
 import type { CaptureEvent, ConsentSuppression, HashVerification } from '@shared/types'
 import type {
+  BackgroundBatch,
   BackgroundJobPhase,
   BackgroundJobView,
   EnqueueResult,
@@ -51,7 +54,8 @@ import type {
   RecaptureJobTarget,
   RecaptureEnqueuePayload,
   RecaptureListJobsQuery,
-  RecaptureQueueStatus
+  RecaptureQueueStatus,
+  RecaptureRetryTarget
 } from '@shared/ipc'
 
 // Re-exported for two test files, one type each: tests/main/services/recapture.test.ts imports
@@ -200,10 +204,16 @@ export interface RecaptureJob {
   linkedFrom?: LinkedFrom
   // The Persona the job was queued with. `runJob` reads it once, before it renders.
   personaId?: string
+  // The Persona's name as the job was built, for its events. Held here because a restore can
+  // have the database closed when an event goes out. Absent when the id names no row.
+  personaLabel?: string
 }
 
 // One Persona covers every job of an `enqueue` call, so a request names none.
-export type RecaptureJobRequest = Omit<RecaptureJob, 'jobId' | 'batchId' | 'personaId'>
+export type RecaptureJobRequest = Omit<
+  RecaptureJob,
+  'jobId' | 'batchId' | 'personaId' | 'personaLabel'
+>
 
 export interface RecaptureDeps {
   renderPage: RenderPage
@@ -223,7 +233,9 @@ export interface RecaptureDeps {
 
 export interface RecaptureService {
   // `personaId` is the Persona every job of the call renders under. A call that names no live
-  // Persona queues nothing and rejects every address.
+  // Persona queues nothing and rejects every address. Once the call has stored its jobs it answers
+  // as accepted: a failure after that is logged, because a call that throws reads as one that
+  // queued nothing, and a second call would queue every address again.
   enqueue: (jobs: RecaptureJobRequest[], options?: { personaId?: string }) => EnqueueResult
   // Capture link's route (ADR-0040): one job, whose URL is the link address.
   enqueueLink: (payload: RecaptureEnqueuePayload) => EnqueueResult
@@ -231,7 +243,8 @@ export interface RecaptureService {
   // The pass before the queue runs at startup. `finishRestore` runs it after a restore too.
   recoverStoredJobs: () => void
   // Read before a restore closes the database: the jobs this session has queued or is running.
-  // None when no database is open, as after a restore that left the file unreadable.
+  // None when no database is open, as after a restore that left the file unreadable. It also notes
+  // which jobs are held, which is how `listBatches` tells the ones the restore brings back.
   beginRestore: () => BackgroundJobView[]
   // After a restore re-opens the database: the startup pass, which first writes back the rows of
   // the jobs this process is still running, so each one's end is recorded, and a `failed` event
@@ -240,7 +253,10 @@ export interface RecaptureService {
   // Starts the queue loop again. The restore handlers call it after a restore that failed and
   // left the session's own database open: the close may have stopped the loop with jobs queued.
   restartQueue: () => void
+  // A read of one Batch gives each queued job its place; a read of a Case gives none.
   listJobs: (query: RecaptureListJobsQuery) => BackgroundJobView[]
+  // Every Batch that has rows, across Cases, oldest first.
+  listBatches: () => BackgroundBatch[]
   // Sets the Batch's `held` jobs `queued`, behind the jobs already queued at the resume. Refused,
   // with the reason enqueue gives, while no operator name is set; the jobs stay held.
   resume: (batchId: string) => { resumed: number; reason?: string }
@@ -249,9 +265,10 @@ export interface RecaptureService {
   // that job is past the cut-off: its render has returned its page, and the job ends as the ingest
   // does, or something else has already ended its render. `refused` counts such jobs.
   cancel: (target: RecaptureJobTarget) => RecaptureCancelResult
-  // Queues the target's failed and cancelled jobs again, behind the jobs already queued. Refused,
-  // with the reason enqueue gives, while no operator name is set; the rows stay as they ended.
-  retry: (target: RecaptureJobTarget) => { retried: number; reason?: string }
+  // Queues the target's failed and cancelled jobs again, or a Batch's failed ones alone, behind the
+  // jobs already queued. Refused, with the reason enqueue gives, while no operator name is set; the
+  // rows stay as they ended.
+  retry: (target: RecaptureRetryTarget) => { retried: number; reason?: string }
   // Runs `clear`, which deletes the Persona or, after a restore that dropped its row, does
   // nothing, once nothing of the queue uses its session: no job under it starts from the call
   // until `clear` settles, each of its running jobs is stopped as cancel stops one, and every one
@@ -307,6 +324,7 @@ interface ActiveJob {
 const targets = (target: RecaptureJobTarget, { jobId, batchId }: RecaptureJob): boolean =>
   'jobId' in target ? target.jobId === jobId : target.batchId === batchId
 
+// Every caller has just used the database, so it is open for the Persona's name too.
 function jobOf({
   jobId,
   batchId,
@@ -316,7 +334,8 @@ function jobOf({
   linkedFrom,
   personaId
 }: BackgroundJobView): RecaptureJob {
-  return { jobId, batchId, url, caseId, supersedesCaptureId, linkedFrom, personaId }
+  const personaLabel = personaId === undefined ? undefined : personaRepo.getPersonaLabel(personaId)
+  return { jobId, batchId, url, caseId, supersedesCaptureId, linkedFrom, personaId, personaLabel }
 }
 
 const LOGIN_TITLE_RE = /\b(log ?in|sign ?in|sign ?up|authenticate|two-factor|verification)\b/i
@@ -458,14 +477,29 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   const stopping = new Map<string, number>()
   // The Personas whose session a render could not reset. Kept until the app closes.
   const unusableSessions = new Set<string>()
+  // The jobs held just before the last restore. A restore that starts with no database open keeps
+  // the ones read before the restore that lost it.
+  let heldBeforeRestore = new Set<string>()
+  // The held jobs a restore in this process brought back: `held` after it, and not just before it.
+  // Every other held job has waited since the app last closed.
+  let heldByRestore = new Set<string>()
   let memoryRetry: NodeJS.Timeout | undefined
   let memoryHeld = false
 
   // Every event names its job and Batch, so the renderer can tell two jobs for one address apart.
   // A Capture link job also names its source, because the exclusion skip names the final address
-  // rather than `job.url` (ADR-0040).
-  function emitJobEvent({ jobId, batchId, linkedFrom }: RecaptureJob, event: CaptureEvent): void {
-    deps.emitEvent({ ...event, jobId, batchId, ...(linkedFrom ? { linkedFrom } : {}) })
+  // rather than `job.url` (ADR-0040), and a job with a Persona names it (#2434).
+  function emitJobEvent(
+    { jobId, batchId, linkedFrom, personaLabel }: RecaptureJob,
+    event: CaptureEvent
+  ): void {
+    deps.emitEvent({
+      ...event,
+      jobId,
+      batchId,
+      ...(linkedFrom ? { linkedFrom } : {}),
+      ...(personaLabel !== undefined ? { personaLabel } : {})
+    })
   }
 
   // A view the window cannot take is logged and dropped: the job's row and render go on, and a
@@ -480,6 +514,19 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         { caseId: ident(view.caseId) },
         err
       )
+    }
+  }
+
+  // A step of `enqueue` that follows the store. The jobs exist by then, so a failure is logged and
+  // the next step still runs.
+  function afterStore(
+    code: 'backgroundRenderer.job_view_failed' | 'backgroundRenderer.job_queue_failed',
+    step: () => void
+  ): void {
+    try {
+      step()
+    } catch (err) {
+      logger.error('backgroundRenderer', code, undefined, err)
     }
   }
 
@@ -639,7 +686,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         source: 'recapture',
         url: job.url,
         timestamp: new Date().toISOString(),
-        skipReason: error
+        skipReason: error,
+        ...(failureKind === 'persona-gone' ? { personaGone: true } : {})
       })
       logSkipped(failureKind)
       return { state: 'skipped', failureKind, error }
@@ -649,7 +697,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       jobId: job.jobId,
       batchId: job.batchId,
       url: job.url,
-      ...(job.linkedFrom ? { linkedFrom: job.linkedFrom } : {})
+      ...(job.linkedFrom ? { linkedFrom: job.linkedFrom } : {}),
+      ...(job.personaLabel !== undefined ? { personaLabel: job.personaLabel } : {})
     }
     // Admission refused the job, for an excluded address or for its Case. It has told the
     // feed, and the job's row and the log say why. A job whose Case is gone is not refused:
@@ -1009,6 +1058,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   ): void {
     emitJob(claimed)
     const run: ActiveJob = {
+      // Nothing awaits between this read of the Persona's name and the one in `runJob`, so the
+      // job's events carry the name its Capture is stamped with.
       job: jobOf(claimed),
       claimed,
       captureId: attempt.captureId,
@@ -1097,7 +1148,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       // The Persona, beside the operator gate: a call that names one that is deleted, or that
       // was never there, queues nothing, so no job is left to end at its start. The label of a
       // deleted Persona's row is still readable.
-      if (personaId !== undefined && !personaRepo.getPersona(personaId)) {
+      const persona = personaId === undefined ? undefined : personaRepo.getPersona(personaId)
+      if (personaId !== undefined && !persona) {
         const reason = personaDeletedAtEnqueue(personaRepo.getPersonaLabel(personaId))
         return {
           batchId,
@@ -1114,7 +1166,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
           ...request,
           jobId: randomUUID(),
           batchId,
-          ...(personaId !== undefined ? { personaId } : {})
+          ...(persona ? { personaId: persona.id, personaLabel: persona.label } : {})
         }
         // The address first, then admission's answer for it (#400): the Case must exist and
         // not be archived, and the exclusion list blocks every capture route, manual included.
@@ -1148,17 +1200,21 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       )
       // Every `queued` event goes out before `drain` starts the first job and emits its `received`.
       for (const job of accepted) {
-        emitJobEvent(job, {
-          type: 'queued',
-          source: 'recapture',
-          url: job.url,
-          timestamp: queuedAt,
-          supersedesCaptureId: job.supersedesCaptureId
-        })
+        afterStore('backgroundRenderer.job_view_failed', () =>
+          emitJobEvent(job, {
+            type: 'queued',
+            source: 'recapture',
+            url: job.url,
+            timestamp: queuedAt,
+            supersedesCaptureId: job.supersedesCaptureId
+          })
+        )
       }
       if (accepted.length > 0) {
-        for (const view of backgroundJobRepo.listJobs({ batchId })) emitJob(view)
-        drain()
+        afterStore('backgroundRenderer.job_view_failed', () => {
+          for (const view of backgroundJobRepo.listJobs({ batchId })) emitJob(view)
+        })
+        afterStore('backgroundRenderer.job_queue_failed', drain)
       }
       return {
         batchId,
@@ -1205,7 +1261,12 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       }
     },
     recoverStoredJobs: () => recover(),
-    beginRestore: () => backgroundJobRepo.listActiveJobs(),
+    beginRestore() {
+      if (isDatabaseOpen()) {
+        heldBeforeRestore = new Set(backgroundJobRepo.listHeldJobs().map(({ jobId }) => jobId))
+      }
+      return backgroundJobRepo.listActiveJobs()
+    },
     restartQueue: () => drain(),
     finishRestore(before) {
       recover(
@@ -1213,6 +1274,12 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
           job: { ...claimed, ...(phase ? { phase } : {}) },
           captureId
         }))
+      )
+      heldByRestore = new Set(
+        backgroundJobRepo
+          .listHeldJobs()
+          .map(({ jobId }) => jobId)
+          .filter((jobId) => !heldBeforeRestore.has(jobId) || heldByRestore.has(jobId))
       )
       const finishedAt = new Date().toISOString()
       for (const view of before) {
@@ -1229,7 +1296,33 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         emitJob({ ...view, state: 'failed', error: RESTORE_REMOVED_JOB_ERROR, finishedAt })
       }
     },
-    listJobs: (query) => backgroundJobRepo.listJobs(query),
+    listJobs(query) {
+      const views = backgroundJobRepo.listJobs(query)
+      if ('caseId' in query || !views.some(({ state }) => state === 'queued')) return views
+      const places = queuePlaces(
+        backgroundJobRepo.listQueuedAddresses(),
+        [...runs.values()].map(({ job }) => job.url)
+      )
+      return views.map((view) => {
+        const place = places.get(view.jobId)
+        return place ? { ...view, place } : view
+      })
+    },
+    listBatches() {
+      const broughtBack = new Set(
+        backgroundJobRepo
+          .listHeldJobs()
+          .filter(({ jobId }) => heldByRestore.has(jobId))
+          .map(({ batchId }) => batchId)
+      )
+      return backgroundJobRepo
+        .listBatches()
+        .map((batch) =>
+          batch.counts.held > 0
+            ? { ...batch, heldSince: broughtBack.has(batch.batchId) ? 'restore' : 'close' }
+            : batch
+        )
+    },
     resume(batchId) {
       // The operator gate (X47), as at enqueue: a held job that cannot be signed is not rendered.
       if (!trimmedOperatorName()) {

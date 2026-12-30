@@ -132,7 +132,7 @@ export function ArtifactTable({
   }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden" data-testid="artifact-table">
-      <div ref={tableRef} role="grid" aria-label="Artifacts" aria-rowcount={rows.length + 1}>
+      <div ref={tableRef} role="grid" aria-label="Files" aria-rowcount={rows.length + 1}>
         <div
           role="row"
           className="sticky top-0 z-[2] grid h-[var(--d-head)] items-center border-b border-l-2 border-border border-l-transparent bg-canvas px-[var(--d-rowpad)] font-display text-[10px] font-semibold uppercase tracking-label text-text-faint"

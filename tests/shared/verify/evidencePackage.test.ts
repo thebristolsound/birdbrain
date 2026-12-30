@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  symlinkSync
+} from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -96,6 +104,9 @@ function hasReason(result: { checks: Array<{ reason?: string }> }, needle: strin
   return reasons(result).some((r) => r.includes(needle))
 }
 
+const HEAD_MISMATCH =
+  "evidence.json's head does not match the last entry this verifier read from manifest.jsonl"
+
 interface EvidenceJson {
   schemaVersion: number
   captures: Array<{ id: string; timestampTokenPaths: string[] }>
@@ -129,6 +140,14 @@ function resealExportEntry(pkgDir: string): void {
   )
   const entryHash = createHash('sha256').update(canonicalStringify(entry)).digest('hex')
   writeFileSync(p, JSON.stringify({ ...entry, entryHash, signature: signEntryHash(entryHash) }))
+}
+
+// A second name for the package folder, in `parent`. A junction needs no privilege on Windows, and
+// the other systems ignore the type.
+function linkTo(pkgDir: string, parent: string): string {
+  const link = join(parent, 'package-link')
+  symlinkSync(pkgDir, link, 'junction')
+  return link
 }
 
 describe('verifyEvidencePackage', () => {
@@ -372,7 +391,9 @@ describe('verifyEvidencePackage', () => {
     writeFileSync(tstPath, bytes)
     const result = verifyEvidencePackage(pkgDir)
     expect(result.pass).toBe(false)
-    expect(hasReason(result, 'timestamp token does not match the signed manifest')).toBe(true)
+    expect(result.checks.find((c) => c.name === `capture ${captureId} timestamp`)?.reason).toBe(
+      `capture ${captureId}: timestamp token does not match the signed manifest`
+    )
   })
 
   it('FAILs with screenshot-binding reason when the screenshot is swapped', () => {
@@ -405,7 +426,21 @@ describe('verifyEvidencePackage', () => {
     // Chain itself is untouched and still verifies.
     expect(result.checks.find((c) => c.name === 'manifest chain')?.status).toBe('pass')
     expect(hasReason(result, 'evidence.json omits verified capture')).toBe(true)
-    expect(hasReason(result, 'head does not match the verified manifest')).toBe(true)
+    expect(result.checks.find((c) => c.name === 'evidence.json head')?.reason).toBe(HEAD_MISMATCH)
+  })
+
+  it('names the last entry it read when a line of manifest.jsonl cannot be read', () => {
+    // evidence.json is untouched here, so the reason must not say that it was edited.
+    const p = join(pkgDir, 'manifest.jsonl')
+    const lines = readFileSync(p, 'utf-8')
+      .split('\n')
+      .filter((l) => l.trim())
+    expect(lines.length).toBeGreaterThan(1)
+    lines[lines.length - 2] = '{'
+    writeFileSync(p, lines.join('\n') + '\n')
+
+    const head = verifyEvidencePackage(pkgDir).checks.find((c) => c.name === 'evidence.json head')
+    expect(head).toEqual({ name: 'evidence.json head', status: 'fail', reason: HEAD_MISMATCH })
   })
 
   it('FAILs with "path escapes package" when an artifact path traverses outside the package', () => {
@@ -424,6 +459,89 @@ describe('verifyEvidencePackage', () => {
     const result = verifyEvidencePackage(pkgDir)
     expect(result.pass).toBe(false)
     expect(hasReason(result, 'path escapes package')).toBe(true)
+  })
+
+  it('reads a package through a link as it reads the folder itself', () => {
+    const direct = verifyEvidencePackage(pkgDir)
+    expect(direct.pass, JSON.stringify(direct.checks, null, 2)).toBe(true)
+    expect(verifyEvidencePackage(linkTo(pkgDir, tempDir))).toEqual(direct)
+  })
+
+  it.each([
+    ['above the package', '../outside.txt'],
+    ['in a folder whose name starts with the name of the package', '../package-link-2/outside.txt'],
+    ['above the package, through a folder of it', 'pages/../../outside.txt']
+  ])('refuses a listed file %s, read through a link', (_, path) => {
+    const link = linkTo(pkgDir, tempDir)
+    const bytes = Buffer.from('outside the package')
+    mkdirSync(join(tempDir, 'package-link-2'))
+    writeFileSync(join(link, path), bytes)
+    // The row is sealed and its digest is right, so only the refusal can fail the package.
+    mutateEvidenceJson(pkgDir, (evidence) => {
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      evidence.artifacts.push({ path, sha256, sizeBytes: bytes.length })
+    })
+    resealExportEntry(pkgDir)
+
+    const result = verifyEvidencePackage(link)
+    expect(result.pass).toBe(false)
+    expect(result.checks.filter((c) => c.status === 'fail')).toEqual([
+      {
+        name: 'evidence.json artifact sweep',
+        status: 'fail',
+        reason: `artifact ${path}: path escapes package`
+      }
+    ])
+  })
+
+  it('never reads a listed absolute path outside the package, through a link or not', () => {
+    const bytes = Buffer.from('outside the package')
+    const outside = join(tempDir, 'outside.txt')
+    writeFileSync(outside, bytes)
+    mutateEvidenceJson(pkgDir, (evidence) => {
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      evidence.artifacts.push({ path: outside, sha256, sizeBytes: bytes.length })
+    })
+    resealExportEntry(pkgDir)
+
+    for (const dir of [pkgDir, linkTo(pkgDir, tempDir)]) {
+      const failed = verifyEvidencePackage(dir).checks.filter((c) => c.status === 'fail')
+      expect(failed.map((c) => c.reason)).toEqual([`artifact ${outside}: file missing`])
+    }
+  })
+
+  // Outside timestamps/, where only the index can find the token: the scan of that folder would
+  // hide a refusal of the indexed path.
+  function moveTokenTo(path: string, from: string): void {
+    const own = join(pkgDir, 'timestamps', `${captureId}.tst`)
+    mkdirSync(dirname(join(from, path)), { recursive: true })
+    writeFileSync(join(from, path), readFileSync(own))
+    rmSync(own)
+    mutateEvidenceJson(pkgDir, (evidence) => {
+      evidence.captures.find((c) => c.id === captureId)!.timestampTokenPaths = [path]
+      evidence.artifacts = evidence.artifacts.filter(
+        (a) => a.path !== `timestamps/${captureId}.tst`
+      )
+    })
+    resealExportEntry(pkgDir)
+  }
+
+  it('finds a timestamp token by its indexed path through a link', () => {
+    moveTokenTo('tokens/shared.tst', pkgDir)
+    const direct = verifyEvidencePackage(pkgDir)
+    expect(direct.checks.find((c) => c.name === `capture ${captureId} timestamp`)?.status).toBe(
+      'pass'
+    )
+    expect(verifyEvidencePackage(linkTo(pkgDir, tempDir))).toEqual(direct)
+  })
+
+  it('does not take a timestamp token from an indexed path above the package, through a link', () => {
+    const link = linkTo(pkgDir, tempDir)
+    moveTokenTo('../outside.tst', link)
+    const timestamp = verifyEvidencePackage(link).checks.find(
+      (c) => c.name === `capture ${captureId} timestamp`
+    )
+    expect(timestamp?.status).toBe('fail')
   })
 
   it('FAILs the artifact sweep when an indexed artifact file is missing from the package', () => {
@@ -668,6 +786,140 @@ describe('verifyEvidencePackage', () => {
     expect(coverage[0].reason).not.toContain('had not reconciled')
     // The head check does not catch this, which is why coverage must not soften.
     expect(result.checks.find((c) => c.name === 'evidence.json head')?.status).toBe('pass')
+  })
+
+  // #798: the row of a Capture with no token names the latest token ahead of its entry.
+  describe('the time limit of a Capture with no token', () => {
+    const NO_TOKEN = 'pending — no timestamp token in the manifest'
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
+    })
+    const rowOf = (result: PackageVerifyResult, id: string): PackageCheck | undefined =>
+      result.checks.find(({ name }) => name === `capture ${id} timestamp`)
+
+    // Exports the Case again, over the package the outer hook unpacked.
+    async function exportAgain(): Promise<void> {
+      const outputPath = join(tempDir, 'limit.zip')
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: true,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        lifecycle
+      )
+      rmSync(pkgDir, { recursive: true, force: true })
+      unzipToDir(outputPath, pkgDir)
+    }
+
+    async function captureAfterTheToken(): Promise<string> {
+      const { capture } = await ingestMhtmlCapture({
+        caseId,
+        url: 'https://example.com/later',
+        title: 'Later',
+        timestamp: '2026-04-05T12:10:00.000Z',
+        stream: Readable.from([
+          Buffer.from('<html><body>Later</body></html>')
+        ]) as unknown as ReadableStream<Uint8Array>,
+        textContent: 'later text',
+        headers: {},
+        browserVersion: '',
+        userAgent: '',
+        httpStatus: 200,
+        extensionVersion: '',
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+      return capture.id
+    }
+
+    it('is stated in the detail of its row, which stays a skip', async () => {
+      const id = await captureAfterTheToken()
+      await exportAgain()
+
+      const result = verifyEvidencePackage(pkgDir)
+
+      expect(rowOf(result, id)).toEqual({
+        name: `capture ${id} timestamp`,
+        status: 'skip',
+        reason:
+          `${NO_TOKEN}. This Capture's Manifest Entry was signed no earlier than ` +
+          '2026-04-05T12:01:00.000Z, the time tsa.example.com states in the token of Manifest ' +
+          'Entry #1. This dates the entry, not the moment the page loaded. Structural (imprint ' +
+          "only); run `openssl ts -verify` on that entry's token for TSA authenticity"
+      })
+      expect(rowOf(result, captureId)?.reason).not.toContain('signed no earlier than')
+      expect(result.pass).toBe(true)
+    })
+
+    // A later entry holds a token over another hash than the one it names.
+    it('comes only from a token that attests the hash its entry names', async () => {
+      const id = await captureAfterTheToken()
+      appendManifestEntry(join(tempDir, 'captures', caseId), {
+        type: 'timestamp',
+        caseId,
+        captureContentHash: '0'.repeat(64),
+        timestamp: '2026-04-05T12:20:00.000Z',
+        tsaToken: buildSyntheticToken({
+          contentHash: '1'.repeat(64),
+          genTime: new Date('2026-04-05T12:20:00.000Z'),
+          tsaDnsName: 'tsa.example.com'
+        }).toString('base64'),
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+      const last = await captureAfterTheToken()
+      await exportAgain()
+
+      const result = verifyEvidencePackage(pkgDir)
+
+      for (const each of [id, last]) {
+        expect(rowOf(result, each)?.reason).toContain('the token of Manifest Entry #1.')
+      }
+    })
+
+    it('is not stated for a Duplicate', async () => {
+      const duplicate = await lifecycle.duplicate(await captureAfterTheToken())
+      if (duplicate.status !== 'duplicated') throw new Error(`duplicate ${duplicate.status}`)
+      await exportAgain()
+
+      expect(rowOf(verifyEvidencePackage(pkgDir), duplicate.capture.id)?.reason).toBe(NO_TOKEN)
+    })
+
+    it('is not stated for a chain that breaks after the Capture', async () => {
+      const id = await captureAfterTheToken()
+      await lifecycle.delete(captureId, 'pipeline-test')
+      await exportAgain()
+      expect(rowOf(verifyEvidencePackage(pkgDir), id)?.reason).toContain('signed no earlier than')
+
+      const path = join(pkgDir, 'manifest.jsonl')
+      const lines = readFileSync(path, 'utf-8').trim().split('\n')
+      const last = lines.length - 1
+      lines[last] = JSON.stringify({
+        ...JSON.parse(lines[last]),
+        signature: signEntryHash('f'.repeat(64))
+      })
+      writeFileSync(path, lines.join('\n') + '\n')
+
+      const result = verifyEvidencePackage(pkgDir)
+      expect(result.checks.find(({ name }) => name === 'manifest chain')?.reason).toContain(
+        `Invalid signature (at index ${last})`
+      )
+      expect(rowOf(result, id)).toMatchObject({
+        status: 'skip',
+        reason: 'none — no timestamp token in the manifest'
+      })
+    })
   })
 
   // #691 known-answer tests. `parseManifestEntries` stops only on a line it
@@ -976,6 +1228,8 @@ describe('verifyEvidencePackage', () => {
       expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
       expect(eraCheck(result)?.status).toBe('skip')
       expect(eraCheck(result)?.reason).toContain('cannot tell which')
+      expect(eraCheck(result)?.reason).toContain('before export entries and after')
+      expect(eraCheck(result)?.reason).not.toMatch(/#\d/)
       expect(eraCheck(result)?.reason).toContain('not bound to a signed statement')
       // #2614: with every signature kept, the last entries can still be gone.
       expect(eraCheck(result)?.reason).toContain(
@@ -2046,6 +2300,26 @@ describe('verifyEvidencePackage — exhibits of every kind (#1156)', () => {
     expect(checkNamed(result, 'evidence.json exhibits')?.status).toBe('pass')
   })
 
+  it('reads every exhibit and derived file through a link as in the folder itself', () => {
+    const direct = verifyEvidencePackage(pkgDir)
+    expect(direct.pass, JSON.stringify(direct.checks, null, 2)).toBe(true)
+    expect(verifyEvidencePackage(linkTo(pkgDir, tempDir))).toEqual(direct)
+  })
+
+  it('still fails an altered exhibit and derived file read through a link', () => {
+    writeFileSync(join(pkgDir, fixture.document.packagePath), Buffer.from('%PDF-1.7 substituted'))
+    writeFileSync(join(pkgDir, fixture.thumbnailPackagePath), Buffer.from('not the thumbnail'))
+    const direct = verifyEvidencePackage(pkgDir)
+    const linked = verifyEvidencePackage(linkTo(pkgDir, tempDir))
+    for (const name of [
+      `exhibit ${fixture.document.id}`,
+      `derivation thumbnail of ${fixture.captureId}`
+    ]) {
+      expect(checkNamed(linked, name)?.reason).toContain('in its signed entry')
+    }
+    expect(linked).toEqual(direct)
+  })
+
   it('fails a tampered derived file as its parent exhibit and derivation (AC 5)', () => {
     // The Capture's thumbnail, which is the only Derived File that exists at
     // head (X34) and the one AC 5 names.
@@ -2151,7 +2425,10 @@ describe('verifyEvidencePackage — exhibits of every kind (#1156)', () => {
       const swapped = verifyEvidencePackage(dir)
       const swappedCheck = swapped.checks.find((c) => c.name === `exhibit ${target.id} timestamp`)
       expect(swappedCheck?.status).toBe('fail')
-      expect(swappedCheck?.reason).toContain('does not match the signed manifest')
+      expect(swappedCheck?.reason).toBe(
+        `Exhibit ${target.exhibitNumber} (${stored.kind}): ` +
+          'timestamp token does not match the signed manifest'
+      )
 
       // And the token removed entirely.
       rmSync(tokenPath)
@@ -2628,17 +2905,61 @@ describe('verifyEvidencePackage — receipt stamps on merge entries (#1515)', ()
     expect(result.checks.filter((c) => c.status === 'fail')).toHaveLength(1)
   })
 
-  it('reports a receipt stamp naming no merge as a skip, and passes', () => {
+  const anchorRows = (result: PackageVerifyResult): PackageCheck[] =>
+    result.checks.filter((c) => c.name.startsWith('chain anchor'))
+
+  it('fails a stamp naming a hash its chain does not have', () => {
     const { receiptIndex } = writeReceiptPackage(dir, { namesNoMerge: true })
     const result = verifyEvidencePackage(dir)
-    expect(result.pass).toBe(true)
-    expect(receiptRows(result)).toEqual([
+    expect(result.pass).toBe(false)
+    expect(receiptRows(result)).toEqual([])
+    expect(result.checks.filter((c) => c.status === 'fail')).toEqual([
       {
-        name: `receipt timestamp ${receiptIndex}`,
-        status: 'skip',
-        reason: `names no merge entry in its chain (hash ${'b'.repeat(12)}): reported, not counted`
+        name: `chain anchor ${receiptIndex}`,
+        status: 'fail',
+        reason: `names no earlier entry of its chain (hash ${'b'.repeat(12)})`
       }
     ])
+  })
+
+  // #586: an entry stamp over an entry that is no `merge`.
+  it('passes a chain anchor in a row of its own, and leaves the merge row as it was', () => {
+    writeReceiptPackage(dir)
+    const before = verifyEvidencePackage(dir)
+    expect(anchorRows(before)).toEqual([])
+    const { anchorIndex, anchoredIndex } = writeReceiptPackage(dir, { anchor: 'sound' })
+    const result = verifyEvidencePackage(dir)
+    expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+    expect(anchorRows(result)).toEqual([
+      {
+        name: `chain anchor ${anchorIndex}`,
+        status: 'pass',
+        reason:
+          `rfc3161 per ${RECEIPT_TSA} at ${RECEIPT_TIME.toISOString()} — the token anchors the ` +
+          `Entry Hash of entry ${anchoredIndex}, which fixes every entry up to it, and no ` +
+          "Exhibit's content; structural (imprint only); run `openssl ts -verify` for TSA " +
+          'authenticity'
+      }
+    ])
+    expect(receiptRows(result)).toEqual(receiptRows(before))
+  })
+
+  it.each([
+    ['names a hash its chain does not have', 'foreign-hash', () => /^names no earlier entry of/],
+    ['carries no token', 'no-token', (at: number) => `names entry ${at} but carries no token`],
+    [
+      'carries a token over another hash',
+      'wrong-imprint',
+      (at: number) => `names entry ${at} but its token does not parse or attests another hash`
+    ]
+  ] as const)('fails a chain anchor that %s', (_name, anchor, reason) => {
+    const { anchorIndex, anchoredIndex } = writeReceiptPackage(dir, { anchor })
+    const result = verifyEvidencePackage(dir)
+    expect(result.pass).toBe(false)
+    const failed = result.checks.filter((c) => c.status === 'fail')
+    expect(failed.map((c) => c.name)).toEqual([`chain anchor ${anchorIndex}`])
+    expect(failed[0].reason).toMatch(reason(anchoredIndex!))
+    expect(receiptRows(result).map((c) => c.status)).toEqual(['pass'])
   })
 
   it("names the member's chain for a receipt stamp in it", () => {

@@ -11,7 +11,9 @@ export default defineConfig({
   main: {
     // `cborg` publishes an `import` condition only, so the CommonJS main bundle
     // cannot `require` it from node_modules; it is bundled in instead.
-    plugins: [externalizeDepsPlugin({ exclude: ['cborg'] })],
+    // `age-encryption` and `unpdf` are ES modules only, and are bundled in with
+    // it so that the app does not depend on `require` loading an ES module.
+    plugins: [externalizeDepsPlugin({ exclude: ['cborg', 'age-encryption', 'unpdf'] })],
     resolve: {
       alias: {
         '@main': resolve('src/main'),
@@ -23,11 +25,17 @@ export default defineConfig({
         // The MCP server (ADR-0038) is a second main-side entry: it reuses the
         // app's services, so it builds with them and shares their chunks. The
         // extraction utility process (#598) is a third, forked by the main
-        // process from out/main/extraction.js.
+        // process from out/main/extraction.js. The process that lists an MHTML
+        // archive's parts (#2183) is a fourth, forked from out/main/mhtmlParts.js,
+        // and the one that reads a PDF (#1190) a fifth, from out/main/pdfReader.js. The one
+        // that reads an image's EXIF data (#47) is a sixth, from out/main/exifReader.js.
         input: {
           index: resolve('src/main/index.ts'),
           mcp: resolve('src/mcp/index.ts'),
-          extraction: resolve('src/main/services/extraction/process.ts')
+          extraction: resolve('src/main/services/extraction/process.ts'),
+          mhtmlParts: resolve('src/main/services/mhtmlPartsProcess.ts'),
+          pdfReader: resolve('src/main/services/pdfReader/process.ts'),
+          exifReader: resolve('src/main/services/exifReader/process.ts')
         }
       }
     }

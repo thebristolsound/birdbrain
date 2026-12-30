@@ -2,8 +2,12 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { StoredExifResult } from '@shared/ipc'
 import type { InventoryExhibitRow, InventoryStagedRow } from '@shared/types'
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
+import { readExif } from '../../src/packages/image-exif/index'
+import type { ExifDate } from '../../src/packages/image-exif/types'
+import { jpegWith, makeExif, TAG } from '../helpers/makeExif'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURE_A, CAPTURES, STAGED_PDF } from '../renderer/dataFixtures'
 import { stubResizeObserver } from './resizeObserverStub'
@@ -75,7 +79,8 @@ beforeEach(() => {
       inventory: vi.fn(async () => ({
         caseId: 'case1',
         rows: [CAPTURE_A, IMAGE, DOCUMENT, STAGED_IMAGE, STAGED_PDF]
-      }))
+      })),
+      readExif: vi.fn(async () => ({ status: 'none' }))
     },
     captures: { list: vi.fn(async () => CAPTURES), getContent: vi.fn(async () => null) },
     selectors: {
@@ -117,10 +122,10 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
 
   it('offers a Capture and a document Exhibit no picture', async () => {
     renderExplorer()
-    for (const id of ['cap-a', 'doc-a']) {
-      await selectRow(id)
-      expect(tabNames()).toEqual(['Properties'])
-    }
+    await selectRow('cap-a')
+    expect(tabNames()).toEqual(['Properties'])
+    await selectRow('doc-a')
+    expect(tabNames()).toEqual(['PDF', 'Properties'])
   })
 
   it('leads the strip of an image Exhibit, and of a pooled image, with its picture', async () => {
@@ -144,7 +149,7 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
     expect(readImage).toHaveBeenLastCalledWith('case1', 'staged-img')
 
     await selectRow('staged-1')
-    expect(tabNames()).toEqual(['Properties'])
+    expect(tabNames()).toEqual(['PDF', 'Properties'])
   })
 
   // Only an image the Case holds as an Exhibit takes annotations (#2552): a pooled image is not
@@ -215,5 +220,191 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Image' }))
     await screen.findByAltText('dock.png')
     expect(readImage).toHaveBeenCalledTimes(2)
+  })
+})
+
+// What an image says of itself, in Properties (#47).
+describe('DataExplorer, the EXIF data of an image', () => {
+  const READING = {
+    status: 'read',
+    make: 'Acme',
+    model: 'Model One',
+    taken: { text: '2024:05:01 10:20:30', standard: true, offset: { text: '+02:00' } },
+    location: {
+      latitude: [51, 28, 40.12],
+      latitudeRef: 'N',
+      longitude: [0, 0, 5.31],
+      longitudeRef: 'W'
+    },
+    partial: false,
+    fields: {},
+    tiffPage: null
+  } satisfies StoredExifResult
+  const NOTHING: StoredExifResult = {
+    ...READING,
+    make: null,
+    model: null,
+    taken: null,
+    location: null
+  }
+
+  async function openProperties(id: string) {
+    renderExplorer()
+    await selectRow(id)
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+  }
+
+  /** The section's text once it has read `result`, and the rows it shows. */
+  async function shown(result: StoredExifResult) {
+    window.birdbrain.exhibits.readExif = vi.fn(async () => result)
+    await openProperties('img-a')
+    const section = await screen.findByTestId('exif-data')
+    await vi.waitFor(() => expect(section.textContent).not.toContain('Reading the stored file'))
+    const rows = within(section)
+      .queryAllByRole('term')
+      .map((term) => [term.textContent, term.nextSibling?.textContent])
+    return { text: section.textContent, rows }
+  }
+
+  it('shows them for an Exhibit and a pooled image, as stated in the file and not checked', async () => {
+    const readExif = vi.fn(async () => READING)
+    window.birdbrain.exhibits.readExif = readExif
+    await openProperties('img-a')
+    expect(
+      await screen.findByRole('heading', {
+        name: 'EXIF data, stated in the file and not checked by Birdbrain'
+      })
+    ).toBeTruthy()
+    expect(await screen.findByText('Model One')).toBeTruthy()
+    expect(readExif).toHaveBeenLastCalledWith('case1', 'img-a')
+
+    fireEvent.click(
+      screen.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    await selectRow('staged-img')
+    expect(await screen.findByText('Model One')).toBeTruthy()
+    expect(readExif).toHaveBeenLastCalledWith('case1', 'staged-img')
+  })
+
+  it('reads none for a Capture or a document', async () => {
+    const readExif = vi.fn(async () => READING)
+    window.birdbrain.exhibits.readExif = readExif
+    renderExplorer()
+    for (const id of ['cap-a', 'doc-a']) {
+      await selectRow(id)
+      fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+      expect(screen.getByTestId('properties-tab')).toBeTruthy()
+      expect(screen.queryByTestId('exif-data')).toBeNull()
+    }
+    expect(readExif).not.toHaveBeenCalled()
+  })
+
+  it('writes the date as the file does, with its offset, and the location in both forms', async () => {
+    expect((await shown(READING)).rows).toEqual([
+      ['Camera make', 'Acme'],
+      ['Camera model', 'Model One'],
+      ['Date taken', '2024:05:01 10:20:30, offset +02:00'],
+      ['Location', '51° 28′ 40.12″ N, 0° 0′ 5.31″ W (51.477811, -0.001475)']
+    ])
+  })
+
+  it.each([
+    ['N', 'E', '33.858333, 151.200000'],
+    ['N', 'W', '33.858333, -151.200000'],
+    ['S', 'E', '-33.858333, 151.200000'],
+    ['S', 'W', '-33.858333, -151.200000']
+  ] as const)('gives a location %s and %s as (%s)', async (latitudeRef, longitudeRef, decimal) => {
+    const latitude: [number, number, number] = [33, 51, 30]
+    const longitude: [number, number, number] = [151, 12, 0]
+    const location = { latitude, latitudeRef, longitude, longitudeRef }
+    expect((await shown({ ...NOTHING, location })).rows).toEqual([
+      ['Location', `33° 51′ 30″ ${latitudeRef}, 151° 12′ 0″ ${longitudeRef} (${decimal})`]
+    ])
+  })
+
+  it('keeps six decimals of a second', async () => {
+    const latitude: [number, number, number] = [51, 28, 40.1234567]
+    const { rows } = await shown({ ...READING, location: { ...READING.location, latitude } })
+    expect(rows.at(-1)?.[1]).toContain('51° 28′ 40.123457″ N')
+  })
+
+  it.each<[string, ExifDate]>([
+    [
+      '2024:05:01 10:20:30, no time zone recorded',
+      { text: '2024:05:01 10:20:30', standard: true, offset: null }
+    ],
+    [
+      '2024:05:01 10:20:30, time zone could not be read',
+      { text: '2024:05:01 10:20:30', standard: true, offset: 'unreadable' }
+    ],
+    // Text in another layout can hold a time zone, so none is said to be missing.
+    [
+      '2024-05-01T10:20:30Z, not in the EXIF date format',
+      { text: '2024-05-01T10:20:30Z', standard: false, offset: null }
+    ],
+    [
+      '2024/05/01 10:20, offset +02:00, not in the EXIF date format',
+      { text: '2024/05/01 10:20', standard: false, offset: { text: '+02:00' } }
+    ]
+  ])('leaves out what the file does not record, and gives a date as %j', async (words, taken) => {
+    const { rows } = await shown({ ...NOTHING, taken })
+    expect(rows).toEqual([['Date taken', words]])
+  })
+
+  // From the file's bytes to the words: a file that holds a date is not said to hold none.
+  it.each([
+    ['the file was changed', { image: { [TAG.dateTime]: '2024:01:01 10:00:00' } }],
+    ['the picture was digitized', { photo: { [TAG.digitized]: '2024:01:01 10:00:00' } }]
+  ])('says other dates are not shown when the file has only the date %s', async (_, tables) => {
+    const { text, rows } = await shown(readExif(jpegWith(makeExif(tables))))
+    expect(text).toContain(
+      'no camera, date taken or location was found in it. Other dates, such as when the file was changed or digitized, are not shown here.'
+    )
+    expect(rows).toEqual([])
+  })
+
+  it('says a date is not valid and a location is incomplete', async () => {
+    const { rows } = await shown({ ...NOTHING, taken: 'invalid', location: 'incomplete' })
+    expect(rows).toEqual([
+      ['Date taken', 'recorded, not a valid date'],
+      ['Location', 'recorded, incomplete or out of range']
+    ])
+  })
+
+  it('says when a part of the data could not be read', async () => {
+    const { text, rows } = await shown({ ...NOTHING, make: 'Acme', partial: true })
+    expect(rows).toEqual([['Camera make', 'Acme']])
+    expect(text).toContain('Part of the EXIF data could not be read')
+  })
+
+  it.each<[StoredExifResult, string]>([
+    [NOTHING, 'The file has EXIF data, but no camera, date taken or location was found in it.'],
+    [{ status: 'none' }, 'No EXIF data was found in this file.'],
+    [{ status: 'unreadable' }, 'EXIF data could not be read from this file. It may be damaged'],
+    [{ status: 'not-found' }, 'This file is no longer in the Case.'],
+    [{ status: 'missing', path: 'case1/a.jpg' }, 'The stored file is not on disk at case1/a.jpg'],
+    [{ status: 'missing', path: null }, 'No stored file is recorded for this row'],
+    [{ status: 'changed' }, 'no longer has the SHA-256 recorded for it'],
+    [{ status: 'too-large', size: 104857601, limit: 104857600 }, '104,857,601 bytes, over the'],
+    [{ status: 'timeout', seconds: 30 }, 'did not finish in 30 seconds'],
+    [{ status: 'crashed' }, 'The reader stopped before']
+  ])('says of %j why it shows none', async (result, words) => {
+    const { text, rows } = await shown(result)
+    expect(text).toContain(words)
+    expect(rows).toEqual([])
+  })
+
+  it('states a failed read and reads again on Retry', async () => {
+    window.birdbrain.exhibits.readExif = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('EACCES: permission denied'))
+      .mockResolvedValue(READING)
+    await openProperties('img-a')
+    expect(
+      await screen.findByText('Failed to load the EXIF data: EACCES: permission denied')
+    ).toBeTruthy()
+    expect(screen.getByTestId('properties-tab').textContent).toContain(HASH_IMAGE)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Model One')).toBeTruthy()
   })
 })

@@ -102,7 +102,7 @@ export function LaunchControl({ caseId, showOpenCase }: LaunchControlProps) {
 }
 
 const MARK_BUTTON_CLASS =
-  'shrink-0 rounded-md border border-border-strong px-1.5 transition-colors hover:bg-elevated aria-expanded:bg-elevated'
+  'rounded-md border border-border-strong px-1.5 transition-colors hover:bg-elevated aria-expanded:bg-elevated'
 
 interface SessionTriggerProps extends ComponentProps<'button'> {
   recording: boolean
@@ -311,7 +311,7 @@ function CaptureMenu({ caseId, recording, into }: CaptureMenuProps) {
   }
 
   return (
-    <div ref={control} data-testid="launch-control" className="inline-flex shrink-0">
+    <div ref={control} data-testid="launch-control" className="inline-flex">
       {!recording && (
         <>
           <Button
@@ -362,11 +362,7 @@ function CaptureMenu({ caseId, recording, into }: CaptureMenuProps) {
           </MenuTrigger>
         )}
         <MenuContent
-          aria-label={
-            card
-              ? `Capture. ${card.title}. ${card.detail}${card.tip ? ` ${card.tip}` : ''}`
-              : 'Capture'
-          }
+          aria-label={card ? `Capture. ${card.title}. ${card.detail}` : 'Capture'}
           className="w-[300px]"
         >
           {/* Stop comes first while a session records, ahead of a notice, so the menu opens on it. */}
@@ -389,10 +385,6 @@ function CaptureMenu({ caseId, recording, into }: CaptureMenuProps) {
               <MenuLabel data-testid="launch-control-notice">
                 <span className="block text-xs font-semibold text-text-primary">{card.title}</span>
                 <span className="block text-[11px] text-text-muted">{card.detail}</span>
-                {/* Main's own account of why the browser closed, which the panel shows in a tip. */}
-                {card.tip && (
-                  <span className="mt-1 block text-[11px] text-text-muted">{card.tip}</span>
-                )}
               </MenuLabel>
               <MenuItem onSelect={() => dismissNotice(notice)}>Dismiss notice</MenuItem>
               <MenuSeparator />

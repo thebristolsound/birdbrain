@@ -167,6 +167,11 @@ describe('the Capture Session panel while the browser is open', () => {
     expect(await screen.findByText('Direct')).toBeTruthy()
   })
 
+  it('names an Egress with no label by its kind alone', async () => {
+    mount({ egress: { ...PROXY, label: '' } as EgressSetting })
+    expect(await screen.findByText('Proxy')).toBeTruthy()
+  })
+
   it('lists the tabs with title and URL, naming an untitled tab by its URL', async () => {
     mount()
     const list = await screen.findByRole('list', { name: 'Tabs' })
@@ -192,7 +197,7 @@ describe('the Capture Session panel while the browser is open', () => {
       }
     })
     await screen.findByText('Proxy · Harbor relay')
-    const card = screen.getByText('An extension was added.')
+    const card = screen.getByText('An extension has run in this browser.')
     expect(screen.getByText('It could change how traffic leaves this browser.')).toBeTruthy()
     const tip = within(card.parentElement as HTMLElement).getByRole('img')
     expect(tip.getAttribute('aria-label')).toBe(
@@ -443,6 +448,41 @@ describe('the Selectors a tab matches now (#2423)', () => {
   )
 })
 
+describe('a tab whose page was not checked (#2433)', () => {
+  const NOT_CHECKED: LaunchedBrowserStatus = {
+    state: 'open',
+    browser: {
+      ...SUMMARY,
+      tabs: [
+        ...(MATCHING.state === 'open' ? MATCHING.browser.tabs : []),
+        {
+          targetId: 't3',
+          title: 'Harbor notices',
+          url: 'https://ferry.test/notices',
+          firstRequest: true,
+          notChecked: true
+        }
+      ]
+    }
+  }
+
+  it.each(['rail', 'overlay'] as const)(
+    'reads apart from one that matched and one that matched none, in the %s',
+    async (form) => {
+      mount({ status: NOT_CHECKED, form })
+      const list = await screen.findByRole('list', { name: 'Tabs' })
+      const [matching, unmatched, unchecked] = within(list).getAllByRole('listitem')
+      expect(within(unchecked).getByText('Not checked')).toBeTruthy()
+      expect(within(unchecked).getByRole('img', { name: /still stores its matches/ })).toBeTruthy()
+      expect(within(unchecked).queryByText('matches now')).toBeNull()
+      expect(within(matching).getByText('matches now')).toBeTruthy()
+      for (const row of [matching, unmatched]) {
+        expect(within(row).queryByText('Not checked')).toBeNull()
+      }
+    }
+  )
+})
+
 const CLOSED: LaunchedBrowserStatus = { state: 'closed', browser: { ...SUMMARY, tabs: [] } }
 
 describe('the window form, in the pop-out', () => {
@@ -508,7 +548,7 @@ describe('state 10: the browser closed while its Capture Session runs', () => {
 })
 
 describe('state 11 and the other notices', () => {
-  it('names a bypass, with main’s account behind the "i", until it is dismissed', async () => {
+  it('names a bypass without an "i", until it is dismissed', async () => {
     const notice = {
       code: 'EGRESS_BYPASS',
       message:
@@ -517,9 +557,15 @@ describe('state 11 and the other notices', () => {
     }
     mount({ status: { state: 'none', notice } })
     const status = await screen.findByRole('status')
-    expect(within(status).getByText('Browser closed: traffic went around the proxy')).toBeTruthy()
-    expect(within(status).getByText('The Capture Session ended.')).toBeTruthy()
-    expect(within(status).getByRole('img').getAttribute('aria-label')).toBe(notice.message)
+    expect(
+      within(status).getByText(
+        'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy'
+      )
+    ).toBeTruthy()
+    expect(
+      within(status).getByText('The Capture Session ended; earlier Captures are kept.')
+    ).toBeTruthy()
+    expect(within(status).queryByRole('img')).toBeNull()
     await waitFor(() => expect(screen.queryByText(/^Into /)).toBeNull())
     fireEvent.click(within(status).getByRole('button', { name: 'Dismiss' }))
     expect(useAppStore.getState().dismissedLaunchNotice).toEqual(notice)
@@ -593,7 +639,7 @@ describe('passive capture', () => {
   it.each(FORMS)('names the rule in force beside the port mode badge in %s', async (_, form) => {
     mount({ ...form, status: { state: 'open', browser: { ...EVERY_PAGE, connection: 'port' } } })
     const badge = await screen.findByTestId('capture-session-passive')
-    expect(badge.textContent).toBe('Capturing every page that loads')
+    expect(badge.textContent).toBe('Capturing pages as they load')
     expect(badge.previousElementSibling).toBe(screen.getByTestId('capture-session-port-mode'))
   })
 
@@ -624,7 +670,7 @@ describe('passive capture', () => {
       expect(screen.queryByTestId('capture-session-passive')).toBeNull()
       expect(document.body.textContent).not.toContain('Capturing')
       expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
-        'Route changed, not captured:https://ferry.test/routes/wed· 2 earlier'
+        'Route changed, not captured without a click:https://ferry.test/routes/wed· 2 earlier'
       )
     }
   )
@@ -635,7 +681,7 @@ describe('passive capture', () => {
       mount({ ...form, status: { state: 'open', browser: { ...EVERY_PAGE, routeChange: ROUTED } } })
       const line = await screen.findByTestId('capture-session-route-change')
       expect(line.textContent).toBe(
-        'Route changed, not captured:https://ferry.test/routes/wed· 2 earlier'
+        'Route changed, not captured without a click:https://ferry.test/routes/wed· 2 earlier'
       )
       expect(screen.getAllByTestId('capture-session-route-change')).toHaveLength(1)
     }
@@ -649,7 +695,7 @@ describe('passive capture', () => {
       }
     })
     expect((await screen.findByTestId('capture-session-route-change')).textContent).toBe(
-      'Route changed, not captured:https://ferry.test/#map'
+      'Route changed, not captured without a click:https://ferry.test/#map'
     )
   })
 })

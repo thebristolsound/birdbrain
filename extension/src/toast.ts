@@ -20,12 +20,14 @@ export const TOAST_MARKER_VALUE = 'capture-toast'
 export const TOAST_SELECTOR = `div[${TOAST_MARKER}="${TOAST_MARKER_VALUE}"]`
 
 /**
- * A full-page or scrolling screenshot that stopped at the bitmap size limit before the end of
- * the page, in CSS pixels: how far down the page it reached, and how tall the page was.
+ * A full-page or scrolling screenshot that stopped before the end of the page, in CSS pixels: how
+ * far down the page it reached, and how tall the page was. It stopped at the bitmap size limit, or
+ * where `frameFailed` is set, at a frame that could not be taken (#2896).
  */
 export interface ScreenshotCut {
   reachedHeight: number
   pageHeight: number
+  frameFailed?: true
 }
 
 /** What the card names as stored: 'partial' is a screenshot of either full-page kind with a cut. */
@@ -298,7 +300,7 @@ function showCaptureCard(
       <div class="heading">${marker}<span class="heading-text"></span><button class="dismiss" aria-label="Dismiss">×</button></div>
       <div class="title"></div><div class="facts"></div><div class="warning"></div>
       <div class="tags"></div><div class="error" role="alert"></div>
-      <div class="actions"><button class="view">View in Birdbrain</button><button class="recapture">Recapture</button></div>
+      <div class="actions"><button class="view">View in Birdbrain</button><button class="recapture">Capture again</button></div>
     </section>`
   const root = shadow.querySelector<HTMLElement>('.card')!
   shadow.querySelector('.heading-text')!.textContent = `Captured to ${card.caseName}`
@@ -318,13 +320,15 @@ function showCaptureCard(
   facts.title = `SHA-256: ${card.hash}`
   shadow.querySelector('.warning')!.textContent = outcome.warning ?? ''
   const error = shadow.querySelector('.error')!
+  // A reply can take longer than the hold (#2748), so the card stays for a refusal.
+  let repliesDue = 0
   const pause = (): void => {
     if (removeTimeout) clearTimeout(removeTimeout)
     removeTimeout = null
   }
   const resume = (): void => {
     pause()
-    removeTimeout = setTimeout(removeToast, 5000)
+    if (repliesDue === 0) removeTimeout = setTimeout(removeToast, 5000)
   }
   root.addEventListener('mouseenter', pause)
   root.addEventListener('mouseleave', resume)
@@ -333,6 +337,7 @@ function showCaptureCard(
   shadow.querySelector('.dismiss')!.addEventListener('click', removeToastImmediately)
   const act = async (action: string, values: Record<string, unknown> = {}): Promise<boolean> => {
     error.textContent = ''
+    repliesDue += 1
     pause()
     try {
       const reply = await chrome.runtime.sendMessage({
@@ -341,12 +346,13 @@ function showCaptureCard(
         action,
         ...values
       })
-      if (!reply?.ok) throw new Error(reply?.error ?? 'Birdbrain did not answer. Try again.')
+      if (!reply?.ok) throw new Error(reply?.error ?? 'The extension did not answer. Try again.')
       return true
     } catch (err) {
       error.textContent = err instanceof Error ? err.message : 'Could not complete this action.'
       return false
     } finally {
+      repliesDue -= 1
       resume()
     }
   }

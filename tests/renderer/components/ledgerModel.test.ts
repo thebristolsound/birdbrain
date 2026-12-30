@@ -199,6 +199,29 @@ describe('toLedgerRows', () => {
     expect(rows[5].parsed).toBe(false)
   })
 
+  it('says which way a timestamping entry records the switch, and names no Exhibit by it', () => {
+    const switched = (enabled: boolean): ManifestEntry => ({
+      ...chain,
+      ...who,
+      type: 'timestamping',
+      caseId: 'case1',
+      enabled,
+      timestamp: '2026-12-01T10:00:00.000Z',
+      schemaVersion: 8
+    })
+    expect(
+      toLedgerRows([line(switched(false)), line(switched(true))], UNSHARED).map((r) => [
+        r.type,
+        r.target
+      ])
+    ).toEqual([
+      ['timestamping', 'trusted timestamping switched off'],
+      ['timestamping', 'trusted timestamping switched on']
+    ])
+    expect(entryNames(switched(false), { id: 'case1', contentHash: 'a'.repeat(64) })).toBe(false)
+    expect(targetExhibitId(line(switched(false)), [])).toBeNull()
+  })
+
   it('cites an exhibit entry by its Member Code when the entry carries one (#1510)', () => {
     const shared: ManifestEntry = { ...EXHIBIT, schemaVersion: 4, memberCode: 'NK' }
     const rule = { prefixed: true, localMemberCode: 'NK' }

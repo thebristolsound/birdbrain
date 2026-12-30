@@ -72,6 +72,8 @@ function targetOf(entry: ManifestEntry, rule: ExhibitCitationRule): string {
       return `${entry.heads.length} head${entry.heads.length === 1 ? '' : 's'}`
     case 'exclude':
       return `${entry.exhibitId}${entry.reason ? ` · ${entry.reason}` : ''}`
+    case 'timestamping':
+      return `trusted timestamping switched ${entry.enabled ? 'on' : 'off'}`
   }
 }
 

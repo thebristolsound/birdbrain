@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   EMPTY_MENTION_SOURCES,
+  MAX_MENTION_ROWS,
+  committedFiles,
   mentionDisplayText,
   noteLabel,
   rankMentionCandidates,
@@ -8,12 +10,13 @@ import {
   type MentionSources
 } from '@renderer/components/notes/mention/mentionModel'
 import { noteDocToText } from '@shared/noteDoc'
+import { CAPTURE_A, INVENTORY, LEDGER_PDF } from '../dataFixtures'
 
 // A Mention of a Capture is a citation in a note, so it leads with the Exhibit
 // citation the main process resolved (#1510) and falls back to the title, then
 // the URL, exactly as before when no citation is on the row.
 
-const loaded = { capture: true, note: true, selector: true, tag: true }
+const loaded = { capture: true, exhibit: true, note: true, selector: true, tag: true }
 
 describe('resolveMention — capture label', () => {
   it('leads with the Exhibit citation when the row carries one', () => {
@@ -95,6 +98,82 @@ describe('rankMentionCandidates — capture citation', () => {
     })
     expect(row).not.toHaveProperty('citation')
     expect(mentionDisplayText(row)).toBe('Nightjar thread')
+  })
+})
+
+// #1192: a committed file is mentioned as an Exhibit that is not a Capture.
+describe('a committed file in Mentions', () => {
+  // A Capture, its Derived File, a staged file and a committed file.
+  const rows = [...INVENTORY, LEDGER_PDF]
+  const sources: MentionSources = {
+    ...EMPTY_MENTION_SOURCES,
+    captures: [{ id: CAPTURE_A.id, title: 'Example page', url: 'https://x.example/' }],
+    notes: [{ id: 'n1', title: 'Timeline' }],
+    files: committedFiles(rows)
+  }
+
+  it('takes the committed files alone out of the inventory', () => {
+    expect(committedFiles(rows).map((f) => f.id)).toEqual(['file-a'])
+  })
+
+  it('offers files after captures and notes, and a Capture once, as a Capture', () => {
+    const offered = rankMentionCandidates({ sigil: '@', query: '', sources })
+    expect(offered.map((r) => [r.targetType, r.targetId])).toEqual([
+      ['capture', 'cap-a'],
+      ['note', 'n1'],
+      ['exhibit', 'file-a']
+    ])
+  })
+
+  it.each(['ledger', '3'])('finds a file by %s, and stores its name alone', (query) => {
+    const [row, ...rest] = rankMentionCandidates({ sigil: '@', query, sources })
+    expect(rest).toEqual([])
+    expect(row).toMatchObject({ targetId: 'file-a', label: 'ledger.pdf', meta: 'file' })
+    expect(mentionDisplayText(row)).toBe('3 · ledger.pdf')
+  })
+
+  // 44 Captures and one file, whose number and name are part of many Captures' own.
+  const crowded = (cite: (n: number) => string): MentionSources => ({
+    ...EMPTY_MENTION_SOURCES,
+    captures: Array.from({ length: 45 }, (_, i) => i + 1)
+      .filter((n) => n !== 3)
+      .map((n) => ({
+        id: `cap-${n}`,
+        title: `Bank statement page ${n}`,
+        url: `https://x.example/${n}`,
+        exhibitCitation: cite(n)
+      })),
+    files: [{ id: 'file-3', name: 'statement march.pdf', citation: cite(3), kind: 'document' }]
+  })
+  const offeredFor = (query: string, from: MentionSources) =>
+    rankMentionCandidates({ sigil: '@', query, sources: from }).map((r) => r.targetId)
+
+  it.each([
+    ['its number', '3', (n: number) => `${n}`],
+    ['its whole citation', 'nk-3', (n: number) => `NK-${n}`],
+    ['its number without the prefix', '3', (n: number) => `NK-${n}`]
+  ])('puts a file first when %s is typed, in a Case with many Captures', (_, query, cite) => {
+    const offered = offeredFor(query, crowded(cite))
+    expect(offered).toHaveLength(MAX_MENTION_ROWS)
+    expect(offered[0]).toBe('file-3')
+  })
+
+  it('keeps the last row for a file when Captures would fill the list', () => {
+    const sources = crowded((n) => `${n}`)
+    const captures = ['cap-1', 'cap-2', 'cap-4', 'cap-5', 'cap-6']
+    expect(offeredFor('statement', sources)).toEqual([...captures, 'file-3'])
+    // With nothing typed, the list is as it was before files joined it.
+    expect(offeredFor('', sources)).toEqual([...captures, 'cap-7'])
+  })
+
+  it('resolves to the current name, and is missing only once the inventory was read', () => {
+    expect(resolveMention('exhibit', 'file-a', sources, loaded).label).toBe('3 · ledger.pdf')
+    expect(resolveMention('exhibit', 'gone', sources, { ...loaded, exhibit: false }).status).toBe(
+      'loading'
+    )
+    for (const id of ['gone', 'cap-a', 'thumb-a', 'staged-1']) {
+      expect(resolveMention('exhibit', id, sources, loaded).status).toBe('missing')
+    }
   })
 })
 

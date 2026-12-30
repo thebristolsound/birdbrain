@@ -196,8 +196,13 @@ applies it (ADR-0064). If the gate fires:
 2. Extend a known-answer test covering the changed behaviour, or justify its absence in a
    sentence of the PR description. Silence is not an option; "no KAT needed because X" is. The
    reviewer pre-pass reads a missing test or justification as a blocking finding.
-3. The PR body owes no Evidence impact section.
-4. Everything you write — gate artifacts, the PR body, commit messages, reply text — asserts
+3. Check that those tests can fail. Before the first push, run
+   `pnpm test:mutation --mutate '<file>:<from>-<to>' --tests <test files>` once over the changed
+   lines that carry the evidence rule, and add the assertion a surviving mutant shows is missing
+   ("Mutation baseline" in `docs/agents/testing.md`). After a later push, repeat it only for such
+   lines that push changed.
+4. The PR body owes no Evidence impact section.
+5. Everything you write — gate artifacts, the PR body, commit messages, reply text — asserts
    only actions **you** took and states you observed **after** taking them. Never write a present-tense claim about a state another actor owns (a label the
    dispatcher applies, a check CI will run) — state the action you performed, or name the
    handoff explicitly so the reviewer knows whose control it is.
@@ -252,7 +257,7 @@ applies it (ADR-0064). If the gate fires:
   title, head sha, body path, any screenshot paths, and the labels above. The dispatcher
   opens the draft PR against `main` and applies them. Because you are not the actor who opens
   or labels it, your body must not claim you did either: name the handoff explicitly, per
-  rule 4 of the evidence gate.
+  rule 5 of the evidence gate.
 
   **Told explicitly that you are running ad hoc, with no dispatcher above you: open the
   draft PR yourself and apply the labels yourself.** Nothing else is going to, and an

@@ -620,6 +620,22 @@ describe('captureServer', () => {
     expect(data.dedupeWindowSeconds).toBe(60)
   })
 
+  it.each([
+    ['a saved', 'Dana Whitlock', true],
+    ['an empty', '', false],
+    ['a spaces-only', '   ', false]
+  ])(
+    'GET /api/status says whether %s Operator name is saved, and never the name (#2748)',
+    async (_what, operatorName, saved) => {
+      updateSettings({ operatorName })
+      const text = await (await serverGet('/api/status')).text()
+      expect(JSON.parse(text).operatorNameSaved).toBe(saved)
+      expect(text).not.toContain('Dana')
+      expect(text).not.toContain('Whitlock')
+      expect(text).not.toContain('"operatorName"')
+    }
+  )
+
   // --- Blacklist tests ---
 
   it('source=auto blocks blacklisted URL with 403', async () => {
@@ -1451,7 +1467,11 @@ describe('captureServer', () => {
       })
       expect(activated.status).toBe(200)
       const status = await readJson(await fetch(`${baseUrl}/api/status`, { headers }))
-      expect(status).toMatchObject({ paired: true, activeCase: { name: 'Operation Nightjar' } })
+      expect(status).toMatchObject({
+        paired: true,
+        activeCase: { name: 'Operation Nightjar' },
+        operatorNameSaved: true
+      })
     })
 
     it('loses its reads and writes when its pairing is removed', async () => {
@@ -1938,25 +1958,24 @@ describe('captureServer', () => {
         expect(captures[0].screenshotPath).toBeFalsy()
       })
 
-      it('resolves several captures of one URL to the most recent', async () => {
+      it('resolves several captures of one URL to the one the app received last', async () => {
         const testCase = createCase({ name: 'Tag Case' })
         await activateCase(testCase.id)
-        await readJson(
-          await postCapture({
-            source: 'manual',
-            caseId: testCase.id,
-            url: PAGE_URL,
-            timestamp: '2026-01-01T00:00:00.000Z'
-          })
-        )
-        const newer = await readJson(
-          await postCapture({
-            source: 'manual',
-            caseId: testCase.id,
-            url: `${PAGE_URL}/`,
-            timestamp: '2026-02-01T00:00:00.000Z'
-          })
-        )
+        const postAt = async (now: string, url: string, timestamp: string): Promise<JsonBody> => {
+          // Only Date is faked: the server and the ingest run on real timers.
+          vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) })
+          try {
+            return await readJson(
+              await postCapture({ source: 'manual', caseId: testCase.id, url, timestamp })
+            )
+          } finally {
+            vi.useRealTimers()
+          }
+        }
+        // The times the requests send say the opposite, and decide nothing (#931).
+        const [january, february] = ['2026-01-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z']
+        await postAt(january, PAGE_URL, february)
+        const newer = await postAt(february, `${PAGE_URL}/`, january)
         const res = await postAttach('/api/tags/apply', {
           caseId: testCase.id,
           url: PAGE_URL,

@@ -12,8 +12,9 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 const notifySuccess = vi.hoisted(() => vi.fn())
 const notifyWarn = vi.hoisted(() => vi.fn())
+const notifyError = vi.hoisted(() => vi.fn())
 vi.mock('@renderer/lib/notify', () => ({
-  notify: { success: notifySuccess, error: vi.fn(), warn: notifyWarn, info: vi.fn() }
+  notify: { success: notifySuccess, error: notifyError, warn: notifyWarn, info: vi.fn() }
 }))
 
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
@@ -52,6 +53,8 @@ const SNAPSHOT: CaseManifestSnapshot = {
 }
 
 let verify: ReturnType<typeof vi.fn>
+let saveCopy: ReturnType<typeof vi.fn>
+let showItemInFolder: ReturnType<typeof vi.fn>
 let upload: ReturnType<typeof vi.fn>
 let commit: ReturnType<typeof vi.fn>
 let discard: ReturnType<typeof vi.fn>
@@ -103,6 +106,8 @@ beforeEach(() => {
     kind: 'capture',
     status: 'verified'
   }))
+  saveCopy = vi.fn(async () => null)
+  showItemInFolder = vi.fn(async () => undefined)
   upload = vi.fn(async () => [])
   commit = vi.fn(async (_caseId: string, ids: string[]) => ({
     outcomes: ids.map((stagingId) => ({
@@ -122,8 +127,10 @@ beforeEach(() => {
   fakeBridge({
     exhibits: {
       inventory: vi.fn(async () => ({ caseId: 'case1', rows: INVENTORY })),
-      verify
+      verify,
+      saveCopy
     },
+    shell: { showItemInFolder },
     captures: { list: vi.fn(async () => CAPTURES), getContent: vi.fn(async () => null) },
     selectors: { list: selectorsList, matchCounts, matchingCaptures },
     manifest: { snapshot },
@@ -138,6 +145,7 @@ afterEach(() => {
   navigate.mockReset()
   notifySuccess.mockReset()
   notifyWarn.mockReset()
+  notifyError.mockReset()
 })
 
 describe('Data screen context menus (#1151)', () => {
@@ -153,6 +161,7 @@ describe('Data screen context menus (#1151)', () => {
       'Open in viewerEnter',
       'Copy SHA-256',
       'Copy relative path',
+      'Save a copy…',
       'Verify',
       'Customize this menu…'
     ])
@@ -409,6 +418,13 @@ describe('Data screen context menus (#1151)', () => {
     const second = await openMenu(await screen.findByTestId('artifact-row-staged-1'))
     fireEvent.click(item(second, 'staged-discard'))
     const dialog = await screen.findByTestId('discard-staged-dialog')
+    expect(within(dialog).getByRole('heading').textContent).toBe(
+      'Discard ‘report.pdf’ from the pool?'
+    )
+    expect(dialog.textContent).toContain(
+      'Never anchored, so the Manifest keeps no record of it. This cannot be undone.'
+    )
+    expect(dialog.textContent).not.toContain('Staging Pool')
     expect(discard).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByTestId('discard-staged-cancel'))
     await waitFor(() => expect(screen.queryByTestId('discard-staged-dialog')).toBeNull())
@@ -501,6 +517,96 @@ describe('Data screen context menus (#1151)', () => {
     expect(cells('ledger-row-1').slice(2)).toEqual(['unreadable', '—', 'bad json', '', ''])
     expect(within(screen.getByTestId('ledger-row-1')).queryByTitle(/click to copy/)).toBeNull()
     expect(writeText).not.toHaveBeenCalled()
+  })
+
+  // #1194: the stored original is never revealed; a copy the Operator saved is.
+  describe('Save a copy', () => {
+    const fromMenu = async (id: string) =>
+      item(await openMenu(await screen.findByTestId(`artifact-row-${id}`)), 'exhibit-save-copy')
+    const fromProperties = async (id: string) => {
+      fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
+      fireEvent.click(await screen.findByRole('tab', { name: /Properties/ }))
+      return screen.findByTestId('save-copy')
+    }
+    const ROUTES = [
+      ['the menu', fromMenu],
+      ['the Properties tab', fromProperties]
+    ] as const
+
+    it.each(ROUTES)('from %s: names the row, and the notice shows the copy', async (_, route) => {
+      saveCopy.mockResolvedValue('/out/page.mhtml')
+      renderExplorer()
+      fireEvent.click(await route('cap-a'))
+
+      await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
+      expect(saveCopy).toHaveBeenCalledExactlyOnceWith('case1', 'cap-a')
+      const [title, { description, action }] = notifySuccess.mock.calls[0]
+      expect([title, description, action.label]).toEqual([
+        'Copy saved',
+        '/out/page.mhtml',
+        'Show in folder'
+      ])
+      action.onClick()
+      expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith('/out/page.mhtml')
+    })
+
+    it('says nothing when the dialog was canceled', async () => {
+      renderExplorer()
+      fireEvent.click(await fromMenu('cap-a'))
+      await waitFor(() => expect(saveCopy).toHaveBeenCalledOnce())
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(notifySuccess).not.toHaveBeenCalled()
+      expect(notifyError).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [
+        { message: 'report.pdf was not saved. Run Verify on it.', code: 'EXHIBIT_COPY_REFUSED' },
+        'report.pdf was not saved. Run Verify on it.'
+      ],
+      [new Error('ENOSPC: no space left'), "Couldn't save a copy. ENOSPC: no space left"]
+    ])('says why a copy was not saved', async (failure, notice) => {
+      saveCopy.mockRejectedValue(failure)
+      renderExplorer()
+      fireEvent.click(await fromMenu('cap-a'))
+      await waitFor(() => expect(notifyError).toHaveBeenCalledOnce())
+      expect(notifyError.mock.calls[0][0]).toBe(notice)
+      expect(notifySuccess).not.toHaveBeenCalled()
+    })
+
+    it.each(ROUTES)('from %s: off for a row with no stored file', async (_, route) => {
+      window.birdbrain.exhibits.inventory = vi.fn(async () => ({
+        caseId: 'case1',
+        rows: INVENTORY.map((row) => (row.id === 'cap-a' ? { ...row, path: null } : row))
+      })) as typeof window.birdbrain.exhibits.inventory
+      renderExplorer()
+      const control = await route('cap-a')
+      expect(control.matches(':disabled, [data-disabled]')).toBe(true)
+      fireEvent.click(control)
+      expect(saveCopy).not.toHaveBeenCalled()
+    })
+
+    // The row's menu acts on the parent, so an item that ran would save another file.
+    it.each(ROUTES)('from %s: off for a Derived File', async (_, route) => {
+      renderExplorer()
+      const control = await route('thumb-a')
+      expect(control.matches(':disabled, [data-disabled]')).toBe(true)
+      fireEvent.click(control)
+      expect(saveCopy).not.toHaveBeenCalled()
+    })
+
+    it('is not offered on a pooled file, which is not evidence yet', async () => {
+      renderExplorer()
+      await select('staging')
+      const row = await screen.findByTestId('artifact-row-staged-1')
+      const menu = await openMenu(row)
+      expect(within(menu).queryByText(/save a copy/i)).toBeNull()
+      fireEvent.keyDown(menu, { key: 'Escape' })
+      fireEvent.click(row)
+      fireEvent.click(await screen.findByRole('tab', { name: /Properties/ }))
+      await screen.findByTestId('properties-tab')
+      expect(screen.queryByTestId('save-copy')).toBeNull()
+    })
   })
 
   it('never offers a reveal-in-folder route', async () => {

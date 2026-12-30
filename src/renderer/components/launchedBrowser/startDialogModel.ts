@@ -16,6 +16,8 @@ export interface LaunchRefusal {
   state?: 1 | 2 | 3 | 4
   title: string
   detail?: string
+  // The section of Settings that mends it, which the card then opens.
+  settings?: 'capture'
 }
 
 const EGRESS_KINDS: Readonly<Record<KnownEgress['kind'], string>> = {
@@ -28,16 +30,17 @@ function egressKindName({ kind }: KnownEgress): string {
   return EGRESS_KINDS[kind]
 }
 
-// "Proxy · Harbor relay", or "Direct".
+// "Proxy · Harbor relay", "Proxy" where the label was left empty, or "Direct".
 export function egressName(egress: KnownEgress): string {
   const kind = egressKindName(egress)
-  return egress.kind === 'direct' ? kind : `${kind} · ${egress.label}`
+  return egress.kind === 'direct' || !egress.label ? kind : `${kind} · ${egress.label}`
 }
 
 export const NO_BROWSER_REFUSAL: LaunchRefusal = {
   state: 1,
   title: 'No supported browser found',
-  detail: 'Choose one in Settings → Capture.'
+  detail: 'Choose one in Settings → Capture.',
+  settings: 'capture'
 }
 
 // Opened with no Case on screen, on an installation that holds none.
@@ -77,9 +80,9 @@ export function unavailableRefusal(
 // Behind the "i" beside the title, over the pipe: a site reads `navigator.webdriver` as true.
 export const AUTOMATION_TIP = 'Sites can tell that software drives this browser.'
 
-// What the version beside a browser is: the one it reported when it last launched, which an update
-// since can have changed.
-export const LAST_VERSION_LABEL = 'Version at its last launch'
+// What the version beside a browser is: the one saved after its latest launch that passed the
+// checks. An update since, or a launch Birdbrain refused, can have run another.
+export const LAST_VERSION_LABEL = 'Last version recorded'
 
 // Port mode's control and warning, drawn as state 17 (`1t`), with the hint and warning the
 // maintainer gave on 2026-12-01 (ADR-0034's amendment of that date). The tooltip drops the
@@ -123,15 +126,16 @@ export function portModeControl(
   return { checked: chosen, joined: false }
 }
 
-// What the Capture Session captures without a click (#600), in the design's order and the
-// revision brief's words for the two rules (the maintainer's ruling 1 of 2026-12-13). The rule a
-// launch sends is signed onto each `launched-passive` Capture's entry as `passiveRule`.
+// What the Capture Session captures without a click (#600), in the design's order. The words for
+// `selector-match` are the revision brief's (the maintainer's ruling 1 of 2026-12-13), and those
+// for `every-page` are now those of the list of 2026-12-23 on #2361. The rule a launch sends is
+// signed onto each `launched-passive` Capture's entry as `passiveRule`.
 export type PassiveChoice = PassiveCaptureRule | 'none'
 
 export const PASSIVE_LABEL = 'Capture without a click'
 export const PASSIVE_CHOICES: ReadonlyArray<{ value: PassiveChoice; label: string }> = [
   { value: 'none', label: 'Nothing' },
-  { value: 'every-page', label: 'Every page that loads' },
+  { value: 'every-page', label: 'Pages as they load, in the tab in front' },
   { value: 'selector-match', label: 'Pages a Selector matches' }
 ]
 
@@ -181,7 +185,7 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
   const message = messageOf(error)
   switch (refusalCode(error, 'launchedBrowser:launch')) {
     case 'BROWSER_NOT_FOUND':
-      return { ...NO_BROWSER_REFUSAL, detail: message }
+      return { state: 1, title: 'Browser not found', detail: message, settings: 'capture' }
     case 'BROWSER_UNRECOGNIZED':
     case 'BROWSER_BELOW_FLOOR':
       return { state: 1, title: `Birdbrain closed ${label}`, detail: message }
@@ -200,14 +204,15 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
       }
     case 'BROWSER_ALREADY_RUNNING':
       return { state: 4, title: BUSY_TITLES.open }
-    case 'BROWSER_PORT_NOT_OURS':
+    case 'BROWSER_SWITCHES_ADDED':
+    case 'BROWSER_SWITCHES_UNCHECKED':
       return { title: `Birdbrain closed ${label}`, detail: message }
     case 'BROWSER_CONNECTION_MISMATCH':
       return { title: 'The Capture Session uses another connection', detail: message }
     case 'PERSONA_NOT_FOUND':
       return { title: 'Persona not found', detail: message }
     case 'PERSONA_PROFILE_IN_USE':
-      return { title: "The Persona's browser profile is in use", detail: message }
+      return { title: "The Persona's browser profile looks to be in use", detail: message }
     case 'EGRESS_WEBRTC_CANDIDATE':
     case 'EGRESS_WEBRTC_UNCHECKED':
     case 'EGRESS_BYPASS':

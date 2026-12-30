@@ -20,9 +20,10 @@ import type { CdpMethod, CdpParams } from '@main/services/launchedBrowser/comman
 import type { CutRecording, TabRecording } from '@main/services/launchedBrowser/tabRecording'
 
 // The Capture sequence for a clicked Capture of one tab (spec, "The Capture sequence"), in its
-// order: Scroll-to-load when the Operator asked, bounded network quiet, the cut, the screenshot,
-// MHTML, the page text, the Transaction Record, the PDF last. Every page read runs in an isolated
-// world. A new document committing before every artifact is taken abandons the Capture.
+// order: the tab brought to the front when it is behind another, Scroll-to-load when the Operator
+// asked, bounded network quiet, the cut, the screenshot, MHTML, the page text, the Transaction
+// Record, the PDF last. Every page read runs in an isolated world. A new document committing before
+// every artifact is taken abandons the Capture.
 
 export const CAPTURE_TIMINGS = {
   networkIdleMs: NETWORK_IDLE_MS,
@@ -33,6 +34,9 @@ export const CAPTURE_TIMINGS = {
   writeMs: 10_000,
   printMs: 5_000,
   artifactMs: 20_000,
+  // For a tab behind another to read visible once Birdbrain asks the browser to bring it forward,
+  // which took at most 0.2 seconds on Chrome for Testing 149 on a loaded Linux machine.
+  bringToFrontMs: 5_000,
   // For a hidden tab's layout metrics and screenshot together, and for the answer to an earlier
   // screenshot. On Linux a hidden page of ordinary length answered within 3.9 seconds or not within
   // 25. One of about 16,000 px full of images can need 8, and is lost (#2495).
@@ -41,6 +45,10 @@ export const CAPTURE_TIMINGS = {
 
 const QUIET_POLL_MS = 100
 const NAVIGATION_POLL_MS = 50
+const VISIBILITY_POLL_MS = 50
+// What a visibility read gets at least while a tab comes forward, so one read still follows a browser
+// that spent the whole bound on the command.
+const VISIBILITY_READ_MS = 500
 const WORLD_NAME = 'birdbrain-capture'
 // The browser's own fallback when the page reports no content size.
 const FALLBACK_VIEWPORT = { width: 1280, height: 900 }
@@ -53,15 +61,17 @@ export class CaptureAbandoned extends Error {
   }
 }
 
-// A tab behind another in its window (`document.visibilityState` is `hidden`). The full-page
-// screenshot of such a tab may not answer: on Chromium 154 in the probe (P2), and on Chrome for
-// Testing 149 in this step's suite. So a tab hidden when its Capture starts is refused before
-// anything is taken, and one hidden by the cut when its screenshot does not answer in time. Whether
-// the engine should bring the tab to the front instead is a question for the maintainer.
+// A tab its page reports as hidden (`document.visibilityState`): one behind another in its window,
+// or one in a minimized window. The full-page screenshot of a tab behind another may not answer: on
+// Chromium 154 in the probe (P2), and on Chrome for Testing 149 in this step's suite. So a clicked
+// Capture that starts on a hidden tab brings the tab to the front first, once (maintainer's ruling of
+// 2026-12-04, #1832), and is refused before anything is taken when the tab stays hidden. A passive
+// Capture brings no tab forward, so one of a hidden tab is refused at once. A tab hidden by the cut
+// is refused when its screenshot does not answer in time.
 export class TabNotInFront extends Error {
   readonly code = 'TAB_NOT_IN_FRONT'
   constructor() {
-    super('This tab is behind another in its window. Bring it to the front, then capture.')
+    super('This tab is not visible. Bring it to the front, then capture.')
     this.name = 'TabNotInFront'
   }
 }
@@ -230,11 +240,13 @@ async function recordOf(
 }
 
 /**
- * Takes one clicked or passive Capture of the tab. Throws `TabNotInFront` for a tab behind another,
- * before anything is taken, or when its screenshot is not answered in time; what `atCut` throws, and
- * `PageNotRecorded` for a passive Capture, by the cut; `CaptureAbandoned` when a new document
- * committed before every artifact was taken; any other throw means an artifact the Capture cannot do
- * without (the screenshot, MHTML, the text) failed, or may be wrong.
+ * Takes one clicked or passive Capture of the tab. A clicked Capture first brings a hidden tab to
+ * the front. Throws `TabNotInFront`, before anything is taken, for a tab that stays hidden, or that a
+ * passive Capture finds hidden, and for one hidden by the cut when its screenshot is not answered in
+ * time; what `atCut` throws, and `PageNotRecorded` for a passive Capture, by the cut;
+ * `CaptureAbandoned` when a new document committed before every artifact was taken; any other throw
+ * means an artifact the Capture cannot do without (the screenshot, MHTML, the text) failed, or may be
+ * wrong.
  */
 export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArtifacts> {
   const { session, recording, tabId } = input
@@ -281,11 +293,16 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     frameId: tabId,
     worldName: WORLD_NAME
   })
-  const evaluate = async (expression: string, check = unchanged): Promise<unknown> => {
+  const evaluate = async (
+    expression: string,
+    check = unchanged,
+    ms = timings.artifactMs
+  ): Promise<unknown> => {
     const { result, exceptionDetails } = await send(
       'Runtime.evaluate',
       { expression, contextId: executionContextId, returnByValue: true },
-      check
+      check,
+      ms
     )
     if (exceptionDetails) {
       throw new Error(`A script in the isolated world failed: ${exceptionDetails.text}`)
@@ -300,14 +317,40 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     input.atCut?.(recording.pageUrl())
     if (input.passive && !recording.fromFirstRequest()) throw new PageNotRecorded()
   }
-  const isBehind = async (check = unchanged): Promise<boolean> => {
+  const isBehind = async (check = unchanged, ms = timings.artifactMs): Promise<boolean> => {
     try {
-      return (await evaluate('document.visibilityState', check)) === 'hidden'
+      return (await evaluate('document.visibilityState', check, ms)) === 'hidden'
     } finally {
       check()
     }
   }
-  if (await isBehind()) throw new TabNotInFront()
+  // Runs at most once in a Capture. A browser that has not answered may still have brought the tab
+  // forward, so what the page reads decides. A page that does not answer in the time left counts as
+  // still behind.
+  const bringToFront = async (): Promise<void> => {
+    const until = Date.now() + timings.bringToFrontMs
+    try {
+      await send('Page.bringToFront', {}, unchanged, timings.bringToFrontMs)
+    } catch (error) {
+      if (!(error instanceof NotAnswered)) throw error
+    }
+    const stillBehind = async (): Promise<boolean> => {
+      const left = Math.max(until - Date.now(), VISIBILITY_READ_MS)
+      try {
+        return await isBehind(unchanged, left)
+      } catch (error) {
+        throw error instanceof NotAnswered ? new TabNotInFront() : error
+      }
+    }
+    while (await stillBehind()) {
+      if (Date.now() >= until) throw new TabNotInFront()
+      await sleep(VISIBILITY_POLL_MS)
+    }
+  }
+  if (await isBehind()) {
+    if (input.passive) throw new TabNotInFront()
+    await bringToFront()
+  }
 
   // The wait is for the last screenshot sent. While that is one of this navigation, no other is
   // sent without its answer. The browser may never answer one of an earlier navigation, so a Capture

@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import { v4 as uuid } from 'uuid'
-import type { Note, NotePin } from '@shared/types'
+import type { Note, NoteAuthor, NotePin } from '@shared/types'
 import type { CreateNoteParams, UpdateNoteParams } from '@shared/ipc'
 import { hueFor } from '@shared/memberHues'
 import { textMatcher } from '@shared/textMatch'
@@ -13,6 +13,7 @@ import {
   noteDocToText,
   parseNoteDoc,
   remapMentionTargetIds,
+  type MentionTargetType,
   type NoteMention
 } from '@shared/noteDoc'
 import { assertMentionsInCase, rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
@@ -109,7 +110,7 @@ export function assertAnchorInCase(anchor: NoteAnchor, caseId: string): void {
 function resolveAnchor(
   anchor: string | null | undefined,
   caseId: string,
-  opts: { mapId?: (id: string) => string } = {}
+  opts: { mapId?: (type: 'capture' | 'selector', id: string) => string } = {}
 ): {
   kind: NoteAnchorKind | null
   json: string | null
@@ -234,6 +235,33 @@ export function listShownNotes(caseId: string): Note[] {
   return [...notes, ...pinCopies(caseId, pins.filter(showsOwnCopy))].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt)
   )
+}
+
+// The given notes of a Case, each of another member's with its author (#2771). `updateNote` refuses
+// those, so the app shows them read only. A pin's own copy names its author through its pin.
+export function withAuthors(caseId: string, notes: Note[]): Note[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT id, author_installation_id AS author FROM notes
+        WHERE case_id = ? AND author_installation_id IS NOT NULL AND deleted_at IS NULL`
+    )
+    .all(caseId) as Array<{ id: string; author: string }>
+  if (rows.length === 0) return notes
+  const members = listCaseMembers(caseId)
+  const self = getInstallationIdIfSet() ?? ''
+  const authors = new Map<string, NoteAuthor>(
+    rows.map(({ id, author }) => [
+      id,
+      {
+        name: members.find((m) => m.installationId === author)?.operatorName ?? null,
+        hue: hueFor(members, self, author)
+      }
+    ])
+  )
+  return notes.map((note) => {
+    const author = note.pin?.copy ? undefined : authors.get(note.id)
+    return author ? { ...note, author } : note
+  })
 }
 
 // The pins of a Case whose note holds the text, whatever its case (#2548). It searches what each
@@ -551,7 +579,22 @@ export function collectNotesForCase(caseId: string): Record<string, unknown>[] {
     )
 }
 
-export function importNoteRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {
+// What a Mention can name, except a tag: an import merges tags by name (`mapTag`).
+type ArchivedTargetType = Exclude<MentionTargetType, 'tag'>
+
+// Required, so that a caller cannot leave a missing target under its archived id (#690).
+export type NoteImportCtx = ImportCtx & {
+  // Whether the archive carries what a Mention or anchor names, by its archived id. A pin's Note
+  // has the pin's id (#2540), so a pin counts as a note, and a Capture's Exhibit as the Capture.
+  carries: (type: ArchivedTargetType, archivedId: string) => boolean
+}
+
+// Returns the id the notes' Mentions and anchors have here for an archived one, so that other rows
+// that name the same missing item can name it alike.
+export function importNoteRows(
+  rows: Record<string, unknown>[],
+  ctx: NoteImportCtx
+): (type: ArchivedTargetType, archivedId: string) => string {
   const insert = getDb().prepare(
     `INSERT INTO notes (id, case_id, capture_id, title, body, body_doc, anchor_kind, anchor_json, source_url, screenshot_path, created_at, updated_at,
        author_installation_id, version, deleted_at, row_signature)
@@ -561,16 +604,32 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: ImportCtx):
   // it would cite whatever this installation holds under that id, now or after a later
   // import. The export writes none (collectNotesForCase); one in an archive from elsewhere is
   // cleared, so no note's link names a Capture no copy holds or records (#1877). The anchor
-  // and Mentions are only remapped, as before v41, and can still name one.
+  // and Mentions keep such a target, under a new id (`mapTarget`).
   const inCase = getDb().prepare('SELECT 1 FROM captures WHERE id = ? AND case_id = ?')
   const carried = (archived: string): string | null => {
     const id = ctx.mapId(archived)
     return inCase.get(id, ctx.newCaseId) !== undefined ? id : null
   }
+  // A Mention or anchor target the archive does not carry gets a new id, which no row has: under
+  // its archived id it would name whatever this installation holds there, now or after a later
+  // import (#690). One id per target for the whole import, so notes that name one missing item
+  // still name one. The ids stay out of the import's id map, which lists what the archive carries.
+  const missing = new Map<string, string>()
+  const mapTarget = (type: ArchivedTargetType, archivedId: string): string => {
+    // An empty id names nothing: it stays empty, so that validation refuses it.
+    if (archivedId === '' || ctx.carries(type, archivedId)) return ctx.mapId(archivedId)
+    // A Capture and a file are both Exhibits, and a withheld flag names its Exhibit without the
+    // kind, so the two types share the id of a missing one (#1827).
+    const key = `${type === 'exhibit' ? 'capture' : type}:${archivedId}`
+    const id = missing.get(key) ?? uuid()
+    missing.set(key, id)
+    return id
+  }
   for (const n of rows) {
     // Mention target ids are remapped BEFORE the document is parsed and
     // stored, the same way the anchor and the capture_id column are below:
-    // capture/selector/note targets follow ctx.mapId (the collision remap),
+    // capture/exhibit/selector/note targets follow mapTarget (the collision
+    // remap, or a new id for a target the archive does not carry),
     // tag targets follow ctx.mapTag — tags merge by case-insensitive name on
     // import, so mapId never covers them, and a miss would leave references
     // pointing at pre-merge tag ids that silently resolve broken. The
@@ -580,7 +639,7 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: ImportCtx):
     const remappedBodyDoc =
       rawBodyDoc !== undefined
         ? remapMentionTargetIds(rawBodyDoc, (targetType, targetId) =>
-            targetType === 'tag' ? ctx.mapTag(targetId) : ctx.mapId(targetId)
+            targetType === 'tag' ? ctx.mapTag(targetId) : mapTarget(targetType, targetId)
           )
         : undefined
     // An archive is a file from outside this installation, so its `body` is no
@@ -618,7 +677,7 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: ImportCtx):
     // column below — an anchor left pointing at a pre-import id would cite
     // whatever already holds that id in this installation.
     const anchor = resolveAnchor((n.anchor_json as string) ?? null, ctx.newCaseId, {
-      mapId: ctx.mapId
+      mapId: mapTarget
     })
     const newId = ctx.mapId(n.id as string)
     insert.run(
@@ -638,4 +697,5 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: ImportCtx):
     )
     rewriteReferencesForNote(newId, mentions)
   }
+  return mapTarget
 }

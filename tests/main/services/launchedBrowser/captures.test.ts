@@ -94,6 +94,7 @@ describe('a tab or a Capture Session that changes before the cut', () => {
     networkIdleMs: 1,
     networkIdleMaxMs: 50,
     artifactMs: 60_000,
+    bringToFrontMs: 50,
     hiddenScreenshotMs: 50
   }
   const NOT_SENT = 'Runtime.evaluate was not sent: the browser closed its debugging connection'
@@ -256,13 +257,16 @@ describe('a tab or a Capture Session that changes before the cut', () => {
     const refused = {
       state: 'refused',
       targetId: TAB,
-      message: 'This tab is behind another in its window. Bring it to the front, then capture.'
+      message: 'This tab is not visible. Bring it to the front, then capture.'
     }
     expect(await captures.capture(TAB, { scrollToLoad: false })).toEqual(refused)
     expect(warn).not.toHaveBeenCalled()
     expect(admit).not.toHaveBeenCalled()
-    // The slot is free: the next click runs its own sequence, and is refused at its first read.
+    expect(sent).not.toContain('Page.bringToFront')
+    // The slot is free: the next click runs its own sequence, and is refused before any screenshot
+    // when the tab it asks the browser to bring forward stays hidden.
     expect(await captures.capture(TAB, { scrollToLoad: false })).toEqual(refused)
+    expect(sent.filter((method) => method === 'Page.bringToFront')).toHaveLength(1)
     expect(sent.filter((method) => method === 'Page.captureScreenshot')).toHaveLength(1)
   })
 

@@ -61,9 +61,7 @@ const InviteSchema = z
 export function encodeInvite(fields: InviteFields): string {
   const { ticket, caseId, operatorName, secret, expiresAt } = InviteSchema.parse(fields)
   const map = encode({ ticket, caseId, operatorName, secret, expiresAt })
-  // Lower case for the string the Operator copies; SC-8 upper-cases it for the
-  // QR code, which alphanumeric mode encodes in fewer modules, and both forms
-  // decode alike.
+  // Lower case for the string the Operator copies. The decoder takes either case.
   return INVITE_PREFIX + encodeBase32(map).toLowerCase()
 }
 

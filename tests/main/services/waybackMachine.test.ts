@@ -1,5 +1,18 @@
-import { describe, it, expect } from 'vitest'
-import { lookupSnapshots, isPersistableSnapshot } from '@main/services/waybackMachine'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+// `app` is undefined where a process runs with no Electron app.
+const electron = vi.hoisted(() => ({ app: undefined as { isPackaged: boolean } | undefined }))
+vi.mock('electron', () => ({
+  get app() {
+    return electron.app
+  }
+}))
+
+import {
+  E2E_CDX_BASE_SWITCH,
+  lookupSnapshots,
+  isPersistableSnapshot
+} from '@main/services/waybackMachine'
 
 // Minimal fake fetch returning a Response-like object with a json() method.
 function fakeFetch(body: unknown, ok = true, status = 200): typeof fetch {
@@ -124,6 +137,96 @@ describe('lookupSnapshots', () => {
   })
 })
 
+describe('the test-only CDX address', () => {
+  const FIXTURE = 'http://127.0.0.1:4555/cdx'
+  // What the lookup below has always asked archive.org, written out in full.
+  const QUERY =
+    '?url=https%3A%2F%2Fexample.com%2F&output=json' +
+    '&fl=timestamp%2Coriginal%2Cstatuscode%2Cmimetype%2Cdigest%2Clength' +
+    '&filter=statuscode%3A200&collapse=digest&limit=200' +
+    '&matchType=exact&sort=closest&closest=20200115120000'
+  const ARCHIVE_ORG = `https://web.archive.org/cdx/search/cdx${QUERY}`
+
+  const lookup = async () => {
+    const body = [
+      CDX_HEADER,
+      ['20200115120000', 'https://example.com/', '200', 'text/html', 'ABC', '1234']
+    ]
+    const fetchImpl = vi.fn(fakeFetch(body))
+    const { snapshots } = await lookupSnapshots(
+      'https://example.com/',
+      '2020-01-15T12:00:00.000Z',
+      { fetchImpl }
+    )
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    return { asked: fetchImpl.mock.calls[0][0], snapshots }
+  }
+
+  beforeEach(() => {
+    electron.app = { isPackaged: false }
+    vi.stubEnv(E2E_CDX_BASE_SWITCH, FIXTURE)
+  })
+
+  afterEach(() => {
+    electron.app = undefined
+    vi.unstubAllEnvs()
+  })
+
+  it('is named as the e2e specs set it', () => {
+    expect(E2E_CDX_BASE_SWITCH).toBe('BIRDBRAIN_E2E_CDX_BASE')
+  })
+
+  it('takes the place of archive.org in an unpackaged build', async () => {
+    expect((await lookup()).asked).toBe(`${FIXTURE}${QUERY}`)
+  })
+
+  it('is ignored in a packaged build', async () => {
+    electron.app = { isPackaged: true }
+    expect((await lookup()).asked).toBe(ARCHIVE_ORG)
+  })
+
+  it('is ignored in a process with no Electron app', async () => {
+    electron.app = undefined
+    expect((await lookup()).asked).toBe(ARCHIVE_ORG)
+  })
+
+  it('leaves an unpackaged build on archive.org when it is unset', async () => {
+    vi.stubEnv(E2E_CDX_BASE_SWITCH, undefined)
+    expect((await lookup()).asked).toBe(ARCHIVE_ORG)
+  })
+
+  it.each([
+    ['an empty value', ''],
+    ['a value that is no URL', 'yes'],
+    ['another host', 'http://cdx.example:4555/cdx'],
+    ['a private address', 'http://10.0.0.5:4555/cdx'],
+    ['another name for this computer', 'http://localhost:4555/cdx'],
+    ['a host that begins like loopback', 'http://127.0.0.1.evil.example:4555/cdx'],
+    ['loopback as the user name of another host', 'http://127.0.0.1:4555@evil.example/cdx'],
+    ['https on loopback', 'https://127.0.0.1:4555/cdx'],
+    ['loopback with no port', 'http://127.0.0.1/cdx'],
+    ['loopback with no path', 'http://127.0.0.1:4555'],
+    ['a port out of range', 'http://127.0.0.1:99999/cdx'],
+    ['a value with a query of its own', 'http://127.0.0.1:4555/cdx?url=x'],
+    ['a value with a fragment', 'http://127.0.0.1:4555/cdx#x'],
+    ['a value with a line break', 'http://127.0.0.1:4555/cdx\n']
+  ])('ignores %s', async (_what, value) => {
+    vi.stubEnv(E2E_CDX_BASE_SWITCH, value)
+    expect((await lookup()).asked).toBe(ARCHIVE_ORG)
+  })
+
+  it('gives the same snapshots, with archive.org addresses, whether it is on or off', async () => {
+    const on = await lookup()
+    vi.stubEnv(E2E_CDX_BASE_SWITCH, undefined)
+    const off = await lookup()
+    expect(on.asked).not.toBe(off.asked)
+    expect(on.snapshots).toEqual(off.snapshots)
+    expect(on.snapshots.map((s) => s.snapshotUrl)).toEqual([
+      'https://web.archive.org/web/20200115120000/https://example.com/'
+    ])
+  })
+})
+
 describe('isPersistableSnapshot', () => {
   const valid = {
     timestamp: '2020-01-15T12:00:00.000Z',
@@ -167,6 +270,17 @@ describe('isPersistableSnapshot', () => {
         '2026-06-30T00:00:00.000Z'
       )
     ).toBe(false)
+  })
+
+  it('rejects a snapshot with no snapshotUrl', () => {
+    const snapshot = { ...valid, snapshotUrl: undefined as unknown as string }
+    expect(isPersistableSnapshot(snapshot, '2026-06-30T00:00:00.000Z')).toBe(false)
+  })
+
+  it('rejects an empty originalUrl', () => {
+    expect(isPersistableSnapshot({ ...valid, originalUrl: '' }, '2026-06-30T00:00:00.000Z')).toBe(
+      false
+    )
   })
 
   it('rejects a non-ISO checkedAt', () => {

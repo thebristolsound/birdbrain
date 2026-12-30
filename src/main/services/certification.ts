@@ -1,4 +1,5 @@
 import {
+  COMPANION_METHOD_SENTENCES,
   REPORT_PAGE_CSS,
   describeSharedCaseExclusion,
   describeSharedCaseMember,
@@ -11,10 +12,11 @@ import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_LABELS,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
+  timeLimitStatement,
   trustedTimeAttestingParty
 } from '@shared/trustedTimeDisclosure'
 import type { Capture, CaptureMethod, TrustedTime } from '@shared/types'
-import type { TrustedTimeResult } from '@shared/verify'
+import type { EntryTimeLimit, TrustedTimeResult } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 
 // Minimal shape of the export-time data the certification needs. Kept structural
@@ -162,6 +164,14 @@ export interface CertificationInput {
    * and evidence.json state. Absent for a Case never shared or forked.
    */
   sharedCase?: ExportSharedCase | null
+  /**
+   * Whether the signed entry of a `background` Capture in this package names a Persona, over a
+   * chain that verified (#543). Read from the entries and not from `captures`, whose Persona
+   * columns the Operator can edit, and it carries no label. Absent means none does.
+   */
+  holdsBackgroundPersona?: boolean
+  /** `holdsCompanionCapture` of the same export (#2380). Absent means none does. */
+  holdsCompanionCapture?: boolean
 }
 
 /** One run of chain entries that verify under one key, by entry position. */
@@ -178,6 +188,8 @@ export interface SigningKeyRange {
 export interface CertificationCaptureInput {
   capture: Capture
   trustedTime: TrustedTimeResult
+  /** The time its entry was signed no earlier than (#798); absent when nothing states one. */
+  timeLimit?: EntryTimeLimit
 }
 
 /** One committed non-Capture Exhibit, as the certifier states it. */
@@ -205,6 +217,8 @@ export interface CertificationExhibitRow {
   trustedTime: TrustedTime
   tsaName?: string
   stampedAt?: string
+  /** Read only for a row with no token of its own. */
+  timeLimit?: EntryTimeLimit
   entrySignature: EntrySignatureStatus
   /** A Capture's method; absent for every other kind. */
   method?: CaptureMethod
@@ -263,6 +277,11 @@ const TOKENS_NOT_CHECKED =
   "This document does not check the tokens' signatures; " +
   `${PACKAGE_ROOT_FILES.verifyRunbook} ${stepRef(6)} does.`
 
+// Printed once, under the table whose rows state a limit (#798).
+const LIMITS_NOT_CHECKED =
+  "This document has not checked the authority's signature on the token a time limit above " +
+  `rests on; ${PACKAGE_ROOT_FILES.verifyRunbook} ${stepRef('6d')} gives that check.`
+
 // Printed only for a package holding a Duplicate (#1015), so a package without
 // one renders byte for byte as before.
 const DUPLICATE_SENTENCE =
@@ -270,8 +289,8 @@ const DUPLICATE_SENTENCE =
   'of the trusted-time counts below and listed separately.'
 
 // Printed only for a package holding a `launched` Capture with a Persona (#1833, ruling 47). It
-// reads the Capture rows, as DUPLICATE_SENTENCE does: they are the only record of a Capture's
-// method and Persona this document receives, and the sentence quotes no label from them.
+// reads the Capture rows, as DUPLICATE_SENTENCE does, and quotes no label from them. Of the Persona
+// sentences only BACKGROUND_PERSONA_SENTENCE comes from the signed entries.
 const LAUNCHED_PERSONA_SENTENCE =
   'A capture whose method is launched and whose manifest entry names a Persona was captured ' +
   "in the Persona's launched browser."
@@ -285,41 +304,49 @@ const LAUNCHED_PASSIVE_SENTENCE =
   'A capture whose method is launched-passive and whose manifest entry names no Persona was ' +
   'taken without a click in the launched browser.'
 
+// Printed only when `holdsBackgroundPersona` says so (#543). It quotes no label.
+const BACKGROUND_PERSONA_SENTENCE =
+  'A capture whose method is background and whose manifest entry names a Persona was captured ' +
+  'with that persona session used.'
+
 export function buildCertificationFields(
   data: CertificationInput,
   toolVersion: string
 ): CertificationFields {
-  const captures: CertificationExhibitRow[] = data.captures.map(({ capture, trustedTime }) => {
-    const entrySignature = data.entrySignatureByCaptureId.get(capture.id)
-    // No default: the map is total over data.captures, so an absent key is a
-    // broken invariant rather than a capture without an entry — which the map
-    // already spells 'no-entry'. Refuse to certify instead of printing a count
-    // that quietly understates how much of the package is unsigned.
-    if (entrySignature === undefined) {
-      throw new Error(`certification: no entry signature resolved for capture ${capture.id}`)
+  const captures: CertificationExhibitRow[] = data.captures.map(
+    ({ capture, trustedTime, timeLimit }) => {
+      const entrySignature = data.entrySignatureByCaptureId.get(capture.id)
+      // No default: the map is total over data.captures, so an absent key is a
+      // broken invariant rather than a capture without an entry — which the map
+      // already spells 'no-entry'. Refuse to certify instead of printing a count
+      // that quietly understates how much of the package is unsigned.
+      if (entrySignature === undefined) {
+        throw new Error(`certification: no entry signature resolved for capture ${capture.id}`)
+      }
+      const { method, duplicateOfCaptureId } = capture
+      return {
+        id: capture.id,
+        kind: 'capture',
+        title: capture.title,
+        url: capture.url,
+        trustedTime: trustedTime.trustedTime,
+        tsaName: trustedTime.tsaName,
+        stampedAt: trustedTime.stampedAt,
+        timeLimit,
+        entrySignature,
+        method,
+        ...(method === 'duplicate'
+          ? {
+              duplicateOfCaptureId,
+              duplicateOfCitation:
+                duplicateOfCaptureId === undefined
+                  ? undefined
+                  : data.exhibitCitationByCaptureId.get(duplicateOfCaptureId)
+            }
+          : {})
+      }
     }
-    const { method, duplicateOfCaptureId } = capture
-    return {
-      id: capture.id,
-      kind: 'capture',
-      title: capture.title,
-      url: capture.url,
-      trustedTime: trustedTime.trustedTime,
-      tsaName: trustedTime.tsaName,
-      stampedAt: trustedTime.stampedAt,
-      entrySignature,
-      method,
-      ...(method === 'duplicate'
-        ? {
-            duplicateOfCaptureId,
-            duplicateOfCitation:
-              duplicateOfCaptureId === undefined
-                ? undefined
-                : data.exhibitCitationByCaptureId.get(duplicateOfCaptureId)
-          }
-        : {})
-    }
-  })
+  )
 
   // Captures first, then every other kind in the order the export resolved
   // them (Exhibit Number). One list, because every count below is a claim about
@@ -381,6 +408,8 @@ export function buildCertificationFields(
       (hasLaunchedPersona ? ` ${LAUNCHED_PERSONA_SENTENCE}` : '') +
       (hasPassivePersona ? ` ${LAUNCHED_PASSIVE_PERSONA_SENTENCE}` : '') +
       (hasPassiveWithoutPersona ? ` ${LAUNCHED_PASSIVE_SENTENCE}` : '') +
+      (data.holdsBackgroundPersona ? ` ${BACKGROUND_PERSONA_SENTENCE}` : '') +
+      (data.holdsCompanionCapture ? ` ${COMPANION_METHOD_SENTENCES}` : '') +
       (hasDuplicates ? ` ${DUPLICATE_SENTENCE}` : ''),
     // A declined installation still names its configured endpoint and says that
     // timestamping was switched off (#1169 round-2 review). The process paragraph
@@ -553,6 +582,10 @@ function renderCertificationHtml(fields: CertificationFields): string {
     })
     .join('')
 
+  // A limit is a paragraph beside short titles and addresses, so its table also takes a column
+  // width, which keeps the first column from shrinking.
+  const statesLimits = unstamped.some((c) => c.timeLimit)
+
   // The shared axis vocabulary, not a paraphrase (#1169): this document, the
   // report and the PDF cover render the same capture from one set of strings, so
   // a package cannot call an exhibit 'Token pending' here while the other two say
@@ -566,7 +599,14 @@ function renderCertificationHtml(fields: CertificationFields): string {
       (c) => `<tr>
         <td><span class="ex-title">${esc(c.title)}</span>
         <span class="ex-url mono">${esc(c.url || c.kind)}</span></td>
-        <td><span class="state-primary">${esc(TRUSTED_TIME_LABELS[c.trustedTime])}</span></td>
+        <td><span class="state-primary">${esc(TRUSTED_TIME_LABELS[c.trustedTime])}</span>${
+          c.timeLimit
+            ? `
+        <span class="state-secondary">${esc(
+          timeLimitStatement(c.timeLimit, isoUtc(c.timeLimit.stampedAt))
+        )}</span>`
+            : ''
+        }</td>
       </tr>`
     )
     .join('')
@@ -714,8 +754,10 @@ function renderCertificationHtml(fields: CertificationFields): string {
   ${
     unstampedRows
       ? `<p class="micro-heading">Exhibits without trusted time</p>
-  <table class="index"><thead><tr><th>Title or file name, and URL or kind</th>
-  <th>Clock basis</th></tr></thead><tbody>${unstampedRows}</tbody></table>`
+  <table class="index"><thead><tr><th${statesLimits ? ' style="width:50%"' : ''}>Title or file name, and URL or kind</th>
+  <th>Clock basis</th></tr></thead><tbody>${unstampedRows}</tbody></table>${
+    statesLimits ? `\n  <p>${LIMITS_NOT_CHECKED}</p>` : ''
+  }`
       : ''
   }${duplicatesTable}
 
@@ -833,9 +875,10 @@ function sharedCaseFields(shared: ExportSharedCase): string {
 }
 
 /**
- * Returns HTML-safe output on both paths. Capture timestamps come from an
- * upload payload, so an unparseable value is attacker-controlled text that call
- * sites interpolate directly. Callers must therefore NOT wrap this in esc().
+ * Returns HTML-safe output on both paths, so callers must NOT wrap this in
+ * esc(). The call sites pass a token's time or the export's, both ISO text this
+ * app wrote. A Capture's time can be any text (see isoUtc in reportHtml.ts), so
+ * the escaping stays for a caller that passes one.
  */
 function isoUtc(iso: string): string {
   const d = new Date(iso)

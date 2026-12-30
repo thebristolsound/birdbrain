@@ -41,6 +41,13 @@ launched browser profiles, then clears its browser session, then hides the Perso
 profiles cannot be removed, the imported cookies stay and the Persona stays listed. "Deletion is
 soft" says so.
 
+**Amended 2026-12-29 by the maintainer's ruling on
+[#543](https://github.com/thebristolsound/birdbrain/issues/543):** an export names the Persona of
+a background Capture. The report and the single-Capture PDF print its label with "persona session
+used", and the certification has one general sentence without the label. All three take the
+Persona only from a signed entry whose chain verifies. Two points stay open: whether an export
+says where a Persona's cookies came from, and whether a Persona is tied to single Cases.
+
 Resolves #542 and #544 under map #541. Grilled and confirmed by the maintainer on 2026-09-19;
 the working plan is [`docs/plans/2026-09-19-persona-cookie-import.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md).
 

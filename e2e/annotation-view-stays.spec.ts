@@ -26,7 +26,7 @@ for (const gapMs of [0, 600]) {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await page.locator('[role="button"]', { hasText: title }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: title }).first().click()
     await page.getByTestId('annotate-button').click({ timeout: 10000 })
     await page.getByRole('button', { name: 'Redaction' }).click()
 
@@ -59,7 +59,7 @@ test('a double click with Select still fits the screenshot', async ({ page }) =>
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: title }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: title }).first().click()
   await page.getByTestId('annotate-button').click({ timeout: 10000 })
   await expect(page.getByRole('button', { name: 'Redaction' })).toBeEnabled()
 

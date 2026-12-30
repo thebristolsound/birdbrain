@@ -21,6 +21,11 @@ src/main/services/           # Main-process services: captureServer, captureStor
                              #   noteAnchorResolver, logSafe
 src/main/services/db/        # Data access layer — see "Database" below (core, migrations, per-domain repos, dbAdmin)
 src/main/services/extraction/ # Extracted-data pipeline (source, IOC adapter, sanitizer, validators)
+src/main/services/pdfReader/ # Reads a stored PDF in a utility process of its own, through src/packages/pdf-document/;
+                             #   derivations.ts makes the text and metadata a commit signs
+src/main/services/derivationRecorder.ts # Stores and signs what was computed from an Exhibit at its commit
+src/main/services/exifReader/ # Reads a stored image's EXIF data in a utility process of its own, through src/packages/image-exif/;
+                             #   derivations.ts makes the file a commit signs of what the image states
 src/main/ipcHandlers.ts      # All IPC handler registrations
 src/main/ipc/                # Handler tables by domain (handlers.ts: the table type and its registrar)
 src/main/ipcWrap.ts          # handle() wrapper + IpcFailure error envelope
@@ -34,7 +39,7 @@ src/shared/verify/           # Evidence-package verification (canonicalJson, man
 src/verifier/cli.ts          # Standalone verifier CLI entry point
 src/packages/                # Deep-module packages (entry points at the root, lib/ and tests/ private)
 src/renderer/routes/         # TanStack Router route definitions (root tree plus captures route module)
-src/renderer/stores/         # Zustand store (appStore.ts)
+src/renderer/stores/         # Zustand stores (appStore.ts, statusStore.ts)
 src/renderer/hooks/          # React hooks for theme, search, filters, viewport, favorites, session restore, server status, etc.
 src/renderer/lib/            # React Query client, query/mutation factories, motion presets, formatting helpers
 src/renderer/components/     # UI organized by feature — see "UI components" below
@@ -105,6 +110,9 @@ Zustand store (`src/renderer/stores/appStore.ts`) for UI-only state:
 - Search and filter state (searchQuery, activeSelectorFilters, filteredCaptureIds)
 - Capture activity (captureEvents, captureStats)
 
+`statusStore.ts` beside it holds the status popover's state, which the notice of an ended Batch and
+the status control share.
+
 ### Database
 
 SQLite via better-sqlite3. The data-access layer lives in `src/main/services/db/`:
@@ -173,6 +181,6 @@ Organized by feature under `src/renderer/components/`:
 - **selectors/** - CreateSelectorPopover, selectorOrigin.ts, selectorUtils.ts, useForegroundMatchPreview.ts (the Selectors screen itself moved to `signals/`)
 - **settings/** - SettingsView, AppearanceConfig, CapturePreferences, DatabaseAdmin, DiagnosticsPanel, OperatorConfig, StorageConfig, UpdatesConfig, About, plus database utility views under `settings/db/`
 - **signals/** - SignalsOverview (the consolidated Signals screen), AutoCaptureCard (the Case's exclusion list, as one collapsed row; the app-wide switch is in CapturePreferences), AddSelectorRow, AddTagRow, BulkImportDrawer, SignalRow, CoverageStrip, SignalDetailRail, signalsModel.ts
-- **status/** - StatusGroup (the top bar's one status control: Egress, extension connection and Capture Health, over the pure `statusGroupModel.ts` and `egressText.ts`), LaunchControl (the top bar's one capture control: at rest the filled Launch browser button, which opens the launch dialog for the Case on screen or on its Case picker where there is none, with a menu holding Paste URLs, "Start Capture Session in Chrome" for the extension's session, which passes the VPN warning and activates the Case on screen first, and the extension and Egress rows; while the extension's session records, the recording mark, which opens that menu with Stop first; while a launched browser is open or closing, or has closed with its Capture Session running, the session's control, which shows or hides the Capture Session panel on a Case and opens it as a popover elsewhere), `CaptureLog` in `CaptureHealth.tsx` (the capture log the status popover opens, with `useSelfTest`, the pipeline and HTTP test state the status group holds for it), RecordingMark (the dot, the elapsed time and the source, then "+ extension" while the extension is connected beside an open launched browser, and "into ‹Case›" when the Active Case is not the Case on screen)
+- **status/** - StatusGroup (the top bar's one status control: Egress, extension connection and Capture Health, over the pure `statusGroupModel.ts` and `egressText.ts`), BackgroundJobs (the status popover's list of every Batch and its jobs, with resume, cancel, retry and dismiss, over the pure `backgroundJobsModel.ts`; `followBackgroundJobs` in `lib/api/recapture.ts` reads it again from main's job events while the popover is open, and `useKeptFocus.ts` keeps keyboard focus in it), `announceBatchEnd.tsx` (the notice of a Batch that ended with failures, which `followBatchEnds` in `lib/api/recapture.ts` calls from `useServerStatus`), LaunchControl (the top bar's one capture control: at rest the filled Launch browser button, which opens the launch dialog for the Case on screen or on its Case picker where there is none, with a menu holding Paste URLs, "Start Capture Session in Chrome" for the extension's session, which passes the VPN warning and activates the Case on screen first, and the extension and Egress rows; while the extension's session records, the recording mark, which opens that menu with Stop first; while a launched browser is open or closing, or has closed with its Capture Session running, the session's control, which shows or hides the Capture Session panel on a Case and opens it as a popover elsewhere), `CaptureLog` in `CaptureHealth.tsx` (the capture log the status popover opens, with `useSelfTest`, the pipeline and HTTP test state the status group holds for it), RecordingMark (the dot, the elapsed time and the source, then "+ extension" while the extension is connected beside an open launched browser, and "into ‹Case›" when the Active Case is not the Case on screen)
 - **tags/** - TagBadge
 - **ui/** - Shared primitives re-exported from `ui/index.ts`: badge, button, card, context-menu, dialog, input, label, menu (the menu that opens from a button), popover, radio-group, scroll-area, section-label, skeleton, tabs, textarea, toaster

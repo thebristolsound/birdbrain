@@ -39,8 +39,6 @@ import {
  *   row id is in `pagesHeldBack`, which are not read (#2615). For a screenshot
  *   it encloses the copy the operator works with, which `operatorScreenshots`
  *   supplies by Capture row id and which may have annotations burned in.
- * - A `report` is the standalone HTML document: it encloses nothing, and
- *   nothing is read for it.
  */
 export type ExportForm =
   | { kind: 'evidence-package'; screenshots: boolean }
@@ -48,9 +46,8 @@ export type ExportForm =
       kind: 'working-copy'
       pageArchives: boolean
       pagesHeldBack: ReadonlySet<string>
-      operatorScreenshots: ReadonlyMap<string, Buffer>
+      operatorScreenshots: ReadonlyMap<string, PackageFile>
     }
-  | { kind: 'report' }
 
 export interface PackageContentsInput {
   form: ExportForm
@@ -321,7 +318,6 @@ function anchoringOf(verification: DerivedFileVerification | undefined): Derived
 
 export function decidePackageContents(input: PackageContentsInput): PackageContents {
   const { form, entries, chainNames, captures, fileExhibits, source } = input
-  const encloses = form.kind !== 'report'
   const chainIdOf = (rowId: string): string => chainNames.get(rowId)?.id ?? rowId
 
   const tokens =
@@ -351,7 +347,7 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
     return (input.derivedFiles.get(parentRowId) ?? []).map((file) => {
       const verification = verifications.get(file.id)
       const anchoring = anchoringOf(verification)
-      const content = encloses && anchoring !== 'no-entry' ? source.storedFile(file.path) : null
+      const content = anchoring !== 'no-entry' ? source.storedFile(file.path) : null
       const path = derivedFilePackagePath(parentDirectory, file.path)
       if (content === null && anchoring !== 'no-entry' && form.kind === 'evidence-package') {
         throw signedFileUnread(owner, `${file.derivation} Derived File`, path)
@@ -430,7 +426,7 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
     // hash signed at ingest are Evidence Package concepts, and no reader has
     // to agree with this path, so it is not in the Package Layout.
     const stored = workingCopy.operatorScreenshots.get(capture.id)
-    const copy = stored && stored.length > 0 ? packageFileOf(stored) : null
+    const copy = stored && stored.sizeBytes > 0 ? stored : null
     const screenshot = copy
       ? { path: `screenshots/${chainId}.png`, sha256: copy.sha256, anchoredBy: null } // layout-exempt: Working Copy
       : null
@@ -443,9 +439,7 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
     const ownFiles =
       form.kind === 'evidence-package'
         ? evidenceFilesOf(capture, form.screenshots)
-        : form.kind === 'working-copy'
-          ? workingCopyFilesOf(capture, form)
-          : NO_CAPTURE_FILES
+        : workingCopyFilesOf(capture, form)
     const derivedFiles = derivedFilesOf(
       capture.id,
       exhibitPackageDirectory('capture', capture.mhtmlPath ?? null),
@@ -464,7 +458,7 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
   const byFileExhibit = new Map<string, FileExhibitContents>()
   for (const exhibit of fileExhibits) {
     const owner = `Exhibit ${chainIdOf(exhibit.id)}`
-    const content = encloses && exhibit.path ? source.storedFile(exhibit.path) : null
+    const content = exhibit.path ? source.storedFile(exhibit.path) : null
     const signedPath = exhibitEntries.get(chainIdOf(exhibit.id))?.path
     if (content === null && typeof signedPath === 'string' && form.kind === 'evidence-package') {
       throw signedFileUnread(owner, `${exhibit.kind} file`, exhibitPackagePath(signedPath))

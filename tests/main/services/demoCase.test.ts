@@ -72,7 +72,7 @@ describe('demo case seeding', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     isPackaged.value = false
     resourcesDir.value = ''

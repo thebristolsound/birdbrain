@@ -136,6 +136,11 @@ export interface LaunchedBrowserTab {
   // The Active Case Selectors the tab's page matched when the engine last checked it (#2423);
   // absent until a check of the page has answered. Live only: no Persisted Match stands behind it.
   matchesNow?: LaunchedTabSelector[]
+  // The check of the tab's page ended with no answer, whatever the cause (#2433): the page was
+  // still loading at the check's limit, its address changed just as the engine read it, the Case
+  // excludes it, or the check failed. Absent while a check is still to end, and never beside
+  // `matchesNow` or `refusal`.
+  notChecked?: boolean
 }
 
 // A Selector as a tab row names it: by its label, or by its pattern when it has none.
@@ -809,10 +814,18 @@ export type PersonaProfilesResult =
   | { state: 'not-seeded'; reason: 'no-cookies' }
   | { state: 'not-seeded'; reason: 'not-started'; message: string }
 
-// Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
-// does not protect the partition's cookie store, which the build writes
-// unencrypted either way (ADR-0030). False means the import UI requires
-// acknowledgement before loading anything.
+// A sign-in left on this computer by a Persona that has no row in the open database, live or
+// deleted (#1628). Its label was on the row, and no cookie's name or value is here.
+export interface KeptSignIn {
+  personaId: string
+  // Null when a cookie store of it could not be read, so its last use is not known.
+  lastUsedAt: string | null
+}
+
+// Whether `safeStorage` encrypts with a key of the operating system (#414,
+// osKeyStore.ts). That key does not protect the partition's cookie store, which
+// the build writes unencrypted either way (ADR-0030). False means the import UI
+// requires acknowledgement before loading anything.
 export interface PersonaStorageState {
   encryptionAvailable: boolean
 }
@@ -847,6 +860,9 @@ export interface BirdbrainSettings {
   dedupeWindowSeconds: number
   ignoredUrlPatterns: string[]
   storagePath: string
+  // The storage folder the next start opens, once it has checked it again, or '' for no change
+  // (#2338). Only the main process writes it: a folder gets here by passing the check.
+  pendingStoragePath: string
   theme: 'dark' | 'light'
   reduceMotion: boolean
   density: UiDensity
@@ -1160,6 +1176,7 @@ export const LOG_CODES = [
   'app.render_process_gone',
   'app.child_process_gone',
   'app.storage_init_failed',
+  'app.storage_change_refused',
   'capture.failed',
   'capture.screenshot_dropped',
   'capture.server_started',
@@ -1258,7 +1275,9 @@ export const LOG_CODES = [
   // A queued job waits to start beside a running one because free memory is under the floor
   // (`bytes` free, `count` running). Logged once each time the floor begins to hold one.
   'backgroundRenderer.job_memory_held',
-  // A job's view could not be sent to the window. The job goes on, and its row keeps its state.
+  // A job's view, or the `queued` event of a job just stored, could not be sent to the window, or
+  // the stored rows could not be read back to send their views. The job goes on, and its row keeps
+  // its state.
   'backgroundRenderer.job_view_failed',
   'consentBlocker.filter_engine_failed',
   'selectorLifecycle.retroactive_match_failed',
@@ -1293,6 +1312,10 @@ export const LOG_CODES = [
   // chain alone, and the launch's mirror rebuild carries on over the other
   // Cases. Logged once per Case until a walk of it succeeds again.
   'trustedTime.shared_case_walk_failed',
+  // A Case's own `manifest.jsonl` exists but could not be read. The status rebuild at start and
+  // the retry loop's lists of uploaded Exhibits and sync receipts pass over that Case, whose
+  // stored trusted-time status stays as it was. Logged once per Case until it reads again.
+  'trustedTime.local_chain_unreadable',
   // A <webview> was refused at attach because its partition or its src fell
   // outside the policy (#401). Both guests the app mounts are inside it, so this
   // entry means a bug or an attempt, and either is worth having in the log.
@@ -1379,6 +1402,9 @@ export const LOG_CODES = [
   // carries the same signal the Settings/Diagnostics indicator shows live.
   'signingKey.unprotected_key_acknowledged',
   'signingKey.generation_declined',
+  // The OS credential store has a newer key than the one that wraps the signing key (#588).
+  // The key loaded, and its file is left as it was.
+  'signingKey.re_encrypt_suggested',
   // A settings.json that exists and will not read or parse at all (#1169).
   // Distinct from settings.schema_invalid, which fires when the JSON parsed and
   // the schema rejected it: there the stored timestamping preference is still
@@ -1423,6 +1449,10 @@ export const LOG_CODES = [
   // the entry would name it by (ADR-0059).
   'exhibits.renumber_unconfirmed_id',
   'exhibits.thumbnail_unconfirmed_id',
+  // An Exhibit stays committed without a Derived File its commit should have made (#1190). Written
+  // when reading the file, or storing or signing the output, threw, and when the Operator is told
+  // that text or metadata was not recorded for any reason but a PDF without text.
+  'exhibits.derivation_failed',
   // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
   // startup for one Case (#2538). The note stays until the next launch tries again; the first
   // share and a Case Archive still leave it out.
@@ -1439,7 +1469,8 @@ export const LOG_CODES = [
   // installation's annotations still open.
   'db.member_annotations_unreadable',
   // An imported row whose path the startup repair (#1610) could not point at
-  // a file: none or several carry its id, or the directory could not be read.
+  // a file: none or several carry its id, the directory could not be read, or
+  // the one file could not be resolved or is outside the Case folder (#2119).
   // The row keeps the bare Case id as its path and is retried next launch.
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',
@@ -1503,12 +1534,12 @@ export const LOG_CODES = [
   // The Owner's chain could not be read for the date a member left, so Layers leaves it out.
   'sharing.member_left_unreadable',
   // The launched browser (#1831): a launch that failed, with its error code; a Capture Session
-  // Birdbrain ended because a response bypassed the Egress proxy, because a tab stayed open
-  // after its setup failed and so sent no responses to check, or because the Egress changed; a
-  // browser that did not exit after the kill; a throwaway profile left on disk; a tab whose
-  // setup failed; and a launch version Settings could not save. From the startup sweep: the
-  // leftover profiles it removed, one it could not read or remove, and a browser from an earlier
-  // run still running.
+  // Birdbrain ended because a response did not come from an address and port found for the Egress
+  // proxy, because a tab stayed open after its setup failed and so sent no responses to check, or
+  // because the Egress changed; a browser that did not exit after the kill; a throwaway profile
+  // left on disk; a tab whose setup failed; and a launch version Settings could not save. From the
+  // startup sweep: the leftover profiles it removed, one it could not read or remove, and a
+  // browser from an earlier run still running.
   'launchedBrowser.launch_failed',
   'launchedBrowser.egress_bypass',
   'launchedBrowser.target_unwatched',
@@ -1639,6 +1670,8 @@ export const ERROR_NAMES = [
   'TransactionRecordCollectTimeout',
   'TransactionRecordWriteTimeout',
   'PrintTimeout',
+  // A page that sent more network events than the Transaction Record holds (#2121).
+  'TransactionRecordOverflow',
   // Thrown before a render's first step, so the name is all its failed line says of the cause.
   'EgressUnavailableError',
   // No class: the name of the call stack the main window was running when it stopped
@@ -1701,7 +1734,7 @@ export const EXPORT_CLASSES = ['evidence', 'working-copy'] as const
 export type ExportClass = (typeof EXPORT_CLASSES)[number]
 
 export interface ExportOptions {
-  format: 'html' | 'pdf' | 'zip'
+  format: 'zip'
   exportClass: ExportClass
   include: {
     captures: boolean
@@ -1785,17 +1818,51 @@ export interface DeletedCaptureSite {
   count: number
 }
 
-// The Captures with a recorded deletion in the Case's Manifest. Separate from the
+// The Captures with a recorded deletion in any chain an export of the Case carries: its Manifest,
+// each other member's chain and each chain kept from an earlier Case (#2438). Separate from the
 // `unreconciledChainCaptureCount` in evidence.json, which leaves these Captures out.
-// `unreadable` is its own state so that a Manifest the read could not open never reads as zero.
+// `unreadable` is its own state so that a chain that is missing, or that the read could not open
+// or parse, never reads as zero or as a partial count.
 export type DeletedCaptureSummary =
   { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
+
+export interface FileTally {
+  files: number
+  bytes: number
+}
+
+// What an export of this scope would hold, for the export dialog to state beside each item
+// (#1555). Only files on disk are counted.
+export interface ExportContentsSummary {
+  pageArchives: FileTally
+  screenshots: {
+    // The Captures with a screenshot. A Working Copy holds an image for each.
+    captureCount: number
+    // An Evidence Package holds one file for the screenshots with the same bytes. `stored` is of
+    // all of them, told apart by recorded hash: one with no recorded hash is counted on its own,
+    // so `stored` is above what the package holds when its bytes are also another screenshot's.
+    // `recorded` is of those with a recorded hash, which the package holds with Screenshots off
+    // as well (#1986).
+    stored: FileTally
+    recorded: FileTally
+  }
+  // The Notes notes.md would hold, with the pins in the export and without them (#2540).
+  noteCount: { withPins: number; withoutPins: number }
+}
 
 // What the export dialog reads before anything is written. The package path resolves only the
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  // Whether an Evidence Package or a Case Archive of the Case carries a Manifest besides this
+  // installation's: another member's, or one kept from an earlier Case (#2438). The dialog then
+  // says that the deleted Captures' entries are in the Manifests of the export, not in one.
+  carriesOtherManifests: boolean
   annotations: AnnotationSummary
+  contents: ExportContentsSummary
+  // Whether the scope holds any Exhibit, a Capture or a committed file. An export with none has
+  // nothing to verify, so its report says that no verification ran (#2594).
+  holdsExhibits: boolean
 }
 
 export interface HashVerification {
@@ -1904,6 +1971,31 @@ export interface Note {
   updatedAt: string
   /** The pin this note belongs to (#2540): it has the pin's id, author and Case. */
   pin?: NotePin
+  /**
+   * The member who wrote it, set by the notes list for a note of another member: only its author
+   * can change it, so it is read only here (#2771). Absent for this installation's own notes,
+   * and for the exporter's in a Case that was imported, whose rows name no author.
+   */
+  author?: NoteAuthor
+}
+
+export interface NoteAuthor {
+  /** Null when the roster does not hold the author. */
+  name: string | null
+  hue: RosterHue
+}
+
+/** Another member who applied a tag to a note (#2284). */
+export interface NoteTagMember extends NoteAuthor {
+  /** Their Member Code; null when the roster does not hold them. */
+  code: string | null
+}
+
+/** A tag on a note and who applied it: each member can remove only their own application. */
+export interface NoteTag extends Tag {
+  /** This installation applied it. */
+  own: boolean
+  others: NoteTagMember[]
 }
 
 /**
@@ -1942,8 +2034,8 @@ export interface CaptureDeletion {
 
 // --- Cross-case recent activity (#403) ---
 // One row of the dashboard's recent-activity feed. Derived read-only from the
-// captures/notes/cases tables — nothing persists it. Selector hits are absent
-// deliberately; activityRepo.ts says why.
+// captures/notes/cases tables — nothing persists it. Selector matches are a
+// count on the Capture's row, not events; activityRepo.ts says why.
 interface RecentActivityBase {
   caseId: string
   caseName: string
@@ -1959,6 +2051,8 @@ export interface RecentCaptureActivity extends RecentActivityBase {
   captureId: string
   url: string
   lastVerifiedStatus?: HashVerification['status']
+  /** How many Selectors matched the Capture; 0 when none did. */
+  selectorMatchCount: number
 }
 
 export interface RecentNoteActivity extends RecentActivityBase {
@@ -2206,6 +2300,11 @@ export interface CaptureEvent {
   // the launched browser run no job, so their events carry neither.
   jobId?: string
   batchId?: string
+  // The name of the job's Persona, on every event of a job that has one. For the capture log
+  // alone: a Capture's stamp comes from the ingest. Absent when the database has no row for it.
+  personaLabel?: string
+  // Set on the event that ends a job whose Persona was gone before the job started.
+  personaGone?: boolean
 }
 
 export interface OperatorIdentity {
@@ -2256,6 +2355,13 @@ export interface ArchiveInspectReport {
   // off `verification`: that object is signed into the `import` entry, whose
   // schema rejects any key it does not list.
   verifierTooOld?: { reason: string }
+}
+
+// What inspecting a Case Archive gives when the file is encrypted with a passphrase (ADR-0071).
+// Nobody has opened it yet, so this claims nothing about its contents.
+export interface EncryptedArchive {
+  archivePath: string
+  encrypted: true
 }
 
 // --- Exhibit model (ADR-0023, ADR-0024) -----------------------------------
@@ -2465,10 +2571,51 @@ export interface DerivedFileVerification {
 
 // --- Staging Pool (ADR-0024, #1148) ----------------------------------------
 
+// Why a derivation of a committed file was not stored and signed (#1190).
+export type DerivationRefusal =
+  // No verified `exhibit` entry of this installation gives the file that was read.
+  | 'exhibit-unconfirmed'
+  | 'already-recorded'
+  | 'operator_name_required'
+  // The file: it opens only with a password, is not one the reader can open, is over the limit,
+  // no longer has the hash its `exhibit` entry gives, or is gone.
+  | 'password'
+  | 'damaged'
+  | 'too-large'
+  | 'changed'
+  | 'missing'
+  // The process reading it took too long, or ended without an answer.
+  | 'timeout'
+  | 'crashed'
+  // What was read: nothing, less than the file holds, or characters the stored format cannot hold.
+  | 'no-text'
+  | 'incomplete'
+  | 'unstorable'
+  // An image (#47): no EXIF data could be read and it may hold some, or it is not clear which
+  // values are meant, as when one field has two.
+  | 'unreadable'
+  | 'ambiguous'
+  // Something threw. The log has a line for it.
+  | 'failed'
+
+export type DerivationOutcome =
+  | { derivation: string; status: 'recorded' }
+  | { derivation: string; status: 'not-recorded'; reason: DerivationRefusal }
+
 // One pooled file's commit outcome. Refusals are outcomes, never throws, so a
 // batch commit reports each file rather than stopping at the first.
 export type StagingCommitOutcome =
-  | { stagingId: string; status: 'committed'; exhibitId: string; exhibitNumber: number }
+  | {
+      stagingId: string
+      status: 'committed'
+      exhibitId: string
+      exhibitNumber: number
+      // What was computed from the file after its commit, and whether it was signed. Present for a
+      // PDF, and for an image unless it was read in full, in one way only, and states no camera,
+      // date taken or location. Absent for any other file. One that was not recorded leaves the
+      // file committed.
+      derivations?: DerivationOutcome[]
+    }
   // `changed`: the bytes on disk no longer hash to the arrival hash (X13).
   // `missing`: the pooled file is gone. `not_found`: no such row in this Case.
   // `operator_name_required`: no operator name is set, so no `exhibit` entry can be
@@ -2495,6 +2642,16 @@ export interface StagingDiscardResult {
 // limit is its `size-limit` refusal whichever side refused it.
 export type StagingToolReportResult =
   | { status: 'refused'; reason: 'changed' | 'missing' | 'not_found' }
+  | { status: 'report'; report: ToolReport }
+
+// A committed attachment read as a tool report (#2299), checked against the `exhibit` entry its
+// author signed. `unverified`: no entry on a verified chain stands behind the row. `unsupported`:
+// the chain holds an entry of a newer schema, which is never reported as tampering (X25).
+export type ExhibitToolReportResult =
+  | {
+      status: 'refused'
+      reason: 'changed' | 'missing' | 'not_found' | 'unverified' | 'unsupported'
+    }
   | { status: 'report'; report: ToolReport }
 
 // --- Shared Case sync (#1512) ----------------------------------------------

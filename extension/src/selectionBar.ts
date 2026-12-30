@@ -1,6 +1,7 @@
 // The in-page selection bar (#393): selecting text raises Selector / Tag /
 // Quote, styled after the standalone mock's extension bar (template
-// 12306-12321). Actions are disabled unless the app is connected with an
+// 12306-12321). Selector first opens a confirm step that shows what will be
+// stored (#824). Actions are disabled unless the app is connected with an
 // active Case; Tag and Quote ride the auto-capture-then-attach endpoints
 // (#392) via the background relay — the content script never fetches.
 //
@@ -16,10 +17,13 @@ import {
   onCaptureUiSuppressionReleased,
   registerCaptureUiTeardown
 } from './captureSuppression'
+import { RETRO_MAX_CAPTURES } from '@shared/constants'
 import {
+  classifySelection,
   isActionableSelection,
   normalizeSelection,
-  selectionQuoteText
+  selectionQuoteText,
+  type SelectionKind
 } from '@shared/selectionKind'
 import type {
   SelectionActionKind,
@@ -40,6 +44,7 @@ export const SELECTION_BAR_ID = 'birdbrain-selection-bar'
  * which is the one place a host is created. A page can still forge it; that
  * is the same residual limit `captureHygiene.ts` documents for the highlight
  * style nodes, and there is no in-page proof of ownership better than this.
+ * So the bar this script raised is held in `bar`, not looked up by the attribute.
  */
 export const SELECTION_BAR_MARKER = 'data-birdbrain-ui'
 export const SELECTION_BAR_MARKER_VALUE = 'selection-bar'
@@ -50,6 +55,10 @@ const ERROR_HIDE_MS = 6000
 const BAR_HEIGHT = 28
 const BAR_BORDER = 1
 const BAR_GAP = 8
+const CONFIRM_WIDTH = 296
+// Systems allow 500 ms between the presses of a double-click by default; the rest is for the
+// second release.
+const DOUBLE_CLICK_MS = 600
 
 type BarState =
   | { phase: 'hidden' }
@@ -64,6 +73,17 @@ type BarState =
       reason: string
     }
   | {
+      phase: 'confirm'
+      text: string
+      rawText: string
+      x: number
+      y: number
+      belowY: number
+      kind: SelectionKind
+      /** What Create sends and the Case stores, so it is shown whole and unchanged. */
+      value: string
+    }
+  | {
       phase: 'busy'
       text: string
       rawText: string
@@ -74,11 +94,21 @@ type BarState =
     }
   | { phase: 'done'; x: number; y: number; belowY: number; ok: boolean; message: string }
 
+/** The two phases that offer an action on the selection, and are dropped once it has gone. */
+type Offer = Extract<BarState, { phase: 'ready' | 'confirm' }>
+
+/** What a button does: its `data-action`. */
+type BarButton = SelectionActionKind | 'create' | 'cancel'
+
 let state: BarState = { phase: 'hidden' }
 let hideTimeout: ReturnType<typeof setTimeout> | null = null
-// The root is closed, so page script reading host.shadowRoot gets null, and so would render().
-// Keyed by host because a strip removes the host and the next render creates a new one.
-const barRoots = new WeakMap<HTMLElement, ShadowRoot>()
+/** Where the box was in the window when Selector or Create was pressed: see holdPressedBox. */
+let pressedBox: DOMRect | null = null
+let pressedTimeout: ReturnType<typeof setTimeout> | undefined
+// The bar this script raised, held because a lookup by the marker finds a page's forged host when
+// that comes first. The root is closed, so page script reading host.shadowRoot gets null, and so
+// would render().
+let bar: { host: HTMLElement; root: ShadowRoot } | null = null
 
 // Colors match toast.ts's palette rather than the mock's CSS variables: the
 // app's theme tokens do not exist on arbitrary pages.
@@ -155,6 +185,51 @@ const BAR_STYLES = `
   .result .message {
     overflow-wrap: anywhere;
   }
+  .bar.confirm {
+    display: block;
+    height: auto;
+    white-space: normal;
+    font-size: 12px;
+    line-height: 16px;
+    color: #a1a1aa;
+  }
+  .confirm .what {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px 6px;
+  }
+  .confirm .kind {
+    flex: none;
+    padding: 0 6px;
+    border: 1px solid rgba(129,140,248,0.3);
+    border-radius: 8px;
+    background: rgba(129,140,248,0.12);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
+    text-transform: uppercase;
+    color: #818cf8;
+  }
+  .confirm .value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #fafafa;
+  }
+  .confirm .note {
+    padding: 0 12px 10px;
+  }
+  .confirm .buttons {
+    display: flex;
+    height: ${BAR_HEIGHT}px;
+    justify-content: flex-end;
+    border-top: 1px solid #27272a;
+  }
+  .cover {
+    position: absolute;
+    z-index: -1;
+  }
   .spinner {
     width: 12px;
     height: 12px;
@@ -193,7 +268,10 @@ function scheduleHide(ms: number): void {
 }
 
 function removeHost(): void {
-  document.querySelector(SELECTION_BAR_SELECTOR)?.remove()
+  bar?.host.remove()
+  bar = null
+  // One that an earlier copy of this script left in the page is known only by the marker.
+  document.querySelectorAll(SELECTION_BAR_SELECTOR).forEach((node) => node.remove())
 }
 
 function barMarkup(current: BarState): string {
@@ -204,6 +282,15 @@ function barMarkup(current: BarState): string {
         <button class="primary" data-action="selector" ${disabled}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>Selector</span></button>
         <button data-action="tag" ${disabled}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><path d="M7 7h.01"/></svg><span>Tag</span></button>
         <button data-action="quote" ${disabled}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span>Quote</span></button>
+      </div>
+    `
+  }
+  if (current.phase === 'confirm') {
+    return `
+      <div class="bar confirm" role="dialog" aria-label="Create selector">
+        <div class="what"><span class="kind"></span><span class="value" dir="auto"></span></div>
+        <div class="note">Checks the ${RETRO_MAX_CAPTURES} most recent Captures</div>
+        <div class="buttons"><button data-action="cancel">Cancel</button><button class="primary" data-action="create">Create</button></div>
       </div>
     `
   }
@@ -240,16 +327,16 @@ function statusMessage(current: BarState): string {
 }
 
 /**
- * Keeps a result inside the window. barPosition leaves room for the buttons, and a result can be
- * far wider (#2508), so it is moved left, and wrapped only where the window is narrower than its
- * text. A wrapped one grows away from the selection, and goes below it where there is no room
- * above. Measured in the window rather than computed from x and y, because a positioned body
- * offsets the host.
+ * Keeps a result or the confirm step inside the window. barPosition leaves room for the buttons,
+ * and either can be far wider (#2508), so it is moved left, and made narrower only where the window
+ * is. One taller than the buttons grows away from the selection, and goes below it where there is
+ * no room above. Measured in the window rather than computed from x and y, because a positioned
+ * body offsets the host.
  */
-function placeResult(host: HTMLElement, x: number, y: number, belowY: number): void {
+function placeBox(host: HTMLElement, width: string, x: number, y: number, belowY: number): void {
   // innerWidth alone counts the scrollbar, which would hide the end of the text.
   const windowWidth = Math.min(window.innerWidth, document.documentElement.clientWidth)
-  host.style.width = 'max-content'
+  host.style.width = width
   host.style.maxWidth = `${windowWidth - 2 * BAR_GAP}px`
   const box = host.getBoundingClientRect()
   const left = Math.max(0, Math.min(box.left, windowWidth - BAR_GAP - box.width))
@@ -259,11 +346,39 @@ function placeResult(host: HTMLElement, x: number, y: number, belowY: number): v
   if (grown <= 0) return
   let top = box.top - grown
   if (y === belowY || top < 0) {
-    // With no room on either side, a result that can be read wins over a clear selection.
+    // With no room on either side, a box that can be read wins over a clear selection.
     const lowest = window.innerHeight - BAR_GAP - box.height
     top = Math.max(0, Math.min(box.top + belowY - y, lowest))
   }
   host.style.top = `${y + top - box.top}px`
+}
+
+/**
+ * Selector and Create put another box in place of the one pressed, and it can leave the pointer
+ * over the page. The second click of a double-click would then follow a link there, or bring the
+ * three buttons back. So the bar keeps the old place, unseen and under the new box, until a
+ * double-click is over.
+ */
+function holdPressedBox(): void {
+  clearTimeout(pressedTimeout)
+  pressedBox = bar?.host.getBoundingClientRect() ?? null
+  pressedTimeout = setTimeout(() => {
+    pressedBox = null
+    bar?.root.querySelector('.cover')?.remove()
+  }, DOUBLE_CLICK_MS)
+}
+
+function coverPressedBox(host: HTMLElement, shadow: ShadowRoot, pressed: DOMRect): void {
+  const box = host.getBoundingClientRect()
+  const cover = document.createElement('div')
+  cover.className = 'cover'
+  cover.style.left = `${pressed.left - box.left}px`
+  cover.style.top = `${pressed.top - box.top}px`
+  cover.style.width = `${pressed.width}px`
+  cover.style.height = `${pressed.height}px`
+  // As on the bar: a press must not take the page's selection.
+  cover.addEventListener('mousedown', (e) => e.preventDefault())
+  shadow.append(cover)
 }
 
 /**
@@ -277,18 +392,16 @@ function render(): void {
     return
   }
 
-  let host = document.querySelector<HTMLElement>(SELECTION_BAR_SELECTOR)
-  if (!host) {
-    host = document.createElement('div')
-    host.id = SELECTION_BAR_ID
-    host.setAttribute(SELECTION_BAR_MARKER, SELECTION_BAR_MARKER_VALUE)
-    barRoots.set(host, host.attachShadow({ mode: 'closed' }))
-    document.body.appendChild(host)
+  if (!bar?.host.isConnected) {
+    const created = document.createElement('div')
+    created.id = SELECTION_BAR_ID
+    created.setAttribute(SELECTION_BAR_MARKER, SELECTION_BAR_MARKER_VALUE)
+    bar = { host: created, root: created.attachShadow({ mode: 'closed' }) }
+    document.body.appendChild(created)
   }
-  // A marker host whose root this script did not attach is not ours: render nothing into it.
-  const shadow = barRoots.get(host)
-  if (!shadow) return
-  host.style.cssText = `position:absolute;left:${state.x}px;top:${state.y}px;z-index:2147483647;`
+  const { host, root: shadow } = bar
+  // Overflow, because a page rule for every div would clip the cover, which lies outside the host.
+  host.style.cssText = `position:absolute;left:${state.x}px;top:${state.y}px;z-index:2147483647;overflow:visible;`
 
   shadow.innerHTML = `<style>${BAR_STYLES}</style>${barMarkup(state)}`
 
@@ -296,18 +409,24 @@ function render(): void {
   // the background verbatim and may quote server or page-derived text.
   const messageEl = shadow.querySelector('.message')
   if (messageEl) messageEl.textContent = statusMessage(state)
-  if (state.phase === 'done') placeResult(host, state.x, state.y, state.belowY)
+  if (state.phase === 'done') placeBox(host, 'max-content', state.x, state.y, state.belowY)
 
-  if (state.phase === 'ready') {
+  if (state.phase === 'confirm') {
+    // The value is page text, so it goes in the same way, before the box is measured.
+    shadow.querySelector('.kind')!.textContent = state.kind
+    shadow.querySelector('.value')!.textContent = state.value
+    placeBox(host, `${CONFIRM_WIDTH}px`, state.x, state.y, state.belowY)
+  }
+  if (pressedBox) coverPressedBox(host, shadow, pressedBox)
+
+  if (state.phase === 'ready' || state.phase === 'confirm') {
+    // Keep the page's selection and focus: a mousedown on the bar must take neither.
+    shadow.querySelector('.bar')!.addEventListener('mousedown', (e) => e.preventDefault())
     shadow.querySelectorAll('button').forEach((button) => {
       if (state.phase === 'ready' && !state.enabled) button.title = state.reason
-      // Keep the page selection: a mousedown on the bar must not collapse it.
-      button.addEventListener('mousedown', (e) => e.preventDefault())
       // Only browser-generated clicks may run an action; a page script's click() arrives untrusted.
       button.addEventListener('click', (event) => {
-        if (!event.isTrusted) return
-        const action = button.dataset.action as SelectionActionKind | undefined
-        if (action) void runAction(action)
+        if (event.isTrusted) press(button.dataset.action as BarButton)
       })
     })
   }
@@ -357,7 +476,7 @@ async function showFromSelection(): Promise<void> {
     selection.isCollapsed ||
     !isActionableSelection(raw)
   ) {
-    if (state.phase === 'ready') hide()
+    if (state.phase === 'ready' || state.phase === 'confirm') hide()
     return
   }
   if (isCaptureUiSuppressed()) return
@@ -405,9 +524,29 @@ async function showFromSelection(): Promise<void> {
   render()
 }
 
-async function runAction(action: SelectionActionKind): Promise<void> {
-  if (state.phase !== 'ready' || !state.enabled) return
-  const { text, rawText, x, y, belowY } = state
+function press(button: BarButton): void {
+  if (button === 'cancel') {
+    hide()
+  } else if (button === 'create') {
+    if (state.phase !== 'confirm') return
+    holdPressedBox()
+    void runAction('selector', state, state.value)
+  } else if (state.phase === 'ready' && state.enabled) {
+    if (button === 'selector') confirmSelector(state)
+    else void runAction(button, state, state.text)
+  }
+}
+
+function confirmSelector({ text, rawText, x, y, belowY }: Offer): void {
+  holdPressedBox()
+  const { kind, value } = classifySelection(text)
+  // Trimmed here because the app trims what it stores, and `foo .` leaves a space at the end.
+  state = { phase: 'confirm', text, rawText, x, y, belowY, kind, value: value.trim() }
+  render()
+}
+
+async function runAction(action: SelectionActionKind, offer: Offer, text: string): Promise<void> {
+  const { rawText, x, y, belowY } = offer
   state = { phase: 'busy', text, rawText, x, y, belowY, action }
   render()
 
@@ -423,7 +562,7 @@ async function runAction(action: SelectionActionKind): Promise<void> {
     response = { ok: false, error: "Can't reach the Birdbrain extension" }
   }
   if (!response || typeof response.ok !== 'boolean') {
-    response = { ok: false, error: 'No response from the extension' }
+    response = { ok: false, error: 'The extension did not answer. Try again.' }
   }
 
   state = {
@@ -463,36 +602,68 @@ function onKeyDown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && state.phase !== 'hidden' && state.phase !== 'busy') hide()
 }
 
-// The operator's selection, out of the page while a capture bracket is open
-// (#993): the native highlight is painted over page content, so it would be in
-// every frame. Held and put back like the bar, not dropped.
-let heldSelection: { range: AbstractRange; backward: boolean } | null = null
-
 type TextField = HTMLInputElement | HTMLTextAreaElement
 
-// A text field keeps its own selection, which the document's reports only as a caret beside the
-// field, so a range taken from the document could not put it back.
-let heldField: {
-  field: TextField
-  start: number
-  end: number
-  direction: 'forward' | 'backward' | 'none'
-  value: string
-} | null = null
+/**
+ * The operator's selection in one document, out of the page while a capture bracket is open
+ * (#993): the native highlight is painted over page content, so it would be in every frame. Held
+ * and put back like the bar, not dropped.
+ */
+interface HeldSelection {
+  selection?: { range: AbstractRange; backward: boolean }
+  // A text field keeps its own selection, which the document's reports only as a caret beside the
+  // field, so a range taken from the document could not put it back.
+  field?: {
+    field: TextField
+    start: number
+    end: number
+    direction: 'forward' | 'backward' | 'none'
+    value: string
+  }
+  // A selection inside an input that reports no offsets, held as its text: see sitsInInput.
+  input?: { input: HTMLInputElement; text: string; backward: boolean; value: string }
+}
 
-// A selection inside an input that reports no offsets, held as its text: see sitsInInput.
-let heldInput: {
-  input: HTMLInputElement
-  text: string
-  backward: boolean
-  value: string
-} | null = null
+// One entry per document, because an embedded frame has a selection of its own (#2168). The
+// functions below take the document they act on, the page's or a frame's.
+const held = new Map<Document, HeldSelection>()
+
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
+
+// What a node is, read from the node and not from its class: every frame has classes of its own,
+// and Chromium gives a closed shadow root inside a frame the class of the page's.
+function isHtml(node: Node | null | undefined): node is HTMLElement {
+  return node?.nodeType === 1 && (node as Element).namespaceURI === HTML_NAMESPACE
+}
+
+function isInput(node: Node | null | undefined): node is HTMLInputElement {
+  return isHtml(node) && node.localName === 'input'
+}
+
+function isTextArea(node: Node | null | undefined): node is HTMLTextAreaElement {
+  return isHtml(node) && node.localName === 'textarea'
+}
+
+function isShadowRoot(node: Node): node is ShadowRoot {
+  return node.nodeType === 11 && 'host' in node
+}
+
+// A form reports its control named "parentNode" as its own parent, and a climb over that never
+// ends, so the property is read past the form.
+function parentOf(node: Node): Node | null {
+  return Reflect.get(Node.prototype, 'parentNode', node)
+}
+
+// A document whose frame was removed or shows another page has no window, and no selection.
+function selectionOf(doc: Document): Selection | null | undefined {
+  return (doc === document ? window : doc.defaultView)?.getSelection()
+}
 
 function shadowRootOf(element: Element): ShadowRoot | null | undefined {
-  return (
-    element.shadowRoot ??
-    (element instanceof HTMLElement ? chrome.dom?.openOrClosedShadowRoot(element) : null)
-  )
+  // A form reports its controls named "shadowRoot" here, so what is read is not always a root.
+  const own = element.shadowRoot
+  if (own && isShadowRoot(own)) return own
+  return isHtml(element) ? chrome.dom?.openOrClosedShadowRoot(element) : null
 }
 
 function shadowRootsUnder(root: Document | ShadowRoot, found: ShadowRoot[] = []): ShadowRoot[] {
@@ -505,8 +676,33 @@ function shadowRootsUnder(root: Document | ShadowRoot, found: ShadowRoot[] = [])
   return found
 }
 
-function focusedElement(): Element | null {
-  let active = document.activeElement
+/**
+ * Every document the page can read, with the shadow roots in it, the page's own first. A frame
+ * from another site is passed over, and the frames inside it are still looked at: one of them can
+ * be from the page's own site.
+ */
+function readableDocuments(view: Window): Array<{ doc: Document; roots: ShadowRoot[] }> {
+  let doc: Document | null = null
+  try {
+    doc = view.document
+  } catch {
+    // Another site's. This read is all the catch covers: a frame that can be read and then cannot
+    // be cleared has to fail the strip.
+  }
+  const frames = Array.from({ length: view.length }, (_, index) => view[index])
+  const roots = doc ? shadowRootsUnder(doc) : []
+  // The window's own list leaves out the frames inside web components.
+  for (const root of roots) {
+    root.querySelectorAll<HTMLIFrameElement | HTMLObjectElement>('iframe, object').forEach((el) => {
+      if (el.contentWindow) frames.push(el.contentWindow)
+    })
+  }
+  const inFrames = frames.flatMap(readableDocuments)
+  return doc ? [{ doc, roots }, ...inFrames] : inFrames
+}
+
+function focusedElement(doc: Document): Element | null {
+  let active = doc.activeElement
   let inner = active && shadowRootOf(active)?.activeElement
   while (inner) {
     active = inner
@@ -515,27 +711,27 @@ function focusedElement(): Element | null {
   return active
 }
 
-function focusedTextField(): TextField | null {
-  const active = focusedElement()
-  if (active instanceof HTMLTextAreaElement) return active
+function focusedTextField(doc: Document): TextField | null {
+  const active = focusedElement(doc)
+  if (isTextArea(active)) return active
   // Input types the text selection API does not apply to report null here.
-  if (active instanceof HTMLInputElement && active.selectionStart !== null) return active
+  if (isInput(active) && active.selectionStart !== null) return active
   return null
 }
 
-function holdField(field: TextField): void {
+function holdField(field: TextField, into: HeldSelection): void {
   const { selectionStart: start, selectionEnd: end, selectionDirection } = field
   // A later per-frame strip finds the field collapsed and keeps what the first held.
   if (start === null || end === null || start === end) return
-  heldField = { field, start, end, direction: selectionDirection ?? 'none', value: field.value }
+  into.field = { field, start, end, direction: selectionDirection ?? 'none', value: field.value }
   field.setSelectionRange(end, end)
 }
 
 // getRangeAt reports a selection that crosses a shadow boundary as a collapsed point in
 // Chromium, so it could not be put back; the composed range keeps both ends where they are.
-function composedRange(selection: Selection): AbstractRange | undefined {
+function composedRange(selection: Selection, shadowRoots: ShadowRoot[]): AbstractRange | undefined {
   if (typeof selection.getComposedRanges !== 'function') return undefined
-  return selection.getComposedRanges({ shadowRoots: shadowRootsUnder(document) })[0]
+  return selection.getComposedRanges({ shadowRoots })[0]
 }
 
 // Chromium keeps the caret and selection of a text control out of the document's reach: it
@@ -555,7 +751,7 @@ function sitsInInput(selection: Selection, range: AbstractRange, input: Element)
   let node: Node | null = input
   while (node && node !== at) {
     const root = node.getRootNode()
-    node = root instanceof ShadowRoot ? root.host : null
+    node = isShadowRoot(root) ? root.host : null
   }
   return node !== null
 }
@@ -566,13 +762,13 @@ function collapseInInput(selection: Selection, toEnd: boolean): void {
   selection.modify('move', toEnd ? 'forward' : 'backward', 'character')
 }
 
-function holdInput(input: HTMLInputElement, selection: Selection): void {
+function holdInput(input: HTMLInputElement, selection: Selection, into: HeldSelection): void {
   const text = selection.toString()
   // A caret paints no highlight. A later per-frame strip finds the selection collapsed the same
   // way and keeps what the first held.
   if (text === '') return
   const backward = selection.direction === 'backward'
-  heldInput = { input, text, backward, value: input.value }
+  into.input = { input, text, backward, value: input.value }
   // Emptying the document's selection would lose the place in the input, so it is collapsed
   // inside it, on the anchor: extending from there on release gives the direction back too.
   collapseInInput(selection, backward)
@@ -583,43 +779,43 @@ function holdInput(input: HTMLInputElement, selection: Selection): void {
 function drawsUnfocused(control: TextField): boolean {
   // The control's own property misses a disabled fieldset around it.
   if (!control.readOnly && !control.matches(':disabled')) return false
-  const active = focusedElement()
+  const active = focusedElement(control.ownerDocument)
   let node: Node | null = control
-  while (node && node !== active) node = node instanceof ShadowRoot ? node.host : node.parentNode
+  while (node && node !== active) node = isShadowRoot(node) ? node.host : parentOf(node)
   return active === null || node !== null
 }
 
-function holdSelection(): void {
-  const field = focusedTextField()
+function holdSelection(doc: Document, roots: ShadowRoot[], into: HeldSelection): void {
+  const field = focusedTextField(doc)
   // Collapsing the field leaves it focused; removeAllRanges would also drop its selection.
   if (field) {
-    holdField(field)
+    holdField(field, into)
     return
   }
-  const selection = window.getSelection()
+  const selection = selectionOf(doc)
   // A later per-frame strip finds the selection already empty and keeps what the first held.
   if (!selection || selection.rangeCount === 0) return
-  const range = composedRange(selection) ?? selection.getRangeAt(0)
-  const active = focusedElement()
-  if (active instanceof HTMLInputElement && sitsInInput(selection, range, active)) {
-    holdInput(active, selection)
+  const range = composedRange(selection, roots) ?? selection.getRangeAt(0)
+  const active = focusedElement(doc)
+  if (isInput(active) && sitsInInput(selection, range, active)) {
+    holdInput(active, selection, into)
     return
   }
   // A text control the operator left keeps the document's selection. One that can be edited draws
   // neither its caret nor its selected text then, so nothing of it is in the frame, and emptying
   // the selection would fire the page's selectionchange before the frame.
   const at = nodeAtPoint(selection, range)
-  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) {
+  if (isInput(at) || isTextArea(at)) {
     const holdsText = selection.toString() !== ''
     if (holdsText && drawsUnfocused(at)) {
       // Not held: the range spans the whole control, so release would select that, not the word.
-      heldSelection = null
+      into.selection = undefined
       selection.removeAllRanges()
     }
     // A drag across the control in a web component, which is drawn, is a range without text. In
     // the page itself such a drag is not collapsed, so a range without text there is taken for a
     // selection in a control the page has hidden, which is not drawn.
-    const inComponent = at.getRootNode() instanceof ShadowRoot
+    const inComponent = isShadowRoot(at.getRootNode())
     if (holdsText || selection.type !== 'Range' || !inComponent) return
   }
   // A caret paints no highlight, and clearing it would fire the page's selectionchange on every
@@ -631,12 +827,23 @@ function holdSelection(): void {
       ? selection.direction === 'backward'
       : selection.anchorNode !== range.startContainer ||
         selection.anchorOffset !== range.startOffset
-  heldSelection = { range, backward }
+  into.selection = { range, backward }
   selection.removeAllRanges()
 }
 
+function holdSelections(): void {
+  for (const { doc, roots } of readableDocuments(window)) {
+    const into = held.get(doc) ?? {}
+    held.set(doc, into)
+    holdSelection(doc, roots, into)
+  }
+}
+
 function fitsNode(node: Node, offset: number): boolean {
-  const length = node instanceof CharacterData ? node.length : node.childNodes.length
+  // Text, CDATA, processing instruction and comment nodes, whose offsets count characters.
+  const length = [3, 4, 7, 8].includes(node.nodeType)
+    ? (node as CharacterData).length
+    : node.childNodes.length
   return node.isConnected && offset <= length
 }
 
@@ -644,34 +851,42 @@ function fitsNode(node: Node, offset: number): boolean {
 // element on the way up before one that cannot be edited, and none for text that cannot be edited.
 function editingHost(node: Node): HTMLElement | null {
   let host: HTMLElement | null = null
-  for (let at: Node | null = node; at; at = at.parentNode) {
-    if (!(at instanceof HTMLElement)) continue
+  for (let at: Node | null = node; at; at = parentOf(at)) {
+    if (!isHtml(at)) continue
     if (!at.isContentEditable) break
     host = at
-    if (at === document.body) break
+    if (at === at.ownerDocument.body) break
   }
   return host
 }
 
 function holdsDocument(element: Element | null): boolean {
-  if (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) return true
-  return element instanceof HTMLObjectElement && Boolean(element.contentWindow)
+  if (!isHtml(element)) return false
+  if (element.localName === 'iframe' || element.localName === 'frame') return true
+  return element.localName === 'object' && Boolean((element as HTMLObjectElement).contentWindow)
 }
 
-// Chromium moves the focus only in the frame that has it, so with the focus in an embedded
-// document a selection set here leaves it there.
-function keepsFocus(node: Node): boolean {
-  const active = focusedElement()
+// Whether each frame around the document is the focused element of the document it is in. The
+// page's own document, and one inside another site's frame, have no frame to ask about.
+function framesHaveFocus(doc: Document): boolean {
+  const holder = doc.defaultView?.frameElement
+  if (!holder) return true
+  return focusedElement(holder.ownerDocument) === holder && framesHaveFocus(holder.ownerDocument)
+}
+
+// Chromium moves the focus only in the frame that has it, so with the focus in another document,
+// one embedded here or one around this frame, a selection set here leaves it there.
+function keepsFocus(doc: Document, node: Node): boolean {
+  if (!framesHaveFocus(doc)) return true
+  const active = focusedElement(doc)
   if (holdsDocument(active)) return true
   const host = editingHost(node)
   return host === null || host === active
 }
 
-function restoreField(): void {
-  const held = heldField
-  heldField = null
-  if (!held) return
-  const { field, start, end, direction, value } = held
+function restoreField(doc: Document, was: HeldSelection['field']): void {
+  if (!was) return
+  const { field, start, end, direction, value } = was
   // Put back only over what the strip left. A selection made, a caret moved or text typed in the
   // field during the capture is newer than the held one. A caret put back on the same offset
   // reads the same as the strip's own, so the held selection returns over it.
@@ -681,20 +896,19 @@ function restoreField(): void {
   // An empty one is read as emptied after the hold, by the fallback strip, which also drops the
   // field's caret to its start, or by the page: the held selection returns, as it does over a
   // page's clear below.
-  const emptied = focusedTextField() === field && window.getSelection()?.rangeCount === 0
+  const emptied = focusedTextField(doc) === field && selectionOf(doc)?.rangeCount === 0
   if (!untouched && !emptied) return
   field.setSelectionRange(start, end, direction)
 }
 
-function restoreInput(): void {
-  const held = heldInput
-  heldInput = null
-  const selection = window.getSelection()
-  if (!held || !selection || selection.rangeCount === 0) return
-  const { input, text, backward, value } = held
+function restoreInput(doc: Document, was: HeldSelection['input']): void {
+  const selection = selectionOf(doc)
+  if (!was || !selection || selection.rangeCount === 0) return
+  const { input, text, backward, value } = was
   // Put back only over the caret the strip left in the same text, as for a text field.
-  if (focusedElement() !== input || input.value !== value || selection.toString() !== '') return
-  if (!sitsInInput(selection, composedRange(selection) ?? selection.getRangeAt(0), input)) return
+  if (focusedElement(doc) !== input || input.value !== value || selection.toString() !== '') return
+  const range = composedRange(selection, shadowRootsUnder(doc)) ?? selection.getRangeAt(0)
+  if (!sitsInInput(selection, range, input)) return
   for (let i = 0; i < text.length && selection.toString().length < text.length; i += 1) {
     selection.modify('extend', backward ? 'backward' : 'forward', 'character')
   }
@@ -704,26 +918,45 @@ function restoreInput(): void {
   if (extended !== text && extended !== '') collapseInInput(selection, backward)
 }
 
-function restoreSelection(): void {
-  restoreField()
-  restoreInput()
-  const held = heldSelection
-  heldSelection = null
-  const selection = window.getSelection()
+function restoreSelection(doc: Document, was: HeldSelection): void {
+  restoreField(doc, was.field)
+  restoreInput(doc, was.input)
+  const selection = selectionOf(doc)
   // A selection made during the capture, by the operator or the page, is newer than the held one.
   // An empty one reads the same as the strip's own clear, so a page that cleared the selection
   // during the capture gets the held one back.
-  if (!held || !selection || selection.rangeCount > 0) return
-  const { startContainer, startOffset, endContainer, endOffset } = held.range
+  if (!was.selection || !selection || selection.rangeCount > 0) return
+  const { startContainer, startOffset, endContainer, endOffset } = was.selection.range
   // A composed range does not follow DOM changes; ends the page cut away are not put back.
   if (!fitsNode(startContainer, startOffset) || !fitsNode(endContainer, endOffset)) return
   // Chromium would move the focus into an editable area the operator has left, and their next key
   // would then replace the selected text, so that area stays without a selection (#2188).
-  if (!keepsFocus(startContainer) || !keepsFocus(endContainer)) return
-  if (held.backward) {
+  if (!keepsFocus(doc, startContainer) || !keepsFocus(doc, endContainer)) return
+  if (was.selection.backward) {
     selection.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset)
   } else {
     selection.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset)
+  }
+}
+
+function restoreSelections(): void {
+  const frames = new Map(held)
+  held.clear()
+  const own = frames.get(document)
+  frames.delete(document)
+  try {
+    if (own) restoreSelection(document, own)
+  } finally {
+    for (const [doc, was] of frames) {
+      // Removed, or sent to another page, since the strip.
+      if (!doc.defaultView) continue
+      try {
+        restoreSelection(doc, was)
+      } catch (err) {
+        // It must cost neither the other frames their selection nor the page its bar.
+        console.warn('[Birdbrain] Could not put back the selection in a frame:', err)
+      }
+    }
   }
 }
 
@@ -734,7 +967,7 @@ function restoreSelection(): void {
 function teardownForCapture(): void {
   clearHideTimeout()
   removeHost()
-  holdSelection()
+  holdSelections()
 }
 
 export function initSelectionBar(): void {
@@ -750,16 +983,16 @@ export function initSelectionBar(): void {
   // capture on the tab is collecting frames, put back what was stripped —
   // including after a failed capture, whose restore path also releases.
   onCaptureUiSuppressionReleased(() => {
-    // First, and for a hidden bar too: the ready check below compares against the restored text.
-    restoreSelection()
+    // First, and for a hidden bar too: the offer check below compares against the restored text.
+    restoreSelections()
     if (state.phase === 'hidden') return
-    // A ready bar is an offer against one specific selection. The capture may
+    // A ready bar, and the confirm step after it, offer one specific selection. The capture may
     // have outlived it — the operator can collapse or replace the selection
     // while the latch is up — and restoring the retained bar then invites a
     // click that creates a selector, tag or quote from text no longer on
     // screen. Progress and results ('busy'/'done') restore unconditionally:
     // they describe an action already taken, not one on offer.
-    if (state.phase === 'ready') {
+    if (state.phase === 'ready' || state.phase === 'confirm') {
       const selection = window.getSelection()
       const raw = selection ? selection.toString() : ''
       if (

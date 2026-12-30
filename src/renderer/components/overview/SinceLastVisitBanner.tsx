@@ -17,7 +17,7 @@ interface SinceLastVisitBannerProps {
   onReview: () => void
 }
 
-// Monochrome by design: the four tiles are one fact split four ways, not four
+// Monochrome by design: the tiles are one fact split up to four ways, not four
 // categories to tell apart, so the colour that used to distinguish them is
 // spent on nothing (2026-08-21 consolidated Overview).
 const ITEMS: { key: keyof SinceDeltas; label: string; icon: LucideIcon }[] = [
@@ -34,6 +34,7 @@ export function SinceLastVisitBanner({
   onReview
 }: SinceLastVisitBannerProps) {
   const now = useTimeTick(60_000)
+  const items = ITEMS.filter(({ key }) => deltas[key] > 0)
   return (
     <div
       data-testid="overview-since-last-visit"
@@ -57,7 +58,7 @@ export function SinceLastVisitBanner({
         </button>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        {ITEMS.map(({ key, label, icon: Icon }) => (
+        {items.map(({ key, label, icon: Icon }) => (
           <div
             key={key}
             className="flex min-w-0 items-center gap-2.5 rounded-md border border-border bg-elevated px-2.5 py-2.5"

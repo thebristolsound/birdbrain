@@ -22,7 +22,9 @@ import {
 } from '@main/services/reportHtml'
 import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
 import type { Capture, ExhibitVerification, ExportOptions, HashVerification } from '@shared/types'
+import { chainAnchorsFromEntries } from '@shared/verify'
 import type { SharedCaseVerifyResult } from '@shared/verify'
+import { packageFileOf } from '../../../src/packages/evidence-package-contents/index'
 import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSignedChain } from '../../helpers/egressPackage'
 import {
@@ -43,6 +45,7 @@ import {
 import {
   SCREENSHOT_FAILED,
   SCREENSHOT_TURNED_OFF,
+  SCROLL_NOT_REQUESTED,
   companionFields,
   companionFieldsWithout
 } from '../../helpers/companion'
@@ -104,6 +107,7 @@ function reportData(captures: Capture[], extra: Partial<ReportData> = {}): Repor
     chainIdByCaptureId: new Map(captures.map(({ id }) => [id, id])),
     entriesUnderCarriedKeys: false,
     trustedTimeByCaptureId: new Map(),
+    timeLimitByCaptureId: new Map(),
     entrySignatureByCaptureId: new Map(captures.map(({ id }) => [id, 'signed'])),
     captureEngineByCaptureId: new Map(),
     linkSourceByCaptureId: new Map(),
@@ -270,7 +274,7 @@ describe('report.html capture engine fields', () => {
       ['Still in flight when collection stopped, recorded as a request only', 4],
       ['Finished with no response, recorded as a request only', 13],
       [
-        'Responses recorded without their body, which was over the size budget or which the browser did not return',
+        'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
         5
       ],
       ['Requests whose body the browser did not hand over in full', 6],
@@ -427,7 +431,7 @@ describe('report.html capture engine fields', () => {
       'Failed, recorded as a request only',
       'Still in flight when collection stopped, recorded as a request only',
       'Finished with no response, recorded as a request only',
-      'Responses recorded without their body, which was over the size budget or which the browser did not return',
+      'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
       'Requests whose body the browser did not hand over in full',
       'WebSocket connections opened, whose messages are not recorded',
       'Targets recorded: the page, and the frames and workers whose setup answered',
@@ -858,7 +862,8 @@ describe('report.html capture engine fields over a chain that does not verify', 
         valid: true,
         trustedTimes: new Map(),
         captureHashesByIndex: new Map(),
-        captureEntriesByIndex: new Map()
+        captureEntriesByIndex: new Map(),
+        anchoring: chainAnchorsFromEntries([])
       },
       memberChains: new Map(),
       members: [],
@@ -969,7 +974,8 @@ describe('report.html on a link Capture', () => {
           valid: true,
           trustedTimes: new Map(),
           captureHashesByIndex: new Map(),
-          captureEntriesByIndex: new Map()
+          captureEntriesByIndex: new Map(),
+          anchoring: chainAnchorsFromEntries([])
         },
         memberChains: new Map(),
         members: [],
@@ -1023,7 +1029,7 @@ describe('report.html for a Capture taken in a launched browser', () => {
     }
   })
   const BACKGROUND_BODIES =
-    'Responses recorded without their body, which was over the size budget or which the browser did not return'
+    'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it'
 
   function launchedFacts(entries: Record<string, unknown>[]) {
     return resolveCaptureEngineFacts(signedEntries(entries), true)
@@ -1070,8 +1076,12 @@ describe('report.html for a Capture taken in a launched browser', () => {
     expect(ofBackground.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
     expect(render(ofBackground)).toContain(BACKGROUND_BODIES)
 
-    // A source missing from the chain names no browser.
+    // A source missing from the chain names no browser, so only a family the Duplicate signs does.
     expect(launchedFacts([duplicate]).get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
+    const withFamily = launchedFacts([{ ...duplicate, browserFamily: 'chrome' }])
+    expect(withFamily.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBe(true)
+    expect(render(withFamily)).toContain(LAUNCHED_BODIES_LABEL)
+    expect(render(withFamily)).not.toContain(BACKGROUND_BODIES)
   })
 })
 
@@ -1168,7 +1178,6 @@ describe("report.html on a launched Capture's Persona", () => {
   // A Duplicate re-anchors its source's Persona fields.
   it('prints no Persona row for any other method carrying a Persona', () => {
     const others: Array<[string, Record<string, unknown>[]]> = [
-      ['background', [engineCaptureEntry({ ...LAUNCHED, ...PERSONA, method: 'background' }, 7)]],
       ['extension', [engineCaptureEntry({ ...PERSONA, method: 'extension' }, 7)]],
       ['companion', [engineCaptureEntry({ ...PERSONA, method: 'companion' }, 8)]],
       [
@@ -1195,10 +1204,9 @@ describe("report.html on a launched Capture's Persona", () => {
         signed.every((entry) => ManifestEntrySchema.safeParse(entry).success),
         method
       ).toBe(true)
-      expect(
-        resolveCaptureEngineFacts(signed, true).get(ENGINE_CAPTURE_ID)?.launchedPersonaLabel,
-        method
-      ).toBeUndefined()
+      const resolved = resolveCaptureEngineFacts(signed, true).get(ENGINE_CAPTURE_ID)
+      expect(resolved?.launchedPersonaLabel, method).toBeUndefined()
+      expect(resolved?.backgroundPersonaLabel, method).toBeUndefined()
       expect(reportOf(entries), method).not.toContain(PERSONA_LABEL)
     }
   })
@@ -1208,6 +1216,68 @@ describe("report.html on a launched Capture's Persona", () => {
     expect(html).not.toContain(PERSONA_LABEL)
     expect(html).not.toContain('Harbor Desk')
     expect(html).toContain('Capture engine fields not reported')
+  })
+
+  // #543: Birdbrain rendered the page through the Persona's session, and nobody was present.
+  describe('and on a background Capture', () => {
+    const BACKGROUND = { method: 'background', ...PERSONA }
+    const BACKGROUND_ROW = row('Persona', 'Harbor Desk, persona session used')
+
+    it('prints the label and the wording on the row after the Method row', () => {
+      const html = reportOf([engineCaptureEntry(engineFields(BACKGROUND), 7)], true, {
+        method: 'background'
+      })
+      expect(html).toContain(`${row('Method', 'background')}${BACKGROUND_ROW}`)
+      expect(html.split(PERSONA_LABEL)).toHaveLength(2)
+      expect(html).not.toContain('launched browser')
+    })
+
+    it('escapes the label', () => {
+      const fields = engineFields({ ...BACKGROUND, personaLabel: 'Desk <b>&"' })
+      expect(reportOf([engineCaptureEntry(fields, 7)])).toContain(
+        row('Persona', 'Desk &lt;b&gt;&amp;&quot;, persona session used')
+      )
+    })
+
+    it('prints the label of the signed entry, never the row', () => {
+      const html = reportOf([engineCaptureEntry(engineFields(BACKGROUND), 7)], true, {
+        method: 'background',
+        personaId: 'p-forged',
+        personaLabel: 'Forged Desk'
+      })
+      expect(html).toContain(BACKGROUND_ROW)
+      expect(html).not.toContain('Forged Desk')
+    })
+
+    it('prints no Persona row for an entry with no Persona, whatever the Capture row says', () => {
+      const html = reportOf([engineCaptureEntry(engineFields({ method: 'background' }), 7)], true, {
+        method: 'background',
+        ...PERSONA
+      })
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Harbor Desk')
+    })
+
+    it('prints the Persona of an entry with no capture engine field, and no engine block', () => {
+      const entries = [engineCaptureEntry(BACKGROUND, 7)]
+      expect(
+        resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)
+      ).toEqual({ facts: {}, chainVerified: true, backgroundPersonaLabel: 'Harbor Desk' })
+
+      const verified = reportOf(entries)
+      expect(verified).toContain(BACKGROUND_ROW)
+      expect(verified).not.toContain('Artifact inventory')
+
+      const unverified = reportOf(entries, false)
+      expect(unverified).not.toContain(PERSONA_LABEL)
+      expect(unverified).not.toContain('Capture engine fields not reported')
+    })
+
+    it('prints no Persona row over a chain that did not verify', () => {
+      const html = reportOf([engineCaptureEntry(engineFields(BACKGROUND), 7)], false)
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Harbor Desk')
+    })
   })
 
   // A launched entry always carries an inventory today; one without any capture engine field
@@ -1247,6 +1317,21 @@ describe("report.html on a launched Capture's Persona", () => {
       const engine = resolveExportCaptureEngine(readManifestSnapshot(dir), { chains: [] })
       return buildHtmlReport(reportData([capture()], { captureEngineByCaptureId: engine }), OPTIONS)
     }
+
+    it('prints the Persona of a background entry only from a line nobody edited', () => {
+      const [line] = buildSignedChain([
+        engineCaptureEntry(engineFields({ method: 'background', ...PERSONA }), 7)
+      ])
+      const signed = reportOver([line])
+      expect(signed).toContain(row('Persona', 'Harbor Desk, persona session used'))
+
+      const edited = line.replace('"Harbor Desk"', '"Forged Desk"')
+      expect(edited).not.toBe(line)
+      const html = reportOver([edited])
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Forged Desk')
+      expect(html).not.toContain('Harbor Desk')
+    })
 
     it('prints the Persona from a chain that verifies', () => {
       const html = reportOver(
@@ -1438,57 +1523,210 @@ describe('report.html on a launched-passive Capture', () => {
   })
 })
 
-// Companion step 3 (#2378) gives the screenshot an absent form, and the report
-// takes one guard for it: no screenshot line. Its wording for the absence is
-// Companion step 5's.
-describe('report.html for a Capture whose screenshot is absent', () => {
-  it.each([SCREENSHOT_FAILED, SCREENSHOT_TURNED_OFF])(
-    'renders no screenshot line for a screenshot absent as $reason, and does not throw',
-    (screenshot) => {
-      const entry = engineCaptureEntry(companionFieldsWithout(screenshot), 8)
-      const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
-      expect(facts.get(ENGINE_CAPTURE_ID)?.facts.inventory?.screenshot).toEqual(screenshot)
+// #2380, the Companion design's D13: what a `companion` Capture's method means, and what its entry
+// records, printed only in a report that holds one.
+describe('report.html on a companion Capture', () => {
+  const SOURCE_ID = 'source-capture-id'
+  const MEANING =
+    "The method companion names a capture taken through the Birdbrain Companion in the Operator's " +
+    'own browser, after the page had loaded. Such a capture is operator-witnessed. It holds no ' +
+    'Transaction Record and no Bound TLS Details and records no HTTP status, and the page was not ' +
+    'sent through the Egress. It can hold a PDF. Where its exhibit prints an inventory, a ' +
+    'screenshot that was not stored is listed there with the reason.'
+  const companion = (fields = companionFields(), captureId = ENGINE_CAPTURE_ID) =>
+    engineCaptureEntry({ ...fields, captureId }, 8)
+  const duplicate = (fields = companionFields()) =>
+    companion({
+      ...fields,
+      method: 'duplicate',
+      duplicateOfCaptureId: SOURCE_ID,
+      duplicatedAt: '2026-12-30T12:30:00.000Z'
+    })
 
-      let html = ''
-      expect(() => {
-        html = buildHtmlReport(
-          reportData([capture({ screenshotHash: undefined })], {
-            captureEngineByCaptureId: facts
-          }),
-          OPTIONS
-        )
-      }).not.toThrow()
+  // The report on one read of line-wrapped prose.
+  function reportOf(
+    entries: Record<string, unknown>[],
+    { chainVerified = true, row = {} }: { chainVerified?: boolean; row?: Partial<Capture> } = {}
+  ): string {
+    const signed = signedEntries(entries)
+    expect(signed.every((entry) => ManifestEntrySchema.safeParse(entry).success)).toBe(true)
+    return buildHtmlReport(
+      reportData([capture({ method: 'companion', ...row })], {
+        captureEngineByCaptureId: resolveCaptureEngineFacts(signed, chainVerified)
+      }),
+      OPTIONS
+    ).replace(/\s+/g, ' ')
+  }
 
-      expect(html).toContain('Artifact inventory')
-      expect(html).not.toContain('<strong>Screenshot:</strong>')
-      expect(html).toContain(
-        'Transaction Record:</strong> not taken: the network recording did not cover this page.'
-      )
-      expect(html).toContain('PDF:</strong> taken, printed after network collection stopped')
-    }
-  )
+  it('says once what the method means, in the method section', () => {
+    const html = reportOf([companion()])
+    expect(html.split(MEANING)).toHaveLength(2)
+    expect(exhibitSheets(html)).not.toContain(MEANING)
+    expect(html.indexOf(MEANING)).toBeGreaterThan(
+      html.indexOf('<h2>Method of capture and preservation</h2>')
+    )
+  })
 
-  it('still renders the screenshot line for the same Capture with its screenshot', () => {
-    const entry = engineCaptureEntry(companionFields(), 8)
-    const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
+  it('says it for an entry with no capture engine field, and prints no engine block', () => {
+    const entries = [companion({ method: 'companion' })]
+    expect(resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)).toEqual({
+      facts: {},
+      chainVerified: true,
+      companion: true
+    })
+    const html = reportOf(entries)
+    expect(html).toContain(MEANING)
+    expect(html).not.toContain('Artifact inventory')
+  })
+
+  // The sentence says what the printed method means and quotes no entry, so a chain that did not
+  // verify does not remove it.
+  it('says it over a chain that did not verify, and quotes no value there', () => {
+    const html = reportOf([companion()], { chainVerified: false })
+    expect(html).toContain(MEANING)
+    expect(html).toContain('Capture engine fields not reported')
+    expect(html).not.toContain('Artifact inventory')
+  })
+
+  it('says it from the signed entry only, never from the Capture row', () => {
+    const fields = engineFields({ method: 'background' })
+    expect(reportOf([engineCaptureEntry(fields, 8)])).not.toContain('The method companion')
+    expect(reportOf([companion()], { row: { method: 'background' } })).toContain(MEANING)
+  })
+
+  it('never says that images were pinned, and explains the two pinning counts', () => {
+    const html = reportOf([companion()])
+    expect(html).toContain(
+      'Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture taken ' +
+        "through the Companion, so no image was pinned before the screenshot or the save; the entry's " +
+        'two pinning counts, 12 and 10, are not the result of a pin.'
+    )
+    expect(html).not.toContain('offered as a set of sources and pinned')
+    expect(html).not.toContain('browser Birdbrain launched, so no image')
+  })
+
+  it.each([
+    [SCREENSHOT_FAILED, 'not stored: the capture engine attempted this file and stored none'],
+    [
+      SCREENSHOT_TURNED_OFF,
+      'not taken: the setting for screenshots was off when this capture was taken'
+    ]
+  ])('names a screenshot absent as $reason, with the reason', (screenshot, text) => {
+    const html = reportOf([companion(companionFieldsWithout(screenshot))], {
+      row: { screenshotHash: undefined }
+    })
+    expect(html).toContain(`<li><strong>Screenshot:</strong> ${text}.</li>`)
+  })
+
+  it('says that no network recording ran, and why', () => {
+    const html = reportOf([companion()])
+    expect(html).toContain(
+      'Transaction Record:</strong> not taken: no network recording ran, because the page had ' +
+        'loaded before the Companion attached to it.'
+    )
+    expect(html).not.toContain('the network recording did not cover this page')
+  })
+
+  it('finds the method by the id the signed entry names when the row was renamed', () => {
+    const facts = resolveCaptureEngineFacts(signedEntries([companion()]), true)
     const html = buildHtmlReport(
-      reportData([capture()], { captureEngineByCaptureId: facts }),
+      reportData([capture({ id: 'renamed-row-id', method: 'companion' })], {
+        chainIdByCaptureId: new Map([['renamed-row-id', ENGINE_CAPTURE_ID]]),
+        captureEngineByCaptureId: facts
+      }),
       OPTIONS
     )
-    expect(html).toMatch(
-      /<strong>Screenshot:<\/strong> taken, 1280 × 24800 pixels, of a\s+content area of 1280 × 40000 CSS/
+    expect(html.replace(/\s+/g, ' ')).toContain(MEANING)
+  })
+
+  it('still renders the screenshot line for the same Capture with its screenshot', () => {
+    expect(reportOf([companion()])).toContain(
+      '<strong>Screenshot:</strong> taken, 1280 × 24800 pixels, of a content area of 1280 × 40000 CSS'
     )
+  })
+
+  it('does not say that a network recording ran before its PDF', () => {
+    const html = reportOf([companion()])
+    expect(html).toContain(
+      'PDF:</strong> taken, printed after the other files were taken; the entry'
+    )
+    expect(html).not.toContain('printed after network collection stopped')
+  })
+
+  it('says when Scroll-to-load was not requested', () => {
+    const html = reportOf([companion(companionFields({ scrollToLoad: SCROLL_NOT_REQUESTED }))])
+    expect(html).toContain(
+      '<p class="note-title">Scroll-to-load</p> <p>Not requested, so it did not run.</p>'
+    )
+    expect(reportOf([companion()])).toContain('<p>Requested, and ran; ')
+  })
+
+  it("words a Duplicate's files by the companion entry it copies, and not its method", () => {
+    const html = reportOf(
+      [
+        companion(companionFields(), SOURCE_ID),
+        duplicate(companionFieldsWithout(SCREENSHOT_FAILED))
+      ],
+      { row: { method: 'duplicate' } }
+    )
+    expect(html).toContain('for a capture taken through the Companion, so no image was pinned')
+    expect(html).toContain('<strong>Screenshot:</strong> not stored:')
+    expect(html).not.toContain('The method companion')
+  })
+
+  // An archive import can rename the source's row, and the Duplicate names it by that row id.
+  it('words a Duplicate by the companion entry that took its bytes when its source id is in no entry', () => {
+    const html = reportOf([companion(companionFields(), 'id-before-the-import'), duplicate()], {
+      row: { method: 'duplicate' }
+    })
+    expect(html).toContain('for a capture taken through the Companion, so no image was pinned')
+    expect(html).toContain('printed after the other files were taken')
+    expect(html).toContain('not taken: no network recording ran, because')
+  })
+
+  it("claims neither pinning nor a recording when no entry took a companion Duplicate's bytes", () => {
+    const html = reportOf([duplicate()], { row: { method: 'duplicate' } })
+    expect(html).toContain(
+      'Page archive (MHTML):</strong> taken. The manifest entries this report read do not include ' +
+        'the one this capture was copied from, so the report does not say whether Image Source ' +
+        "Pinning ran. The entry's two pinning counts are 12 and 10."
+    )
+    expect(html).toContain('not taken: no network recording covered this page.')
+    expect(html).toContain('PDF:</strong> taken; the entry anchors it')
+    expect(html).not.toContain('offered as a set of sources and pinned')
+    expect(html).not.toContain('network collection stopped')
+  })
+
+  it('leaves the wording of a background Duplicate with no source entry as it was', () => {
+    const html = reportOf([duplicate(engineFields())], { row: { method: 'duplicate' } })
+    expect(html).toContain('offered as a set of sources and pinned')
+    expect(html).toContain('printed after network collection stopped')
+  })
+
+  // `page-not-recorded` fits a copy of a `companion` Capture too, and so does the Content Hash of a
+  // `companion` entry with the same bytes. The family decides before either.
+  it.each([
+    ['no other entry', []],
+    [
+      'a companion entry that took the same bytes',
+      [companion(companionFields(), 'companion-of-the-same-bytes')]
+    ]
+  ])('words a launched Duplicate by the family it signs, beside %s', (_beside, others) => {
+    const own = duplicate({ ...companionFields(), browserFamily: 'chrome' })
+    for (const other of others) expect(other.contentHash).toBe(own.contentHash)
+    const html = reportOf([...others, own], { row: { method: 'duplicate' } })
+    expect(html).toContain('in a browser Birdbrain launched, so no image was pinned')
+    expect(html).not.toContain('through the Companion, so no image was pinned')
+    expect(html).toContain('not taken: the network recording did not cover this page.')
+    expect(html).toContain('printed after network collection stopped')
+    expect(html).not.toContain('offered as a set of sources and pinned')
+    expect(html).not.toContain('do not include the one this capture was copied from')
   })
 })
 
 // Ticket W2.5 of the copy plan (#2361): the report says what a check showed and no more. Each state
 // is read from the exhibit's own sheet, because the legend prints every state in every report.
 describe('what report.html says about a result, the Manifest and a time', () => {
-  const STANDALONE: ExportOptions = { ...OPTIONS, format: 'html', outputPath: '/tmp/unused.html' }
-  const FORMATS = [
-    ['package', OPTIONS],
-    ['standalone', STANDALONE]
-  ] as const
   const HASH = 'c'.repeat(64)
 
   const words = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
@@ -1538,17 +1776,16 @@ describe('what report.html says about a result, the Manifest and a time', () => 
 
   const captureReport = (
     verification: Partial<HashVerification>,
-    options = OPTIONS,
     row: Partial<Capture> = {},
     extra: Partial<ReportData> = {}
   ): string =>
     buildHtmlReport(
       reportData([capture(row)], { verifications: [checked(verification)], ...extra }),
-      options
+      OPTIONS
     )
 
-  const fileReport = (overrides: Partial<ExportFileExhibit>, options = OPTIONS): string =>
-    buildHtmlReport(reportData([], { fileExhibits: [file(overrides)] }), options)
+  const fileReport = (overrides: Partial<ExportFileExhibit>): string =>
+    buildHtmlReport(reportData([], { fileExhibits: [file(overrides)] }), OPTIONS)
 
   const CHAIN_BROKEN =
     'The Manifest chain did not verify, or the check found no entry in it that matches this ' +
@@ -1592,7 +1829,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
       status: 'chain-broken',
       reason: 'Entry 3 does not follow entry 2'
     })
-    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
+    expect(words(exhibitSheets(html))).toContain(`Chain check failed ${CHAIN_BROKEN}`)
     expect(html).toMatch(/0 \/ 1<\/[^>]+>\s*<[^>]+>Marked “Matches the recorded hash”</)
   })
 
@@ -1600,7 +1837,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     const html = fileReport({
       verification: fileChecked('chain-broken', 'Entry 3 does not follow entry 2')
     })
-    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
+    expect(words(exhibitSheets(html))).toContain(`Chain check failed ${CHAIN_BROKEN}`)
   })
 
   it('says of a changed exhibit only that it no longer matches', () => {
@@ -1615,20 +1852,19 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     )
   })
 
-  it.each(FORMATS)('words the signature and the time of an exhibit in a %s', (kind, options) => {
-    const place = kind === 'package' ? '' : ', in an Evidence Package exported from this Case,'
+  it('words the signature and the time of an exhibit', () => {
     const CLOCK =
       'The time shown is the one in the case record, which Birdbrain takes from the clock of the ' +
       'computer that records an exhibit. This report gives no independent corroboration of that ' +
       'time.'
     const sheet = (overrides: Partial<ExportFileExhibit>): string =>
-      words(exhibitSheets(fileReport(overrides, options)))
+      words(exhibitSheets(fileReport(overrides)))
 
     const plain = sheet({})
     expect(plain).toContain(
       'Present The Manifest Entry for this exhibit has a signature field. Birdbrain signs an ' +
         'entry with RSA over its Entry Hash. This row says only that the field is present, not ' +
-        `that the signature verifies. VERIFY.md${place} gives the check and the key to use.`
+        'that the signature verifies. VERIFY.md gives the check and the key to use.'
     )
     expect(plain).toContain(
       `No RFC 3161 token attesting this exhibit's Content Hash is retained. ${CLOCK}`
@@ -1653,7 +1889,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     expect(stamped).toContain(
       "The retained token states, as the assertion of Test Authority, that this exhibit's " +
         'Content Hash existed no later than 2026-10-18T12:11:00Z. This report has not checked ' +
-        `the authority's signature; VERIFY.md step 6${place} gives that check. The token dates ` +
+        "the authority's signature; VERIFY.md step 6 gives that check. The token dates " +
         'the hashed bytes only. It does not show where they came from or who published them.'
     )
     expect(stamped).toContain('RFC 3161 token retained · recorded 2026-10-18T12:10:00Z')
@@ -1676,12 +1912,52 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     const UNREAD =
       'The MHTML archive for this capture could not be read when this package was assembled. ' +
       'The metadata below'
-    const older = words(captureReport({ status: 'legacy' }, OPTIONS, { format: 'html' }))
+    const older = words(captureReport({ status: 'legacy' }, { format: 'html' }))
     expect(older).toContain(HTML_PAGE)
     expect(older).not.toContain('could not be read when this package was assembled')
     const unread = words(captureReport({ status: 'missing' }))
     expect(unread).toContain(UNREAD)
     expect(unread).not.toContain('stored as an HTML page by an older version')
+  })
+
+  it('says that a file is not enclosed only when the package holds no copy of it', () => {
+    const NOT_ENCLOSED =
+      'Stored file not available The stored bytes of this exhibit could not be read when this ' +
+      'package was assembled.'
+    expect(words(exhibitSheets(fileReport({ packagedPath: null })))).toContain(NOT_ENCLOSED)
+    expect(words(fileReport({}))).not.toContain('Stored file not available')
+  })
+
+  it.each([
+    ['in the Evidence Package', 'screenshots/shot.png'],
+    ['held by the tool', null]
+  ])('says that the original of an annotated image is %s', (where, screenshot) => {
+    const html = captureReport(
+      {},
+      {},
+      {
+        screenshots: new Map([[ENGINE_CAPTURE_ID, packageFileOf(Buffer.from('image'))]]),
+        annotations: new Map([
+          [
+            ENGINE_CAPTURE_ID,
+            {
+              drawn: [{ author: 'Casey Operator', self: true, counts: { rect: 1 } }],
+              legend: [],
+              leftOut: []
+            }
+          ]
+        ]),
+        packagedPaths: new Map([
+          [
+            ENGINE_CAPTURE_ID,
+            { pageArchive: null, screenshot, timestampToken: null, screenshotDigest: HASH }
+          ]
+        ])
+      }
+    )
+    expect(words(exhibitSheets(html))).toContain(
+      `1 annotation and 0 Redactions were drawn for this report. The original is ${where}.`
+    )
   })
 
   it('says on the sheet of an absent Capture why its row is kept', () => {
@@ -1693,7 +1969,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
 
   describe('of a Shared Case', () => {
     const OTHER_CHAIN = "The chain of another member is checked under that member's key;"
-    const sharedReport = (chainPaths: string[], options = OPTIONS): string => {
+    const sharedReport = (chainPaths: string[]): string => {
       const sharedCase: ExportSharedCase = {
         verified: true,
         finding: null,
@@ -1717,7 +1993,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
         exclusions: [],
         chainPaths
       }
-      return words(captureReport({}, options, {}, { sharedCase }))
+      return words(captureReport({}, {}, { sharedCase }))
     }
 
     it('names no other chain when the export holds none', () => {
@@ -1729,16 +2005,15 @@ describe('what report.html says about a result, the Manifest and a time', () => 
       )
     })
 
-    it.each(FORMATS)('says how to check the chain of another member in a %s', (_kind, options) => {
-      expect(sharedReport([memberChainPath('install-2')], options)).toContain(
+    it('says how to check the chain of another member', () => {
+      expect(sharedReport([memberChainPath('install-2')])).toContain(
         `${OTHER_CHAIN} VERIFY.md step 4a says how to find it.`
       )
     })
   })
 
-  it.each(FORMATS)('prints the sections around the exhibits of a %s', (kind, options) => {
-    const packaged = kind === 'package'
-    const html = captureReport({ status: 'legacy' }, options)
+  it('prints the sections around the exhibits', () => {
+    const html = captureReport({ status: 'legacy' })
     const report = words(html)
     const sentences = [
       'Operator and tool',
@@ -1753,9 +2028,10 @@ describe('what report.html says about a result, the Manifest and a time', () => 
         '3161 token retained”, that the token names this Content Hash and a time. The token ' +
         "states, as the authority's assertion, that the hash existed no later than that time; " +
         "this report has not checked the authority's signature. This is stated for each exhibit " +
-        `and never for the ${packaged ? 'package' : 'captures described'} as a whole: the ` +
+        'and never for the package as a whole: the ' +
         'exhibit index gives each result, and any capture recorded there as changed since ' +
-        'capture, chain-broken, absent, legacy or not verified is excluded from this statement.',
+        'capture, chain check failed, absent, legacy or not verified is excluded from this ' +
+        'statement.',
       'Operator name, role and organization are entered by the operator and are not ' +
         'cryptographically authenticated by Birdbrain. Nor that the Operator, who holds this ' +
         "installation's signing key, did not write a new, consistent chain. A trusted timestamp " +
@@ -1786,9 +2062,8 @@ describe('what report.html says about a result, the Manifest and a time', () => 
         'bytes does not break the chain; hashing the file again and comparing it with the entry ' +
         'finds that.',
       'Where an exhibit has an RFC 3161 token, its Content Hash, not its content, was sent to a ' +
-        'Time-Stamping Authority and the token it returned was kept' +
-        `${packaged ? ' and bundled under timestamps/ ' : ''}. A token asserts that the digest ` +
-        'existed',
+        'Time-Stamping Authority and the token it returned was kept and bundled under ' +
+        'timestamps/ . A token asserts that the digest existed',
       'Where annotations or Redactions are drawn on an exhibit image, the exhibit says so. ' +
         'Drawing them does not change the stored image.',
       "Manifest reference The Manifest, with the other members' chains this installation holds " +
@@ -1805,21 +2080,12 @@ describe('what report.html says about a result, the Manifest and a time', () => 
         'cover it.',
       'Verify each signed entry of manifest.jsonl against signing-public-key.pem . A pass shows ' +
         'that the holder of that key signed the entry, not who that was. ' +
-        (packaged
-          ? KEY_COMPARISON
-          : 'An Evidence Package encloses signing-public-key.pem , and anyone who rewrites that ' +
-            'package can enclose a key of their own. Compare its SHA-256 with the SHA-256 of ' +
-            'the same file obtained from the Operator outside that package. The Key fingerprint ' +
-            'shown in the app is computed differently and will not match it.')
+        KEY_COMPARISON,
+      'evidence.json lists every other file in this package with its SHA-256, except ' +
+        "export-entry.json . That file is this export's signed Manifest Entry, written after the " +
+        'index; VERIFY.md says how to check it.'
     ]
     for (const sentence of sentences) expect(report).toContain(sentence)
-
-    const index =
-      'evidence.json lists every other file in this package with its SHA-256, except ' +
-      "export-entry.json . That file is this export's signed Manifest Entry, written after the " +
-      'index; VERIFY.md says how to check it.'
-    if (packaged) expect(report).toContain(index)
-    else expect(report).not.toContain('lists every other file')
 
     expect(report).not.toMatch(/chain of custody/i)
     expect(report).not.toMatch(/local system clock|system clock only/)
@@ -1827,19 +2093,36 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     expect(html).not.toContain('>Verified<')
   })
 
-  it.each(FORMATS)(
-    'names the Manifest file as hash-chained and no more in a %s',
-    (_kind, options) => {
-      const row = captureReport({}, options).match(
-        /<div class="field-label">Manifest file<\/div>\s*<div class="field-value">(.*?)<\/div>/s
-      )?.[1]
-      expect(row).toBe('<code>manifest.jsonl</code> (hash-chained)')
-      expect(row).not.toContain('append-only')
-    }
-  )
+  it('says why it names no head when it was given none', () => {
+    const html = captureReport({}, {}, { manifestHead: null })
+    // Once on the cover and once under "Manifest reference".
+    expect(
+      html.split(
+        'Not available: the Manifest holds no entry, or this export could not read its last line.'
+      )
+    ).toHaveLength(3)
+    expect(html).not.toContain('Head entry hash')
+  })
 
-  it.each(FORMATS)('keeps the exhibit tag on one line in a %s', (_kind, options) => {
-    const html = captureReport({}, options)
+  it('names the Manifest file as hash-chained and no more', () => {
+    const html = captureReport({})
+    const row = html.match(
+      /<div class="field-label">Manifest file<\/div>\s*<div class="field-value">(.*?)<\/div>/s
+    )?.[1]
+    expect(row).toBe('<code>manifest.jsonl</code> (hash-chained)')
+    expect(html).not.toContain('append-only')
+  })
+
+  it('says whose root is enclosed in step 6', () => {
+    expect(words(captureReport({}))).toContain(
+      'the self-signed root shipped as tsa-root.pem . It is the root of the authority configured ' +
+        'when the package was built, so a token from another authority does not chain to it and needs that ' +
+        "authority's own root. The file is a convenience copy, not an independent anchor:"
+    )
+  })
+
+  it('keeps the exhibit tag on one line', () => {
+    const html = captureReport({})
     expect(html).toContain('<span class="exhibit-tag">Exhibit 1</span>')
     const style = html.slice(html.indexOf('<style>'), html.indexOf('</style>'))
     expect(style).toMatch(/\.exhibit-tag \{[^}]*white-space: nowrap;/)
@@ -1888,7 +2171,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
       ],
       ['Changed since capture', 'A stored file no longer matches the hash recorded for it.'],
       [
-        'Chain broken',
+        'Chain check failed',
         'The Manifest chain did not verify, or the check found no entry in it that matches this ' +
           'exhibit. This does not say whether the bytes changed.'
       ],

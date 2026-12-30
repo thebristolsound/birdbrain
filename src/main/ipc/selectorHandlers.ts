@@ -25,6 +25,9 @@ function refuseInvalidRegex(pattern: string, isRegex: boolean | undefined): void
 
 export interface SelectorPorts {
   dialog: SaveDialog
+  // Permits reveal, and never open, for a CSV this process has just written: its titles and
+  // addresses come from captured pages, and the app offers no way to open it.
+  rememberRevealOnly(filePath: string): void
   selectorLifecycle: Pick<
     SelectorLifecycle,
     'createSelector' | 'bulkCreateSelectors' | 'updateSelector' | 'rescanSelector'
@@ -49,6 +52,7 @@ type SelectorChannel =
 
 export function selectorHandlers({
   dialog,
+  rememberRevealOnly,
   selectorLifecycle,
   sessionService
 }: SelectorPorts): IpcHandlers<SelectorChannel> {
@@ -127,6 +131,7 @@ export function selectorHandlers({
       })
       if (canceled || !filePath) return { exported: false }
       writeFileSync(filePath, csv, 'utf-8')
+      rememberRevealOnly(filePath)
       return { exported: true, path: filePath }
     }
   }

@@ -4,7 +4,7 @@
 // other capture — strip before frames, attach only after ingest material is
 // collected, release the page-side latch once the frames are in (#1002) and
 // when the bracket settles, on the failure path too.
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import type {
   ActiveSelectorsResult,
   CaptureServerStatus,
@@ -14,6 +14,7 @@ import type {
 } from '@shared/schemas'
 import type { PopupPageStatus, SelectionActionResponse } from '@extension/messages'
 import { plainTextToNoteDoc } from '@shared/noteDoc'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import { SELECTION_QUOTE_MAX_LENGTH } from '@shared/selectionKind'
 
 vi.mock('@extension/utils/api', () => ({
@@ -189,6 +190,7 @@ beforeAll(async () => {
     },
     tabs: {
       onRemoved: { addListener: () => {} },
+      onActivated: { addListener: () => {}, removeListener: () => {} },
       onUpdated: {
         addListener: (fn: TabUpdatedListener) => tabUpdatedListeners.add(fn),
         removeListener: (fn: TabUpdatedListener) => tabUpdatedListeners.delete(fn)
@@ -232,7 +234,8 @@ beforeAll(async () => {
     action: {
       setIcon: () => Promise.resolve(),
       setBadgeText: () => {},
-      setBadgeBackgroundColor: () => {}
+      setBadgeBackgroundColor: () => {},
+      setTitle: () => {}
     },
     contextMenus: {
       create: () => {},
@@ -270,7 +273,7 @@ beforeEach(() => {
   vi.mocked(createNoteOnUrl).mockClear()
 })
 
-describe('SELECTION_ACTION: selector (R8, one click)', () => {
+describe('SELECTION_ACTION: selector (R8, after the confirm step)', () => {
   it('creates the selector exactly like the context-menu path and re-scans', async () => {
     const response = (await dispatchWithResponse({
       type: 'SELECTION_ACTION',
@@ -526,7 +529,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 
     expect(response).toEqual({
       ok: false,
-      error: 'The page navigated while it was being captured; nothing was attached'
+      error: 'Nothing attached: the page navigated during capture.'
     })
     expect(vi.mocked(applyTagToUrl)).not.toHaveBeenCalled()
     expect(vi.mocked(createNoteOnUrl)).not.toHaveBeenCalled()
@@ -548,7 +551,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 
     expect(response).toEqual({
       ok: false,
-      error: 'The page navigated while it was being captured; nothing was attached'
+      error: 'Nothing attached: the page navigated during capture.'
     })
     expect(vi.mocked(applyTagToUrl)).not.toHaveBeenCalled()
     expect(events).toContain('RELEASE_CAPTURE_UI')
@@ -587,7 +590,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 
     expect(response).toEqual({
       ok: false,
-      error: 'The page navigated while it was being captured; nothing was attached'
+      error: 'Nothing attached: the page navigated during capture.'
     })
     expect(vi.mocked(createNoteOnUrl)).not.toHaveBeenCalled()
     expect(events).toContain('RELEASE_CAPTURE_UI')
@@ -610,7 +613,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 
     expect(response).toEqual({
       ok: false,
-      error: 'The page navigated while it was being captured; nothing was attached'
+      error: 'Nothing attached: the page navigated during capture.'
     })
     expect(vi.mocked(applyTagToUrl)).not.toHaveBeenCalled()
   })
@@ -855,7 +858,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 
     expect(response).toEqual({
       ok: false,
-      error: 'Failed to apply tag — the page was captured, but nothing was attached to it',
+      error: 'Failed to apply tag. The page was captured.',
       captureId: 'cap-stored'
     })
     vi.mocked(lookupCaptureByUrl).mockRejectedValueOnce(new Error('offline'))
@@ -885,8 +888,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 
     expect(response).toEqual({
       ok: false,
-      error:
-        "Failed to apply tag — the case already held this page's capture; nothing was attached to it",
+      error: 'Failed to apply tag. The Case already held a Capture of this page.',
       captureId: 'cap-old'
     })
     const status = (await dispatchWithResponse({
@@ -914,8 +916,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 
     expect(response).toEqual({
       ok: false,
-      error:
-        'Failed to apply tag — a capture of this page exists in the case, but nothing was attached to it',
+      error: 'Failed to apply tag. The Case holds a Capture of this page.',
       captureId: 'cap-unknown'
     })
     const status = (await dispatchWithResponse({
@@ -955,11 +956,86 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
       text: 'evil@example.com'
     })) as SelectionActionResponse
 
-    expect(response).toEqual({ ok: false, error: 'URL excluded by pattern: example.test' })
+    expect(response).toEqual({
+      ok: false,
+      error: 'Nothing attached: ignored by your rule example.test'
+    })
     expect(events).not.toContain('saveAsMHTML')
     expect(vi.mocked(applyTagToUrl)).not.toHaveBeenCalled()
 
     await activateStatus(STATUS)
+  })
+
+  it('names the rule when the app itself refuses the page', async () => {
+    vi.mocked(applyTagToUrl).mockRejectedValueOnce({
+      status: 403,
+      detail: 'Ignored by your rule example.test'
+    })
+
+    expect(
+      await dispatchWithResponse({
+        type: 'SELECTION_ACTION',
+        action: 'tag',
+        text: 'evil@example.com'
+      })
+    ).toEqual({ ok: false, error: 'Nothing attached: ignored by your rule example.test' })
+  })
+
+  it.each(['Forbidden', 'URL blocked by ignored pattern'])(
+    "passes the app's other words for a 403 through unchanged: %s",
+    async (detail) => {
+      vi.mocked(applyTagToUrl).mockRejectedValueOnce({ status: 403, detail })
+
+      expect(
+        await dispatchWithResponse({
+          type: 'SELECTION_ACTION',
+          action: 'tag',
+          text: 'evil@example.com'
+        })
+      ).toEqual({ ok: false, error: `Nothing attached: ${detail}` })
+    }
+  )
+
+  it.each([
+    { action: 'tag', endpoint: applyTagToUrl },
+    { action: 'selector', endpoint: createSelector }
+  ])('says the app cannot be reached when a $action gets no answer', async (row) => {
+    vi.mocked(row.endpoint).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    expect(
+      await dispatchWithResponse({
+        type: 'SELECTION_ACTION',
+        action: row.action,
+        text: 'evil@example.com'
+      })
+    ).toEqual({ ok: false, error: "Can't reach the Birdbrain app. Is it running?" })
+  })
+
+  it('refuses a page on the built-in list without capturing anything', async () => {
+    expect(
+      await dispatchWithResponse(
+        { type: 'SELECTION_ACTION', action: 'tag', text: 'evil@example.com' },
+        { ...TAB, url: 'http://localhost:19845/' }
+      )
+    ).toEqual({ ok: false, error: "Nothing attached: this page can't be captured." })
+    expect(events).not.toContain('saveAsMHTML')
+    expect(vi.mocked(applyTagToUrl)).not.toHaveBeenCalled()
+  })
+
+  it("sends nothing when Birdbrain's own controls cannot be cleared from the page", async () => {
+    fullPageResponse = { error: 'detached host', suppressionFailed: true }
+
+    expect(
+      await dispatchWithResponse({
+        type: 'SELECTION_ACTION',
+        action: 'tag',
+        text: 'evil@example.com'
+      })
+    ).toEqual({
+      ok: false,
+      error: 'Nothing attached: Birdbrain could not clear its own controls from the page.'
+    })
+    expect(vi.mocked(applyTagToUrl)).not.toHaveBeenCalled()
   })
 })
 
@@ -969,7 +1045,7 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
 describe('SELECTION_ACTION: one capture per tab (#963)', () => {
   // Its own tab: a manual capture here stamps the tab's page status.
   const TAB_963 = { ...TAB, id: 63 }
-  const RUNNING = 'A capture of this page was already running; nothing was attached'
+  const RUNNING = 'Nothing attached: a capture, Tag or Quote in this tab is already running.'
   const tag = { type: 'SELECTION_ACTION', action: 'tag', text: 'evil@example.com' }
   const quote = {
     type: 'SELECTION_ACTION',
@@ -1068,10 +1144,10 @@ describe('SELECTION_ACTION: one capture per tab (#963)', () => {
     expect(vi.mocked(createNoteOnUrl)).not.toHaveBeenCalled()
   })
 
-  // The card's Recapture is the one manual route whose notice the card itself
+  // The card's Capture again is the one manual route whose notice the card itself
   // carries: a `skipped` toast would draw into the card's host, and the card
   // closes that host when its action is acknowledged.
-  it("answers the capture card's Recapture with the refusal while a Tag attaches to a stored capture", async () => {
+  it("answers the capture card's Capture again with the refusal while a Tag attaches to a stored capture", async () => {
     const TAB_CARD = { ...TAB, id: 65 }
     const recapture = {
       type: 'CAPTURE_CARD_ACTION',
@@ -1095,7 +1171,7 @@ describe('SELECTION_ACTION: one capture per tab (#963)', () => {
 
     expect(await dispatchWithResponse(recapture, TAB_CARD)).toEqual({
       ok: false,
-      error: 'Not captured — a capture of this page is already running'
+      error: 'Not captured: a capture, Tag or Quote in this tab is already running.'
     })
     await flush()
     expect(events).not.toContain('UPDATE_CAPTURE_TOAST')
@@ -1110,6 +1186,24 @@ describe('SELECTION_ACTION: one capture per tab (#963)', () => {
     await flush()
     expect(events).toContain('PREPARE_FOR_CAPTURE')
     expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(2)
+  })
+
+  it("refuses the capture card's Capture again on a page an ignore rule now covers", async () => {
+    const TAB_IGNORED = { ...TAB, id: 66 }
+    vi.mocked(sendMhtmlCapture).mockResolvedValue(UPLOAD_RESULT)
+    await dispatchWithResponse({ ...manualCapture, tabId: TAB_IGNORED.id }, TAB_IGNORED)
+    await flush()
+    await activateStatus({ ...STATUS, effectiveIgnoredUrlPatterns: ['example.test'] })
+
+    expect(
+      await dispatchWithResponse(
+        { type: 'CAPTURE_CARD_ACTION', captureId: 'cap-manual', action: 'recapture' },
+        TAB_IGNORED
+      )
+    ).toEqual({ ok: false, error: "This page can't be captured." })
+    expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(1)
+
+    await activateStatus(STATUS)
   })
 
   it('frees the tab when the Tag fails, so the next capture runs', async () => {
@@ -1175,5 +1269,46 @@ describe('SELECTION_ACTION: state gating', () => {
 
     expect(response).toEqual({ ok: false, error: 'Nothing selected' })
     expect(vi.mocked(lookupCaptureByUrl)).not.toHaveBeenCalled()
+  })
+})
+describe('SELECTION_ACTION: no Operator name saved (#2748)', () => {
+  const select = (action: 'selector' | 'tag' | 'quote'): Promise<unknown> =>
+    dispatchWithResponse({
+      type: 'SELECTION_ACTION',
+      action,
+      text: 'evil@example.com',
+      rawText: 'evil@example.com'
+    })
+
+  beforeEach(() => activateStatus({ ...STATUS, operatorNameSaved: false }))
+  afterEach(() => activateStatus(STATUS))
+
+  it.each(['tag', 'quote'] as const)(
+    'refuses a %s on a page the Case does not hold, before the page is touched',
+    async (action) => {
+      events.length = 0
+      expect(await select(action)).toEqual({ ok: false, error: NO_OPERATOR_NAME })
+      expect(events).toEqual(['lookup'])
+    }
+  )
+
+  it.each([
+    ['tag', applyTagToUrl],
+    ['quote', createNoteOnUrl]
+  ] as const)('attaches a %s to a page the Case already holds', async (action, attach) => {
+    vi.mocked(lookupCaptureByUrl).mockResolvedValueOnce(LOOKUP_HIT)
+    expect(await select(action)).toMatchObject({ ok: true })
+    expect(vi.mocked(attach)).toHaveBeenCalledOnce()
+    expect(events).not.toContain('PREPARE_FOR_CAPTURE')
+  })
+
+  it('creates a Selector', async () => {
+    expect(await select('selector')).toMatchObject({ ok: true, detail: 'Selector created' })
+  })
+
+  it('captures and tags when the app does not send the field', async () => {
+    await activateStatus(STATUS)
+    expect(await select('tag')).toMatchObject({ ok: true, captured: true })
+    expect(events).toContain('saveAsMHTML')
   })
 })

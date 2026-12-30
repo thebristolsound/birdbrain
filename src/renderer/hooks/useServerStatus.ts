@@ -5,14 +5,15 @@ import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
-import { invalidateNoteQueries } from '@renderer/lib/api/notes'
+import { invalidateNoteQueries, invalidateNotesOfDeletedCaptures } from '@renderer/lib/api/notes'
 import { followPairing } from '@renderer/lib/api/pairing'
-import { sessionQueryOptions } from '@renderer/lib/api/session'
+import { sessionQueryOptions, takeOpenedHere } from '@renderer/lib/api/session'
 import {
   followLaunchedBrowserPopOut,
   followLaunchedBrowserStatus
 } from '@renderer/lib/api/launchedBrowser'
-import { followWaitingJobs } from '@renderer/lib/api/recapture'
+import { followBatchEnds, followWaitingJobs } from '@renderer/lib/api/recapture'
+import { announceBatchEnd } from '@renderer/components/status/announceBatchEnd'
 import { router } from '@renderer/router'
 import { followDeepLink } from '@renderer/lib/deepLink'
 import type { Capture } from '@shared/types'
@@ -63,6 +64,9 @@ export function useServerStatus() {
       const { sessionActive: wasActive, setSessionActive, setActiveCaseId } = useAppStore.getState()
       setSessionActive(state.sessionActive)
       setActiveCaseId(state.activeCaseId ?? null)
+      // The Case screen's own activation comes back here too. An Operator who has left that Case
+      // by then, for the dashboard or another Case, stays where they went.
+      if (state.activeCaseId && takeOpenedHere(state.activeCaseId)) return
       // A stop still names its Case. Following it would pull an Operator who stopped the
       // Capture Session from the dashboard or Settings into that Case.
       if (wasActive && !state.sessionActive) return
@@ -84,6 +88,7 @@ export function useServerStatus() {
     const unsubPopOut = followLaunchedBrowserPopOut(queryClient)
     const unsubPairing = followPairing(queryClient)
     const unsubWaitingJobs = followWaitingJobs(queryClient)
+    const unsubBatchEnds = followBatchEnds(queryClient, announceBatchEnd)
 
     const unsubCapture = window.birdbrain.onCaptureActivity((event) => {
       useAppStore.getState().addCaptureEvent(event)
@@ -133,6 +138,8 @@ export function useServerStatus() {
       // three keys above had already moved.
       queryClient.invalidateQueries({ queryKey: queryKeys.selectorCaptureMatrix(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
+      // The dashboard's feed counts each Capture's matches (#675).
+      queryClient.invalidateQueries({ queryKey: queryKeys.recentActivityAll })
     })
 
     // A Shared Case moved in the main process (#1810, #1881): a join made a
@@ -154,8 +161,10 @@ export function useServerStatus() {
       queryClient.invalidateQueries({ queryKey: queryKeys.sharingSyncState(caseId) })
       // An open Capture shows the members' annotations the round brought, as its report prints them.
       refetchAnnotationsAfterSync(queryClient)
-      // The notes list is not refetched: a Capture's quick note is its newest note, so a member's
-      // would take the place of one being typed, unsaved (#2540).
+      // A member's note that is open follows its author's edits (#2771). The note being typed is
+      // always this installation's own, and a round never takes its place (#2540). A round can bring
+      // a Capture's deletion too, so who deleted it is read with the notes.
+      invalidateNotesOfDeletedCaptures(queryClient, caseId)
     })
 
     // Deep links (birdbrain://) from the extension popup route the window here. The one the window
@@ -172,6 +181,7 @@ export function useServerStatus() {
       unsubPopOut()
       unsubPairing()
       unsubWaitingJobs()
+      unsubBatchEnds()
       unsubCapture()
       unsubNewCapture()
       unsubExtensionAttach()

@@ -31,6 +31,33 @@ export const personaCookiesQueryOptions = (personaId: string) =>
     queryFn: () => birdbrain.persona.describe(personaId)
   })
 
+// The sign-ins whose Persona the open database has no row for (#2637). A restore refetches every
+// query, so one whose Persona came back leaves the list then.
+export const keptSignInsQueryOptions = queryOptions({
+  queryKey: queryKeys.keptSignIns,
+  queryFn: () => birdbrain.persona.keptSignIns()
+})
+
+// Clears one of them. Main's two refusals for a running browser, which change nothing, resolve to
+// 'browser-in-use', so that the confirmation says it and the app's failure toast is left to every
+// other error. The list is read again even after a failure: part of the sign-in may be gone, or
+// its Persona may be back.
+export function useClearKeptSignIn() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (personaId: string): Promise<'cleared' | 'browser-in-use'> =>
+      birdbrain.persona.clearKeptSignIn(personaId).then(
+        () => 'cleared',
+        (err: unknown) => {
+          if (refusalCode(err, 'persona:clearKeptSignIn') === undefined) throw err
+          return 'browser-in-use'
+        }
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.keptSignIns }),
+    meta: { action: 'clear the kept sign-in' }
+  })
+}
+
 export function usePersonasMutations() {
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.personas })

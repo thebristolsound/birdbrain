@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { Camera, Crosshair, Plus, StickyNote, Tag, type LucideIcon } from 'lucide-react'
+import { Camera, Crosshair, FileText, Plus, StickyNote, Tag, type LucideIcon } from 'lucide-react'
 import type { MentionTargetType } from '@shared/noteDoc'
 import {
   MENTION_SCOPE_LABEL,
@@ -10,6 +10,7 @@ import {
 
 const ICONS: Record<MentionTargetType, LucideIcon> = {
   capture: Camera,
+  exhibit: FileText,
   note: StickyNote,
   selector: Crosshair,
   tag: Tag

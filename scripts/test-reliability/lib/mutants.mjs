@@ -44,7 +44,9 @@ const callOf = (expression) => {
 export const findMutants = ({ path, text, lines }) => {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path))
   const mutants = []
-  const add = (node, replacement, operator) => {
+  const lineAt = (offset) => source.getLineAndCharacterOfPosition(offset).line + 1
+  // `whole` is the expression the edit changes, when that is more than the text it replaces.
+  const add = (node, replacement, operator, whole = node) => {
     const start = node.getStart(source)
     const position = source.getLineAndCharacterOfPosition(start)
     const line = position.line + 1
@@ -52,6 +54,8 @@ export const findMutants = ({ path, text, lines }) => {
     mutants.push({
       path,
       line,
+      from: lineAt(whole.getStart(source)),
+      to: lineAt(whole.getEnd()),
       column: position.character + 1,
       start,
       end: node.getEnd(),
@@ -67,7 +71,7 @@ export const findMutants = ({ path, text, lines }) => {
       const concatenation =
         node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
         (isStringish(node.left) || isStringish(node.right))
-      if (swap && !concatenation) add(node.operatorToken, swap, 'operator')
+      if (swap && !concatenation) add(node.operatorToken, swap, 'operator', node)
     } else if (
       (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) &&
       !ts.isLiteralTypeNode(node.parent)

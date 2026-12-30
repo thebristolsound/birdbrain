@@ -23,8 +23,9 @@ export type MethodRecordFacts = Pick<
 /** A Capture Method's recording, once nothing more is recorded into it. */
 export interface Recording {
   /**
-   * Waits for the body fetches still out, under the method's own bound, then collects. Rejects
-   * with the method's own error when the bound runs out or the recording overflowed. Returns the
+   * Waits for the body fetches still out, under the method's own bound, then collects. When the
+   * bound runs out, a background render collects what arrived, and a launched browser's recording
+   * rejects. Rejects with the method's own error, also when the recording overflowed. Returns the
    * collector's counts as they are, with the method's facts.
    */
   collect(): Promise<CollectedExchanges & { methodFacts: MethodRecordFacts }>
@@ -108,9 +109,9 @@ const TransactionRecordPartSchema = CaptureInventorySchema.shape.transactionReco
 
 /**
  * The end phases of a Transaction Record: the collection, the writer, the inventory part, then
- * Bound TLS Details. Never throws. A phase that fails or outlasts the method's bound, or a field
- * the strict schema refuses, records the Transaction Record absent as `failed` with the error as
- * it was thrown, and the Capture still stores (open question E).
+ * Bound TLS Details. Never throws. A phase that rejects, as the method's bound on it can make it
+ * do, or a field the strict schema refuses, records the Transaction Record absent as `failed` with
+ * the error as it was thrown, and the Capture still stores (open question E).
  */
 export async function finishRecord({
   collect,

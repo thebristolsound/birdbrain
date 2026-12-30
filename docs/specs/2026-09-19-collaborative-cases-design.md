@@ -264,10 +264,16 @@ carries neither the deleted Capture nor a note's link to it: the export writes t
 every archive before schema version 41 did, so a release at schema version 40 still imports the
 archive. The import clears any link to a Capture the archive does not carry, so no
 imported note's link names a Capture of another Case or one that no copy holds or records. The
-note's anchor and Mentions are only remapped, as before schema version 41, and can still name a
-Capture that no copy holds or records. In a Case nobody shared, deleting a Capture removes the rows
-on it and clears the links of that Case's notes, as before; a note of a Shared Case that links to it
-from another Case keeps its link.
+note's anchor and Mentions keep a target the archive does not carry, under a new id the import gives
+it, so they show it as missing and never name a row of another Case (#690). The exception is a
+Capture whose row was deleted in Settings > Database: the archive still carries its Exhibit, so the
+anchor and Mentions take the id the import gives that Exhibit. A Withheld from analysis flag takes
+the same id as the notes in both cases, so it still covers them (#1827). The Exhibit's id is one no
+other Case holds at the import. While this copy holds that Exhibit, no later import brings a Capture
+under its id: the import looks for a Capture's id among the Exhibits as well as the Captures, so an
+archive of the same Case from before Birdbrain recorded Exhibits brings the Capture under a new id.
+In a Case nobody shared, deleting a Capture removes the rows on it and clears the links of that
+Case's notes, as before; a note of a Shared Case that links to it from another Case keeps its link.
 
 **Rows written before signing** (rulings of 21 and 22 October 2026, #1910). A row this copy wrote
 before it signed rows on write has no signature, so no session offers it, and nothing records who

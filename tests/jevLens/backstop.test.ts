@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
@@ -77,6 +78,37 @@ describe('parseIncludeList', () => {
   it('matches the trusted-time wording registered on 2026-12-29', () => {
     const entries: Entry[] = loadIncludeList()
     expect(matchEntry(entries, 'src/shared/trustedTimeDisclosure.ts')?.tier).toBe('blocking')
+  })
+
+  it('matches the Operator statement registered on 2026-12-30', () => {
+    const entries: Entry[] = loadIncludeList()
+    expect(matchEntry(entries, 'src/shared/operatorStatement.ts')?.tier).toBe('blocking')
+  })
+
+  it('matches the encryption choice of the Export dialog registered on 2026-12-30', () => {
+    const entries: Entry[] = loadIncludeList()
+    const path = 'src/renderer/components/export/ArchiveEncryption.tsx'
+    expect(matchEntry(entries, path)?.tier).toBe('blocking')
+  })
+
+  it('marks both stored-page viewers blocking', () => {
+    const entries: Entry[] = loadIncludeList()
+    const tierOf = (path: string) => matchEntry(entries, path)?.tier
+    expect(tierOf('src/renderer/components/captures/MhtmlViewer.tsx')).toBe('blocking')
+    expect(tierOf('src/renderer/components/captures/LegacyHtmlViewer.tsx')).toBe('blocking')
+  })
+
+  it('names only paths and globs that match a tracked file', () => {
+    const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+    const entries: Entry[] = loadIncludeList()
+    expect(entries.length).toBeGreaterThan(0)
+    const stale = entries.filter(({ path }) => {
+      const glob = globToRegExp(path)
+      return !tracked.some((file) => glob.test(file))
+    })
+    expect(stale.map((e) => e.path)).toEqual([])
   })
 
   it('records the two carve-outs left off the include list on the exclusion list', () => {

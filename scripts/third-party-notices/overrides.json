@@ -4,6 +4,11 @@
       "note": "The published package carries no licence file. This text is the LICENSE file its source repository (https://github.com/electron/extract-zip) added when the project moved from BSD-2-Clause to MIT.",
       "texts": ["electron-extract-zip-LICENSE.txt"]
     },
+    "@fontsource-variable/inter": {
+      "note": "The package's licence file dates the Inter copyright 2020. The font files in the package carry a notice dated 2016, as does the licence file of the Inter source repository (https://github.com/rsms/inter); the notice from the font files follows the licence.",
+      "append": true,
+      "texts": ["inter-copyright.txt"]
+    },
     "@hono/zod-validator": {
       "note": "Neither the published package nor its source repository (https://github.com/honojs/middleware) carries a licence file. The package declares the MIT License and names Yusuke Wada as its author; the standard MIT License text follows.",
       "texts": ["MIT.txt"]
@@ -76,10 +81,6 @@
       "note": "Neither the published package nor its source repository (https://github.com/develar/lazy-val) carries a licence file. The package declares the MIT License and names Vladimir Krivosheev as its author; the standard MIT License text follows.",
       "texts": ["MIT.txt"]
     },
-    "qrcode-generator": {
-      "note": "The published 2.0.4 package carries no licence file. This text is the LICENSE file from its source repository at the commit recorded in the package's npm gitHead (https://github.com/kazuhikoarase/qrcode-generator/blob/83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8/LICENSE).",
-      "texts": ["qrcode-generator-LICENSE.txt"]
-    },
     "react-remove-scroll-bar": {
       "note": "The published package carries no licence file. This text is the LICENSE file from its source repository (https://github.com/theKashey/react-remove-scroll-bar), without the email address that follows the author's name in the copyright line.",
       "texts": ["react-remove-scroll-bar-LICENSE.txt"]
@@ -91,6 +92,20 @@
     "type-fest": {
       "note": "The published 2.19.0 package carries no licence file. It is dual-licensed MIT OR CC0-1.0; these are the license-mit and license-cc0 files from its source repository at the commit recorded in the package's npm gitHead (https://github.com/sindresorhus/type-fest/tree/d07df21f8b79e35ad8411cb9ceb8b5cb8f40f9d4), without the email address that follows the author's name in the copyright line.",
       "texts": ["type-fest-license-mit.txt", "type-fest-license-cc0.txt"]
+    },
+    "unpdf": {
+      "note": "The package's licence file covers its own code. It also carries a build of PDF.js and the decoders built into it, whose licence texts sit in a folder of the package; they follow.",
+      "append": true,
+      "packageFiles": [
+        "dist/licenses/LICENSE_PDFJS",
+        "dist/licenses/LICENSE_BROTLI",
+        "dist/licenses/LICENSE_JBIG2",
+        "dist/licenses/LICENSE_PDFJS_JBIG2",
+        "dist/licenses/LICENSE_OPENJPEG",
+        "dist/licenses/LICENSE_PDFJS_OPENJPEG",
+        "dist/licenses/LICENSE_QCMS",
+        "dist/licenses/LICENSE_PDFJS_QCMS"
+      ]
     },
     "warcio": {
       "note": "The package declares Apache-2.0, and its licence file carries the MIT text under \"Copyright (c) 2020, Webrecorder Software\". The two disagree, so Birdbrain takes the package under both: the MIT text the package ships, and the Apache License 2.0 text it declares, which follows.",

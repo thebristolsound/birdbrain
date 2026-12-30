@@ -2,29 +2,36 @@ import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { ArrowRight, Camera, PanelRight, Trash2, TriangleAlert } from 'lucide-react'
-import type { Note, Tag } from '@shared/types'
+import type { Note, NoteTag } from '@shared/types'
 import type { MentionTargetType } from '@shared/noteDoc'
 import { captureDeletionsQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
 import { choosePin } from '@renderer/components/captures/annotation/openPin'
 import { useAppStore } from '@renderer/stores/appStore'
 import { ReadFailed, failedRead } from '@renderer/components/ui'
 import { NoteEditor } from '@renderer/components/notes/NoteEditor'
-import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
+import {
+  useFollowedNote,
+  useNoteEditor,
+  useNoteEditorState
+} from '@renderer/components/notes/useNoteEditor'
+import { NoteAuthorName } from '@renderer/components/notes/NoteAuthorName'
 import { useNoteAutosave } from '@renderer/components/notes/useNoteAutosave'
 import {
   deletedCaptureNotices,
   editorMentions,
+  isReadOnlyNote,
   noteAge,
   noteMentions
 } from '@renderer/components/notes/notesWorkspaceModel'
 import { useNoteCaptureLink } from '@renderer/components/notes/useNoteCaptureLink'
 import { useMentionResolver } from '@renderer/components/notes/mention/useMentionSources'
 import {
+  mentionKindName,
   mentionRoute,
   mentionSelection,
   noteLabel
 } from '@renderer/components/notes/mention/mentionModel'
-import { TagBadge } from '@renderer/components/tags/TagBadge'
+import { NoteTagRow } from '@renderer/components/notes/NoteTagRow'
 import { PinNumber } from '@renderer/components/notes/PinNumber'
 import { pinCaptureName } from '@shared/pinNoteLabel'
 
@@ -33,7 +40,7 @@ export interface NoteWorkspaceDetailProps {
   clearDeleteRequest?: () => void
   note: Note
   notes: Note[]
-  noteTagsRead: UseQueryResult<Record<string, Tag[]>>
+  noteTagsRead: UseQueryResult<Record<string, NoteTag[]>>
   flushRef: MutableRefObject<(() => Promise<boolean>) | null>
   onDelete: (id: string) => Promise<void>
 }
@@ -52,8 +59,7 @@ export function NoteWorkspaceDetail({
     note,
     update.mutateAsync
   )
-  // Another member's pin note is theirs: shown here, written only by them (#2540).
-  const readOnly = note.pin?.readOnly === true
+  const readOnly = isReadOnlyNote(note)
   const editor = useNoteEditor({
     caseId: note.caseId,
     noteId: note.id,
@@ -63,13 +69,12 @@ export function NoteWorkspaceDetail({
     onChange: changeBody,
     testId: 'note-body-input'
   })
+  useFollowedNote(editor, note, readOnly)
   const deletionsRead = useQuery(captureDeletionsQueryOptions(note.caseId))
   const deletions = deletionsRead.data
   // The notice stays, in its form for a deletion nobody recorded, so the failure shows under it.
   const deletionsFailure = failedRead(['who deleted the Capture and when', deletionsRead])
   const noteTagsFailure = failedRead(["the note's tags", noteTagsRead])
-  // A pin's own copy is no Note, and a Note of another author can hold its id.
-  const tags = note.pin?.copy ? [] : (noteTagsRead.data?.[note.id] ?? [])
   const navigate = useNavigate()
   const resolve = useMentionResolver(note.caseId)
   const captureLink = useNoteCaptureLink(note, resolve)
@@ -95,6 +100,7 @@ export function NoteWorkspaceDetail({
     const selection = mentionSelection(type)
     if (selection === 'capture') store.setSelectedCaptureId(id)
     else if (selection === 'note') store.setSelectedNoteId(id)
+    else if (selection === 'exhibit') store.openFileExhibit(id)
     else store.setSelectedSignalId(id)
     void navigate({ to: mentionRoute(type), params: { caseId: note.caseId } })
   }
@@ -133,13 +139,14 @@ export function NoteWorkspaceDetail({
       aria-label="Note workspace"
     >
       <header className="border-b border-border px-7 pb-3 pt-5">
-        {note.pin ? (
-          // A pin's Note has no title of its own; it is named by its pin and Capture.
+        {note.pin || readOnly ? (
+          // A pin's Note has no title of its own; it is named by its pin and Capture. A member's
+          // note has one, which only its author can change (#2771).
           <h1
             data-testid="note-title"
             className="font-display text-[22px] font-extrabold tracking-tight text-text-primary"
           >
-            {noteLabel(note)}
+            {noteLabel(note, 'Untitled note')}
           </h1>
         ) : (
           <input
@@ -153,6 +160,7 @@ export function NoteWorkspaceDetail({
           />
         )}
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text-faint">
+          {note.author ? <NoteAuthorName author={note.author} /> : null}
           <span>{noteAge(note.createdAt)}</span>
           {captureLink === 'deleted' ? (
             <span
@@ -215,19 +223,15 @@ export function NoteWorkspaceDetail({
             </button>
           )}
         </div>
-        {tags.length > 0 ? (
-          <ul
-            aria-label="Note tags"
-            data-testid="note-tags"
-            className="mt-2 flex flex-wrap items-center gap-1"
-          >
-            {tags.map((tag) => (
-              <li key={tag.id} className="flex">
-                <TagBadge tag={tag} />
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {/* A pin's own copy is no Note, and a Note of another author can hold its id. */}
+        {note.pin?.copy ? null : (
+          <NoteTagRow
+            note={note}
+            tags={noteTagsRead.data ? (noteTagsRead.data[note.id] ?? []) : undefined}
+            resolve={resolve}
+            onOpenTag={(id) => void openTarget('tag', id)}
+          />
+        )}
         {noteTagsFailure ? <ReadFailed {...noteTagsFailure} compact className="mt-2" /> : null}
       </header>
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -284,7 +288,7 @@ export function NoteWorkspaceDetail({
             editor={editor}
             showToolbar={!readOnly}
             workspace
-            placeholder="Start writing — type @ to link captures and notes, # for selectors and tags."
+            placeholder="Start writing — type @ to link captures, notes and files, # for selectors and tags."
             minHeightClass="min-h-64"
             onBlur={() => void flush()}
             selectionActions={{
@@ -318,7 +322,7 @@ export function NoteWorkspaceDetail({
                     >
                       {target.label || m.label}{' '}
                       <span className="text-text-faint">
-                        · {target.status === 'missing' ? 'Deleted' : m.targetType}
+                        · {target.status === 'missing' ? 'Deleted' : mentionKindName(m.targetType)}
                       </span>
                     </button>
                   )
@@ -355,13 +359,13 @@ export function NoteWorkspaceDetail({
       </div>
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-7 py-2 text-[10px] text-text-faint">
         <span>
-          <kbd className="rounded border border-border px-1 font-mono">@</kbd> links captures &amp;
-          notes · <kbd className="rounded border border-border px-1 font-mono">#</kbd> selectors
-          &amp; tags
+          <kbd className="rounded border border-border px-1 font-mono">@</kbd> links captures, notes
+          &amp; files · <kbd className="rounded border border-border px-1 font-mono">#</kbd>{' '}
+          selectors &amp; tags
         </span>
         <span role="status">
           {state === 'saved'
-            ? `Saved ${noteAge(savedAt)}`
+            ? `Saved ${noteAge(readOnly ? note.updatedAt : savedAt)}`
             : state === 'saving'
               ? 'Saving…'
               : state === 'error'

@@ -33,10 +33,10 @@
  *    has nothing to say returns null and is dropped, including from contents.
  */
 
+import { randomBytes } from 'crypto'
 import type {
   BoundTlsAbsence,
   Capture,
-  DerivedFileVerification,
   ExhibitVerification,
   ExportOptions,
   ExportPreflight,
@@ -49,9 +49,10 @@ import type {
   WaybackRef
 } from '@shared/types'
 import { LAUNCHED_CAPTURE_METHODS } from '@shared/types'
+import type { SCREENSHOT_ABSENCE_REASONS } from '@shared/types'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
-import type { TrustedTimeResult } from '@shared/verify'
+import type { EntryTimeLimit, TrustedTimeResult } from '@shared/verify'
 import {
   PIN_NUMBER_COLOR,
   PIN_NUMBER_DISTANCE,
@@ -59,17 +60,26 @@ import {
   PIN_OUTLINE_PATH
 } from '@shared/pinMarker'
 import { recordedHttpStatus } from '@shared/httpStatus'
-import { formatSnapshotDelta } from '@shared/wayback'
+import {
+  OPERATOR_STATEMENT_TITLE,
+  operatorAttribution,
+  operatorLine,
+  operatorStatement
+} from '@shared/operatorStatement'
+import { formatSnapshotDelta, isSnapshotOfUrl } from '@shared/wayback'
 import type { DrawnByAuthor, ExhibitAnnotations } from '@main/services/reportAnnotations'
+import type { DocumentPart } from '@main/services/packageFile'
 import { KEY_COMPARISON, sentenceStart, stepRef } from '@main/services/verifyProcedure'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
   LINEAGE_DIRECTORY,
   TIMESTAMP_PACKAGE_DIRECTORY
 } from '../../packages/evidence-package-layout/index'
+import type { PackageFile } from '../../packages/evidence-package-contents/index'
 import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
+  timeLimitStatement,
   trustedTimeAttestingParty,
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
@@ -137,6 +147,12 @@ export interface CaptureEngineFacts {
   // The entry, or for a Duplicate the entry it copies, was taken in a browser Birdbrain launched:
   // no Image Source Pinning ran, and the record keeps no body the browser returned as text.
   launchedBrowser?: true
+  // The same for one taken through the Companion (#2380): no Image Source Pinning ran, and no
+  // network recording did.
+  throughCompanion?: true
+  // A Duplicate whose source the entries given do not hold, and whose own entry fits only a copy
+  // of a `companion` Capture. The report says neither that pinning ran nor that it did not.
+  sourceNotRead?: true
 }
 
 const LAUNCHED_METHODS: ReadonlySet<string> = new Set(LAUNCHED_CAPTURE_METHODS)
@@ -160,50 +176,81 @@ export interface CaptureEngineEntry {
   launchedPersonaLabel?: string
   // Which rule took a `launched-passive` entry (ruling 48).
   passiveRule?: PassiveCaptureRule
+  // The Persona label a `background` entry carries: Birdbrain rendered the page through that
+  // Persona's session (#543).
+  backgroundPersonaLabel?: string
+  // Set when the entry's own method is `companion` (#2380).
+  companion?: true
+}
+
+// Whether a Duplicate's own entry fits only a copy of a `companion` Capture. A launched browser and
+// the Companion alone write `page-not-recorded`, and a copy of a launched Capture carries that
+// browser's family.
+function fitsOnlyCompanionCopy({
+  inventory,
+  browserFamily
+}: {
+  inventory?: CaptureInventory
+  browserFamily?: string
+}): boolean {
+  const record = inventory?.transactionRecord
+  return (
+    record?.present === false &&
+    record.reason === 'page-not-recorded' &&
+    browserFamily === undefined
+  )
 }
 
 /**
  * The capture engine's fields per Capture, with a launched entry's method,
- * Persona label and passive rule, read from the `capture` entries of the
- * manifest snapshot a package is built from, never from the `captures` row:
- * its mirror columns are a cache that Settings -> Database can edit (the
- * plan's D9). Keyed by the id the entry names, which is the chain id. An entry
- * the strict schema refuses yields nothing. This checks no hash or
- * signature: `chainVerified` is the caller's verdict on the chain the entries
- * were read from, and resolveExportCaptureEngine in export.ts reaches it by
- * verifying that same read. Where a Capture has more than one entry, the last
- * one wins, as in resolveEntrySignatures in export.ts.
+ * Persona label and passive rule, a background entry's Persona label and
+ * whether the method is `companion`, read from the `capture` entries of the
+ * manifest snapshot a package is built from, never from the `captures` row: its
+ * mirror columns are a cache that Settings -> Database can edit (the plan's
+ * D9). Keyed by the id the entry names, which is the chain id. An entry the
+ * strict schema refuses yields nothing. This checks no hash or signature:
+ * `chainVerified` is the caller's verdict on the chain the entries were read
+ * from, and resolveExportCaptureEngine in export.ts reaches it by verifying that
+ * same read. Where a Capture has more than one entry, the last one wins, as in
+ * resolveEntrySignatures in export.ts.
  */
 export function resolveCaptureEngineFacts(
   entries: Record<string, unknown>[],
   chainVerified: boolean
 ): Map<string, CaptureEngineEntry> {
   const byCaptureId = new Map<string, CaptureEngineEntry>()
-  const origins = new Map<string, { method?: string; duplicateOf?: string }>()
+  const origins = new Map<string, { method?: string; duplicateOf?: string; contentHash: string }>()
   for (const raw of entries) {
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
     if (parsed.success && parsed.data.type === 'capture') {
-      const { method, duplicateOfCaptureId: duplicateOf } = parsed.data
-      origins.set(raw.captureId, { method, duplicateOf })
+      const { method, duplicateOfCaptureId: duplicateOf, contentHash } = parsed.data
+      origins.set(raw.captureId, { method, duplicateOf, contentHash })
     } else {
       origins.delete(raw.captureId)
     }
   }
   // A Duplicate signs its source's facts under its own method, so the source names the browser.
-  const takenInLaunchedBrowser = (captureId: string): boolean => {
+  const observingMethod = (captureId: string): string | undefined => {
     const seen = new Set<string>()
     let id: string | undefined = captureId
     while (id !== undefined && !seen.has(id)) {
       seen.add(id)
       const origin = origins.get(id)
-      if (origin?.method !== 'duplicate') {
-        return origin?.method !== undefined && LAUNCHED_METHODS.has(origin.method)
-      }
+      if (origin?.method !== 'duplicate') return origin?.method
       id = origin.duplicateOf
     }
-    return false
+    return undefined
   }
+  // A Duplicate names its source by row id, and an archive import can give the row an id no entry
+  // carries. The Duplicate has its source's Content Hash, so the entry that took those bytes still
+  // names the method. Read for `companion` alone (#2380): a copy of a launched Capture signs that
+  // browser's family, which names the browser with no source entry.
+  const companionHashes = new Set(
+    [...origins.values()]
+      .filter(({ method }) => method === 'companion')
+      .map(({ contentHash }) => contentHash)
+  )
   for (const raw of entries) {
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
@@ -212,6 +259,8 @@ export function resolveCaptureEngineFacts(
       CaptureEngineEntry,
       'launchedMethod' | 'launchedPersonaLabel' | 'passiveRule'
     > = {}
+    let backgroundPersonaLabel: string | undefined
+    let companion = false
     if (parsed.success && parsed.data.type === 'capture') {
       const { inventory, scrollToLoad, transactionRecordHash, boundTls, boundTlsAbsent, pdfHash } =
         parsed.data
@@ -229,17 +278,66 @@ export function resolveCaptureEngineFacts(
         launched.launchedMethod = method
         if (personaLabel !== undefined) launched.launchedPersonaLabel = personaLabel
         if (passiveRule !== undefined) launched.passiveRule = passiveRule
+      } else if (method === 'background') {
+        backgroundPersonaLabel = personaLabel
+      } else if (method === 'companion') {
+        companion = true
       }
     }
     const hasFacts = Object.keys(facts).length > 0
-    if (hasFacts && takenInLaunchedBrowser(raw.captureId)) facts.launchedBrowser = true
-    if (hasFacts || launched.launchedMethod !== undefined) {
-      byCaptureId.set(raw.captureId, { facts, chainVerified, ...launched })
+    if (hasFacts) {
+      const method = observingMethod(raw.captureId)
+      if (method !== undefined && LAUNCHED_METHODS.has(method)) facts.launchedBrowser = true
+      if (method === 'companion') facts.throughCompanion = true
+      const own = parsed.data
+      if (method === undefined && own?.type === 'capture' && own.method === 'duplicate') {
+        if (own.browserFamily !== undefined) facts.launchedBrowser = true
+        else if (companionHashes.has(own.contentHash)) facts.throughCompanion = true
+        else if (fitsOnlyCompanionCopy(own)) facts.sourceNotRead = true
+      }
+    }
+    if (
+      hasFacts ||
+      companion ||
+      launched.launchedMethod !== undefined ||
+      backgroundPersonaLabel !== undefined
+    ) {
+      byCaptureId.set(raw.captureId, {
+        facts,
+        chainVerified,
+        ...launched,
+        ...(backgroundPersonaLabel !== undefined ? { backgroundPersonaLabel } : {}),
+        ...(companion ? { companion } : {})
+      })
     } else {
       byCaptureId.delete(raw.captureId)
     }
   }
   return byCaptureId
+}
+
+// What the method means (the Companion design, D13), as report.html and certification.html print
+// it for a package `holdsCompanionCapture` names; VERIFY.md has its own paragraph in
+// verifyRunbook.ts.
+export const COMPANION_METHOD_SENTENCES =
+  "The method companion names a capture taken through the Birdbrain Companion in the Operator's " +
+  'own browser, after the page had loaded. Such a capture is operator-witnessed. It holds no ' +
+  'Transaction Record and no Bound TLS Details and records no HTTP status, and the page was not ' +
+  'sent through the Egress.'
+
+/**
+ * Whether a Capture in this export has the method `companion` in its signed entry, never in its
+ * row, which the Operator can edit. The three documents that say what the method means all ask
+ * this. A chain that did not verify changes nothing here, because the sentences define a method
+ * the exhibit prints anyway and quote nothing from the entry.
+ */
+export function holdsCompanionCapture(
+  data: Pick<ReportData, 'captures' | 'chainIdByCaptureId' | 'captureEngineByCaptureId'>
+): boolean {
+  return data.captures.some(
+    ({ id }) =>
+      data.captureEngineByCaptureId.get(data.chainIdByCaptureId.get(id) ?? id)?.companion === true
+  )
 }
 
 /**
@@ -373,8 +471,6 @@ export interface ExportDerivedFile {
   /** Package-relative path, null when this export encloses nothing for it. */
   packagedPath: string | null
   manifestIndex: number | null
-  /** Outcome of binding these bytes to the chain; absent when nothing ran. */
-  verification?: DerivedFileVerification
 }
 
 /**
@@ -397,7 +493,7 @@ export interface ExportFileExhibit {
   sizeBytes: number | null
   committedAt: string
   manifestIndex: number | null
-  /** Package-relative path, null for a non-package export or unreadable bytes. */
+  /** Package-relative path, null for unreadable bytes. */
   packagedPath: string | null
   /** `timestamps/<id>.tst`, or null when no token is packaged for it. */
   timestampTokenPath: string | null
@@ -416,8 +512,8 @@ export interface ReportData {
   exportTimestamp: string
   captures: Capture[]
   verifications: HashVerification[]
-  /** captureId -> base64 PNG, as rendered into the report (may be annotated). */
-  screenshots: Map<string, string>
+  /** captureId -> PNG, as reproduced in the report (may be annotated). */
+  screenshots: Map<string, PackageFile>
   /** captureId -> what was drawn on its image, for a Capture whose annotations were read. */
   annotations: Map<string, ExhibitAnnotations>
   installationId: string
@@ -444,9 +540,8 @@ export interface ReportData {
   /** Manifest state this report was generated against; null when unreadable. */
   manifestHead: { index: number; entryHash: string } | null
   /**
-   * Per-capture packaged artefact paths, keyed by capture id. Empty for a
-   * standalone HTML export, which produces no package — the report then cites no
-   * file paths at all rather than pointing at a package that was never built.
+   * Per-capture packaged artefact paths, keyed by capture id. A path the package
+   * does not contain is null, and the report then cites no file there.
    */
   packagedPaths: Map<string, PackagedArtifacts>
   /**
@@ -468,6 +563,13 @@ export interface ReportData {
    * resolveExportTrustedTime in export.ts.
    */
   trustedTimeByCaptureId: Map<string, TrustedTimeResult>
+  /**
+   * The time each Capture's Manifest Entry was signed no earlier than (#798),
+   * keyed by capture id, from the same manifest snapshot — see
+   * resolveExportTimeLimits in export.ts. Only a Capture with no token of its
+   * own has one, and one with no key here states no limit.
+   */
+  timeLimitByCaptureId: Map<string, EntryTimeLimit>
   /**
    * Per-entry signature status, keyed by capture id, resolved from the same
    * manifest snapshot — see resolveEntrySignatures in export.ts. A capture with
@@ -673,10 +775,10 @@ interface ExhibitView {
   integrity: StateView
   time: StateView & { basis: TrustedTime }
   entrySignature: StateView
-  /** base64 PNG as reproduced in this report, if screenshots were included. */
-  screenshot?: string
+  /** Stands where the image's base64 text goes, when the report reproduces one. */
+  imageMark?: string
   annotations: ExhibitAnnotations
-  /** Packaged artefact paths for this capture; all null for a non-package export. */
+  /** Packaged artefact paths for this capture; null for each file it does not hold. */
   packaged: PackagedArtifacts
   /**
    * True when the stored page archive is not in the package. Read from the
@@ -744,23 +846,12 @@ function describeExhibitNumbers(views: Array<{ number: number; citation: string 
 }
 
 /**
- * True when this export produces an evidence package alongside the report. Only
- * then may the document refer to enclosed companion files; a standalone HTML
- * export bundles nothing, and sending a reviewer looking for files that were
- * never generated undermines the rest of the document.
- */
-function isPackagedExport(options: ExportOptions): boolean {
-  return options.format === 'zip'
-}
-
-/**
  * Whether this is the report of an Evidence Package whose Case held no evidence, the one package
  * for which VERIFY.md and verify.sh recompute the Package Hash. A null head is not enough: both
  * stop before that check in a Shared Case package, and in one whose index lists an exhibit.
  */
-function heldNoEvidence(options: ExportOptions, data: ReportData): boolean {
+function heldNoEvidence(data: ReportData): boolean {
   return (
-    isPackagedExport(options) &&
     data.manifestHead === null &&
     !data.sharedCase &&
     data.captures.length === 0 &&
@@ -783,7 +874,7 @@ const hasAnnotations = ({ annotations: { drawn, legend, leftOut } }: ExhibitView
 
 const NO_TRUSTED_TIME: TrustedTimeResult = { trustedTime: 'none' }
 
-function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] {
+function buildExhibits(data: ReportData, markFor: (image: PackageFile) => string): ExhibitView[] {
   const byCaptureId = new Map(data.verifications.map((v) => [v.captureId, v]))
   // Ordered by the Exhibit Number the `exhibits` table assigned (X18), with
   // capture time breaking a tie only for a row that carries no number. Sorting
@@ -795,7 +886,6 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
       (data.exhibitNumberByCaptureId.get(b.id) ?? 0)
     return byNumber !== 0 ? byNumber : a.timestamp.localeCompare(b.timestamp)
   })
-  const isPackage = options.format === 'zip'
 
   return ordered.map((capture) => {
     const verification = byCaptureId.get(capture.id)
@@ -803,6 +893,7 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
     const packaged = data.packagedPaths.get(capture.id) ?? NO_ARTIFACTS
     const number = data.exhibitNumberByCaptureId.get(capture.id) ?? 0
     const captureId = data.chainIdByCaptureId.get(capture.id) ?? capture.id
+    const image = data.screenshots.get(capture.id)
     return {
       number,
       citation: number > 0 ? (data.exhibitCitationByCaptureId.get(capture.id) ?? `${number}`) : '',
@@ -810,17 +901,18 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
       captureId,
       verification,
       integrity: integrityView(verification, capture),
-      time: { basis: trustedTime.trustedTime, ...trustedTimeView(trustedTime, isPackage) },
+      time: {
+        basis: trustedTime.trustedTime,
+        ...trustedTimeView(trustedTime, data.timeLimitByCaptureId.get(capture.id))
+      },
       entrySignature: entrySignatureView(
-        data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry',
-        isPackage
+        data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry'
       ),
-      screenshot: data.screenshots.get(capture.id),
+      // A stored screenshot of no bytes is no image to show.
+      imageMark: image && image.sizeBytes > 0 ? markFor(image) : undefined,
       annotations: data.annotations.get(capture.id) ?? NO_ANNOTATIONS,
       packaged,
-      // Only a package can be missing a packaged file. A standalone HTML export
-      // bundles nothing, so absence there is not a gap to report.
-      pageArchiveMissing: isPackage && packaged.pageArchive === null,
+      pageArchiveMissing: packaged.pageArchive === null,
       waybackRefs: [...(data.waybackRefsByCaptureId.get(capture.id) ?? [])].sort((a, b) =>
         a.snapshotTimestamp.localeCompare(b.snapshotTimestamp)
       ),
@@ -832,8 +924,7 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
   })
 }
 
-function buildFileExhibits(data: ReportData, options: ExportOptions): FileExhibitView[] {
-  const isPackage = options.format === 'zip'
+function buildFileExhibits(data: ReportData): FileExhibitView[] {
   return [...data.fileExhibits]
     .sort((a, b) => a.exhibitNumber - b.exhibitNumber)
     .map((exhibit) => ({
@@ -843,10 +934,10 @@ function buildFileExhibits(data: ReportData, options: ExportOptions): FileExhibi
       integrity: exhibitIntegrityView(exhibit),
       time: {
         basis: exhibit.trustedTime.trustedTime,
-        ...trustedTimeView(exhibit.trustedTime, isPackage)
+        ...trustedTimeView(exhibit.trustedTime)
       },
-      entrySignature: entrySignatureView(exhibit.entrySignature, isPackage),
-      contentMissing: isPackage && exhibit.packagedPath === null
+      entrySignature: entrySignatureView(exhibit.entrySignature),
+      contentMissing: exhibit.packagedPath === null
     }))
 }
 
@@ -887,7 +978,7 @@ function exhibitIntegrityView(exhibit: ExportFileExhibit): StateView {
       }
     case 'chain-broken':
       return {
-        label: 'Chain broken',
+        label: 'Chain check failed',
         detail:
           CHAIN_BROKEN_DETAIL +
           (verification.reason ? ` Reported reason: ${verification.reason}.` : '')
@@ -950,7 +1041,7 @@ function integrityView(verification: HashVerification | undefined, capture: Capt
       }
     case 'chain-broken':
       return {
-        label: 'Chain broken',
+        label: 'Chain check failed',
         detail:
           CHAIN_BROKEN_DETAIL +
           (verification.reason ? ` Reported reason: ${verification.reason}.` : '')
@@ -992,7 +1083,7 @@ function integrityView(verification: HashVerification | undefined, capture: Capt
 // than the signing feature carries both kinds, and showing the unsigned ones
 // only by their integrity result lets a reader infer a guarantee no entry gives
 // them (#581). The status says whether the field is there, not whether it verifies.
-function entrySignatureView(status: EntrySignatureStatus, packaged: boolean): StateView {
+function entrySignatureView(status: EntrySignatureStatus): StateView {
   switch (status) {
     case 'signed':
       return {
@@ -1000,9 +1091,7 @@ function entrySignatureView(status: EntrySignatureStatus, packaged: boolean): St
         detail:
           'The Manifest Entry for this exhibit has a signature field. Birdbrain signs an entry ' +
           'with RSA over its Entry Hash. This row says only that the field is present, not that ' +
-          `the signature verifies. VERIFY.md${
-            packaged ? '' : ', in an Evidence Package exported from this Case,'
-          } gives the check and the key to use.`
+          'the signature verifies. VERIFY.md gives the check and the key to use.'
       }
     case 'unsigned-legacy':
       return {
@@ -1027,10 +1116,21 @@ const RECORDED_TIME_BASIS =
   'The time shown is the one in the case record, which Birdbrain takes from the clock of the ' +
   'computer that records an exhibit. This report gives no independent corroboration of that time.'
 
+// The "after" limit (#798), or nothing when no token comes before the entry.
+function timeLimitDetail(limit: EntryTimeLimit | undefined): string {
+  if (!limit) return ''
+  return (
+    ` ${timeLimitStatement(limit, isoUtc(limit.stampedAt))} This report has not checked the ` +
+    `authority's signature on that token; VERIFY.md ${stepRef('6d')} gives that check.`
+  )
+}
+
 // Labels and the token-fallback phrases come from the shared disclosure
 // vocabulary so this report and the per-capture PDF cover name each axis value
 // identically; the explanatory detail is this artifact's own.
-function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateView {
+//
+// `limit` is printed only where no token attests the exhibit itself.
+function trustedTimeView(resolved: TrustedTimeResult, limit?: EntryTimeLimit): StateView {
   const label = trustedTimeLabel(resolved)
   switch (resolved.trustedTime) {
     case 'rfc3161': {
@@ -1041,10 +1141,9 @@ function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateV
         detail:
           `The retained token states, as the assertion of ${who}, that this exhibit's Content ` +
           `Hash existed no later than ${when ?? TRUSTED_TIME_UNRECORDED_STAMPED_AT}. This report ` +
-          `has not checked the authority's signature; VERIFY.md ${stepRef(6)}${
-            packaged ? '' : ', in an Evidence Package exported from this Case,'
-          } gives that check. The token dates the hashed bytes only. It does not show where they ` +
-          'came from or who published them.'
+          `has not checked the authority's signature; VERIFY.md ${stepRef(6)} gives that check. ` +
+          'The token dates the hashed bytes only. It does not show where they came from or who ' +
+          'published them.'
       }
     }
     case 'pending':
@@ -1061,7 +1160,8 @@ function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateV
         detail:
           "No RFC 3161 token attesting this exhibit's Content Hash is recorded; the Manifest " +
           'does not state whether one was ever requested. ' +
-          RECORDED_TIME_BASIS
+          RECORDED_TIME_BASIS +
+          timeLimitDetail(limit)
       }
     case 'none':
     default:
@@ -1069,7 +1169,8 @@ function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateV
         label,
         detail:
           "No RFC 3161 token attesting this exhibit's Content Hash is retained. " +
-          RECORDED_TIME_BASIS
+          RECORDED_TIME_BASIS +
+          timeLimitDetail(limit)
       }
   }
 }
@@ -1078,18 +1179,12 @@ function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateV
 // Modules
 // ---------------------------------------------------------------------------
 
-// KEY_COMPARISON for a report exported on its own, which encloses no key and no package.
-const STANDALONE_KEY_COMPARISON = `An Evidence Package encloses <code>signing-public-key.pem</code>, and
-    anyone who rewrites that package can enclose a key of their own. Compare its SHA-256 with the
-    SHA-256 of the same file obtained from the Operator outside that package. The Key fingerprint
-    shown in the app is computed differently and will not match it.`
-
 export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   cover: {
     id: 'cover',
     title: 'Cover',
     render: (ctx) => {
-      const { data, exhibits, fileExhibits, options } = ctx
+      const { data, exhibits, fileExhibits } = ctx
       // Counted over every kind the package holds (ADR-0023): a tally that
       // covered captures only would report 2 / 2 matching the recorded hash over a
       // package that also encloses an altered attachment.
@@ -1098,7 +1193,6 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       const stamped = rows.filter((r) => r.view.time.basis === 'rfc3161').length
       const hosts = new Set(exhibits.map((e) => hostOf(e.capture.url)).filter(Boolean)).size
       const archived = exhibits.filter((e) => !e.pageArchiveMissing).length
-      const packaged = isPackagedExport(options)
 
       return `
 <section class="sheet cover">
@@ -1123,13 +1217,13 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       )
     )}
     ${field(
-      packaged ? 'Captures in package' : 'Captures described',
+      'Captures in package',
       exhibits.length > 0 ? `${exhibits.length}${describeExhibitNumbers(exhibits)}` : 'none'
     )}
     ${
       fileExhibits.length > 0
         ? field(
-            packaged ? 'Other exhibits in package' : 'Other exhibits described',
+            'Other exhibits in package',
             `${fileExhibits.length}${describeExhibitNumbers(fileExhibits)}`
           )
         : ''
@@ -1179,7 +1273,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   </div>
 
   <div class="attest-box">
-    <p class="box-title">${packaged ? 'State of this package' : 'State of the captures described'}</p>
+    <p class="box-title">State of this package</p>
     <div class="tally">
       ${
         verificationRan
@@ -1187,7 +1281,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
           : tally(`0 / ${total}`, 'Marked “Matches the recorded hash”')
       }
       ${tally(`${stamped} / ${total}`, 'RFC 3161 trusted time')}
-      ${packaged ? tally(`${archived} / ${exhibits.length}`, 'Page archive present') : ''}
+      ${tally(`${archived} / ${exhibits.length}`, 'Page archive present')}
       ${tally(String(hosts), hosts === 1 ? 'Distinct host' : 'Distinct hosts')}
     </div>
     <p class="box-note">${
@@ -1197,11 +1291,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     } Identity fields above are entered by the operator and are not authenticated by
     Birdbrain. This report states what Birdbrain recorded and the result of each check it ran.
     It does not show that the captured content is true, and the Manifest does not constrain the
-    Operator, who holds this installation's signing key.${
-      packaged
-        ? ''
-        : ' This document was exported on its own; the captures it describes are not enclosed with it.'
-    }</p>
+    Operator, who holds this installation's signing key.</p>
   </div>
 </section>`
     }
@@ -1211,7 +1301,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     id: 'contents',
     title: 'Contents',
     render: (ctx) => {
-      const { included, options } = ctx
+      const { included } = ctx
       const listed = included.filter((id) => id !== 'cover' && id !== 'contents')
       if (listed.length === 0) return null
       const rows = listed
@@ -1239,15 +1329,9 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   <ol class="toc">${rows}</ol>
   <p class="fine">Any page numbers come from the program that printed this report. Sections and
   exhibits are listed in document order.</p>
-  ${
-    isPackagedExport(options)
-      ? `<p class="fine"><code>evidence.json</code> lists every other file in this package with
+  <p class="fine"><code>evidence.json</code> lists every other file in this package with
   its SHA-256, except <code>export-entry.json</code>. That file is this export's signed Manifest
-  Entry, written after the index; <code>VERIFY.md</code> says how to check it.</p>`
-      : `<p class="fine">This is a standalone report, not an evidence package. The stored page
-  archives, timestamp tokens, signing key and machine-readable record described in the following
-  sections are not enclosed with it; export the case as an evidence package to obtain them.</p>`
-  }
+  Entry, written after the index; <code>VERIFY.md</code> says how to check it.</p>
 </section>`
     }
   },
@@ -1255,7 +1339,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   scope: {
     id: 'scope',
     title: 'Scope and limitations',
-    render: ({ options }) => `
+    render: () => `
 <section class="sheet">
   <h2>Scope and limitations</h2>
   <div class="rule-medium"></div>
@@ -1270,10 +1354,8 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       records the same Content Hash, in a hash-chained Manifest. Where the exhibit says “RFC 3161
       token retained”, that the token names this Content Hash and a time. The token states, as the
       authority's assertion, that the hash existed no later than that time; this report has not
-      checked the authority's signature. This is stated for each exhibit and never for the ${
-        isPackagedExport(options) ? 'package' : 'captures described'
-      } as a whole: the exhibit index gives each result, and any
-      capture recorded there as changed since capture, chain-broken, absent, legacy or not
+      checked the authority's signature. This is stated for each exhibit and never for the package as a whole: the exhibit index gives each result, and any
+      capture recorded there as changed since capture, chain check failed, absent, legacy or not
       verified is excluded from this statement.</dd>
     </div>
     <div class="scope-row">
@@ -1306,7 +1388,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   methodology: {
     id: 'methodology',
     title: 'Method of capture and preservation',
-    render: ({ options }) => `
+    render: ({ data }) => `
 <section class="sheet">
   <h2>Method of capture and preservation</h2>
   <div class="rule-medium"></div>
@@ -1317,7 +1399,13 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   Birdbrain rendered itself, or took in a browser it launched, can also hold a Transaction Record
   and, unless it was taken without a click, a PDF. Where the Manifest Entry carries an inventory and
   the Manifest chain verified, the exhibit prints what it records about the files taken, with its
-  reason for a Transaction Record or a PDF that was not.</p>
+  reason for a Transaction Record or a PDF that was not.</p>${
+    holdsCompanionCapture(data)
+      ? `
+  <p>${esc(COMPANION_METHOD_SENTENCES)} It can hold a PDF. Where its exhibit prints an inventory, a
+  screenshot that was not stored is listed there with the reason.</p>`
+      : ''
+  }
   <p>Each exhibit that has a Manifest Entry has its digest recorded there, with the entry index, the
   previous entry's hash and the hash of the entry itself. The exhibit says when it has none.
   Editing, removing or reordering a line breaks the chain at that point. Removing lines from the end
@@ -1329,19 +1417,11 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   bytes does not break the chain; hashing the file again and comparing it with the entry finds
   that.</p>
   <p>Where an exhibit has an RFC 3161 token, its Content Hash, not its content, was sent to a
-  Time-Stamping Authority and the token it returned was kept${
-    isPackagedExport(options)
-      ? ` and bundled under <code>${TIMESTAMP_PACKAGE_DIRECTORY}/</code>`
-      : ''
-  }. A token asserts that the digest existed
+  Time-Stamping Authority and the token it returned was kept and bundled under <code>${TIMESTAMP_PACKAGE_DIRECTORY}/</code>. A token asserts that the digest existed
   at or before the time the authority states; it says nothing about what the page contained or
   who published it.</p>
   <p>Screenshots are stored content-addressed: the file name of each image is its own SHA-256
-  digest${
-    isPackagedExport(options)
-      ? ', so an image reproduced in an exhibit can be matched to the packaged file by name alone'
-      : ''
-  }. Where annotations or Redactions are drawn on an exhibit image, the exhibit says so. Drawing
+  digest, so an image reproduced in an exhibit can be matched to the packaged file by name alone. Where annotations or Redactions are drawn on an exhibit image, the exhibit says so. Drawing
   them does not change the stored image.</p>
 </section>`
   },
@@ -1355,7 +1435,6 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       // cover's note points the reader here, so a second count would send them
       // to a figure that contradicts the one they were sent from.
       const tally = verificationTally(ctx)
-      const packaged = isPackagedExport(options)
       return `
 <section class="sheet">
   <h2>Manifest reference</h2>
@@ -1399,15 +1478,11 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
         ? ` It also leaves out ${data.selectionScope.excludedExhibitCount} committed exhibit${
             data.selectionScope.excludedExhibitCount === 1 ? '' : 's'
           } of other kinds that the case holds. The number is stated here rather than left to be
-    counted: an exhibit the chain records and this ${
-      packaged ? 'package does not enclose' : 'report does not describe'
-    } is accounted for by
+    counted: an exhibit the chain records and this package does not enclose is accounted for by
     the operator's selection, not missing.`
         : ''
     }${
-      // Only for a package: a standalone report encloses no notes.md, so there
-      // is no file here for the count to describe (#985).
-      packaged && options.include.notes && data.selectionScope.omittedNoteCount > 0
+      options.include.notes && data.selectionScope.omittedNoteCount > 0
         ? ` The enclosed <code>notes.md</code> follows the same scope: it holds the operator notes
     attached to the selected captures, and leaves out ${data.selectionScope.omittedNoteCount}
     note${data.selectionScope.omittedNoteCount === 1 ? '' : 's'} the case holds. A note attached
@@ -1416,35 +1491,25 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     export leaves out; the number is stated here so the file is not read as the operator's
     complete work product.`
         : ''
-    }${
-      packaged
-        ? ` The enclosed <code>manifest.jsonl</code> deliberately covers the <em>whole case</em> —
+    } The enclosed <code>manifest.jsonl</code> deliberately covers the <em>whole case</em> —
     the manifest is never sliced, because its completeness is what makes deletions and omissions
     detectable — while the enclosed page archives, screenshots and exhibits cover only the
     selection. Captures the chain records but this package does not enclose are accounted for by
     the signed export entry (<code>export-entry.json</code>), which records the selected capture
-    identifiers; their absence is designed behavior, not a gap.`
-        : ''
-    }</p>
+    identifiers; their absence is designed behavior, not a gap.</p>
   </div>`
       : ''
   }
-  ${data.sharedCase ? sharedCaseBlock(data.sharedCase, packaged) : ''}
+  ${data.sharedCase ? sharedCaseBlock(data.sharedCase) : ''}
   ${
     data.unreconciledChainCaptureIds.length > 0
       ? `<div class="alert">
-    <p class="alert-title">The chain claims captures this ${
-      packaged ? 'package does not contain' : 'case does not hold'
-    }</p>
+    <p class="alert-title">The chain claims captures this package does not contain</p>
     <p>The manifest holds ${
       data.unreconciledChainCaptureIds.length
-    } capture entries with no corresponding deletion entry whose captures ${
-      packaged
-        ? `are neither listed as
+    } capture entries with no corresponding deletion entry whose captures are neither listed as
     exhibits below nor enclosed as stored page archives. The chain and the contents of this
-    package therefore disagree`
-        : 'the case does not hold, so none is listed as an exhibit below. The chain and the case therefore disagree'
-    } by that number. It is disclosed rather than omitted: a reader
+    package therefore disagree by that number. It is disclosed rather than omitted: a reader
     reconciling the two would otherwise find the shortfall unexplained.</p>
     <p>The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in earlier
     versions could leave a <code>capture</code> entry with no matching <code>deletion</code> entry.
@@ -1459,9 +1524,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   </div>`
       : ''
   }
-  ${
-    packaged
-      ? `<div class="note">
+  <div class="note">
     <p class="note-title">Disclosed ordering artifact</p>
     <p>This export's own entry is appended to the live case manifest after the package contents
     are assembled, so the bundled copy of <code>manifest.jsonl</code> ends one entry earlier than
@@ -1478,15 +1541,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     the signed export entry — enclosed as <code>export-entry.json</code> and appended to the live
     case manifest — and can be recomputed from the artifact list in
     <code>evidence.json</code>.</p>
-  </div>`
-      : `<div class="note">
-    <p class="note-title">Nothing is enclosed with this report</p>
-    <p>This document was exported on its own rather than as an evidence package. The manifest and
-    signing key named above are held by the tool; they are not enclosed here, and neither are the
-    stored page archives or timestamp tokens. The values above therefore identify the state this
-    report describes, but a reader holding only this file cannot reconcile them independently.</p>
-  </div>`
-  }
+  </div>
 </section>`
     }
   },
@@ -1552,9 +1607,9 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
         unstamped > 0
           ? `<div class="note"><p class="note-title">${unstamped} exhibit${
               unstamped === 1 ? '' : 's'
-            } without trusted time</p><p>${unstamped} exhibit${unstamped === 1 ? '' : 's'} in this ${
-              isPackagedExport(ctx.options) ? 'package' : 'report'
-            } carr${unstamped === 1 ? 'ies' : 'y'} no RFC 3161 token for ${
+            } without trusted time</p><p>${unstamped} exhibit${
+              unstamped === 1 ? '' : 's'
+            } in this package carr${unstamped === 1 ? 'ies' : 'y'} no RFC 3161 token for ${
               unstamped === 1 ? 'its' : 'their'
             } Content Hash. For ${
               unstamped === 1 ? 'it' : 'those'
@@ -1562,7 +1617,6 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
             of the computer that records an exhibit. This report gives no independent corroboration
             of that time.</p></div>`
           : ''
-      const packaged = isPackagedExport(ctx.options)
 
       return `
 <section class="sheet">
@@ -1570,9 +1624,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   <div class="rule-medium"></div>
   <p class="fine">Times are UTC. The digest column shows the first 16 hexadecimal characters of a
   64-character SHA-256 digest and is truncated for layout only; the full digest for every exhibit
-  is printed on that exhibit's page${
-    packaged ? ' and in <code>evidence.json</code>' : ''
-  }. Exhibit numbers are the
+  is printed on that exhibit's page and in <code>evidence.json</code>. Exhibit numbers are the
   ones the Case records. They are not positions in this table and can have gaps.</p>
   ${banner}
   <table class="index">
@@ -1590,7 +1642,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     <p class="box-title">How to read the state column</p>
     ${legendRow('Matches the recorded hash', 'The stored page or file matches the hash recorded for it. The exhibit says whether a Manifest Entry holds that hash too.')}
     ${legendRow('Changed since capture', 'A stored file no longer matches the hash recorded for it.')}
-    ${legendRow('Chain broken', 'The Manifest chain did not verify, or the check found no entry in it that matches this exhibit. This does not say whether the bytes changed.')}
+    ${legendRow('Chain check failed', 'The Manifest chain did not verify, or the check found no entry in it that matches this exhibit. This does not say whether the bytes changed.')}
     ${legendRow('Absent', 'The stored artifact could not be read at verification time. The row is retained rather than removed.')}
     ${legendRow('Legacy record', 'The capture predates the hash-chained manifest; its digest is recorded but not chain-bound.')}
     ${legendRow('Not verified in this export', 'No verification ran for this exhibit, so no result is stated.')}
@@ -1610,8 +1662,8 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       return rows
         .map((row) =>
           row.entity === 'capture'
-            ? renderExhibit(row.view, rows.length, isPackagedExport(ctx.options))
-            : renderFileExhibit(row.view, rows.length, isPackagedExport(ctx.options))
+            ? renderExhibit(row.view, rows.length)
+            : renderFileExhibit(row.view, rows.length)
         )
         .join('\n')
     }
@@ -1624,28 +1676,12 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
 <section class="sheet">
   <h2>Independent verification instructions</h2>
   <div class="rule-medium"></div>
-  <p>A reviewer holding ${
-    isPackagedExport(options)
-      ? `this Evidence Package can repeat the checks below with standard tools;
-  <code>VERIFY.md</code> gives the commands.`
-      : `an Evidence Package exported from this Case can repeat the checks below with standard
-  tools; that package's <code>VERIFY.md</code> gives the commands.`
-  } Some things still rest on the people who made the records: who each Operator is, the capture
+  <p>A reviewer holding this Evidence Package can repeat the checks below with standard tools;
+  <code>VERIFY.md</code> gives the commands. Some things still rest on the people who made the records: who each Operator is, the capture
   time of every exhibit, and each installation's signing key, which its Operator holds. A trusted
   timestamp shows only that an exhibit's content existed no later than the time it names, not when
   the exhibit was captured.</p>
-  ${
-    isPackagedExport(options)
-      ? ''
-      : `<div class="alert">
-    <p class="alert-title">These steps require an evidence package</p>
-    <p>This document was exported on its own. The files named below — the stored page archives,
-    the manifest, the signing key, the timestamp tokens and <code>evidence.json</code> — are not
-    enclosed with it, so none of the steps can be carried out against this file alone. They are
-    reproduced here so that a reader knows exactly what an independent reviewer would be able to
-    check, and what to request in order to check it.</p>
-  </div>`
-  }
+  ${/* A line of two spaces, kept so that the report's bytes do not move. */ ''}
   <ol class="steps rule-top">
     <li><strong>Check file integrity against the index.</strong> Compute the SHA-256 of each
     file listed in <code>evidence.json</code> and compare it to the digest the index records for
@@ -1673,7 +1709,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
         ? ` The chain of another member is checked under that member's key;
     <code>VERIFY.md</code> ${stepRef('4a')} says how to find it.`
         : ''
-    } ${isPackagedExport(options) ? KEY_COMPARISON : STANDALONE_KEY_COMPARISON}</li>
+    } ${KEY_COMPARISON}</li>
     <li><strong>Recompute each entry hash.</strong> For each entry in <code>manifest.jsonl</code>,
     hash its canonical form (the entry without its hash and signature fields, keys sorted) and
     compare the result to the hash the entry records. This catches an edited entry whose
@@ -1686,9 +1722,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     Transaction Record and PDF. Those three are named by their own SHA-256. Compare each to the hash inside
     that manifest entry, not to <code>evidence.json</code>. Exhibits of other kinds and derived
     files are checked the same way against their own entries. An entry written before entries
-    were signed carries no signature, so ${stepRef(2)} does not cover it. An exhibit absent from ${
-      isPackagedExport(options) ? 'the' : 'a'
-    } package
+    were signed carries no signature, so ${stepRef(2)} does not cover it. An exhibit absent from the package
     is accounted for only by a later deletion entry or by the selection scope in the signed export
     entry, never by the index or by this report.</li>
     <li><strong>Validate the timestamp tokens.</strong> Take the tokens from the signed timestamp
@@ -1699,7 +1733,9 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     digest and that its signing chain, built with <code>tsa-intermediates.pem</code>, terminates in
     ${
       data.tsaTrustAnchorBundled
-        ? `the self-signed root shipped as <code>tsa-root.pem</code>. That file is a convenience copy,
+        ? `the self-signed root shipped as <code>tsa-root.pem</code>. It is the root of
+    the authority configured when the package was built, so a token from another authority does not chain to it and needs that authority's own
+    root. The file is a convenience copy,
     not an independent anchor: check its SHA-256 fingerprint against the authority’s published
     value or your own trust store first (<code>VERIFY.md</code> ${stepRef('6a')} prints the expected
     fingerprint and the exact <code>openssl</code> command)`
@@ -1708,47 +1744,39 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     <code>tsa-intermediates.pem</code> — a name the token asserts about itself, which is a
     starting point for finding the authority and not evidence that it signed anything until
     the chain validates against the anchor you obtained. Do not take the issuer from this
-    report's cover either: the cover states what this installation had configured when ${
-      isPackagedExport(options)
-        ? `the
-    package was built`
-        : 'this report was generated'
-    }, not who signed a token retained from earlier`
+    report's cover either: the cover states what this installation had configured when the
+    package was built, not who signed a token retained from earlier`
     }.</li>
   </ol>
   <p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further
   check${
-    heldNoEvidence(options, data)
+    heldNoEvidence(data)
       ? ''
       : ' that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs'
   }: it hashes the
   canonical, path-sorted artifact list in <code>evidence.json</code> and compares it to the
   package hash in that entry.${
-    heldNoEvidence(options, data)
+    heldNoEvidence(data)
       ? ` This package is of a Case that held no evidence, so
   <code>VERIFY.md</code> and <code>verify.sh</code> make this check too.`
       : ''
   } A package built before export entries existed has none, and its
   index is bound to no signed statement.</p>
-  ${
-    isPackagedExport(options)
-      ? `<p><code>report.html</code>, <code>certification.html</code>${
-          options.include.notes
-            ? `, <code>VERIFY.md</code> and
+  <p><code>report.html</code>, <code>certification.html</code>${
+    options.include.notes
+      ? `, <code>VERIFY.md</code> and
   <code>notes.md</code>`
-            : ' and <code>VERIFY.md</code>'
-        } are documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks them
+      : ' and <code>VERIFY.md</code>'
+  } are documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks them
   only against the index, which is not signed. Only the package hash in the signed export entry
   binds them, which Birdbrain's own verifier checks and no step above recomputes.</p>
-  `
-      : ''
-  }${
+  ${
     data.tsaTrustAnchorBundled
       ? ''
       : `<div class="alert">
     <p class="alert-title">No trust anchor is bundled for the configured authority</p>
     <p>Birdbrain ships a trust anchor only for its default time-stamping authority. A different
-    authority is configured for this case, so no root file is bundled and
+    authority was configured when the package was built, so no root file is bundled and
     <code>tsa-intermediates.pem</code> holds only certificates carried inside the tokens
     themselves. Validating a token against certificates it
     supplied is circular and establishes nothing about who issued it. ${sentenceStart(stepRef(6))} therefore requires a
@@ -1763,32 +1791,20 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
 
   signature: {
     id: 'signature',
-    title: 'Operator statement',
+    title: OPERATOR_STATEMENT_TITLE,
     // The verified sentence points the operator at the run under "Manifest
     // reference", so it asks the tally that section and the cover print whether
     // one ran.
     render: (ctx) => {
-      // A standalone report encloses no artefacts for the operator to vouch for.
-      const altered = isPackagedExport(ctx.options)
-        ? 'the captures, the manifest or the packaged artifacts'
-        : 'the captures or the manifest'
+      const statement = operatorStatement({ verificationRan: verificationTally(ctx).ran })
+        .map(({ text, strong }) => (strong ? `<strong>${esc(text)}</strong>` : esc(text)))
+        .join('')
       return `
 <section class="sheet">
-  <h2>Operator statement</h2>
+  <h2>${OPERATOR_STATEMENT_TITLE}</h2>
   <div class="rule-medium"></div>
-  ${
-    verificationTally(ctx).ran
-      ? `<p>I generated this report from the Birdbrain case identified on the cover. I have not altered
-  ${altered}, and the integrity results reproduced
-  here are those produced by the tool at the verification run recorded under “Manifest
-  reference”.</p>`
-      : `<p>I generated this report from the Birdbrain case identified on the cover. I have not altered
-  ${altered}. <strong>No verification was run for this
-  export</strong>, so the digests reproduced here are those recorded for each capture rather than
-  values recomputed from the stored bytes at the time of export, and I make no statement about
-  whether the stored bytes still match them.</p>`
-  }
-  <p>Operator: ${esc(operatorLine(ctx.data))}.</p>
+  <p>${statement}</p>
+  <p>${esc(operatorAttribution(ctx.data))}</p>
 </section>`
     }
   }
@@ -1823,7 +1839,7 @@ const LAUNCHED_CAPTURE_SCOPE =
  * dozens of exhibits. The cover sheet stays flush-left ("ruled docket"); only
  * the exhibits use the two-column register.
  */
-function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string {
+function renderExhibit(e: ExhibitView, total: number): string {
   const c = e.capture
   const environment: Array<[string, string]> = []
   const add = (label: string, value: string | number | undefined | null): void => {
@@ -1832,8 +1848,12 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   }
   add('Format', c.format === 'mhtml' ? 'MHTML archive' : 'HTML page')
   add('Method', c.method)
-  // From the signed entry, and only over a chain that verified; nothing otherwise (#1833, #600).
+  // From the signed entry, and only over a chain that verified; nothing otherwise (#1833, #600,
+  // #543).
   const verifiedEngine = e.engine?.chainVerified ? e.engine : undefined
+  if (verifiedEngine?.backgroundPersonaLabel !== undefined) {
+    add('Persona', `${verifiedEngine.backgroundPersonaLabel}, persona session used`)
+  }
   if (verifiedEngine?.launchedMethod !== undefined) {
     const { launchedMethod, launchedPersonaLabel, passiveRule } = verifiedEngine
     if (launchedPersonaLabel !== undefined) {
@@ -1915,40 +1935,64 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   // storage, not bound to the captured transaction. What it establishes is
   // narrower still than the TLS block above — the exhibit holds no copy of the
   // archived page, so the reference attests to a listing, not to content.
+  //
+  // Only a reference whose recorded address and link both match the captured URL is
+  // called a snapshot of it (#867). The rest are kept, in a block of their own.
+  const ofThisUrl = e.waybackRefs.filter((ref) => isSnapshotOfUrl(ref, c.url))
+  const listedApart = e.waybackRefs.filter((ref) => !isSnapshotOfUrl(ref, c.url))
+  const items = (refs: WaybackRef[]): string =>
+    refs
+      .map((ref) => {
+        const delta = formatSnapshotDelta(ref.snapshotTimestamp, e.capture.timestamp)
+        const facts = [
+          // Escaped like every other value here despite being typed a number:
+          // the type is a repo cast over a SQLite column, and INTEGER affinity
+          // keeps non-numeric text as TEXT. The repo now coerces on read, so
+          // this is the second line and not the only one.
+          ref.statusCode !== undefined ? `HTTP ${esc(String(ref.statusCode))}` : null,
+          ref.mimeType ? esc(ref.mimeType) : null,
+          `looked up ${isoUtc(ref.checkedAt)}`
+        ].filter((fact): fact is string => fact !== null)
+        return `<li><span class="mono">${isoUtc(ref.snapshotTimestamp)}</span>${
+          delta ? ` — ${esc(delta)}` : ''
+        }<br><span class="mono">${esc(ref.snapshotUrl)}</span><br><span class="sub">${facts.join(
+          ' · '
+        )}</span></li>`
+      })
+      .join('')
   const waybackCorroboration =
-    e.waybackRefs.length > 0
+    ofThisUrl.length > 0
       ? `<div class="note">
       <p class="note-title">Corroboration only — archive.org references, not bound to the capture</p>
-      <p>The operator pinned ${e.waybackRefs.length} archive.org snapshot${
-        e.waybackRefs.length === 1 ? '' : 's'
+      <p>The operator pinned ${ofThisUrl.length} archive.org snapshot${
+        ofThisUrl.length === 1 ? '' : 's'
       } of this URL as corroboration. ${
-        e.waybackRefs.length === 1 ? 'It was' : 'They were'
+        ofThisUrl.length === 1 ? 'It was' : 'They were'
       } recorded by the Internet Archive, independently of this capture and at the
-      time${e.waybackRefs.length === 1 ? '' : 's'} stated below. This exhibit holds no copy of the archived content: what
+      time${ofThisUrl.length === 1 ? '' : 's'} stated below. This exhibit holds no copy of the archived content: what
       follows is a reference to a third party's record. A pinned
       reference establishes that archive.org listed a snapshot at the stated time
       when the operator looked the URL up. It does not establish what the archived
       page contained, nor that the archived page is the page reproduced in this
       exhibit.</p>
-      <ul>${e.waybackRefs
-        .map((ref) => {
-          const delta = formatSnapshotDelta(ref.snapshotTimestamp, e.capture.timestamp)
-          const facts = [
-            // Escaped like every other value here despite being typed a number:
-            // the type is a repo cast over a SQLite column, and INTEGER affinity
-            // keeps non-numeric text as TEXT. The repo now coerces on read, so
-            // this is the second line and not the only one.
-            ref.statusCode !== undefined ? `HTTP ${esc(String(ref.statusCode))}` : null,
-            ref.mimeType ? esc(ref.mimeType) : null,
-            `looked up ${isoUtc(ref.checkedAt)}`
-          ].filter((fact): fact is string => fact !== null)
-          return `<li><span class="mono">${isoUtc(ref.snapshotTimestamp)}</span>${
-            delta ? ` — ${esc(delta)}` : ''
-          }<br><span class="mono">${esc(ref.snapshotUrl)}</span><br><span class="sub">${facts.join(
-            ' · '
-          )}</span></li>`
-        })
-        .join('')}</ul></div>`
+      <ul>${items(ofThisUrl)}</ul></div>`
+      : ''
+  const waybackListedApart =
+    listedApart.length > 0
+      ? `<div class="note">
+      <p class="note-title">Corroboration only — archive.org references not shown to be of the captured URL, not bound to the capture</p>
+      <p>The operator pinned ${listedApart.length} archive.org reference${
+        listedApart.length === 1 ? '' : 's'
+      } that, as recorded, ${
+        listedApart.length === 1 ? 'is' : 'are'
+      } not of the captured URL or could not be shown to be. ${
+        listedApart.length === 1 ? 'It is' : 'They are'
+      } listed apart for that reason. Birdbrain does not retrieve or hash the archived content
+      when a reference is pinned, and this exhibit holds no copy of it: this package states what was recorded when the reference${
+        listedApart.length === 1 ? ' was' : 's were'
+      } pinned. A reference listed here does not establish that archive.org listed a snapshot of
+      the captured URL, nor what an archived page contained.</p>
+      <ul>${items(listedApart)}</ul></div>`
       : ''
 
   const missingBanner = e.pageArchiveMissing
@@ -1966,9 +2010,9 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
     : ''
 
   const annotated = e.annotations.drawn.length > 0
-  const image = e.screenshot
+  const image = e.imageMark
     ? `${annotated ? drawnNote(e) : ''}<figure class="plate">
-    <div class="plate-frame"><img src="data:image/png;base64,${e.screenshot}" alt="${exhibitTag(
+    <div class="plate-frame"><img src="data:image/png;base64,${e.imageMark}" alt="${exhibitTag(
       e.citation
     )} screenshot"></div>
     <figcaption>
@@ -2045,10 +2089,10 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
       ${missingBanner}
       ${image}
       ${annotationsBlock(e.annotations)}
-      ${derivedFilesBlock(e.derivedFiles, packaged)}
+      ${derivedFilesBlock(e.derivedFiles)}
       ${captureEngineBlocks(e.engine)}
       ${corroboration}
-      ${waybackCorroboration}
+      ${waybackCorroboration}${waybackListedApart}
     </div>
   </div>
 </section>`
@@ -2066,6 +2110,11 @@ const INVENTORY_ABSENCE_TEXT: Record<InventoryAbsenceReason, string> = {
   'back-forward-cache':
     'not taken: the browser restored this page from its back-forward cache, so no request loaded it',
   'not-taken-passive': 'not taken: a capture taken without a click takes no PDF'
+}
+
+const SCREENSHOT_ABSENCE_TEXT: Record<(typeof SCREENSHOT_ABSENCE_REASONS)[number], string> = {
+  failed: INVENTORY_ABSENCE_TEXT.failed,
+  'turned-off': 'not taken: the setting for screenshots was off when this capture was taken'
 }
 
 const SCROLL_TO_LOAD_OUTCOME_TEXT: Record<ScrollToLoadOutcome, string> = {
@@ -2096,14 +2145,12 @@ function captureEngineBlocks(engine: CaptureEngineEntry | undefined): string {
   const {
     inventory,
     scrollToLoad,
-    transactionRecordHash,
     boundTls,
     boundTlsAbsent,
-    pdfHash,
     launchedBrowser = false
   } = engine.facts
   return [
-    inventory ? inventoryBlock(inventory, transactionRecordHash, pdfHash, launchedBrowser) : '',
+    inventory ? inventoryBlock(inventory, engine.facts) : '',
     inventory?.transactionRecord.present
       ? transactionRecordBlock(inventory.transactionRecord, launchedBrowser)
       : '',
@@ -2124,47 +2171,75 @@ function yesNo(value: boolean): string {
 
 function inventoryBlock(
   inventory: CaptureInventory,
-  transactionRecordHash: string | undefined,
-  pdfHash: string | undefined,
-  launchedBrowser: boolean
+  {
+    transactionRecordHash,
+    pdfHash,
+    launchedBrowser,
+    throughCompanion,
+    sourceNotRead
+  }: CaptureEngineFacts
 ): string {
   const { mhtml, screenshot, transactionRecord, pdf } = inventory
   const digest = (hash: string | undefined): string =>
     hash ? `; the entry anchors it by SHA-256 <span class="mono break">${esc(hash)}</span>` : ''
-  const pageArchive = launchedBrowser
-    ? `<strong>Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture
-    taken in a browser Birdbrain launched, so no image was pinned before the screenshot or the
+  // Pinning is for background renders only (ADR-0055).
+  const unpinned = launchedBrowser
+    ? 'in a browser Birdbrain launched'
+    : throughCompanion
+      ? 'through the Companion'
+      : undefined
+  const pageArchive = sourceNotRead
+    ? `<strong>Page archive (MHTML):</strong> taken. The manifest entries this report read do not
+    include the one this capture was copied from, so the report does not say whether Image Source
+    Pinning ran. The entry's two pinning counts are ${mhtml.pinnedImages} and ${
+      mhtml.pinnedImagesNotLoaded
+    }.`
+    : unpinned
+      ? `<strong>Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture
+    taken ${unpinned}, so no image was pinned before the screenshot or the
     save; the entry's two pinning counts, ${mhtml.pinnedImages} and ${
       mhtml.pinnedImagesNotLoaded
     }, are not the result of a pin.`
-    : `<strong>Page archive (MHTML):</strong> taken. ${mhtml.pinnedImages} image${
-        mhtml.pinnedImages === 1 ? ' was' : 's were'
-      } offered as a set of sources and pinned to the source the page displayed before the screenshot and the save, and ${
-        mhtml.pinnedImagesNotLoaded
-      } of them were still loading, or had failed to load, just before the save. The counts cover
+      : `<strong>Page archive (MHTML):</strong> taken. ${mhtml.pinnedImages} image${
+          mhtml.pinnedImages === 1 ? ' was' : 's were'
+        } offered as a set of sources and pinned to the source the page displayed before the screenshot and the save, and ${
+          mhtml.pinnedImagesNotLoaded
+        } of them were still loading, or had failed to load, just before the save. The counts cover
     only images in the page's own document, outside frames, shadow roots and
     <code>picture</code> elements, that had finished loading and displayed an image before the
     pin; an image still loading when the wait before the pin ended, one that failed to load, and
     one shown from a <code>blob:</code> address were left as they were and are not counted.`
+  // The shared text says a recording ran and missed the page, which is not so for the Companion.
+  const recordAbsence = (reason: InventoryAbsenceReason): string => {
+    if (reason !== 'page-not-recorded') return INVENTORY_ABSENCE_TEXT[reason]
+    if (throughCompanion) {
+      return 'not taken: no network recording ran, because the page had loaded before the Companion attached to it'
+    }
+    if (sourceNotRead) return 'not taken: no network recording covered this page'
+    return INVENTORY_ABSENCE_TEXT[reason]
+  }
+  const printed = throughCompanion
+    ? ', printed after the other files were taken'
+    : sourceNotRead
+      ? ''
+      : ', printed after network collection stopped'
   const items = [
     pageArchive,
-    ...(screenshot.present
-      ? [
-          `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
+    screenshot.present
+      ? `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
     content area of ${screenshot.contentWidth} × ${screenshot.contentHeight} CSS pixels. Scaled
     down: ${yesNo(screenshot.scaled)}. Cut short of the content height: ${yesNo(
       screenshot.truncated
     )}. Trailing background trimmed: ${yesNo(screenshot.trimmed)}.`
-        ]
-      : []),
+      : `<strong>Screenshot:</strong> ${esc(SCREENSHOT_ABSENCE_TEXT[screenshot.reason])}.`,
     `<strong>Transaction Record:</strong> ${
       transactionRecord.present
         ? `taken${digest(transactionRecordHash)}.`
-        : `${esc(INVENTORY_ABSENCE_TEXT[transactionRecord.reason])}.`
+        : `${esc(recordAbsence(transactionRecord.reason))}.`
     }`,
     `<strong>PDF:</strong> ${
       pdf.present
-        ? `taken, printed after network collection stopped${digest(pdfHash)}.`
+        ? `taken${printed}${digest(pdfHash)}.`
         : `${esc(INVENTORY_ABSENCE_TEXT[pdf.reason])}.`
     }`
   ]
@@ -2198,7 +2273,7 @@ function transactionRecordBlock(
     [
       launchedBrowser
         ? 'Responses recorded without their body: every body the launched browser returned as text, which the capture engine does not keep, and any body over the size budget or not returned by the browser'
-        : 'Responses recorded without their body, which was over the size budget or which the browser did not return',
+        : 'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
       record.bodiesOmitted
     ],
     ['Requests whose body the browser did not hand over in full', record.incompleteRequestBodies],
@@ -2249,7 +2324,14 @@ function transactionRecordBlock(
 }
 
 function scrollToLoadBlock(record: ScrollToLoadRecord): string {
-  const { ran, outcome, endHeight, scrollLockLifted } = record
+  const { requested, ran, outcome, endHeight, scrollLockLifted } = record
+  // Only a `companion` Capture, or a Duplicate of one, records this (the Companion design, D9).
+  if (!requested) {
+    return `<div class="note">
+    <p class="note-title">Scroll-to-load</p>
+    <p>Not requested, so it did not run.</p>
+  </div>`
+  }
   const how = !ran
     ? 'Requested, and did not run.'
     : `Requested, and ran; ${
@@ -2329,45 +2411,12 @@ function boundTlsBlock(tls: BoundTls): string {
 }
 
 /**
- * One derived file in a standalone report: what the chain says about it, and
- * what the export's verification run found in its stored bytes. Both, because
- * the chain half alone leaves an operator holding a Case with a LOST derived
- * file untold that it is lost — the packaged report says so plainly and this
- * one has no reason to be quieter. Neither half mentions enclosure: a
- * standalone report encloses nothing.
- */
-function standaloneDerivedRow(derived: ExportDerivedFile): string {
-  const chainState =
-    derived.anchoring === 'anchored'
-      ? 'anchored in the chain by its own entry'
-      : derived.anchoring === 'chain-unverified'
-        ? 'named by a manifest entry, over a chain that did not verify'
-        : 'named by no manifest entry'
-  // Absent for a file the chain does not vouch for: nothing was hashed against
-  // anything, and the chain half above already says why.
-  const byteState =
-    derived.verification?.status === 'verified'
-      ? 'the stored bytes recompute to the digest that entry records'
-      : derived.verification?.status === 'tampered'
-        ? 'the stored bytes no longer recompute to the digest that entry records'
-        : derived.verification?.status === 'missing'
-          ? 'the stored file could not be read'
-          : null
-  return `<li><span class="mono">${esc(derived.derivation)}</span> — ${esc(chainState)}${
-    byteState ? `; ${esc(byteState)}` : ''
-  }<br><span class="sub">Recorded digest ${esc(derived.contentHash)}</span></li>`
-}
-
-/**
  * The derived-file disclosure, for an Exhibit of any kind.
  *
- * Three facts decide what is said, and all three are settled before this runs:
- * what the chain says about the file (`anchoring`, from `verifyDerivedFiles`),
+ * Two facts decide what is said, and both are settled before this runs: what
+ * the chain says about the file (`anchoring`, from `verifyDerivedFiles`), and
  * whether the export actually read its bytes for packaging (`packagedPath`,
- * from the single enclosure read in export.ts), and what the verification run
- * found in those bytes (`verification.status`, which the standalone branch
- * renders as the stored-file result). Nothing here re-derives any of them, and
- * no sentence about enclosure is printed unless a package was produced.
+ * from the single enclosure read in export.ts). Nothing here re-derives either.
  *
  * Each state has been told wrongly once, which is why they are enumerated:
  * an unanchored legacy thumbnail (X34) shipped under an anchoring claim no
@@ -2377,30 +2426,13 @@ function standaloneDerivedRow(derived: ExportDerivedFile): string {
  * reported as one the chain anchors; and a file whose bytes existed but could
  * not be read was named as enclosed at a path the zip did not contain.
  */
-function derivedFilesBlock(files: ExportDerivedFile[], packaged: boolean): string {
+function derivedFilesBlock(files: ExportDerivedFile[]): string {
   if (files.length === 0) return ''
 
   const row = (derived: ExportDerivedFile, path: string): string =>
     `<li><span class="mono">${esc(derived.derivation)}</span> — <span class="mono">${esc(
       path
     )}</span><br><span class="sub">Recorded digest ${esc(derived.contentHash)}</span></li>`
-
-  // A standalone report encloses nothing, so it says nothing about enclosure:
-  // every file here would otherwise land in the not-enclosed bucket and be
-  // described as a gap, over bytes that are on disk and fine.
-  if (!packaged) {
-    return `<div class="note">
-    <p class="note-title">Derived files</p>
-    <p>${files.length} file${files.length === 1 ? ' was' : 's were'} computed from this exhibit by
-    the tool. A derived file is cited by its parent and its derivation and carries no exhibit
-    number of its own. This document was exported on its own rather than as an evidence package,
-    so ${
-      files.length === 1 ? 'it is' : 'they are'
-    } not enclosed with it and nothing here states otherwise; what is stated is what the case
-    records and what the manifest chain says about ${files.length === 1 ? 'it' : 'them'}.</p>
-    <ul>${files.map(standaloneDerivedRow).join('')}</ul>
-  </div>`
-  }
 
   const enclosed = files.filter((file) => file.anchoring === 'anchored' && file.packagedPath)
   const absent = files.filter((file) => file.anchoring === 'anchored' && !file.packagedPath)
@@ -2506,7 +2538,7 @@ function derivedFilesBlock(files: ExportDerivedFile[], packaged: boolean): strin
  * committed to the case, and what the chain says about them since. The block
  * states that limit rather than leaving fields blank.
  */
-function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean): string {
+function renderFileExhibit(e: FileExhibitView, total: number): string {
   const { exhibit } = e
   const artefacts: Array<[string, string]> = []
   if (exhibit.packagedPath) {
@@ -2601,7 +2633,7 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
         digest of the bytes, the point at which they entered the case, and whether the chain still
         reconciles for them.</p>
       </div>
-      ${derivedFilesBlock(exhibit.derivedFiles, packaged)}
+      ${derivedFilesBlock(exhibit.derivedFiles)}
     </div>
   </div>
 </section>`
@@ -2611,13 +2643,45 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
 // Renderer
 // ---------------------------------------------------------------------------
 
-export function buildHtmlReport(
+/** The report whole, its images included. An export writes `buildReportParts` instead (#2304). */
+export function buildHtmlReport(data: ReportData, options: ExportOptions): string {
+  return buildReportParts(data, options)
+    .map((part) => (typeof part === 'string' ? part : part.bytes().toString('base64')))
+    .join('')
+}
+
+/**
+ * The report in order, as its text and the images whose base64 text goes between, so an export
+ * can write it with no more than a part of one image in memory. Each image is rendered as a mark.
+ * The mark holds random bytes chosen for this one rendering, so no text of a Capture can hold it.
+ */
+export function buildReportParts(
   data: ReportData,
   options: ExportOptions,
   moduleOrder: ReportModuleId[] = DEFAULT_REPORT_MODULES
+): DocumentPart[] {
+  const nonce = randomBytes(16).toString('hex')
+  const images: PackageFile[] = []
+  const html = renderReport(
+    data,
+    options,
+    moduleOrder,
+    (image) => `<image ${nonce} ${images.push(image) - 1}>`
+  )
+  // Splitting on a pattern with one group leaves the text at even places and the group at odd.
+  return html
+    .split(new RegExp(`<image ${nonce} (\\d+)>`))
+    .map((piece, at) => (at % 2 === 0 ? piece : images[Number(piece)]))
+}
+
+function renderReport(
+  data: ReportData,
+  options: ExportOptions,
+  moduleOrder: ReportModuleId[],
+  markFor: (image: PackageFile) => string
 ): string {
-  const exhibits = buildExhibits(data, options)
-  const fileExhibits = buildFileExhibits(data, options)
+  const exhibits = buildExhibits(data, markFor)
+  const fileExhibits = buildFileExhibits(data)
 
   // Two passes: the first discovers which modules actually render, so the
   // contents index can list exactly what follows it and nothing else. Contents
@@ -2899,21 +2963,19 @@ padding:0 0.75in;display:flex;justify-content:space-between">
 // Case was forked from, and every exclusion an Owner recorded. An excluded
 // Exhibit is listed here and still enclosed, because decision 10 makes an
 // exclusion something an export states, not something it applies.
-function sharedCaseBlock(shared: ExportSharedCase, packaged: boolean): string {
+function sharedCaseBlock(shared: ExportSharedCase): string {
   const list = (items: string[]): string =>
     `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`
   const inLineage = (path: string): boolean => path.startsWith(`${LINEAGE_DIRECTORY}/`)
-  const chains = packaged
-    ? `${
-        shared.chainPaths.some((path) => !inLineage(path))
-          ? " The other members' chains this installation holds are enclosed beside <code>manifest.jsonl</code>."
-          : ''
-      }${
-        shared.chainPaths.some(inLineage)
-          ? ` The member chains this installation holds of each Case this one was forked from are enclosed under <code>${LINEAGE_DIRECTORY}/</code>.`
-          : ''
-      } The export entry is signed with the exporting member's installation key.`
-    : ''
+  const chains = `${
+    shared.chainPaths.some((path) => !inLineage(path))
+      ? " The other members' chains this installation holds are enclosed beside <code>manifest.jsonl</code>."
+      : ''
+  }${
+    shared.chainPaths.some(inLineage)
+      ? ` The member chains this installation holds of each Case this one was forked from are enclosed under <code>${LINEAGE_DIRECTORY}/</code>.`
+      : ''
+  } The export entry is signed with the exporting member's installation key.`
   const members =
     shared.members.length > 0
       ? `<p>This Case is shared. Each member keeps its own signed chain.${chains}</p>${list(
@@ -2929,14 +2991,13 @@ function sharedCaseBlock(shared: ExportSharedCase, packaged: boolean): string {
     )
     .join('')
   const inScope = shared.exclusions.every((exclusion) => exclusion.inExport)
-  const kept = packaged ? 'is still enclosed with its bytes and its hash' : 'is still reported'
   const exclusions =
     shared.exclusions.length > 0
       ? `<p>The Owner excluded ${shared.exclusions.length} exhibit${
           shared.exclusions.length === 1 ? '' : 's'
         }. ${
-          inScope ? `Each ${kept}` : `Each one in this export's selection ${kept}`
-        }; the exclusion is recorded in the signed chain and listed here, not applied by
+          inScope ? 'Each' : "Each one in this export's selection"
+        } is still enclosed with its bytes and its hash; the exclusion is recorded in the signed chain and listed here, not applied by
     leaving the exhibit out.</p>${list(shared.exclusions.map(describeSharedCaseExclusion))}`
       : ''
   const unverified = shared.verified
@@ -3085,11 +3146,6 @@ function mono(html: string): string {
   return `<span class="mono break">${html}</span>`
 }
 
-function operatorLine(data: ReportData): string {
-  const tail = [data.operatorRole, data.operatorOrganization].filter(Boolean).join(', ')
-  return tail ? `${data.operatorName} — ${tail}` : data.operatorName
-}
-
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname
@@ -3102,9 +3158,10 @@ function hostOf(url: string): string {
  * ISO 8601 UTC, seconds precision — the canonical form for every timestamp.
  *
  * Both this and local() return HTML-safe output, including on the unparseable
- * path: capture timestamps originate from an upload payload, so an unparseable
- * value is attacker-controlled text that most call sites interpolate without
- * escaping. Callers must therefore NOT wrap these in esc().
+ * path. A Capture from a build before #931, any Duplicate of one, and an entry
+ * from another installation or an imported archive can hold any text as their
+ * time, so an unparseable value is attacker-controlled text that most call sites
+ * interpolate without escaping. Callers must therefore NOT wrap these in esc().
  */
 function isoUtc(iso: string): string {
   const d = new Date(iso)

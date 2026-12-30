@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, cleanup, waitFor, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Editor } from '@tiptap/react'
-import type { Capture, CaptureDeletion, Note, NotePin, Tag } from '@shared/types'
+import type { Capture, CaptureDeletion, Note, NotePin, NoteTag } from '@shared/types'
 import { useAppStore } from '@renderer/stores/appStore'
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), blocker: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
@@ -18,6 +18,7 @@ import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFo
 import { NOTE_COMPOSER_EVENT, openNoteComposer } from '@renderer/components/onboarding/tourEffects'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { LEDGER_PDF } from '../renderer/dataFixtures'
 import { stubResizeObserver } from './resizeObserverStub'
 
 const makeNote = (id: string, title: string, extra: Partial<Note> = {}): Note => ({
@@ -37,7 +38,7 @@ let create: ReturnType<typeof vi.fn>
 let list: ReturnType<typeof vi.fn>
 let search: ReturnType<typeof vi.fn>
 let deletions: CaptureDeletion[]
-let noteTags: Record<string, Tag[]>
+let noteTags: Record<string, NoteTag[]>
 let noteTagsForCase: ReturnType<typeof vi.fn>
 function renderNotes(
   client = new QueryClient({
@@ -94,6 +95,9 @@ beforeEach(() => {
       list: vi.fn(async () => [...captures]),
       get: vi.fn(async (id: string) => heldElsewhere.find((c) => c.id === id)),
       getThumbnail: vi.fn(async () => 'thumb')
+    },
+    exhibits: {
+      inventory: vi.fn(async () => ({ caseId: 'case-1', rows: [LEDGER_PDF] }))
     },
     selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
     tags: {
@@ -360,6 +364,35 @@ describe('Notes workspace', () => {
     expect(await blocker.shouldBlockFn()).toBe(false)
   })
 
+  it('opens a mentioned file on the Data screen from the context links', async () => {
+    const mention = (targetId: string, label: string) => ({
+      type: 'mention',
+      attrs: { targetType: 'exhibit', targetId, label }
+    })
+    const bodyDoc = JSON.stringify({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [mention('file-a', 'old.pdf'), mention('gone', 'cut.pdf')] }
+      ]
+    })
+    notes = [makeNote('a', 'First', { bodyDoc })]
+    renderNotes()
+    const rail = within(await screen.findByLabelText('Note context'))
+    const link = await rail.findByRole('button', { name: '3 · ledger.pdf · file' })
+    const gone = rail.getByRole('button', { name: 'cut.pdf · Deleted' }) as HTMLButtonElement
+    expect(gone.disabled).toBe(true)
+
+    fireEvent.click(link)
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/cases/$caseId/data',
+        params: { caseId: 'case-1' }
+      })
+    )
+    expect(useAppStore.getState().fileRequest).toBe('file-a')
+    useAppStore.getState().takeFileRequest()
+  })
+
   it('shows retry controls for list and search failures', async () => {
     list.mockRejectedValueOnce(new Error('Read error'))
     renderNotes()
@@ -462,6 +495,7 @@ describe('NotesOverview list column', () => {
 // jsdom has no layout, so these cases show which row is scrolled and when. Where the row lands
 // on screen is e2e/dashboard-activity.spec.ts's to check (#688).
 describe("scrolls the requested note's row into view", () => {
+  // The row scrolls in an effect, which can run after its aria-current has changed.
   const scrolled: Element[] = []
   const scrollIntoView = vi.fn(function (this: Element) {
     scrolled.push(this)
@@ -491,7 +525,7 @@ describe("scrolls the requested note's row into view", () => {
     const row = await screen.findByTestId('note-row-c')
 
     expect(row.getAttribute('aria-current')).toBe('true')
-    expect(scrolled).toEqual([row])
+    await waitFor(() => expect(scrolled).toEqual([row]))
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   })
 
@@ -505,7 +539,7 @@ describe("scrolls the requested note's row into view", () => {
     act(() => useAppStore.getState().setSelectedNoteId('c'))
 
     await waitFor(() => expect(row.getAttribute('aria-current')).toBe('true'))
-    expect(scrolled).toEqual([row])
+    await waitFor(() => expect(scrolled).toEqual([row]))
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   })
 
@@ -513,7 +547,7 @@ describe("scrolls the requested note's row into view", () => {
     useAppStore.getState().setSelectedNoteId('c')
     renderNotes()
     const row = await screen.findByTestId('note-row-c')
-    expect(scrolled).toEqual([row])
+    await waitFor(() => expect(scrolled).toEqual([row]))
     scrolled.length = 0
     const reads = list.mock.calls.length
 
@@ -806,8 +840,9 @@ describe('pin notes in Notes', () => {
 
 // #859: a tag on a note that has no Capture shows nowhere else in the app.
 describe('the tags of the open note', () => {
-  const EVIDENCE: Tag = { id: 't1', name: 'evidence', color: '#336699' }
-  const WIRE: Tag = { id: 't2', name: 'wire-transfer', color: '#996633' }
+  const mine = { own: true, others: [] }
+  const EVIDENCE: NoteTag = { id: 't1', name: 'evidence', color: '#336699', ...mine }
+  const WIRE: NoteTag = { id: 't2', name: 'wire-transfer', color: '#996633', ...mine }
   const shownTags = () =>
     within(screen.getByTestId('note-tags'))
       .getAllByRole('listitem')
@@ -821,14 +856,27 @@ describe('the tags of the open note', () => {
     await screen.findByTestId('note-tags')
     expect(shownTags()).toEqual(['evidence', 'wire-transfer'])
     expect(screen.getByTestId('note-tags').closest('header')).toBeTruthy()
-    expect(within(screen.getByTestId('note-tags')).queryByRole('button')).toBeNull()
     expect(screen.getByTestId('notes-list').textContent).not.toContain('evidence')
 
     fireEvent.click(screen.getByTestId('note-row-b'))
     await waitFor(() => expect(shownTags()).toEqual(['wire-transfer']))
   })
 
-  it('shows no tag row over a note that carries none', async () => {
+  it('opens a tag from its pill, on the Signals screen (#2284)', async () => {
+    notes = [makeNote('a', 'First')]
+    noteTags = { a: [WIRE] }
+    renderNotes()
+    fireEvent.click(await screen.findByRole('button', { name: 'wire-transfer' }))
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({
+        to: '/cases/$caseId/signals',
+        params: { caseId: 'case-1' }
+      })
+    )
+    expect(useAppStore.getState().selectedSignalId).toBe('t2')
+  })
+
+  it('shows only the add control over a note that carries no tag', async () => {
     notes = [makeNote('a', 'First'), makeNote('b', 'Second')]
     noteTags = { b: [WIRE] }
     useAppStore.getState().setSelectedNoteId('a')
@@ -837,6 +885,7 @@ describe('the tags of the open note', () => {
     await waitFor(() => expect(noteTagsForCase).toHaveBeenCalled())
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(screen.queryByTestId('note-tags')).toBeNull()
+    expect(screen.getByTestId('note-tag-add').closest('header')).toBeTruthy()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
@@ -925,5 +974,6 @@ describe('the tags of the open note', () => {
     fireEvent.click(rows[1])
     await waitFor(() => expect(screen.getByTestId('note-body-input').textContent).toBe('Pin text'))
     expect(screen.queryByTestId('note-tags')).toBeNull()
+    expect(screen.queryByTestId('note-tag-add')).toBeNull()
   })
 })

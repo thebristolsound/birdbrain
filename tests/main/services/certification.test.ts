@@ -30,6 +30,7 @@ import { insertCapture, setCaptureTrustedTime } from '@main/services/db/captureR
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { canonicalStringify } from '@shared/verify'
 import {
+  TRUSTED_TIME_LABELS,
   TRUSTED_TIME_UNNAMED_TSA,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT
 } from '@shared/trustedTimeDisclosure'
@@ -37,7 +38,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import type { Capture, ExportOptions } from '@shared/types'
-import type { TrustedTimeResult } from '@shared/verify'
+import type { EntryTimeLimit, TrustedTimeResult } from '@shared/verify'
 
 function readStoredZipEntries(path: string): Map<string, Buffer> {
   const zip = readFileSync(path)
@@ -520,31 +521,17 @@ describe('certification', () => {
     )
     setCaptureTrustedTime(capture.id, 'rfc3161')
 
-    // No timestamp entry was appended, so the manifest snapshot resolves 'none'.
-    const html = buildCertification(
-      {
-        caseName: 'Cert Case',
-        ...DIRECT_INPUT_EXTRAS,
-        exportTimestamp: '2026-04-05T13:00:00.000Z',
-        installationId: 'install-1',
-        operatorName: 'Alex Smith',
-        operatorRole: 'Researcher',
-        operatorOrganization: 'Independent Research Group',
-        tsaUrl: 'https://tsa.example/timestamp',
-        captures: [
-          {
-            capture: { ...capture, trustedTimeStatus: 'rfc3161' },
-            trustedTime: { trustedTime: 'none' }
-          }
-        ],
-        entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>([[capture.id, 'signed']])
-      },
-      resolveToolVersion()
-    )
+    // No timestamp entry was appended, so the manifest snapshot resolves 'pending': a
+    // capture entry of schema version 2 or later with no matching token.
+    const entries = await exportZip({
+      include: { ...ZIP_OPTIONS.include, auditTrail: false }
+    })
+    const html = entries.get('certification.html')!.toString('utf-8')
 
     expect(html).toContain('Exhibits without trusted time')
-    expect(html).toContain('Local clock only')
+    expect(html).toContain(TRUSTED_TIME_LABELS.pending)
     expect(html).not.toContain('Timestamped exhibits')
+    expect(html).not.toContain(TRUSTED_TIME_LABELS.none)
     expect(html).not.toMatch(/All \d+ exhibits? in this export carry an/i)
   })
 
@@ -1113,6 +1100,11 @@ describe('certification from a literal input', () => {
     [pending.id, { trustedTime: 'pending' }],
     [unstamped.id, { trustedTime: 'none' }]
   ])
+  const LIMIT: EntryTimeLimit = {
+    stampedAt: '2026-04-05T12:01:00.000Z',
+    tsaName: 'tsa.example.com',
+    stampIndex: 4
+  }
 
   // #1110: a capture absent from a separate trusted-time map rendered as 'none'.
   // Paired, the absent resolution is a compile error, so typecheck runs this test.
@@ -1126,8 +1118,14 @@ describe('certification from a literal input', () => {
   })
 
   it('pairs each capture with its resolution, in capture order', () => {
-    expect(pairCapturesWithTrustedTime([pending, stamped], trustedTimeByCaptureId)).toEqual([
-      { capture: pending, trustedTime: { trustedTime: 'pending' } },
+    expect(
+      pairCapturesWithTrustedTime(
+        [pending, stamped],
+        trustedTimeByCaptureId,
+        new Map([[pending.id, LIMIT]])
+      )
+    ).toEqual([
+      { capture: pending, trustedTime: { trustedTime: 'pending' }, timeLimit: LIMIT },
       { capture: stamped, trustedTime: trustedTimeByCaptureId.get(stamped.id) }
     ])
   })
@@ -1137,7 +1135,7 @@ describe('certification from a literal input', () => {
   // moved one call up.
   it('refuses to pair a capture the trusted-time resolution never saw', () => {
     const partial = new Map([...trustedTimeByCaptureId].filter(([id]) => id !== pending.id))
-    expect(() => pairCapturesWithTrustedTime([stamped, pending], partial)).toThrow(
+    expect(() => pairCapturesWithTrustedTime([stamped, pending], partial, new Map())).toThrow(
       `certification: no trusted time resolved for capture ${pending.id}`
     )
   })
@@ -1169,7 +1167,8 @@ describe('certification from a literal input', () => {
         tsaEnabled: true,
         captures: pairCapturesWithTrustedTime(
           [stamped, anonymous, pending, unstamped],
-          trustedTimeByCaptureId
+          trustedTimeByCaptureId,
+          new Map()
         ),
         entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>([
           [stamped.id, 'signed'],
@@ -1299,6 +1298,68 @@ describe('certification from a literal input', () => {
         '<td><span class="state-primary">Local clock — no RFC 3161 token</span></td>'
       )
       expect(html).not.toContain('No trusted timestamp asserted')
+    })
+
+    // #798
+    describe('the time limit of a Capture with no token', () => {
+      const withLimits = (
+        rows: Array<[Capture, TrustedTimeResult, EntryTimeLimit | undefined]>
+      ): string =>
+        certify([], {
+          captures: rows.map(([c, trustedTime, timeLimit]) => ({
+            capture: c,
+            trustedTime,
+            timeLimit
+          })),
+          entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>(
+            rows.map(([{ id }]) => [id, 'signed'])
+          )
+        })
+      const NOTE =
+        "<p>This document has not checked the authority's signature on the token a time limit " +
+        'above rests on; VERIFY.md step 6d gives that check.</p>'
+
+      it('prints the limit under the label of each row that has one, and one note', () => {
+        const html = withLimits([
+          [pending, { trustedTime: 'pending' }, LIMIT],
+          [unstamped, none, { stampedAt: '2026-04-05T12:03:00.000Z', stampIndex: 9 }]
+        ])
+
+        expect(html).toContain(
+          `<td><span class="state-primary">${TRUSTED_TIME_LABELS.pending}</span> ` +
+            '<span class="state-secondary">This Capture\'s Manifest Entry was signed no ' +
+            'earlier than 2026-04-05T12:01:00Z, the time tsa.example.com states in the token of ' +
+            'Manifest Entry #4. This dates the entry, not the moment the page loaded.</span></td>'
+        )
+        expect(html).toContain(
+          `the time ${TRUSTED_TIME_UNNAMED_TSA} states in the token of Manifest Entry #9.`
+        )
+        expect(html.split(NOTE)).toHaveLength(2)
+      })
+
+      it('changes nothing else in the document', () => {
+        const rows = (limit?: EntryTimeLimit): string =>
+          withLimits([
+            [stamped, named, undefined],
+            [unstamped, none, limit]
+          ])
+        const added = / <span class="state-secondary">This Capture's Manifest Entry[^<]*<\/span>/
+
+        expect(rows(LIMIT)).toMatch(added)
+        expect(
+          rows(LIMIT).replace(added, '').replace(` ${NOTE}`, '').replace(' style="width:50%"', '')
+        ).toBe(rows())
+      })
+
+      it('prints nothing for a stamped Capture or one with no limit', () => {
+        const html = withLimits([
+          [stamped, named, LIMIT],
+          [unstamped, none, undefined]
+        ])
+
+        expect(html).not.toContain('signed no earlier than')
+        expect(html).not.toContain('time limit')
+      })
     })
 
     it('says so when a token names no issuer, an empty name included, or no time', () => {
@@ -1598,7 +1659,10 @@ describe('certification from a literal input', () => {
       personaLabel: 'Harbor Desk'
     }
     const token: TrustedTimeResult = { trustedTime: 'none' }
-    const certify = (captures: Capture[]): string =>
+    const certify = (
+      captures: Capture[],
+      over: { holdsBackgroundPersona?: boolean; holdsCompanionCapture?: boolean } = {}
+    ): string =>
       buildCertification(
         {
           caseName: 'KAT Case',
@@ -1622,7 +1686,8 @@ describe('certification from a literal input', () => {
           entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>(
             captures.map(({ id }) => [id, 'signed'])
           ),
-          exhibitCitationByCaptureId: new Map()
+          exhibitCitationByCaptureId: new Map(),
+          ...over
         },
         '1.0.0'
       )
@@ -1667,6 +1732,73 @@ describe('certification from a literal input', () => {
         expect(html, method).not.toContain(LAUNCHED_PERSONA_SENTENCE)
         expect(html, method).toBe(certify([{ ...withoutPersona, method }]))
       }
+    })
+
+    // #543: this one is printed for what the signed entries say, which the export reads, and
+    // never for the Capture rows this document receives.
+    describe('and a background Capture', () => {
+      const background: Capture = { ...launched, id: 'cap-kat-b', method: 'background' }
+      const held = { holdsBackgroundPersona: true }
+
+      it('says it was captured with a persona session, without the label', () => {
+        const html = certify([background], held)
+        expect(html).toContain(`${TSA_SENTENCE_END} ${BACKGROUND_PERSONA_SENTENCE}</p>`)
+        expect(html).not.toContain('Harbor Desk')
+        expect(html).not.toContain('launched browser')
+      })
+
+      it('prints the sentence once, after the launched ones and before the Duplicate one', () => {
+        const passive: Capture = { ...launched, id: 'cap-kat-p', method: 'launched-passive' }
+        const duplicate: Capture = {
+          ...background,
+          id: 'cap-kat-d',
+          method: 'duplicate',
+          duplicateOfCaptureId: background.id
+        }
+        const html = certify(
+          [background, { ...background, id: 'cap-kat-c' }, launched, passive, duplicate],
+          held
+        )
+        expect(html).toContain(
+          `${TSA_SENTENCE_END} ${LAUNCHED_PERSONA_SENTENCE} ${LAUNCHED_PASSIVE_PERSONA_SENTENCE} ` +
+            `${BACKGROUND_PERSONA_SENTENCE} ${DUPLICATE_SENTENCE}</p>`
+        )
+        expect(html.split(BACKGROUND_PERSONA_SENTENCE)).toHaveLength(2)
+      })
+
+      it('omits the sentence when only the Capture row names a Persona', () => {
+        for (const over of [{}, { holdsBackgroundPersona: false }]) {
+          const html = certify([background], over)
+          expect(html).not.toContain(BACKGROUND_PERSONA_SENTENCE)
+          expect(html).toContain(`${TSA_SENTENCE_END}</p>`)
+        }
+      })
+    })
+
+    // #2380, the Companion design's D13: what the method means, once, for a package holding one.
+    describe('and a companion Capture', () => {
+      const companion: Capture = { ...withoutPersona, id: 'cap-kat-n', method: 'companion' }
+      const held = { holdsCompanionCapture: true }
+
+      it('says what the method means, once, before the Duplicate sentence', () => {
+        const duplicate: Capture = {
+          ...companion,
+          id: 'cap-kat-d',
+          method: 'duplicate',
+          duplicateOfCaptureId: companion.id
+        }
+        const html = certify([companion, { ...companion, id: 'cap-kat-o' }, duplicate], held)
+        expect(html).toContain(
+          `${TSA_SENTENCE_END} ${COMPANION_SENTENCES} ${DUPLICATE_SENTENCE}</p>`
+        )
+        expect(html.split(COMPANION_SENTENCES)).toHaveLength(2)
+      })
+
+      it('says nothing about it when only the Capture row names the method', () => {
+        for (const over of [{}, { holdsCompanionCapture: false }]) {
+          expect(certify([companion], over)).toContain(`${TSA_SENTENCE_END}</p>`)
+        }
+      })
     })
 
     // #600, ruling 47: a Capture nobody clicked to take is named on this document, with a
@@ -1739,3 +1871,12 @@ const LAUNCHED_PASSIVE_PERSONA_SENTENCE =
 const LAUNCHED_PASSIVE_SENTENCE =
   'A capture whose method is launched-passive and whose manifest entry names no Persona was ' +
   'taken without a click in the launched browser.'
+
+const BACKGROUND_PERSONA_SENTENCE =
+  'A capture whose method is background and whose manifest entry names a Persona was captured with that persona session used.'
+
+const COMPANION_SENTENCES =
+  "The method companion names a capture taken through the Birdbrain Companion in the Operator's " +
+  'own browser, after the page had loaded. Such a capture is operator-witnessed. It holds no ' +
+  'Transaction Record and no Bound TLS Details and records no HTTP status, and the page was not ' +
+  'sent through the Egress.'

@@ -34,6 +34,7 @@ import {
   FORMAT_OPTIONS,
   DATE_OPTIONS
 } from '@renderer/components/captures/captureListModel'
+import { readSearchPage } from '@renderer/components/captures/searchPage'
 import { useCaptureListFilters } from '@renderer/components/captures/useCaptureListFilters'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import type { CaptureView } from '@renderer/components/captures/useCaptureView'
@@ -118,7 +119,9 @@ export function CaptureList({
     dateFilter,
     setDateFilter,
     favoritesOnly,
-    setFavoritesOnly
+    setFavoritesOnly,
+    searchesOnly,
+    setSearchesOnly
   } = useCaptureListFilters()
   const [showSortMenu, setShowSortMenu] = useState(false)
   const [showFilterMenu, setShowFilterMenu] = useState(false)
@@ -423,6 +426,19 @@ export function CaptureList({
                       />
                       Favorites only
                     </button>
+                    {/* Searches toggle: only results pages already captured (#44) */}
+                    <button
+                      onClick={() => setSearchesOnly(!searchesOnly)}
+                      aria-pressed={searchesOnly}
+                      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-elevated ${
+                        searchesOnly ? 'text-accent' : 'text-text-secondary'
+                      }`}
+                    >
+                      <Check
+                        className={`h-3 w-3 shrink-0 ${searchesOnly ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                      Searches only
+                    </button>
                     {/* Clear all: the same handler as the strip and the empty state,
                       so it clears every narrowing rather than only this menu's. */}
                     {isNarrowed && (
@@ -489,6 +505,8 @@ export function CaptureList({
           until it is removed. */}
       <div
         ref={containerRef}
+        // The empty state is drawn in this box too, and it is no list.
+        role={displayedCaptures.length > 0 ? 'list' : undefined}
         data-testid="capture-list-rows"
         onFocus={handleRowsFocus}
         className={`flex flex-1 flex-col gap-[var(--d-listgap)] overflow-y-auto px-2 pb-[18px] pt-[var(--d-listgap)] ${
@@ -509,12 +527,17 @@ export function CaptureList({
             }
             const i = segment.index
             const cap = displayedCaptures[i]
+            const search = searchesOnly ? readSearchPage(cap.url) : null
             return (
               // Without `layout` and `exit` in a long list: both measure or keep rows that the
               // window has already taken out, so there a row leaves at once and jumps to a new
               // place.
               <motion.div
                 key={cap.id}
+                role="listitem"
+                // Only some rows of a long list are drawn, so each one says its place in the whole.
+                aria-setsize={windowed ? displayedCaptures.length : undefined}
+                aria-posinset={windowed ? i + 1 : undefined}
                 data-row-id={cap.id}
                 layout={!windowed}
                 initial={
@@ -551,6 +574,7 @@ export function CaptureList({
                     matchingSelectors={matchesRead.data?.[cap.id]}
                     selectorsReading={matchesRead.isPending}
                     filterSelectorIds={activeSelectorFilters}
+                    searchText={search ? `${search.engine} · ${search.words}` : undefined}
                   />
                 </EntityContextMenu>
               </motion.div>

@@ -133,7 +133,11 @@ function harness(options: HarnessOptions = {}) {
     launch: (request) => {
       const fake = fakeBrowser(browserOptions)
       fakes.push(fake)
-      return launchBrowser(request, { spawn: fake.spawn, ...launcher })
+      return launchBrowser(request, {
+        spawn: fake.spawn,
+        readCommandLine: fake.readCommandLine,
+        ...launcher
+      })
     },
     prepareEgress: (setting, label) =>
       prepareEgressChecks(setting, label, { connect: async () => {}, ...egressChecks }),
@@ -1193,8 +1197,8 @@ describe('the Egress while the browser runs', () => {
       notice: {
         code: 'EGRESS_BYPASS',
         message:
-          'A response in Google Chrome did not come through the Egress proxy, so Birdbrain ' +
-          'ended the Capture Session and closed the browser.'
+          'A response in Google Chrome did not come from an address and port Birdbrain found for ' +
+          'the Egress proxy, so Birdbrain ended the Capture Session and closed the browser.'
       }
     })
     expect(h.log.warn).toHaveBeenCalledWith(

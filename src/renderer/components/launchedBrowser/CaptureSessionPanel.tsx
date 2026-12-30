@@ -27,6 +27,7 @@ import {
   extensionWarningTitle,
   formatElapsed,
   matchesNow,
+  notChecked,
   noticeCard,
   panelView,
   passiveBadge,
@@ -35,6 +36,7 @@ import {
   tabStatus,
   tabTitle,
   type MatchesNow,
+  type NotChecked,
   type PanelView,
   type RouteChangeLine
 } from '@renderer/components/launchedBrowser/captureSessionPanelModel'
@@ -430,7 +432,8 @@ function ExtensionWarning({ count, egress }: { count: number; egress: string | n
 }
 
 // Each row names its tab, and once the engine records it, whether its page was recorded from
-// its first request or why it cannot be captured (`1k`), and the Selectors its page matches now.
+// its first request or why it cannot be captured (`1k`), and the Selectors its page matches now
+// or that its page was not checked for them.
 // A row the Capture control can take is a button that makes it the capture target.
 function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable: boolean }) {
   const pickedId = useAppStore((s) => s.captureTargetId)
@@ -447,6 +450,7 @@ function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable:
             {tabs.map((tab) => {
               const status = tabStatus(tab)
               const matches = matchesNow(tab)
+              const unchecked = notChecked(tab)
               const takes =
                 selectable && tab.refusal === undefined && tab.firstRequest !== undefined
               const chosen = target?.targetId === tab.targetId
@@ -464,6 +468,7 @@ function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable:
                     {tab.url}
                   </div>
                   {matches && <MatchesNowLine matches={matches} />}
+                  {unchecked && <NotCheckedLine line={unchecked} />}
                   {tab.refusal === 'crashed' && (
                     <div className="text-danger-fg">Reload it in the browser, then capture.</div>
                   )}
@@ -524,6 +529,15 @@ function MatchesNowLine({ matches }: { matches: MatchesNow }) {
   )
 }
 
+function NotCheckedLine({ line: { label, tip } }: { line: NotChecked }) {
+  return (
+    <div className="flex items-center gap-1 text-[10px] text-text-muted">
+      <span>{label}</span>
+      <InfoTip text={tip} />
+    </div>
+  )
+}
+
 function TabStatusLabel({ status }: { status: NonNullable<ReturnType<typeof tabStatus>> }) {
   const { label, tip, tone } = status
   return (
@@ -546,17 +560,14 @@ function TabStatusLabel({ status }: { status: NonNullable<ReturnType<typeof tabS
 // State 11 and its kin: how the last launched browser closed, until the Operator dismisses it.
 function NoticeBody({ notice }: { notice: LaunchedBrowserNotice }) {
   const dismiss = useAppStore((s) => s.dismissLaunchNotice)
-  const { title, detail, tip } = noticeCard(notice)
+  const { title, detail } = noticeCard(notice)
   return (
     <div className="px-3 py-2.5 text-[11px] leading-[1.45]">
       <div
         role="status"
         className="rounded border border-l-[3px] border-border border-l-danger-fg bg-card px-2.5 py-[7px]"
       >
-        <div className="flex items-center gap-1.5">
-          <span className="font-semibold text-text-primary">{title}</span>
-          {tip && <InfoTip text={tip} />}
-        </div>
+        <div className="font-semibold text-text-primary">{title}</div>
         <div className="text-text-muted">{detail}</div>
         <div className="mt-1.5">
           <Button variant="ghost" onClick={() => dismiss(notice)}>

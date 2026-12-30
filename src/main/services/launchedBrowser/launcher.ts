@@ -19,6 +19,14 @@ import {
   type CdpSession
 } from '@main/services/launchedBrowser/cdpClient'
 import type { CdpEventMap, CdpResult, TargetInfo } from '@main/services/launchedBrowser/commands'
+import {
+  browserProcessIn,
+  commandLineReader,
+  killRefused,
+  switchesRefusal,
+  type KillProcess,
+  type ReadCommandLine
+} from '@main/services/launchedBrowser/commandLine'
 import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
 import { identifyBrowser, type BrowserIdentity } from '@main/services/launchedBrowser/identify'
 import {
@@ -35,19 +43,21 @@ import {
 } from '@main/services/launchedBrowser/profiles'
 
 // Starting and stopping one launched browser (spec, "Browser discovery and launch" and "Attach
-// before request"). The start order: spawn, `Browser.getVersion` within a timeout, geolocation
-// denied, auto-attach, then the Egress checks on the first tab while every other tab waits
-// paused. The window is on screen from the spawn: minimizing it changed nothing under Xvfb, and
-// on Wayland Chromium has no request that undoes a minimize. Every page target is recorded,
-// since a popup attaches with no URL and a new tab at `chrome://newtab/`, before either loads.
+// before request"). The start order: spawn, `Browser.getVersion` within a timeout, on Linux the
+// check that nothing added a switch (commandLine.ts), geolocation denied, auto-attach, then the
+// Egress checks on the first tab while every other tab waits paused. The window is on screen from
+// the spawn: minimizing it changed nothing under Xvfb, and on Wayland Chromium has no request that
+// undoes a minimize. Every page target is recorded, since a popup attaches with no URL and a new
+// tab at `chrome://newtab/`, before either loads.
 //
 // Port mode (ADR-0034, amended 2026-12-01) replaces the spawn's pipe with a fixed loopback port
 // Birdbrain picks: the launcher waits for `/json/version` on it, connects to the WebSocket it
 // names, and before any other command checks with `SystemInfo.getProcessInfo` that the browser
 // process id the listener reports is the id of the process it spawned. The id comes from the
 // listener's own answer, so this catches another browser on the port, not an impostor. Another
-// program can hold the port, and then Chrome runs with no debugging server, so the wait times out;
-// either failure closes the browser.
+// program can hold the port, and then Chrome runs with no debugging server, so the wait times out.
+// Either failure ends the spawned process. A listener whose command line holds every argument of
+// this launch is closed too: the spawned process is a launcher that stayed as its parent.
 
 export const LAUNCHER_TIMEOUTS = {
   connectMs: DEFAULT_COMMAND_TIMEOUT_MS,
@@ -90,7 +100,8 @@ const RECORDED_UNDER_TAB: ReadonlySet<string> = new Set(['iframe', 'worker', 'se
 
 export interface BrowserChild {
   readonly pid?: number
-  readonly stdio: readonly (Readable | Writable | null | undefined)[]
+  // Node leaves this undefined when the spawn fails because no file descriptor is left.
+  readonly stdio?: readonly (Readable | Writable | null | undefined)[]
   kill: (signal?: NodeJS.Signals) => boolean
   once(
     event: 'exit',
@@ -155,6 +166,10 @@ export interface LauncherDeps {
   spawn?: SpawnBrowser
   // The known-answer suite passes its own builder.
   buildArgs?: (input: LaunchArgsInput) => string[]
+  // Reads the browser process's command line; null leaves it unchecked, as on Windows.
+  readCommandLine?: ReadCommandLine | null
+  // Ends a refused browser whose launcher takes the kill; `process.kill` by default.
+  killProcess?: KillProcess
   createProfile?: (sessionDataPath: string, family: BrowserFamily) => SessionProfile
   removeProfile?: (sessionDataPath: string, profile: SessionProfile) => void
   openPersonaProfile?: (
@@ -217,6 +232,42 @@ export function within(promise: Promise<unknown>, ms: number): Promise<boolean> 
   return Promise.race([promise.then(() => true), late]).finally(() => clearTimeout(timer))
 }
 
+// Asks a refused browser to close, and waits for its connection and the spawned process to end. A
+// kill of the spawned process leaves the browser running when that process is a launcher that
+// stayed as its parent, so `killBrowser` ends the browser process itself. Chrome for Testing 149
+// can need that when Browser.close reaches it before its first page, in pipe or port mode: it
+// answers, then runs on with no page, and ignores a second one. Once `signal` aborts,
+// `killBrowser` runs at once instead of after the wait: Electron does not await before-quit.
+export async function closeRefused(
+  client: CdpClient,
+  processExited: Promise<unknown>,
+  closeMs: number,
+  killBrowser: () => void,
+  signal?: AbortSignal
+): Promise<void> {
+  if (signal?.aborted) {
+    killBrowser()
+    return
+  }
+  signal?.addEventListener('abort', killBrowser, { once: true })
+  try {
+    client.send('Browser.close', {}, { timeoutMs: closeMs }).catch(() => {})
+    const ended = await within(Promise.all([client.disconnected, processExited]), closeMs)
+    if (!ended && !signal?.aborted) killBrowser()
+  } finally {
+    signal?.removeEventListener('abort', killBrowser)
+  }
+}
+
+// Closes Birdbrain's ends of the debugging pipe, which port mode does not open. Chrome exits when
+// its pipe closes, and a kill of the spawned process does not reach a browser whose launcher
+// stayed as its parent.
+export function closePipe(child: BrowserChild): void {
+  const [, , , toBrowser, fromBrowser] = child.stdio ?? []
+  toBrowser?.destroy()
+  fromBrowser?.destroy()
+}
+
 export function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
   return typeof (stream as Writable | undefined)?.write === 'function'
 }
@@ -272,16 +323,6 @@ export async function readJsonVersion(port: number, timeoutMs: number): Promise<
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-// The `browser` entry of a `SystemInfo.getProcessInfo` reply, read without trusting its shape: the
-// listener on the port may be another program, and a throw here would skip closing the browser.
-function browserProcessIn(processInfo: unknown): { id: unknown } | undefined {
-  if (!Array.isArray(processInfo)) return undefined
-  const found: unknown = processInfo.find(
-    (entry: unknown) => (entry as { type?: unknown } | null)?.type === 'browser'
-  )
-  return found as { id: unknown } | undefined
-}
-
 // The browser-level WebSocket `/json/version` names, if it is on this loopback port.
 export function browserSocketUrl(endpoint: unknown, port: number): string | null {
   const url = (endpoint as { webSocketDebuggerUrl?: unknown } | null)?.webSocketDebuggerUrl
@@ -314,6 +355,8 @@ export async function launchBrowser(
   const {
     spawn = defaultSpawn,
     buildArgs = buildLaunchArgs,
+    readCommandLine = commandLineReader(),
+    killProcess,
     createProfile = (path: string, family: BrowserFamily) => createSessionProfile(path, family),
     removeProfile = removeSessionProfile,
     openPersonaProfile: openPersona = openPersonaProfile,
@@ -339,9 +382,10 @@ export async function launchBrowser(
     profile = throwaway
     discardProfile = () => removeProfile(sessionDataPath, throwaway)
   }
+  let args: string[]
   let child: BrowserChild
   try {
-    const args = buildArgs({
+    args = buildArgs({
       profileDir: profile.profileDir,
       egress,
       connection: port === null ? { kind: 'pipe' } : { kind: 'port', port }
@@ -396,7 +440,7 @@ export async function launchBrowser(
 
   // Kept until the start succeeds, to say why a browser did not open its connection.
   let stderrTail: Buffer | null = Buffer.alloc(0)
-  const [, , stderr, toBrowser, fromBrowser] = child.stdio
+  const [, , stderr, toBrowser, fromBrowser] = child.stdio ?? []
   if (isReadable(stderr)) {
     stderr.on('data', (chunk: Buffer) => {
       if (stderrTail === null) return
@@ -406,11 +450,13 @@ export async function launchBrowser(
   }
 
   let abandoned = false
-  // Kills the process during the start, waits for it to go, and returns the error to throw.
+  // Kills the process and closes its pipe during the start, waits for it to go, and returns the
+  // error to throw.
   async function abandon(error: Error): Promise<Error> {
     abandoned = true
     signal?.removeEventListener('abort', onAbort)
     child.kill('SIGKILL')
+    closePipe(child)
     if (await within(processExited, timeouts.killMs)) await exited
     return error
   }
@@ -471,7 +517,7 @@ export async function launchBrowser(
           if (url === null) {
             throw codedError(
               `${label} could not be confirmed on port ${onPort}: what answered there named no ` +
-                'browser connection on that port, so Birdbrain closed it.',
+                'browser connection on that port, so Birdbrain stopped the launch.',
               'BROWSER_PORT_NOT_OURS'
             )
           }
@@ -506,14 +552,43 @@ export async function launchBrowser(
     if (!(await within(processExited, timeouts.closeMs))) child.kill('SIGKILL')
   })
 
+  let processInfo: CdpResult<'SystemInfo.getProcessInfo'>['processInfo'] | undefined
+  const askProcesses = async (): Promise<unknown> => {
+    const reply = await client.send(
+      'SystemInfo.getProcessInfo',
+      {},
+      { timeoutMs: timeouts.connectMs }
+    )
+    processInfo = reply.processInfo
+    return processInfo
+  }
+
+  // Null for a browser that runs with the spawn's arguments and no other, and where the command
+  // line is not read. Port mode has asked for the processes already.
+  async function checkSwitches(): Promise<Error | null> {
+    if (!readCommandLine) return null
+    return switchesRefusal({
+      label,
+      args,
+      askProcesses: async () => processInfo ?? askProcesses(),
+      readCommandLine
+    })
+  }
+
+  // Closes a refused browser, and returns the error to throw.
+  async function refuse(refusal: Error): Promise<Error> {
+    const killBrowser = (): void => {
+      if (readCommandLine) killRefused(refusal, args, readCommandLine, killProcess)
+    }
+    await closeRefused(client, processExited, timeouts.closeMs, killBrowser, signal)
+    return abandon(signal?.aborted ? cancelled() : refusal)
+  }
+
   if (port !== null) {
     // Before any other command: the listener must report the pid of the browser Birdbrain spawned.
-    let processInfo: CdpResult<'SystemInfo.getProcessInfo'>['processInfo'] | undefined
     let why = ''
     try {
-      ;({ processInfo } = await during(
-        client.send('SystemInfo.getProcessInfo', {}, { timeoutMs: timeouts.connectMs })
-      ))
+      await during(askProcesses())
     } catch (error) {
       if (isStartError(error)) {
         client.close()
@@ -523,21 +598,33 @@ export async function launchBrowser(
     }
     const browserProcess = browserProcessIn(processInfo)
     if (browserProcess === undefined || browserProcess.id !== child.pid) {
+      const unconfirmed = (reason: string, outcome: string, extra?: object): Error =>
+        codedError(
+          `${label} could not be confirmed on port ${port}: ${reason}, so Birdbrain ${outcome}.`,
+          'BROWSER_PORT_NOT_OURS',
+          extra
+        )
+      const reason = why
+        ? `the process check failed (${why})`
+        : browserProcess === undefined
+          ? 'the listener named no browser process'
+          : `the listener is process ${browserProcess.id}, not the browser Birdbrain started ` +
+            `(process ${child.pid})`
+      // A launcher can stay as the browser's parent. A process that holds every argument of the
+      // spawn runs on this launch's profile and port, so it is this launch's to close. With no
+      // reader, a null from checkSwitches means unchecked, not clean.
+      if (browserProcess && readCommandLine) {
+        const refusal = await checkSwitches()
+        if (refusal === null) {
+          throw await refuse(unconfirmed(reason, 'closed it', { browserPid: browserProcess.id }))
+        }
+        if ((refusal as { code?: unknown }).code === 'BROWSER_SWITCHES_ADDED') {
+          throw await refuse(refusal)
+        }
+      }
       // Closed from this side only: the browser behind the socket may be another program's.
       client.close()
-      throw await abandon(
-        codedError(
-          `${label} could not be confirmed on port ${port}: ` +
-            (why
-              ? `the process check failed (${why})`
-              : browserProcess === undefined
-                ? 'the listener named no browser process'
-                : `the listener is process ${browserProcess.id}, not the browser Birdbrain ` +
-                  `started (process ${child.pid})`) +
-            ', so Birdbrain closed it.',
-          'BROWSER_PORT_NOT_OURS'
-        )
-      )
+      throw await abandon(unconfirmed(reason, 'stopped the launch'))
     }
   }
 
@@ -558,6 +645,14 @@ export async function launchBrowser(
     throw await abandon(codedError(identification.message, code))
   }
 
+  let refusal: Error | null
+  try {
+    refusal = await during(checkSwitches())
+  } catch (error) {
+    throw await abandon(error as Error)
+  }
+  if (refusal) throw await refuse(refusal)
+
   // Tabs other than the first wait paused until the checks pass.
   let released = false
   const held: Array<{ session: CdpSession; target: TargetInfo }> = []
@@ -571,8 +666,16 @@ export async function launchBrowser(
     return error instanceof Error ? error : new Error(String(error))
   }
 
+  // The browser reported the target gone, alone or with the browser, before it answered.
+  function hasGone(error: unknown): boolean {
+    const code = (error as { code?: unknown } | null)?.code
+    return code === 'CDP_SESSION_DETACHED' || code === 'CDP_DISCONNECTED'
+  }
+
+  // A target that went before it answered its setup or its resume did not fail: a page can remove
+  // a frame, or stop a worker, moments after making it.
   function reportFailure(target: TargetInfo, error: unknown): void {
-    hooks.onTargetSetupFailed?.(target, errorOf(error))
+    if (!hasGone(error)) hooks.onTargetSetupFailed?.(target, errorOf(error))
   }
 
   // The setup is pipelined with the resume, so a target whose Network.enable or auto-attach
@@ -581,9 +684,7 @@ export async function launchBrowser(
   async function reportUnwatched(target: TargetInfo, error: unknown): Promise<void> {
     reportFailure(target, error)
     const { onTargetUnwatched } = hooks
-    if (!onTargetUnwatched) return
-    const code = (error as { code?: unknown } | null)?.code
-    if (code === 'CDP_SESSION_DETACHED' || code === 'CDP_DISCONNECTED') return
+    if (!onTargetUnwatched || hasGone(error)) return
     try {
       const { targetInfos } = await client.send('Target.getTargets', {})
       if (!targetInfos.some(({ targetId }) => targetId === target.targetId)) return
@@ -605,6 +706,13 @@ export async function launchBrowser(
       return Promise.resolve()
     }
     return session.send('Runtime.runIfWaitingForDebugger', {})
+  }
+
+  // A held target that goes before the checks pass has nothing left to resume. A resume sent to its
+  // ended session is refused, which would read as a failed setup.
+  function dropHeld({ sessionId }: CdpEventMap['Target.detachedFromTarget']): void {
+    const index = held.findIndex(({ session }) => session.sessionId === sessionId)
+    if (index !== -1) held.splice(index, 1)
   }
 
   // The setup of a recorded target, in the spec's order ("Attach before request", step 2):
@@ -632,6 +740,7 @@ export async function launchBrowser(
     hooks.onRecordedSession?.(session, target, { tabId, setup, firstTab: isFirstTab })
     if (attaches) {
       session.on('Target.attachedToTarget', (params) => onAttached(params, tabId))
+      session.on('Target.detachedFromTarget', dropHeld)
     }
     const enabled = session.send('Network.enable', NETWORK_LIMITS)
     const cacheDisabled = session.send('Network.setCacheDisabled', { cacheDisabled: true })
@@ -719,6 +828,7 @@ export async function launchBrowser(
   }
 
   client.on('Target.attachedToTarget', (params) => onAttached(params, null))
+  client.on('Target.detachedFromTarget', dropHeld)
   client.on('Target.targetCreated', trackTab)
   client.on('Target.targetInfoChanged', trackTab)
   client.on('Target.targetDestroyed', ({ targetId }) => {

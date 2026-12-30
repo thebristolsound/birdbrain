@@ -923,7 +923,7 @@ describe('createCaptureLifecycle.admit', () => {
       caseId,
       url: 'https://example.com/page',
       title: 'Example',
-      timestamp: '2026-04-05T12:00:00.000Z',
+      receivedAt: new Date('2026-04-05T12:00:00.000Z'),
       stream: Readable.from([
         Buffer.from('<html>admitted</html>')
       ]) as unknown as ReadableStream<Uint8Array>,
@@ -984,21 +984,19 @@ describe('createCaptureLifecycle.admit', () => {
     expect(sessionService.snapshot().captureCount).toBe(0)
   })
 
-  it('fills the title and timestamp from the URL and the clock when the request leaves them empty', async () => {
+  it('fills the title from the URL when the request leaves it empty', async () => {
     const lifecycle = buildLifecycle()
-    const before = Date.now()
-    const outcome = await lifecycle.admit(request({ title: '', timestamp: '' }))
+    const outcome = await lifecycle.admit(request({ title: '' }))
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) return
     expect(outcome.capture.title).toBe('https://example.com/page')
-    expect(Date.parse(outcome.capture.timestamp)).toBeGreaterThanOrEqual(before)
   })
 
-  // The fallback timestamp is what the manifest entry signs, so it is taken
-  // when the request arrives, not after the policy checks and the screenshot
-  // read have run (Codex review of #1565).
-  it('takes the fallback timestamp at entry, before the screenshot is read', async () => {
+  // The manifest entry signs when the request arrived, not when the policy checks and the
+  // screenshot read were done (Codex review of #1565).
+  it('signs the time the request was received, not the time its screenshot was read', async () => {
     const lifecycle = buildLifecycle()
+    const received = new Date('2026-04-05T11:59:58.000Z')
     const entered = new Date('2026-04-05T12:00:00.000Z')
     const later = new Date('2026-04-05T12:00:05.000Z')
     // Only Date is faked: the ingest streams to disk on real timers.
@@ -1011,10 +1009,12 @@ describe('createCaptureLifecycle.admit', () => {
           return Buffer.from('png!').buffer
         }
       } as unknown as Blob
-      const outcome = await lifecycle.admit(request({ timestamp: '', screenshot: slowScreenshot }))
+      const outcome = await lifecycle.admit(
+        request({ receivedAt: received, screenshot: slowScreenshot })
+      )
       expect(outcome.ok).toBe(true)
       if (!outcome.ok) return
-      expect(outcome.capture.timestamp).toBe(entered.toISOString())
+      expect(outcome.capture.timestamp).toBe(received.toISOString())
       // And the duration covers the whole admission, screenshot read included.
       expect(events.find((e) => e.type === 'stored')!.durationMs).toBe(5000)
     } finally {

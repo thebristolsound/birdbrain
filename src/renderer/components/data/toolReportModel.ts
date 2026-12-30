@@ -1,8 +1,9 @@
 import type {
   Capture,
+  ExhibitToolReportResult,
+  InventoryExhibitRow,
   InventoryRow,
-  InventoryStagedRow,
-  StagingToolReportResult
+  InventoryStagedRow
 } from '@shared/types'
 import { canonicalizeUrl, resolveCaptureForUrl } from '@shared/urlCanonicalize'
 import type { WaitingJobs } from '@renderer/lib/api/recapture'
@@ -14,14 +15,16 @@ import {
   type ToolReportSuccess
 } from '../../../packages/tool-report/index'
 
-// The Tool report tab's model (#2443): which pooled rows are read, where a refusal shows, and
+// The Tool report tab's model (#2443, #2299): which rows are read, where a refusal shows, and
 // the record rows the tab lists. The wording follows the drawing accepted on #2299.
 
-// The design's commit-time inspection reads attachments alone (#2299), so a pooled PDF
-// (`document`) or image is not read here either. Decision 1 on #2443 leaves to the maintainer
-// whether the preview should read every pooled file.
-export function readsAsToolReport(row: InventoryRow): row is InventoryStagedRow {
-  return row.rowType === 'staged' && row.kind === 'attachment'
+export type ToolReportRow = InventoryStagedRow | InventoryExhibitRow
+
+// The design's commit-time inspection reads attachments alone (#2299), so a PDF (`document`) or
+// an image is not read here either, pooled or committed. Decision 1 on #2443 leaves to the
+// maintainer whether the preview should read every pooled file.
+export function readsAsToolReport(row: InventoryRow): row is ToolReportRow {
+  return row.entity !== 'derived-file' && row.kind === 'attachment'
 }
 
 // The adapter's id and version in the form the design names its reading's Derivation by
@@ -34,12 +37,19 @@ export function adapterShortName({ tool, id, version }: AdapterDescription): str
   return `${tool} ${id}.v${version}`
 }
 
-type PoolRefusal = Extract<StagingToolReportResult, { status: 'refused' }>['reason']
+type FileRefusal = Extract<ExhibitToolReportResult, { status: 'refused' }>['reason']
 
-const POOL_REASONS: Record<PoolRefusal, string> = {
+const FILE_REASONS: Record<Exclude<FileRefusal, 'not_found'>, string> = {
   changed: 'The stored file does not match its recorded hash.',
   missing: 'The stored file is gone, so it cannot be checked against its recorded hash.',
-  not_found: 'The file is no longer in the Staging Pool.'
+  unverified: 'The Manifest does not confirm this file.',
+  unsupported:
+    'The Manifest holds an entry from a newer version of Birdbrain, so this file could not be checked.'
+}
+
+const NOT_FOUND: Record<ToolReportRow['entity'], string> = {
+  'staged-file': 'The file is no longer in the Staging Pool.',
+  exhibit: 'This Exhibit is no longer in the Case.'
 }
 
 // A refusal carries no adapter, so the bad line and the ambiguous claim cannot name one.
@@ -48,7 +58,7 @@ export function refusalReason(refusal: ToolReportRefusal): string {
     case 'empty-file':
       return 'The file is empty, so no tool can be told from it.'
     case 'unknown-format':
-      return 'No adapter reads this format. Birdbrain reads Maigret JSON and Sherlock CSV.'
+      return "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
     case 'ambiguous-format':
       return 'More than one adapter claims this file.'
     case 'invalid-record':
@@ -62,40 +72,47 @@ export function refusalReason(refusal: ToolReportRefusal): string {
   }
 }
 
-// No adapter recognized these, so they say so in one line in Properties (accepted answer 4 on
-// #2299) and no Tool report tab shows on every ordinary attachment.
-const UNRECOGNIZED: ReadonlySet<ToolReportRefusal['kind']> = new Set([
+// No adapter recognized these files, or none was asked because the Manifest did not confirm the
+// file. Each says so in one line in Properties (accepted answer 4 on #2299), so that no Tool
+// report tab shows on every ordinary attachment.
+const NO_TAB: ReadonlySet<ToolReportRefusal['kind'] | FileRefusal> = new Set([
   'empty-file',
   'unknown-format',
-  'size-limit'
-])
+  'size-limit',
+  'unverified',
+  'unsupported'
+] as const)
 
 export type ToolReportOutcome =
   | { place: 'list'; report: ToolReportSuccess }
   | { place: 'refused'; reason: string }
   | { place: 'properties'; reason: string }
 
-// `recordedSize` is the pooled row's size at arrival. Main answers the size limit before it
+// A pooled row's size is the one recorded at arrival. Main answers the size limit before it
 // compares hashes (#2421), so a file that arrived within the limit and is over it now is not
-// the file that arrived, and says so as a changed file does.
+// the file that arrived, and says so as a changed file does. For an Exhibit, main has already
+// compared the signed size.
 export function toolReportOutcome(
-  result: StagingToolReportResult,
-  recordedSize: number | null
+  result: ExhibitToolReportResult,
+  { entity, sizeBytes }: Pick<ToolReportRow, 'entity' | 'sizeBytes'>
 ): ToolReportOutcome {
-  if (result.status === 'refused') return { place: 'refused', reason: POOL_REASONS[result.reason] }
+  const placed = (kind: ToolReportRefusal['kind'] | FileRefusal, reason: string) =>
+    ({ place: NO_TAB.has(kind) ? 'properties' : 'refused', reason }) as const
+  if (result.status === 'refused') {
+    const { reason } = result
+    return placed(reason, reason === 'not_found' ? NOT_FOUND[entity] : FILE_REASONS[reason])
+  }
   const { report } = result
   if (report.ok) return { place: 'list', report }
   if (
     report.refusal.kind === 'size-limit' &&
-    recordedSize !== null &&
-    recordedSize <= MAX_REPORT_BYTES
+    entity === 'staged-file' &&
+    sizeBytes !== null &&
+    sizeBytes <= MAX_REPORT_BYTES
   ) {
-    return { place: 'refused', reason: POOL_REASONS.changed }
+    return placed('changed', FILE_REASONS.changed)
   }
-  const reason = refusalReason(report.refusal)
-  return UNRECOGNIZED.has(report.refusal.kind)
-    ? { place: 'properties', reason }
-    : { place: 'refused', reason }
+  return placed(report.refusal.kind, refusalReason(report.refusal))
 }
 
 export const NOT_READ = 'Not read as a tool report.'

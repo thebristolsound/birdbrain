@@ -36,7 +36,7 @@ below before re-syncing.
   Why committed rather than referenced from node_modules: `extraFonts` is bounded
   to the package root (realpath), and a node_modules path (esp. through a
   worktree's symlinked `node_modules`) resolves outside it and is skipped. The
-  committed copy is self-contained and reproducible. ~344 KB total.
+  committed copy is self-contained and reproducible.
 
 ## Worktree specifics (this run)
 
@@ -64,8 +64,10 @@ below before re-syncing.
   before `resync.mjs`, or the closure is stale/missing. This is the single most
   likely thing to silently break a re-sync.
 - **Fonts drift** — the committed `.design-sync/fonts/*` are a point-in-time copy
-  of `@fontsource-variable/*`. If those packages are upgraded, re-copy (the copy
-  step is in the build-setup section).
+  of `@fontsource-variable/*`. If those packages are upgraded, re-copy each
+  family's `wght.css` and the `files/*-wght-normal.woff2` it names. Then rewrite
+  `files/OFL.txt`: the package's `LICENSE`, with the copyright line the font files
+  carry (`tests/fontLicenceCheck.test.ts` compares both).
 - **Source coupling creep** — this sync works only because the 10 `ui/`
   primitives stay free of app infrastructure (IPC/store/router/query). If a
   primitive gains such a dependency, its bundle/preview will break; exclude it via

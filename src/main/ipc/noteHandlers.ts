@@ -52,7 +52,7 @@ type NoteChannel =
 export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteChannel> {
   return {
     // Notes
-    'notes:list': (_, caseId) => noteRepo.listShownNotes(caseId),
+    'notes:list': (_, caseId) => noteRepo.withAuthors(caseId, noteRepo.listShownNotes(caseId)),
     'notes:get': (_, id) => noteRepo.getNote(id),
     'notes:create': (_, params) => {
       try {

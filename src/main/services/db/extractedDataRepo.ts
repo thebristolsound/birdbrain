@@ -40,39 +40,51 @@ export function insertExtractedData(
   run()
 }
 
-export function getExtractedCategories(caseId: string): ExtractedDataCategory[] {
+// The five reads below take `exceptCaptureIds`, the Captures whose rows they leave out: none for
+// the app's own reads, the Captures withheld from analysis for the MCP server (#1827).
+const NOT_EXCEPTED = 'capture_id NOT IN (SELECT value FROM json_each(?))'
+
+export function getExtractedCategories(
+  caseId: string,
+  exceptCaptureIds: readonly string[] = []
+): ExtractedDataCategory[] {
   const rows = getDb()
     .prepare(
       `SELECT category, COUNT(*) as count
        FROM extracted_data
-       WHERE case_id = ?
+       WHERE case_id = ? AND ${NOT_EXCEPTED}
        GROUP BY category
        ORDER BY category`
     )
-    .all(caseId) as Array<{ category: string; count: number }>
+    .all(caseId, JSON.stringify(exceptCaptureIds)) as Array<{ category: string; count: number }>
   return rows.map((r) => ({ category: r.category, count: r.count }))
 }
 
 export function getExtractedSubcategories(
   caseId: string,
-  category: string
+  category: string,
+  exceptCaptureIds: readonly string[] = []
 ): ExtractedDataSubcategory[] {
   const rows = getDb()
     .prepare(
       `SELECT subcategory, COUNT(*) as count
        FROM extracted_data
-       WHERE case_id = ? AND category = ?
+       WHERE case_id = ? AND category = ? AND ${NOT_EXCEPTED}
        GROUP BY subcategory
        ORDER BY subcategory`
     )
-    .all(caseId, category) as Array<{ subcategory: string; count: number }>
+    .all(caseId, category, JSON.stringify(exceptCaptureIds)) as Array<{
+    subcategory: string
+    count: number
+  }>
   return rows.map((r) => ({ subcategory: r.subcategory, count: r.count }))
 }
 
 export function getExtractedItems(
   caseId: string,
   category: string,
-  subcategory: string
+  subcategory: string,
+  exceptCaptureIds: readonly string[] = []
 ): ExtractedDataItem[] {
   const rows = getDb()
     .prepare(
@@ -82,12 +94,12 @@ export function getExtractedItems(
        FROM (
          SELECT DISTINCT value, capture_id, source_url
          FROM extracted_data
-         WHERE case_id = ? AND category = ? AND subcategory = ?
+         WHERE case_id = ? AND category = ? AND subcategory = ? AND ${NOT_EXCEPTED}
        )
        GROUP BY value
        ORDER BY page_count DESC, value`
     )
-    .all(caseId, category, subcategory) as Array<{
+    .all(caseId, category, subcategory, JSON.stringify(exceptCaptureIds)) as Array<{
     value: string
     page_count: number
     source_urls: string | null
@@ -103,9 +115,14 @@ function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, (ch) => `\\${ch}`)
 }
 
-export function searchExtractedData(caseId: string, query: string): ExtractedDataSearchResult[] {
+export function searchExtractedData(
+  caseId: string,
+  query: string,
+  exceptCaptureIds: readonly string[] = []
+): ExtractedDataSearchResult[] {
   const trimmed = query.trim()
   if (!trimmed) return []
+  const excepted = JSON.stringify(exceptCaptureIds)
 
   const db = getDb()
   const rows =
@@ -119,13 +136,13 @@ export function searchExtractedData(caseId: string, query: string): ExtractedDat
                SELECT DISTINCT ed.category, ed.subcategory, ed.value, ed.capture_id, ed.source_url
                FROM extracted_data ed
                JOIN extracted_data_fts f ON f.rowid = ed.rowid
-               WHERE extracted_data_fts MATCH ? AND ed.case_id = ?
+               WHERE extracted_data_fts MATCH ? AND ed.case_id = ? AND ed.${NOT_EXCEPTED}
              )
              GROUP BY category, subcategory, value
              ORDER BY category, subcategory, value
              LIMIT 500`
           )
-          .all(`"${trimmed.replace(/"/g, '""')}"`, caseId)
+          .all(`"${trimmed.replace(/"/g, '""')}"`, caseId, excepted)
       : db
           .prepare(
             `SELECT category, subcategory, value,
@@ -135,12 +152,13 @@ export function searchExtractedData(caseId: string, query: string): ExtractedDat
                SELECT DISTINCT category, subcategory, value, capture_id, source_url
                FROM extracted_data
                WHERE case_id = ? AND (value LIKE ? ESCAPE '\\' OR source_url LIKE ? ESCAPE '\\')
+                 AND ${NOT_EXCEPTED}
              )
              GROUP BY category, subcategory, value
              ORDER BY category, subcategory, value
              LIMIT 500`
           )
-          .all(caseId, `%${escapeLike(trimmed)}%`, `%${escapeLike(trimmed)}%`)
+          .all(caseId, `%${escapeLike(trimmed)}%`, `%${escapeLike(trimmed)}%`, excepted)
 
   return (
     rows as Array<{
@@ -159,10 +177,13 @@ export function searchExtractedData(caseId: string, query: string): ExtractedDat
   }))
 }
 
-export function getExtractedDataCountForCase(caseId: string): number {
+export function getExtractedDataCountForCase(
+  caseId: string,
+  exceptCaptureIds: readonly string[] = []
+): number {
   const row = getDb()
-    .prepare('SELECT COUNT(*) as count FROM extracted_data WHERE case_id = ?')
-    .get(caseId) as { count: number }
+    .prepare(`SELECT COUNT(*) as count FROM extracted_data WHERE case_id = ? AND ${NOT_EXCEPTED}`)
+    .get(caseId, JSON.stringify(exceptCaptureIds)) as { count: number }
   return row.count
 }
 
@@ -195,10 +216,9 @@ export function replaceExtractedDataForCapture(
 // --- Archive bulk ops ---
 
 export function collectExtractedDataForCase(caseId: string): Record<string, unknown>[] {
-  return getDb().prepare('SELECT * FROM extracted_data WHERE case_id = ?').all(caseId) as Record<
-    string,
-    unknown
-  >[]
+  return getDb()
+    .prepare('SELECT * FROM extracted_data WHERE case_id = ? ORDER BY rowid')
+    .all(caseId) as Record<string, unknown>[]
 }
 
 // extracted_data_fts is maintained by trigger.

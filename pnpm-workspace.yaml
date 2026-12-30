@@ -12,7 +12,7 @@ onlyBuiltDependencies:
   - sharp
 
 overrides:
-  tar: ^8.0.2
+  tar: ^8.1.5
   # Transitive-only advisory fixes (none of these are direct dependencies; each
   # is pulled in by a devDependency's own subtree). Pinned to the lowest patched
   # version per advisory rather than "latest" to keep the bump minimal. See
@@ -54,7 +54,8 @@ patchedDependencies:
   # Restores six exports domutils 4 dropped. Without isTag every cheerio query throws.
   domutils@4.1.2: patches/domutils@4.1.2.patch
   # Reads each label of a dotted name once, so a long one cannot stall a Capture's search
-  # build. Remove once ioc-extractor does the same.
+  # build, and keeps a name that holds `--` or stands before one whole. Remove once
+  # ioc-extractor does both.
   ioc-extractor@8.2.1: patches/ioc-extractor@8.2.1.patch
   # Remove once node-gyp can download headers using tar 8.
   node-gyp@12.4.0: patches/node-gyp@12.4.0.patch

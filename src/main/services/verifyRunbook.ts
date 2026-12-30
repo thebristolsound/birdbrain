@@ -828,10 +828,10 @@ writer held those entries no earlier.
 
 A package can also carry **chain anchors**: the same kind of entry over an entry
 that is not a \`merge\`, which the binary reports as \`chain anchor <n>\`. Because
-an Entry Hash covers the entry's \`prevHash\`, an anchor shows that the entry it
-names, and every entry before it in that chain, existed by the time in the token.
-It is not a trusted time for any Exhibit, and it says nothing about the entries
-after the one it names.
+an Entry Hash covers the entry's \`prevHash\`, a chain anchor whose token verifies
+to a root you checked shows that the entry it names, and every entry before it in
+that chain, existed by the time in the token. It is not a trusted time for any
+Exhibit, and it says nothing about the entries after the one it names.
 
 The token of either sits only in the signed line, with no \`.tst\` file, so decode
 it from there and verify it over the named entry's \`entryHash\`. Each names an
@@ -976,6 +976,19 @@ The block exits non-zero on any \`RECEIPT FAIL\`, \`CHAIN ANCHOR FAIL\`,
 exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on
 \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or holds no JSON
 object.
+
+A token from another authority does not chain to the enclosed root here either:
+the block prints \`RECEIPT FAIL\` or \`CHAIN ANCHOR FAIL\` for it, even when nobody
+altered the package. It prints the same for each token it reads when
+\`${ROOT.tsaRoot}\` is absent. To check such a token by hand, take it from its chain with
+\`jq -r 'select(.type == "timestamp" and .subject == "entry" and .captureContentHash == "<entryHash>") | .tsaToken' <chain>\`,
+where \`<entryHash>\` is that of the entry the printed line names. Decode it with
+\`openssl base64 -d -A\` into a file outside the package, and use that file as the
+token in ${stepRef('6c')}, which shows how to read the authority. Then obtain that
+authority's own root, check it as in ${stepRef('6a')}, and run the \`openssl ts -verify\`
+command of ${stepRef('6b')} over \`<entryHash>\` with that root as \`-CAfile\`. Until the token
+verifies to a root you checked, the failure stands: a forged token gives the same
+result.
 
 On \`CHAINS NOT LISTED\` it exits non-zero as well: \`find\` did not read the whole
 package or the list could not be written, so a chain can be missing from the

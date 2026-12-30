@@ -2086,7 +2086,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
       })
 
       it.skipIf(!RUNS)('fails an anchor from another authority, naming its entry', async () => {
-        peerAnchor(() => otherTsa!)
+        const { peer } = peerAnchor(() => otherTsa!)
         const { dir, zip } = await exportPackage()
         // Structurally sound: the binary's check is the imprint, not the signer.
         expect(failures(dir)).toEqual([])
@@ -2103,6 +2103,28 @@ describe('Shared Case export, import and fork (#1511)', () => {
             `CHAIN ANCHOR FAIL: entry #1 of ${peerChain}`
           ]
         })
+
+        // The recipe VERIFY.md states below the block, run as printed: the token verifies to
+        // its own authority's root, and to no other.
+        const recipe = /`(jq -r '[^`]*<entryHash>[^`]*' <chain>)`/.exec(
+          zip.get('VERIFY.md')!.toString('utf-8')
+        )![1]
+        const token = join(tempDir, 'anchor.tst')
+        const decode = `${recipe} | openssl base64 -d -A`
+          .replace('<entryHash>', peer.hashes[1])
+          .replace('<chain>', peerChain)
+        writeFileSync(token, execFileSync('sh', ['-c', decode], { cwd: dir }))
+        const verifiesTo = (issuer: LocalTsa): boolean => {
+          const root = join(tempDir, 'root.pem')
+          writeFileSync(root, issuer.rootPem)
+          const over = ['-digest', peer.hashes[1], '-in', token, '-token_in']
+          const chain = ['-CAfile', root, '-untrusted', 'tsa-intermediates.pem']
+          return (
+            spawnSync('openssl', ['ts', '-verify', ...over, ...chain], { cwd: dir }).status === 0
+          )
+        }
+        expect(verifiesTo(otherTsa!)).toBe(true)
+        expect(verifiesTo(tsa!)).toBe(false)
       })
 
       it.skipIf(!RUNS)('fails an anchor that carries no token', async () => {

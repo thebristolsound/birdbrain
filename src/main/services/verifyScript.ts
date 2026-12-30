@@ -944,7 +944,11 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # that signed entry, and so does its RFC 3161 token where the chain holds one,
 # and so do its screenshot, Transaction Record and PDF wherever that entry
 # carries their hashes. Where the chain holds no token for a capture, exit 0
-# says nothing of its time. In a Shared Case package
+# says nothing of its time. Exit 0 also means that every timestamp over a chain
+# entry names an earlier entry of its own chain, and that its token verifies to
+# the enclosed root over that entry's entryHash. Such a token bounds when the
+# chain up to that entry existed, and is no trusted time for a capture. In a
+# Shared Case package
 # it also means that every other member's chain the package carries verifies,
 # to its last line and by that same rule, under the key the member-add for that
 # member in its Case Owner's chain carries, and is empty or holds a signed

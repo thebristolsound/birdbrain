@@ -73,6 +73,9 @@ function renderBar() {
     <>
       <SearchBar caseId="case1" />
       <button>Elsewhere</button>
+      <div role="dialog">
+        <button>In a dialog</button>
+      </div>
     </>
   )
   const view = render(bar(), { wrapper: Wrapper })
@@ -369,8 +372,8 @@ describe('the top-bar search', () => {
     fireEvent.click(field())
     expect(panel()).toBeTruthy()
 
-    fireEvent.pointerDown(screen.getByText('Elsewhere'))
-    act(() => field().blur())
+    act(() => screen.getByText('Elsewhere').focus())
+    expect(panel()).toBeNull()
     act(() => field().focus())
     expect(panel()).toBeTruthy()
   })
@@ -391,6 +394,22 @@ describe('the top-bar search', () => {
     active.mockRestore()
     expect(panel()).toBeNull()
     expect(field().value).toBe('kestrel')
+  })
+
+  it('stays closed when a dialog hands focus back, or the window regains it', () => {
+    renderBar()
+    act(() => field().focus())
+    type('kestrel')
+    act(() => screen.getByText('In a dialog').focus())
+    expect(panel()).toBeNull()
+
+    act(() => field().focus())
+    expect(document.activeElement).toBe(field())
+    expect(panel()).toBeNull()
+
+    act(() => field().blur())
+    act(() => field().focus())
+    expect(panel()).toBeNull()
   })
 
   it('opens again on Ctrl+F when the caret never left the field', () => {

@@ -183,7 +183,11 @@ export function SearchBar({ caseId }: SearchBarProps) {
           aria-label="Search case captures"
           value={query}
           onChange={(e) => handleChange(e.target.value)}
-          onFocus={() => setOpen(true)}
+          // Only for a move from another control. A closing dialog hands focus back here after the
+          // screen may have changed, and a window that regains focus names no control.
+          onFocus={(e) => {
+            if (e.relatedTarget && !e.relatedTarget.closest('[role="dialog"]')) setOpen(true)
+          }}
           onClick={() => setOpen(true)}
           onKeyDown={(e) => e.key === 'Escape' && handleClose()}
           className="min-w-0 flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-faint outline-none"

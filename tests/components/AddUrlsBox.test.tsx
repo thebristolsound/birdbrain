@@ -7,16 +7,22 @@ import { NO_OPERATOR_NAME } from '@shared/constants'
 import type { Persona } from '@shared/types'
 import { AddUrlsBox } from '@renderer/components/captures/AddUrlsBox'
 import { PasteUrlsDialog } from '@renderer/components/captures/PasteUrlsDialog'
+import { notify } from '@renderer/lib/notify'
+import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 
-// The drawing's sentence for a call that main did not complete.
-const NO_ANSWER = 'Birdbrain did not answer, so nothing was queued. Your list is still here.'
+// The dialog's sentence for a call that main did not complete.
+const NO_ANSWER =
+  'Birdbrain did not answer. Your list is still here, but it may already be queued, and sending it again can capture every address twice.'
 
 let enqueue: ReturnType<typeof vi.fn>
 
-function renderBox(onQueued = vi.fn(), onCancel?: () => void) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderBox(
+  onQueued = vi.fn(),
+  onCancel?: () => void,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+) {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
@@ -52,10 +58,13 @@ function parsed() {
 beforeEach(() => {
   enqueue = vi.fn(async ({ urls }: { urls: string[] }) => ({ accepted: urls.length, rejected: [] }))
   fakeBridge({ recapture: { enqueue }, egress: quietVpnWarning() })
+  vi.spyOn(notify, 'error').mockImplementation(() => {})
 })
 
 afterEach(() => {
   cleanup()
+  appQueryClient.clear()
+  vi.restoreAllMocks()
 })
 
 describe('AddUrlsBox', () => {
@@ -248,7 +257,7 @@ describe('AddUrlsBox', () => {
     expect(box().value).toBe('')
   })
 
-  it('says that nothing was queued when the call is rejected, and keeps the list', async () => {
+  it('says that the list may already be queued when the call is rejected, and keeps it', async () => {
     enqueue.mockRejectedValue(new Error('queue offline'))
     renderBox()
     paste('https://example.com/a\nnot a url')
@@ -256,6 +265,31 @@ describe('AddUrlsBox', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(NO_ANSWER)
     expect(box().value).toBe('https://example.com/a\nnot a url')
   })
+
+  // The app's own client raises a notice for every failed mutation. Here it may not say that the
+  // list was not queued, and it is all the Operator sees once the dialog is closed.
+  it.each([
+    ['the dialog is open', () => {}],
+    ['the dialog was closed meanwhile', () => cleanup()]
+  ])(
+    'raises one notice that the list may be queued for a call that fails when %s',
+    async (_, then) => {
+      let fail!: (err: Error) => void
+      enqueue.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)))
+      renderBox(vi.fn(), undefined, appQueryClient)
+      paste('https://example.com/a')
+      await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+      then()
+      const cause = new Error('queue offline')
+      fail(cause)
+
+      await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1))
+      expect(notify.error).toHaveBeenCalledWith(
+        'Birdbrain did not answer. The list you pasted may already be queued.',
+        { code: 'mutation.failed', cause }
+      )
+    }
+  )
 
   // The Operator stopped it, so nothing failed.
   it('says that nothing was sent when the Operator stops at the VPN warning', async () => {

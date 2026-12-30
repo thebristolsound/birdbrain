@@ -22,7 +22,7 @@ interface Feedback {
   // The addresses an ignore rule refused, and the ones refused for any other cause.
   ignored?: string[]
   rejected?: Rejection[]
-  // Nothing was queued, and `summary` is the whole of what the Operator reads.
+  // Main refused the whole list or the call failed, and `summary` is all the dialog says.
   refused?: boolean
 }
 
@@ -34,7 +34,12 @@ const NO_PERSONA = 'none'
 const IGNORED_BY_RULE = 'Ignored by your rule '
 const OPERATOR_NAME_REQUIRED = 'Operator name required'
 
-const NO_ANSWER = 'Birdbrain did not answer, so nothing was queued. Your list is still here.'
+// Main can fail after it stored the list, so a failed call does not mean that nothing was queued.
+const NO_ANSWER =
+  'Birdbrain did not answer. Your list is still here, but it may already be queued, and sending it again can capture every address twice.'
+// The app's own notice for that call, which also shows when the Operator closed the dialog while
+// the call ran. The dialog's text is gone by then.
+const NO_ANSWER_NOTICE = 'Birdbrain did not answer. The list you pasted may already be queued.'
 
 // Paste one or many URLs, one per line; they are captured silently in the
 // background by the recapture queue. Rendered inside the Capture menu's dialog.
@@ -47,7 +52,7 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
   const [queued, setQueued] = useState(false)
   const [sending, setSending] = useState(false)
   const [choice, setChoice] = useState(NO_PERSONA)
-  const { enqueue } = useRecaptureMutations(caseId)
+  const { enqueue } = useRecaptureMutations(caseId, { failure: NO_ANSWER_NOTICE })
   // While the list loads, or when it cannot be read, there is no Persona to offer.
   const { data: personas = [] } = useQuery(personasQueryOptions)
   const persona = personas.find(({ id }) => id === choice)

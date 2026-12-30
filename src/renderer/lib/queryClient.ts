@@ -2,12 +2,13 @@ import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import { notify } from '@renderer/lib/notify'
 import { ContactStoppedError } from '@renderer/lib/vpnWarning'
 
-// `action` completes "Couldn't ..." in the global notice. `toast: false` turns that
-// notice off, for a caller that reports the failure itself. A type literal, because
-// TanStack ignores a registered interface: it has no index signature.
+// `action` completes "Couldn't ..." in the global notice. `failure` replaces its words, for a
+// call that can fail after it did its work. `toast: false` turns that notice off, for a caller
+// that reports the failure itself. A type literal, because TanStack ignores a registered
+// interface: it has no index signature.
 declare module '@tanstack/react-query' {
   interface Register {
-    mutationMeta: { action?: string; toast?: boolean }
+    mutationMeta: { action?: string; failure?: string; toast?: boolean }
   }
 }
 
@@ -18,6 +19,9 @@ declare module '@tanstack/react-query' {
 
 export function failureMessage(mutation: { options?: { meta?: unknown } }): string {
   const meta = mutation.options?.meta
+  if (meta && typeof meta === 'object' && 'failure' in meta && typeof meta.failure === 'string') {
+    return meta.failure
+  }
   const action =
     meta && typeof meta === 'object' && 'action' in meta && typeof meta.action === 'string'
       ? meta.action

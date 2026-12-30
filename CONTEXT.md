@@ -95,7 +95,7 @@ A fresh background Capture of an existing Capture's URL, stored as a linked sibl
 _Avoid_: refresh, re-fetch, update.
 
 **Background Job**:
-One URL the Operator asked Birdbrain to render in the background into a Case, held from the moment it is accepted until it ends: stored as a `background` Capture, skipped by a rule that refuses it, failed, or cancelled, by the Operator or because its Persona is gone. A Recapture, a pasted URL's Capture and a link Capture each come from a Background Job. Its stored record survives a restart. That record is the job's state, never evidence: it stays out of the Manifest, and nothing that verifies a Capture reads it.
+One URL the Operator asked Birdbrain to render in the background into a Case, held from the moment it is accepted until it ends: stored as a `background` Capture, skipped, by a rule that refuses it or because its Persona was gone before it started, failed, or cancelled, by the Operator or because its Persona went while it ran. A Recapture, a pasted URL's Capture and a link Capture each come from a Background Job. Its stored record survives a restart. That record is the job's state, never evidence: it stays out of the Manifest, and nothing that verifies a Capture reads it.
 _Avoid_: task, queue item, recapture (for a job that supersedes nothing).
 
 **Batch**:

@@ -783,9 +783,9 @@ describe('StatusGroup held background captures', () => {
     expect(resume).not.toHaveBeenCalled()
   })
 
-  // The warning lies outside the popover, so the focus it takes and a press on it would each close
+  // The warning lies outside the popover, so the focus it takes and a press beside it would each close
   // the popover, and the button that raised the warning would be gone when focus comes back.
-  it('stays open while the VPN warning has focus and is pressed, and takes focus back', async () => {
+  it('stays open while the VPN warning has focus and a press lands beside it, and takes focus back', async () => {
     const { resume } = renderHeld(true)
     render(<VpnWarningDialog />)
     fireEvent.click(await screen.findByTestId('status-group'))
@@ -800,8 +800,10 @@ describe('StatusGroup held background captures', () => {
     await act(async () => {})
     expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
 
-    fireEvent.pointerDown(warning)
-    fireEvent.click(warning)
+    // The warning stops a click on its own box, so press the layer beside it.
+    const beside = warning.parentElement!
+    fireEvent.pointerDown(beside)
+    fireEvent.click(beside)
     await act(async () => {})
     expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
 

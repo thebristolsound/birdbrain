@@ -837,13 +837,14 @@ describe('ipcHandlers — captures', () => {
 
       expectOk(await invoke(IPC_CHANNELS.CAPTURES_DOWNLOAD_PDF, cap.id))
 
-      const [capture, , trustedTime] = renderCapturePdf.mock.calls.at(-1) as [
+      const [capture, , trustedTime, personaLabel] = renderCapturePdf.mock.calls.at(-1) as [
         Capture,
         string,
-        TrustedTimeResult
+        TrustedTimeResult,
+        string | null
       ]
       expect(capture.trustedTimeStatus).toBe(mirror)
-      return { id: cap.id, rows: buildPdfMetadataRows(capture, trustedTime) }
+      return { id: cap.id, rows: buildPdfMetadataRows(capture, trustedTime, personaLabel) }
     }
 
     // Appends a timestamp entry for CONTENT_HASH, so the manifest answers

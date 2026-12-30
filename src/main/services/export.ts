@@ -1929,7 +1929,12 @@ function buildEvidenceZip(
           trustedTime: exhibit.trustedTime,
           entrySignature: exhibit.entrySignature
         })),
-        sharedCase: data.sharedCase
+        sharedCase: data.sharedCase,
+        // Read from the signed entries the report reads, never from the rows.
+        holdsBackgroundPersona: data.captures.some(({ id }) => {
+          const engine = data.captureEngineByCaptureId.get(chainIdOf(id))
+          return engine?.chainVerified === true && engine.backgroundPersonaLabel !== undefined
+        })
       },
       resolveToolVersion()
     )

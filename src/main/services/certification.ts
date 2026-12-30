@@ -162,6 +162,12 @@ export interface CertificationInput {
    * and evidence.json state. Absent for a Case never shared or forked.
    */
   sharedCase?: ExportSharedCase | null
+  /**
+   * Whether the signed entry of a `background` Capture in this package names a Persona, over a
+   * chain that verified (#543). Read from the entries and not from `captures`, whose Persona
+   * columns the Operator can edit, and it carries no label. Absent means none does.
+   */
+  holdsBackgroundPersona?: boolean
 }
 
 /** One run of chain entries that verify under one key, by entry position. */
@@ -285,6 +291,11 @@ const LAUNCHED_PASSIVE_SENTENCE =
   'A capture whose method is launched-passive and whose manifest entry names no Persona was ' +
   'taken without a click in the launched browser.'
 
+// Printed only when `holdsBackgroundPersona` says so (#543). It quotes no label.
+const BACKGROUND_PERSONA_SENTENCE =
+  'A capture whose method is background and whose manifest entry names a Persona was captured ' +
+  'with that persona session used.'
+
 export function buildCertificationFields(
   data: CertificationInput,
   toolVersion: string
@@ -381,6 +392,7 @@ export function buildCertificationFields(
       (hasLaunchedPersona ? ` ${LAUNCHED_PERSONA_SENTENCE}` : '') +
       (hasPassivePersona ? ` ${LAUNCHED_PASSIVE_PERSONA_SENTENCE}` : '') +
       (hasPassiveWithoutPersona ? ` ${LAUNCHED_PASSIVE_SENTENCE}` : '') +
+      (data.holdsBackgroundPersona ? ` ${BACKGROUND_PERSONA_SENTENCE}` : '') +
       (hasDuplicates ? ` ${DUPLICATE_SENTENCE}` : ''),
     // A declined installation still names its configured endpoint and says that
     // timestamping was switched off (#1169 round-2 review). The process paragraph

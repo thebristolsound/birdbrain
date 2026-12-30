@@ -1168,7 +1168,6 @@ describe("report.html on a launched Capture's Persona", () => {
   // A Duplicate re-anchors its source's Persona fields.
   it('prints no Persona row for any other method carrying a Persona', () => {
     const others: Array<[string, Record<string, unknown>[]]> = [
-      ['background', [engineCaptureEntry({ ...LAUNCHED, ...PERSONA, method: 'background' }, 7)]],
       ['extension', [engineCaptureEntry({ ...PERSONA, method: 'extension' }, 7)]],
       ['companion', [engineCaptureEntry({ ...PERSONA, method: 'companion' }, 8)]],
       [
@@ -1195,10 +1194,9 @@ describe("report.html on a launched Capture's Persona", () => {
         signed.every((entry) => ManifestEntrySchema.safeParse(entry).success),
         method
       ).toBe(true)
-      expect(
-        resolveCaptureEngineFacts(signed, true).get(ENGINE_CAPTURE_ID)?.launchedPersonaLabel,
-        method
-      ).toBeUndefined()
+      const resolved = resolveCaptureEngineFacts(signed, true).get(ENGINE_CAPTURE_ID)
+      expect(resolved?.launchedPersonaLabel, method).toBeUndefined()
+      expect(resolved?.backgroundPersonaLabel, method).toBeUndefined()
       expect(reportOf(entries), method).not.toContain(PERSONA_LABEL)
     }
   })
@@ -1208,6 +1206,68 @@ describe("report.html on a launched Capture's Persona", () => {
     expect(html).not.toContain(PERSONA_LABEL)
     expect(html).not.toContain('Harbor Desk')
     expect(html).toContain('Capture engine fields not reported')
+  })
+
+  // #543: Birdbrain rendered the page through the Persona's session, and nobody was present.
+  describe('and on a background Capture', () => {
+    const BACKGROUND = { method: 'background', ...PERSONA }
+    const BACKGROUND_ROW = row('Persona', 'Harbor Desk, persona session used')
+
+    it('prints the label and the wording on the row after the Method row', () => {
+      const html = reportOf([engineCaptureEntry(engineFields(BACKGROUND), 7)], true, {
+        method: 'background'
+      })
+      expect(html).toContain(`${row('Method', 'background')}${BACKGROUND_ROW}`)
+      expect(html.split(PERSONA_LABEL)).toHaveLength(2)
+      expect(html).not.toContain('launched browser')
+    })
+
+    it('escapes the label', () => {
+      const fields = engineFields({ ...BACKGROUND, personaLabel: 'Desk <b>&"' })
+      expect(reportOf([engineCaptureEntry(fields, 7)])).toContain(
+        row('Persona', 'Desk &lt;b&gt;&amp;&quot;, persona session used')
+      )
+    })
+
+    it('prints the label of the signed entry, never the row', () => {
+      const html = reportOf([engineCaptureEntry(engineFields(BACKGROUND), 7)], true, {
+        method: 'background',
+        personaId: 'p-forged',
+        personaLabel: 'Forged Desk'
+      })
+      expect(html).toContain(BACKGROUND_ROW)
+      expect(html).not.toContain('Forged Desk')
+    })
+
+    it('prints no Persona row for an entry with no Persona, whatever the Capture row says', () => {
+      const html = reportOf([engineCaptureEntry(engineFields({ method: 'background' }), 7)], true, {
+        method: 'background',
+        ...PERSONA
+      })
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Harbor Desk')
+    })
+
+    it('prints the Persona of an entry with no capture engine field, and no engine block', () => {
+      const entries = [engineCaptureEntry(BACKGROUND, 7)]
+      expect(
+        resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)
+      ).toEqual({ facts: {}, chainVerified: true, backgroundPersonaLabel: 'Harbor Desk' })
+
+      const verified = reportOf(entries)
+      expect(verified).toContain(BACKGROUND_ROW)
+      expect(verified).not.toContain('Artifact inventory')
+
+      const unverified = reportOf(entries, false)
+      expect(unverified).not.toContain(PERSONA_LABEL)
+      expect(unverified).not.toContain('Capture engine fields not reported')
+    })
+
+    it('prints no Persona row over a chain that did not verify', () => {
+      const html = reportOf([engineCaptureEntry(engineFields(BACKGROUND), 7)], false)
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Harbor Desk')
+    })
   })
 
   // A launched entry always carries an inventory today; one without any capture engine field
@@ -1247,6 +1307,21 @@ describe("report.html on a launched Capture's Persona", () => {
       const engine = resolveExportCaptureEngine(readManifestSnapshot(dir), { chains: [] })
       return buildHtmlReport(reportData([capture()], { captureEngineByCaptureId: engine }), OPTIONS)
     }
+
+    it('prints the Persona of a background entry only from a line nobody edited', () => {
+      const [line] = buildSignedChain([
+        engineCaptureEntry(engineFields({ method: 'background', ...PERSONA }), 7)
+      ])
+      const signed = reportOver([line])
+      expect(signed).toContain(row('Persona', 'Harbor Desk, persona session used'))
+
+      const edited = line.replace('"Harbor Desk"', '"Forged Desk"')
+      expect(edited).not.toBe(line)
+      const html = reportOver([edited])
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Forged Desk')
+      expect(html).not.toContain('Harbor Desk')
+    })
 
     it('prints the Persona from a chain that verifies', () => {
       const html = reportOver(

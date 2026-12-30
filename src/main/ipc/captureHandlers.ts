@@ -14,7 +14,10 @@ import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
 import { MHTML_PARTS_LIMITS, readMhtmlParts } from '@main/services/mhtmlParts'
 import type { MhtmlPartsReader } from '@main/services/mhtmlPartsClient'
-import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
+import {
+  readBackgroundPersonaLabel,
+  readCaptureMethodFacts
+} from '@main/services/captureMethodFacts'
 import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
 import { getCaptureServerPort } from '@main/services/captureServer'
@@ -200,7 +203,9 @@ export function captureHandlers({
         capture.hash,
         exhibitRepo.getExhibit(capture.id)?.authorInstallationId
       )
-      const pdf = await renderCapturePdf(capture, artifact.abs, trustedTime)
+      // The Persona of a background render, from the signed entry and never from the row (#543).
+      const personaLabel = readBackgroundPersonaLabel(capture)
+      const pdf = await renderCapturePdf(capture, artifact.abs, trustedTime, personaLabel)
       writeFileSync(filePath, pdf)
       return filePath
     },

@@ -513,7 +513,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // export-entry linkage (§7.2b) and the evidence.json head comparison (§7.4).
   // Neither derives a fact about the case from it: both compare one package
   // file against another, and handing either the break-bounded head below would
-  // report a chain break as `index edited`, accusing an index nobody touched.
+  // report a chain break as a head mismatch, accusing an index nobody touched.
   const shippedEntries = parseManifestEntries(manifestJsonl)
 
   // Every fact this verifier derives about the case comes from here: the
@@ -940,7 +940,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           `${evidence.schemaVersion}, below the version ` +
           `${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} from which every package was sealed with ` +
           `one. Packages at version ${evidence.schemaVersion} were written both before export ` +
-          'entries (#398) and after, so this verifier cannot tell which this package is: an ' +
+          'entries and after, so this verifier cannot tell which this package is: an ' +
           'old one, or one whose entry was removed. Its artifact index was not bound to a ' +
           'signed statement of what was packaged, and entries may have been removed from the ' +
           'end of the chain'
@@ -1080,7 +1080,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           add(
             tsName,
             'fail',
-            `capture ${cap.captureId}: timestamp token does not match the signed manifest (swapped token)`
+            `capture ${cap.captureId}: timestamp token does not match the signed manifest`
           )
         } else {
           let imprint: string | undefined
@@ -1171,11 +1171,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
       if (!tstPath) {
         add(tsName, 'fail', `${label}: timestamp token file missing`)
       } else if (!readFileSync(tstPath).equals(signedToken)) {
-        add(
-          tsName,
-          'fail',
-          `${label}: timestamp token does not match the signed manifest (swapped token)`
-        )
+        add(tsName, 'fail', `${label}: timestamp token does not match the signed manifest`)
       } else {
         let imprint: string | undefined
         try {
@@ -1335,7 +1331,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // §7.4 head cross-check (index integrity). Reads the shipped head, not the
   // break-bounded one: the question here is whether evidence.json still points
   // at the manifest it was written for. Comparing it against a truncated chain
-  // would turn every chain break into an `index edited` FAIL over an index the
+  // would turn every chain break into a head-mismatch FAIL over an index the
   // package never touched, and the break is already reported above.
   if (evidence) {
     const head = shippedEntries.at(-1)
@@ -1346,7 +1342,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
       add(
         'evidence.json head',
         'fail',
-        'evidence.json head does not match the verified manifest (index edited)'
+        "evidence.json's head does not match the last entry this verifier read from manifest.jsonl"
       )
     } else {
       add('evidence.json head', 'pass')

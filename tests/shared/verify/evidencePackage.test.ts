@@ -96,6 +96,9 @@ function hasReason(result: { checks: Array<{ reason?: string }> }, needle: strin
   return reasons(result).some((r) => r.includes(needle))
 }
 
+const HEAD_MISMATCH =
+  "evidence.json's head does not match the last entry this verifier read from manifest.jsonl"
+
 interface EvidenceJson {
   schemaVersion: number
   captures: Array<{ id: string; timestampTokenPaths: string[] }>
@@ -372,7 +375,9 @@ describe('verifyEvidencePackage', () => {
     writeFileSync(tstPath, bytes)
     const result = verifyEvidencePackage(pkgDir)
     expect(result.pass).toBe(false)
-    expect(hasReason(result, 'timestamp token does not match the signed manifest')).toBe(true)
+    expect(result.checks.find((c) => c.name === `capture ${captureId} timestamp`)?.reason).toBe(
+      `capture ${captureId}: timestamp token does not match the signed manifest`
+    )
   })
 
   it('FAILs with screenshot-binding reason when the screenshot is swapped', () => {
@@ -405,7 +410,21 @@ describe('verifyEvidencePackage', () => {
     // Chain itself is untouched and still verifies.
     expect(result.checks.find((c) => c.name === 'manifest chain')?.status).toBe('pass')
     expect(hasReason(result, 'evidence.json omits verified capture')).toBe(true)
-    expect(hasReason(result, 'head does not match the verified manifest')).toBe(true)
+    expect(result.checks.find((c) => c.name === 'evidence.json head')?.reason).toBe(HEAD_MISMATCH)
+  })
+
+  it('names the last entry it read when a line of manifest.jsonl cannot be read', () => {
+    // evidence.json is untouched here, so the reason must not say that it was edited.
+    const p = join(pkgDir, 'manifest.jsonl')
+    const lines = readFileSync(p, 'utf-8')
+      .split('\n')
+      .filter((l) => l.trim())
+    expect(lines.length).toBeGreaterThan(1)
+    lines[lines.length - 2] = '{'
+    writeFileSync(p, lines.join('\n') + '\n')
+
+    const head = verifyEvidencePackage(pkgDir).checks.find((c) => c.name === 'evidence.json head')
+    expect(head).toEqual({ name: 'evidence.json head', status: 'fail', reason: HEAD_MISMATCH })
   })
 
   it('FAILs with "path escapes package" when an artifact path traverses outside the package', () => {
@@ -976,6 +995,8 @@ describe('verifyEvidencePackage', () => {
       expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
       expect(eraCheck(result)?.status).toBe('skip')
       expect(eraCheck(result)?.reason).toContain('cannot tell which')
+      expect(eraCheck(result)?.reason).toContain('before export entries and after')
+      expect(eraCheck(result)?.reason).not.toMatch(/#\d/)
       expect(eraCheck(result)?.reason).toContain('not bound to a signed statement')
       // #2614: with every signature kept, the last entries can still be gone.
       expect(eraCheck(result)?.reason).toContain(
@@ -2151,7 +2172,10 @@ describe('verifyEvidencePackage — exhibits of every kind (#1156)', () => {
       const swapped = verifyEvidencePackage(dir)
       const swappedCheck = swapped.checks.find((c) => c.name === `exhibit ${target.id} timestamp`)
       expect(swappedCheck?.status).toBe('fail')
-      expect(swappedCheck?.reason).toContain('does not match the signed manifest')
+      expect(swappedCheck?.reason).toBe(
+        `Exhibit ${target.exhibitNumber} (${stored.kind}): ` +
+          'timestamp token does not match the signed manifest'
+      )
 
       // And the token removed entirely.
       rmSync(tokenPath)

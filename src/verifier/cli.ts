@@ -59,12 +59,13 @@ Usage:
                                    core byte-for-byte (exit 0/1).
   birdbrain-verify --help          Show this help.
 
-A PASS means integrity + internal consistency: the signed manifest chain is
-valid, every active capture's bytes bind to the chain, and every present
-timestamp token's imprint + bytes match the signed entry. It is NOT a standalone
-authenticity claim. Timestamp checks here are STRUCTURAL (imprint / byte-
-binding) — run the documented \`openssl ts -verify\` (VERIFY.md) for canonical
-TSA authenticity. So binary-PASS is not the same as runbook-PASS.
+A PASS means integrity + internal consistency: the manifest chain is valid, the
+bytes of every active exhibit in the package's scope match its entry, and for
+each of them that has a timestamp token in the chain, the enclosed token matches
+its entry and names the same content hash. It is NOT a standalone authenticity
+claim. Timestamp checks here are STRUCTURAL (imprint / byte-binding) — run the
+documented \`openssl ts -verify\` (VERIFY.md) for canonical TSA authenticity. So
+binary-PASS is not the same as runbook-PASS.
 
 Exit codes: 0 = PASS, 1 = FAIL, 2 = not a verifiable object, 3 = verifier too
 old, 4 = no signed entry. Exit 2 is a Birdbrain Working Copy — a deliberately
@@ -130,9 +131,8 @@ function printReport(dir: string, result: PackageVerifyResult): void {
         'with a hash that holds, and the key that chain is checked against\n' +
         'vouches for the unreadable entry, by its own signature or through a later\n' +
         'import entry. Some signatures before it may not have been checked, and\n' +
-        'nothing is said about the entries after it. Obtain the verifier\n' +
-        'from the Birdbrain release named in the package README (or later) and\n' +
-        're-run.\n'
+        'nothing is said about the entries after it. Build a newer verifier from\n' +
+        'the Birdbrain source (VERIFY.md, Manifest schema version) and re-run.\n'
     )
     return
   }

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, session } from 'electron'
 import type { WebContents } from 'electron'
 import { pathToFileURL } from 'url'
-import type { Capture } from '@shared/types'
+import type { Capture, HashVerification } from '@shared/types'
 import { recordedHttpStatus } from '@shared/httpStatus'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
@@ -42,14 +42,37 @@ const MAX_PRINT_SCALE = 2
 // local clock — so it is stated, never omitted.
 // Never "a token was requested": the manifest records tokens, not requests, and
 // an installation can decline trusted timestamping outright (#1169), in which
-// case no request was made for any capture it holds. "Attesting this capture's
-// content digest" rather than a flat "no token is recorded", because a token
+// case no request was made for any capture it holds. "None that attests this
+// Capture's Content Hash" rather than a flat "holds none", because a token
 // that does not parse or that attests other bytes resolves 'pending' too and
 // stays in the manifest.
 const TRUSTED_TIME_PENDING_DETAIL =
-  "no RFC 3161 token attesting this capture's content digest is recorded, and the manifest " +
-  'does not state whether one was requested'
+  "the Manifest holds none that attests this Capture's Content Hash, and does not record " +
+  'whether one was requested'
 const TRUSTED_TIME_NONE_DETAIL = 'no RFC 3161 token is retained for this capture'
+
+// The result of the last integrity check, in words. The stored values stay as
+// they are (package format). 'missing' also covers a file that is there and
+// cannot be read, 'chain-broken' a whole chain that does not hold the Capture,
+// and 'verifier-too-old' must not blame the build that prints it, because a
+// newer one can print what an older one stored.
+const INTEGRITY_CHECK_TEXT: Record<HashVerification['status'], string> = {
+  verified: 'matches the recorded hash',
+  tampered: 'changed since capture',
+  missing: 'a stored file was missing or could not be read',
+  'chain-broken': 'chain check failed',
+  legacy: 'legacy record, not re-hashed',
+  'verifier-too-old':
+    'no result: the Manifest holds an entry from a newer Birdbrain than the one that checked it'
+}
+
+// Says "recorded for" the stored page file, not that the hash is the file's: the
+// export does not hash the file, so it cannot speak for one that changed.
+const ABOUT_THIS_PDF =
+  `Printed from the stored page file when this PDF was exported, in a window ${RENDER_WIDTH_PX} ` +
+  'pixels wide, with scripts off and no request to any site, so content that the stored file ' +
+  'does not hold is missing. This PDF is not in the Manifest. The Content Hash above was ' +
+  "recorded for the stored page file. It is not this PDF's hash."
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -76,7 +99,11 @@ function formatTrustedTime(resolved: TrustedTimeResult): string {
       const when = resolved.stampedAt
         ? formatTimestamp(resolved.stampedAt)
         : TRUSTED_TIME_UNRECORDED_STAMPED_AT
-      return `${label}: ${who} asserts the capture digest existed no later than ${when}`
+      return (
+        `${label}: the retained token states, as the assertion of ${who}, that this Capture's ` +
+        `Content Hash existed no later than ${when}. The token is not in this PDF, and this PDF ` +
+        "has not checked the authority's signature."
+      )
     }
     case 'pending':
       return `${label}: ${TRUSTED_TIME_PENDING_DETAIL}`
@@ -112,7 +139,7 @@ export function buildPdfMetadataRows(
   add('Format', capture.format === 'mhtml' ? 'MHTML archive' : 'HTML page')
   add('Method', capture.method)
   add('HTTP status', recordedHttpStatus(capture.httpStatus))
-  add('SHA-256', capture.hash)
+  add('Content Hash (SHA-256)', capture.hash)
   add('Size', capture.sizeBytes !== undefined ? formatBytes(capture.sizeBytes) : undefined)
   add('Browser', capture.browserVersion)
   add('User agent', capture.userAgent)
@@ -125,15 +152,12 @@ export function buildPdfMetadataRows(
   add('Tool version', capture.toolVersion)
   add('Extension version', capture.extensionVersion)
   if (capture.lastVerifiedStatus) {
-    // The stored value stays `tampered` (package format); the cover names it as the app does.
-    const status =
-      capture.lastVerifiedStatus === 'tampered'
-        ? 'changed since capture'
-        : capture.lastVerifiedStatus
+    // The column is plain text, so a value this build does not know prints as it is.
+    const status = INTEGRITY_CHECK_TEXT[capture.lastVerifiedStatus] ?? capture.lastVerifiedStatus
     // "checked at", not "at": the time is the verification run, and a bare "at"
     // reads as a second capture time beside the "Captured at" row.
     add(
-      'Verification',
+      'Integrity check',
       capture.lastVerifiedAt
         ? `${status}; checked at ${formatTimestamp(capture.lastVerifiedAt)}`
         : status
@@ -141,6 +165,7 @@ export function buildPdfMetadataRows(
   }
   add('Trusted time', formatTrustedTime(trustedTime))
   add('PDF exported at', formatTimestamp(new Date().toISOString()))
+  add('About this PDF', ABOUT_THIS_PDF)
   return rows
 }
 
@@ -172,7 +197,7 @@ function coverInjectionScript(rows: [string, string][]): string {
     heading.setAttribute('style',
       'all: initial; display: block; font-family: Arial, Helvetica, sans-serif; ' +
       'font-size: 32px; font-weight: bold; color: #111; margin-bottom: 3px')
-    heading.textContent = 'Capture Report'
+    heading.textContent = 'Capture report'
     cover.appendChild(heading)
 
     const rule = doc.createElement('div')
@@ -373,7 +398,7 @@ async function runPdfJob(
         evaluated.exceptionDetails.exception?.description ??
         evaluated.exceptionDetails.text ??
         'unknown error'
-      throw new Error(`PDF cover injection failed: ${detail}`)
+      throw new Error(`Could not add the details header to the PDF: ${detail}`)
     }
 
     await sleep(POST_INJECT_SETTLE_MS)

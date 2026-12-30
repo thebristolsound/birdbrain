@@ -344,6 +344,20 @@ describe('readPdfVersions (#1191)', () => {
         }
       )
 
+      // With more than one digit and space in each place, and on one line.
+      it.each([
+        ['object header', '12 \t 10 \r\n obj'],
+        ['table', 'xref \t 12 \r\n 34']
+      ])('reads the first %s however it is spaced', async (_n, start) => {
+        for (let kept = 1; kept <= start.length; kept += 1) {
+          const rest = latin1(` \t${start.slice(0, kept)}`)
+          const { record } = await read(Buffer.concat([first, rest]))
+          expect(record, `${kept} characters`).toBe('broken')
+        }
+        const more = latin1(` \t${start}\nand more`)
+        expect((await read(Buffer.concat([first, more]))).record).toBe('broken')
+      })
+
       it('still counts the versions before the one that was cut into', async () => {
         const cut = await read(cutAfter(second, third, 'endobj'))
         expect(outline(cut)).toEqual([[1, first.length, ['Amount 100']]])

@@ -2026,6 +2026,8 @@ describe('renderPageInHiddenWindow', () => {
     })
     expect(result.title).toBe('Mock Title')
     expect(result.text).toBe(text)
+    // Drained first, or the lazily opened stream fails on the file cleanup unlinks.
+    for await (const chunk of result.mhtmlStream) void chunk
     await result.cleanup()
   })
 

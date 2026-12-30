@@ -4,7 +4,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],
@@ -116,7 +118,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],
@@ -228,7 +232,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],
@@ -342,13 +348,17 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       },
       {
         "batchId": "<uuid 3>",
         "accepted": 1,
-        "jobIds": ["<uuid 4>"],
+        "jobIds": [
+          "<uuid 4>"
+        ],
         "rejected": []
       }
     ],
@@ -555,13 +565,17 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       },
       {
         "batchId": "<uuid 3>",
         "accepted": 1,
-        "jobIds": ["<uuid 4>"],
+        "jobIds": [
+          "<uuid 4>"
+        ],
         "rejected": []
       }
     ],
@@ -781,13 +795,17 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       },
       {
         "batchId": "<uuid 3>",
         "accepted": 1,
-        "jobIds": ["<uuid 4>"],
+        "jobIds": [
+          "<uuid 4>"
+        ],
         "rejected": []
       }
     ],
@@ -953,7 +971,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": [
           {
             "url": "https://secret.example.com/a",
@@ -1077,7 +1097,10 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 2,
-        "jobIds": ["<uuid 2>", "<uuid 3>"],
+        "jobIds": [
+          "<uuid 2>",
+          "<uuid 3>"
+        ],
         "rejected": []
       }
     ],
@@ -1227,7 +1250,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],
@@ -1282,7 +1307,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],
@@ -1338,7 +1365,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],
@@ -1473,7 +1502,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],
@@ -1528,7 +1559,9 @@
       {
         "batchId": "<uuid 1>",
         "accepted": 1,
-        "jobIds": ["<uuid 2>"],
+        "jobIds": [
+          "<uuid 2>"
+        ],
         "rejected": []
       }
     ],

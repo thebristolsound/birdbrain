@@ -36,7 +36,7 @@ import { SCROLL_NOT_REQUESTED } from '../../helpers/companion'
 // here:
 //   1. the schema-7 bodies hash to the digests manifestSchema7.test.ts froze,
 //      and an entry carrying the field hashes to one frozen digest, the same
-//      through canonicalStringify and the Verify Runbook's `jq -cS` recipe;
+//      through canonicalStringify and the Verify Runbook's jq recipe;
 //   2. the schema accepts each value at 8, refuses it under every stamp below
 //      8, and refuses a value outside the list;
 //   3. the writer stamps 8 exactly when an entry carries the field;
@@ -131,7 +131,7 @@ describe('manifest schema 8 - frozen entry hashes', () => {
     expect(parse(PORT_MODE_CAPTURE_BODY).success).toBe(true)
   })
 
-  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq -cS recipe', () => {
+  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq recipe', () => {
     const line = JSON.stringify({
       ...PORT_MODE_CAPTURE_BODY,
       entryHash: 'f'.repeat(64),

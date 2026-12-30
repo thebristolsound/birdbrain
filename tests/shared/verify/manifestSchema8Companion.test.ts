@@ -56,7 +56,7 @@ import {
 //   1. every frozen schema-2 to schema-8 body hashes to the digest an earlier
 //      test froze, and one entry carrying every companion value hashes to one
 //      frozen digest, the same through canonicalStringify and the Verify
-//      Runbook's `jq -cS` recipe;
+//      Runbook's jq recipe;
 //   2. the schema accepts each value at 8, refuses each under a stamp of 7,
 //      and refuses a method or screenshot reason outside its list, a screenshot
 //      hash that contradicts the inventory, and a `companion` entry that says
@@ -154,7 +154,7 @@ describe('manifest schema 8, companion values - frozen entry hashes', () => {
     expect(parse(COMPANION_CAPTURE_BODY).success).toBe(true)
   })
 
-  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq -cS recipe', () => {
+  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq recipe', () => {
     const line = JSON.stringify({
       ...COMPANION_CAPTURE_BODY,
       entryHash: 'f'.repeat(64),

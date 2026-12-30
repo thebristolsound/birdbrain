@@ -84,7 +84,7 @@ The ruling gives no reasons. These are this record's own.
   in, and the `archive-export` entry could then follow an entry that the archive does not hold.
 - The signed `archive-export` entry does not say that the file was encrypted. Recording that needs a
   change to the manifest schema.
-- Some changes to the header, to its salt or its wrapped key, cannot be told from a wrong
-  passphrase. Birdbrain therefore reports every failure to open the header the same way: the
+- Some changes to the header, such as to its salt, work factor or wrapped key, cannot be told from a
+  wrong passphrase. Birdbrain therefore reports every failure to open the header the same way: the
   passphrase is wrong, or the file is damaged. A file cut off within the 16 bytes after the header
   is reported that way too. Any other change after the header is reported as damage.

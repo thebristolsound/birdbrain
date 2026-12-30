@@ -647,6 +647,14 @@ describe('caseArchive export', () => {
       expect(readFileSync(manifestPath()).equals(before)).toBe(true)
     })
 
+    it('removes the encrypted file when the manifest append fails', async () => {
+      const out = join(tempDir, 'orphan.birdbrain.age')
+      writeFileSync(manifestPath(), 'not valid json\n')
+
+      await expect(exportCaseArchive(caseId, out, undefined, PASSPHRASE)).rejects.toThrow()
+      expect(existsSync(out)).toBe(false)
+    })
+
     it('writes nothing for a Case deleted while its archive was being encrypted', async () => {
       const out = join(tempDir, 'deleted.birdbrain.age')
       const exporting = exportCaseArchive(caseId, out, undefined, PASSPHRASE)

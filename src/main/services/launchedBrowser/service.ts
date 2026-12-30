@@ -91,6 +91,7 @@ export interface LaunchedBrowserServiceDeps {
   profileHeld?: (profileDir: string) => boolean
   // Removes a throwaway profile (`removeSessionProfile`).
   removeProfile?: (sessionDataPath: string, profile: SessionProfile) => void
+  profileRemoval?: Partial<typeof PROFILE_REMOVAL>
   // One seeding launch (`seedPersonaProfile`).
   seed?: (request: SeedingRequest) => Promise<SeedingResult>
   log?: Pick<Logger, 'info' | 'warn' | 'error'>
@@ -112,6 +113,11 @@ export interface LaunchedBrowserServiceDeps {
   // Asks the renderer to open the tab picker, when the shortcut finds more than one tab or none.
   emitPickTab?: () => void
 }
+
+// A killed browser can hold its profile, and its helper processes write to it, for a moment after
+// the process Birdbrain started has gone. A removal is tried this often before the profile is left
+// to the startup sweep: about five seconds.
+export const PROFILE_REMOVAL = { tries: 50, pauseMs: 100 }
 
 // The capture shortcut. Microsoft Edge binds Ctrl+Shift+S (the mock's note), and the probe
 // registered this accelerator under X11 (P17).
@@ -270,6 +276,7 @@ export function createLaunchedBrowserService(
     shortcut,
     emitPickTab
   } = deps
+  const removal = { ...PROFILE_REMOVAL, ...deps.profileRemoval }
   const unavailable = platform === 'darwin' ? MACOS_UNAVAILABLE : undefined
 
   // Where no launch starts, the status never leaves this one.
@@ -307,22 +314,32 @@ export function createLaunchedBrowserService(
     emitStatus?.(current)
   }
 
-  // Never throws. A profile that stays, because a browser holds it or its removal failed, is left
-  // to the startup sweep.
-  function discardProfile(profile: SessionProfile): void {
-    try {
-      if (profileHeld(profile.profileDir)) {
-        throw new Error('A browser still holds the throwaway profile.')
+  // Never rejects, and settles once the profile is gone or given up. The first try is made before
+  // this returns. A profile that stays, because a browser holds it or its removal failed each time,
+  // is left to the startup sweep.
+  async function discardProfile(profile: SessionProfile): Promise<void> {
+    for (let left = removal.tries - 1; ; left -= 1) {
+      try {
+        if (profileHeld(profile.profileDir)) {
+          throw new Error('A browser still holds the throwaway profile.')
+        }
+        removeProfile(sessionDataPath, profile)
+        return
+      } catch (error) {
+        if (left <= 0) {
+          log.warn('launchedBrowser', 'launchedBrowser.profile_remove_failed', undefined, error)
+          return
+        }
       }
-      removeProfile(sessionDataPath, profile)
-    } catch (error) {
-      log.warn('launchedBrowser', 'launchedBrowser.profile_remove_failed', undefined, error)
+      await new Promise((resolve) => setTimeout(resolve, removal.pauseMs))
     }
   }
 
   // Once the attempt's browser is gone: a profile the running Capture Session keeps stays.
-  function discardUnkept({ profile }: Attempt): void {
-    if (profile && !keptProfiles.some((kept) => kept.profile === profile)) discardProfile(profile)
+  async function discardUnkept({ profile }: Attempt): Promise<void> {
+    if (profile && !keptProfiles.some((kept) => kept.profile === profile)) {
+      await discardProfile(profile)
+    }
   }
 
   // No later launch gets a kept profile, and each is removed: now, or, for one that the launch in
@@ -332,7 +349,7 @@ export function createLaunchedBrowserService(
     keptProfiles = []
     for (const { profile } of forgotten) {
       const inUse = [active, ...running].some((attempt) => attempt?.profile === profile)
-      if (!inUse) discardProfile(profile)
+      if (!inUse) void discardProfile(profile)
     }
   }
 
@@ -435,7 +452,7 @@ export function createLaunchedBrowserService(
 
   function onExit(attempt: Attempt): void {
     running.delete(attempt)
-    discardUnkept(attempt)
+    void discardUnkept(attempt)
     attempt.browser = null
     // Closed by the Operator, or gone on its own: its Capture Session runs on, and so does its
     // route change line (ruling 2 of 2026-12-13).
@@ -649,7 +666,8 @@ export function createLaunchedBrowserService(
         hooks: { ...guard.hooks, ...hooks, ...firstTab }
       })
     } catch (error) {
-      discardUnkept(attempt)
+      // Before the launch fails, so that a refused browser leaves no profile behind it.
+      await discardUnkept(attempt)
       throw failed(attempt, error)
     }
     attempt.browser = launched

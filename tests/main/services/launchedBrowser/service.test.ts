@@ -22,6 +22,7 @@ import {
 import { launchBrowser, type LauncherDeps } from '@main/services/launchedBrowser/launcher'
 import {
   personaProfileDir,
+  removeSessionProfile,
   sweepLaunchedBrowserProfiles
 } from '@main/services/launchedBrowser/profiles'
 import type { SeedingRequest } from '@main/services/launchedBrowser/seeding'
@@ -105,6 +106,7 @@ interface HarnessOptions {
   readPersona?: LaunchedBrowserServiceDeps['readPersona']
   profileHeld?: LaunchedBrowserServiceDeps['profileHeld']
   removeProfile?: LaunchedBrowserServiceDeps['removeProfile']
+  profileRemoval?: LaunchedBrowserServiceDeps['profileRemoval']
   seed?: LaunchedBrowserServiceDeps['seed']
   platform?: NodeJS.Platform
 }
@@ -149,6 +151,7 @@ function harness(options: HarnessOptions = {}) {
     readPersona: options.readPersona,
     profileHeld: options.profileHeld,
     removeProfile: options.removeProfile,
+    profileRemoval: { pauseMs: 1, ...options.profileRemoval },
     seed: options.seed,
     platform: options.platform,
     log
@@ -946,7 +949,7 @@ describe('the throwaway profiles of a Capture Session', () => {
 
   // The `SingletonLock` link Chromium holds a profile with, read by the default `profileInUse`.
   it('passes over a profile a running browser holds, and leaves it for the sweep', async () => {
-    const h = harness()
+    const h = harness({ profileRemoval: { tries: 3 } })
     h.session.activateCase('case-1')
     await h.service.launch(CHROME)
     await closeByHand(h)
@@ -954,6 +957,7 @@ describe('the throwaway profiles of a Capture Session', () => {
     await expect(h.service.launch(CHROME)).resolves.toMatchObject({ state: 'open' })
     expect(profileOf(h, 1)).not.toBe(profileOf(h, 0))
     await h.service.endCaptureSession()
+    await vi.waitFor(() => expect(removeFailures(h)).toHaveLength(1))
     expect(sessionFolders()).toEqual([folderOf(h, 0)])
     expect(removeFailures(h)).toEqual([
       [
@@ -1520,6 +1524,47 @@ describe('quitting and a browser that will not close', () => {
     await until(() => sessionFolders().length === 0)
   })
 
+  // A killed browser goes a moment after the launcher that started it, and its helpers after that.
+  describe.each([
+    ['the browser still holds it', 'held'],
+    ['a helper still writes to it', 'written']
+  ] as const)('a profile that cannot be removed at first, because %s', (_, why) => {
+    const lingers = (): HarnessOptions => {
+      let left = 3
+      const still = (): boolean => left > 0 && left-- > 0
+      return why === 'held'
+        ? { profileHeld: still }
+        : {
+            removeProfile: (path, profile) => {
+              if (still()) throw Object.assign(new Error('not empty'), { code: 'ENOTEMPTY' })
+              removeSessionProfile(path, profile)
+            }
+          }
+    }
+
+    it('is gone once a refused launch has failed', async () => {
+      const h = harness({
+        ...lingers(),
+        browser: { respond: reportsVersion('Chrome/148.0.7778.97') }
+      })
+      h.session.activateCase('case-1')
+      const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('BROWSER_BELOW_FLOOR')
+      expect(sessionFolders()).toEqual([])
+      expect(removeFailures(h)).toEqual([])
+      expect(h.service.status()).toEqual({ state: 'none' })
+    })
+
+    it('goes after the Capture Session has ended', async () => {
+      const h = harness(lingers())
+      h.session.activateCase('case-1')
+      await h.service.launch(CHROME)
+      await h.service.endCaptureSession()
+      await vi.waitFor(() => expect(sessionFolders()).toEqual([]))
+      expect(removeFailures(h)).toEqual([])
+    })
+  })
+
   // The launch fails in the launcher, so the service never sees that browser exit.
   it('leaves the profile of a failed launch whose browser outlives the kill, and logs it once', async () => {
     const h = harness({
@@ -1531,7 +1576,8 @@ describe('quitting and a browser that will not close', () => {
           return { result: { ...FAKE_VERSION, product: 'Chrome/148.0.7778.97' } }
         }
       },
-      launcher: { timeouts: { killMs: 5 } }
+      launcher: { timeouts: { killMs: 5 } },
+      profileRemoval: { tries: 3 }
     })
     h.session.activateCase('case-1')
     const error = await h.service.launch(CHROME).catch((err: unknown) => err)
@@ -1556,7 +1602,8 @@ describe('quitting and a browser that will not close', () => {
     const h = harness({
       removeProfile: () => {
         throw locked
-      }
+      },
+      profileRemoval: { tries: 3 }
     })
     h.session.activateCase('case-1')
     await h.service.launch(CHROME)
@@ -1565,6 +1612,7 @@ describe('quitting and a browser that will not close', () => {
     expect(profileOf(h, 1)).toBe(profileOf(h, 0))
     if (closedFirst) await closeByHand(h)
     h.session.stop()
+    await vi.waitFor(() => expect(removeFailures(h)).not.toEqual([]))
     await until(() => h.service.status().state === 'none')
     expect(removeFailures(h)).toEqual([
       ['launchedBrowser', 'launchedBrowser.profile_remove_failed', undefined, locked]

@@ -1872,6 +1872,19 @@ describe('StartDialog (S2)', () => {
       expect(link(await refused(refusedAs))).not.toBeNull()
     })
 
+    it('has no link on a card for another refusal, and has it again on its own', async () => {
+      const { mainLogs, refused, client, body } = await launching()
+      const push = (status: LaunchedBrowserStatus) =>
+        act(() => client.setQueryData(queryKeys.launchedBrowserStatus, status))
+      mainLogs(failed('own', PROXY_DOWN))
+      expect(link(await refused(PROXY_DOWN))).not.toBeNull()
+      push({ state: 'open', browser: SUMMARY })
+      await within(body).findByText('A launched browser is already open')
+      expect(link(body)).toBeNull()
+      push({ state: 'closed', browser: SUMMARY })
+      await waitFor(() => expect(link(body)).not.toBeNull())
+    })
+
     it('drops the entry of the launch before, on the next launch and when it closes', async () => {
       const { mainLogs, refused, press, logListeners, body } = await launching()
       mainLogs(failed('first', PROXY_DOWN))

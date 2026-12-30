@@ -31,7 +31,10 @@ const LEAVES_OUT =
   'every other EXIF field, the same fields in any other table (such as one for a thumbnail) or ' +
   'EXIF block or TIFF page, text after a null byte, XMP, IPTC'
 
-/** The output to sign, why there is none, or null for an image that states none of the fields. */
+/**
+ * The output to sign, why there is none, or null for an image that was read in full, in one way
+ * only, and states no camera, date taken or location.
+ */
 type Made = DerivedOutput | DerivationRefusal | null
 
 function exifOutput(exhibitId: string, reading: ExifReading): Made {
@@ -131,8 +134,8 @@ async function recordImages(
 
 /**
  * Records what each image these outcomes committed states of the camera, date and place, and adds
- * to its outcome whether that was recorded. An image that states none of it keeps its outcome as
- * it is. Never rejects, and never undoes a commit.
+ * to its outcome whether that was recorded. An image that was read in full, in one way only, and
+ * states none of it keeps its outcome as it is. Never rejects, and never undoes a commit.
  */
 export async function recordExifDerivations(
   caseId: string,

@@ -379,6 +379,11 @@ describe('recordExifDerivations (#47)', () => {
       jpegWith(makeExif({ image: date, photo: zone })),
       'ambiguous'
     ],
+    [
+      'two time zones and no date, camera or location',
+      jpegWith(makeExif({ image: zone, photo: { [TAG.offset]: '+02:00' } })),
+      'ambiguous'
+    ],
     ['a camera name and then a blank one', jpegWith(twoMakes('Acme Corp', '  ')), 'ambiguous'],
     ['a blank camera name and then another', jpegWith(twoMakes('  ', 'Acme Corp')), 'ambiguous'],
     ['the same in a TIFF', twoMakes('Acme Corp', '  '), 'ambiguous'],

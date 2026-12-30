@@ -2598,8 +2598,9 @@ export type StagingCommitOutcome =
       exhibitId: string
       exhibitNumber: number
       // What was computed from the file after its commit, and whether it was signed. Present for a
-      // PDF, and for an image unless it was read to state no camera, date taken or location.
-      // Absent for any other file. One that was not recorded leaves the file committed.
+      // PDF, and for an image unless it was read in full, in one way only, and states no camera,
+      // date taken or location. Absent for any other file. One that was not recorded leaves the
+      // file committed.
       derivations?: DerivationOutcome[]
     }
   // `changed`: the bytes on disk no longer hash to the arrival hash (X13).

@@ -25,6 +25,8 @@ import {
   removeCaseDependentsSigned,
   rewriteLocalRow
 } from '@main/services/sharing/workingRows'
+import { signedFilePaths } from '@main/services/signedFiles'
+import { inCasePath } from '../../../packages/evidence-package-layout/index'
 import { buildCsv } from '@main/services/csvEscape'
 import { parseNoteAnchor } from '@shared/noteAnchor'
 import { assertAnchorInCase, emptyPinOfRemovedNote } from '@main/services/db/noteRepo'
@@ -664,12 +666,13 @@ export function findOrphans(): OrphanReport {
   const db = getDb()
   const dbOrphans: OrphanReport['dbOrphans'] = []
   const fileOrphans: string[] = []
+  const unreadManifests: string[] = []
 
   let storageRoot: string
   try {
     storageRoot = getStorageRoot()
   } catch {
-    return { dbOrphans, fileOrphans }
+    return { dbOrphans, fileOrphans, unreadManifests }
   }
 
   const captures = db
@@ -746,6 +749,9 @@ export function findOrphans(): OrphanReport {
     for (const caseDir of caseDirs) {
       if (sharedCaseIds.has(caseDir)) continue
       const casePath = join(storageRoot, caseDir)
+      // What no record names. A signed entry can still name one, as after a crash between an entry
+      // and its row, and then it stays (#1190).
+      const unrecorded: string[] = []
       for (const entry of readdirSync(casePath, { withFileTypes: true })) {
         if (entry.isDirectory()) {
           // Only the subdirectories the layout declares are scanned (X4,
@@ -757,7 +763,7 @@ export function findOrphans(): OrphanReport {
           const subPath = join(casePath, entry.name)
           for (const file of readdirSync(subPath)) {
             const rel = join(caseDir, entry.name, file)
-            if (!knownPaths.has(rel)) fileOrphans.push(rel)
+            if (!knownPaths.has(rel)) unrecorded.push(rel)
           }
           continue
         }
@@ -767,17 +773,19 @@ export function findOrphans(): OrphanReport {
         // entry gives it, so a renamed import's thumbnail carries the source's
         // Capture id, which may exist nowhere here (#1813). Its row claims it.
         const rel = join(caseDir, entry.name)
-        if (!captureIds.has(parsed.captureId) && !knownPaths.has(rel)) {
-          fileOrphans.push(rel)
-        }
+        if (!captureIds.has(parsed.captureId) && !knownPaths.has(rel)) unrecorded.push(rel)
       }
+      if (unrecorded.length === 0) continue
+      const signed = signedFilePaths(casePath)
+      if (signed) fileOrphans.push(...unrecorded.filter((rel) => !signed.has(inCasePath(rel))))
+      else unreadManifests.push(caseDir)
     }
   }
 
-  return { dbOrphans, fileOrphans }
+  return { dbOrphans, fileOrphans, unreadManifests }
 }
 
-export function cleanOrphans(report: OrphanReport): {
+export function cleanOrphans(report: Pick<OrphanReport, 'dbOrphans' | 'fileOrphans'>): {
   dbRecordsRemoved: number
   filesRemoved: number
 } {
@@ -826,10 +834,19 @@ export function cleanOrphans(report: OrphanReport): {
   }
 
   const resolvedRoot = resolve(storageRoot) + sep
+  // Read once for each Case: nothing signs an entry while this runs.
+  const signedByCase = new Map<string, Set<string> | null>()
   for (const relPath of report.fileOrphans) {
     const absPath = resolve(defaultCaptureStore.resolveAbsolute(relPath))
     if (!absPath.startsWith(resolvedRoot)) continue
-    if (sharedCaseIds.has(absPath.slice(resolvedRoot.length).split(sep)[0])) continue
+    const inRoot = absPath.slice(resolvedRoot.length)
+    const [caseDir] = inRoot.split(sep)
+    if (sharedCaseIds.has(caseDir)) continue
+    if (!signedByCase.has(caseDir)) {
+      signedByCase.set(caseDir, signedFilePaths(join(storageRoot, caseDir)))
+    }
+    // Kept when a signed entry names it, and when the entries cannot be read.
+    if (signedByCase.get(caseDir)?.has(inCasePath(inRoot)) !== false) continue
     if (existsSync(absPath)) {
       unlinkSync(absPath)
       filesRemoved++

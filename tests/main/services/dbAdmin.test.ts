@@ -10,11 +10,12 @@ import {
   symlinkSync,
   writeFileSync
 } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import Database from 'better-sqlite3'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
+import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase, updateCase, listCases } from '@main/services/db/caseRepo'
 import { insertCapture, getCapture, getCaptureTextContent } from '@main/services/db/captureRepo'
@@ -900,6 +901,83 @@ describe('dbAdmin', () => {
     })
   })
 
+  // #1190: a crash between a signed entry and its row, or a restored older database, leaves a file
+  // that no row records and a signed entry names.
+  describe('orphan cleanup and files a signed entry names', () => {
+    let tempDir: string
+    let caseId: string
+    const signed = 'doc-1_text.txt'
+
+    const put = (dir: string, ...names: string[]): string[] =>
+      names.map((name) => {
+        const rel = join(dir, 'documents', name)
+        mkdirSync(dirname(join(tempDir, rel)), { recursive: true })
+        writeFileSync(join(tempDir, rel), 'bytes')
+        return rel
+      })
+    const line = (entry: object): string => `${JSON.stringify(entry)}\n`
+    const manifest = (text: string, name = 'manifest.jsonl', dir = caseId): void =>
+      writeFileSync(join(tempDir, dir, name), text)
+    const names = (outputPath: string, parentExhibitId = 'doc-1'): string =>
+      line({ type: 'derivation', parentExhibitId, outputPath })
+
+    beforeEach(() => {
+      tempDir = mkdtempSync(join(tmpdir(), 'bb-db-admin-signed-'))
+      initStorage(tempDir)
+      caseId = createCase({ name: 'Signed', description: '' }).id
+      ensureCaseDir(caseId)
+    })
+
+    afterEach(() => {
+      rmSync(tempDir, { recursive: true, force: true })
+    })
+
+    it('never lists or deletes one, and still cleans a file nothing names', () => {
+      const [text, original, stray] = put(caseId, signed, 'doc-1.pdf', 'stray.txt')
+      manifest(
+        // An imported Case keeps the source Case's id, and a Windows one its separator.
+        names(`source-case\\documents\\${signed}`) +
+          line({ type: 'exhibit', path: `${caseId}/documents/doc-1.pdf` })
+      )
+      const report = findOrphans()
+      expect(report).toEqual({ dbOrphans: [], fileOrphans: [stray], unreadManifests: [] })
+      // The report comes back from the renderer, and an entry may have been signed since the scan.
+      const edited = { ...report, fileOrphans: [text, original, stray] }
+      expect(cleanOrphans(edited)).toEqual({ dbRecordsRemoved: 0, filesRemoved: 1 })
+      expect([text, original, stray].map((rel) => existsSync(join(tempDir, rel)))).toEqual([
+        true,
+        true,
+        false
+      ])
+    })
+
+    it('reads the other chains of the Case too, and a directory no Case record names', () => {
+      put(caseId, signed)
+      manifest(names(`${caseId}/documents/${signed}`), memberChainPath('peer'))
+      put('no-such-case', signed)
+      manifest(names(`no-such-case/documents/${signed}`), 'manifest.jsonl', 'no-such-case')
+      expect(findOrphans().fileOrphans).toEqual([])
+    })
+
+    it('lists a Derived File of a Capture that a deletion entry covers', () => {
+      const [text] = put(caseId, signed)
+      manifest(names(text) + line({ type: 'deletion', captureId: 'doc-1' }))
+      expect(findOrphans().fileOrphans).toEqual([text])
+    })
+
+    it.each([
+      ['a line that is not JSON', (dir: string) => writeFileSync(dir, '{"type":\n')],
+      ['a Manifest that cannot be opened', (dir: string) => mkdirSync(dir)]
+    ])('lists and deletes nothing in a Case with %s, and says so', (_name, damage) => {
+      const [stray] = put(caseId, 'stray.txt')
+      damage(join(tempDir, caseId, 'manifest.jsonl'))
+      const report = findOrphans()
+      expect(report).toEqual({ dbOrphans: [], fileOrphans: [], unreadManifests: [caseId] })
+      expect(cleanOrphans({ ...report, fileOrphans: [stray] }).filesRemoved).toBe(0)
+      expect(existsSync(join(tempDir, stray))).toBe(true)
+    })
+  })
+
   // The capture engine's two files: a stray is reported, and a missing one never
   // reports its Capture (open question F of the capture engine first-slice plan).
   describe('findOrphans and the Transaction Record and PDF', () => {
@@ -954,7 +1032,7 @@ describe('dbAdmin', () => {
       const noPdf = seedCapture('no-pdf', ['warc.gz'])
 
       const report = findOrphans()
-      expect(report).toEqual({ dbOrphans: [], fileOrphans: [] })
+      expect(report).toEqual({ dbOrphans: [], fileOrphans: [], unreadManifests: [] })
       expect(cleanOrphans(report)).toEqual({ dbRecordsRemoved: 0, filesRemoved: 0 })
 
       expect(getCapture(noRecord)).toBeDefined()

@@ -290,7 +290,7 @@ describe('dbAdminMutationOptions', () => {
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries')
 
-    const report = { dbOrphans: [], fileOrphans: [] }
+    const report = { dbOrphans: [], fileOrphans: [], unreadManifests: [] }
     const opts = dbAdminMutationOptions(qc).cleanOrphans
     await opts.mutationFn(report)
     opts.onSuccess?.()

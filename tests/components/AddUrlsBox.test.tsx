@@ -275,7 +275,8 @@ describe('AddUrlsBox, Capture as', () => {
     fireEvent.change(await picker(), { target: { value: 'p-harbor' } })
 
     expect(screen.getByTestId('add-urls-persona-consequence').textContent).toBe(
-      'Each site above receives Harbor Desk’s cookies, and a sent request cannot be taken back.'
+      'Each site, and any site it embeds or redirects to, can receive the cookies Harbor Desk ' +
+        'holds for it. A sent request cannot be taken back.'
     )
     expect(enqueue).not.toHaveBeenCalled()
 

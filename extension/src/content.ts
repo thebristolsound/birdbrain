@@ -320,6 +320,13 @@ const SCROLL_TIMEOUT_MS = 120 * 1000 // 120 seconds for scroll phase
 const SCROLL_PAUSE_MS = 500 // pause between scrolls for lazy-load
 const SCROLL_STALL_THRESHOLD = 3 // stop if scrollHeight unchanged this many times
 
+// Every scroll of a capture is instant. Without the option, a page whose CSS sets
+// `scroll-behavior: smooth` is still moving when its position is read, and the frame taken after
+// that shows another place than the one it is stitched at.
+function scrollToInstantly(left: number, top: number): void {
+  window.scrollTo({ left, top, behavior: 'instant' })
+}
+
 // The worker sets birdbrainStartedLate in a page before it starts this script there (#2890). An
 // earlier copy that an extension reload cut off in the middle of a capture can then still be
 // scrolling the page, and nothing can stop it. Both flags are compared to true because an element
@@ -421,10 +428,7 @@ async function captureFullPage(
         addedHeight += document.documentElement.scrollHeight - heightBefore
       }
 
-      // Not smoothly, which would look like a page that something else moves.
-      if (startedLate()) {
-        window.scrollTo({ top: i * viewportHeight, left: 0, behavior: 'instant' })
-      } else window.scrollTo(0, i * viewportHeight)
+      scrollToInstantly(0, i * viewportHeight)
       const landed = window.scrollY
       await new Promise((r) => setTimeout(r, 150))
       if (movedFrom(landed)) {
@@ -525,7 +529,7 @@ async function captureFullPage(
   } finally {
     captureInProgress = false
     restoreStickyElements(stickyElements)
-    window.scrollTo(savedScrollX, savedScrollY)
+    scrollToInstantly(savedScrollX, savedScrollY)
   }
 }
 
@@ -571,7 +575,7 @@ async function captureFullPageScrolling(
     let lastScrollHeight = document.documentElement.scrollHeight
 
     while (Date.now() - startTime < scrollTimeoutMs) {
-      window.scrollBy(0, viewportHeight)
+      window.scrollBy({ left: 0, top: viewportHeight, behavior: 'instant' })
       await new Promise((r) => setTimeout(r, SCROLL_PAUSE_MS))
 
       const currentScrollHeight = document.documentElement.scrollHeight
@@ -587,7 +591,7 @@ async function captureFullPageScrolling(
     }
 
     // Phase 2: Scroll back to top and capture with byte budget
-    window.scrollTo(0, 0)
+    scrollToInstantly(0, 0)
     await new Promise((r) => setTimeout(r, 150))
 
     // Release the captureInProgress lock so captureFullPage can acquire it
@@ -595,11 +599,11 @@ async function captureFullPageScrolling(
     try {
       return await captureFullPage(maxBytes)
     } finally {
-      window.scrollTo(savedScrollX, savedScrollY)
+      scrollToInstantly(savedScrollX, savedScrollY)
     }
   } catch (err) {
     captureInProgress = false
-    window.scrollTo(savedScrollX, savedScrollY)
+    scrollToInstantly(savedScrollX, savedScrollY)
     throw err
   }
 }

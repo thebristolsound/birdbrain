@@ -335,7 +335,10 @@ describe('readExif', () => {
       '2024/05/01 10:20:30',
       '2024:05:01T10:20:30',
       '2024:05:01 10:20:30+02:00',
-      'May 2024'
+      'May 2024',
+      // Not checked, so one that does not exist shows as well.
+      '2023-13-01 10:00:00',
+      '0000:00:00'
     ])('gives %j as written, and says it is not in the EXIF layout', (text) => {
       expect(taken(text)).toEqual({ text, standard: false, offset: null })
     })

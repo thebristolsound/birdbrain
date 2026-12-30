@@ -113,7 +113,9 @@ describe('todoRepo', () => {
     const [a, b] = ['A', 'B', 'C', 'D'].map((text) => add(text))
     vi.setSystemTime(new Date(LATER))
     add('E')
+    // B is ticked before A, so an order by the time of the tick would list it first.
     updateTodo({ id: b.id, completed: true })
+    vi.setSystemTime(new Date(LATEST))
     updateTodo({ id: a.id, completed: true })
     expect(texts()).toEqual(['C', 'D', 'E', 'A', 'B'])
     expect(texts()).toEqual(texts())

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CreateTodoParams, UpdateTodoParams } from '@shared/ipc'
@@ -540,6 +540,21 @@ describe('the to-do list (#41)', () => {
 
   const submit = (field: HTMLInputElement) => fireEvent.submit(field.form!)
 
+  /** Holds the next call of a to-do channel open until the returned function is called. */
+  function holdNext<A extends unknown[], R>(channel: Mock<(...args: A) => Promise<R>>) {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const answer = channel.getMockImplementation()!
+    channel.mockImplementationOnce(async (...args) => {
+      await held
+      return answer(...args)
+    })
+    return () => release()
+  }
+
+  /** Lets everything that waits on no held call finish and show. */
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
   it('says so when the list is empty', async () => {
     const { items } = await renderTodos()
     expect(screen.getByText('No to-do items yet.')).toBeTruthy()
@@ -629,6 +644,19 @@ describe('the to-do list (#41)', () => {
     expect(todos.update).toHaveBeenLastCalledWith({ id: 'a', completed: false })
   })
 
+  it('keeps a tick on screen until the list is read again', async () => {
+    const { todos, box } = await renderTodos(todo('a', REGISTRAR))
+    const releaseList = holdNext(todos.list)
+    fireEvent.click(box(REGISTRAR))
+    await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(box(REGISTRAR).checked).toBe(true)
+
+    releaseList()
+    await settle()
+    expect(box(REGISTRAR).checked).toBe(true)
+  })
+
   it('shows the item unticked again when the tick fails', async () => {
     const { todos, box } = await renderTodos(todo('a', REGISTRAR))
     todos.update.mockRejectedValueOnce(new Error('database is locked'))
@@ -659,6 +687,36 @@ describe('the to-do list (#41)', () => {
     await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())
     expect(todos.update).toHaveBeenCalledExactlyOnceWith({ id: 'a', text: MOORING })
     expect(document.activeElement).toBe(field)
+  })
+
+  it('keeps the edit field open until the list is read again', async () => {
+    const { todos, edit, button } = await renderTodos(todo('a', REGISTRAR))
+    const releaseList = holdNext(todos.list)
+    const input = edit(REGISTRAR)
+    fireEvent.change(input, { target: { value: MOORING } })
+    submit(input)
+    await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(input.isConnected).toBe(true)
+    expect(input.value).toBe(MOORING)
+
+    releaseList()
+    await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())
+  })
+
+  it('saves an edit once when the field is left while the save from Enter runs', async () => {
+    const { todos, edit, button, field } = await renderTodos(todo('a', REGISTRAR))
+    const releaseUpdate = holdNext(todos.update)
+    const input = edit(REGISTRAR)
+    fireEvent.change(input, { target: { value: MOORING } })
+    submit(input)
+    await waitFor(() => expect(todos.update).toHaveBeenCalledTimes(1))
+    await settle()
+    field.focus()
+
+    releaseUpdate()
+    await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())
+    expect(todos.update).toHaveBeenCalledExactlyOnceWith({ id: 'a', text: MOORING })
   })
 
   it('writes nothing on Escape, or from an unchanged or empty value', async () => {

@@ -64,7 +64,10 @@ When a token comes first, the report, the Certification, the PDF header, and the
 standalone verifier state the latest time that a token ahead of the capture's
 manifest entry gives, the TSA identity when the token names one, and the number of
 the entry that holds the token. That token can belong to any exhibit in the same
-chain, including a deleted one or one that the export leaves out.
+chain, including a deleted one or one that the export leaves out. Tokens of several
+known services over one manifest entry count as one, with the earliest of their
+times, so that one fast clock does not set the limit. When those times differ by
+more than five minutes, all four state each time and no single limit.
 
 What the limit shows, and what it does not:
 

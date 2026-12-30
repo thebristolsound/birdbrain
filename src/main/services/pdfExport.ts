@@ -8,6 +8,7 @@ import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
   timeLimitStatement,
+  timesDisagree,
   trustedTimeAttestingParty,
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
@@ -97,7 +98,7 @@ function formatBytes(bytes: number): string {
 function formatTimeLimit(limit: EntryTimeLimit | null): string {
   if (limit === null) return ''
   return (
-    `. ${timeLimitStatement(limit, formatTimestamp(limit.stampedAt))} The token is not in this ` +
+    `. ${timeLimitStatement(limit, formatTimestamp)} The ${timesDisagree(limit) ? 'tokens are' : 'token is'} not in this ` +
     "PDF, and this PDF has not checked the authority's signature. VERIFY.md, in an Evidence " +
     'Package exported from this Case, gives that check.'
   )

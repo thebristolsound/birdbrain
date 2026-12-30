@@ -116,6 +116,8 @@ export interface MergeReceipt {
   // The first receipt stamp whose token attests the `merge` entry's hash, with
   // that stamp's own index.
   stamp?: TrustedTimeResult & { index: number }
+  // Every such stamp, in chain order: several services can stamp one `merge` (#587).
+  stamps: Array<TrustedTimeResult & { index: number }>
 }
 
 // A receipt stamp that binds no `merge`, and why: it names a hash no `merge` in
@@ -151,15 +153,16 @@ function indexOf(entry: EntryRecord, position: number): number {
  * Applies the receipt rule over one chain's entries. A receipt stamp binds a
  * `merge` of its own chain only, the one chain the worker writes it to.
  *
- * @returns Every `merge` in order with the first receipt stamp that binds it,
- *   and every receipt stamp that binds none.
+ * @returns Every `merge` in order with the receipt stamps that bind it, and every
+ *   receipt stamp that binds none.
  */
 export function receiptStampsFromEntries(entries: ReadonlyArray<EntryRecord>): ReceiptStampReport {
   const merges: MergeReceipt[] = []
   const byHash = new Map<string, MergeReceipt>()
   entries.forEach((entry, position) => {
     if (entry.type !== 'merge' || typeof entry.entryHash !== 'string') return
-    const merge: MergeReceipt = { mergeIndex: indexOf(entry, position), entryHash: entry.entryHash }
+    const { entryHash } = entry
+    const merge: MergeReceipt = { mergeIndex: indexOf(entry, position), entryHash, stamps: [] }
     merges.push(merge)
     byHash.set(merge.entryHash, merge)
   })
@@ -184,7 +187,8 @@ export function receiptStampsFromEntries(entries: ReadonlyArray<EntryRecord>): R
       unbound.push({ index, entryHash: receipt.entryHash, mergeIndex, reason: 'token-mismatch' })
       return
     }
-    if (!merge.stamp) merge.stamp = { ...stamp, index }
+    merge.stamps.push({ ...stamp, index })
+    merge.stamp ??= merge.stamps[0]
   })
   return { merges, unbound }
 }

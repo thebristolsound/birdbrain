@@ -10,11 +10,12 @@ import {
   WorkingCopyMarkerSchema
 } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
-import { timeLimitStatement } from '@shared/trustedTimeDisclosure'
+import { timeLimitStatement, timesDisagree } from '@shared/trustedTimeDisclosure'
 import { parseTimestampToken } from '@shared/verify/timestampToken'
 import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
 import { entryTimeLimitsFromEntries } from '@shared/verify/entryTimeLimits'
+import { entryStampWords } from '@shared/verify/stampNotes'
 import { receiptStampsFromEntries, stampFor } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
@@ -1095,8 +1096,8 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
         // A Duplicate states no limit, as in the documents (#798).
         const limit = cap.method === 'duplicate' ? undefined : timeLimits.get(cap)
         const after = limit
-          ? `. ${timeLimitStatement(limit, limit.stampedAt)} Structural (imprint only); run ` +
-            "`openssl ts -verify` on that entry's token for TSA authenticity"
+          ? `. ${timeLimitStatement(limit)} Structural (imprint only); run ` +
+            `\`openssl ts -verify\` on ${timesDisagree(limit) ? "those entries' tokens" : "that entry's token"} for TSA authenticity`
           : ''
         add(
           tsName,
@@ -1270,15 +1271,21 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   for (const { key, entries: chainEntries } of numberedChains) {
     const where = key === undefined ? '' : ` in the chain of ${key}`
     const { merges, unbound } = receiptStampsFromEntries(chainEntries)
-    for (const { mergeIndex, stamp } of merges) {
-      if (!stamp) continue
-      add(
-        `merge ${mergeIndex} receipt timestamp${where}`,
-        'pass',
-        `rfc3161 per ${stamp.tsaName} at ${stamp.stampedAt} — the token at index ${stamp.index} ` +
-          `anchors the Entry Hash of merge entry ${mergeIndex} and no Exhibit's content; ` +
-          'structural (imprint only); run `openssl ts -verify` for TSA authenticity'
-      )
+    const { anchors, unheld } = chainAnchorsFromEntries(chainEntries)
+    // Every service's token gets a row (#587), with what the others over its entry and
+    // the ones before it say beside it.
+    const words = entryStampWords(chainEntries, anchors)
+    for (const { mergeIndex, stamps } of merges) {
+      stamps.forEach(({ index }, position) => {
+        const { stated, notes } = words.get(index) ?? { stated: 'rfc3161', notes: '' }
+        add(
+          `merge ${mergeIndex} receipt timestamp${position === 0 ? '' : `, entry ${index}`}${where}`,
+          'pass',
+          `${stated} — the token at index ${index} ` +
+            `anchors the Entry Hash of merge entry ${mergeIndex} and no Exhibit's content; ` +
+            `structural (imprint only); run \`openssl ts -verify\` for TSA authenticity${notes}`
+        )
+      })
     }
     for (const stamp of unbound) {
       // Read below, with the anchors.
@@ -1296,16 +1303,16 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
     }
 
     const mergeIndexes = new Set(merges.map(({ mergeIndex }) => mergeIndex))
-    const { anchors, unheld } = chainAnchorsFromEntries(chainEntries)
-    for (const { index, anchoredIndex, tsaName, stampedAt } of anchors) {
+    for (const { index, anchoredIndex } of anchors) {
       if (mergeIndexes.has(anchoredIndex)) continue
+      const { stated, notes } = words.get(index) ?? { stated: 'rfc3161', notes: '' }
       add(
         `chain anchor ${index}${where}`,
         'pass',
-        `rfc3161${tsaName ? ` per ${tsaName}` : ''} at ${stampedAt} — the token anchors the ` +
+        `${stated} — the token anchors the ` +
           `Entry Hash of entry ${anchoredIndex}, which fixes every entry up to it, and no ` +
           "Exhibit's content; structural (imprint only); run `openssl ts -verify` for TSA " +
-          'authenticity'
+          `authenticity${notes}`
       )
     }
     for (const stamp of unheld) {

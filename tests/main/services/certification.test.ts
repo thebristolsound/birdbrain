@@ -1337,6 +1337,20 @@ describe('certification from a literal input', () => {
         expect(html.split(NOTE)).toHaveLength(2)
       })
 
+      // #587
+      it('states every time, and says so in the note, where services differ', () => {
+        const later = { ...LIMIT, stampedAt: '2026-04-05T13:01:00.000Z', stampIndex: 5 }
+        const html = withLimits([
+          [unstamped, none, { ...LIMIT, group: { targetIndex: 3, times: [LIMIT, later] } }]
+        ])
+
+        expect(html).toContain('states 2026-04-05T12:01:00Z in the token of Manifest Entry #4')
+        expect(html).toContain('states 2026-04-05T13:01:00Z in the token of Manifest Entry #5')
+        expect(html).not.toContain('signed no earlier than')
+        expect(html).not.toContain(NOTE)
+        expect(html).toContain("the authorities' signatures on the tokens whose times are stated")
+      })
+
       it('changes nothing else in the document', () => {
         const rows = (limit?: EntryTimeLimit): string =>
           withLimits([

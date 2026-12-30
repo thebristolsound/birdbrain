@@ -140,4 +140,92 @@ describe('entryTimeLimitsFromEntries', () => {
     const [first, second] = chain(stamp(sha('one'), EARLY), capture('two'))
     expect(limitsOf([{ ...first, index: undefined }, second])[1]).toBeUndefined()
   })
+
+  // Several services over one entry (#587). A wrong clock of one must not set the limit.
+  describe('with several services over one entry', () => {
+    const D = 'timestamp.digicert.example'
+    const F = 'www.freetsa.example'
+    // A stamp over the entry at `target`, whose hash the chain gives it.
+    const over = (target: number, tsa: string, time: string): Entry => {
+      const hash = sha(`${target}`)
+      return stamp(hash, time, { subject: 'entry', tsaToken: token(hash, time, tsa) })
+    }
+
+    it('takes the earliest time of the group, and names every one', () => {
+      const entries = chain(capture('one'), over(0, D, LATE), over(0, F, EARLY), capture('two'))
+      expect(limitsOf(entries)[3]).toEqual({
+        stampedAt: EARLY,
+        tsaName: F,
+        stampIndex: 2,
+        group: {
+          targetIndex: 0,
+          times: [
+            { stampedAt: LATE, tsaName: D, stampIndex: 1 },
+            { stampedAt: EARLY, tsaName: F, stampIndex: 2 }
+          ]
+        }
+      })
+    })
+
+    it('gives an entry between the two tokens the first alone', () => {
+      const entries = chain(
+        capture('one'),
+        over(0, D, LATE),
+        capture('two'),
+        over(0, F, EARLY),
+        capture('three')
+      )
+      expect(limitsOf(entries)[2]).toEqual({ stampedAt: LATE, tsaName: D, stampIndex: 1 })
+      expect(limitsOf(entries)[4]).toMatchObject({ stampedAt: EARLY, stampIndex: 3 })
+    })
+
+    it('lets the latest across groups win, and a group that drops fall behind another', () => {
+      const MIDDLE = '2026-10-17T11:00:00.000Z'
+      const entries = chain(
+        capture('one'),
+        over(0, D, EARLY),
+        over(0, F, MIDDLE),
+        capture('two'),
+        over(3, D, LATE),
+        capture('three'),
+        over(3, F, '2026-10-17T09:00:00.000Z'),
+        capture('four')
+      )
+      expect(limitsOf(entries)[5]).toEqual({ stampedAt: LATE, tsaName: D, stampIndex: 4 })
+      expect(limitsOf(entries)[7]).toMatchObject({
+        stampedAt: EARLY,
+        stampIndex: 1,
+        group: { targetIndex: 0 }
+      })
+    })
+
+    it('never lets a token of an unlisted service lower the limit', () => {
+      const entries = chain(capture('one'), over(0, D, LATE), over(0, TSA, EARLY), capture('two'))
+      expect(limitsOf(entries)[3]).toEqual({ stampedAt: LATE, tsaName: D, stampIndex: 1 })
+    })
+
+    it('counts the first token of each service, and a second one of it by itself', () => {
+      const entries = chain(
+        capture('one'),
+        over(0, D, LATE),
+        over(0, F, LATE),
+        over(0, F, EARLY),
+        capture('two')
+      )
+      expect(limitsOf(entries)[4]).toMatchObject({ stampedAt: LATE, group: { targetIndex: 0 } })
+      const later = chain(capture('one'), over(0, D, EARLY), over(0, D, LATE), capture('two'))
+      expect(limitsOf(later)[3]).toEqual({ stampedAt: LATE, tsaName: D, stampIndex: 2 })
+    })
+
+    it('groups no tokens over a Content Hash', () => {
+      const one = sha('one')
+      const entries = chain(
+        capture('one'),
+        stamp(one, LATE, { tsaToken: token(one, LATE, D) }),
+        stamp(one, EARLY, { tsaToken: token(one, EARLY, F) }),
+        capture('two')
+      )
+      expect(limitsOf(entries)[3]).toEqual({ stampedAt: LATE, tsaName: D, stampIndex: 1 })
+    })
+  })
 })

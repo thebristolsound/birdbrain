@@ -13,6 +13,7 @@ import {
   TRUSTED_TIME_LABELS,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
   timeLimitStatement,
+  timesDisagree,
   trustedTimeAttestingParty
 } from '@shared/trustedTimeDisclosure'
 import type { Capture, CaptureMethod, TrustedTime } from '@shared/types'
@@ -281,6 +282,10 @@ const TOKENS_NOT_CHECKED =
 const LIMITS_NOT_CHECKED =
   "This document has not checked the authority's signature on the token a time limit above " +
   `rests on; ${PACKAGE_ROOT_FILES.verifyRunbook} ${stepRef('6d')} gives that check.`
+// In its place where services disagree, and a row states every token's time (#587).
+const TIMES_NOT_CHECKED =
+  "This document has not checked the authorities' signatures on the tokens whose times are " +
+  `stated above; ${PACKAGE_ROOT_FILES.verifyRunbook} ${stepRef('6d')} gives that check.`
 
 // Printed only for a package holding a Duplicate (#1015), so a package without
 // one renders byte for byte as before.
@@ -584,7 +589,8 @@ function renderCertificationHtml(fields: CertificationFields): string {
 
   // A limit is a paragraph beside short titles and addresses, so its table also takes a column
   // width, which keeps the first column from shrinking.
-  const statesLimits = unstamped.some((c) => c.timeLimit)
+  const limits = unstamped.flatMap((c) => c.timeLimit ?? [])
+  const statesLimits = limits.length > 0
 
   // The shared axis vocabulary, not a paraphrase (#1169): this document, the
   // report and the PDF cover render the same capture from one set of strings, so
@@ -602,9 +608,7 @@ function renderCertificationHtml(fields: CertificationFields): string {
         <td><span class="state-primary">${esc(TRUSTED_TIME_LABELS[c.trustedTime])}</span>${
           c.timeLimit
             ? `
-        <span class="state-secondary">${esc(
-          timeLimitStatement(c.timeLimit, isoUtc(c.timeLimit.stampedAt))
-        )}</span>`
+        <span class="state-secondary">${esc(timeLimitStatement(c.timeLimit, isoUtc))}</span>`
             : ''
         }</td>
       </tr>`
@@ -756,7 +760,9 @@ function renderCertificationHtml(fields: CertificationFields): string {
       ? `<p class="micro-heading">Exhibits without trusted time</p>
   <table class="index"><thead><tr><th${statesLimits ? ' style="width:50%"' : ''}>Title or file name, and URL or kind</th>
   <th>Clock basis</th></tr></thead><tbody>${unstampedRows}</tbody></table>${
-    statesLimits ? `\n  <p>${LIMITS_NOT_CHECKED}</p>` : ''
+    statesLimits
+      ? `\n  <p>${limits.some(timesDisagree) ? TIMES_NOT_CHECKED : LIMITS_NOT_CHECKED}</p>`
+      : ''
   }`
       : ''
   }${duplicatesTable}

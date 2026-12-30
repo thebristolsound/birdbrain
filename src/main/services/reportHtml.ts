@@ -81,6 +81,7 @@ import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
   timeLimitStatement,
+  timesDisagree,
   trustedTimeAttestingParty,
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
@@ -1113,8 +1114,8 @@ const RECORDED_TIME_BASIS =
 function timeLimitDetail(limit: EntryTimeLimit | undefined): string {
   if (!limit) return ''
   return (
-    ` ${timeLimitStatement(limit, isoUtc(limit.stampedAt))} This report has not checked the ` +
-    `authority's signature on that token; VERIFY.md ${stepRef('6d')} gives that check.`
+    ` ${timeLimitStatement(limit, isoUtc)} This report has not checked the ` +
+    `authority's signature on ${timesDisagree(limit) ? 'those tokens' : 'that token'}; VERIFY.md ${stepRef('6d')} gives that check.`
   )
 }
 

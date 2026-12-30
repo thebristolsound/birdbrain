@@ -952,7 +952,8 @@ encloses it with such a token, and the block prints \`ROOT FAIL\` for it.
 
 A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
 with \`subject\` set to \`entry\` that name a \`merge\` entry, which the binary
-reports as \`merge <n> receipt timestamp\`. Each binds the \`entryHash\` of that
+reports as \`merge <n> receipt timestamp\`, and any later one over the same \`merge\`
+as \`merge <n> receipt timestamp, entry <index>\`. Each binds the \`entryHash\` of that
 \`merge\` entry, not a content hash, and states that the authority saw that hash
 at the time in the token. Because an Entry Hash covers the entry's \`prevHash\`
 and a \`merge\` names the head it received from each member, the receipt bounds
@@ -969,6 +970,12 @@ that chain, existed by the time in the token. It is not a trusted time for any
 Exhibit, and it does not show by when the entries after the one it names existed.
 An entry that follows the chain anchor itself was signed no earlier than that time
 (see ${stepRef('6d')}).
+
+Several tokens can stamp one entry. The binary then says in each row which of them
+states the earliest time, and it adds a note where their times lie far apart or
+where a token states an earlier time than one already in the chain. A note is no
+failure, because a late request and a wrong clock can both cause it.
+\`${ROOT.verifyScript}\` checks each token and compares no times.
 
 The token of either sits only in the signed line, with no \`.tst\` file, so decode
 it from there and verify it over the named entry's \`entryHash\`. Each names an
@@ -1215,7 +1222,10 @@ member's key, as "Shared Case packages" below states), the token verifies to a
 root you checked in ${stepRef('6a')}, and the entry that holds the token comes before
 the capture's own in the same chain. This block checks the last two. Give it the
 capture's \`captureId\`, which \`${ROOT.report}\` prints as the Capture identifier, and the
-number of the entry named, without the \`#\`:
+number of the entry whose token states the time, without the \`#\`. Several services
+can stamp one Manifest Entry. The document then names the earliest of their times
+or, when these differ by more than five minutes, all of them, each with its entry.
+Run the block once for each:
 
 \`\`\`sh
 ${VERIFY_RECIPES.tokenCheck}

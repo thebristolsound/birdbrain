@@ -4085,11 +4085,16 @@ describe('export', () => {
 
   // #798: a Capture with no token was signed no earlier than the latest token ahead of it.
   describe('the time limit of a Capture with no token', () => {
-    const stamp = (hash: string, genTime = '2026-04-05T12:01:00.000Z'): void => {
+    const stamp = (
+      hash: string,
+      genTime = '2026-04-05T12:01:00.000Z',
+      tsaDnsName = 'tsa.example.com',
+      extra: { subject?: 'entry' } = {}
+    ): void => {
       const token = buildSyntheticToken({
         contentHash: hash,
         genTime: new Date(genTime),
-        tsaDnsName: 'tsa.example.com'
+        tsaDnsName
       })
       appendManifestEntry(join(tempDir, 'captures', caseId), {
         type: 'timestamp',
@@ -4100,7 +4105,8 @@ describe('export', () => {
         tsaToken: token.toString('base64'),
         operatorId: 'op',
         operatorName: 'Test Operator',
-        toolVersion: '0.1.0'
+        toolVersion: '0.1.0',
+        ...extra
       })
     }
     const sentence = (index: number, time = '2026-04-05T12:01:00Z'): string =>
@@ -4196,6 +4202,32 @@ describe('export', () => {
         sentence(1),
         sentence(5, '2026-04-05T12:05:00Z')
       ])
+    })
+
+    // #587: no single time counts where two services differ by more than five minutes.
+    it('states each time in both documents where two services differ over one entry', async () => {
+      await ingest(caseId, '<html>first</html>', 'https://example.com/s', 'First')
+      const [line] = readFileSync(
+        join(tempDir, 'captures', caseId, 'manifest.jsonl'),
+        'utf-8'
+      ).split('\n')
+      const { entryHash } = JSON.parse(line) as { entryHash: string }
+      const over = { subject: 'entry' } as const
+      stamp(entryHash, '2026-04-05T12:01:00.000Z', 'timestamp.digicert.example', over)
+      stamp(entryHash, '2026-04-05T13:01:00.000Z', 'freetsa.example', over)
+      await ingest(caseId, '<html>after</html>', 'https://example.com/a', 'After')
+
+      const { report, certification } = await exported('limit-differs.zip')
+
+      const each =
+        "2 services state different times for Manifest Entry #0, which this Capture's Manifest " +
+        'Entry follows: timestamp.digicert.example states 2026-04-05T12:01:00Z in the token of ' +
+        'Manifest Entry #1, freetsa.example states 2026-04-05T13:01:00Z in the token of Manifest ' +
+        'Entry #2.'
+      expect(sheetOf(report, 'After').replaceAll('&#39;', "'")).toContain(each)
+      expect(sheetOf(report, 'After')).toContain('signature on those tokens; VERIFY.md step 6d')
+      expect(certification.replaceAll('&#39;', "'")).toContain(each)
+      expect(limitsIn(report)).toEqual([])
     })
 
     it('tells apart two Captures with one Content Hash', async () => {

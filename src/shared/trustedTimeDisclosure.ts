@@ -8,11 +8,16 @@ export interface TrustedTimeDisclosureInput {
   tsaName?: string
 }
 
-// The part of an EntryTimeLimit (src/shared/verify/entryTimeLimits.ts) the words
-// below read, restated here for the same reason.
-export interface TimeLimitDisclosureInput {
+interface StatedTimeInput {
+  stampedAt: string
   tsaName?: string
   stampIndex: number
+}
+
+// An EntryTimeLimit (src/shared/verify/entryTimeLimits.ts), restated here for the
+// same reason.
+export interface TimeLimitDisclosureInput extends StatedTimeInput {
+  group?: { targetIndex: number; times: StatedTimeInput[] }
 }
 
 // The one home for the trusted-time axis vocabulary that reaches operator-facing
@@ -68,16 +73,54 @@ export function trustedTimeAttestingParty(resolved: TrustedTimeDisclosureInput):
   return resolved.tsaName ?? TRUSTED_TIME_UNNAMED_TSA
 }
 
+const FAR_APART_MS = 5 * 60 * 1000
+
+/** Whether two of these ISO 8601 times lie more than five minutes apart (#587). */
+export function timesFarApart(times: readonly string[]): boolean {
+  const at = times.map((time) => Date.parse(time))
+  return Math.max(...at) - Math.min(...at) > FAR_APART_MS
+}
+
+/** Whether the services that stamped one entry differ too far for one time to be stated. */
+export function timesDisagree({ group }: TimeLimitDisclosureInput): boolean {
+  return group !== undefined && timesFarApart(group.times.map(({ stampedAt }) => stampedAt))
+}
+
 // What the timestamps ahead of an unstamped Capture say of its Manifest Entry
-// (#798). `statedTime` is the token's time in the caller's own format. The same
+// (#798). `formatTime` prints a token's time in the caller's own format. The same
 // words in report.html, certification.html, the PDF cover and the package check.
 // It speaks of the entry: a limit never dates the page, and the Capture is still
 // one with no trusted time. Each caller adds, in its own words, that it has not
 // checked the authority's signature.
-export function timeLimitStatement(limit: TimeLimitDisclosureInput, statedTime: string): string {
-  return (
-    `This Capture's Manifest Entry was signed no earlier than ${statedTime}, the time ` +
-    `${limit.tsaName || TRUSTED_TIME_UNNAMED_TSA} states in the token of Manifest Entry ` +
-    `#${limit.stampIndex}. This dates the entry, not the moment the page loaded.`
-  )
+//
+// Where several services stamped one entry (#587) it says so, and it states no
+// single time when they differ by more than five minutes.
+export function timeLimitStatement(
+  limit: TimeLimitDisclosureInput,
+  formatTime: (stampedAt: string) => string = (stampedAt) => stampedAt
+): string {
+  const { stampedAt, stampIndex, group } = limit
+  const nameOf = ({ tsaName }: StatedTimeInput): string => tsaName || TRUSTED_TIME_UNNAMED_TSA
+  const dates = 'This dates the entry, not the moment the page loaded.'
+  if (group && timesDisagree(limit)) {
+    const each = group.times.map(
+      (time) =>
+        `${nameOf(time)} states ${formatTime(time.stampedAt)} in the token of Manifest Entry ` +
+        `#${time.stampIndex}`
+    )
+    return (
+      `${group.times.length} services state different times for Manifest Entry ` +
+      `#${group.targetIndex}, which this Capture's Manifest Entry follows: ${each.join(', ')}. ` +
+      dates
+    )
+  }
+  const signed = `This Capture's Manifest Entry was signed no earlier than ${formatTime(stampedAt)}, the`
+  if (group) {
+    return (
+      `${signed} earliest time that ${group.times.length} services state for Manifest Entry ` +
+      `#${group.targetIndex}. ${nameOf(limit)} states it in the token of Manifest Entry ` +
+      `#${stampIndex}. ${dates}`
+    )
+  }
+  return `${signed} time ${nameOf(limit)} states in the token of Manifest Entry #${stampIndex}. ${dates}`
 }

@@ -2851,11 +2851,35 @@ describe('verifyEvidencePackage — receipt stamps on merge entries (#1515)', ()
         name: `merge ${mergeIndex} receipt timestamp`,
         status: 'pass',
         reason:
-          `rfc3161 per ${RECEIPT_TSA} at ${RECEIPT_TIME.toISOString()} — the token at index ` +
-          `${receiptIndex} anchors the Entry Hash of merge entry ${mergeIndex} and no Exhibit's ` +
+          `rfc3161 at ${RECEIPT_TIME.toISOString()}; the token names ${RECEIPT_TSA}, which this ` +
+          `verifier does not confirm — the token at index ${receiptIndex} anchors the Entry Hash of merge entry ${mergeIndex} and no Exhibit's ` +
           'content; structural (imprint only); run `openssl ts -verify` for TSA authenticity'
       }
     ])
+  })
+
+  // #587: tests/shared/verify/stampNotes.test.ts holds every wording.
+  it('gives each of several stamps over one merge a row, and fails none for its time', () => {
+    const early = new Date(RECEIPT_TIME.getTime() - 60 * 60 * 1000)
+    const { mergeIndex, receiptIndex } = writeReceiptPackage(dir, {
+      moreReceipts: [
+        { tsaDnsName: 'timestamp.digicert.example', genTime: RECEIPT_TIME },
+        { tsaDnsName: 'www.freetsa.example', genTime: early }
+      ]
+    })
+    const result = verifyEvidencePackage(dir)
+    expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+    const rows = receiptRows(result)
+    const name = `merge ${mergeIndex} receipt timestamp`
+    expect(rows.map((row) => [row.name, row.status])).toEqual([
+      [name, 'pass'],
+      [`${name}, entry ${receiptIndex! + 1}`, 'pass'],
+      [`${name}, entry ${receiptIndex! + 2}`, 'pass']
+    ])
+    expect(rows[0].reason).toContain('; not fully checked, so its time does not count. The times')
+    expect(rows[1].reason).toContain(`rfc3161 per timestamp.digicert.example at `)
+    expect(rows[1].reason).toMatch(/; the token at index \d+ states an earlier time$/)
+    expect(rows[2].reason).toMatch(/; the earliest of the 2 times stated over this entry; .*$/)
   })
 
   it('changes no other row against the same package without the receipt stamp', () => {
@@ -2935,7 +2959,8 @@ describe('verifyEvidencePackage — receipt stamps on merge entries (#1515)', ()
         name: `chain anchor ${anchorIndex}`,
         status: 'pass',
         reason:
-          `rfc3161 per ${RECEIPT_TSA} at ${RECEIPT_TIME.toISOString()} — the token anchors the ` +
+          `rfc3161 at ${RECEIPT_TIME.toISOString()}; the token names ${RECEIPT_TSA}, which this ` +
+          'verifier does not confirm — the token anchors the ' +
           `Entry Hash of entry ${anchoredIndex}, which fixes every entry up to it, and no ` +
           "Exhibit's content; structural (imprint only); run `openssl ts -verify` for TSA " +
           'authenticity'

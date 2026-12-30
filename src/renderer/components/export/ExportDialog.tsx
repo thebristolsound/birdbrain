@@ -41,8 +41,8 @@ import {
 } from '@renderer/components/export/ArchiveEncryption'
 import {
   AnnotationChoices,
-  PagesLeftOut,
-  RedactedImages
+  OriginalImagesLeftOut,
+  PagesLeftOut
 } from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
 import { formatBytes } from '@renderer/components/data/dataTableModel'
@@ -430,6 +430,13 @@ export function ExportDialog({
   // uploaded images either way.
   const redacts = workingCopy && !withoutAnnotations.has('redactions')
   const leavesPagesOut = redacts && selection.include.captures
+  // The uploaded images a Working Copy redacts, or null when they could not be counted.
+  const originalImagesLeftOut =
+    !workingCopy || preflightPending
+      ? 0
+      : preflightFailed
+        ? null
+        : preflight.annotations.originalImagesLeftOutCount
   const activePreset = detectPreset(selection)
   const details = itemDetails(
     selection,
@@ -912,9 +919,9 @@ export function ExportDialog({
                       )}
                     </div>
 
-                    {/* Annotations are drawn into screenshots, so there is nothing to choose
-                        without them. */}
-                    {selection.include.screenshots && (
+                    {/* Without screenshots there is nothing to draw into but the uploaded images
+                        a Working Copy redacts. */}
+                    {(selection.include.screenshots || originalImagesLeftOut !== 0) && (
                       <AnnotationChoices
                         summary={preflight?.annotations}
                         total={preflight?.captureCount}
@@ -922,6 +929,7 @@ export function ExportDialog({
                         onSwitch={switchAnnotations}
                         workingCopy={workingCopy}
                         sharedCase={caseData?.sharedAt !== undefined}
+                        screenshots={selection.include.screenshots}
                       />
                     )}
                     {leavesPagesOut && !preflightPending && (
@@ -929,11 +937,7 @@ export function ExportDialog({
                         count={preflightFailed ? null : preflight.annotations.pagesLeftOutCount}
                       />
                     )}
-                    {redacts && !preflightPending && (
-                      <RedactedImages
-                        count={preflightFailed ? null : preflight.annotations.redactedImageCount}
-                      />
-                    )}
+                    {redacts && <OriginalImagesLeftOut count={originalImagesLeftOut} />}
 
                     {/* Pinned Wayback snapshots: what the report will carry as
                         corroboration references, stated before the operator exports

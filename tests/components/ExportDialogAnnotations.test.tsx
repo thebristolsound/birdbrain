@@ -40,6 +40,7 @@ const SUMMARY: AnnotationSummary = {
   pagesLeftOutCount: 3,
   imageRedactions: 0,
   redactedImageCount: 0,
+  originalImagesLeftOutCount: 0,
   unverifiedAuthors: []
 }
 const PREFLIGHT: ExportDialogPreflight = {
@@ -396,27 +397,29 @@ describe('the saved pages a Working Copy leaves out', () => {
 })
 
 // #1195
-describe('the uploaded images a Working Copy redacts', () => {
-  const line = () => screen.queryByTestId('export-redacted-images')?.textContent ?? null
+describe('the uploaded images whose original a Working Copy leaves out', () => {
+  const line = () => screen.queryByTestId('export-original-images-left-out')?.textContent ?? null
   const count = () => screen.getByTestId('export-annotations-redactions').textContent
   const choose = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }))
   const read = () => screen.findByText('Whole Case · 12 Captures')
   const holding = (over: Partial<AnnotationSummary>) =>
     preflight.mockResolvedValue({ ...PREFLIGHT, annotations: { ...SUMMARY, ...over } })
   const ONE =
-    '1 uploaded image has a Redaction. The Working Copy holds a PNG copy of it with the ' +
-    'Redaction drawn in, and not the original or the files Birdbrain made from it.'
+    'The original of 1 uploaded image is left out, with the files Birdbrain made from it, ' +
+    'because they could show what a Redaction hides. The Working Copy holds a PNG copy with the ' +
+    'Redactions drawn in, or nothing of the image when one cannot be drawn.'
 
   it.each([
     [0, null],
     [1, ONE],
     [
       2,
-      '2 uploaded images have a Redaction. The Working Copy holds a PNG copy of each with its ' +
-        'Redactions drawn in, and not the originals or the files Birdbrain made from them.'
+      'The originals of 2 uploaded images are left out, with the files Birdbrain made from ' +
+        'them, because they could show what a Redaction hides. The Working Copy holds a PNG copy ' +
+        'of each with its Redactions drawn in, or nothing of an image when one cannot be drawn.'
     ]
-  ])('says how many before the export: %i', async (redactedImageCount, expected) => {
-    holding({ redactedImageCount })
+  ])('says how many before the export: %i', async (originalImagesLeftOutCount, expected) => {
+    holding({ originalImagesLeftOutCount })
     renderDialog()
     await read()
     expect(line()).toBeNull()
@@ -426,7 +429,7 @@ describe('the uploaded images a Working Copy redacts', () => {
   })
 
   it('says it with Screenshots off as well, and not with Redactions off', async () => {
-    holding({ redactedImageCount: 1 })
+    holding({ originalImagesLeftOutCount: 1 })
     renderDialog()
     await read()
     choose(/^Working Copy/)
@@ -447,8 +450,10 @@ describe('the uploaded images a Working Copy redacts', () => {
 
     await waitFor(() =>
       expect(line()).toBe(
-        'Each uploaded image with a Redaction is replaced by a PNG copy with its Redactions ' +
-          'drawn in, without the files Birdbrain made from it.'
+        'The original of each uploaded image with a Redaction is left out, with the files ' +
+          'Birdbrain made from it, because they could show what the Redaction hides. The ' +
+          'Working Copy holds a PNG copy with the Redactions drawn in, or nothing of an image ' +
+          'when one cannot be drawn.'
       )
     )
   })
@@ -456,7 +461,8 @@ describe('the uploaded images a Working Copy redacts', () => {
   it.each([
     [{}, '4 on 2 Captures', '4 on 2 Captures'],
     [
-      { imageRedactions: 3, redactedImageCount: 1 },
+      // The original of a second image is left out: its layer could not be read.
+      { imageRedactions: 3, redactedImageCount: 1, originalImagesLeftOutCount: 2 },
       '4 on 2 Captures',
       '4 on 2 Captures · 3 on 1 uploaded image'
     ],
@@ -477,6 +483,67 @@ describe('the uploaded images a Working Copy redacts', () => {
     expect(count()).toBe(evidence)
     choose(/^Working Copy/)
     expect(count()).toBe(copy)
+  })
+
+  describe('with Screenshots off', () => {
+    const withoutScreenshots = () => {
+      choose(/^Working Copy/)
+      fireEvent.click(screen.getByRole('button', { name: /^(Customise|Custom )/ }))
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Screenshots' }))
+    }
+    const switches = () => screen.queryAllByRole('switch').map((shown) => shown.textContent)
+
+    it('keeps the switch for Redactions alone, since it still decides on the images', async () => {
+      getCase.mockResolvedValue({ ...CASE, sharedAt: '2026-08-02T00:00:00.000Z' })
+      holding({
+        imageRedactions: 3,
+        redactedImageCount: 1,
+        originalImagesLeftOutCount: 1,
+        unverifiedAuthors: ['M. Osei']
+      })
+      renderDialog()
+      await read()
+      choose(/^Working Copy/)
+      fireEvent.click(toggle('Redactions'))
+      withoutScreenshots()
+
+      expect(switches()).toHaveLength(1)
+      expect(isOn('Redactions')).toBe(false)
+      expect(section().textContent).toBe(
+        'Redactions on uploaded imagesRedactions3 on 1 uploaded imageSolid black in the ' +
+          'uploaded images. The Case, a Case Archive and an Evidence Package keep every original.'
+      )
+      expect(line()).toBeNull()
+
+      fireEvent.click(toggle('Redactions'))
+      expect(line()).toBe(ONE)
+      exportNow()
+      await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1))
+      expect(sent()[0]?.include.screenshots).toBe(false)
+      expect(sent()[0]).not.toHaveProperty('withoutAnnotations')
+    })
+
+    it('keeps it when the images could not be counted, and not when there is none', async () => {
+      const { unmount } = renderDialog()
+      await read()
+      withoutScreenshots()
+      expect(switches()).toEqual([])
+      unmount()
+
+      preflight.mockRejectedValue(new Error('manifest unreadable'))
+      renderDialog()
+      withoutScreenshots()
+      await waitFor(() => expect(switches()).toHaveLength(1))
+    })
+
+    it('shows none for an Evidence Package, which redacts no uploaded image', async () => {
+      holding({ originalImagesLeftOutCount: 1 })
+      renderDialog()
+      await read()
+      fireEvent.click(screen.getByRole('button', { name: 'Customise contents' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Screenshots' }))
+      expect(switches()).toEqual([])
+    })
   })
 })
 

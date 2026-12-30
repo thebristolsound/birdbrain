@@ -1795,11 +1795,14 @@ export interface AnnotationSummary {
   // redactedCaptureCount, it counts a Capture with an annotation of an unknown kind or a layer that
   // cannot be read, which could be a Redaction, and not one that has no page archive.
   pagesLeftOutCount: number
-  // The Redactions stored on the uploaded images the export would cover, and the images a Working
-  // Copy redacts or leaves out while Redactions are on (#1195). As pagesLeftOutCount does, the
-  // second counts one whose annotations could be a Redaction. The counts above are of Captures.
+  // The Redactions stored on the uploaded images the export would cover, and the images that hold
+  // them (#1195). The counts above are of Captures.
   imageRedactions: number
   redactedImageCount: number
+  // The uploaded images whose original a Working Copy leaves out while Redactions are on, for a
+  // redacted copy or for nothing. As pagesLeftOutCount does, it counts one whose annotations could
+  // be a Redaction.
+  originalImagesLeftOutCount: number
   // The authors left out because their signatures do not verify.
   unverifiedAuthors: string[]
 }

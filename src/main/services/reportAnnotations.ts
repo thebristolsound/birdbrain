@@ -377,7 +377,8 @@ export function summarizeAnnotations(
     groups: { boxes: 0, highlights: 0, labels: 0, strokes: 0, pins: 0, redactions: 0 },
     redactedCaptureCount: 0,
     imageRedactions: images.reduce((sum, authors) => sum + countRedactions(authors), 0),
-    redactedImageCount: images.filter(imageMayHoldRedaction).length,
+    redactedImageCount: images.filter((authors) => countRedactions(authors) > 0).length,
+    originalImagesLeftOutCount: images.filter(imageMayHoldRedaction).length,
     unverifiedAuthors: []
   }
   const unverified = new Set<string>()

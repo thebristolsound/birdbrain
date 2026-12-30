@@ -8,5 +8,6 @@ export const NO_ANNOTATIONS: AnnotationSummary = {
   pagesLeftOutCount: 0,
   imageRedactions: 0,
   redactedImageCount: 0,
+  originalImagesLeftOutCount: 0,
   unverifiedAuthors: []
 }

@@ -526,14 +526,13 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
     const unreadable = await held.addImage('other.png', await picture(60, 60).png().toBuffer())
     held.receiveOnImage(unreadable.id, null, '{}')
     const counted = (captureIds?: string[]) => {
-      const { imageRedactions, redactedImageCount, captureCount } = getExportPreflight(
-        held.caseId,
-        captureIds
-      ).annotations
-      return { imageRedactions, redactedImageCount, captureCount }
+      const { imageRedactions, redactedImageCount, originalImagesLeftOutCount, captureCount } =
+        getExportPreflight(held.caseId, captureIds).annotations
+      return [imageRedactions, redactedImageCount, originalImagesLeftOutCount, captureCount]
     }
-    expect(counted()).toEqual({ imageRedactions: 2, redactedImageCount: 2, captureCount: 0 })
-    expect(counted([])).toEqual({ imageRedactions: 0, redactedImageCount: 0, captureCount: 0 })
+    // Both Redactions are on one image. The original of the unreadable one is left out too.
+    expect(counted()).toEqual([2, 1, 2, 0])
+    expect(counted([])).toEqual([0, 0, 0, 0])
     expect(listExhibits(held.caseId)).toHaveLength(3)
   })
 })

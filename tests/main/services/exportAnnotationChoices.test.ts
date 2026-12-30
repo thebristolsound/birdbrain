@@ -613,6 +613,7 @@ describe('the annotations an export draws', () => {
         pagesLeftOutCount: 2,
         imageRedactions: 0,
         redactedImageCount: 0,
+        originalImagesLeftOutCount: 0,
         unverifiedAuthors: []
       })
       expect(getExportPreflight(held.caseId, [second]).annotations).toEqual({
@@ -622,6 +623,7 @@ describe('the annotations an export draws', () => {
         pagesLeftOutCount: 1,
         imageRedactions: 0,
         redactedImageCount: 0,
+        originalImagesLeftOutCount: 0,
         unverifiedAuthors: []
       })
     })

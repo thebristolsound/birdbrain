@@ -216,9 +216,14 @@ export const VERIFY_RECIPES = {
     end`,
   packagedFilesUnhashed: UNHASHED_PATH,
   // Prints the message imprint of the token file $1, in lower case, with $2 as
-  // scratch, and fails on a file that yields none (#1517). It reads the OCTET
-  // STRING of the signed content and no other: `digestAlgorithms` comes before it,
-  // no signature covers that field, and it can hold an OCTET STRING too (#587).
+  // scratch, and fails on a file that yields none (#1517). It reads the signed
+  // content and no other field: `digestAlgorithms` comes before it, no signature
+  // covers that field, and it can hold anything (#587). asn1parse prints a line feed
+  // in a string raw, so a string can print any row, with any offset. first_rows
+  // therefore reads rows by their place, all of them ahead of any string, and
+  // `-offset` goes past `digestAlgorithms` by the length its own header states. In
+  // the signed content only the parameters of the hash algorithm could be a string.
+  // SHA-256 has none or NULL, so any other gives no imprint.
   // Not `openssl ts -reply -text`: LibreSSL cuts trailing 00 and 20 bytes there.
   // asn1parse prints an OCTET STRING whose bytes are all printable as text, not
   // hex. That form is refused, or 64 bytes of ASCII hex would read as a digest.
@@ -226,37 +231,41 @@ export const VERIFY_RECIPES = {
   // the package verifier and `openssl ts -verify` ignore, so a failed read is
   // tried once more over the length the value's own header states. A value cut
   // short has no such header line, or one that states no length, and fails.
-  tokenImprint: [
-    'parse_der() { # output file, asn1parse arguments',
-    '  parsed_to=$1; shift',
-    '  openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return',
-    '  read -r extent <"$parsed_to" || return 1',
-    '  extent=${extent#*hl=}; extent=${extent%% cons:*}',
-    '  extent="${extent%% *}+${extent##*[ =]}"',
-    '  case "$extent" in *[!0-9+]* | +* | *+) return 1 ;; esac',
-    '  openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null',
-    '}',
-    'token_imprint() { # token file, scratch file',
-    '  parse_der "$2" -in "$1" || return 1',
-    '  # The signed content is the four lines in a row that these patterns name.',
-    '  place=0; offset=',
-    '  while IFS= read -r row; do',
-    '    case "$place$row" in',
-    '    *:d=3\\ *cons:\\ SEQUENCE*) place=1 ;;',
-    '    1*:d=4\\ *OBJECT*:id-smime-ct-TSTInfo) place=2 ;;',
-    '    2*:d=4\\ *cons:\\ cont\\ \\[\\ 0\\ \\]*) place=3 ;;',
-    '    3*:d=5\\ *prim:\\ OCTET\\ STRING*) offset=${row%%:*}; break ;;',
-    '    *) place=0 ;;',
-    '    esac',
-    '  done <"$2"',
-    '  [ -n "$offset" ] || return 1',
-    '  parse_der "$2" -in "$1" -strparse "${offset##* }" || return 1',
-    '  octets=$(grep -m1 "OCTET STRING" "$2") || return 1',
-    '  octets=${octets#*:*:}',
-    '  case "${octets%%:*}" in *"[HEX DUMP]") ;; *) return 1 ;; esac',
-    '  printf "%s\\n" "${octets#*:}" | tr A-F a-f',
-    '}'
-  ].join('\n'),
+  tokenImprint: `value_size() { # leaves in $size the length of the value in $row, header included
+  size=\${row#*hl=}; size=\${size%% cons:*}
+  size="\${size%% *}+\${size##*[ =]}"
+  case "$size" in *[!0-9+]* | +* | *+) return 1 ;; esac
+  size=$(($size))
+}
+parse_der() { # output file, asn1parse arguments
+  parsed_to=$1; shift
+  openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return
+  IFS= read -r row <"$parsed_to" && value_size || return 1
+  openssl asn1parse -inform DER "$@" -length "$size" >"$parsed_to" 2>/dev/null
+}
+first_rows() { # asn1parse output, how the value in each of its first rows begins: leaves the last in $row
+  parsed_from=$1; shift
+  while [ "$#" -gt 0 ]; do
+    IFS= read -r row || return 1
+    case "\${row#*: }" in $1*) shift ;; *) return 1 ;; esac
+  done <"$parsed_from"
+}
+token_imprint() { # token file, scratch file
+  parse_der "$2" -in "$1" &&
+    first_rows "$2" SEQUENCE 'OBJECT*:pkcs7-signedData' 'cont ? 0 ]' SEQUENCE INTEGER SET &&
+    value_size || return 1
+  # The signed content follows that set. What stands after the token may end this in an error.
+  offset=\${row%%:*}; offset=$((\${offset##* } + size))
+  openssl asn1parse -inform DER -in "$1" -offset "$offset" >"$2" 2>/dev/null || :
+  first_rows "$2" SEQUENCE 'OBJECT*:id-smime-ct-TSTInfo' 'cont ? 0 ]' 'OCTET STRING' || return 1
+  row=\${row%%:*}
+  parse_der "$2" -in "$1" -strparse "$((offset + \${row##* }))" || return 1
+  set -- "$2" SEQUENCE INTEGER OBJECT SEQUENCE SEQUENCE OBJECT
+  first_rows "$@" 'OCTET STRING' || first_rows "$@" NULL 'OCTET STRING' || return 1
+  octets=\${row#*:*:}
+  case "\${octets%%:*}" in *'[HEX DUMP]') ;; *) return 1 ;; esac
+  printf '%s\\n' "\${octets#*:}" | tr A-F a-f
+}`,
   // check_token decides one token: 0 is a pass, 1 a failure, and 3 that no root
   // here can settle it (#587). It needs a scratch directory in $tmp and the package
   // as the working directory. It leaves the service and root file in token_service

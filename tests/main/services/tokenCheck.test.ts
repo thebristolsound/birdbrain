@@ -79,9 +79,9 @@ describe('check_token', () => {
 
   /**
    * What each shell makes of the token, once both agree with each other and with TypeScript.
-   * `before` runs first.
+   * `before` runs first. `unread` is for the token whose imprint the shell refuses to read.
    */
-  function check(token: Buffer, { hash = HASH, before = '' } = {}): Answer {
+  function check(token: Buffer, { hash = HASH, before = '', unread = false } = {}): Answer {
     writeFileSync(join(dir, 'token.der'), token)
     const code = `set -u
 ${VERIFY_RECIPES.tokenImprint}
@@ -101,7 +101,7 @@ rm -rf "$tmp"`
     })
     expect(bash).toEqual(dash)
     const parsed = parsedImprint(token)
-    if (parsed !== undefined) expect(dash.imprint).toBe(parsed)
+    if (parsed !== undefined) expect(dash.imprint).toBe(unread ? '' : parsed)
     // A token that fails for its signature or its hash is not asked for a name.
     if (dash.service !== '' || /^the token names |states no name$/.test(dash.why)) {
       const listed = LISTED.filter((name) => dash.why === TWO_SERVICES || name === dash.service)
@@ -223,14 +223,51 @@ rm -rf "$tmp"`
         )
       }))
 
+    // `asn1parse` prints a line feed in a string raw, so a string there can also print the rows
+    // that lead to the signed content, with an offset of the forger's choice.
+    const withPrintedDecoy = (token: Buffer): Buffer => {
+      const decoy = der(OCTET_STRING, buildTstInfo(TST))
+      const pointingAt = (offset: number): Buffer => {
+        const rows = [
+          '',
+          '    0:d=3  hl=4 l= 408 cons: SEQUENCE          ',
+          '    0:d=4  hl=2 l=  11 prim: OBJECT            :id-smime-ct-TSTInfo',
+          '    0:d=4  hl=4 l= 391 cons: cont [ 0 ]        ',
+          `${String(offset).padStart(5)}:d=5  hl=4 l= 387 prim: OCTET STRING      [HEX DUMP]:00`,
+          ''
+        ].join('\n')
+        const parameters = der(SEQUENCE, decoy, der(UTF8_STRING, Buffer.from(rows)))
+        const algorithm = Buffer.from('0609608648016503040201', 'hex')
+        return alterToken(token, () => ({
+          digestAlgorithms: der(SET, der(SEQUENCE, algorithm, parameters))
+        }))
+      }
+      return pointingAt(pointingAt(0).indexOf(decoy))
+    }
+
     it('under a listed and under an unlisted name', () => {
       for (const tsa of [standInServices().digicert, authority()]) {
         const token = tsa.issueToken(OTHER_HASH)
-        for (const one of [token, withDecoy(token)]) {
+        for (const one of [token, withDecoy(token), withPrintedDecoy(token)]) {
           expect(check(one)).toMatchObject({ status: 1, why: elsewhere, imprint: OTHER_HASH })
           expect(parseTimestampToken(one).messageImprintHex).toBe(OTHER_HASH)
         }
       }
+    })
+
+    // Inside the signed content, only the parameters of the hash algorithm stand before the hash.
+    // Those of SHA-256 are absent or NULL, so a token that states any other gives no imprint.
+    it('and reads no hash that the parameters of the algorithm print', () => {
+      const row = `\n   49:d=2  hl=2 l=  32 prim: OCTET STRING      [HEX DUMP]:${HASH}\n`
+      const [version, policy, imprint, ...rest] = parts(
+        buildTstInfo({ ...TST, contentHash: OTHER_HASH })
+      )
+      const [algorithm, hashed] = parts(imprint)
+      const crafted = der(SEQUENCE, ...parts(algorithm), der(UTF8_STRING, Buffer.from(row)))
+      const content = der(SEQUENCE, version, policy, der(SEQUENCE, crafted, hashed), ...rest)
+      const token = standInServices().digicert.signContent(content)
+      expect(parseTimestampToken(token).messageImprintHex).toBe(OTHER_HASH)
+      expect(check(token, { unread: true }).status).toBe(1)
     })
   })
 

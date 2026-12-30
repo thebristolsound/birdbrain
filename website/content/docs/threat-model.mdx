@@ -575,34 +575,40 @@ attests, in the order of each chain. On macOS, use `shasum -a 256` in place of
 `sha256sum`.
 
 ```sh
+value_size() { # leaves in $size the length of the value in $row, header included
+  size=${row#*hl=}; size=${size%% cons:*}
+  size="${size%% *}+${size##*[ =]}"
+  case "$size" in *[!0-9+]* | +* | *+) return 1 ;; esac
+  size=$(($size))
+}
 parse_der() { # output file, asn1parse arguments
   parsed_to=$1; shift
   openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return
-  read -r extent <"$parsed_to" || return 1
-  extent=${extent#*hl=}; extent=${extent%% cons:*}
-  extent="${extent%% *}+${extent##*[ =]}"
-  case "$extent" in *[!0-9+]* | +* | *+) return 1 ;; esac
-  openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null
+  IFS= read -r row <"$parsed_to" && value_size || return 1
+  openssl asn1parse -inform DER "$@" -length "$size" >"$parsed_to" 2>/dev/null
+}
+first_rows() { # asn1parse output, how the value in each of its first rows begins: leaves the last in $row
+  parsed_from=$1; shift
+  while [ "$#" -gt 0 ]; do
+    IFS= read -r row || return 1
+    case "${row#*: }" in $1*) shift ;; *) return 1 ;; esac
+  done <"$parsed_from"
 }
 token_imprint() { # token file, scratch file
-  parse_der "$2" -in "$1" || return 1
-  # The signed content is the four lines in a row that these patterns name.
-  place=0; offset=
-  while IFS= read -r row; do
-    case "$place$row" in
-    *:d=3\ *cons:\ SEQUENCE*) place=1 ;;
-    1*:d=4\ *OBJECT*:id-smime-ct-TSTInfo) place=2 ;;
-    2*:d=4\ *cons:\ cont\ \[\ 0\ \]*) place=3 ;;
-    3*:d=5\ *prim:\ OCTET\ STRING*) offset=${row%%:*}; break ;;
-    *) place=0 ;;
-    esac
-  done <"$2"
-  [ -n "$offset" ] || return 1
-  parse_der "$2" -in "$1" -strparse "${offset##* }" || return 1
-  octets=$(grep -m1 "OCTET STRING" "$2") || return 1
-  octets=${octets#*:*:}
-  case "${octets%%:*}" in *"[HEX DUMP]") ;; *) return 1 ;; esac
-  printf "%s\n" "${octets#*:}" | tr A-F a-f
+  parse_der "$2" -in "$1" &&
+    first_rows "$2" SEQUENCE 'OBJECT*:pkcs7-signedData' 'cont ? 0 ]' SEQUENCE INTEGER SET &&
+    value_size || return 1
+  # The signed content follows that set. What stands after the token may end this in an error.
+  offset=${row%%:*}; offset=$((${offset##* } + size))
+  openssl asn1parse -inform DER -in "$1" -offset "$offset" >"$2" 2>/dev/null || :
+  first_rows "$2" SEQUENCE 'OBJECT*:id-smime-ct-TSTInfo' 'cont ? 0 ]' 'OCTET STRING' || return 1
+  row=${row%%:*}
+  parse_der "$2" -in "$1" -strparse "$((offset + ${row##* }))" || return 1
+  set -- "$2" SEQUENCE INTEGER OBJECT SEQUENCE SEQUENCE OBJECT
+  first_rows "$@" 'OCTET STRING' || first_rows "$@" NULL 'OCTET STRING' || return 1
+  octets=${row#*:*:}
+  case "${octets%%:*}" in *'[HEX DUMP]') ;; *) return 1 ;; esac
+  printf '%s\n' "${octets#*:}" | tr A-F a-f
 }
 hash=<contentHash>
 chains=$(mktemp)

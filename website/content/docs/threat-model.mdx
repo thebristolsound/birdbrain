@@ -71,11 +71,15 @@ Such a chain can still verify after the app adds more entries. The standalone
 verifier and `verify.sh` report a chain with no signed entry as a result of its
 own, not as a pass, unless the package holds a signed export entry that verifies.
 Every evidence package the app exports holds one, so a chain rewritten that way
-before the export can pass both. Anyone who rewrites a whole package can also
-enclose a key of their own. Compare the SHA-256 of `signing-public-key.pem` and
-the number of entries with values you got from the operator another way. The key
-fingerprint that the app shows is computed differently and does not match that
-SHA-256.
+before the export can pass both. Unless the package is from a Shared Case, a chain
+cut short with its signatures kept can also pass both, if the export entry was
+removed and the schema version in `evidence.json` was set to 1. Both then say that
+entries may have been removed from the end of the chain.
+
+Anyone who rewrites a whole package can also enclose a key of their own. Compare
+the SHA-256 of `signing-public-key.pem` and the number of entries with values you
+got from the operator another way. The key fingerprint that the app shows is
+computed differently and does not match that SHA-256.
 
 It does **not** defend against a determined operator running Birdbrain's own code
 as themselves. Where an OS credential store is available (DPAPI on Windows,
@@ -96,7 +100,7 @@ state (`protected` or `plaintext`), so a declaration can state which case
 applies to the installation that produced the evidence rather than assuming the
 wrapped one. An unprotected key widens the threat above from "an operator who
 controls the running process" to "anyone with file access to the machine".
-Where they could use no credential store, versions from v1.0.1-beta.7 through
+Where no credential store could be used, versions from v1.0.1-beta.7 through
 v1.0.1-beta.17 saved the key unprotected without asking. A key saved that way
 stays unprotected in later versions.
 
@@ -435,7 +439,7 @@ too much. A newer version does not change a package that was already exported.
 | Report: "Nothing in this report needs to be taken on trust" | Who the operator is, when a page was captured, and how the signing key was used still rest on the operator. |
 | Report: "Verified" | When the report was written, the stored page or file matched the hash recorded for it. For a capture with no manifest entry, only the case record held that hash. |
 | `VERIFY.md`: a refusal of the token by a strict parser is "not tampering" | The refusal alone does not show whether the file was changed. Compare the file with the token in its signed entry, and run `openssl ts -verify`. |
-| `verify.sh`: `PASS` | It can print this for a chain whose signatures were removed, for a chain cut short with one of its own entries put in place of the export entry, and for another member's chain replaced with unsigned entries. Check the package again with a standalone verifier built from the source of a release after v1.0.1-beta.27. |
+| `verify.sh`: `PASS` | It can print this for a chain whose signatures were removed, and for another member's chain replaced with unsigned entries. It can also print this for a chain cut short, either with one of its own entries put in place of the export entry, or with the export entry removed and the schema version in `evidence.json` set to 1. Check the package again with a standalone verifier built from the source of a release after v1.0.1-beta.27. That verifier can still pass a chain cut short in the second way, but then says that entries may have been removed from the end of the chain. Compare the number of entries with the operator's too, as [the signature section](#what-the-manifest-signature-defends-against-and-what-it-does-not) says. |
 
 ### Packages from v1.0.1-beta.22 to v1.0.1-beta.27
 

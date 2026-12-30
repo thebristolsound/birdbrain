@@ -638,6 +638,12 @@ export async function launchBrowser(
     hooks.onTargetSetupFailed?.(target, errorOf(error))
   }
 
+  // A target that went, alone or with the browser, before it answered its resume did not fail.
+  function reportUnresumed(target: TargetInfo, error: unknown): void {
+    const code = (error as { code?: unknown } | null)?.code
+    if (code !== 'CDP_SESSION_DETACHED' && code !== 'CDP_DISCONNECTED') reportFailure(target, error)
+  }
+
   // The setup is pipelined with the resume, so a target whose Network.enable or auto-attach
   // failed may already be browsing with no response events. The browser's target list says
   // whether it is still open; a list that cannot be read counts it as open (fail closed).
@@ -719,7 +725,7 @@ export async function launchBrowser(
     const recorded = ownerTab !== null ? RECORDED_UNDER_TAB.has(type) : type === 'page'
     if (!recorded) {
       resume(session, targetInfo, waitingForDebugger, false).catch((error) =>
-        reportFailure(targetInfo, error)
+        reportUnresumed(targetInfo, error)
       )
       return
     }
@@ -849,7 +855,7 @@ export async function launchBrowser(
   for (const { session, target } of held.splice(0)) {
     session
       .send('Runtime.runIfWaitingForDebugger', {})
-      .catch((error) => reportFailure(target, error))
+      .catch((error) => reportUnresumed(target, error))
   }
 
   let refreshing = false

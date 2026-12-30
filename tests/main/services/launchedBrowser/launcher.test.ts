@@ -43,7 +43,8 @@ import {
   fakeBrowser,
   settle,
   targetInfo,
-  type FakeBrowserOptions
+  type FakeBrowserOptions,
+  type FakeBrowserProcess
 } from '../../../helpers/fakeLaunchedBrowser'
 import { buildSuiteLaunchArgs } from '../../../helpers/launchedBrowserSuite'
 
@@ -897,6 +898,45 @@ describe('launchBrowser: attaching', () => {
     )
     await settle()
     expect(failures).toEqual(['component'])
+  })
+
+  // A browser closed just after it opened takes its own extension worker with it, resume unanswered.
+  const CLOSES = (browser: FakeBrowserProcess): void => browser.exit(0)
+  const DETACHES = (browser: FakeBrowserProcess): void =>
+    browser.event('Target.detachedFromTarget', { sessionId: 'session-2', targetId: 'component' })
+
+  it.each<[string, string, (browser: FakeBrowserProcess) => void, boolean]>([
+    ['held during the checks', 'closes with the browser', CLOSES, true],
+    ['held during the checks', 'detaches', DETACHES, true],
+    ['opened after the checks', 'closes with the browser', CLOSES, false],
+    ['opened after the checks', 'detaches', DETACHES, false]
+  ])('does not report a worker %s that %s before it resumes', async (_when, _how, go, held) => {
+    const failures: string[] = []
+    const fake = fakeBrowser({
+      respond: ({ method }) => (method === 'Runtime.runIfWaitingForDebugger' ? 'silent' : undefined)
+    })
+    const attachWorker = async (): Promise<void> => {
+      fake.browser.attach(targetInfo('component', 'service_worker', 'chrome-extension://x/sw.js'))
+      await settle()
+    }
+    await launchBrowser(
+      {
+        browser: CHROME,
+        egress: DIRECT,
+        sessionDataPath: sessionData,
+        hooks: {
+          checkFirstTab: held ? attachWorker : undefined,
+          onTargetSetupFailed: ({ targetId }) => failures.push(targetId)
+        }
+      },
+      { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
+    )
+    if (!held) await attachWorker()
+    await settle()
+    expect(fake.browser.methods().at(-1)).toBe('Runtime.runIfWaitingForDebugger@session-2')
+    go(fake.browser)
+    await settle()
+    expect(failures).toEqual([])
   })
 })
 

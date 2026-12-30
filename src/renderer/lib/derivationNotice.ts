@@ -19,7 +19,7 @@ const REASONS: Record<DerivationRefusal, string> = {
   incomplete: 'The reader could not read all of it, so it was left unsigned.',
   unstorable: 'The text has characters that the stored file cannot keep.',
   unreadable: 'No EXIF data could be read, and the file may hold some.',
-  conflicting: 'The file gives two different values for one field.',
+  ambiguous: 'The EXIF data can be read in more than one way.',
   failed: 'An error stopped it, and the log names it.'
 }
 

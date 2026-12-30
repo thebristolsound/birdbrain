@@ -583,7 +583,7 @@ describe('readExif', () => {
     }
 
     it('gives none when the file has two values for one of them', () => {
-      expect(fieldsOf(twice({ image: PHOTO.image }, TAG.model, TAG.make))).toBe('conflicting')
+      expect(fieldsOf(twice({ image: PHOTO.image }, TAG.model, TAG.make))).toBe('ambiguous')
       const same = { [TAG.make]: 'Acme', [TAG.model]: 'Acme' }
       expect(fieldsOf(twice({ image: same }, TAG.model, TAG.make))).toEqual({ Make: 'Acme' })
     })
@@ -591,17 +591,108 @@ describe('readExif', () => {
     it('does not join the date of one table to the time zone of another', () => {
       const image = { [TAG.taken]: '2020:01:01 00:00:00', [TAG.offset]: '+09:00' }
       const photo = { [TAG.taken]: '2024:05:01 10:20:30' }
-      expect(written({ image, photo })).toBe('conflicting')
+      expect(written({ image, photo })).toBe('ambiguous')
       const agreed = { [TAG.taken]: image[TAG.taken] }
       expect(written({ image, photo: agreed })).toEqual({
         DateTimeOriginal: '2020:01:01 00:00:00',
         OffsetTimeOriginal: '+09:00'
       })
+      expect(written({ photo: { [TAG.offset]: '+09:00' } })).toEqual({
+        OffsetTimeOriginal: '+09:00'
+      })
+    })
+
+    it.each([
+      ['a JPEG', jpegWith],
+      ['a TIFF', (tiff: Buffer) => tiff]
+    ])('does not join them either when each table of %s has only one', (_, file) => {
+      const date = { [TAG.taken]: '2024:05:01 10:20:30' }
+      const zone = { [TAG.offset]: '+09:00' }
+      expect(fieldsOf(file(makeExif({ image: date, photo: zone })))).toBe('ambiguous')
+      expect(fieldsOf(file(makeExif({ image: zone, photo: date })))).toBe('ambiguous')
     })
 
     it('gives none when the file links to two tables for a location', () => {
       const tables = { image: { [TAG.photo]: { type: 4, count: 1, bytes: Buffer.alloc(4, 1) } } }
-      expect(fieldsOf(twice({ ...tables, gps: PHOTO.gps }, TAG.photo, TAG.gps))).toBe('conflicting')
+      expect(fieldsOf(twice({ ...tables, gps: PHOTO.gps }, TAG.photo, TAG.gps))).toBe('ambiguous')
+    })
+
+    it('takes two links to one table for one link', () => {
+      const file = twice({ photo: {}, gps: PHOTO.gps }, TAG.photo, TAG.gps)
+      const last = file.lastIndexOf(Buffer.from([0x25, 0x88, 4, 0]))
+      const first = file.indexOf(Buffer.from([0x25, 0x88, 4, 0]))
+      expect(first).toBeLessThan(last)
+      expect(fieldsOf(file)).toBe('ambiguous')
+      file.copy(file, first, last, last + 12)
+      const { GPSLatitudeRef, GPSLatitude, GPSLongitudeRef, GPSLongitude } = ALL
+      expect(fieldsOf(file)).toEqual({ GPSLatitudeRef, GPSLatitude, GPSLongitudeRef, GPSLongitude })
+    })
+
+    // A later page is read from a copy whose bytes 4 to 7 link to it, which the file does not say.
+    describe.each([false, true])('with an offset into the header, big-endian %s', (big) => {
+      const number = (value: number): Buffer => {
+        const bytes = Buffer.alloc(4)
+        if (big) bytes.writeUInt32BE(value)
+        else bytes.writeUInt32LE(value)
+        return bytes
+      }
+      // The entry of the first tag with this type and count, made to point into the header.
+      const pointed = (file: Buffer, tag: number, type: number, count: number, to: number) => {
+        const entry = Buffer.alloc(4)
+        if (big) entry.writeUInt32BE(tag * 0x10000 + type)
+        else entry.writeUInt32LE(type * 0x10000 + tag)
+        const at = file.indexOf(Buffer.concat([entry, number(count)]))
+        expect(at).toBeGreaterThan(0)
+        number(to).copy(file, at + 8)
+        return file
+      }
+
+      it.each([1, 4, 7])('gives no location from offset %i', (to) => {
+        for (const pages of [[PHOTO], [{ image: {} }, PHOTO]]) {
+          const file = pointed(tiffWith(pages, big), TAG.latitude, 5, 3, to)
+          expect(readFile(file)).toMatchObject({
+            make: 'Acme',
+            location: 'incomplete',
+            fields: 'unreadable',
+            tiffPage: pages.length
+          })
+        }
+      })
+
+      it('gives no text from it', () => {
+        const file = pointed(tiffWith([{ image: {} }, PHOTO], big), TAG.model, 2, 10, 4)
+        expect(readFile(file)).toMatchObject({ model: null, partial: true, fields: 'unreadable' })
+      })
+
+      it.each([
+        ['EXIF', TAG.photo, { taken: null }],
+        ['GPS', TAG.gps, { location: null }]
+      ])('reads no %s table from it', (_name, tag, lost) => {
+        const file = pointed(tiffWith([{ image: {} }, PHOTO], big), tag, 4, 1, 4)
+        expect(readFile(file)).toMatchObject({ ...lost, partial: true })
+      })
+
+      it('follows no link that is not a whole number in its entry', () => {
+        // One fraction, which exif-reader works out from the eight bytes it points to.
+        const link: ExifValue = { type: 5, count: 1, bytes: Buffer.concat([number(8), number(1)]) }
+        const image = { ...PHOTO.image, [TAG.gps]: link }
+        expect(readFile(tiffWith([{ image: {} }, { image }], big))).toMatchObject({
+          make: 'Acme',
+          partial: true
+        })
+      })
+    })
+
+    it('gives none of a later page when an earlier one is not clear', () => {
+      const first = twice({ image: { [TAG.make]: 'Acme', [TAG.model]: '' } }, TAG.model, TAG.make)
+      expect(readFile(first)).toMatchObject({ make: null, fields: 'ambiguous' })
+      const pages = [{ image: { [TAG.make]: 'Acme', [TAG.model]: '' } }, PHOTO]
+      const file = tiffWith(pages)
+      Buffer.from([TAG.make & 0xff, TAG.make >> 8]).copy(file, 8 + 2 + 12)
+      expect(readFile(file)).toMatchObject({ ...FULL, fields: 'ambiguous', tiffPage: 2 })
+      const alone = tiffWith(pages.slice(0, 1))
+      Buffer.from([TAG.make & 0xff, TAG.make >> 8]).copy(alone, 8 + 2 + 12)
+      expect(readFile(alone)).toMatchObject({ status: 'read', make: null, fields: 'ambiguous' })
     })
 
     it('never gives some of them as all of them from a file that is cut off', () => {

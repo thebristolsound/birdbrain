@@ -57,9 +57,11 @@ export interface ExifReading {
   partial: boolean
   /**
    * The same fields with nothing worked out, for a stored copy. `unreadable` when one of them
-   * cannot be given as the file writes it, `conflicting` when the file has two values for one.
+   * cannot be given as the file writes it. `ambiguous` when it is not clear which values are meant:
+   * two different ones for a field, links to two tables of one kind, or a date in one table and
+   * its time zone only in another. In a TIFF file it can also be a page before this one.
    */
-  fields: ExifFields | 'unreadable' | 'conflicting'
+  fields: ExifFields | 'unreadable' | 'ambiguous'
   /** The page of a TIFF file that all of this comes from, counted from 1. Null for other files. */
   tiffPage: number | null
 }

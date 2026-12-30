@@ -303,6 +303,8 @@ describe('recordExifDerivations (#47)', () => {
   })
 
   const block = makeExif(PHOTO)
+  const date = { [TAG.taken]: '2024:05:01 10:20:30' }
+  const zone = { [TAG.offset]: '+09:00' }
   it.each<[string, Buffer, DerivationRefusal]>([
     ['EXIF data that is cut off', jpegWith(block.subarray(0, 30)), 'unreadable'],
     ['a file cut before its end', pngWith(null).subarray(0, -12), 'unreadable'],
@@ -315,11 +317,33 @@ describe('recordExifDerivations (#47)', () => {
     [
       'two dates taken',
       jpegWith(makeExif({ ...PHOTO, image: { [TAG.taken]: '2020:01:01 00:00:00' } })),
-      'conflicting'
+      'ambiguous'
+    ],
+    [
+      'a date whose time zone is only in another table',
+      jpegWith(makeExif({ image: zone, photo: date })),
+      'ambiguous'
+    ],
+    [
+      'a time zone whose date is only in another table',
+      jpegWith(makeExif({ image: date, photo: zone })),
+      'ambiguous'
     ]
   ])('signs nothing for %s, and says why', async (_name, bytes, reason) => {
     const outcomes = await commit([bytes])
     expect(await derivationsOf(outcomes)).toEqual(refused(reason))
+    expectOnlyTheImage(idOf(outcomes[0]))
+  })
+
+  // The later page is read from a copy with bytes 4 to 7 changed, and those are not the file's.
+  it.each([false, true])('signs no value from the header of a TIFF, big-endian %s', async (big) => {
+    const file = tiffWith([{ image: {} }, PHOTO], big)
+    const entry = big ? [0, 2, 0, 5, 0, 0, 0, 3] : [2, 0, 5, 0, 3, 0, 0, 0]
+    const at = file.indexOf(Buffer.from(entry)) + 8
+    if (big) file.writeUInt32BE(4, at)
+    else file.writeUInt32LE(4, at)
+    const outcomes = await commit([file], 'a.tif')
+    expect(await derivationsOf(outcomes)).toEqual(refused('incomplete'))
     expectOnlyTheImage(idOf(outcomes[0]))
   })
 

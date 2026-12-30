@@ -285,7 +285,7 @@ describe('what a commit says of an image whose EXIF data was not recorded', () =
 
   it.each([
     ['unreadable', 'No EXIF data could be read, and the file may hold some.'],
-    ['conflicting', 'The file gives two different values for one field.'],
+    ['ambiguous', 'The EXIF data can be read in more than one way.'],
     ['incomplete', 'The reader could not read all of it, so it was left unsigned.']
   ])('names the image and why: %s', async (reason, why) => {
     expect(await commit([committed('s1', 'exif', reason)], ['a.jpg'])).toEqual([

@@ -2578,10 +2578,10 @@ export type DerivationRefusal =
   | 'no-text'
   | 'incomplete'
   | 'unstorable'
-  // An image: no EXIF data could be read and it may hold some, or it has two different values for
-  // one field (#47).
+  // An image (#47): no EXIF data could be read and it may hold some, or it is not clear which
+  // values are meant, as when one field has two.
   | 'unreadable'
-  | 'conflicting'
+  | 'ambiguous'
   // Something threw. The log has a line for it.
   | 'failed'
 
@@ -2597,8 +2597,9 @@ export type StagingCommitOutcome =
       status: 'committed'
       exhibitId: string
       exhibitNumber: number
-      // What was computed from the file after its commit. Absent when nothing is, which is every
-      // file but a PDF, and an image that states a camera, date taken or location. One that was not recorded leaves the file committed.
+      // What was computed from the file after its commit, and whether it was signed. Present for a
+      // PDF, and for an image unless it was read to state no camera, date taken or location.
+      // Absent for any other file. One that was not recorded leaves the file committed.
       derivations?: DerivationOutcome[]
     }
   // `changed`: the bytes on disk no longer hash to the arrival hash (X13).

@@ -39,7 +39,7 @@ function exifOutput(exhibitId: string, reading: ExifReading): Made {
   if (partial) return 'incomplete'
   if ([make, model, taken, location].every((field) => field === null)) return null
   if (fields === 'unreadable') return 'incomplete'
-  if (fields === 'conflicting') return 'conflicting'
+  if (fields === 'ambiguous') return 'ambiguous'
   const stored = { format: 'birdbrain-exif', formatVersion: FORMAT_VERSION, fields }
   return {
     derivation: DERIVATION,

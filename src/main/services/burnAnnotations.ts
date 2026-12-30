@@ -73,3 +73,16 @@ export async function burnAnnotations(png: Buffer, ...layers: DrawnLayer[]): Pro
     .png()
     .toBuffer()
 }
+
+/**
+ * An uploaded image as a PNG, the way up it displays, at that size: the pixels a layer on it is
+ * drawn over. A photo's rotation flag is applied to the pixels and dropped, and so is every other
+ * record in the file, such as its EXIF data. Of an animation it is the first picture. Throws for a
+ * file the drawing library cannot read.
+ */
+export async function uprightPng(
+  image: Buffer
+): Promise<{ png: Buffer; width: number; height: number }> {
+  const { data, info } = await sharp(image).autoOrient().png().toBuffer({ resolveWithObject: true })
+  return { png: data, width: info.width, height: info.height }
+}

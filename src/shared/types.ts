@@ -1757,8 +1757,10 @@ export interface ExportOptions {
   undrawnAccepted?: UndrawnAgreement[]
 }
 
-// The Operator's agreement to export one Capture without the annotations that cannot be drawn.
+// The Operator's agreement to export one Capture without the annotations that cannot be drawn, or
+// without an uploaded image whose Redaction cannot be (#1195).
 export interface UndrawnAgreement {
+  // The Capture's or the image Exhibit's id: one id space (X35).
   captureId: string
   // They were told that a Redaction was among them. An agreement given without that does not cover
   // an export that meets one, which asks again.
@@ -1772,9 +1774,11 @@ export interface UndrawnAnnotation {
   redaction: boolean
 }
 
-// One Capture whose annotations an export cannot draw as asked.
+// One Capture whose annotations an export cannot draw as asked, or, with `image`, one uploaded
+// image whose Redactions a Working Copy cannot (#1195).
 export interface UndrawnCapture extends UndrawnAnnotation {
   captureId: string
+  image?: true
   citation: string
   title: string
 }
@@ -1791,6 +1795,11 @@ export interface AnnotationSummary {
   // redactedCaptureCount, it counts a Capture with an annotation of an unknown kind or a layer that
   // cannot be read, which could be a Redaction, and not one that has no page archive.
   pagesLeftOutCount: number
+  // The Redactions stored on the uploaded images the export would cover, and the images a Working
+  // Copy redacts or leaves out while Redactions are on (#1195). As pagesLeftOutCount does, the
+  // second counts one whose annotations could be a Redaction. The counts above are of Captures.
+  imageRedactions: number
+  redactedImageCount: number
   // The authors left out because their signatures do not verify.
   unverifiedAuthors: string[]
 }

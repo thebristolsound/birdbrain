@@ -116,6 +116,29 @@ describe('RecentActivityFeed', () => {
     expect(count.previousElementSibling?.textContent).toBe('Captured Sign in — Meridian Trust Bank')
   })
 
+  it('follows a new count, and keeps an unchanged one beside a new title', async () => {
+    const recentActivity = vi.fn(async () => [{ ...captureEvent, selectorMatchCount: 1 }])
+    fakeBridge({ cases: { recentActivity } })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <RecentActivityFeed />
+      </QueryClientProvider>
+    )
+    await screen.findByText('1 selector match')
+
+    recentActivity.mockResolvedValueOnce([{ ...captureEvent, selectorMatchCount: 3 }])
+    await act(() => client.refetchQueries())
+    expect(await screen.findByText('3 selector matches')).toBeTruthy()
+
+    recentActivity.mockResolvedValueOnce([
+      { ...captureEvent, title: 'Renamed page', selectorMatchCount: 3 }
+    ])
+    await act(() => client.refetchQueries())
+    const row = await screen.findByText('Captured Renamed page')
+    expect(row.nextElementSibling?.textContent).toBe('3 selector matches')
+  })
+
   it('shows no count on a Capture with no matches, nor on a Note', async () => {
     renderFeed([captureEvent, noteEvent])
 

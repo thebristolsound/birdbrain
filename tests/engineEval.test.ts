@@ -137,7 +137,7 @@ describe('planted pages', () => {
     ])
   })
 
-  it('are served with status 200, except the dead original with 404', () => {
+  it('declare status 404 for the dead original and no other status', () => {
     const statuses = pages.flatMap(({ id, httpStatus }) => (httpStatus ? [[id, httpStatus]] : []))
     expect(statuses).toEqual([['dead-original', 404]])
   })

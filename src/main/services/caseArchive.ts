@@ -1202,8 +1202,14 @@ export async function importCaseArchive(
   // the pins, where hasRowWithId reads both pin tables: an earlier archive can carry a pin whose id
   // is free among pins and taken in `notes`, by the Note that outlived the pin in another Case. The
   // one map then moves the pin and its Note together.
-  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] =>
-    table === 'notes' || isPinTable(table) ? ['notes', 'annotation_pins'] : [table]
+  // A Capture and its Exhibit keep one id too. An archive from before schema 6 carries no Exhibits,
+  // so a Capture's id is looked for among the Exhibits here as well: Settings > Database deletes a
+  // Capture's row and leaves its Exhibit. A Capture that kept such an id would have no Exhibit in
+  // its own Case, because another Case holds the one of that id.
+  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] => {
+    if (table === 'notes' || isPinTable(table)) return ['notes', 'annotation_pins']
+    return table === 'captures' ? ['captures', 'exhibits'] : [table]
+  }
   for (const table of ID_PROBE_TABLES) {
     for (const row of tableRows[table]) {
       const oldId = row.id as string | undefined

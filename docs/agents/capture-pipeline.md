@@ -443,7 +443,8 @@ store, which keeps a ring buffer of the 50 most recent events (aggregate success
 counters accumulate independently). The top bar's status control (`StatusGroup`) reads the
 counters and the connection state, and its popover's **Capture log** button opens the
 `CaptureLog` component from `CaptureHealth.tsx`: the counters, connection and session state, the
-last error, the activity list, and the two self-test buttons. A separate `NEW_CAPTURE` event carries the full capture row so the renderer prepends it
+last error, the activity list, and the two self-test buttons. The list leaves out a background job
+that waits or runs, which the popover's Background Jobs list shows. A separate `NEW_CAPTURE` event carries the full capture row so the renderer prepends it
 to the list without a refetch.
 
 ### Self-tests

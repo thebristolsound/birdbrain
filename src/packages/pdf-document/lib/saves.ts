@@ -167,7 +167,8 @@ function followSections(
 
 /** Finds the earlier versions a PDF holds, given its bytes as Latin-1 text. */
 export function findSaves(text: string, maxSaves: number): SavedVersions {
-  const { sections, record } = followSections(text, maxSaves)
+  const { sections, record: followed } = followSections(text, maxSaves)
+  let record = followed
   const ends: number[] = []
   let newer: Section | null = null
   for (let index = 0; index < sections.length; index += 1) {
@@ -188,6 +189,9 @@ export function findSaves(text: string, maxSaves: number): SavedVersions {
       // still name a stream that does (`/XRefStm`), which is then among the bytes before it.
       const added = text.slice(mark.end, newer.start).trim() !== '' || !newer.empty
       if (added || newer.root !== section.root) ends.push(mark.end)
+    } else if (record === 'whole' && mark?.names !== section.at) {
+      // A file cut short after its latest save lost that save's end mark, and maybe a later save.
+      record = 'broken'
     }
     newer = section
   }

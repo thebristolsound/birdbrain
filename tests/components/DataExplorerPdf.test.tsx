@@ -469,7 +469,7 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
       'it cannot say whether the file holds an earlier version',
       0
     ],
-    ['the record breaks off', { record: 'broken' }, 'could not be followed to its start', 1],
+    ['the record breaks off', { record: 'broken' }, 'is missing or damaged', 1],
     ['the record is too long', { record: 'limit' }, 'more saves than this tab follows', 1],
     [
       'the count limit was reached',

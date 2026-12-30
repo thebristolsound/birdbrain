@@ -221,6 +221,18 @@ describe('readPdfVersions (#1191)', () => {
       })
     })
 
+    // Where a file was cut short, the save that is lost can follow the last one read.
+    it('says so when the end mark of the latest save is gone, and still counts the others', async () => {
+      const unmarked = (pdf: Buffer): Buffer =>
+        latin1(pdf.toString('latin1').replace(/%%EOF\s*$/, ''))
+      expect(await read(unmarked(first))).toEqual({ ...NONE, record: 'broken' })
+      expect(await read(unmarked(second))).toMatchObject({ found: 1, record: 'broken' })
+      expect(await read(unmarked(webOptimisedPdf(textPage('Amount 100'))))).toMatchObject({
+        found: 0,
+        record: 'broken'
+      })
+    })
+
     it('counts no version that ends after the save that follows it', async () => {
       const section = (at: number, more = '') =>
         `xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 ${more} >>\nstartxref\n${at}\n%%EOF\n`

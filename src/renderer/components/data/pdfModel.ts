@@ -183,8 +183,8 @@ export function versionsNotices({ found, versions, stopped, record }: PdfVersion
   const notices: string[] = []
   if (found > 0 && record === 'broken') {
     notices.push(
-      "The file's own record of its saves could not be followed to its start, so there may be " +
-        'earlier versions that are not counted here.'
+      "A part of the file's own record of its saves is missing or damaged, so there may be " +
+        'versions that are not counted here.'
     )
   }
   if (record === 'limit') {

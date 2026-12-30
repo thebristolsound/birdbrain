@@ -108,7 +108,10 @@ export function testCaptureHttp(): Promise<{
 // Every recapture and added URL contacts a site, so each passes the VPN warning first
 // (ADR-0032). A contact stopped there rejects with ContactStoppedError, which the mutation
 // cache does not toast. A call with no `personaId` sends no such key, so main reads none.
-export function useRecaptureMutations(caseId: string) {
+//
+// `failure` replaces the global notice's "Couldn't queue recapture.", for the Paste URLs dialog:
+// a list whose call failed may be queued. It is per hook instance, and only `enqueue` reads it.
+export function useRecaptureMutations(caseId: string, { failure }: { failure?: string } = {}) {
   const queryClient = useQueryClient()
   const enqueue = useMutation({
     mutationFn: async ({
@@ -129,7 +132,7 @@ export function useRecaptureMutations(caseId: string) {
         ...(personaId !== undefined ? { personaId } : {})
       })
     },
-    meta: { action: 'queue recapture' }
+    meta: { action: 'queue recapture', failure }
   })
   // No cache invalidation here: completion arrives via the NEW_CAPTURE event,
   // which useServerStatus already folds into the captures cache.

@@ -55,6 +55,9 @@ const BAR_HEIGHT = 28
 const BAR_BORDER = 1
 const BAR_GAP = 8
 const CONFIRM_WIDTH = 296
+// Systems allow 500 ms between the presses of a double-click by default; the rest is for the
+// second release.
+const DOUBLE_CLICK_MS = 600
 
 type BarState =
   | { phase: 'hidden' }
@@ -98,6 +101,9 @@ type BarButton = SelectionActionKind | 'create' | 'cancel'
 
 let state: BarState = { phase: 'hidden' }
 let hideTimeout: ReturnType<typeof setTimeout> | null = null
+/** Where the box was in the window when Selector or Create was pressed: see holdPressedBox. */
+let pressedBox: DOMRect | null = null
+let pressedTimeout: ReturnType<typeof setTimeout> | undefined
 // The root is closed, so page script reading host.shadowRoot gets null, and so would render().
 // Keyed by host because a strip removes the host and the next render creates a new one.
 const barRoots = new WeakMap<HTMLElement, ShadowRoot>()
@@ -217,6 +223,10 @@ const BAR_STYLES = `
     height: ${BAR_HEIGHT}px;
     justify-content: flex-end;
     border-top: 1px solid #27272a;
+  }
+  .cover {
+    position: absolute;
+    z-index: -1;
   }
   .spinner {
     width: 12px;
@@ -339,6 +349,35 @@ function placeBox(host: HTMLElement, width: string, x: number, y: number, belowY
 }
 
 /**
+ * Selector and Create put another box in place of the one pressed, and it can leave the pointer
+ * over the page. The second click of a double-click would then follow a link there, or bring the
+ * three buttons back. So the bar keeps the old place, unseen and under the new box, until a
+ * double-click is over.
+ */
+function holdPressedBox(): void {
+  clearTimeout(pressedTimeout)
+  pressedBox = document.querySelector(SELECTION_BAR_SELECTOR)?.getBoundingClientRect() ?? null
+  pressedTimeout = setTimeout(() => {
+    pressedBox = null
+    const host = document.querySelector<HTMLElement>(SELECTION_BAR_SELECTOR)
+    if (host) barRoots.get(host)?.querySelector('.cover')?.remove()
+  }, DOUBLE_CLICK_MS)
+}
+
+function coverPressedBox(host: HTMLElement, shadow: ShadowRoot, pressed: DOMRect): void {
+  const box = host.getBoundingClientRect()
+  const cover = document.createElement('div')
+  cover.className = 'cover'
+  cover.style.left = `${pressed.left - box.left}px`
+  cover.style.top = `${pressed.top - box.top}px`
+  cover.style.width = `${pressed.width}px`
+  cover.style.height = `${pressed.height}px`
+  // As on the bar: a press must not take the page's selection.
+  cover.addEventListener('mousedown', (e) => e.preventDefault())
+  shadow.append(cover)
+}
+
+/**
  * The single injection choke point: every state change routes through here,
  * and it re-checks the suppression latch so no path can put the bar on a page
  * that is inside a capture bracket.
@@ -376,6 +415,7 @@ function render(): void {
     shadow.querySelector('.value')!.textContent = state.value
     placeBox(host, `${CONFIRM_WIDTH}px`, state.x, state.y, state.belowY)
   }
+  if (pressedBox) coverPressedBox(host, shadow, pressedBox)
 
   if (state.phase === 'ready' || state.phase === 'confirm') {
     // Keep the page's selection and focus: a mousedown on the bar must take neither.
@@ -486,7 +526,9 @@ function press(button: BarButton): void {
   if (button === 'cancel') {
     hide()
   } else if (button === 'create') {
-    if (state.phase === 'confirm') void runAction('selector', state, state.value)
+    if (state.phase !== 'confirm') return
+    holdPressedBox()
+    void runAction('selector', state, state.value)
   } else if (state.phase === 'ready' && state.enabled) {
     if (button === 'selector') confirmSelector(state)
     else void runAction(button, state, state.text)
@@ -494,6 +536,7 @@ function press(button: BarButton): void {
 }
 
 function confirmSelector({ text, rawText, x, y, belowY }: Offer): void {
+  holdPressedBox()
   const { kind, value } = classifySelection(text)
   // Trimmed here because the app trims what it stores, and `foo .` leaves a space at the end.
   state = { phase: 'confirm', text, rawText, x, y, belowY, kind, value: value.trim() }

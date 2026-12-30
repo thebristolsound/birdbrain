@@ -642,6 +642,72 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
       expect(noticeBox().bottom).toBe(734 + 30)
     })
   })
+
+  describe('the second click of a double-click stays with the bar (#824)', () => {
+    // The place in the window of the element that keeps the page from the click.
+    function cover(): { element: Element; place: DOMRect } | null {
+      const element = barRoot()?.querySelector<HTMLElement>('.cover')
+      if (!element) return null
+      const host = noticeBox()
+      const { left, top, width, height } = element.style
+      const place = new DOMRect(
+        host.left + parseFloat(left),
+        host.top + parseFloat(top),
+        parseFloat(width),
+        parseFloat(height)
+      )
+      return { element, place }
+    }
+
+    async function clickCover(): Promise<{ selectionKept: boolean }> {
+      const { element } = cover()!
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true })
+      element.dispatchEvent(down)
+      operatorMouseUp(element, { bubbles: true, composed: true })
+      operatorClick(element)
+      await flushTimers()
+      return { selectionKept: down.defaultPrevented }
+    }
+
+    async function doubleClickOver(): Promise<void> {
+      await new Promise((resolve) => setTimeout(resolve, 650))
+    }
+
+    it('covers the place of the buttons when the step opens on the other side', async () => {
+      await raiseAt({ left: 100, top: 60 })
+      const buttons = noticeBox()
+      await clickAction('selector')
+      const step = confirmStep()
+      expect(noticeBox().top).toBeGreaterThan(buttons.bottom)
+      expect(cover()!.place).toEqual(buttons)
+
+      expect(await clickCover()).toEqual({ selectionKept: true })
+      expect(step).not.toBeNull()
+      expect(confirmStep()).toEqual(step)
+      expect(actionRequests).toEqual([])
+
+      await doubleClickOver()
+      expect(cover()).toBeNull()
+      expect(confirmStep()).toEqual(step)
+    })
+
+    it('covers the place of the step while the result shows, and keeps the result', async () => {
+      await raiseAt({ left: 100, top: 300 })
+      await clickAction('selector')
+      const step = noticeBox()
+      await clickAction('create')
+      expect(barMessage()).toBe('Selector created')
+      expect(cover()!.place).toEqual(step)
+
+      await clickCover()
+      expect(barMessage()).toBe('Selector created')
+      expect(actionRequests).toHaveLength(1)
+
+      await doubleClickOver()
+      expect(cover()).toBeNull()
+      expect(barMessage()).toBe('Selector created')
+    })
+  })
 })
 
 // The page can select text and dispatch events, and the click tests grant it a button the closed

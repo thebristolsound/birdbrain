@@ -12,6 +12,7 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { presets } from '@renderer/lib/motion'
 import type { CaptureEvent } from '@shared/types'
 import { Button } from '@renderer/components/ui'
+import { LINK } from '@renderer/components/status/BackgroundJobs'
 import {
   recaptureQueueQueryOptions,
   testCaptureHttp,
@@ -144,22 +145,39 @@ export function useSelfTest(): SelfTest {
 // The capture log, the body of what was the Capture Health pill's popover: the counts, the last
 // error, the event list with its context menu, and the two pipeline tests. The status group
 // (StatusGroup.tsx) shows it inside its own popover behind Capture log.
-export function CaptureLog({ selfTest }: { selfTest: SelfTest }) {
+//
+// The log holds what happened, and the Background Jobs list above it holds the jobs (#2124). So a
+// Background Job that waits or runs has no line here, only its end, and `onShowJobs` leads to it.
+export function CaptureLog({
+  selfTest,
+  onShowJobs
+}: {
+  selfTest: SelfTest
+  onShowJobs: () => void
+}) {
   const { testing, result: testResult, run: runTest } = selfTest
   const captureEvents = useAppStore((s) => s.captureEvents)
   const captureStats = useAppStore((s) => s.captureStats)
   const clearCaptureEvents = useAppStore((s) => s.clearCaptureEvents)
   const sessionActive = useAppStore((s) => s.sessionActive)
   const connectedToExtension = useAppStore((s) => s.connectedToExtension)
+  const events = captureEvents.filter(
+    ({ jobId, type }) => jobId === undefined || (type !== 'queued' && type !== 'received')
+  )
   const { data: queue } = useQuery({ ...recaptureQueueQueryOptions, refetchInterval: 2000 })
 
   return (
     <div data-testid="capture-log">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-xs font-medium text-text-secondary">Capture log</span>
-        <Button variant="ghost" size="xs" onClick={clearCaptureEvents}>
-          Clear
-        </Button>
+        <div className="flex items-center gap-2 text-[11px]">
+          <button type="button" className={LINK} onClick={onShowJobs}>
+            Background Jobs
+          </button>
+          <Button variant="ghost" size="xs" onClick={clearCaptureEvents}>
+            Clear
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-border px-3 py-2 text-[11px]">
@@ -199,13 +217,13 @@ export function CaptureLog({ selfTest }: { selfTest: SelfTest }) {
       )}
 
       <div className="max-h-60 overflow-y-auto">
-        {captureEvents.length === 0 ? (
+        {events.length === 0 ? (
           <div className="px-3 py-6 text-center text-[11px] text-text-faint">
             No capture activity
           </div>
         ) : (
           <AnimatePresence>
-            {captureEvents.map((event, i) => (
+            {events.map((event, i) => (
               <motion.div key={`${event.timestamp}-${event.type}-${i}`} {...presets.listItem}>
                 <EventRow event={event} />
               </motion.div>

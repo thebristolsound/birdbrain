@@ -11,6 +11,7 @@ import {
 } from '@renderer/lib/api/captures'
 import {
   exhibitInventoryQueryOptions,
+  exhibitToolReportQueryOptions,
   manifestSnapshotQueryOptions,
   storedImageQueryOptions,
   useExhibitsMutations,
@@ -410,18 +411,23 @@ export function DataExplorer() {
     enabled: selectedCapture !== undefined
   })
   // Read whichever tab shows, since an unrecognized file's line belongs in Properties.
-  const pooledReport = selectedRow && readsAsToolReport(selectedRow) ? selectedRow : null
+  const reportRow = selectedRow && readsAsToolReport(selectedRow) ? selectedRow : null
+  const pooledRead = useQuery({
+    ...stagingToolReportQueryOptions(caseId, reportRow?.id ?? ''),
+    enabled: reportRow?.entity === 'staged-file'
+  })
+  const committedRead = useQuery({
+    ...exhibitToolReportQueryOptions(caseId, reportRow?.id ?? ''),
+    enabled: reportRow?.entity === 'exhibit'
+  })
   const {
     data: toolReportRead,
     isFetching: toolReportReading,
     isError: toolReportFailed,
     error: toolReportError,
     refetch: refetchToolReport
-  } = useQuery({
-    ...stagingToolReportQueryOptions(caseId, pooledReport?.id ?? ''),
-    enabled: pooledReport !== null
-  })
-  const reportCapture = useToolReportCapture(caseId, pooledReport?.id ?? null)
+  } = reportRow?.entity === 'exhibit' ? committedRead : pooledRead
+  const reportCapture = useToolReportCapture(caseId, reportRow?.id ?? null)
   const highlightSelector = keywordSelectorId
     ? selectors.find((selector) => selector.id === keywordSelectorId)
     : undefined
@@ -754,8 +760,8 @@ export function DataExplorer() {
     }
     // A failed re-read keeps the earlier reading as data; it shows as failed, not as read.
     const lastReport =
-      pooledReport && toolReportRead && !toolReportFailed
-        ? toolReportOutcome(toolReportRead, pooledReport.sizeBytes)
+      reportRow && toolReportRead && !toolReportFailed
+        ? toolReportOutcome(toolReportRead, reportRow)
         : undefined
     // Nothing the earlier reading said shows while the file is read again.
     const toolReport = toolReportReading ? undefined : lastReport
@@ -783,7 +789,7 @@ export function DataExplorer() {
       )
     })
     // A file an earlier reading found to be no report gets no tab while it is read again.
-    if (pooledReport && lastReport?.place !== 'properties') {
+    if (reportRow && lastReport?.place !== 'properties') {
       const outcome = toolReportReading ? undefined : lastReport
       const count = outcome?.place === 'list' ? outcome.report.records.length : null
       tabs.push({
@@ -798,8 +804,9 @@ export function DataExplorer() {
           />
         ) : (
           <ToolReportTab
-            key={pooledReport.id}
+            key={reportRow.id}
             outcome={outcome}
+            committed={reportRow.entity === 'exhibit'}
             captures={captures}
             capture={reportCapture}
             onOpenCapture={openCapture}

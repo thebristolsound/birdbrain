@@ -34,6 +34,8 @@ const storedEvent: CaptureEvent = {
   timestamp: capture.timestamp
 }
 
+const showJobs = vi.fn()
+
 async function openEvent(event: CaptureEvent = storedEvent) {
   const rowText = event.url.length > 40 ? event.url.slice(0, 40) + '...' : event.url
   fireEvent.contextMenu(screen.getByText(rowText))
@@ -47,7 +49,7 @@ function renderHealth() {
   }
   // The status group owns the self-test state; this stands in for it.
   function Log() {
-    return <CaptureLog selfTest={useSelfTest()} />
+    return <CaptureLog selfTest={useSelfTest()} onShowJobs={showJobs} />
   }
   return render(<Log />, { wrapper: Wrapper })
 }
@@ -92,6 +94,35 @@ describe('CaptureLog', () => {
     expect(screen.getByTestId('recapture-pending-badge').textContent).toContain(
       '2 background captures pending'
     )
+  })
+
+  // The Background Jobs list has a row for each job, and the log one for each thing that happened.
+  it('links to the jobs, and gives a job no line until it has ended', () => {
+    const line = (type: CaptureEvent['type'], jobId?: string): CaptureEvent => ({
+      ...storedEvent,
+      type,
+      jobId,
+      url: `https://example.org/${type}${jobId ? '-job' : ''}`
+    })
+    useAppStore.setState({
+      captureEvents: [
+        line('received'),
+        line('queued', 'a'),
+        line('received', 'b'),
+        line('failed', 'c'),
+        line('stored', 'd'),
+        line('skipped', 'e')
+      ]
+    })
+    renderHealth()
+    expect(screen.getAllByText(/^https:/).map(({ textContent }) => textContent)).toEqual([
+      'https://example.org/received',
+      'https://example.org/failed-job',
+      'https://example.org/stored-job',
+      'https://example.org/skipped-job'
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Background Jobs' }))
+    expect(showJobs).toHaveBeenCalledTimes(1)
   })
 
   it('reports a successful pipeline test', async () => {

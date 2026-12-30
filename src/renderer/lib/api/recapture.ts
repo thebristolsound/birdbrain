@@ -6,6 +6,7 @@ import {
   type QueryClient
 } from '@tanstack/react-query'
 import type {
+  BackgroundBatch,
   BackgroundJobState,
   BackgroundJobView,
   EnqueueResult,
@@ -172,6 +173,76 @@ export function followBackgroundJobs(client: QueryClient): () => void {
   }
 }
 
+// The Batches the Operator cancelled whole, until each has ended. One failure after the cancel, or a
+// retry, makes the Batch's next end worth telling again.
+const cancelledBatches = new Set<string>()
+
+// Calls `onEnd` once for each time a Batch ends with failures (#2124). A job's event does not say
+// whether its Batch has more to do, so the Batches are read once the events of the jobs that ended
+// pause. It says nothing of a Batch the Operator cancelled, nor of one that ended while no window
+// was open.
+export function followBatchEnds(
+  client: QueryClient,
+  onEnd: (batch: BackgroundBatch) => void
+): () => void {
+  // The Batches that had a job end since they were last read.
+  const changed = new Set<string>()
+  // By Batch, the end it was last judged by. An event can arrive while the read that holds its end
+  // is under way, and the read that follows finds the same end.
+  const judged = new Map<string, string>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let reading = false
+  let stopped = false
+
+  function schedule() {
+    clearTimeout(timer)
+    timer = setTimeout(() => void apply(), JOB_EVENTS_SETTLE_MS)
+  }
+
+  async function apply() {
+    // This read may predate the change, so another follows it.
+    if (reading) return schedule()
+    const named = [...changed]
+    changed.clear()
+    reading = true
+    const batches = await client
+      .fetchQuery({
+        queryKey: queryKeys.batchEnds,
+        queryFn: () => birdbrain.recapture.listBatches(),
+        staleTime: 0,
+        gcTime: 0,
+        retry: 3
+      })
+      // The query cache logs the failure. The next job to end reads for these Batches too.
+      .catch(() => undefined)
+    reading = false
+    if (stopped) return
+    if (!batches) {
+      for (const batchId of named) changed.add(batchId)
+      return
+    }
+    for (const batch of batches) {
+      const { batchId, counts, endedAt } = batch
+      if (!endedAt || !named.includes(batchId) || judged.get(batchId) === endedAt) continue
+      judged.set(batchId, endedAt)
+      const cancelled = cancelledBatches.delete(batchId)
+      if (counts.failed > 0 && !cancelled) onEnd(batch)
+    }
+  }
+
+  const unsubscribe = window.birdbrain.onRecaptureJob(({ batchId, state }) => {
+    if (state === 'failed' || state === 'queued') cancelledBatches.delete(batchId)
+    if (WAITING.has(state)) return
+    changed.add(batchId)
+    schedule()
+  })
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+    unsubscribe()
+  }
+}
+
 // Two top-level bridge commands rather than members of the recapture
 // namespace, but they exercise the recapture path end to end and CaptureHealth
 // is their only caller.
@@ -279,7 +350,19 @@ export function useResumeHeldBatch() {
 export function useCancelBackgroundJobs() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (target: RecaptureJobTarget) => birdbrain.recapture.cancel(target),
+    mutationFn: async (target: RecaptureJobTarget) => {
+      if (!('batchId' in target)) return birdbrain.recapture.cancel(target)
+      // Before the call: main's events for the jobs it ends arrive ahead of its answer.
+      cancelledBatches.add(target.batchId)
+      let stopped = false
+      try {
+        const result = await birdbrain.recapture.cancel(target)
+        stopped = result.cancelled > 0
+        return result
+      } finally {
+        if (!stopped) cancelledBatches.delete(target.batchId)
+      }
+    },
     onSuccess: ({ cancelled, refused }) => {
       if (refused === 0) return
       notify.warn(

@@ -12,7 +12,7 @@ interface PropertiesTabProps {
   rows: InventoryRow[]
   // The Capture row for a Capture Exhibit, for the Collector fields.
   capture?: Capture
-  // Why a pooled file no adapter recognized was not read as a tool report (#2443).
+  // Why a file with no Tool report tab was not read as one (#2443, #2299).
   toolReport?: string
   // The inline route for the menu's Copy SHA-256 and Copy relative path
   // (#1151): a copy button beside each. The SHA-256 goes through
@@ -45,6 +45,7 @@ export function propertiesFor(
   const props: Prop[] = []
   if (row.entity === 'exhibit') {
     props.push({ label: 'Kind', value: kindSingular(row.kind) })
+    if (toolReport) props.push({ label: 'Tool report', value: toolReport })
     props.push({ label: 'Origin', value: row.origin })
     props.push({
       label: 'Exhibit Number',

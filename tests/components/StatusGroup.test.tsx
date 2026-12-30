@@ -3,10 +3,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import { toast } from 'sonner'
 import type { CaptureEvent, EgressSetting } from '@shared/types'
 import type { BackgroundBatch, RecaptureQueueStatus, VpnStatus } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { useAppStore } from '@renderer/stores/appStore'
+import { AppToaster } from '@renderer/components/ui/toaster'
+import { announceBatchEnd } from '@renderer/components/status/announceBatchEnd'
+import { useStatusStore } from '@renderer/stores/statusStore'
 import { notify } from '@renderer/lib/notify'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -842,6 +846,101 @@ describe('StatusGroup held background captures', () => {
 })
 
 // #683: an unread queue is not an empty one.
+// Frame 4 of the accepted drawing in #2124.
+describe('StatusGroup after a Batch ended with failures', () => {
+  const ended = (batchId: string, failed: number, caseId = 'case-a'): BackgroundBatch => ({
+    batchId,
+    caseId,
+    caseName: 'Ferry Line',
+    kind: 'pasted',
+    counts: { queued: 0, held: 0, running: 0, stored: 22, skipped: 0, failed, cancelled: 0 },
+    endedAt: '2026-12-30T10:12:00.000Z'
+  })
+
+  beforeEach(() => useStatusStore.setState({ newFailures: {} }))
+  // sonner removes a dismissed toast on timers it never clears.
+  afterEach(async () => {
+    act(() => void toast.dismiss())
+    await waitFor(() => expect(document.querySelector('[data-sonner-toast]')).toBeNull())
+  })
+
+  async function renderClosed() {
+    renderWith({ kind: 'direct' }, true)
+    render(<AppToaster />)
+    const button = await screen.findByTestId('status-group')
+    await waitFor(() => expect(button.dataset.severity).toBe('nominal'))
+    return button
+  }
+  const indicator = () => screen.queryByTestId('new-failures-indicator')
+  const popover = () => screen.queryByRole('dialog', { name: 'Status' })
+
+  it('says so, and keeps a ring and the count on the control until the popover is opened', async () => {
+    const button = await renderClosed()
+    expect(indicator()).toBeNull()
+    act(() => announceBatchEnd(ended('a', 3)))
+
+    await screen.findByText('Batch of 25 ended with 3 failures')
+    expect(indicator()!.textContent).toBe('3')
+    expect(indicator()!.querySelector('span')!.className).toContain('border-warning-fg')
+    expect(button.getAttribute('aria-label')).toMatch(/ 3 new background capture failures\.$/)
+    expect(popover()).toBeNull()
+
+    fireEvent.click(button)
+    await screen.findByRole('dialog', { name: 'Status' })
+    expect(indicator()).toBeNull()
+    fireEvent.keyDown(popover()!, { key: 'Escape' })
+    await waitFor(() => expect(popover()).toBeNull())
+    expect(indicator()).toBeNull()
+    expect(button.getAttribute('aria-label')).not.toContain('new background')
+  })
+
+  it('opens the popover from Show, with focus in it', async () => {
+    const button = await renderClosed()
+    button.focus()
+    act(() => announceBatchEnd(ended('a', 3)))
+    const show = await screen.findByRole('button', { name: 'Show' })
+    // A press moves focus to the button, and the toaster wants to give it back.
+    act(() => show.focus())
+    fireEvent.click(show)
+
+    await waitFor(() => expect(popover()).not.toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(popover()))
+    expect(indicator()).toBeNull()
+  })
+
+  it('adds up the Batches, and marks nothing for one that ends while the popover is open', async () => {
+    const button = await renderClosed()
+    act(() => announceBatchEnd(ended('a', 3)))
+    // The same words, for another Batch.
+    act(() => announceBatchEnd(ended('b', 3)))
+    expect(indicator()!.textContent).toBe('6')
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Show' })).toHaveLength(2))
+
+    fireEvent.click(button)
+    await screen.findByRole('dialog', { name: 'Status' })
+    act(() => announceBatchEnd(ended('c', 4)))
+    await screen.findByText('Batch of 26 ended with 4 failures')
+    fireEvent.keyDown(popover()!, { key: 'Escape' })
+    await waitFor(() => expect(popover()).toBeNull())
+    expect(indicator()).toBeNull()
+  })
+
+  it('leads from Capture Health and from the capture log to the list', async () => {
+    fireEvent.click(await renderClosed())
+    const health = await screen.findByTestId('status-row-health')
+    const list = screen.getByRole('region', { name: 'Background Jobs' })
+    fireEvent.click(within(health).getByRole('button', { name: 'Background Jobs' }))
+    expect(document.activeElement).toBe(list)
+
+    act(() => popover()!.focus())
+    fireEvent.click(screen.getByRole('button', { name: 'Capture log' }))
+    const log = await screen.findByTestId('capture-log')
+    fireEvent.click(within(log).getByRole('button', { name: 'Background Jobs' }))
+    expect(document.activeElement).toBe(list)
+    expect(screen.queryByTestId('capture-log')).toBeNull()
+  })
+})
+
 describe('StatusGroup when the background-capture queue cannot be read', () => {
   it('says so in its name and in the popover, with a Retry', async () => {
     const queueStatus = vi.fn(async (): Promise<RecaptureQueueStatus> => ({

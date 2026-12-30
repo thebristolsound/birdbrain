@@ -71,8 +71,8 @@ export const queryKeys = {
   noteCount: (caseId: string) => ['notes', 'count', caseId] as const,
   notesSearch: (caseId: string, query: string) => ['notes', 'search', caseId, query] as const,
   // Under the note search's prefix, so whatever makes one stale makes the other stale too.
-  pinNoteSearch: (caseId: string, query: string) =>
-    ['notes', 'search', caseId, 'pins', query] as const,
+  pinNoteSearch: (caseId: string, query: string, opening: number) =>
+    ['notes', 'search', caseId, 'pins', query, opening] as const,
   noteReferenceEdges: (caseId: string) => ['notes', 'referenceEdges', caseId] as const,
   captureDeletions: (caseId: string) => ['notes', 'captureDeletions', caseId] as const,
   extractedDataCategories: (caseId: string) => ['extractedData', 'categories', caseId] as const,
@@ -94,6 +94,9 @@ export const queryKeys = {
   storedImage: (caseId: string, id: string) => ['exhibits', 'image', caseId, id] as const,
   storedPdf: (caseId: string, id: string) => ['exhibits', 'pdf', caseId, id] as const,
   storedExif: (caseId: string, id: string) => ['exhibits', 'exif', caseId, id] as const,
+  // A committed attachment read as a tool report (#2299), as `stagingToolReport` is below.
+  exhibitToolReport: (caseId: string, exhibitId: string) =>
+    ['exhibits', 'toolReport', caseId, exhibitId] as const,
   manifestSnapshot: (caseId: string) => ['manifest', 'snapshot', caseId] as const,
   // A pooled file read as a tool report (#2443): one reading per pooled row.
   stagingToolReport: (caseId: string, stagingId: string) =>
@@ -133,6 +136,9 @@ export const queryKeys = {
   waitingJobs: (caseId: string) => ['recaptureQueue', 'waiting', caseId] as const,
   // The status popover's Batches and their rows (#2124), under the same prefix for the same reason.
   backgroundBatches: ['recaptureQueue', 'batches'] as const,
+  // The same list, read when a job ends to see if its Batch has. Apart, so that the read never joins
+  // one of the popover's that began before the end.
+  batchEnds: ['recaptureQueue', 'batchEnds'] as const,
   batchJobsAll: ['recaptureQueue', 'batchJobs'] as const,
   batchJobs: (batchId: string) => ['recaptureQueue', 'batchJobs', batchId] as const,
   vpnStatus: ['egress', 'vpnStatus'] as const,

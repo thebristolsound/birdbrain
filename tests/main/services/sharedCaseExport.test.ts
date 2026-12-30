@@ -34,6 +34,7 @@ import {
   readSharedCaseSnapshot
 } from '@main/services/manifest'
 import { generateReport } from '@main/services/export'
+import { readCommittedReport } from '@main/services/toolReportReading'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import {
   exportCaseArchive,
@@ -801,6 +802,51 @@ describe('Shared Case export, import and fork (#1511)', () => {
     const { earlierDoc } = memberReplicaAfterImport()
     const v = await verifyExhibit(caseId, earlierDoc)
     expect([v.status, v.reason]).toEqual(['verified', undefined])
+  })
+
+  // #2299: opening another member's report previews the bytes that member signed.
+  describe("the read of another member's tool report", () => {
+    const REPORT = readFileSync(
+      join(__dirname, '../../../src/packages/tool-report/tests/fixtures/sherlock-0.16.2.csv'),
+      'utf-8'
+    )
+
+    async function reads(exhibitId: string): Promise<boolean> {
+      const read = await readCommittedReport(caseId, exhibitId)
+      return read.status === 'read' && read.bytes.toString('utf-8') === REPORT
+    }
+
+    it("reads a member's report on the Owner's replica, against the member's chain", async () => {
+      let report = ''
+      ownerReplica(undefined, (peer) => {
+        report = document(peer, PEER, { installationId: PEER_ID, memberCode: 'RP' }, 2, REPORT)
+      })
+      expect(await reads(report)).toBe(true)
+
+      const chain = join(caseDir(), memberChainPath(PEER_ID))
+      const intact = readFileSync(chain, 'utf-8')
+      writeFileSync(chain, intact.replace('statement-2.pdf', 'statement-9.pdf'))
+      expect(await readCommittedReport(caseId, report)).toEqual({
+        status: 'refused',
+        reason: 'unverified'
+      })
+
+      writeFileSync(chain, intact)
+      const [row] = listExhibits(caseId).filter((e) => e.id === report)
+      writeFileSync(join(getStorageRoot(), row.path!), REPORT.replace('fixture', 'altered'))
+      expect(await readCommittedReport(caseId, report)).toEqual({
+        status: 'refused',
+        reason: 'changed'
+      })
+    })
+
+    it("reads the Owner's report on a member's replica", async () => {
+      let report = ''
+      memberReplica((owner) => {
+        report = document(owner, PEER, { installationId: PEER_ID, memberCode: 'CO' }, 2, REPORT)
+      })
+      expect(await reads(report)).toBe(true)
+    })
   })
 
   it("encloses another member's Derived File that its author's chain anchors", async () => {

@@ -1,6 +1,7 @@
 import type {
   BoundTlsAbsence,
   PDF_ABSENCE_REASONS,
+  SCREENSHOT_ABSENCE_REASONS,
   ScrollToLoadOutcome,
   TRANSACTION_RECORD_ABSENCE_REASONS
 } from '@shared/types'
@@ -8,9 +9,9 @@ import type {
 // The wording of each absence reason (#1816), written out here and not read from the model's
 // tables, so a sentence changed in the model fails its test until it is changed here too. The
 // Transaction Record and Bound TLS Details sentences are the accepted drawing's frames 3 and 6,
-// and the PDF's `failed` is frame 2's; the drawing has no frame for the other PDF reasons. Each
-// table is keyed by its whole reason list, so a reason added to the schema fails to typecheck
-// until it has wording.
+// and the PDF's `failed` is frame 2's; the drawing has no frame for the other PDF reasons or for an
+// absent screenshot (#2380). Each table is keyed by its whole reason list, so a reason added to
+// the schema fails to typecheck until it has wording.
 
 export const NOTHING_MISSING_WORDING =
   'Page archive, screenshot, Transaction Record and PDF present.'
@@ -33,6 +34,14 @@ export const PDF_ABSENCE_WORDING: Record<(typeof PDF_ABSENCE_REASONS)[number], s
   'not-taken': 'this build does not take one for this kind of Capture',
   failed: 'the browser failed to render one',
   'not-taken-passive': 'a Capture taken without a click takes none'
+}
+
+export const SCREENSHOT_ABSENCE_WORDING: Record<
+  (typeof SCREENSHOT_ABSENCE_REASONS)[number],
+  string
+> = {
+  failed: 'Birdbrain tried to take one and stored none',
+  'turned-off': 'the Capture screenshots setting was off'
 }
 
 export const BOUND_TLS_ABSENCE_WORDING: Record<BoundTlsAbsence, string> = {

@@ -16,7 +16,6 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { PinNoteSearch } from '@renderer/components/notes/PinNoteSearch'
 import { SearchBar } from '@renderer/components/search/SearchBar'
-import { pinNoteSearchQueryOptions } from '@renderer/lib/api/notes'
 
 const pinNote = (
   id: string,
@@ -318,19 +317,27 @@ describe('its results', () => {
     expect(useAppStore.getState().pinSearch).not.toBeNull()
   })
 
-  it('do not open a row of an earlier search before this one is answered', async () => {
+  it('do not show or open a row of an earlier opening before this one is answered', async () => {
     await search()
     press('Escape')
-    await waitFor(() => expect(screen.queryByTestId('pin-note-search')).toBeNull())
-    // The closed panel's rows leave the cache on a timer of their own, after its last render.
-    const { queryKey } = pinNoteSearchQueryOptions('case1', 'inspection')
-    await waitFor(() => expect(client.getQueryState(queryKey)).toBeUndefined())
+    // Still fading out, so its rows are still in the cache.
+    expect(rows()).toHaveLength(3)
     searchPins.mockReturnValueOnce(new Promise(() => {}))
     act(() => useAppStore.getState().openPinSearch('inspection'))
     expect(field().value).toBe('inspection')
     expect(screen.queryByTestId('pin-note-search-row')).toBeNull()
     press('Enter')
     expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('come from a search of their own when an earlier opening was never answered', async () => {
+    renderSearch()
+    searchPins.mockReturnValueOnce(new Promise(() => {}))
+    act(() => useAppStore.getState().openPinSearch('inspection'))
+    press('Escape')
+    act(() => useAppStore.getState().openPinSearch('inspection'))
+    expect(await screen.findAllByTestId('pin-note-search-row')).toHaveLength(3)
+    expect(searchPins).toHaveBeenCalledTimes(2)
   })
 
   it('show a note whose Capture was deleted, and open the note', async () => {

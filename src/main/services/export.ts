@@ -88,6 +88,7 @@ import {
 import { resolveToolVersion } from '@main/services/toolVersion'
 import {
   buildReportParts,
+  holdsCompanionCapture,
   resolveCaptureEngineFacts,
   resolveLinkSources
 } from '@main/services/reportHtml'
@@ -2035,7 +2036,8 @@ function buildEvidenceZip(
         holdsBackgroundPersona: data.captures.some(({ id }) => {
           const engine = data.captureEngineByCaptureId.get(chainIdOf(id))
           return engine?.chainVerified === true && engine.backgroundPersonaLabel !== undefined
-        })
+        }),
+        holdsCompanionCapture: holdsCompanionCapture(data)
       },
       resolveToolVersion()
     )
@@ -2055,7 +2057,8 @@ function buildEvidenceZip(
         holdsPassiveCapture: data.captures.some(
           ({ id }) =>
             data.captureEngineByCaptureId.get(chainIdOf(id))?.launchedMethod === 'launched-passive'
-        )
+        ),
+        holdsCompanionCapture: holdsCompanionCapture(data)
       }
     )
   )

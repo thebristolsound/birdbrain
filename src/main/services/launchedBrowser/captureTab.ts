@@ -425,8 +425,9 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
 
   // `Page.printToPDF`, last, because printing fires `beforeprint` and starts requests. A print
   // that fails records the PDF absent as `failed`, as the background renderer's does, unless a
-  // new document committed during it, which abandons the whole Capture. A passive Capture prints
-  // nothing in a page the Operator may be reading (spec, "Passive capture").
+  // new document committed or the page's address changed during it, which abandons the whole
+  // Capture. A passive Capture prints nothing in a page the Operator may be reading (spec, "Passive
+  // capture").
   const pdf: PdfOutcome = input.passive
     ? { present: false, reason: 'not-taken-passive' }
     : await printPdf(screenshotRecord.contentHeight, {

@@ -227,8 +227,8 @@ key agree with each other and with the stored pages. It does not show that any e
 these Joints. For this fake alone, any shortfall in recall, gaps, counts, or determinism also fails
 the command, since it can only be a fault of the runner or the key.
 
-Both runs were at commit `cf16a3865`, with `pnpm eval:engine --eval-captures=1000 --engine=key` and
-each variant in turn. Both commands passed. The machine was a shared cloud container with 4 cores:
+Both runs used the code of the pull request that adds this section, before its merge, with
+`pnpm eval:engine --eval-captures=1000 --engine=key` and each variant in turn. Both commands passed. The machine was a shared cloud container with 4 cores:
 Intel Xeon at 2.30 GHz, Linux 6.18.44, Node 24.24.0, Electron 45.8.2, and SQLite 3.54.1. Other work
 ran on it, so the times are rough.
 

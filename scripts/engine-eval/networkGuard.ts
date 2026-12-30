@@ -15,10 +15,10 @@
  * task before it. The command must load this module before any other of its own.
  *
  * It does not see a native module that opens its own socket, an Electron utility process, a child
- * process run with a `Sync` function, a connection opened before this module loads, what Electron
- * asks for between two tasks, or a request started more than `SETTLE_MS` after the last task. It
- * records and does not block. A request that a protocol handler answers inside the app reaches
- * neither interface.
+ * process run with a `Sync` function, a connection opened before this module loads, a request
+ * through Electron between two tasks, even one that a task left on a timer, or a request started
+ * more than `SETTLE_MS` after the last task. It records and does not block. A request that a
+ * protocol handler answers inside the app reaches neither interface.
  *
  * It fails closed: after each task it makes one harmless probe on each interface and throws when
  * a probe is not in the record, so a blind guard never reads as a quiet run.

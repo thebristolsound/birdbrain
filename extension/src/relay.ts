@@ -7,6 +7,7 @@ import {
   RELAY_COMMANDS_MS,
   RELAY_PROOF_HEADER,
   RELAY_ROUTES,
+  RELAY_SCREENSHOT_MS,
   RELAY_WAIT_MS,
   sha256Hex,
   type RelayClose,
@@ -146,7 +147,13 @@ function watchTab(tabId: number) {
     if (!attached) throw left ?? new RelayEnded('failed', 'The tab is no longer attached')
     sent.push(method)
     try {
-      const result = await chrome.debugger.sendCommand({ tabId }, method, params)
+      const answer = chrome.debugger.sendCommand({ tabId }, method, params)
+      const result = await (method === 'Page.captureScreenshot'
+        ? within(RELAY_SCREENSHOT_MS, answer)
+        : answer)
+      if (result === 'time up') {
+        return { id, error: `The browser gave no screenshot within ${RELAY_SCREENSHOT_MS} ms` }
+      }
       guard.answered(method, result)
       return { id, result }
     } catch (err) {

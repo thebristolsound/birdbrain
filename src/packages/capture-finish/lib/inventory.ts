@@ -10,13 +10,16 @@ export type ScreenshotRecord = Omit<
   'present'
 >
 
+// The part of a Capture that took no screenshot and kept the rest, with the reason (schema 8).
+type ScreenshotAbsent = Extract<CaptureInventory['screenshot'], { present: false }>
+
 // The inventory's MHTML part, with the Image Source Pinning counts (ADR-0055).
 export type ImageSourcePinning = CaptureInventory['mhtml']
 
 export interface FinishedParts {
   /** The Image Source Pinning counts the method read, or the zeros of a method that pins none. */
   mhtml: ImageSourcePinning
-  screenshot: ScreenshotRecord
+  screenshot: ScreenshotRecord | ScreenshotAbsent
   transactionRecord: RecordOutcome
   pdf: PdfOutcome
 }
@@ -51,7 +54,7 @@ export function finishFields({
       transactionRecord: transactionRecord.present
         ? transactionRecord.inventory
         : { present: false, reason: transactionRecord.reason },
-      screenshot: { present: true, ...screenshot },
+      screenshot: 'present' in screenshot ? screenshot : { present: true, ...screenshot },
       pdf: pdf.present ? pdf.inventory : { present: false, reason: pdf.reason }
     },
     ...(transactionRecord.present ? { transactionRecord: transactionRecord.warcGz } : {}),

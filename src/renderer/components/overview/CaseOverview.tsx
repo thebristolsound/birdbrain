@@ -16,6 +16,7 @@ import type { LucideIcon } from 'lucide-react'
 import type { MentionTargetType } from '@shared/noteDoc'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { capturesQueryOptions } from '@renderer/lib/api/captures'
+import { exhibitInventoryQueryOptions } from '@renderer/lib/api/exhibits'
 import { selectorMatchCountsQueryOptions, selectorsQueryOptions } from '@renderer/lib/api/selectors'
 import {
   tagCountForCaseQueryOptions,
@@ -26,7 +27,7 @@ import { noteReferenceEdgesQueryOptions, notesQueryOptions } from '@renderer/lib
 import { useLastVisit } from '@renderer/hooks/useLastVisit'
 import { useAppStore } from '@renderer/stores/appStore'
 import { ReadFailed, Skeleton, failedRead, type ReadFailure } from '@renderer/components/ui'
-import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
+import { committedFiles, noteLabel } from '@renderer/components/notes/mention/mentionModel'
 import { ACTIVITY_DAYS, computeOverview } from '@renderer/components/overview/overviewModel'
 import { CaseSubhead } from '@renderer/components/overview/CaseSubhead'
 import { SinceLastVisitBanner } from '@renderer/components/overview/SinceLastVisitBanner'
@@ -129,10 +130,16 @@ export function CaseOverview() {
   // so a list that failed matters once a note mentions something in it.
   const mentions = (type: MentionTargetType) =>
     referenceEdges.some((edge) => edge.targetType === type)
+  // The inventory read checks each file on disk, so it runs only when the map needs a file's name.
+  const inventoryRead = useQuery({
+    ...exhibitInventoryQueryOptions(caseId ?? ''),
+    enabled: !!caseId && mentions('exhibit')
+  })
   const mapFailure = failedRead(
     ['notes', notesRead],
     ['note mentions', edgesRead],
     ...(mentions('capture') ? [['captures', capturesRead] as const] : []),
+    ...(mentions('exhibit') ? [['files', inventoryRead] as const] : []),
     ...(mentions('selector') ? [['selectors', selectorsRead] as const] : []),
     ...(mentions('tag') ? [['tags', tagsRead] as const] : [])
   )
@@ -153,13 +160,16 @@ export function CaseOverview() {
       capture: capturesRead.data
         ? Object.fromEntries(capturesRead.data.map((c) => [c.id, c.title || c.url]))
         : null,
+      exhibit: inventoryRead.data
+        ? Object.fromEntries(committedFiles(inventoryRead.data.rows).map((f) => [f.id, f.name]))
+        : null,
       selector: selectorsRead.data
         ? Object.fromEntries(selectorsRead.data.map((s) => [s.id, s.label || s.pattern]))
         : null,
       tag: tagsRead.data ? Object.fromEntries(tagsRead.data.map((t) => [t.id, t.name])) : null,
       note: Object.fromEntries(notes.map((n) => [n.id, noteLabel(n)]))
     }),
-    [capturesRead.data, selectorsRead.data, tagsRead.data, notes]
+    [capturesRead.data, inventoryRead.data, selectorsRead.data, tagsRead.data, notes]
   )
 
   const openNote = useCallback(

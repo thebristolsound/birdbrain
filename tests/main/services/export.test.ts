@@ -55,6 +55,7 @@ import {
   buildNotesMarkdown,
   noteTravelsWithSelection,
   PIN_NOTE_LEFT_OUT,
+  PIN_NOTE_LEFT_OUT_FILE,
   resolveRequiredReaderSchemaVersion,
   UnconfirmedSelection
 } from '@main/services/export'
@@ -3974,8 +3975,8 @@ describe('export', () => {
         .find(([label]) => label === String(number))
         ?.at(-1)
 
-    async function pinnedImage() {
-      const file = join(tempDir, 'pier.png')
+    async function pinnedImage(name = 'pier.png') {
+      const file = join(tempDir, name)
       writeFileSync(
         file,
         await sharp({
@@ -4194,13 +4195,50 @@ describe('export', () => {
       }
       expect(notesMd).not.toContain('Names the')
       expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
-      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT_FILE)
 
       const withImage = await exported({}, [selected.id, imageId])
       expect(withImage.report).toContain('withheld.png')
       expect(withImage.notesMd).toContain('withheld.png')
       expect(withImage.notesMd).not.toContain('Withheld page')
       expect((await exported({})).notesMd).toContain('Withheld page')
+    })
+
+    // #1192: a file Mention prints the file's name, as a Capture's prints its title.
+    it('keeps back a pin note that mentions a file outside the selection, and says so', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const fileId = await pinnedImage('withheld.png')
+      const toFile = mentionOf(fileId, 'exhibit', 'withheld.png')
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: toFile })
+      const both = JSON.parse(toFile) as { content: unknown[] }
+      both.content.push(...(JSON.parse(mentionOf(other.id)) as typeof both).content)
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: JSON.stringify(both) })
+      createNote({ caseId, captureId: selected.id, title: 'Names the file', bodyDoc: toFile })
+
+      const { notesMd, report } = await exported({}, [selected.id])
+      for (const text of [notesMd, report]) expect(text).not.toContain('withheld.png')
+      expect(notesMd).not.toContain('Names the file')
+      expect(notesMd).toContain('4 notes in the case are not included')
+      expect(noteOfPin(report, 3)).toBe(
+        '(note left out: it mentions a file outside this selection)'
+      )
+      // A Capture is a cause as well, so the text names the Capture.
+      expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+
+      const withFile = await exported({}, [selected.id, fileId])
+      expect(noteOfPin(withFile.report, 3)).toBe('Compare with @withheld.png')
+      expect(noteOfPin(withFile.report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(withFile.notesMd).toContain('Names the file')
+      expect(withFile.notesMd).toContain('Compare with @withheld.png')
+
+      // The export dialog counts by the same rule (#1555): the pin note and the note come in.
+      const counted = (ids: string[]) => getExportPreflight(caseId, ids).contents.noteCount
+      expect(counted([selected.id])).toEqual({ withPins: 2, withoutPins: 1 })
+      expect(counted([selected.id, fileId])).toEqual({ withPins: 4, withoutPins: 2 })
+
+      const whole = await exported({})
+      expect(whole.notesMd).toContain('Names the file')
+      expect(noteOfPin(whole.report, 4)).toContain('withheld.png')
     })
 
     // The read rule of the storage design: a pin whose Note is not there shows its own copy, so the
@@ -5822,9 +5860,9 @@ describe('export', () => {
       expect(notesMd).toContain('3 notes in the case are not included')
     })
 
-    it('reads Capture Mentions to withhold, ignoring other kinds and deleted captures', () => {
-      const selected = new Set(['cap-in', 'cap-also-in'])
-      const inCase = new Set(['cap-in', 'cap-also-in', 'cap-out'])
+    it('reads Capture and file Mentions to withhold, ignoring other kinds and deleted targets', () => {
+      const selected = new Set(['cap-in', 'cap-also-in', 'file-in'])
+      const inCase = new Set(['cap-in', 'cap-also-in', 'cap-out', 'file-in', 'file-out'])
       const note = (bodyDoc?: string): Note => ({
         id: 'n1',
         caseId: 'c1',
@@ -5842,6 +5880,9 @@ describe('export', () => {
       expect(travels(captureMentionDoc('cap-also-in'))).toBe(true)
       expect(travels(captureMentionDoc('cap-out'))).toBe(false)
       expect(travels(captureMentionDoc('cap-deleted'))).toBe(true)
+      expect(travels(captureMentionDoc('file-in', 'File', 'exhibit'))).toBe(true)
+      expect(travels(captureMentionDoc('file-out', 'File', 'exhibit'))).toBe(false)
+      expect(travels(captureMentionDoc('file-deleted', 'File', 'exhibit'))).toBe(true)
       expect(travels(captureMentionDoc('cap-out', 'Tag', 'tag'))).toBe(true)
       expect(
         travels(

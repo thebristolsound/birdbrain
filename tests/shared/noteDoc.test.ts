@@ -138,7 +138,7 @@ const text = (t: string): JSONContent => ({ type: 'text', text: t })
 
 describe('noteDoc mentions', () => {
   it('accepts an inline Mention with valid attrs, for every target type', () => {
-    for (const targetType of ['capture', 'selector', 'tag', 'note']) {
+    for (const targetType of ['capture', 'exhibit', 'selector', 'tag', 'note']) {
       const doc = docWith(text('see '), mention(targetType, 'id-1', 'Label'))
       expect(() => parseNoteDoc(JSON.stringify(doc))).not.toThrow()
     }
@@ -204,6 +204,11 @@ describe('noteDoc mentions', () => {
     expect(extractNoteMentions(JSON.stringify(doc))).toEqual([
       { targetType: 'note', targetId: 'n-1', label: 'other note' }
     ])
+    const file = docWith(text('see '), mention('exhibit', 'e-1', 'ledger.pdf'))
+    expect(extractNoteMentions(JSON.stringify(file))).toEqual([
+      { targetType: 'exhibit', targetId: 'e-1', label: 'ledger.pdf' }
+    ])
+    expect(noteDocToText(file)).toBe('see @ledger.pdf')
     expect(() => extractNoteMentions(JSON.stringify(docWith(mention('bogus', 'x'))))).toThrow(
       /targetType/
     )
@@ -215,7 +220,8 @@ describe('noteDoc mentions', () => {
       mention('capture', 'c-1'),
       mention('tag', 't-1'),
       mention('bogus', 'x-1'),
-      mention('note', 42)
+      mention('note', 42),
+      mention('exhibit', 'e-1')
     )
     const remapped = JSON.parse(
       remapMentionTargetIds(JSON.stringify(doc), (targetType, targetId) =>
@@ -225,6 +231,7 @@ describe('noteDoc mentions', () => {
     const attrs = remapped.content![0].content!.map((n) => n.attrs)
     expect(attrs[0]!.targetId).toBe('id:c-1')
     expect(attrs[1]!.targetId).toBe('tag:t-1')
+    expect(attrs[4]!.targetId).toBe('id:e-1')
     // Off-enum and non-string ids pass through untouched so parseNoteDoc
     // rejects them with its normal message, not a remap-time one.
     expect(attrs[2]!.targetId).toBe('x-1')

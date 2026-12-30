@@ -12,6 +12,7 @@ import {
 } from '@renderer/components/notes/mention/useMentionSources'
 import { rankMentionCandidates } from '@renderer/components/notes/mention/mentionModel'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { INVENTORY, LEDGER_PDF } from '../renderer/dataFixtures'
 
 const capture: Capture = {
   id: 'cap1',
@@ -51,6 +52,9 @@ beforeEach(() => {
   resolver = null
   fakeBridge({
     captures: { list: vi.fn(async () => [capture]) },
+    exhibits: {
+      inventory: vi.fn(async () => ({ caseId: 'case1', rows: [...INVENTORY, LEDGER_PDF] }))
+    },
     notes: { list: vi.fn(async () => []) },
     selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({ s1: 3 })) },
     tags: { list: vi.fn(async () => [tag]), usageCountsForCase: vi.fn(async () => ({ t1: 2 })) }
@@ -65,6 +69,7 @@ describe('useMentionSources', () => {
 
     expect(latest!.loaded).toEqual({
       capture: false,
+      exhibit: false,
       note: false,
       selector: false,
       tag: false
@@ -72,15 +77,18 @@ describe('useMentionSources', () => {
     expect(resolver!('capture', 'cap1').status).toBe('loading')
   })
 
-  it('gathers all six list queries into one shape the ranker reads', async () => {
+  it('gathers all seven list queries into one shape the ranker reads', async () => {
     render(<Probe />, { wrapper: Wrapper })
 
     await waitFor(() => expect(latest!.loaded.capture).toBe(true))
     await waitFor(() => expect(latest!.loaded.tag).toBe(true))
+    await waitFor(() => expect(latest!.loaded.exhibit).toBe(true))
 
     expect(latest!.sources.captures).toEqual([capture])
     expect(latest!.sources.tags).toEqual([tag])
     expect(latest!.sources.tagUsage).toEqual({ t1: 2 })
+    // Of the inventory, the committed files alone.
+    expect(latest!.sources.files).toEqual([LEDGER_PDF])
     expect(latest!.sources.selectorMatchCounts).toEqual({ s1: 3 })
   })
 
@@ -99,6 +107,19 @@ describe('useMentionSources', () => {
     expect(rows.map((r) => r.targetId)).toEqual(['cap1'])
   })
 
+  it('calls no file missing when the inventory could not be read', async () => {
+    const inventory = vi.fn(async () => {
+      throw new Error('database is locked')
+    })
+    ;(window.birdbrain.exhibits as unknown as Record<string, unknown>).inventory = inventory
+    render(<Probe />, { wrapper: Wrapper })
+
+    await waitFor(() => expect(latest!.loaded.capture).toBe(true))
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(inventory).toHaveBeenCalled()
+    expect(resolver!('exhibit', 'gone').status).toBe('loading')
+  })
+
   it('resolves a live target and reports a deleted one as missing', async () => {
     render(<Probe />, { wrapper: Wrapper })
 
@@ -106,6 +127,8 @@ describe('useMentionSources', () => {
 
     expect(resolver!('capture', 'cap1').label).toBe('Nightjar thread')
     expect(resolver!('capture', 'gone').status).toBe('missing')
+    await waitFor(() => expect(resolver!('exhibit', 'file-a').status).toBe('resolved'))
+    expect(resolver!('exhibit', 'gone').status).toBe('missing')
     expect(resolver!('tag', 't1')).toEqual({
       status: 'resolved',
       label: 'suspect',

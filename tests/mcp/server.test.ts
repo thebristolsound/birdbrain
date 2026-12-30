@@ -392,22 +392,37 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
   })
 
   it('reads Notes, their mentions and backlinks', async () => {
-    const { caseId, captureId, noteId } = fixture
+    const { caseId, captureId, noteId, document } = fixture
     const notes = await data<Array<Record<string, unknown>>>('list_notes', { caseId })
-    expect(notes).toEqual([expect.objectContaining({ id: noteId, body: 'Seen on @Page' })])
+    expect(notes).toEqual([
+      expect.objectContaining({ id: noteId, body: 'Seen on @Page and in @old.pdf' })
+    ])
     expect(notes[0]).not.toHaveProperty('bodyDoc')
 
     expect(await data('get_note', { noteId })).toMatchObject({
       tags: [],
-      references: [expect.objectContaining({ targetType: 'capture', targetId: captureId })]
+      references: [
+        expect.objectContaining({ targetType: 'capture', targetId: captureId }),
+        // Named by the file's own name, not the label the note stored.
+        expect.objectContaining({
+          targetType: 'exhibit',
+          targetId: document.id,
+          label: 'statement.pdf',
+          resolved: true
+        })
+      ]
     })
     expect((await call('get_note', { noteId: 'nope' })).isError).toBe(true)
     expect(await data('search_notes', { caseId, query: 'Seen' })).toHaveLength(1)
     expect(
       await data('note_backlinks', { caseId, targetType: 'capture', targetId: captureId })
     ).toEqual([expect.objectContaining({ noteId })])
+    expect(
+      await data('note_backlinks', { caseId, targetType: 'exhibit', targetId: document.id })
+    ).toEqual([expect.objectContaining({ noteId })])
     expect(await data('note_graph', { caseId })).toEqual([
-      expect.objectContaining({ noteId, targetId: captureId })
+      expect.objectContaining({ noteId, targetId: captureId }),
+      expect.objectContaining({ noteId, targetId: document.id })
     ])
   })
 

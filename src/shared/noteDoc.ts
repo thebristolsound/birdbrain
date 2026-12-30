@@ -20,7 +20,8 @@ import {
 import { Node, type Schema } from '@tiptap/pm/model'
 import { StarterKit } from '@tiptap/starter-kit'
 
-export const MENTION_TARGET_TYPES = ['capture', 'selector', 'tag', 'note'] as const
+// `exhibit` is a committed file: an Exhibit of any kind but `capture`, which has its own type (#1192).
+export const MENTION_TARGET_TYPES = ['capture', 'exhibit', 'selector', 'tag', 'note'] as const
 export type MentionTargetType = (typeof MENTION_TARGET_TYPES)[number]
 
 export const MENTION_SIGILS = ['@', '#'] as const
@@ -37,6 +38,7 @@ export type MentionSigil = (typeof MENTION_SIGILS)[number]
  */
 export const MENTION_SIGIL: Record<MentionTargetType, MentionSigil> = {
   capture: '@',
+  exhibit: '@',
   note: '@',
   selector: '#',
   tag: '#'
@@ -66,7 +68,7 @@ function mentionText(attrs: Record<string, unknown>): string {
 }
 
 /**
- * A typed inline reference to a Capture, Selector, Tag, or another Note.
+ * A typed inline reference to a Capture, a committed file, a Selector, a Tag, or another Note.
  * Identity is (targetType, targetId) — never the label, which is only a
  * display cache captured at insertion time; the referenced row may be renamed
  * or deleted without changing what the Mention points at.

@@ -18,6 +18,7 @@ import {
 import { PEEK_WIDTH, peekPosition } from '@renderer/components/notes/mention/MentionPeekCard'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { INVENTORY, LEDGER_PDF } from '../renderer/dataFixtures'
 
 const capture: Capture = {
   id: 'cap1',
@@ -60,6 +61,9 @@ function stubLists(
 ) {
   fakeBridge({
     captures: { list: vi.fn(async () => captures) },
+    exhibits: {
+      inventory: vi.fn(async () => ({ caseId: 'case1', rows: [...INVENTORY, LEDGER_PDF] }))
+    },
     notes: { list: vi.fn(async () => notes) },
     selectors: { list: vi.fn(async () => selectors), matchCounts: vi.fn(async () => ({})) },
     tags: { list: vi.fn(async () => tags), usageCountsForCase: vi.fn(async () => ({})) }
@@ -326,6 +330,27 @@ describe('the Mention node view', () => {
       { wrapper: Wrapper }
     )
     expect(container.textContent).toBe('#selector')
+  })
+
+  it('opens the Data screen on the file a chip names, and says what kind of file it is', async () => {
+    const Chip = createMentionNodeView('case1')
+    const attrs = { targetType: 'exhibit', targetId: 'file-a', label: 'old name.pdf' }
+    render(<Chip {...nodeProps(attrs)} />, { wrapper: Wrapper })
+    const chip = await screen.findByText('@3 · ledger.pdf')
+
+    fireEvent.mouseEnter(chip)
+    expect(screen.getByTestId('mention-peek').getAttribute('aria-label')).toBe('file preview')
+    expect(screen.getByTestId('mention-peek-meta').textContent).toBe('file · document')
+
+    fireEvent.click(chip)
+    expect(useAppStore.getState().fileRequest).toBe('file-a')
+    // Its editor is for a request of its own.
+    expect(useAppStore.getState().imageRequest).toBeNull()
+    expect(navigateSpy).toHaveBeenCalledWith({
+      to: '/cases/$caseId/data',
+      params: { caseId: 'case1' }
+    })
+    useAppStore.getState().takeFileRequest()
   })
 
   it('opens the target from the keyboard, not only from a click', async () => {

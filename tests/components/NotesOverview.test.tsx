@@ -18,6 +18,7 @@ import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFo
 import { NOTE_COMPOSER_EVENT, openNoteComposer } from '@renderer/components/onboarding/tourEffects'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { LEDGER_PDF } from '../renderer/dataFixtures'
 import { stubResizeObserver } from './resizeObserverStub'
 
 const makeNote = (id: string, title: string, extra: Partial<Note> = {}): Note => ({
@@ -94,6 +95,9 @@ beforeEach(() => {
       list: vi.fn(async () => [...captures]),
       get: vi.fn(async (id: string) => heldElsewhere.find((c) => c.id === id)),
       getThumbnail: vi.fn(async () => 'thumb')
+    },
+    exhibits: {
+      inventory: vi.fn(async () => ({ caseId: 'case-1', rows: [LEDGER_PDF] }))
     },
     selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
     tags: {
@@ -358,6 +362,35 @@ describe('Notes workspace', () => {
     fireEvent.click(screen.getByText('Cancel'))
     const blocker = mocks.blocker.mock.calls.at(-1)![0]
     expect(await blocker.shouldBlockFn()).toBe(false)
+  })
+
+  it('opens a mentioned file on the Data screen from the context links', async () => {
+    const mention = (targetId: string, label: string) => ({
+      type: 'mention',
+      attrs: { targetType: 'exhibit', targetId, label }
+    })
+    const bodyDoc = JSON.stringify({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [mention('file-a', 'old.pdf'), mention('gone', 'cut.pdf')] }
+      ]
+    })
+    notes = [makeNote('a', 'First', { bodyDoc })]
+    renderNotes()
+    const rail = within(await screen.findByLabelText('Note context'))
+    const link = await rail.findByRole('button', { name: '3 · ledger.pdf · file' })
+    const gone = rail.getByRole('button', { name: 'cut.pdf · Deleted' }) as HTMLButtonElement
+    expect(gone.disabled).toBe(true)
+
+    fireEvent.click(link)
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/cases/$caseId/data',
+        params: { caseId: 'case-1' }
+      })
+    )
+    expect(useAppStore.getState().fileRequest).toBe('file-a')
+    useAppStore.getState().takeFileRequest()
   })
 
   it('shows retry controls for list and search failures', async () => {

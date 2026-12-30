@@ -209,7 +209,11 @@ import type {
 // 18 since annotations on image Exhibits (#2552, schema v49): data.json carries
 // `exhibitAnnotations` and `exhibitAnnotationPins`. A Birdbrain from before them
 // drops both keys without a word, so the gate refuses and asks for an update.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 18
+// 19 since a note can mention a committed file (#1192): a note's body_doc may
+// carry a Mention of type `exhibit`. A Birdbrain from before it rejects the
+// type in parseNoteDoc and abandons the import with a schema error, as at 3, so
+// the gate refuses and asks for an update.
+export const CASE_ARCHIVE_SCHEMA_VERSION = 19
 
 export interface CaseArchiveData {
   case: Record<string, unknown>
@@ -1380,6 +1384,9 @@ function insertImportedRows(
     new Set(tables.flatMap((rows) => rows.map((row) => row.id)))
   const carriedIds = {
     capture: idsOf(data.captures),
+    // The rows, not the files in the zip: a file whose bytes were gone at export still travels as
+    // its row (#1192).
+    exhibit: idsOf(data.exhibits ?? []),
     selector: idsOf(data.selectors),
     // A pin's Note has the pin's id, and writeImportedPinNotes writes the ones the archive lacks.
     note: idsOf(data.notes, data.annotationPins, data.exhibitAnnotationPins ?? [])

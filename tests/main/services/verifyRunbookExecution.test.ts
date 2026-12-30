@@ -1975,7 +1975,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'fail',
       steps: [6],
       says: ['no enclosed file holds those bytes'],
-      binaryFails: { name: 'capture', reason: 'swapped token' }
+      binaryFails: {
+        name: 'capture',
+        reason: 'timestamp token does not match the signed manifest'
+      }
     },
     noBindingTokenRow(
       'an exhibit whose only signed token attests another digest',

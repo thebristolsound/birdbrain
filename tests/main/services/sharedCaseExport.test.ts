@@ -1754,7 +1754,9 @@ describe('Shared Case export, import and fork (#1511)', () => {
         script: 'fail',
         scriptSteps: [6]
       })
-      expect(binaryFailures.map(({ reason }) => reason).join('\n')).toContain('swapped token')
+      expect(binaryFailures.map(({ reason }) => reason).join('\n')).toContain(
+        'timestamp token does not match the signed manifest'
+      )
       expect(scriptOutput).toContain('no enclosed file holds those bytes')
       expect(handReadings(exported).map(({ verdict }) => verdict)).toEqual(['pass', 'pass'])
     })

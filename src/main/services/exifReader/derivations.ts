@@ -28,8 +28,8 @@ const DERIVATION = 'exif'
 const FORMAT_VERSION = 1
 
 const LEAVES_OUT =
-  'every other EXIF field, every EXIF block and TIFF page but the one read, ' +
-  'text after a null byte, XMP, IPTC'
+  'every other EXIF field, the same fields in any other table (such as one for a thumbnail) or ' +
+  'EXIF block or TIFF page, text after a null byte, XMP, IPTC'
 
 /** The output to sign, why there is none, or null for an image that states none of the fields. */
 type Made = DerivedOutput | DerivationRefusal | null

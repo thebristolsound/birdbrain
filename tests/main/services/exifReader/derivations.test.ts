@@ -33,7 +33,16 @@ import * as verify from '@shared/verify'
 import type { ExifReading } from '../../../../src/packages/image-exif/types'
 import { fakeExifFork } from '../../../helpers/inProcessExifReader'
 import { HAS_JQ } from '../../../helpers/jq'
-import { jpegWith, makeExif, PHOTO, pngWith, TAG, tiffWith } from '../../../helpers/makeExif'
+import {
+  jpegWith,
+  makeExif,
+  PHOTO,
+  pngWith,
+  TAG,
+  tiffWith,
+  webpWith,
+  type ExifTables
+} from '../../../helpers/makeExif'
 import { sha256 } from '../../../helpers/makePdf'
 import { HAS_OPENSSL } from '../../../helpers/openssl'
 import { HAS_VERIFIER_BINARY, VERIFIER_BINARY_PATH } from '../../../helpers/verifierBinary'
@@ -96,7 +105,7 @@ const PARAMETERS = {
   fieldsRead:
     'Make, Model, DateTimeOriginal, OffsetTimeOriginal, GPSLatitudeRef, GPSLatitude, GPSLongitudeRef, GPSLongitude',
   leavesOut:
-    'every other EXIF field, every EXIF block and TIFF page but the one read, text after a null byte, XMP, IPTC',
+    'every other EXIF field, the same fields in any other table (such as one for a thumbnail) or EXIF block or TIFF page, text after a null byte, XMP, IPTC',
   encoding: 'UTF-8'
 }
 
@@ -289,6 +298,34 @@ describe('recordExifDerivations (#47)', () => {
       derivationParameters: { ...PARAMETERS, tiffPage: 2 },
       outputHash: EXIF_SHA256
     })
+  })
+
+  // `leavesOut` says that these fields are not taken from any other table, block or page.
+  const other: ExifTables = {
+    image: { [TAG.make]: 'Other', [TAG.model]: 'Two' },
+    photo: { [TAG.taken]: '2020:01:01 00:00:00', [TAG.offset]: '-05:00' },
+    gps: { ...PHOTO.gps, [TAG.latitudeRef]: 'S' }
+  }
+  const withThumbnail = tiffWith([PHOTO, other])
+  it.each<[string, Buffer, object?]>([
+    ['the thumbnail table of a JPEG', jpegWith(withThumbnail)],
+    ['the thumbnail table of a PNG', pngWith(withThumbnail)],
+    ['the thumbnail table of a WebP', webpWith(withThumbnail)],
+    ['a later page of a TIFF', withThumbnail, { tiffPage: 1 }],
+    [
+      'the table for EXIF data, where no camera belongs',
+      jpegWith(makeExif({ ...PHOTO, photo: { ...other.image, ...PHOTO.photo } }))
+    ],
+    [
+      'the second EXIF block of a JPEG',
+      // Without the 14 bytes of the first one's picture, which ends the search for a block.
+      Buffer.concat([IMAGE.subarray(0, -14), jpegWith(makeExif(other)).subarray(2)])
+    ]
+  ])('signs the first values when others are in %s', async (_name, bytes, page = {}) => {
+    expect(await derivationsOf(await commit([bytes]))).toEqual(RECORDED)
+    expect(entries('derivation')).toMatchObject([
+      { derivationParameters: { ...PARAMETERS, ...page }, outputHash: EXIF_SHA256 }
+    ])
   })
 
   it.each([

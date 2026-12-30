@@ -802,6 +802,31 @@ describe('report.html capture engine fields', () => {
   })
 })
 
+// The Shared Case walk over an empty local chain and one member's accepted entries, with another
+// member's chain refused.
+const walkAccepting = (accepted: ManifestEntry[]): SharedCaseVerifyResult => ({
+  valid: false,
+  outcome: 'chain-broken',
+  findings: [{ outcome: 'chain-broken', installationId: 'member-refused', reason: 'broken' }],
+  owner: {
+    valid: true,
+    trustedTimes: new Map(),
+    captureHashesByIndex: new Map(),
+    captureEntriesByIndex: new Map(),
+    anchoring: chainAnchorsFromEntries([])
+  },
+  memberChains: new Map(),
+  members: [],
+  citations: new Map(),
+  exclusions: [],
+  lineage: [],
+  entries: new Map([
+    ['local', []],
+    ['member-accepted', accepted]
+  ]),
+  localInstallationId: 'local'
+})
+
 // The export's read of the chain: the fields are quoted only when the chain
 // verifies over the same snapshot they are read from (resolveExportCaptureEngine).
 describe('report.html capture engine fields over a chain that does not verify', () => {
@@ -854,31 +879,9 @@ describe('report.html capture engine fields over a chain that does not verify', 
   it("quotes an accepted member's fields and states nothing for a refused member's", () => {
     writeFileSync(join(dir, 'manifest.jsonl'), buildSignedChain([]).join('\n'), 'utf-8')
     const accepted = signedEntries([engineCaptureEntry()]) as ManifestEntry[]
-    const verification: SharedCaseVerifyResult = {
-      valid: false,
-      outcome: 'chain-broken',
-      findings: [{ outcome: 'chain-broken', installationId: 'member-refused', reason: 'broken' }],
-      owner: {
-        valid: true,
-        trustedTimes: new Map(),
-        captureHashesByIndex: new Map(),
-        captureEntriesByIndex: new Map(),
-        anchoring: chainAnchorsFromEntries([])
-      },
-      memberChains: new Map(),
-      members: [],
-      citations: new Map(),
-      exclusions: [],
-      lineage: [],
-      entries: new Map([
-        ['local', []],
-        ['member-accepted', accepted]
-      ]),
-      localInstallationId: 'local'
-    }
     const engine = resolveExportCaptureEngine(readManifestSnapshot(dir), {
       chains: [],
-      verification
+      verification: walkAccepting(accepted)
     })
     const refused = capture({ id: 'refused-member-capture' })
     const html = buildHtmlReport(
@@ -890,6 +893,59 @@ describe('report.html capture engine fields over a chain that does not verify', 
     expect(engine.has(refused.id)).toBe(false)
     expect(html.match(/Artifact inventory/g)).toHaveLength(1)
     expect(html).not.toContain('Capture engine fields not reported')
+  })
+
+  // A member can duplicate another member's Capture, and the copy's entry is on the copying
+  // member's own chain.
+  describe("a copy of another member's launched Capture", () => {
+    const LAUNCHED = engineFields({ inventory: LAUNCHED_INVENTORY })
+    const original = engineCaptureEntry(
+      { ...LAUNCHED, method: 'launched', captureId: 'original' },
+      7
+    )
+    const copy = engineCaptureEntry(
+      {
+        ...LAUNCHED,
+        method: 'duplicate',
+        duplicateOfCaptureId: 'original',
+        duplicatedAt: '2026-10-31T12:30:00.000Z'
+      },
+      7
+    )
+
+    function engineOver(
+      localLines: string[],
+      member: Record<string, unknown>
+    ): ReturnType<typeof resolveExportCaptureEngine> {
+      writeFileSync(join(dir, 'manifest.jsonl'), localLines.join('\n'), 'utf-8')
+      return resolveExportCaptureEngine(readManifestSnapshot(dir), {
+        chains: [],
+        verification: walkAccepting(signedEntries([member]) as ManifestEntry[])
+      })
+    }
+
+    it('reads the browser from the original, in either direction', () => {
+      for (const [local, member] of [
+        [copy, original],
+        [original, copy]
+      ]) {
+        const engine = engineOver(buildSignedChain([local]), member)
+        expect(engine.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBe(true)
+      }
+    })
+
+    // The member's own chain verifies, so its copy is quoted, but not with a method from a local
+    // entry that did not verify.
+    it('reads no browser from an original on a local chain that does not verify', () => {
+      const [line] = buildSignedChain([original])
+      const tampered = { ...JSON.parse(line), url: 'https://edited.example.com/' }
+      const engine = engineOver([JSON.stringify(tampered)], copy)
+
+      expect(engine.get('original')?.chainVerified).toBe(false)
+      expect(engine.get(ENGINE_CAPTURE_ID)?.chainVerified).toBe(true)
+      expect(engine.get(ENGINE_CAPTURE_ID)?.facts.inventory).toBeDefined()
+      expect(engine.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
+    })
   })
 })
 

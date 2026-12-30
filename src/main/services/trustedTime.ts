@@ -74,6 +74,12 @@ function chainOf(key: string, author: string): boolean {
 // local stamp is shown ahead of it. When the row names no other member, or the
 // author's chain holds no valid stamp, walk order picks among the other
 // chains, and one that records the hash can still supply a forged token.
+// A Duplicate observed nothing, so its entry does not make its bytes this
+// installation's own Content: a copy of another member's Capture does not hide
+// that Capture's stamp. The copy's own row names no other member, so the copy
+// is not matched to the source's author: where a further member also stamped
+// those bytes, it can show that member's stamp. A copy of this installation's
+// Capture has the source's entry beside it on the local chain.
 // `contentHash` narrows the read to one hash, skipping the walk for own Content.
 function trustedTimeEntries(
   caseDir: string,
@@ -81,7 +87,7 @@ function trustedTimeEntries(
   contentHash?: string
 ): Record<string, unknown>[] {
   const manifest = readManifestSnapshot(caseDir)
-  const own = recordedContentHashes(manifest.entries)
+  const own = recordedContentHashes(manifest.entries.filter((e) => e.method !== 'duplicate'))
   if (contentHash !== undefined && own.has(contentHash)) return manifest.entries
   const verification = sharedCaseVerification(caseDir, manifest)
   if (!verification) return manifest.entries

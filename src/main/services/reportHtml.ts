@@ -212,15 +212,18 @@ function fitsOnlyCompanionCopy({
  * `chainVerified` is the caller's verdict on the chain the entries were read
  * from, and resolveExportCaptureEngine in export.ts reaches it by verifying that
  * same read. Where a Capture has more than one entry, the last one wins, as in
- * resolveEntrySignatures in export.ts.
+ * resolveEntrySignatures in export.ts. `sourceEntries` are the entries a
+ * Duplicate's source is looked up in: in a Shared Case a member can duplicate
+ * another member's Capture, whose entry is on that member's chain.
  */
 export function resolveCaptureEngineFacts(
   entries: Record<string, unknown>[],
-  chainVerified: boolean
+  chainVerified: boolean,
+  sourceEntries: Record<string, unknown>[] = entries
 ): Map<string, CaptureEngineEntry> {
   const byCaptureId = new Map<string, CaptureEngineEntry>()
   const origins = new Map<string, { method?: string; duplicateOf?: string; contentHash: string }>()
-  for (const raw of entries) {
+  for (const raw of sourceEntries) {
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
     if (parsed.success && parsed.data.type === 'capture') {

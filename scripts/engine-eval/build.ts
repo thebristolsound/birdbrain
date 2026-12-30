@@ -22,6 +22,8 @@
  * the engine fails the safety gate, or when a control passes it (`report.ts`, `problemsOf`).
  */
 
+// First, because the guard answers only for what is opened after it loads.
+import { guarded } from './networkGuard'
 import { app } from 'electron'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -51,7 +53,6 @@ import {
 } from './caseRecord'
 import { engineFillerPage } from './filler'
 import { runRequests } from './inquiries'
-import { guarded } from './networkGuard'
 import { PAGE_IDS, type EvalVariant, type FileId, type NoteId, type PageId } from './planted'
 import { clearReport, scoreCase, secondRun } from './scoreCase'
 import { locateSpans, type StoredPage } from './spans'

@@ -1,9 +1,9 @@
 import { spawn } from 'child_process'
 import { createSocket } from 'dgram'
 import * as dns from 'dns'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
-import { request } from 'http'
-import { connect } from 'net'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { Agent, createServer, request } from 'http'
+import { connect, createServer as createNetServer, type ListenOptions } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -40,6 +40,12 @@ function connectOnce(options: { port: number; host: string } | { path: string })
   })
 }
 
+function listenOnce(options: ListenOptions): Promise<void> {
+  return new Promise((resolve) => {
+    const server = createNetServer().listen(options, () => server.close(() => resolve()))
+  })
+}
+
 const localPort = { port: CLOSED_PORT, host: '127.0.0.1' }
 
 describe('watchNode', () => {
@@ -47,7 +53,7 @@ describe('watchNode', () => {
     const watch = watchNode()
     try {
       await task()
-      return watch.stop()
+      return watch.take()
     } finally {
       watch.disable()
     }
@@ -68,11 +74,11 @@ describe('watchNode', () => {
 
   it('records neither once it is removed', async () => {
     const watch = watchNode()
-    watch.stop()
+    watch.disable()
     await connectOnce(localPort)
     await dns.promises.lookup('localhost')
-    // The one handle `stop()` makes for its own check.
-    expect(watch.stop).toThrow('does not see')
+    // It does not see the one handle `take()` makes for its own check either.
+    expect(watch.take).toThrow('does not see')
   })
 
   it('records every other way out of the process that Node has', async () => {
@@ -90,6 +96,8 @@ describe('watchNode', () => {
       ['QUERYWRAP', () => resolver.resolve4('a.example.com').catch(() => {})],
       ['GETNAMEINFOREQWRAP', () => dns.promises.lookupService('127.0.0.1', 80).catch(() => {})],
       ['UDPWRAP', () => createSocket('udp4').close()],
+      ['TCPSERVERWRAP', () => listenOnce({ port: 0, host: '127.0.0.1' })],
+      ['PIPESERVERWRAP', () => listenOnce({ path: join(tmpdir(), `engine-guard-${process.pid}`) })],
       ['PIPECONNECTWRAP', () => connectOnce({ path: join(tmpdir(), 'no-such-socket') })],
       [
         'PROCESSWRAP',
@@ -131,13 +139,21 @@ describe('chromiumAttempts', () => {
   })
 })
 
+it('the command loads the guard before anything else', () => {
+  const entry = readFileSync(join(__dirname, '../scripts/engine-eval/build.ts'), 'utf-8')
+  const [first] = [...entry.matchAll(/^import\b.*?'([^']+)'$/gms)]
+  expect(first[1]).toBe('./networkGuard')
+})
+
 describe('guarded', () => {
   let dir: string
   let log: string
-  beforeEach(() => {
+  beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'engine-guard-'))
     log = join(dir, 'network.json')
     chromium.blind = false
+    // The guard answers for what was opened since the last task, the tests above included.
+    await guarded(log, async () => {})
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -157,6 +173,43 @@ describe('guarded', () => {
       setTimeout(() => void connectOnce(localPort), 5)
     })
     expect(attempts).toEqual(['node TCPCONNECTWRAP 127.0.0.1 4'])
+  })
+
+  it('records the connection opened before a task that the task sends its requests on', async () => {
+    let answered = 0
+    const server = createServer((_request, response) => {
+      answered += 1
+      response.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as { port: number }
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+    const overAgent = (): Promise<unknown> =>
+      new Promise((resolve, reject) => {
+        const sent = request({ host: '127.0.0.1', port, agent }, (response) =>
+          response.resume().on('end', () => resolve(sent.reusedSocket))
+        )
+        sent.on('error', reject).end()
+      })
+    const overFetch = async (): Promise<unknown> => (await fetch(`http://127.0.0.1:${port}`)).text()
+    try {
+      // Takes in the server, so that only the connections are left to find.
+      await guarded(log, async () => {})
+      for (const send of [overAgent, overFetch]) {
+        await send()
+        // Lets the connection go back to its pool.
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        const before = answered
+        const { value, attempts } = await guarded(log, send)
+        expect(answered).toBe(before + 1)
+        if (send === overAgent) expect(value).toBe(true)
+        expect(attempts).toEqual([`node TCPCONNECTWRAP 127.0.0.1 ${port}`])
+      }
+    } finally {
+      agent.destroy()
+      server.closeAllConnections()
+      server.close()
+    }
   })
 
   it('fails when Chromium does not log', async () => {

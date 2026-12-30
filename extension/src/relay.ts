@@ -5,9 +5,10 @@ import {
   proveRelay,
   RELAY_CLOSE_REASONS,
   RELAY_COMMANDS_MS,
+  RELAY_OPTIONAL_COMMANDS,
+  RELAY_OPTIONAL_MS,
   RELAY_PROOF_HEADER,
   RELAY_ROUTES,
-  RELAY_SCREENSHOT_MS,
   RELAY_WAIT_MS,
   sha256Hex,
   type RelayClose,
@@ -148,11 +149,11 @@ function watchTab(tabId: number) {
     sent.push(method)
     try {
       const answer = chrome.debugger.sendCommand({ tabId }, method, params)
-      const result = await (method === 'Page.captureScreenshot'
-        ? within(RELAY_SCREENSHOT_MS, answer)
+      const result = await (RELAY_OPTIONAL_COMMANDS.includes(method)
+        ? within(RELAY_OPTIONAL_MS, answer)
         : answer)
       if (result === 'time up') {
-        return { id, error: `The browser gave no screenshot within ${RELAY_SCREENSHOT_MS} ms` }
+        return { id, error: `The browser took over ${RELAY_OPTIONAL_MS} ms for ${method}` }
       }
       guard.answered(method, result)
       return { id, result }

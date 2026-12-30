@@ -111,8 +111,9 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  * Takes one Capture of the tab. Rejects when the Capture is abandoned, and then nothing of it may
  * be stored: the tab left the page or its address changed (`CaptureAbandoned`), a Birdbrain node was
  * on the page (`BIRDBRAIN_UI_ON_PAGE`), the tab shows the browser's PDF viewer
- * (`PDF_NOT_CAPTURED`), or Scroll-to-load, the MHTML or the page text failed. A screenshot or a PDF
- * that fails is absent from what it returns, and the inventory says so.
+ * (`PDF_NOT_CAPTURED`), Scroll-to-load, the MHTML or the page text failed, or the page did not answer
+ * within a turn's limit, which ends the session. A screenshot or a PDF that fails, or that takes
+ * longer than `RELAY_OPTIONAL_MS`, is absent from what it returns, and the inventory says so.
  */
 export async function captureThroughCompanion(
   input: CompanionCaptureInput

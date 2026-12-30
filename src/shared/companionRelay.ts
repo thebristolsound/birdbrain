@@ -19,8 +19,14 @@ export const RELAY_PROOF_HEADER = 'X-Birdbrain-Proof'
 /** How long the Companion gives the browser to answer the commands of one turn. */
 export const RELAY_COMMANDS_MS = 20_000
 /** How long the browser gets for a screenshot, which can be slow or never come for a tab that is not
- *  in view. Shorter, so that the turn goes on and the Capture keeps everything else. */
-export const RELAY_SCREENSHOT_MS = 15_000
+ *  in view, and for a PDF, which waits on every frame of the page. Shorter, so that the turn goes on
+ *  and the Capture keeps everything else. */
+export const RELAY_OPTIONAL_MS = 15_000
+/** The commands with that limit: those a Capture can do without. */
+export const RELAY_OPTIONAL_COMMANDS: readonly string[] = [
+  'Page.captureScreenshot',
+  'Page.printToPDF'
+] satisfies RelayMethod[]
 /** How long each side waits for the other's next message. Longer, so a slow tab is told as one. */
 export const RELAY_WAIT_MS = 30_000
 

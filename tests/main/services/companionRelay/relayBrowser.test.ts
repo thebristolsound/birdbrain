@@ -1,7 +1,8 @@
 // @vitest-environment node
 // Relay sessions in the pinned Chrome for Testing, with the built Companion loaded, against the
-// real Capture Server (#2379), and the capture engine over them (#2380). `pnpm build:extension` has to have run. The Companion knows one
-// address, so this suite takes the app's own port and fails when a running Birdbrain holds it.
+// real Capture Server (#2379), and the capture engine over them (#2380). `pnpm build:extension` has
+// to have run. The Companion knows one address, so this suite takes the app's own port and fails
+// when a running Birdbrain holds it.
 //
 // Run it with `pnpm test:real-browser <this file>`. It clicks and types with xdotool, because the
 // debugging bar and the developer tools are the browser's own and no page can reach them.
@@ -32,7 +33,12 @@ import { createSessionService } from '@main/services/session'
 import { initSettings } from '@main/services/settings'
 import { initStorage } from '@main/services/storage'
 import { CAPTURE_SERVER_PORT, COMPANION_EXTENSION_ID } from '@shared/constants'
-import { RELAY_SCREENSHOT_MS, type RelayCommand, type RelayResult } from '@shared/companionRelay'
+import {
+  RELAY_COMMANDS_MS,
+  RELAY_OPTIONAL_MS,
+  type RelayCommand,
+  type RelayResult
+} from '@shared/companionRelay'
 import { scriptedApp, type ScriptedTurn } from '../../../helpers/companionRelay'
 import {
   NEVER_SENT,
@@ -179,13 +185,21 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
       CAPTURE_SERVER_PORT
     )
 
-    site = createServer(({ url: path }, response) => {
-      response.setHeader('Content-Type', path === '/list.pdf' ? 'application/pdf' : 'text/html')
+    site = createServer(({ url: path, headers: { host } }, response) => {
+      const image = path?.startsWith('/slow.png')
+      response.setHeader(
+        'Content-Type',
+        path === '/list.pdf' ? 'application/pdf' : image ? 'image/png' : 'text/html'
+      )
       if (path === '/list.pdf') response.end(PDF)
       else if (path === '/long') response.end(LONG_PAGE)
       else if (path === '/growing') response.end(GROWING_PAGE)
-      else if (path?.startsWith('/slow.png')) setTimeout(() => response.end(PIXEL), 600)
-      else response.end(`<title>${TITLE}</title><h1>${TITLE}</h1>`)
+      else if (path === '/framed') {
+        const other = host!.replace('127.0.0.1', 'localhost')
+        response.end(`<title>${TITLE}</title><p>Deck</p><iframe src="//${other}/crew"></iframe>`)
+      } else if (image) {
+        setTimeout(() => response.end(PIXEL), 600)
+      } else response.end(`<title>${TITLE}</title><h1>${TITLE}</h1>`)
     })
     await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
     url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/crew`
@@ -572,13 +586,37 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
           }
           // The browser resizes the page to take the picture.
           window.addEventListener('resize', hold, { once: true })
-        }, RELAY_SCREENSHOT_MS + 1_500)
+        }, RELAY_OPTIONAL_MS + 1_500)
       const { taken } = await capture({ url: address }, ['Page.captureScreenshot', holdScreenshot])
       const { screenshot, inventory, pdf } = await taken
       expect(screenshot).toBeUndefined()
       expect(inventory.screenshot).toEqual({ present: false, reason: 'failed' })
       expect(pdf).toBeDefined()
       await expectLongPage(await (await capture({ url: address })).taken)
+    }, 60_000)
+
+    // The frame's own process is busy for longer than a turn, and the print waits for it. When the
+    // page's own thread is busy for that long, nothing can answer and the session ends.
+    it('keeps the rest when the PDF is late, and the next PDF comes', async () => {
+      const address = await visit('/framed')
+      const frame = page.frames()[1]
+      const holdFrame = async (): Promise<void> => {
+        await frame.evaluate((ms) => {
+          setTimeout(() => {
+            const end = Date.now() + ms
+            while (Date.now() < end);
+          })
+        }, RELAY_COMMANDS_MS + 1_500)
+        await pause(300)
+      }
+      const { taken } = await capture({ url: address }, ['Page.printToPDF', holdFrame])
+      const { pdf, inventory, errors } = await taken
+      expect(pdf).toBeUndefined()
+      expect(inventory.pdf).toEqual({ present: false, reason: 'failed' })
+      expect(inventory.screenshot.present).toBe(true)
+      expect(String(errors)).toContain(`over ${RELAY_OPTIONAL_MS} ms`)
+      await frame.evaluate(() => 'answers again')
+      expect((await (await capture({ url: address })).taken).pdf).toBeDefined()
     }, 60_000)
 
     // Amendment A2. The developer tools draw the window's size over the top right corner of the

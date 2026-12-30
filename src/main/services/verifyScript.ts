@@ -980,9 +980,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # checks it. That binds the documents with no signed entry of their own
 # (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}). Beside a
 # ${ROOT.manifest} that holds entries, a path that holds a control character,
-# U+007F or U+FFFD leaves that check INCOMPLETE. A file name that holds U+007F, a
-# line feed or a carriage return can also fail ${stepRef(1, 3, 5)} in a package
-# nobody changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
+# U+007F or U+FFFD leaves that check INCOMPLETE. A file name that holds a line
+# feed or a carriage return can also fail ${stepRef(1, 5)} in a package nobody
+# changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
 # package with no export entry no check here binds those documents beyond the
 # unsigned index, and evidence.json, which that index does not list, is not
 # hashed by any step. Nor does it mean the
@@ -1029,14 +1029,16 @@ need rm
 need tr
 need mktemp
 
+# sha256sum prints its OK in the language of the caller, and ${stepRef(1)} counts those
+# lines, so the check of a list runs in the C locale. Nothing else here does.
 if command -v sha256sum >/dev/null 2>&1; then
   sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
   sha256_stdin() { sha256sum | cut -d' ' -f1; }
-  sha256_check() { sha256sum -c -; }
+  sha256_check() { LC_ALL=C sha256sum -c -; }
 elif command -v shasum >/dev/null 2>&1; then
   sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
   sha256_stdin() { shasum -a 256 | cut -d' ' -f1; }
-  sha256_check() { shasum -a 256 -c -; }
+  sha256_check() { LC_ALL=C shasum -a 256 -c -; }
 else
   need sha256sum
 fi
@@ -1398,8 +1400,8 @@ ${openStep(5)}
 # recomputes that hash. jq writes three kinds of character in a path in other
 # bytes than Birdbrain does. A genuine package can hold one in the extension of a
 # committed file, so beside entries that is a check not run, never a mismatch.
-# It is this check alone that such a path leaves INCOMPLETE: U+007F, a line feed
-# or a carriage return can still fail ${stepRef(1, 3)} or the content bind below.
+# It is this check alone that such a path leaves INCOMPLETE: a line feed or a
+# carriage return can still fail ${stepRef(1)} or the content bind below.
 package_hash_matches() {
   if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
     '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then

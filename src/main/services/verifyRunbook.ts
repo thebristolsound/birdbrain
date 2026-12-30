@@ -408,18 +408,11 @@ tampering. \`${ROOT.verifyScript}\` reports this one check as \`INCOMPLETE\`, an
 Case that held no evidence, Birdbrain writes no such path, and
 \`${ROOT.verifyScript}\` fails it.
 
-Three of these characters in the name of a committed file can also fail another
-check of a package that nobody changed, and \`${ROOT.verifyScript}\` then ends in
-\`FAIL\`:
-
-- U+007F, anywhere in the name, fails ${stepRef(3)}. \`jq\` writes it in other bytes than
-  Birdbrain does, so the entry that names the file does not hash to its
-  \`entryHash\`.
-- A line feed or a carriage return in the extension can fail ${stepRef(1, 5)}, because
-  \`sha256sum\` reads or prints such a path in another form.
-
-For such a package, a \`FAIL\` at those steps does not by itself show tampering.
-\`birdbrain-verify\` reads all three characters, so use its result.
+A line feed or a carriage return in the extension of a committed file can also
+fail ${stepRef(1, 5)} of a package that nobody changed, because \`sha256sum\` reads
+or prints such a path in another form. \`${ROOT.verifyScript}\` then ends in
+\`FAIL\`. For such a package, a \`FAIL\` at those steps does not by itself show
+tampering. \`birdbrain-verify\` reads both characters, so use its result.
 
 **A Case that held no evidence.** Its package holds an empty \`${ROOT.manifest}\`,
 and its export entry is the first entry of the chain, with \`index\` 0 and an
@@ -570,12 +563,17 @@ echo "$line" | ${VERIFY_RECIPES.canonicalEntryBody} | sha256sum
 # compare the hex to: echo "$line" | jq -r '.entryHash'
 \`\`\`
 
+The program prints the entry body as Birdbrain hashed it: keys sorted, no white
+space, and U+007F, the delete character, as it is. \`jq\` alone prints that
+character as \`\\u007f\`, so \`jq -cS\` gives another hash for a sound entry that holds
+one. A web server can send one in a response header, and the signed entry keeps it.
+
 **Where a hand recompute can differ from Birdbrain's.** Manifest keys are fixed
-ASCII, so \`jq\`'s codepoint key sort matches Birdbrain's. What *can*
-differ: (a) string **escaping** of non-ASCII / control characters in values
-like \`url\` / \`operatorName\` / \`title\`, and (b) **number formatting** of
-\`index\` / \`sizeBytes\`. Both \`jq -c\` and Birdbrain emit minimal integer forms
-and UTF-8 literals, so they agree in practice; if a hand recompute ever
+ASCII, so \`jq\`'s codepoint key sort matches Birdbrain's. With another tool or
+another command, two things can differ: (a) string **escaping** of non-ASCII and
+control characters in values like \`url\`, \`headers\` and \`operatorName\`, and (b)
+**number formatting** of \`index\` and \`sizeBytes\`. The program above writes minimal
+integer forms and UTF-8 literals, as Birdbrain does. If a hand recompute
 disagrees, look here first.
 
 ${runbookHeading(4)}

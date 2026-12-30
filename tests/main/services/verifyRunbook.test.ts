@@ -304,15 +304,17 @@ describe('what the verification documents say a check proves', () => {
         'and `birdbrain-verify` compares the hash whatever a path holds.'
     )
     expect(runbook).toContain(
-      'Three of these characters in the name of a committed file can also fail another check of a ' +
-        'package that nobody changed, and `verify.sh` then ends in `FAIL`: - U+007F, anywhere in ' +
-        'the name, fails step 3.'
+      'A line feed or a carriage return in the extension of a committed file can also fail steps 1 ' +
+        'and 5 of a package that nobody changed, because `sha256sum` reads or prints such a path in ' +
+        'another form. `verify.sh` then ends in `FAIL`. For such a package, a `FAIL` at those steps ' +
+        'does not by itself show tampering. `birdbrain-verify` reads both characters, so use its ' +
+        'result.'
     )
+    // The step 3 recipe writes U+007F as Birdbrain does, and says why it is not `jq -cS`.
+    expect(runbook).not.toContain('fails step 3')
     expect(runbook).toContain(
-      '- A line feed or a carriage return in the extension can fail steps 1 and 5, because ' +
-        '`sha256sum` reads or prints such a path in another form. For such a package, a `FAIL` at ' +
-        'those steps does not by itself show tampering. `birdbrain-verify` reads all three ' +
-        'characters, so use its result.'
+      '`jq` alone prints that character as `\\u007f`, so `jq -cS` gives another hash for a sound ' +
+        'entry that holds one.'
     )
     expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
     expect(runbook).toContain(

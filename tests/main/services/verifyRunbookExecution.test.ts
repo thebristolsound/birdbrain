@@ -3069,6 +3069,105 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
   })
 
+  // jq escapes U+007F and Birdbrain does not. A web server can send one in a response header, and
+  // the signed entry of the Capture keeps it.
+  describe('a U+007F in a response header', () => {
+    // Two-byte characters in a line longer than the 4 KiB of text that jq reads at a time. The
+    // padding moves them across the place where it stops.
+    const long = (padding: number): string => 'x'.repeat(padding) + '\u00e9'.repeat(6_000)
+    const ROWS: Array<{ name: string; headers: Record<string, string> }> = [
+      { name: 'in the middle', headers: { 'x-a': 'a\u007fb' } },
+      {
+        name: 'alone, first, last and repeated',
+        headers: { 'x-a': '\u007f', b: '\u007f\u007fc\u007f' }
+      },
+      {
+        name: 'beside the text that jq would write for it',
+        headers: { 'x-a': '\\u007f', 'x-b': '\\\u007f', 'x-c': '\\\\u007f "\u007f"' }
+      },
+      {
+        name: 'beside other scripts and separators',
+        headers: { 'x-a': '\u007f\u00e9\u{1f600}\u2028\u0085' }
+      },
+      { name: 'in a long entry', headers: { 'x-a': `\u007f${long(0)}` } },
+      {
+        name: 'in a long entry, one byte on',
+        headers: { 'x-a': `\u007f${long(1)}` }
+      }
+    ]
+
+    const ingestWith = (headers: Record<string, string>) =>
+      ingestMhtmlCapture({
+        caseId,
+        url: 'https://example.com/delete-character',
+        title: 'A page with an odd header',
+        timestamp: '2026-04-05T12:04:00.000Z',
+        stream: Readable.from([Buffer.from('odd header')]) as unknown as ReadableStream<Uint8Array>,
+        textContent: 'odd header',
+        headers,
+        browserVersion: '',
+        userAgent: '',
+        httpStatus: 200,
+        extensionVersion: '',
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+    const lineOf = (dir: string, id: string): string =>
+      readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')
+        .split('\n')
+        .find((line) => line.includes(`"captureId":"${id}"`) && line.includes('"type":"capture"'))!
+    /** What the step 3 block of the enclosed VERIFY.md prints for one capture's entry. */
+    const rehashedByHand = (dir: string, id: string): string => {
+      const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const recipe = extractRunbookBlocks(runbook).filter(({ section }) =>
+        section.startsWith('Step 3')
+      )
+      expect(recipe).toHaveLength(1)
+      // bash, because the echo of dash rewrites every backslash of the line it is given.
+      return runPlain([pickCapture(id), ...recipe], dir, 'bash').stdout.split(' ')[0]
+    }
+
+    for (const { name, headers } of ROWS) {
+      it.skipIf(!RUNS)(`passes an unedited package that holds one ${name}`, async () => {
+        const { capture } = await ingestWith(headers)
+        const dir = await exportPackage('odd-header')
+        const entry = JSON.parse(lineOf(dir, capture.id)) as { headers: object; entryHash: string }
+        expect(entry.headers).toEqual(headers)
+        const { binary, script, scriptOutput } = checkConformance(dir)
+        expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
+        expect(rehashedByHand(dir, capture.id)).toBe(entry.entryHash)
+      })
+    }
+
+    // The enclosed manifest is whole, so the entry is there though its Capture is not.
+    it.skipIf(!RUNS)('passes a selection that leaves the Capture out', async () => {
+      const { capture } = await ingestWith({ 'x-a': 'a\u007fb' })
+      const dir = await exportPackage('odd-header-left-out', { captureIds: [captureId] })
+      expect(lineOf(dir, capture.id)).toContain('\u007f')
+      const { binary, script, scriptOutput } = checkConformance(dir)
+      expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
+    })
+
+    it.skipIf(!RUNS)('fails an entry whose U+007F was edited after it was signed', async () => {
+      const { capture } = await ingestWith({ 'x-a': 'a\u007fb' })
+      const good = await exportPackage('odd-header-edited')
+      const line = lineOf(good, capture.id)
+      const manifest = readFileSync(join(good, 'manifest.jsonl'), 'utf-8')
+      for (const edited of ['ab', 'a\\\\u007fb', 'a\u007f\u007fb', 'a\ufffdb']) {
+        const changed = line.replace('a\u007fb', () => edited)
+        expect(changed).not.toBe(line)
+        writeFileSync(
+          join(good, 'manifest.jsonl'),
+          manifest.replace(line, () => changed)
+        )
+        const { binary, script, scriptOutput } = checkConformance(good)
+        expect({ binary, script }, edited).toEqual({ binary: 'fail', script: 'fail' })
+        expect(scriptOutput).toMatch(/FAIL \[step 3\] entry \d+: its body does not hash to its own/)
+      }
+    })
+  })
+
   // #1455: the same comparison beside a manifest that holds entries.
   describe('the Package Hash beside a manifest that holds entries', () => {
     const blockIn = (dir: string, shell: 'sh' | 'bash') =>
@@ -3163,7 +3262,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     })
 
     // Real files, so the signed entry of each names it too. Only the Package Hash is left
-    // INCOMPLETE: U+007F, a line feed and a carriage return fail other steps, as VERIFY.md says.
+    // INCOMPLETE: a line feed and a carriage return fail other steps, as VERIFY.md says.
     describe('a committed file whose name jq or sha256sum writes in another form', () => {
       /** Whether this sha256sum marks the path of a carriage return, as coreutils 9 does. */
       const marksReturn = (): boolean => {
@@ -3180,11 +3279,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         { name: 'U+0001 in the extension', file: 'x.a\u0001b', failed: () => [] },
         { name: 'a tab in the extension', file: 'x.a\tb', failed: () => [] },
         { name: 'U+FFFD in the extension', file: 'x.a\ufffdb', failed: () => [] },
-        { name: 'U+007F in the extension', file: 'x.a\u007fb', failed: () => [3] },
+        { name: 'U+007F in the extension', file: 'x.a\u007fb', failed: () => [] },
         {
           name: 'U+007F before the extension',
           file: 'x\u007f.txt',
-          failed: () => [3],
+          failed: () => [],
           hash: 'compared'
         },
         { name: 'a line feed in the extension', file: 'x.a\nb', failed: () => [1, 5] },
@@ -3209,7 +3308,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
             Number(at)
           )
           expect(failures, output).toEqual(failed())
-          expect(status, output).toBe(failures.length > 0 ? 1 : 3)
+          expect(status, output).toBe(failures.length > 0 ? 1 : hash === 'compared' ? 0 : 3)
           const block = blockIn(dir, 'sh')
           if (hash === 'compared') {
             expect(output).toContain(`   ${FILES_SIGNED}`)
@@ -5025,6 +5124,63 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       rmSync(bin, { recursive: true, force: true })
     }
   }
+
+  // sha256sum translates its OK, so the lines step 1 counts must not depend on the reader's
+  // language. No translated locale is sure to be installed, so a wrapper stands in for one.
+  describe('on a computer whose sha256sum answers in another language', () => {
+    /** Tools in `dir` that change OK to another word unless the locale is C, before the real ones. */
+    const translated = (dir: string, tools: string[]): NodeJS.ProcessEnv => {
+      const bin = mkdtempSync(join(dir, 'bin-'))
+      for (const tool of tools) {
+        writeFileSync(
+          join(bin, tool),
+          `#!/bin/sh\nPATH=\${PATH#*:}\n[ "\${LC_ALL:-}" != C ] || exec ${tool} "$@"\n` +
+            `out=$(${tool} "$@"); status=$?\n` +
+            `printf '%s\\n' "$out" | sed 's/: OK$/: Réussi/'\nexit "$status"\n`,
+          { mode: 0o755 }
+        )
+      }
+      return {
+        ...process.env,
+        LC_ALL: '',
+        LANGUAGE: 'fr',
+        PATH: `${bin}${delimiter}${process.env.PATH}`
+      }
+    }
+
+    it.skipIf(!RUNS)('counts the files that match', () => {
+      const { artifacts } = JSON.parse(
+        readFileSync(join(packageDir, 'evidence.json'), 'utf-8')
+      ) as { artifacts: object[] }
+      const env = translated(tempDir, ['sha256sum'])
+      // The wrapper does translate, or the count below would hold for another reason.
+      const listed = join(tempDir, 'listed.txt')
+      writeFileSync(listed, '')
+      const check = `sha256sum "$1" | sha256sum -c -`
+      expect(execFileSync('sh', ['-c', check, 'sh', listed], { env, encoding: 'utf-8' })).toBe(
+        `${listed}: Réussi\n`
+      )
+      const { status, output } = runVerifyScript(packageDir, { env })
+      expect(status, output).toBe(0)
+      expect(output).toContain(`   ${artifacts.length} enclosed file(s) match evidence.json\n`)
+    })
+
+    it.skipIf(!RUNS)('still fails and names a file that does not match', () => {
+      const dir = corruptedCopy('translated-changed')
+      appendFileSync(join(dir, 'report.html'), 'x')
+      const { status, output } = runVerifyScript(dir, { env: translated(tempDir, ['sha256sum']) })
+      expect(status, output).toBe(1)
+      expect(output).toContain('   report.html: FAILED\n')
+      expect(output).toContain('FAIL [step 1] one or more enclosed files do not match')
+    })
+
+    // The caller's own locale stays as it was for everything but the check of the list.
+    it('sets the locale for that command alone, with either tool', () => {
+      expect(VERIFY_SCRIPT).toContain('sha256_check() { LC_ALL=C sha256sum -c -; }')
+      expect(VERIFY_SCRIPT).toContain('sha256_check() { LC_ALL=C shasum -a 256 -c -; }')
+      expect(VERIFY_SCRIPT.match(/LC_ALL/g)).toHaveLength(2)
+    })
+  })
 
   // The tools the script says it needs, which verifyScriptTools.test.ts holds
   // equal to the tools its text runs.

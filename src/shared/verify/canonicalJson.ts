@@ -8,12 +8,17 @@
 // what was captured — and it does not implement JCS number serialization.
 // Determinism instead rests on two manifest invariants (guarded by tests):
 //   - entry keys are fixed ASCII schema names, so JS code-unit sort, Unicode
-//     code-point sort, and the runbook's `jq -cS` codepoint key sort are all
-//     byte-identical, and
-//   - entry values are integers, so JSON.stringify and `jq -c` emit the same
+//     code-point sort, and the codepoint key sort of the runbook's jq recipe
+//     are all byte-identical, and
+//   - entry numbers are integers, so JSON.stringify and jq emit the same
 //     minimal form.
-// The canonical, court-facing verification is the runbook recipe (`jq -cS` +
-// sha256 + `openssl ts -verify`), not an off-the-shelf JCS library. Introducing
+// String values are free text, and `jq -cS` writes one character of them in
+// other bytes: it escapes U+007F, which JSON.stringify leaves as it is. The
+// runbook recipe (VERIFY_RECIPES.canonicalEntryBody in verifyProcedure.ts)
+// writes that character raw. The bytes made here must not change, because every
+// signed entry was hashed over them.
+// The canonical, court-facing verification is the runbook recipe (jq + sha256
+// + `openssl ts -verify`), not an off-the-shelf JCS library. Introducing
 // a non-ASCII key or a non-integer field to a manifest body would break these
 // invariants and must revisit this function and the runbook together.
 export function canonicalStringify(value: unknown): string {

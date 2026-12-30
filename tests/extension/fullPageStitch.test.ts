@@ -36,6 +36,7 @@ let smoothPage = false
 let onFrame: (frame: number) => boolean = () => true
 let frames = 0
 let frameError = 'Frame failed'
+const NOT_ALLOWED = "Error: Either the '<all_urls>' or 'activeTab' permission is required."
 
 function dispatchAsync(message: unknown): Promise<unknown> {
   return new Promise((resolve) => {
@@ -406,7 +407,7 @@ describe.each([
   // As for a Tag or a Quote from the selection bar, which gives the extension no such permission.
   it('asks only once when the extension may not photograph the tab', async () => {
     onFrame = () => false
-    frameError = "Error: Either the '<all_urls>' or 'activeTab' permission is required."
+    frameError = NOT_ALLOWED
 
     expect(await dispatchWithoutPauses(request)).toEqual({
       error: 'Error: No frame of the full-page screenshot could be taken'
@@ -500,9 +501,10 @@ describe.each([
 describe.each([
   // Three frames and the return to the start. The scrolling route adds three scrolls: one step
   // down to load the page, one to the top before the first frame, and a second return to the
-  // start. When the capture fails, its outer `catch` returns to the start once more.
-  { route: 'full-page', request: FULL_PAGE, scrolls: 4, scrollsOnFailure: 4 },
-  { route: 'scrolling', request: SCROLLING, scrolls: 7, scrollsOnFailure: 8 }
+  // start. A frame Chrome does not allow is asked for once, so a failed capture has one frame, and
+  // the scrolling route's outer `catch` returns to the start once more.
+  { route: 'full-page', request: FULL_PAGE, scrolls: 4, scrollsOnFailure: 2 },
+  { route: 'scrolling', request: SCROLLING, scrolls: 7, scrollsOnFailure: 6 }
 ])('a smooth-scrolling page on the $route route', ({ request, scrolls, scrollsOnFailure }) => {
   beforeEach(() => {
     smoothPage = true
@@ -519,6 +521,7 @@ describe.each([
 
   it('is left where the operator had it when no frame could be taken', async () => {
     onFrame = () => false
+    frameError = NOT_ALLOWED
     expect(await dispatchAsync(request)).toHaveProperty('error')
     expect(scrollY).toBe(300)
     expect(scrollBehaviors).toEqual(Array(scrollsOnFailure).fill('instant'))

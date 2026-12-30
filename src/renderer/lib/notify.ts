@@ -1,11 +1,12 @@
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import type { LogCode } from '@shared/types'
 import type { RendererLogPayload } from '@shared/ipc'
 import { NO_OPERATOR_NAME } from '@shared/constants'
 
 // The single boundary where a failure becomes both durable and visible.
-// Errors and warnings are logged AND toasted; success and info are toast-only,
-// because a durable log of "Case exported" is noise in a bug report.
+// Errors and warnings are logged AND toasted; success, info and attention are
+// toast-only, because a durable log of "Case exported" is noise in a bug report.
 
 // message is what the tester reads; code is what survives on disk. They are
 // separate parameters precisely because the first may name a case and the
@@ -27,6 +28,8 @@ export interface NotifySuccessOpts {
   key?: string
   // Shows the whole subtitle, for one that is a sentence. A path stays on one line.
   wrap?: boolean
+  // Stands in for the medallion of the notice's kind.
+  icon?: ReactNode
 }
 
 // AppToaster cuts a subtitle to one line.
@@ -102,11 +105,14 @@ function toastWithReport(kind: 'error' | 'warning', message: string, opts: Notif
   })
 }
 
-function noticeConfig(message: string, { description, action, key, wrap }: NotifySuccessOpts) {
+function noticeConfig(
+  message: string,
+  { description, action, key, wrap, icon }: NotifySuccessOpts
+) {
   // The subtitle joins the id because it can name a distinct result (two exports'
   // paths): keyed on the title alone, the second would overwrite the first.
   const id = toastId([message, description, key].filter((part) => part !== undefined).join('\n'))
-  return { id, description, action, classNames: wrap ? WRAPPED : undefined }
+  return { id, description, action, icon, classNames: wrap ? WRAPPED : undefined }
 }
 
 export const notify = {
@@ -120,6 +126,11 @@ export const notify = {
 
   success(message: string, opts: NotifySuccessOpts = {}): void {
     toast.success(message, noticeConfig(message, opts))
+  },
+
+  // A result to look at, whose parts main has logged already, so it writes no entry of its own.
+  attention(message: string, opts: NotifySuccessOpts = {}): void {
+    toast.warning(message, noticeConfig(message, opts))
   },
 
   info(message: string, opts: NotifySuccessOpts = {}): void {

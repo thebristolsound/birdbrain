@@ -5,8 +5,8 @@ import type {
   BackgroundJobView
 } from '@shared/ipc'
 
-// The words of the status popover's Background Jobs list, from frames 3 and 5 of the accepted
-// drawing in #2124.
+// The words of the status popover's Background Jobs list, and of the notice when a Batch ends, from
+// frames 3 to 5 of the accepted drawing in #2124.
 
 type Counts = Record<BackgroundJobState, number>
 
@@ -121,13 +121,27 @@ export const heldText = (heldSince?: 'close' | 'restore'): string =>
 export const batchTotal = ({ counts }: BackgroundBatch): number =>
   Object.values(counts).reduce((sum, n) => sum + n, 0)
 
-export function batchTitle(batch: BackgroundBatch): string {
-  const what = {
+const batchName = (batch: BackgroundBatch): string =>
+  ({
     pasted: `Batch of ${batchTotal(batch)}`,
     recapture: 'Recapture',
     link: 'Capture link'
-  }[batch.kind]
-  return `${what} · ${batch.caseName}`
+  })[batch.kind]
+
+export const batchTitle = (batch: BackgroundBatch): string =>
+  `${batchName(batch)} · ${batch.caseName}`
+
+/** The notice of a Batch that ended with failures, from frame 4. */
+export function batchEndText(batch: BackgroundBatch): { title: string; description: string } {
+  const { failed, stored } = batch.counts
+  const [failures, stay] =
+    failed === 1
+      ? ['1 failure', 'failure stays in Background Jobs until you retry or dismiss it']
+      : [`${failed} failures`, 'failures stay in Background Jobs until you retry or dismiss them']
+  return {
+    title: `${batchName(batch)} ended with ${failures}`,
+    description: `${stored || 'None'} stored in ${batch.caseName}. The ${stay}.`
+  }
 }
 
 const COUNT_WORDS: ReadonlyArray<[BackgroundJobState, string]> = [

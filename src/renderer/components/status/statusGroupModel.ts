@@ -47,6 +47,8 @@ export interface StatusInput {
   queueUnread?: 'reading' | 'failed'
   /** Background captures an earlier session or a restore left queued, held until resumed. */
   held?: number
+  /** Background captures that failed in Batches that ended since the popover was last open. */
+  newFailures?: number
 }
 
 export interface StatusModel {
@@ -65,6 +67,8 @@ export interface StatusModel {
   queued: string | null
   /** The held-capture line, or null while nothing is held. */
   held: string | null
+  /** The line for Batches that ended with failures, or null once the popover has been opened. */
+  newFailures: string | null
   /** The whole state, for the button's accessible name: a lead, then each signal's text. */
   summary: string
 }
@@ -171,11 +175,16 @@ export function statusModel(input: StatusInput): StatusModel {
     heldCount > 0
       ? `${heldCount} background capture${heldCount === 1 ? ' is' : 's are'} held`
       : null
+  // The failures count towards Capture Health already, so they colour nothing a second time.
+  const failures = input.newFailures ?? 0
+  const newFailures =
+    failures > 0 ? `${failures} new background capture failure${failures === 1 ? '' : 's'}` : null
   const summary =
     `Status: ${lead}. Egress: ${egressSignal.text}. Extension: ${sentence(extension.text)} ` +
     `${health.text}.` +
     (queued ? ` ${queued}.` : '') +
     (held ? ` ${held}.` : '') +
+    (newFailures ? ` ${newFailures}.` : '') +
     (input.queueUnread === 'failed' ? ' Background captures not read.' : '') +
     (input.queueUnread === 'reading' ? ' Reading background captures.' : '')
 
@@ -187,6 +196,7 @@ export function statusModel(input: StatusInput): StatusModel {
     count,
     queued,
     held,
+    newFailures,
     summary
   }
 }

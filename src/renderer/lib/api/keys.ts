@@ -133,6 +133,9 @@ export const queryKeys = {
   waitingJobs: (caseId: string) => ['recaptureQueue', 'waiting', caseId] as const,
   // The status popover's Batches and their rows (#2124), under the same prefix for the same reason.
   backgroundBatches: ['recaptureQueue', 'batches'] as const,
+  // The same list, read when a job ends to see if its Batch has. Apart, so that the read never joins
+  // one of the popover's that began before the end.
+  batchEnds: ['recaptureQueue', 'batchEnds'] as const,
   batchJobsAll: ['recaptureQueue', 'batchJobs'] as const,
   batchJobs: (batchId: string) => ['recaptureQueue', 'batchJobs', batchId] as const,
   vpnStatus: ['egress', 'vpnStatus'] as const,

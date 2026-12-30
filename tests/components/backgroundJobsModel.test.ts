@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { BackgroundBatch, BackgroundJobState, BackgroundJobView } from '@shared/ipc'
 import {
   addressText,
+  batchEndText,
   batchTitle,
   countsText,
   endedText,
@@ -240,6 +241,27 @@ describe('the Batch header', () => {
       'ended-last',
       'ended-first'
     ])
+  })
+})
+
+describe('batchEndText', () => {
+  it('says how a Batch ended, in the words of frame 4', () => {
+    expect(batchEndText(batch('a', { stored: 22, failed: 3 }))).toEqual({
+      title: 'Batch of 25 ended with 3 failures',
+      description:
+        '22 stored in Ferry Line. The failures stay in Background Jobs until you retry or dismiss them.'
+    })
+  })
+
+  it('reads right for one failure, nothing stored, and a Batch that was not pasted', () => {
+    const { title, description } = batchEndText(batch('a', { failed: 1 }, { kind: 'recapture' }))
+    expect(title).toBe('Recapture ended with 1 failure')
+    expect(description).toBe(
+      'None stored in Ferry Line. The failure stays in Background Jobs until you retry or dismiss it.'
+    )
+    expect(batchEndText(batch('a', { failed: 1 }, { kind: 'link' })).title).toBe(
+      'Capture link ended with 1 failure'
+    )
   })
 })
 

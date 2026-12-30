@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync } from 'fs'
+import { existsSync, writeFileSync } from 'fs'
 import { networkInterfaces } from 'os'
 import { join } from 'path'
 import { buildLaunchArgs, type LaunchArgsInput } from '@main/services/launchedBrowser/launchArgs'
@@ -108,4 +108,24 @@ export const suiteSpawn: SpawnBrowser = (command, args, options) => {
   delete env.WAYLAND_DISPLAY
   delete env.XDG_SESSION_TYPE
   return spawn(command, args, { ...options, env })
+}
+
+// The forms a running build shows its command line in, by the session bus address its environment
+// names: with none its arguments stay apart, and with any it joins them into one text. No bus
+// answers at this address.
+export const COMMAND_LINE_FORMS = [
+  ['apart', undefined],
+  ['joined', 'disabled:']
+] as const
+
+// The switch the launchers below add. No Chromium build knows it, so it changes nothing.
+export const INVENTED_SWITCH = '--birdbrain-invented-switch'
+
+// A launcher program that adds a switch of its own, with a value, in front of the arguments it is
+// given and starts the pinned build: in its own place (`exec`), or as a child it waits for.
+export function writeLauncher(path: string, starts: 'in its place' | 'as its child'): string {
+  const command = `"${PINNED_BROWSER}" ${INVENTED_SWITCH}=invented-value "$@"`
+  const script = starts === 'in its place' ? `exec ${command}` : `${command}\nexit $?`
+  writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  return path
 }

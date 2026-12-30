@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import type {
+  BackgroundBatch,
   BackgroundJobState,
   BackgroundJobView,
   EnqueueResult,
@@ -11,12 +12,16 @@ import type {
 } from '@shared/ipc'
 import { fakeBridge, quietVpnWarning } from '../fakeBridge'
 import {
+  backgroundBatchesQueryOptions,
+  batchJobsQueryOptions,
   enqueueEventRecapture,
+  followBackgroundJobs,
   followWaitingJobs,
   recaptureQueueQueryOptions,
   testCaptureHttp,
   testCapturePipeline,
   useCancelBackgroundJobs,
+  useDismissBackgroundJobs,
   useRecaptureMutations,
   useRetryBackgroundJobs,
   waitingJobsQueryOptions
@@ -172,6 +177,47 @@ describe('cancel and retry of background jobs', () => {
     })
     expect(outcome).toEqual({ cancelled: 2, refused: 0 })
     expect(cancel).toHaveBeenCalledWith({ batchId: 'batch-1' })
+    expect(checkVpnWarning).not.toHaveBeenCalled()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.recaptureQueue })
+  })
+
+  it('says that a cancel was refused, and how many jobs it did end', async () => {
+    const warn = vi.spyOn(notify, 'warn').mockImplementation(() => {})
+    const cancel = vi
+      .fn<() => Promise<{ cancelled: number; refused: number }>>()
+      .mockResolvedValueOnce({ cancelled: 1, refused: 0 })
+      .mockResolvedValueOnce({ cancelled: 0, refused: 1 })
+      .mockResolvedValueOnce({ cancelled: 15, refused: 1 })
+    fakeBridge({ recapture: { cancel } })
+    const { wrapper } = withClient()
+    const { result } = renderHook(() => useCancelBackgroundJobs(), { wrapper })
+
+    await act(async () => {
+      await result.current.mutateAsync({ jobId: 'job-1' })
+    })
+    expect(warn).not.toHaveBeenCalled()
+    await act(async () => {
+      await result.current.mutateAsync({ jobId: 'job-1' })
+      await result.current.mutateAsync({ batchId: 'batch-1' })
+    })
+    expect(warn.mock.calls).toEqual([
+      ['Cancel refused: already saving'],
+      ['15 cancelled. Cancel refused for 1: already saving']
+    ])
+    warn.mockRestore()
+  })
+
+  it('dismisses without the VPN warning, and reads the queue again', async () => {
+    const checkVpnWarning = vi.fn(async () => ({ caseId: 'case-a', warn: true, canMute: true }))
+    const dismiss = vi.fn(async () => ({ dismissed: 1 }))
+    fakeBridge({ recapture: { dismiss }, egress: { checkVpnWarning } })
+    const { wrapper, invalidate } = withClient()
+    const { result } = renderHook(() => useDismissBackgroundJobs(), { wrapper })
+
+    await act(async () => {
+      await result.current.mutateAsync({ jobId: 'job-1' })
+    })
+    expect(dismiss).toHaveBeenCalledWith({ jobId: 'job-1' })
     expect(checkVpnWarning).not.toHaveBeenCalled()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.recaptureQueue })
   })
@@ -387,5 +433,150 @@ describe('the waiting jobs of a Case (#2448)', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(unsubscribe).toHaveBeenCalledTimes(1)
     expect(waiting()).toEqual([])
+  })
+})
+
+// The open popover's list (#2124): places are on no event, so the rows are read again.
+describe('the Batches and their rows', () => {
+  const job = (
+    jobId: string,
+    batchId: string,
+    state: BackgroundJobState,
+    rest: Partial<BackgroundJobView> = {}
+  ): BackgroundJobView => ({
+    jobId,
+    batchId,
+    caseId: 'case-a',
+    url: `https://${jobId}.example/`,
+    state,
+    attempts: 1,
+    queuedAt: '2026-12-28T09:00:00.000Z',
+    ...rest
+  })
+
+  let client: QueryClient
+  let push: (job: BackgroundJobView) => void
+  let stop: () => void
+  let rows: Record<string, BackgroundJobView[]>
+  let unobserve: Array<() => void>
+  const unsubscribe = vi.fn()
+  const listBatches = vi.fn<() => Promise<BackgroundBatch[]>>()
+  const listJobs = vi.fn<(query: { batchId: string }) => Promise<BackgroundJobView[]>>()
+  const reads = () => listJobs.mock.calls.map(([{ batchId }]) => batchId)
+  const shown = (batchId: string) =>
+    client.getQueryData<BackgroundJobView[]>(queryKeys.batchJobs(batchId))
+
+  async function watch(...batchIds: string[]) {
+    unobserve = [
+      new QueryObserver(client, backgroundBatchesQueryOptions).subscribe(() => {}),
+      ...batchIds.map((id) =>
+        new QueryObserver(client, batchJobsQueryOptions(id)).subscribe(() => {})
+      )
+    ]
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    unsubscribe.mockClear()
+    rows = {
+      ended: [job('e1', 'ended', 'stored')],
+      waits: [job('w1', 'waits', 'queued', { place: { inLine: 1 } })],
+      runs: [job('r1', 'runs', 'running')]
+    }
+    listBatches.mockReset().mockResolvedValue([])
+    listJobs.mockReset().mockImplementation(async ({ batchId }) => rows[batchId])
+    fakeBridge({
+      recapture: { listBatches, listJobs },
+      onRecaptureJob: (callback: typeof push) => {
+        push = callback
+        return unsubscribe
+      }
+    })
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    unobserve = []
+    stop = followBackgroundJobs(client)
+  })
+
+  afterEach(() => {
+    for (const end of unobserve) end()
+    stop()
+    client.clear()
+    vi.useRealTimers()
+  })
+
+  it('reads the Batches once for a burst, with the rows it named and those that wait', async () => {
+    await watch('ended', 'waits', 'runs')
+    expect([listBatches.mock.calls.length, reads()]).toEqual([1, ['ended', 'waits', 'runs']])
+    listJobs.mockClear()
+
+    rows.waits = [job('w1', 'waits', 'queued', { place: { site: 'r.example', ahead: 1 } })]
+    for (let i = 0; i < 1000; i++) push(job(`n${i}`, 'new', 'queued'))
+    await vi.advanceTimersByTimeAsync(40)
+    push(job('r1', 'runs', 'stored'))
+    await vi.advanceTimersByTimeAsync(40)
+    expect(listBatches).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(listBatches).toHaveBeenCalledTimes(2)
+    // The Batch that ended is left alone.
+    expect(reads().sort()).toEqual(['runs', 'waits'])
+    expect(shown('waits')?.[0].place).toEqual({ site: 'r.example', ahead: 1 })
+  })
+
+  it('writes a new phase in place and reads nothing', async () => {
+    await watch('runs')
+    push(job('r1', 'runs', 'running', { phase: 'scrolling' }))
+    expect(shown('runs')?.[0].phase).toBe('scrolling')
+    // A Batch whose rows are not on screen has no row to change.
+    push(job('x1', 'unread', 'running', { phase: 'pdf' }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect([listBatches.mock.calls.length, reads()]).toEqual([1, ['runs']])
+    expect(client.getQueryState(queryKeys.batchJobs('unread'))).toBeUndefined()
+    // One that starts has no phase yet, and moves its Batch's counts.
+    push(job('x2', 'unread', 'running'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(listBatches).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads again for a phase of an attempt it does not show', async () => {
+    await watch('runs')
+    rows.runs = [job('r1', 'runs', 'running', { attempts: 2, phase: 'loading' })]
+    push(rows.runs[0])
+    expect(shown('runs')?.[0].attempts).toBe(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shown('runs')).toEqual(rows.runs)
+  })
+
+  // The first read's answer may predate an event that arrives while it is under way.
+  it('reads again after a first read that an event overtook', async () => {
+    let answer: (jobs: BackgroundJobView[]) => void = () => {}
+    listJobs.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    await watch('runs')
+    rows.runs = [job('r1', 'runs', 'stored')]
+    push(rows.runs[0])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shown('runs')).toBeUndefined()
+    answer([job('r1', 'runs', 'running')])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shown('runs')).toEqual(rows.runs)
+  })
+
+  it('leaves a failed read failed until a read succeeds', async () => {
+    listJobs.mockRejectedValueOnce(new Error('locked'))
+    await watch('runs')
+    const state = () => client.getQueryState(queryKeys.batchJobs('runs'))?.status
+    push(job('r1', 'runs', 'running', { phase: 'loading' }))
+    expect(state()).toBe('error')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect([state(), shown('runs')]).toEqual(['success', rows.runs])
+  })
+
+  it('unsubscribes, and drops what it has not applied', async () => {
+    await watch('runs')
+    push(job('r1', 'runs', 'stored'))
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(reads()).toEqual(['runs'])
   })
 })

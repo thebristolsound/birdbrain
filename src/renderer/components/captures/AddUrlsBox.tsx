@@ -1,9 +1,13 @@
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Info, TriangleAlert } from 'lucide-react'
+import type { EnqueueResult } from '@shared/ipc'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import { Button, Textarea } from '@renderer/components/ui'
+import { parsePastedUrls, pasteProblems } from '@renderer/components/captures/pastedUrls'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
 import { personasQueryOptions } from '@renderer/lib/api/personas'
+import { ContactStoppedError } from '@renderer/lib/vpnWarning'
 
 interface AddUrlsBoxProps {
   caseId: string
@@ -11,33 +15,32 @@ interface AddUrlsBoxProps {
   onCancel?: () => void
 }
 
+type Rejection = EnqueueResult['rejected'][number]
+
 interface Feedback {
   summary: string
-  rejected: Array<{ url: string; reason: string }>
-  // Main refused the whole call because the Persona was deleted; `summary` is its sentence.
+  // The addresses an ignore rule refused, and the ones refused for any other cause.
+  ignored?: string[]
+  rejected?: Rejection[]
+  // Nothing was queued, and `summary` is the whole of what the Operator reads.
   refused?: boolean
 }
 
 // The picker's value for "No Persona". The empty value is the unset picker a refusal leaves.
 const NO_PERSONA = 'none'
 
-// One entry per line. Splitting on any whitespace turned one malformed line
-// into several rejections, none of which matched what the operator pasted.
-function parseUrlEntries(value: string): string[] {
-  return [
-    ...new Set(
-      value
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    )
-  ]
-}
+// Main answers with a reason's text alone, so these two are told apart by it: the start of
+// `blockedSkipReason`, before the rule's pattern, and the message of `OperatorNameRequiredError`.
+const IGNORED_BY_RULE = 'Ignored by your rule '
+const OPERATOR_NAME_REQUIRED = 'Operator name required'
+
+const NO_ANSWER = 'Birdbrain did not answer, so nothing was queued. Your list is still here.'
 
 // Paste one or many URLs, one per line; they are captured silently in the
 // background by the recapture queue. Rendered inside the Capture menu's dialog.
 export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
   const pickerId = useId()
+  const countId = useId()
   const queryClient = useQueryClient()
   const [value, setValue] = useState('')
   const [feedback, setFeedback] = useState<Feedback | null>(null)
@@ -52,13 +55,16 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
   // for the Operator to choose again rather than going out under none.
   const picked = choice === NO_PERSONA ? NO_PERSONA : (persona?.id ?? '')
   const showPicker = personas.length > 0 || picked === ''
+  const pasted = parsePastedUrls(value)
+  const problems = pasteProblems(pasted)
+  const count = pasted.urls.length
 
   // Main refuses a call whose Persona was deleted by rejecting every address with one sentence.
   // The list is read again, which also stops the picker offering that Persona.
   async function deletedBeforeSend(
     personaId: string,
     accepted: number,
-    rejected: Feedback['rejected']
+    rejected: Rejection[]
   ): Promise<boolean> {
     if (accepted > 0 || rejected.length === 0) return false
     if (rejected.some(({ reason }) => reason !== rejected[0].reason)) return false
@@ -70,7 +76,7 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
   }
 
   async function submit() {
-    const urls = parseUrlEntries(value)
+    const { urls, unreadable } = pasted
     if (urls.length === 0 || picked === '') return
     const sentPersona = persona
     setSending(true)
@@ -79,35 +85,50 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
         urls,
         ...(sentPersona ? { personaId: sentPersona.id } : {})
       })
-      if (sentPersona && (await deletedBeforeSend(sentPersona.id, accepted, rejected))) {
-        setFeedback({ summary: rejected[0].reason, rejected: [], refused: true })
+      // The gate refuses every address of a call alike, so the first reason speaks for all.
+      if (accepted === 0 && rejected[0]?.reason === OPERATOR_NAME_REQUIRED) {
+        setFeedback({ summary: NO_OPERATOR_NAME, refused: true })
         return
       }
+      if (sentPersona && (await deletedBeforeSend(sentPersona.id, accepted, rejected))) {
+        setFeedback({ summary: rejected[0].reason, refused: true })
+        return
+      }
+      const ignored = rejected.filter(({ reason }) => reason.startsWith(IGNORED_BY_RULE))
+      const others = rejected.filter(({ reason }) => !reason.startsWith(IGNORED_BY_RULE))
       const parts = [`${accepted} queued${sentPersona ? ` as ${sentPersona.label}` : ''}`]
-      if (rejected.length > 0) parts.push(`${rejected.length} rejected`)
-      setFeedback({ summary: parts.join(', '), rejected })
+      if (ignored.length > 0) parts.push(`${ignored.length} ignored by your rules`)
+      if (others.length > 0) parts.push(`${others.length} rejected`)
+      setFeedback({
+        summary: parts.join(', '),
+        ignored: ignored.map(({ url }) => url),
+        rejected: others
+      })
       if (accepted > 0) {
-        setValue('')
+        // The lines that were not sent stay, for the Operator to correct.
+        setValue(unreadable.map(({ text }) => text).join('\n'))
         setQueued(true)
       }
-      // Everything queued cleanly — dismiss the dialog. Keep it open when
-      // some URLs were rejected so the feedback stays readable.
-      if (accepted > 0 && rejected.length === 0) onQueued?.()
+      // Every line queued: dismiss the dialog. It stays open while a line was refused or not
+      // sent, so the Operator can read which.
+      if (accepted > 0 && rejected.length === 0 && unreadable.length === 0) onQueued?.()
     } catch (err) {
-      setFeedback({
-        summary: err instanceof Error ? err.message : 'Failed to queue captures',
-        rejected: []
-      })
+      // Stopped at the VPN warning: nothing was sent, and nothing failed.
+      if (err instanceof ContactStoppedError) setFeedback({ summary: err.message })
+      else setFeedback({ summary: NO_ANSWER, refused: true })
     } finally {
       setSending(false)
     }
   }
 
+  const { ignored = [], rejected = [] } = feedback ?? {}
+
   return (
     <div className="flex flex-col gap-3">
       <Textarea
         data-testid="add-urls-input"
-        className="min-h-0 w-full resize-y py-1.5 text-xs"
+        aria-describedby={countId}
+        className="max-h-80 min-h-0 w-full resize-y py-1.5 font-mono text-[11px] placeholder:font-sans"
         placeholder="Paste URLs to capture in the background, one per line..."
         rows={4}
         value={value}
@@ -116,6 +137,14 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
           setFeedback(null)
         }}
       />
+      {value.trim() !== '' && (
+        <div id={countId} data-testid="add-urls-count" className="flex flex-col gap-0.5">
+          <p className="text-xs font-medium text-text-primary">
+            {count} {count === 1 ? 'address' : 'addresses'} to queue
+          </p>
+          {problems && <p className="text-[11px] text-text-muted">{problems}</p>}
+        </div>
+      )}
       {showPicker && (
         <div className="grid grid-cols-[76px_minmax(0,1fr)] items-center gap-2.5">
           <label htmlFor={pickerId} className="text-xs text-text-muted">
@@ -170,14 +199,33 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
       {feedback && !feedback.refused && (
         <div data-testid="add-urls-feedback" className="text-xs text-text-secondary">
           <span className="font-medium text-text-primary">{feedback.summary}</span>
-          {feedback.rejected.length > 0 && (
-            <ul data-testid="add-urls-rejections" className="mt-1 flex flex-col gap-0.5">
-              {feedback.rejected.map(({ url, reason }) => (
-                <li key={url} className="min-w-0 break-all text-text-muted">
-                  <span className="font-mono text-text-secondary">{url}</span>: {reason}
-                </li>
-              ))}
-            </ul>
+          {(ignored.length > 0 || rejected.length > 0) && (
+            // Bounded, so that a long list leaves the buttons on screen; a Tab stop, so that it
+            // scrolls from the keyboard.
+            <div
+              role="region"
+              aria-label="Addresses not queued"
+              tabIndex={0}
+              className="mt-1 flex max-h-40 flex-col gap-1 overflow-y-auto"
+            >
+              {ignored.length > 0 && (
+                <p
+                  data-testid="add-urls-ignored"
+                  className="font-mono text-[11px] wrap-anywhere text-text-muted"
+                >
+                  {ignored.join(' · ')}
+                </p>
+              )}
+              {rejected.length > 0 && (
+                <ul data-testid="add-urls-rejections" className="flex flex-col gap-0.5">
+                  {rejected.map(({ url, reason }) => (
+                    <li key={url} className="min-w-0 break-all text-text-muted">
+                      <span className="font-mono text-text-secondary">{url}</span>: {reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -191,10 +239,10 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
           type="button"
           size="sm"
           data-testid="add-urls-submit"
-          disabled={enqueue.isPending || value.trim() === '' || picked === ''}
+          disabled={enqueue.isPending || count === 0 || picked === ''}
           onClick={submit}
         >
-          Capture
+          Capture {count}
         </Button>
       </div>
     </div>

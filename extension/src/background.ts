@@ -366,6 +366,13 @@ function startContentScript(tabId: number): Promise<void> {
     // What an earlier copy of the script left in the page goes first: the new copy's own teardown
     // does not know the earlier copy's style host. The selection stays, for the new copy to hold.
     await chrome.scripting.executeScript({ target, func: removeInjectedBirdbrainUi, args: [true] })
+    // Tells the new copy that an earlier one can still be scrolling the page: see content.ts.
+    await chrome.scripting.executeScript({
+      target,
+      func: () => {
+        ;(globalThis as { birdbrainStartedLate?: true }).birdbrainStartedLate = true
+      }
+    })
     await chrome.scripting.executeScript({ target, files: ['content.js'] })
   })().finally(() => contentScriptStarts.delete(tabId))
   contentScriptStarts.set(tabId, start)

@@ -315,6 +315,17 @@ const SCROLL_TIMEOUT_MS = 120 * 1000 // 120 seconds for scroll phase
 const SCROLL_PAUSE_MS = 500 // pause between scrolls for lazy-load
 const SCROLL_STALL_THRESHOLD = 3 // stop if scrollHeight unchanged this many times
 
+// The worker sets birdbrainStartedLate in a page before it starts this script there (#2890). An
+// earlier copy that an extension reload cut off in the middle of a capture can then still be
+// scrolling the page, and nothing can stop it. Both flags are compared to true because an element
+// with such an id is also a property of the window.
+const world = globalThis as {
+  birdbrainStartedLate?: unknown
+  birdbrainContentScriptStarted?: unknown
+}
+const startedLate = (): boolean => world.birdbrainStartedLate === true
+const MAX_MOVED_SLICES = 20
+
 interface PageScreenshot {
   screenshot: string
   /** Present only when the size limit ended the screenshot before the end of the page. */
@@ -357,6 +368,16 @@ async function captureFullPage(
   // A fixed element takes up no height until the loop puts it in the flow, and
   // that height is the capture's doing, not the page's.
   let addedHeight = 0
+  let movedSlices = 0
+  // Whether something else scrolled the page away from `position`, so that the slice has to be taken
+  // again. Too often, and the screenshot fails: the background then takes the visible area and says
+  // so, where a slice from the wrong place would end the screenshot early without a word.
+  const movedFrom = (position: number): boolean => {
+    if (!startedLate() || window.scrollY === position) return false
+    movedSlices += 1
+    if (movedSlices > MAX_MOVED_SLICES) throw new Error('The page kept moving during the capture')
+    return true
+  }
 
   try {
     for (let i = 0; i < maxSlices; i++) {
@@ -378,11 +399,20 @@ async function captureFullPage(
         for (const entry of stickyElements) {
           entry.el.style.setProperty('position', 'relative', 'important')
         }
-        addedHeight = document.documentElement.scrollHeight - heightBefore
+        // Added to, because a slice taken again finds these elements in the flow already.
+        addedHeight += document.documentElement.scrollHeight - heightBefore
       }
 
-      window.scrollTo(0, i * viewportHeight)
+      // Not smoothly, which would look like a page that something else moves.
+      if (startedLate()) {
+        window.scrollTo({ top: i * viewportHeight, left: 0, behavior: 'instant' })
+      } else window.scrollTo(0, i * viewportHeight)
+      const landed = window.scrollY
       await new Promise((r) => setTimeout(r, 150))
+      if (movedFrom(landed)) {
+        i--
+        continue
+      }
 
       // The browser clamps the final scroll to scrollHeight - viewportHeight, so
       // the frame shows the page at the *actual* scroll position, not the one
@@ -410,6 +440,13 @@ async function captureFullPage(
         }
       } catch (err) {
         console.warn('[Birdbrain] Viewport capture failed for slice', i, err)
+      }
+      if (movedFrom(yOffset)) {
+        if (slices.at(-1) !== prev) {
+          slices.pop()
+          accumulatedBytes -= bytesPerSlice
+        }
+        i--
       }
     }
 
@@ -632,8 +669,7 @@ const onMessage: MessageListener = (message, _sender, sendResponse) => {
 
 // The worker starts this script in a page that has none (#2890), and on a page still loading Chrome
 // then runs it as well. A second copy would answer every message twice and raise a second selection
-// bar. Compared to true because an element with this id is also a property of the window.
-const world = globalThis as { birdbrainContentScriptStarted?: unknown }
+// bar.
 if (world.birdbrainContentScriptStarted !== true) {
   world.birdbrainContentScriptStarted = true
   chrome.runtime.onMessage.addListener(onMessage)

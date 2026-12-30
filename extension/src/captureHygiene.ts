@@ -37,8 +37,8 @@ export function removeInjectedBirdbrainUi(keepSelection = false): void {
     .forEach((node) => node.remove())
   if (keepSelection) return
   // The operator's selection highlight (#993), which selectionBar.ts holds and puts back on
-  // release. This strip runs when that script is orphaned, and never gets the release, or when a
-  // teardown in it failed. Nothing is held here, so the selection is emptied, a caret included.
+  // release. This strip runs when no script could be started in the page, or when a teardown in the
+  // one there failed. Nothing is held here, so the selection is emptied, a caret included.
   // Of what selectionBar.ts held before this ran, a page selection and a text field's selection
   // come back on release; a selection inside an email or number input does not.
   window.getSelection()?.removeAllRanges()

@@ -39,7 +39,9 @@ const page = {
   /** False on a page that Chrome does not let the extension run its script in. */
   takesScript: true,
   /** When set, a start waits on it. */
-  holdStart: undefined as Promise<void> | undefined
+  holdStart: undefined as Promise<void> | undefined,
+  /** What a message is rejected with while the page has no script. */
+  rejection: ''
 }
 /** Everything that reached the page, in order. */
 let events: string[] = []
@@ -114,7 +116,7 @@ beforeAll(async () => {
       get: () => Promise.resolve(TAB),
       captureVisibleTab: () => Promise.resolve(VISIBLE_AREA),
       sendMessage: async (_tabId: number, message: Message) => {
-        if (!page.hasScript) throw new Error(NO_RECEIVER)
+        if (!page.hasScript) throw new Error(page.rejection)
         events.push(message.type)
         if (message.type === 'PREPARE_FOR_CAPTURE') return { ok: true }
         if (message.type === 'CAPTURE_FULL_PAGE') return { screenshot: FULL_PAGE }
@@ -132,6 +134,12 @@ beforeAll(async () => {
       executeScript: async (details: { func?: unknown; args?: unknown[]; files?: string[] }) => {
         if (details.func === removeInjectedBirdbrainUi) {
           events.push(details.args?.[0] === true ? 'strip, selection kept' : 'strip')
+        }
+        if (String(details.func).includes('birdbrainStartedLate')) {
+          const world = globalThis as { birdbrainStartedLate?: boolean }
+          ;(details.func as () => void)()
+          if (world.birdbrainStartedLate === true) events.push('mark as late')
+          delete world.birdbrainStartedLate
         }
         if (details.files) {
           await page.holdStart
@@ -162,7 +170,12 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
-  Object.assign(page, { hasScript: true, takesScript: true, holdStart: undefined })
+  Object.assign(page, {
+    hasScript: true,
+    takesScript: true,
+    holdStart: undefined,
+    rejection: NO_RECEIVER
+  })
   events = []
   toasts = []
   icon = {}
@@ -205,8 +218,9 @@ describe('a page with no content script (#2890)', () => {
   it('is cleared of an earlier copy, gets the script, and only then is archived', async () => {
     await captureFromMenu()
 
-    expect(events.slice(0, 5)).toEqual([
+    expect(events.slice(0, 6)).toEqual([
       'strip, selection kept',
+      'mark as late',
       'run content.js',
       'PREPARE_FOR_CAPTURE',
       'archive',
@@ -220,14 +234,23 @@ describe('a page with no content script (#2890)', () => {
     expect(await storedScreenshot()).toBe('full-page')
   })
 
-  it('shows why a click captured nothing', async () => {
-    vi.mocked(getStatus).mockResolvedValue({ ...STATUS, activeCase: null })
+  it('gets no script after a message fails for another reason', async () => {
+    page.rejection = 'The message port closed before a response was received.'
+    await captureFromMenu()
+
+    expect(starts()).toBe(0)
+  })
+
+  it('shows once, and not again with the next Capture, why a click captured nothing', async () => {
+    vi.mocked(getStatus).mockResolvedValueOnce({ ...STATUS, activeCase: null })
     await captureFromMenu()
 
     expect(sendMhtmlCapture).not.toHaveBeenCalled()
     expect(toasts.map((toast) => toast.message)).toEqual([
       'Not captured — no case is active in Birdbrain'
     ])
+    await captureFromMenu()
+    expect(toasts.filter((toast) => toast.status === 'error')).toHaveLength(1)
   })
 
   it('shows toasts in the order they were sent while the script starts', async () => {
@@ -265,6 +288,26 @@ describe('a page with no content script (#2890)', () => {
     expect(refusal).toBeGreaterThan(events.indexOf('CAPTURE_FULL_PAGE'))
     expect(toasts.filter((toast) => toast.status === 'error')).toHaveLength(1)
     expect(toasts.at(-1)?.status).toBe('success')
+  })
+})
+
+describe('a refusal that waits for a script while a newer one is held', () => {
+  it('does not replace the newer one', async () => {
+    page.hasScript = false
+    let finishStart = (): void => {}
+    page.holdStart = new Promise((resolve) => (finishStart = resolve))
+    vi.mocked(getStatus).mockResolvedValueOnce({ ...STATUS, activeCase: null })
+    await captureFromMenu()
+    await captureFromMenu()
+    // The Capture just started waits for the same script, and this one is refused because of it.
+    await captureFromMenu()
+    finishStart()
+    await flush()
+
+    const refusals = toasts.filter((toast) => ['error', 'skipped'].includes(toast.status ?? ''))
+    expect(refusals.map((toast) => toast.message)).toEqual([
+      'Not captured: a capture, Tag or Quote in this tab is already running.'
+    ])
   })
 })
 

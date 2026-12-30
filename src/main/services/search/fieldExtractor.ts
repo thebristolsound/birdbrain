@@ -30,6 +30,9 @@ import {
 // failed now build. `fields/4` records the same kinds from pages whose build failed on an SVG
 // link written with `xlink:href`, or on a link the parser copied. `fields/5` skips a part past
 // the parser's node limit and counts it, and stops at a ceiling on the records' total text.
+// `fields/6` records the same kinds, read with an ioc-extractor patch that keeps a domain whole
+// when it holds `--`, or when it holds a hyphen and `--` follows. An email address at such a
+// domain was missed before.
 // Pure: the caller reads the files, and nothing here touches the database.
 //
 // Every field keeps the span it came from, so a hit can be opened and checked against
@@ -39,7 +42,7 @@ import {
 // anchor uses.
 
 /** Stored on each build row. A change to what is extracted, or how, takes a new version. */
-export const FIELD_EXTRACTOR_VERSION = 'fields/5'
+export const FIELD_EXTRACTOR_VERSION = 'fields/6'
 
 // A run of header lines is a header block only when one of these names is in it, so
 // a few `Label: value` lines in ordinary page text are not read as mail headers.

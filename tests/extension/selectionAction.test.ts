@@ -190,6 +190,7 @@ beforeAll(async () => {
     },
     tabs: {
       onRemoved: { addListener: () => {} },
+      onActivated: { addListener: () => {}, removeListener: () => {} },
       onUpdated: {
         addListener: (fn: TabUpdatedListener) => tabUpdatedListeners.add(fn),
         removeListener: (fn: TabUpdatedListener) => tabUpdatedListeners.delete(fn)

@@ -50,6 +50,7 @@ const PREFLIGHT: ExportDialogPreflight = {
   pendingCaptureCount: 0,
   noneCaptureCount: 0,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
+  carriesOtherManifests: false,
   annotations: SUMMARY,
   contents: NO_CONTENTS,
   holdsExhibits: true

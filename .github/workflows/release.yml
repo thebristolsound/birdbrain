@@ -225,6 +225,13 @@ jobs:
           Birdbrain too. Version 1.0.1-beta.27 and earlier can report a genuine record from a newer
           version as a broken chain or an "Invalid signature".
 
+          **Pair the Chrome extension once.** Coming from 1.0.1-beta.27 or earlier, wait until
+          Birdbrain has updated and started. Then reload the extension at \`chrome://extensions\`
+          before you close Chrome. If Chrome shows a second Birdbrain entry that is switched off,
+          remove that one, then pair the other. The extension takes no captures until you pair it.
+          The steps are under
+          [Updating](https://docs.birdbrain.cc/docs/tester-guide#updating).
+
           If a capture turns out wrong, the advisory is a pinned issue on
           [thebristolsound/birdbrain](https://github.com/thebristolsound/birdbrain/issues), plus a
           patched release through the updater. A \`.deb\` install updates only on **Restart to update**.
@@ -262,8 +269,9 @@ jobs:
           xattr -dr com.apple.quarantine /Applications/Birdbrain.app
           \`\`\`
 
-          The Chrome extension ships inside the app: use **Open extension folder** and load that folder
-          in Chrome.
+          The Chrome extension ships inside the app: use **Open extension folder**, load that folder
+          in Chrome, then
+          [pair it](https://docs.birdbrain.cc/docs/tester-guide#install-the-chrome-extension).
 
           \`SHA256SUMS.txt\` lists the SHA-256 of the Windows, Linux and extension files, of the
           macOS files when this page has them, and of the bill of materials. To check a download

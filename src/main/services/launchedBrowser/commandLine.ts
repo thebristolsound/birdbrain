@@ -146,8 +146,32 @@ export async function switchesRefusal({
       `${label} started with more than the switches Birdbrain set: ${describeAdded(added)}. ` +
         `Birdbrain closed it.${ADVICE}`
     ),
-    { code: 'BROWSER_SWITCHES_ADDED' }
+    { code: 'BROWSER_SWITCHES_ADDED', browserPid: pid }
   )
+}
+
+export type KillProcess = (pid: number, signal: NodeJS.Signals) => unknown
+
+/**
+ * Kills the browser process a `BROWSER_SWITCHES_ADDED` refusal read. Its command line is read
+ * again just before the kill and must still hold every argument of the spawn, the profile folder
+ * among them, so a process that took the id since is left alone. Any other refusal carries no id
+ * and kills nothing: the process named may not be this browser's. Where `commandLineReader` gives
+ * no reader there is no refusal, so nothing is killed there either.
+ */
+export function killRefused(
+  refusal: Error,
+  args: readonly string[],
+  readCommandLine: ReadCommandLine,
+  kill: KillProcess = (pid, signal) => process.kill(pid, signal)
+): void {
+  const { browserPid } = refusal as { browserPid?: number }
+  if (browserPid === undefined) return
+  try {
+    if (addedTo(args, readCommandLine(browserPid)) !== null) kill(browserPid, 'SIGKILL')
+  } catch {
+    // It has gone, or it cannot be read or signalled, so there is nothing safe left to do.
+  }
 }
 
 function messageOf(error: unknown): string {

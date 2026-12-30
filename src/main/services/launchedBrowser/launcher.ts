@@ -22,7 +22,9 @@ import type { CdpEventMap, CdpResult, TargetInfo } from '@main/services/launched
 import {
   browserProcessIn,
   commandLineReader,
+  killRefused,
   switchesRefusal,
+  type KillProcess,
   type ReadCommandLine
 } from '@main/services/launchedBrowser/commandLine'
 import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
@@ -164,6 +166,8 @@ export interface LauncherDeps {
   buildArgs?: (input: LaunchArgsInput) => string[]
   // Reads the browser process's command line; null leaves it unchecked, as on Windows.
   readCommandLine?: ReadCommandLine | null
+  // Ends a refused browser whose launcher takes the kill; `process.kill` by default.
+  killProcess?: KillProcess
   createProfile?: (sessionDataPath: string, family: BrowserFamily) => SessionProfile
   removeProfile?: (sessionDataPath: string, profile: SessionProfile) => void
   openPersonaProfile?: (
@@ -227,15 +231,18 @@ export function within(promise: Promise<unknown>, ms: number): Promise<boolean> 
 }
 
 // Asks a refused browser to close, and waits for its connection and the spawned process to end. A
-// kill reaches only the spawned process, which leaves the browser running when that process is a
-// launcher that stayed as its parent.
+// kill of the spawned process leaves the browser running when that process is a launcher that
+// stayed as its parent, so `killBrowser` ends the browser process itself. Chrome for Testing 149
+// can need that when Browser.close reaches it before its first page, in pipe or port mode: it
+// answers, then runs on with no page, and ignores a second one.
 export async function closeRefused(
   client: CdpClient,
   processExited: Promise<unknown>,
-  closeMs: number
+  closeMs: number,
+  killBrowser: () => void
 ): Promise<void> {
   client.send('Browser.close', {}, { timeoutMs: closeMs }).catch(() => {})
-  await within(Promise.all([client.disconnected, processExited]), closeMs)
+  if (!(await within(Promise.all([client.disconnected, processExited]), closeMs))) killBrowser()
 }
 
 export function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
@@ -326,6 +333,7 @@ export async function launchBrowser(
     spawn = defaultSpawn,
     buildArgs = buildLaunchArgs,
     readCommandLine = commandLineReader(),
+    killProcess,
     createProfile = (path: string, family: BrowserFamily) => createSessionProfile(path, family),
     removeProfile = removeSessionProfile,
     openPersonaProfile: openPersona = openPersonaProfile,
@@ -544,7 +552,9 @@ export async function launchBrowser(
 
   // Closes the browser over its switches, and returns the error to throw.
   async function refuse(refusal: Error): Promise<Error> {
-    await closeRefused(client, processExited, timeouts.closeMs)
+    await closeRefused(client, processExited, timeouts.closeMs, () => {
+      if (readCommandLine) killRefused(refusal, args, readCommandLine, killProcess)
+    })
     return abandon(signal?.aborted ? cancelled() : refusal)
   }
 

@@ -326,9 +326,19 @@ const world = globalThis as {
 const startedLate = (): boolean => world.birdbrainStartedLate === true
 const MAX_MOVED_SLICES = 20
 
+// Chrome refuses a frame above two a second for the whole extension. In Chromium 159 it began to
+// about five seconds after the click that started the capture, so a very tall page and a long scroll
+// phase both run into it. A refused frame is asked for again. The tries at one slice span about four
+// seconds: enough for several of Chrome's, and for a tab that was left for a moment.
+const MAX_FRAME_TRIES = 10
+const FRAME_RETRY_PAUSE_MS = 250
+// Chrome's words when the extension may not photograph this tab. Asking again does not change that.
+// Where another tab was in front, the background answers with that instead.
+const NOT_ALLOWED = 'permission is required'
+
 interface PageScreenshot {
   screenshot: string
-  /** Present only when the size limit ended the screenshot before the end of the page. */
+  /** Present only when the screenshot ended before the end of the page. */
   cut?: ScreenshotCut
 }
 
@@ -378,18 +388,21 @@ async function captureFullPage(
     if (movedSlices > MAX_MOVED_SLICES) throw new Error('The page kept moving during the capture')
     return true
   }
+  // The page height is read when the screenshot stops rather than at the start:
+  // a page can grow during the capture, or get shorter and already have ended
+  // at the last slice.
+  const cutAfterLastSlice = (): ScreenshotCut | undefined => {
+    const reachedHeight = Math.round(slices[slices.length - 1].yOffset + viewportHeight)
+    const pageHeight = document.documentElement.scrollHeight - addedHeight
+    return reachedHeight < pageHeight ? { reachedHeight, pageHeight } : undefined
+  }
+  let frameTries = 0
 
   try {
     for (let i = 0; i < maxSlices; i++) {
       // Check byte budget before capturing this slice
       if (accumulatedBytes + bytesPerSlice > maxBytes && slices.length > 0) {
-        // Measured from the last slice kept, since a slice whose frame failed
-        // is skipped. The page height is read now rather than at the start: a
-        // page can grow during the capture, or get shorter and already have
-        // ended at that slice.
-        const reachedHeight = Math.round(slices[slices.length - 1].yOffset + viewportHeight)
-        const pageHeight = document.documentElement.scrollHeight - addedHeight
-        if (reachedHeight < pageHeight) cut = { reachedHeight, pageHeight }
+        cut = cutAfterLastSlice()
         break
       }
 
@@ -430,24 +443,40 @@ async function captureFullPage(
       // proven clean (#386).
       suppressCaptureUiOrThrow()
 
+      let dataUrl: string | undefined
+      let notAllowed = false
       try {
         const response = await chrome.runtime.sendMessage({ type: 'REQUEST_VIEWPORT_CAPTURE' })
-        if (response?.dataUrl) {
-          slices.push({ dataUrl: response.dataUrl, yOffset })
-          accumulatedBytes += bytesPerSlice
-        } else {
-          console.warn('[Birdbrain] Viewport capture returned no data for slice', i)
+        dataUrl = response?.dataUrl
+        if (!dataUrl) {
+          console.warn('[Birdbrain] No frame for slice', i, response?.error ?? 'no data')
+          notAllowed = String(response?.error).includes(NOT_ALLOWED)
         }
       } catch (err) {
         console.warn('[Birdbrain] Viewport capture failed for slice', i, err)
       }
-      if (movedFrom(yOffset)) {
-        if (slices.at(-1) !== prev) {
-          slices.pop()
-          accumulatedBytes -= bytesPerSlice
+      if (!dataUrl) {
+        frameTries += 1
+        if (notAllowed || frameTries === MAX_FRAME_TRIES) {
+          // The screenshot ends here. Going on would leave a blank band in the
+          // image, which reads as a part of the page that was blank (#2896).
+          const failedCut = slices.length > 0 ? cutAfterLastSlice() : undefined
+          if (failedCut) cut = { ...failedCut, frameFailed: true }
+          break
         }
+        // The whole slice again, not the frame alone: the page can scroll
+        // during the pause, and its place is read just before the frame.
+        await new Promise((r) => setTimeout(r, FRAME_RETRY_PAUSE_MS))
         i--
+        continue
       }
+      if (movedFrom(yOffset)) {
+        i--
+        continue
+      }
+      frameTries = 0
+      slices.push({ dataUrl, yOffset })
+      accumulatedBytes += bytesPerSlice
     }
 
     // With no frame the canvas below would be blank, and a blank image reads as a screenshot

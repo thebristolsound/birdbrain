@@ -1,0 +1,305 @@
+import { describe, expect, it, vi } from 'vitest'
+import { gzipSync } from 'zlib'
+import { readPdfFiles } from '../index'
+import type { PdfFiles } from '../types'
+import {
+  assemblePdf,
+  attachmentList,
+  fileSpec,
+  flate,
+  makePdf,
+  pdfStream,
+  savedAgain,
+  sha256,
+  textPage
+} from '../../../../tests/helpers/makePdf'
+
+const EMPTY: PdfFiles = {
+  status: 'read',
+  files: [],
+  cut: false,
+  pagesLeftOut: false,
+  damaged: false,
+  stopped: null
+}
+
+const LEDGER = 'date,amount\n2026-01-02,100\n'
+const NOTE = 'A second file'
+
+async function files(pdf: Buffer, limits?: Parameters<typeof readPdfFiles>[1]): Promise<PdfFiles> {
+  const result = await readPdfFiles(new Uint8Array(pdf), limits)
+  if (result.status !== 'read') throw new Error(`expected files, got ${result.status}`)
+  return result
+}
+
+const whole = (content: string) => ({
+  status: 'read',
+  size: content.length,
+  sha256: sha256(Buffer.from(content, 'latin1')),
+  damaged: false
+})
+
+/** A page's comment that holds a file. */
+const comment = (spec: string, more = ''): string =>
+  `<< /Type /Annot /Subtype /FileAttachment /Rect [9 9 29 29] /FS ${spec} ${more} >>`
+
+const compressed = (content: string, damage?: (bytes: Buffer) => Buffer): string => {
+  const { data, entries } = flate(content, damage)
+  return pdfStream(data, `/Type /EmbeddedFile ${entries}`)
+}
+
+const pages = [textPage('x')]
+
+describe('readPdfFiles (#1191)', () => {
+  it('gives the name, unpacked size and SHA-256 of a listed file, and of one in a comment', async () => {
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['ledger.csv', 6]),
+      page: `/Annots [${comment(fileSpec('note.txt', 7))}]`,
+      objects: [compressed(LEDGER), pdfStream(NOTE, '/Type /EmbeddedFile')]
+    })
+    expect(await files(pdf)).toEqual({
+      ...EMPTY,
+      files: [
+        { name: 'ledger.csv', page: null, content: whole(LEDGER) },
+        { name: 'note.txt', page: 1, content: whole(NOTE) }
+      ]
+    })
+    // A value worked out with sha256sum and not by this code.
+    expect(sha256(Buffer.from(NOTE))).toBe(
+      '87980e1010b5e82f882787fbc82d418a50240c0f065198ae8f6f8172aaea33ca'
+    )
+  })
+
+  it('finds none in a PDF without files', async () => {
+    expect(await files(makePdf({ pages }))).toEqual(EMPTY)
+  })
+
+  // The bytes of the packed PDF itself, not of what a reader makes of it.
+  it('takes a packed PDF as a file like any other', async () => {
+    const inner = makePdf({ pages: [textPage('Inside')] })
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['inside.pdf', 6]),
+      objects: [pdfStream(inner.toString('latin1'))]
+    })
+    expect((await files(pdf)).files).toEqual([
+      { name: 'inside.pdf', page: null, content: whole(inner.toString('latin1')) }
+    ])
+  })
+
+  it('does not unpack a file that is packed twice', async () => {
+    const packed = gzipSync('text').toString('latin1')
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['a.gz', 6]),
+      objects: [pdfStream(packed)]
+    })
+    expect((await files(pdf)).files[0].content).toEqual(whole(packed))
+  })
+
+  // Why the Data screen says that a file can be missing from the list.
+  it('does not find a file that the PDF only marks as associated', async () => {
+    const pdf = makePdf({
+      pages,
+      catalog: `/AF [${fileSpec('associated.xml', 6)}]`,
+      objects: [pdfStream(LEDGER)]
+    })
+    expect(await files(pdf)).toEqual(EMPTY)
+  })
+
+  it('looks only in the PDF as last saved', async () => {
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['ledger.csv', 6]),
+      objects: [pdfStream(LEDGER)]
+    })
+    const removed = savedAgain(pdf, { 1: '<< /Type /Catalog /Pages 2 0 R >>' })
+    expect(await files(removed)).toEqual(EMPTY)
+  })
+
+  it('gives a name as the PDF has it, and shortens a very long one', async () => {
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['C:/Users/op/../run.exe', 6], ['n'.repeat(1_001), 6], ['', 6]),
+      objects: [pdfStream(NOTE)]
+    })
+    expect((await files(pdf)).files.map(({ name }) => name)).toEqual([
+      'C:/Users/op/../run.exe',
+      `${'n'.repeat(1_000)}…`,
+      ''
+    ])
+  })
+
+  it('says when a file is named and its content is not there', async () => {
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['gone.txt', 40], ['note.txt', 6]),
+      page: `/Annots [${comment('<< /Type /Filespec /F (only a name.txt) >>')}]`,
+      objects: [pdfStream(NOTE)]
+    })
+    expect((await files(pdf)).files).toEqual([
+      { name: 'gone.txt', page: null, content: { status: 'unreadable' } },
+      { name: 'note.txt', page: null, content: whole(NOTE) },
+      { name: 'only a name.txt', page: 1, content: { status: 'unreadable' } }
+    ])
+  })
+
+  describe('damage in a packed file', () => {
+    const long = Array.from({ length: 400 }, (_, n) => `${(n * 7919) % 1000}`).join('\n')
+    const packed = (damage: (bytes: Buffer) => Buffer) =>
+      makePdf({
+        pages,
+        catalog: attachmentList(['broken.txt', 6], ['note.txt', 7]),
+        objects: [compressed(long, damage), pdfStream(NOTE)]
+      })
+
+    it.each([
+      ['cut short', (bytes: Buffer) => bytes.subarray(0, 300)],
+      ['overwritten', (bytes: Buffer) => bytes.fill(0xff, 150)]
+    ])('says so when one is %s, and only for that file', async (_name, damage) => {
+      const [broken, note] = (await files(packed(damage))).files
+      expect(broken.content).toMatchObject({ status: 'read', damaged: true })
+      expect(note.content).toEqual(whole(NOTE))
+    })
+
+    // Why the Data screen says that a size or hash can be wrong without a notice.
+    it('does not notice damage that still unpacks', async () => {
+      const [{ content }] = (
+        await files(packed((bytes) => bytes.fill(bytes[200] ^ 0x10, 200, 201)))
+      ).files
+      expect(content).toMatchObject({ status: 'read', damaged: false })
+      expect(content).not.toMatchObject({ sha256: sha256(Buffer.from(long)) })
+    })
+  })
+
+  it('finds a file in a comment that is marked as hidden', async () => {
+    // Hidden, and not shown on a screen.
+    for (const flag of [2, 32]) {
+      const hidden = comment(fileSpec('note.txt', 6), `/F ${flag}`)
+      const pdf = makePdf({ pages, page: `/Annots [${hidden}]`, objects: [pdfStream(NOTE)] })
+      expect((await files(pdf)).files, `flag ${flag}`).toEqual([
+        { name: 'note.txt', page: 1, content: whole(NOTE) }
+      ])
+    }
+  })
+
+  it('gives no size or hash for a file it cannot unpack, and notes one it takes as it is', async () => {
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['picture', 6], ['flate', 7], ['unknown', 8], ['note.txt', 9]),
+      objects: [
+        pdfStream(NOTE, '/Filter /DCTDecode'),
+        pdfStream(NOTE, '/Filter /FlateDecode'),
+        pdfStream(NOTE, '/Filter /Unknown'),
+        pdfStream(NOTE)
+      ]
+    })
+    expect((await files(pdf)).files.map(({ content }) => content)).toEqual([
+      { status: 'unreadable' },
+      { status: 'unreadable' },
+      { ...whole(NOTE), damaged: true },
+      whole(NOTE)
+    ])
+  })
+
+  it('gives an empty file as one of no bytes', async () => {
+    const pdf = makePdf({ pages, catalog: attachmentList(['empty', 6]), objects: [pdfStream('')] })
+    expect((await files(pdf)).files[0].content).toEqual(whole(''))
+  })
+
+  it('looks at the other pages when it cannot read one, and says a file may be missing', async () => {
+    const page = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Annots [${comment('(a)')}] >>`
+    const pdf = assemblePdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>',
+      page,
+      '<< /Type /Pages /Count 1 /Kids [9 0 R] >>',
+      page
+    ])
+    expect(await files(pdf)).toMatchObject({ files: [{ page: 1 }, { page: 3 }], damaged: true })
+  })
+
+  it('says when it met damage while it looked, and not for a comment it cannot draw', async () => {
+    const looped = makePdf({
+      pages,
+      catalog: '/Names << /EmbeddedFiles 6 0 R >>',
+      objects: ['<< /Kids [6 0 R] >>']
+    })
+    expect(await files(looped)).toEqual({ ...EMPTY, damaged: true })
+
+    const note =
+      '<< /Type /Annot /Subtype /FreeText /Rect [9 9 99 99] /DA (/F1 9 Tf) /Contents (x) >>'
+    expect(await files(makePdf({ pages, page: `/Annots [${note}]` }))).toEqual(EMPTY)
+  })
+
+  it('prints nothing, and gives the console back', async () => {
+    const spies = (['warn', 'info'] as const).map((name) => vi.spyOn(console, name))
+    const { warn, info } = console
+    try {
+      await files(makePdf({ pages: [flate('x', (bytes) => bytes.subarray(0, 3))] }))
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled()
+      expect(console).toMatchObject({ warn, info })
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+  })
+
+  it('says that a file needs a password, and that one is no PDF', async () => {
+    const key = (byte: string) => `<${byte.repeat(32)}>`
+    const trailer = `/Encrypt << /Filter /Standard /V 1 /R 2 /O ${key('41')} /U ${key('42')} /P -4 >>
+/ID [<00> <00>]`
+    const result = (pdf: Buffer) => readPdfFiles(new Uint8Array(pdf))
+    expect(await result(makePdf({ pages, trailer }))).toEqual({ status: 'password' })
+    expect(await result(Buffer.from('%PDF-1.7\nnothing'))).toEqual({ status: 'damaged' })
+  })
+
+  describe('limits', () => {
+    const three = makePdf({
+      pages,
+      catalog: attachmentList(['a', 6], ['b', 6], ['c', 6]),
+      objects: [compressed('x'.repeat(5_000))]
+    })
+
+    it('unpacks no more files after the one that goes over the size limit', async () => {
+      const content = { status: 'read', size: 5_000 }
+      const over = await files(three, { maxUnpacked: 9_999 })
+      expect(over).toMatchObject({ stopped: 'size', cut: false })
+      expect(over.files).toMatchObject([
+        { name: 'a', content },
+        { name: 'b', content },
+        { name: 'c', content: { status: 'not-reached' } }
+      ])
+      expect((await files(three, { maxUnpacked: 10_000 })).stopped).toBeNull()
+    })
+
+    it('stops at the count limit and at the time limit', async () => {
+      const cut = await files(three, { maxFiles: 2 })
+      expect(cut.files).toHaveLength(2)
+      expect(cut).toMatchObject({ cut: true, stopped: null })
+      expect((await files(three, { maxFiles: 3 })).cut).toBe(false)
+
+      const late = await files(three, { maxMilliseconds: 0 })
+      expect(late.stopped).toBe('time')
+      expect(late.pagesLeftOut).toBe(true)
+      expect(late.files.map(({ content }) => content.status)).toEqual([
+        'not-reached',
+        'not-reached',
+        'not-reached'
+      ])
+    })
+
+    it('stops at the page limit', async () => {
+      const pdf = makePdf({
+        pages: [...pages, ...pages],
+        page: `/Annots [${comment('(a.txt)')}]`
+      })
+      const limited = await files(pdf, { maxPages: 1 })
+      expect(limited).toMatchObject({ files: [{ page: 1 }], pagesLeftOut: true })
+      expect(await files(pdf)).toMatchObject({
+        files: [{ page: 1 }, { page: 2 }],
+        pagesLeftOut: false
+      })
+    })
+  })
+})

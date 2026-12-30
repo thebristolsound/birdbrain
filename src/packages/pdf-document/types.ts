@@ -44,8 +44,8 @@ export interface PdfFacts {
   signatures: boolean
 }
 
-export interface PdfReading {
-  status: 'read'
+/** The text of a PDF by page, and what the reader reports missing from it. */
+export interface PdfText {
   pageCount: number
   /**
    * The text of each page from the first, `''` for one with none and null for one that could not
@@ -68,15 +68,90 @@ export interface PdfReading {
    * Nor does it report a font that does not say which letters it shows, and its text can be wrong.
    */
   incompletePages: number[]
+}
+
+export interface PdfReading extends PdfText {
+  status: 'read'
   /** Null when it could not be read. */
   metadata: PdfMetadata | null
   /** Null when they could not be read. */
   facts: PdfFacts | null
 }
 
-export type PdfResult =
-  | PdfReading
+export type PdfUnopened =
   /** The file opens only with a password. */
   | { status: 'password' }
   /** Not a PDF the reader can open. */
   | { status: 'damaged' }
+
+export type PdfResult = PdfReading | PdfUnopened
+
+/** An earlier version of a PDF: the file as it was before a program added a later save to its end. */
+export interface PdfVersion {
+  /** Its place among the versions found, from 1 for the earliest of them. */
+  number: number
+  /** How many bytes from the start of the file it is. */
+  size: number
+  text: ({ status: 'read' } & PdfText) | PdfUnopened
+}
+
+/**
+ * The earlier versions a PDF still holds (#1191). A program that rewrites the whole file leaves
+ * none, so finding none does not say that the PDF never changed.
+ */
+export interface PdfVersions {
+  status: 'read'
+  /** How many earlier versions were found. */
+  found: number
+  /** The latest of those found first. Fewer than `found` when a limit stopped the reading. */
+  versions: PdfVersion[]
+  /** The limit that left out a version: their count, the characters of their text, or the time. */
+  stopped: 'count' | 'text' | 'time' | null
+  /**
+   * How far back the file's own record of its saves could be followed. `broken` when a part of it
+   * is not where the file says and `limit` when it is longer than the reader follows. The file may
+   * hold more versions than `found` in both cases.
+   */
+  record: 'whole' | 'broken' | 'limit'
+}
+
+/** A file packed inside a PDF. */
+export interface PdfFile {
+  /** The name the PDF gives it, `''` for none. One over the length limit ends with an ellipsis. */
+  name: string
+  /** The page whose comment holds it, from 1, or null for one in the PDF's list of attachments. */
+  page: number | null
+  content:
+    | {
+        status: 'read'
+        /** Unpacked, in bytes. */
+        size: number
+        sha256: string
+        /** Whether the library reported damage, so that these may not be of the whole file. */
+        damaged: boolean
+      }
+    /** The PDF names the file and its content could not be read. */
+    | { status: 'unreadable' }
+    /** A limit stopped the unpacking before this file. */
+    | { status: 'not-reached' }
+}
+
+/**
+ * The files found in a PDF's list of attachments and in the file comments on its pages, as last
+ * saved (#1191). A PDF can hold a file elsewhere, and nothing reports one.
+ */
+export interface PdfFiles {
+  status: 'read'
+  /** The list of attachments first, then page by page. */
+  files: PdfFile[]
+  /** Whether the count limit left out a file. */
+  cut: boolean
+  /** Whether a limit left the comments of some pages unread. */
+  pagesLeftOut: boolean
+  /** Whether the library reported damage while it looked, so a file may be missing. */
+  damaged: boolean
+  /** The limit that left the later files `not-reached`: the bytes unpacked, or the time. */
+  stopped: 'size' | 'time' | null
+}
+
+export type PdfFilesResult = PdfFiles | PdfUnopened

@@ -162,10 +162,11 @@ function caseEntriesOf(
 
 /**
  * The capture engine's fields per Capture, from the snapshot the package is
- * built from. The local chain is verified over that same read, as
- * readCaptureEntryAt does, so no earlier verification of a separate read
- * vouches for values written in between. Another member's entries are the
- * accepted entries of a chain the Shared Case walk verified (caseEntriesOf).
+ * built from. The local chain is verified over that same read, so no earlier
+ * verification of a separate read vouches for values written in between.
+ * Another member's entries are the accepted entries of a chain the Shared Case
+ * walk verified (caseEntriesOf). A Duplicate's source is looked up in every
+ * verified chain, because a member can duplicate another member's Capture.
  */
 export function resolveExportCaptureEngine(
   manifest: ManifestSnapshot,
@@ -176,8 +177,12 @@ export function resolveExportCaptureEngine(
   }).valid
   const remote = caseEntriesOf(manifest, sharedCase).slice(manifest.entries.length)
   return new Map([
-    ...resolveCaptureEngineFacts(manifest.entries, localVerified),
-    ...resolveCaptureEngineFacts(remote, true)
+    ...resolveCaptureEngineFacts(manifest.entries, localVerified, [...remote, ...manifest.entries]),
+    ...resolveCaptureEngineFacts(
+      remote,
+      true,
+      localVerified ? [...manifest.entries, ...remote] : remote
+    )
   ])
 }
 

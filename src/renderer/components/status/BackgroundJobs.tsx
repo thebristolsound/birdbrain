@@ -33,7 +33,10 @@ import { useKeptFocus } from '@renderer/components/status/useKeptFocus'
 // every Batch of every Case, held ones first, each with its rows and what the Operator can do with
 // them. It is mounted only while the popover is open, and follows main's job events while it is.
 
-/** A Batch of up to this many rows shows them all. A longer one folds behind "Show all". */
+/**
+ * A Batch of up to this many rows shows them all, and a longer one folds behind "Show all". A held
+ * Batch of more than one row folds whatever its length.
+ */
 const UNFOLDED_ROWS = 6
 /** The rows a folded Batch shows. */
 const FOLDED_ROWS = 4

@@ -161,7 +161,7 @@ Manifest is not touched. The exact fields:
 | `exhibitNumber` | The Exhibit Number, when the line carried one |
 | `timestamp`, `operatorId`, `operatorName`, `toolVersion` | The export, not the Capture |
 | `index`, `prevHash` | The position and the link of the line left out |
-| `schemaVersion` | The next free number. Plan for 10: `main` reads 8, and unmerged work takes 9 |
+| `schemaVersion` | The next free number when slice 1 is built. `main` reads 8 (`src/shared/constants.ts:133`). This design writes 10 as a placeholder |
 | `entryHash`, `signature` | The stand-in's own hash and the exporter's signature, made the usual way |
 
 The stand-in must be signed. With an unsigned gap, somebody with no key can swap the lines before it
@@ -307,11 +307,13 @@ the withheld line. Only the lookup was tried, because the trial has no token for
 
 The text changes too. It says that "the chain is never sliced" (line 282 of the same file), and that a
 stamp or a time limit covers every earlier line (lines 250, 844, 851 and 1086). Each must stop at a
-withheld line.
+withheld line. It also says that the export entry's signature "covers the `entryHash` of the last
+entry, and so the whole chain" (lines 224-225). Across a gap, that needs the stand-in's signature too.
 
 ### What a verifier released earlier says
 
-Verifiers built from the source of each tag were run on the main trial package with its line withheld.
+Verifiers built from the source of each tag in the table were run on the main trial package with its
+line withheld.
 
 | Verifier | Result |
 | --- | --- |
@@ -321,6 +323,10 @@ Verifiers built from the source of each tag were run on the main trial package w
 The first row is as clear as it can be made. It depends on the signature and the new schema number: an
 unsigned gap makes the same builds say "Entry hash mismatch". For the second row, `VERIFY.md` already
 says that a FAIL from such a build does not show tampering (`src/main/services/verifyRunbook.ts:163`).
+
+This design records no result for 1.0.1-beta.23, which reads schema 5. Its check for a newer schema is
+the same as in 1.0.1-beta.22 and 24 (`src/shared/verify/manifestChain.ts` at each tag), so the first
+row should hold for it too.
 
 ## Everything else in and around the package
 
@@ -384,6 +390,10 @@ Captures (`src/renderer/components/export/DeletedCapturesNotice.tsx`). Proposed 
 > no longer shows that the entry was signed later than that timestamp.
 >
 > 1 other Capture in this Case has one of these addresses. It is not left out.
+
+The notice ends today with "Nothing in Birdbrain removes these entries: the Manifest only grows.
+Cancel if this export should not go out." (`:115`-`116` of the same file). Where the choice is offered,
+that text must go, because the export can then leave the entries out.
 
 In an imported or Shared Case, the choice is off and cannot be turned on:
 

@@ -1622,9 +1622,27 @@ describe('report.html on a companion Capture', () => {
       row: { screenshotHash: undefined }
     })
     expect(html).toContain(`<li><strong>Screenshot:</strong> ${text}.</li>`)
+  })
+
+  it('says that no network recording ran, and why', () => {
+    const html = reportOf([companion()])
     expect(html).toContain(
-      'Transaction Record:</strong> not taken: the network recording did not cover this page.'
+      'Transaction Record:</strong> not taken: no network recording ran, because the page had ' +
+        'loaded before the Companion attached to it.'
     )
+    expect(html).not.toContain('the network recording did not cover this page')
+  })
+
+  it('finds the method by the id the signed entry names when the row was renamed', () => {
+    const facts = resolveCaptureEngineFacts(signedEntries([companion()]), true)
+    const html = buildHtmlReport(
+      reportData([capture({ id: 'renamed-row-id', method: 'companion' })], {
+        chainIdByCaptureId: new Map([['renamed-row-id', ENGINE_CAPTURE_ID]]),
+        captureEngineByCaptureId: facts
+      }),
+      OPTIONS
+    )
+    expect(html.replace(/\s+/g, ' ')).toContain(MEANING)
   })
 
   it('still renders the screenshot line for the same Capture with its screenshot', () => {
@@ -1660,6 +1678,38 @@ describe('report.html on a companion Capture', () => {
     expect(html).toContain('for a capture taken through the Companion, so no image was pinned')
     expect(html).toContain('<strong>Screenshot:</strong> not stored:')
     expect(html).not.toContain('The method companion')
+  })
+
+  // An archive import can rename the source's row, and the Duplicate names it by that row id.
+  it('words a Duplicate by the companion entry that took its bytes when its source id is in no entry', () => {
+    const html = reportOf([companion(companionFields(), 'id-before-the-import'), duplicate()], {
+      row: { method: 'duplicate' }
+    })
+    expect(html).toContain('for a capture taken through the Companion, so no image was pinned')
+    expect(html).toContain('printed after the other files were taken')
+    expect(html).toContain('not taken: no network recording ran, because')
+  })
+
+  it("claims neither pinning nor a recording when no entry took a companion Duplicate's bytes", () => {
+    const html = reportOf([duplicate()], { row: { method: 'duplicate' } })
+    expect(html).toContain(
+      'Page archive (MHTML):</strong> taken. The manifest entries this report read do not include ' +
+        'the one this capture was copied from, so the report does not say whether Image Source ' +
+        "Pinning ran. The entry's two pinning counts are 12 and 10."
+    )
+    expect(html).toContain('not taken: no network recording covered this page.')
+    expect(html).toContain('PDF:</strong> taken; the entry anchors it')
+    expect(html).not.toContain('offered as a set of sources and pinned')
+    expect(html).not.toContain('network collection stopped')
+  })
+
+  it.each([
+    ['background', engineFields()],
+    ['launched', { ...companionFields(), browserFamily: 'chrome' }]
+  ])('leaves the wording of a %s Duplicate with no source entry as it was', (_method, fields) => {
+    const html = reportOf([duplicate(fields)], { row: { method: 'duplicate' } })
+    expect(html).toContain('offered as a set of sources and pinned')
+    expect(html).toContain('printed after network collection stopped')
   })
 })
 

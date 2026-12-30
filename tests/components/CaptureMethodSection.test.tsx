@@ -186,7 +186,7 @@ describe('captureMethodModel wording', () => {
     expect(text).toBe(SCROLL_TO_LOAD_WORDING[outcome])
   })
 
-  // #2380: only a `companion` Capture records the phase as not requested.
+  // #2380: only a `companion` Capture, or a Duplicate of one, records the phase as not requested.
   it('says a phase nobody asked for was not requested', () => {
     expect(scrollToLoadText({ requested: false, ran: false, scrollLockLifted: false })).toBe(
       'Not requested'

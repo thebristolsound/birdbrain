@@ -150,6 +150,9 @@ export interface CaptureEngineFacts {
   // The same for one taken through the Companion (#2380): no Image Source Pinning ran, and no
   // network recording did.
   throughCompanion?: true
+  // A Duplicate whose source the entries given do not hold, and whose own entry fits only a copy
+  // of a `companion` Capture. The report says neither that pinning ran nor that it did not.
+  sourceNotRead?: true
 }
 
 const LAUNCHED_METHODS: ReadonlySet<string> = new Set(LAUNCHED_CAPTURE_METHODS)
@@ -180,17 +183,35 @@ export interface CaptureEngineEntry {
   companion?: true
 }
 
+// Whether a Duplicate's own entry fits only a copy of a `companion` Capture. A launched browser and
+// the Companion alone write `page-not-recorded`, and a copy of a launched Capture carries that
+// browser's family.
+function fitsOnlyCompanionCopy({
+  inventory,
+  browserFamily
+}: {
+  inventory?: CaptureInventory
+  browserFamily?: string
+}): boolean {
+  const record = inventory?.transactionRecord
+  return (
+    record?.present === false &&
+    record.reason === 'page-not-recorded' &&
+    browserFamily === undefined
+  )
+}
+
 /**
  * The capture engine's fields per Capture, with a launched entry's method,
  * Persona label and passive rule, a background entry's Persona label and
  * whether the method is `companion`, read from the `capture` entries of the
  * manifest snapshot a package is built from, never from the `captures` row: its
  * mirror columns are a cache that Settings -> Database can edit (the plan's
- * D9). Keyed by the id the entry names, which is the chain id. An entry the strict schema refuses yields
- * nothing. This checks no hash or signature: `chainVerified` is the caller's
- * verdict on the chain the entries were read from, and
- * resolveExportCaptureEngine in export.ts reaches it by verifying that same
- * read. Where a Capture has more than one entry, the last one wins, as in
+ * D9). Keyed by the id the entry names, which is the chain id. An entry the
+ * strict schema refuses yields nothing. This checks no hash or signature:
+ * `chainVerified` is the caller's verdict on the chain the entries were read
+ * from, and resolveExportCaptureEngine in export.ts reaches it by verifying that
+ * same read. Where a Capture has more than one entry, the last one wins, as in
  * resolveEntrySignatures in export.ts.
  */
 export function resolveCaptureEngineFacts(
@@ -198,13 +219,13 @@ export function resolveCaptureEngineFacts(
   chainVerified: boolean
 ): Map<string, CaptureEngineEntry> {
   const byCaptureId = new Map<string, CaptureEngineEntry>()
-  const origins = new Map<string, { method?: string; duplicateOf?: string }>()
+  const origins = new Map<string, { method?: string; duplicateOf?: string; contentHash: string }>()
   for (const raw of entries) {
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
     if (parsed.success && parsed.data.type === 'capture') {
-      const { method, duplicateOfCaptureId: duplicateOf } = parsed.data
-      origins.set(raw.captureId, { method, duplicateOf })
+      const { method, duplicateOfCaptureId: duplicateOf, contentHash } = parsed.data
+      origins.set(raw.captureId, { method, duplicateOf, contentHash })
     } else {
       origins.delete(raw.captureId)
     }
@@ -221,6 +242,15 @@ export function resolveCaptureEngineFacts(
     }
     return undefined
   }
+  // A Duplicate names its source by row id, and an archive import can give the row an id no entry
+  // carries. The Duplicate has its source's Content Hash, so the entry that took those bytes still
+  // names the method. Read for `companion` alone: a renamed launched source keeps the wording it
+  // had, so a package without a `companion` Capture does not change (#2380).
+  const companionHashes = new Set(
+    [...origins.values()]
+      .filter(({ method }) => method === 'companion')
+      .map(({ contentHash }) => contentHash)
+  )
   for (const raw of entries) {
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
@@ -259,6 +289,11 @@ export function resolveCaptureEngineFacts(
       const method = observingMethod(raw.captureId)
       if (method !== undefined && LAUNCHED_METHODS.has(method)) facts.launchedBrowser = true
       if (method === 'companion') facts.throughCompanion = true
+      const own = parsed.data
+      if (method === undefined && own?.type === 'capture' && own.method === 'duplicate') {
+        if (companionHashes.has(own.contentHash)) facts.throughCompanion = true
+        else if (fitsOnlyCompanionCopy(own)) facts.sourceNotRead = true
+      }
     }
     if (
       hasFacts ||
@@ -2202,17 +2237,12 @@ function captureEngineBlocks(engine: CaptureEngineEntry | undefined): string {
   const {
     inventory,
     scrollToLoad,
-    transactionRecordHash,
     boundTls,
     boundTlsAbsent,
-    pdfHash,
-    launchedBrowser = false,
-    throughCompanion = false
+    launchedBrowser = false
   } = engine.facts
   return [
-    inventory
-      ? inventoryBlock(inventory, transactionRecordHash, pdfHash, launchedBrowser, throughCompanion)
-      : '',
+    inventory ? inventoryBlock(inventory, engine.facts) : '',
     inventory?.transactionRecord.present
       ? transactionRecordBlock(inventory.transactionRecord, launchedBrowser)
       : '',
@@ -2233,10 +2263,13 @@ function yesNo(value: boolean): string {
 
 function inventoryBlock(
   inventory: CaptureInventory,
-  transactionRecordHash: string | undefined,
-  pdfHash: string | undefined,
-  launchedBrowser: boolean,
-  throughCompanion: boolean
+  {
+    transactionRecordHash,
+    pdfHash,
+    launchedBrowser,
+    throughCompanion,
+    sourceNotRead
+  }: CaptureEngineFacts
 ): string {
   const { mhtml, screenshot, transactionRecord, pdf } = inventory
   const digest = (hash: string | undefined): string =>
@@ -2247,21 +2280,41 @@ function inventoryBlock(
     : throughCompanion
       ? 'through the Companion'
       : undefined
-  const pageArchive = unpinned
-    ? `<strong>Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture
+  const pageArchive = sourceNotRead
+    ? `<strong>Page archive (MHTML):</strong> taken. The manifest entries this report read do not
+    include the one this capture was copied from, so the report does not say whether Image Source
+    Pinning ran. The entry's two pinning counts are ${mhtml.pinnedImages} and ${
+      mhtml.pinnedImagesNotLoaded
+    }.`
+    : unpinned
+      ? `<strong>Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture
     taken ${unpinned}, so no image was pinned before the screenshot or the
     save; the entry's two pinning counts, ${mhtml.pinnedImages} and ${
       mhtml.pinnedImagesNotLoaded
     }, are not the result of a pin.`
-    : `<strong>Page archive (MHTML):</strong> taken. ${mhtml.pinnedImages} image${
-        mhtml.pinnedImages === 1 ? ' was' : 's were'
-      } offered as a set of sources and pinned to the source the page displayed before the screenshot and the save, and ${
-        mhtml.pinnedImagesNotLoaded
-      } of them were still loading, or had failed to load, just before the save. The counts cover
+      : `<strong>Page archive (MHTML):</strong> taken. ${mhtml.pinnedImages} image${
+          mhtml.pinnedImages === 1 ? ' was' : 's were'
+        } offered as a set of sources and pinned to the source the page displayed before the screenshot and the save, and ${
+          mhtml.pinnedImagesNotLoaded
+        } of them were still loading, or had failed to load, just before the save. The counts cover
     only images in the page's own document, outside frames, shadow roots and
     <code>picture</code> elements, that had finished loading and displayed an image before the
     pin; an image still loading when the wait before the pin ended, one that failed to load, and
     one shown from a <code>blob:</code> address were left as they were and are not counted.`
+  // The shared text says a recording ran and missed the page, which is not so for the Companion.
+  const recordAbsence = (reason: InventoryAbsenceReason): string => {
+    if (reason !== 'page-not-recorded') return INVENTORY_ABSENCE_TEXT[reason]
+    if (throughCompanion) {
+      return 'not taken: no network recording ran, because the page had loaded before the Companion attached to it'
+    }
+    if (sourceNotRead) return 'not taken: no network recording covered this page'
+    return INVENTORY_ABSENCE_TEXT[reason]
+  }
+  const printed = throughCompanion
+    ? ', printed after the other files were taken'
+    : sourceNotRead
+      ? ''
+      : ', printed after network collection stopped'
   const items = [
     pageArchive,
     screenshot.present
@@ -2274,13 +2327,11 @@ function inventoryBlock(
     `<strong>Transaction Record:</strong> ${
       transactionRecord.present
         ? `taken${digest(transactionRecordHash)}.`
-        : `${esc(INVENTORY_ABSENCE_TEXT[transactionRecord.reason])}.`
+        : `${esc(recordAbsence(transactionRecord.reason))}.`
     }`,
     `<strong>PDF:</strong> ${
       pdf.present
-        ? `taken, printed after ${
-            throughCompanion ? 'the other files were taken' : 'network collection stopped'
-          }${digest(pdfHash)}.`
+        ? `taken${printed}${digest(pdfHash)}.`
         : `${esc(INVENTORY_ABSENCE_TEXT[pdf.reason])}.`
     }`
   ]
@@ -2366,7 +2417,7 @@ function transactionRecordBlock(
 
 function scrollToLoadBlock(record: ScrollToLoadRecord): string {
   const { requested, ran, outcome, endHeight, scrollLockLifted } = record
-  // Only a `companion` Capture records this (the Companion design, D9).
+  // Only a `companion` Capture, or a Duplicate of one, records this (the Companion design, D9).
   if (!requested) {
     return `<div class="note">
     <p class="note-title">Scroll-to-load</p>

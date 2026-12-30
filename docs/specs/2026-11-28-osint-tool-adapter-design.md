@@ -113,7 +113,8 @@ The modules call the Staging Pool, the Manifest writer (`withManifestEntry()` in
 ### The interface
 
 This is the sketch the package was built from. Its entry point as built is
-[`src/packages/tool-report/index.ts`](../../src/packages/tool-report/index.ts).
+[`src/packages/tool-report/index.ts`](../../src/packages/tool-report/index.ts). As built, a record
+also holds `similar`, which "What a record is" describes.
 
 ```ts
 export interface AdapterDescription {
@@ -224,8 +225,14 @@ After format recognition, an empty physical line outside a quoted CSV field is a
 a quoted CSV field remain part of that field. Omitting the final terminator does not change
 a valid reading.
 
-Both first adapters fill every field. The address and the identifier can still be absent,
-because a real tool's report lacks them: `holehe` reports that an email is registered at a
+`similar` says whether the tool marked the row as a page of accounts with similar names, and not
+as the account of the identifier. Maigret writes that mark, and `true` and `false` are its own
+statements. The value is null where the tool states nothing, as for every Sherlock record. It is
+never read as `false`. The **Tool report** tab writes "similar to" before the identifier of a
+marked record and counts the marked records in its notice.
+
+Both first adapters fill the site, the address and the identifier. The last two can still be
+absent, because a real tool's report lacks them: `holehe` reports that an email is registered at a
 site, gives no profile address, and puts the email in the file name alone. Birdbrain does not
 read an identifier out of a file name. A record without an address is listed and cannot be
 captured.
@@ -241,15 +248,22 @@ formats omit those values, not missing values in a Maigret or Claimed Sherlock r
 
 | Adapter | Tool | Identifier | Claims a file when | Needs on every line | Keeps |
 | --- | --- | --- | --- | --- | --- |
-| `maigret-ndjson` | Maigret, `--json ndjson` | handle | The first line is a JSON object with a `sitename` field | `sitename`, `username`, `url_user`, and nested `status.status` equal to `Claimed` | Every validated line |
+| `maigret-ndjson` | Maigret, `--json ndjson` | handle | The first line is a JSON object with a `sitename` field | `sitename`, `username`, `url_user`, `is_similar` as `true` or `false`, and nested `status.status` equal to `Claimed` | Every validated line |
 | `sherlock-csv` | Sherlock, `--csv` | handle | The first row is the header `username,name,url_main,url_user,exists,http_status,response_time_s` | Seven fields, and a known status in `exists` | Rows whose `exists` column reads `Claimed` |
 
-Maigret maps `sitename` to `site`, `url_user` to `address`, and `username` to `identifier`.
+Maigret maps `sitename` to `site`, `url_user` to `address`, `username` to `identifier`, and
+`is_similar` to `similar`.
 Sherlock maps `name` to `site`, `url_user` to `address`, and `username` to `identifier`.
 Neither adapter uses `url_main` as the reported address: it is the site's home page.
 Maigret's nested `status.status` must be the exact string `Claimed` on every line. A missing,
 malformed, non-Claimed, or unknown status refuses the whole file as `invalid-record` at that
 line, including line 1 after recognition. It never silently filters an unexpected status.
+
+A Maigret line with `is_similar` set to `true` stays in the list with its mark. A shorter list
+would not be what the report says, and Maigret searches such sites by default, so refusing the
+report would refuse ordinary ones. A line without `is_similar` refuses the whole file, as any
+missing field does. Every release that writes this format states it on every line, so its absence
+means a changed format or an edited file, and says nothing about the page.
 
 Claiming a file and reading it are separate steps. Once the first line claims Maigret's
 format, a bad record is refused as `invalid-record` at its physical source line. A first
@@ -589,10 +603,11 @@ Every file under the storage root, pooled or committed, is plaintext on disk tod
 
 ## What a record shows
 
-A record shows that a tool's report contains a line reporting an account at a site. It does
-not show that the account exists, that it belongs to the person the Operator is investigating,
-or that the tool wrote the file. Username checks return false matches, and anyone can edit a
-report before uploading it.
+A record shows that a tool's report contains a line reporting an account at a site. A record whose
+`similar` is `true` shows less: the tool found a page of accounts with similar names there. No
+record shows that an account exists, that it belongs to the person the Operator is
+investigating, or that the tool wrote the file. Username checks return false matches, and
+anyone can edit a report before uploading it.
 
 An anchored record list shows more, and only this: the Case held a file with these bytes at
 the time of its entry, and Birdbrain read these records from it with this adapter. The Capture
@@ -711,6 +726,14 @@ tool's source and then checked against files the tool wrote.
 - **Maigret, v0.6.7, released 2026-11-21.** `generate_json_report()` in `maigret/report.py`
   writes one JSON object per line for each site where the account was reported claimed, and
   adds `sitename` to each. `username`, `url_user`, and `url_main` come from the check result.
+  `is_similar` comes from the site's entry in Maigret's database (`similar_search` in
+  `maigret/sites.py`). Its comment there says that a positive result then "indicates accounts with
+  similar usernames rather than exact matches." 16 of the 11,071 sites carry it, StackOverflow and
+  Google Scholar among them, and most of their addresses are searches. Both JSON reports write it
+  with every site. The HTML, PDF, Markdown and graph reports leave such a site out, and the
+  terminal prints `[?]` for it in place of `[+]`. The CSV, text and XMind reports of this version
+  list it unmarked, and a later change of 2026-12-26 leaves it out of those too. All 28 releases
+  with this format, from v0.1.14 on, write the field.
   No field carries Maigret's version. Maigret names the file
   `report_<handle>_ndjson.json`, so the extension does not tell the two JSON reports apart.
 - **Sherlock, 0.16.2 from PyPI.** `sherlock_project/sherlock.py` writes the CSV header above
@@ -725,6 +748,10 @@ On 2026-11-28 both tools ran on the maintainer's machine inside a network namesp
 only interface was loopback. A local server stood in for five sites under the reserved
 `.example` domain. Three answered 200 for the handle `fixture_handle_01` and two answered
 404. Neither tool could reach a real site, and no real handle was used.
+
+On 2026-12-30 Maigret ran again inside such a namespace on two sites, one of them marked as a
+search for similar names. Its own dossier counted one account, and its NDJSON report held both
+lines.
 
 The files the tools wrote are in
 [`src/packages/tool-report/tests/fixtures/`](../../src/packages/tool-report/tests/fixtures/README.md).
@@ -766,7 +793,9 @@ the machine.
   and Photos to lines 1, 2, and 3. Both Sherlock fixtures map Forum, Photos, and Code to
   lines 2, 3, and 4. Sherlock's `--print-all` fixture yields three records from five rows.
   Pin these literal expected records rather than deriving their addresses with the adapter's
-  mapping. Every row below has `identifier: 'fixture_handle_01'`. In particular, substituting
+  mapping. Every row below has `identifier: 'fixture_handle_01'`, with `similar: false` from
+  Maigret and `similar: null` from Sherlock. A sixth fixture holds a Maigret line marked as a page
+  of similar names, which must keep `similar: true`. In particular, substituting
   any site's `url_main` for `url_user` must fail the test.
   Mutate copies of the Maigret fixture so `url_probe`, `status.url`, `status.site_name`,
   `status.username`, and `site.usernameClaimed` each contain distinct decoy values while
@@ -787,7 +816,7 @@ the machine.
   A test input with an `Available` row between kept rows preserves the resulting gaps in
   source line numbers.
   The package tests pin each fixture's stored-byte SHA-256. A repository integration test
-  also requires `git check-attr text` to report `unset` for all five fixtures and compares
+  also requires `git check-attr text` to report `unset` for all six fixtures and compares
   their checkout bytes under `core.autocrlf=true` with their committed bytes. Removing either
   fixture attribute rule in a temporary checkout must fail the attribute assertion. That
   assertion guards rule removal, including the CSV rule. The byte comparison separately
@@ -837,11 +866,11 @@ the machine.
   a string, and replace the value with `Available` or an unknown string. Each mutation on
   physical line 1 and then line 2 returns `invalid-record` at that line with no records.
   Keeping the other required fields must not make a non-claimed site an accepted account.
-  Remove `sitename` and `username` separately from Maigret line 2. Each must refuse that
-  recognized report at line 2. Replace each mapped Maigret value with null, a non-string,
-  an empty string and whitespace only, and each Claimed Sherlock mapped cell with empty or
-  whitespace text; each refuses at its physical line with no records. A CSV cell containing
-  the literal text `null` is a string, not JSON null. Give Sherlock rows six and eight fields
+  Remove `sitename`, `username` and `is_similar` separately from Maigret line 2. Each must refuse
+  that recognized report at line 2, as an `is_similar` other than `true` or `false` must.
+  Replace each mapped Maigret text with null, a non-string, an empty string and whitespace only,
+  and each Claimed Sherlock mapped cell with empty or whitespace text; each refuses at its
+  physical line with no records. A CSV cell containing the literal text `null` is a string, not JSON null. Give Sherlock rows six and eight fields
   under the valid header; both refuse as `invalid-record` rather than ignoring missing/excess
   cells. Preserve the header and known status while testing each damaged mapped value.
   A CSV row with an unclosed quote starting on line 2 and a first Sherlock data row with an
@@ -1311,6 +1340,9 @@ the maintainer separately approved these technical requirements:
   shares their slot. Failed recovery preserves existing form-specific refusals and reporting.
   Rollback and the 60-day removal retain both guards and their path resolution for existing
   readings.
+- A record holds `similar`, added on 2026-12-30 before any list was signed. The accepted revision
+  dropped Maigret's `is_similar`, so the list held a page of similar names as an account that was
+  found. This is an agent change and not a maintainer approval.
 - The 32 MB byte limit is 33,554,432 bytes, following the repository's file-size convention.
   The 25,000 limit counts kept records. Literal boundary checks pin both interpretations.
 - Maigret requires nested `status.status` to equal `Claimed` on every recognized line;

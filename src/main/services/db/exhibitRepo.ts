@@ -176,6 +176,19 @@ export function insertExhibitForCapture(params: CaptureExhibitParams): Exhibit {
   })
 }
 
+// The highest index of this Case's own chain that a row here points at, or null when none does. A
+// chain that ends before it has lost entries.
+export function lastManifestSeq(caseId: string): number | null {
+  const { seq } = getDb()
+    .prepare(
+      `SELECT MAX(MAX(COALESCE(e.manifest_seq, -1), COALESCE(d.manifest_seq, -1))) AS seq
+         FROM exhibits e LEFT JOIN derived_files d ON d.exhibit_id = e.id
+        WHERE e.case_id = ? AND e.author_installation_id IS NULL`
+    )
+    .get(caseId) as { seq: number | null }
+  return seq === null || seq < 0 ? null : seq
+}
+
 export function getExhibit(id: string): Exhibit | undefined {
   const row = getDb().prepare('SELECT * FROM exhibits WHERE id = ?').get(id) as
     ExhibitRow | undefined

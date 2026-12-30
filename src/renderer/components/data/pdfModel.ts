@@ -90,6 +90,12 @@ export function readingNotices(reading: PdfReading): string[] {
   if (metadata?.cut) {
     notices.push('The metadata is longer than this tab reads. The rest is left out.')
   }
+  if (metadata?.damaged) {
+    notices.push(
+      'The metadata may be incomplete. The reader met damage when it read it, so some of it may ' +
+        'be missing or wrong.'
+    )
+  }
   if (metadata?.fieldsLeftOut) {
     notices.push(
       'The metadata is incomplete. The file has a property whose value is of a kind the reader ' +

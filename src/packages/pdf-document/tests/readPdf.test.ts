@@ -64,7 +64,8 @@ describe('readPdf', () => {
       fieldsLeftOut: false,
       language: null,
       xmp: null,
-      cut: false
+      cut: false,
+      damaged: false
     })
     // The header says 1.7, whatever a custom field claims.
     expect(facts?.pdfVersion).toBe('1.7')
@@ -76,6 +77,16 @@ describe('readPdf', () => {
       const { metadata } = await reading(makePdf({ pages: [textPage('x')], info }))
       expect(metadata, info).toMatchObject({ info: [], fieldsLeftOut: true })
     }
+  })
+
+  // The library takes what it can of a broken value and gives it as if it were the whole.
+  it('says that it met damage in the metadata, and not on a page', async () => {
+    const info = '/Title <4C65zz64> /CaseRef (X-1)'
+    const { metadata, repaired, incompletePages } = await reading(
+      makePdf({ pages: [textPage('x')], info })
+    )
+    expect(metadata).toMatchObject({ damaged: true, fieldsLeftOut: false })
+    expect({ repaired, incompletePages }).toEqual({ repaired: false, incompletePages: [] })
   })
 
   // Nothing tells it apart from a file with no packet, so the Data screen says that one may be there.
@@ -97,7 +108,8 @@ describe('readPdf', () => {
       fieldsLeftOut: false,
       language: 'en-GB',
       xmp: XMP,
-      cut: false
+      cut: false,
+      damaged: false
     })
     expect(facts).toEqual({
       pdfVersion: '1.7',
@@ -349,7 +361,8 @@ describe('readPdf', () => {
       fieldsLeftOut: false,
       language: null,
       xmp: '',
-      cut: true
+      cut: true,
+      damaged: false
     })
   })
 

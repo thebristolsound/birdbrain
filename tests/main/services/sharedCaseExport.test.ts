@@ -51,6 +51,7 @@ import {
   initInstallationId,
   resetInstallationId
 } from '@main/services/installationId'
+import { signedFileLookup } from '@main/services/signedFiles'
 import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { readStoredZip } from '@main/services/zipRead'
@@ -943,6 +944,16 @@ describe('Shared Case export, import and fork (#1511)', () => {
     ])
     const derived = (await verifyCaseDerivedFiles(newCaseId)).get(forked.id)
     expect(derived?.map((d) => d.status)).toEqual(['verified'])
+    // Orphan cleanup reads the lineage chain too, and trusts none that does not verify (#1190).
+    const forkDir = join(getStorageRoot(), newCaseId)
+    const answers = (): string[] =>
+      [`derived/${peerDoc}.png`, 'documents/stray.txt'].map(signedFileLookup(forkDir, newCaseId))
+    expect(answers()).toEqual(['signed', 'unsigned'])
+    const lineage = join(forkDir, lineageChainPath(caseId, PEER_ID))
+    const chain = readFileSync(lineage, 'utf-8')
+    writeFileSync(lineage, chain.replace(`derived/${peerDoc}`, 'derived/other'))
+    expect(answers()).toEqual(['unknown', 'unknown'])
+    writeFileSync(lineage, chain)
 
     const { dir, zip } = await exportPackage(newCaseId)
     const evidence = JSON.parse(zip.get('evidence.json')!.toString('utf-8'))

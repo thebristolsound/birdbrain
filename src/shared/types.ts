@@ -1442,6 +1442,10 @@ export const LOG_CODES = [
   // the entry would name it by (ADR-0059).
   'exhibits.renumber_unconfirmed_id',
   'exhibits.thumbnail_unconfirmed_id',
+  // An Exhibit stays committed without a Derived File its commit should have made (#1190). Written
+  // when reading the file, or storing or signing the output, threw, and when the Operator is told
+  // that text or metadata was not recorded for any reason but a PDF without text.
+  'exhibits.derivation_failed',
   // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
   // startup for one Case (#2538). The note stays until the next launch tries again; the first
   // share and a Case Archive still leave it out.
@@ -2554,10 +2558,45 @@ export interface DerivedFileVerification {
 
 // --- Staging Pool (ADR-0024, #1148) ----------------------------------------
 
+// Why a derivation of a committed file was not stored and signed (#1190).
+export type DerivationRefusal =
+  // No verified `exhibit` entry of this installation gives the file that was read.
+  | 'exhibit-unconfirmed'
+  | 'already-recorded'
+  | 'operator_name_required'
+  // The file: it opens only with a password, is not one the reader can open, is over the limit,
+  // no longer has the hash its `exhibit` entry gives, or is gone.
+  | 'password'
+  | 'damaged'
+  | 'too-large'
+  | 'changed'
+  | 'missing'
+  // The process reading it took too long, or ended without an answer.
+  | 'timeout'
+  | 'crashed'
+  // What was read: nothing, less than the file holds, or characters the stored format cannot hold.
+  | 'no-text'
+  | 'incomplete'
+  | 'unstorable'
+  // Something threw. The log has a line for it.
+  | 'failed'
+
+export type DerivationOutcome =
+  | { derivation: string; status: 'recorded' }
+  | { derivation: string; status: 'not-recorded'; reason: DerivationRefusal }
+
 // One pooled file's commit outcome. Refusals are outcomes, never throws, so a
 // batch commit reports each file rather than stopping at the first.
 export type StagingCommitOutcome =
-  | { stagingId: string; status: 'committed'; exhibitId: string; exhibitNumber: number }
+  | {
+      stagingId: string
+      status: 'committed'
+      exhibitId: string
+      exhibitNumber: number
+      // What was computed from the file after its commit. Absent when nothing is, which is every
+      // file but a PDF. One that was not recorded leaves the file committed.
+      derivations?: DerivationOutcome[]
+    }
   // `changed`: the bytes on disk no longer hash to the arrival hash (X13).
   // `missing`: the pooled file is gone. `not_found`: no such row in this Case.
   // `operator_name_required`: no operator name is set, so no `exhibit` entry can be

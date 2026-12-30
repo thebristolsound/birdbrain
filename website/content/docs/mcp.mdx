@@ -71,6 +71,39 @@ configuration format.
 The server gives the agent no way to create, edit, tag, delete, export, or recapture anything. An
 agent with its own file tools can still change files in the data folder and the storage folder.
 
+### Exhibits withheld from analysis
+
+Withheld from analysis is a flag on an Exhibit that keeps analysis from reading it. The app has no
+control that sets the flag yet. An Exhibit that carries it stays in the lists, marked with
+`withheldFromAnalysis: true`, and the agent still gets its record: the ID, Exhibit Number, address,
+capture time, hashes, verification results, Manifest Entries, and Tags. The server never returns
+the following for it:
+
+- The page text, HTML, screenshot, or uploaded file. A request for one is refused.
+- The page title. The inventory names the Capture by its address instead.
+- The selectors it matches, its extracted values, and any count that includes them.
+- A search result for its text or its extracted values.
+- The passage or value that a Note on it points at.
+
+The agent still reads your Notes about the Exhibit, including any page text you typed, pasted, or
+saved into them with the extension's **Quote** action. Where Birdbrain copied the page title into a
+Note, as a mention or as the Note's title, the server returns the Exhibit Number or the address
+instead. It does the same for every title of a Note on the Exhibit that starts with `Quote - `,
+because the **Quote** action names its Notes that way. A mention of a withheld file, and the name of
+a pin on a withheld image, show the Exhibit Number in place of the file name. The inventory and the
+Manifest still give the file name. A Notes search for a word of the title or file name can still
+find the Note.
+
+In a Case with a withheld Exhibit, a mention of a Note shows that Note's present name, or `@note`
+when the Note has no title or was deleted. A mention of a withheld file that is missing on this
+computer reads `@exhibit`. When a pin's Note is missing on this computer, for example because it has
+not synced yet, the agent gets a notice in place of any pin text that contains an `@`.
+
+The flag still applies after you delete a withheld Capture. The server leaves out the passage or
+value that a Note pointed at, and a mention of the Capture reads `@capture`. One thing changes: the
+server no longer replaces a page title in the title of a Note. If Birdbrain or the extension named a
+Note after the page, the agent can read that name until you rename the Note.
+
 ## What verification shows
 
 A `verified` result for a Capture means that the stored page matches the hash recorded for it and

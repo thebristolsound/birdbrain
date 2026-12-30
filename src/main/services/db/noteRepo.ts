@@ -585,11 +585,16 @@ type ArchivedTargetType = Exclude<MentionTargetType, 'tag'>
 // Required, so that a caller cannot leave a missing target under its archived id (#690).
 export type NoteImportCtx = ImportCtx & {
   // Whether the archive carries what a Mention or anchor names, by its archived id. A pin's Note
-  // has the pin's id (#2540), so a pin counts as a note.
+  // has the pin's id (#2540), so a pin counts as a note, and a Capture's Exhibit as the Capture.
   carries: (type: ArchivedTargetType, archivedId: string) => boolean
 }
 
-export function importNoteRows(rows: Record<string, unknown>[], ctx: NoteImportCtx): void {
+// Returns the id the notes' Mentions and anchors have here for an archived one, so that other rows
+// that name the same missing item can name it alike.
+export function importNoteRows(
+  rows: Record<string, unknown>[],
+  ctx: NoteImportCtx
+): (type: ArchivedTargetType, archivedId: string) => string {
   const insert = getDb().prepare(
     `INSERT INTO notes (id, case_id, capture_id, title, body, body_doc, anchor_kind, anchor_json, source_url, screenshot_path, created_at, updated_at,
        author_installation_id, version, deleted_at, row_signature)
@@ -613,7 +618,9 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: NoteImportC
   const mapTarget = (type: ArchivedTargetType, archivedId: string): string => {
     // An empty id names nothing: it stays empty, so that validation refuses it.
     if (archivedId === '' || ctx.carries(type, archivedId)) return ctx.mapId(archivedId)
-    const key = `${type}:${archivedId}`
+    // A Capture and a file are both Exhibits, and a withheld flag names its Exhibit without the
+    // kind, so the two types share the id of a missing one (#1827).
+    const key = `${type === 'exhibit' ? 'capture' : type}:${archivedId}`
     const id = missing.get(key) ?? uuid()
     missing.set(key, id)
     return id
@@ -690,4 +697,5 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: NoteImportC
     )
     rewriteReferencesForNote(newId, mentions)
   }
+  return mapTarget
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import {
   EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION,
@@ -229,11 +229,16 @@ function bindContentAddressed(
 // Joins package-relative segments (which originate from the UNTRUSTED
 // evidence.json) under `base`, returning undefined if the result escapes the
 // package directory. `path.join` normalizes but does not prevent `..` escape.
-function safeJoin(base: string, ...segments: string[]): string | undefined {
-  const resolved = join(base, ...segments)
-  const realBase = realpathSync.native(base)
-  const normalized = resolve(resolved)
-  return normalized.startsWith(realBase + sep) || normalized === realBase ? resolved : undefined
+// Both sides keep the name the caller gave the folder: against its real path, a
+// sound package named through a link or a Windows short name would escape
+// itself. Links are not followed, on either side.
+export function safeJoin(base: string, ...segments: string[]): string | undefined {
+  const joined = join(base, ...segments)
+  const root = resolve(base)
+  const target = resolve(joined)
+  // A drive root already ends in the separator.
+  const inside = root.endsWith(sep) ? root : root + sep
+  return target === root || target.startsWith(inside) ? joined : undefined
 }
 
 // Parses manifest.jsonl into its schema-valid entries. It stops at the first

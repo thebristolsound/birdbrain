@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  symlinkSync
+} from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -132,6 +140,14 @@ function resealExportEntry(pkgDir: string): void {
   )
   const entryHash = createHash('sha256').update(canonicalStringify(entry)).digest('hex')
   writeFileSync(p, JSON.stringify({ ...entry, entryHash, signature: signEntryHash(entryHash) }))
+}
+
+// A second name for the package folder, in `parent`. A junction needs no privilege on Windows, and
+// the other systems ignore the type.
+function linkTo(pkgDir: string, parent: string): string {
+  const link = join(parent, 'package-link')
+  symlinkSync(pkgDir, link, 'junction')
+  return link
 }
 
 describe('verifyEvidencePackage', () => {
@@ -443,6 +459,89 @@ describe('verifyEvidencePackage', () => {
     const result = verifyEvidencePackage(pkgDir)
     expect(result.pass).toBe(false)
     expect(hasReason(result, 'path escapes package')).toBe(true)
+  })
+
+  it('reads a package through a link as it reads the folder itself', () => {
+    const direct = verifyEvidencePackage(pkgDir)
+    expect(direct.pass, JSON.stringify(direct.checks, null, 2)).toBe(true)
+    expect(verifyEvidencePackage(linkTo(pkgDir, tempDir))).toEqual(direct)
+  })
+
+  it.each([
+    ['above the package', '../outside.txt'],
+    ['in a folder whose name starts with the name of the package', '../package-link-2/outside.txt'],
+    ['above the package, through a folder of it', 'pages/../../outside.txt']
+  ])('refuses a listed file %s, read through a link', (_, path) => {
+    const link = linkTo(pkgDir, tempDir)
+    const bytes = Buffer.from('outside the package')
+    mkdirSync(join(tempDir, 'package-link-2'))
+    writeFileSync(join(link, path), bytes)
+    // The row is sealed and its digest is right, so only the refusal can fail the package.
+    mutateEvidenceJson(pkgDir, (evidence) => {
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      evidence.artifacts.push({ path, sha256, sizeBytes: bytes.length })
+    })
+    resealExportEntry(pkgDir)
+
+    const result = verifyEvidencePackage(link)
+    expect(result.pass).toBe(false)
+    expect(result.checks.filter((c) => c.status === 'fail')).toEqual([
+      {
+        name: 'evidence.json artifact sweep',
+        status: 'fail',
+        reason: `artifact ${path}: path escapes package`
+      }
+    ])
+  })
+
+  it('never reads a listed absolute path outside the package, through a link or not', () => {
+    const bytes = Buffer.from('outside the package')
+    const outside = join(tempDir, 'outside.txt')
+    writeFileSync(outside, bytes)
+    mutateEvidenceJson(pkgDir, (evidence) => {
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      evidence.artifacts.push({ path: outside, sha256, sizeBytes: bytes.length })
+    })
+    resealExportEntry(pkgDir)
+
+    for (const dir of [pkgDir, linkTo(pkgDir, tempDir)]) {
+      const failed = verifyEvidencePackage(dir).checks.filter((c) => c.status === 'fail')
+      expect(failed.map((c) => c.reason)).toEqual([`artifact ${outside}: file missing`])
+    }
+  })
+
+  // Outside timestamps/, where only the index can find the token: the scan of that folder would
+  // hide a refusal of the indexed path.
+  function moveTokenTo(path: string, from: string): void {
+    const own = join(pkgDir, 'timestamps', `${captureId}.tst`)
+    mkdirSync(dirname(join(from, path)), { recursive: true })
+    writeFileSync(join(from, path), readFileSync(own))
+    rmSync(own)
+    mutateEvidenceJson(pkgDir, (evidence) => {
+      evidence.captures.find((c) => c.id === captureId)!.timestampTokenPaths = [path]
+      evidence.artifacts = evidence.artifacts.filter(
+        (a) => a.path !== `timestamps/${captureId}.tst`
+      )
+    })
+    resealExportEntry(pkgDir)
+  }
+
+  it('finds a timestamp token by its indexed path through a link', () => {
+    moveTokenTo('tokens/shared.tst', pkgDir)
+    const direct = verifyEvidencePackage(pkgDir)
+    expect(direct.checks.find((c) => c.name === `capture ${captureId} timestamp`)?.status).toBe(
+      'pass'
+    )
+    expect(verifyEvidencePackage(linkTo(pkgDir, tempDir))).toEqual(direct)
+  })
+
+  it('does not take a timestamp token from an indexed path above the package, through a link', () => {
+    const link = linkTo(pkgDir, tempDir)
+    moveTokenTo('../outside.tst', link)
+    const timestamp = verifyEvidencePackage(link).checks.find(
+      (c) => c.name === `capture ${captureId} timestamp`
+    )
+    expect(timestamp?.status).toBe('fail')
   })
 
   it('FAILs the artifact sweep when an indexed artifact file is missing from the package', () => {
@@ -2065,6 +2164,26 @@ describe('verifyEvidencePackage — exhibits of every kind (#1156)', () => {
     const thumbnail = checkNamed(result, `derivation thumbnail of ${fixture.captureId}`)
     expect(thumbnail?.status).toBe('pass')
     expect(checkNamed(result, 'evidence.json exhibits')?.status).toBe('pass')
+  })
+
+  it('reads every exhibit and derived file through a link as in the folder itself', () => {
+    const direct = verifyEvidencePackage(pkgDir)
+    expect(direct.pass, JSON.stringify(direct.checks, null, 2)).toBe(true)
+    expect(verifyEvidencePackage(linkTo(pkgDir, tempDir))).toEqual(direct)
+  })
+
+  it('still fails an altered exhibit and derived file read through a link', () => {
+    writeFileSync(join(pkgDir, fixture.document.packagePath), Buffer.from('%PDF-1.7 substituted'))
+    writeFileSync(join(pkgDir, fixture.thumbnailPackagePath), Buffer.from('not the thumbnail'))
+    const direct = verifyEvidencePackage(pkgDir)
+    const linked = verifyEvidencePackage(linkTo(pkgDir, tempDir))
+    for (const name of [
+      `exhibit ${fixture.document.id}`,
+      `derivation thumbnail of ${fixture.captureId}`
+    ]) {
+      expect(checkNamed(linked, name)?.reason).toContain('in its signed entry')
+    }
+    expect(linked).toEqual(direct)
   })
 
   it('fails a tampered derived file as its parent exhibit and derivation (AC 5)', () => {

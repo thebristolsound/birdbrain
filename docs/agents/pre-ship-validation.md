@@ -155,9 +155,10 @@ The first step, install then launch, also runs by machine on the CI-built artifa
 (silent NSIS install on Windows, the AppImage on Ubuntu, a throwaway profile, and the
 capture server must answer). A leg whose artifact does not boot uploads nothing, so a tag
 that reaches the release page has passed it. Tick the human step anyway: the script proves
-the packaged main process starts, not that the window is usable.
+the packaged main process starts and one background Capture works, not that every screen is
+usable.
 
-That script launches twice against the same profile and requires the extension folder and
+That script first launches twice against the same profile and requires the extension folder and
 its `extension-version` stamp under user data after both (#653). On the Ubuntu leg each
 launch gets its own `TMPDIR`, which is where `--appimage-extract-and-run` unpacks the app;
 the first is deleted before the second launch, and the script asserts that the two launches
@@ -166,6 +167,13 @@ one thing: the folder under user data is there after a launch from a directory t
 launch never used. It does not tell a copy that was left alone from one the second launch
 rewrote, and it cannot show that Chrome's loaded extension still runs, which is why the
 load goes through **Open extension folder** below and is re-checked after the relaunch.
+
+A third launch takes one background Capture of a page the script serves on the runner, through
+the app's window, and exports the Case. The script fails the leg unless the Case's
+`manifest.jsonl` holds a `capture` entry for the page, the page archive on disk matches the
+entry's hash, and the standalone verifier passes the exported package. This does not cover a
+Capture through the extension, viewing a Capture, or a page on the public web, so those steps
+stay below.
 
 **Windows (NSIS `.exe`) — must pass**
 

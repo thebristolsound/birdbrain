@@ -1404,8 +1404,9 @@ async function writeExport(
     throw new IpcFailure(
       `The export stopped at "${parent.name}" (Exhibit ${cite(parent)}), and no file was ` +
         `written. A signed record names a file read from it, ${firstLost.path}, which is missing ` +
-        'or has changed since. Put the original file back, sync the Case if another member has the ' +
-        'file, or export a Working Copy, which leaves it out.'
+        'or has changed since. Put the original file back, or export a Working Copy, which leaves ' +
+        'it out. If another member added this Exhibit and the file has not arrived yet, sync the ' +
+        'Case.'
     )
   }
   const derivedByExhibitId = groupDerivedFiles(listDerivedFilesForCase(caseId))

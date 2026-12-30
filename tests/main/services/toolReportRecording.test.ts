@@ -483,8 +483,9 @@ describe('recording a committed tool report (#2299)', () => {
       await expect(exportPackage()).rejects.toThrow(
         'The export stopped at "report.json" (Exhibit 1), and no file was written. A signed ' +
           `record names a file read from it, attachments/${basename(file)}, which is missing or ` +
-          'has changed since. Put the original file back, sync the Case if another member has the ' +
-          'file, or export a Working Copy, which leaves it out.'
+          'has changed since. Put the original file back, or export a Working Copy, which leaves ' +
+          'it out. If another member added this Exhibit and the file has not arrived yet, sync ' +
+          'the Case.'
       )
       expect(manifest()).toBe(signed)
       expect(listDerivedFilesForCase(caseId)).toEqual([])

@@ -58,6 +58,8 @@ async function readFiles(open: OpenPdf, limits: PdfFileLimits): Promise<PdfFiles
   const named: NamedFile[] = []
 
   try {
+    // One for each decoded key. Of two entries with the same key the library gives the name of the
+    // last, and when their keys are encoded differently it unpacks the first. It reports neither.
     for (const [id, { rawFilename }] of (await pdf.getAttachments()) ?? []) {
       named.push({ name: rawFilename, page: null, id })
     }

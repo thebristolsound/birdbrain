@@ -117,7 +117,10 @@ export interface PdfVersions {
 
 /** A file packed inside a PDF. */
 export interface PdfFile {
-  /** The name the PDF gives it, `''` for none. One over the length limit ends with an ellipsis. */
+  /**
+   * The name the PDF gives it, `''` for none. The library turns each backslash into a slash, and
+   * a name over the length limit ends with an ellipsis.
+   */
   name: string
   /** The page whose comment holds it, from 1, or null for one in the PDF's list of attachments. */
   page: number | null
@@ -138,7 +141,9 @@ export interface PdfFile {
 
 /**
  * The files found in a PDF's list of attachments and in the file comments on its pages, as last
- * saved (#1191). A PDF can hold a file elsewhere, and nothing reports one.
+ * saved (#1191). A PDF can hold a file elsewhere, and nothing reports one. Nor does anything report
+ * two entries of the list under the same key: they show as one file, whose size and SHA-256 can be
+ * those of the entry whose name does not show.
  */
 export interface PdfFiles {
   status: 'read'

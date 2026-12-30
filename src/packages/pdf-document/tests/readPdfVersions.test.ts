@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { readPdfVersions } from '../index'
 import type { PdfVersions } from '../types'
 import {
@@ -68,6 +68,13 @@ describe('readPdfVersions (#1191)', () => {
     ])
     const fourth = savedAgain(third, says('Amount 999'))
     expect(outline(await read(fourth))[0]).toEqual([3, third.length, ['Amount 950']])
+  })
+
+  // The process hands over a Buffer, whose own `slice` shares its memory.
+  it('leaves the bytes it is given as they are, those of a Buffer included', async () => {
+    const given = Buffer.from(third)
+    expect(outline(await readPdfVersions(given))).toHaveLength(2)
+    expect(given.equals(third)).toBe(true)
   })
 
   // The end marks do not count the saves: this file has three of each and was saved once.
@@ -236,6 +243,19 @@ describe('readPdfVersions (#1191)', () => {
   })
 
   describe('limits', () => {
+    // The process is stopped after 60 seconds, and what it had read is lost with it.
+    it('stops after 40 seconds unless told otherwise', async () => {
+      const clock = vi.spyOn(Date, 'now')
+      try {
+        clock.mockReturnValueOnce(0).mockReturnValue(39_999)
+        expect(await read(third)).toMatchObject({ versions: [{}, {}], stopped: null })
+        clock.mockReturnValueOnce(0).mockReturnValue(40_000)
+        expect(await read(third)).toMatchObject({ versions: [], stopped: 'time' })
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
     it('says so when it stops between the two sections of one save', async () => {
       const web = savedAgain(webOptimisedPdf(textPage('Amount 100')), says('Amount 900'))
       expect(await read(web, { maxSaves: 2 })).toEqual({ ...NONE, record: 'limit' })
@@ -299,6 +319,25 @@ describe('readPdfVersions (#1191)', () => {
         versions: [],
         stopped: 'time'
       })
+    })
+
+    it('stops within a version when the time is up, and gives the pages it had read', async () => {
+      const long = makePdf({ pages: Array.from({ length: 30 }, (_, n) => textPage(`page ${n}`)) })
+      const pdf = savedAgain(savedAgain(long, says('three')), says('four'))
+      // A clock that moves on by one each time it is read, which is before each page but the first.
+      let time = 0
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => (time += 1))
+      try {
+        const result = await read(pdf, { maxMilliseconds: 10 })
+        expect(result).toMatchObject({ found: 2, versions: [{ number: 2 }], stopped: 'time' })
+        const { text } = result.versions[0]
+        if (text.status !== 'read') throw new Error(`expected a text, got ${text.status}`)
+        expect(text).toMatchObject({ pageCount: 30, lastPageCut: false })
+        expect(text.pages[0]).toBe('three')
+        expect(text.pages.length).toBeLessThan(11)
+      } finally {
+        clock.mockRestore()
+      }
     })
   })
 })

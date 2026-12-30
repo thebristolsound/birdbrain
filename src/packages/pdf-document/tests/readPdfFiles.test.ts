@@ -118,14 +118,55 @@ describe('readPdfFiles (#1191)', () => {
     expect(await files(removed)).toEqual(EMPTY)
   })
 
-  it('gives a name as the PDF has it, and shortens a very long one', async () => {
+  // The key is not shown, so the Data screen says both that an entry can be missing from the list
+  // and that a size and hash can be those of an entry whose name does not show.
+  describe('two listed files under the same key', () => {
+    const under = (first: string, second: string) =>
+      makePdf({
+        pages,
+        catalog: `/Names << /EmbeddedFiles << /Names [
+${first} ${fileSpec('invoice.pdf', 6)} ${second} ${fileSpec('payload.exe', 7)}] >> >>`,
+        objects: [pdfStream('one'), pdfStream('two!')]
+      })
+
+    it('gives only the last one when the key is written the same', async () => {
+      expect(await files(under('(a)', '(a)'))).toEqual({
+        ...EMPTY,
+        files: [{ name: 'payload.exe', page: null, content: whole('two!') }]
+      })
+    })
+
+    it('gives the name of the last and the hash of the first when it is written two ways', async () => {
+      // Both are the letter a, the second in UTF-16.
+      expect(await files(under('(a)', '<FEFF0061>'))).toEqual({
+        ...EMPTY,
+        files: [{ name: 'payload.exe', page: null, content: whole('one') }]
+      })
+    })
+
+    it('gives both, each with its own hash, when the keys differ', async () => {
+      expect((await files(under('(a)', '(b)'))).files).toEqual([
+        { name: 'invoice.pdf', page: null, content: whole('one') },
+        { name: 'payload.exe', page: null, content: whole('two!') }
+      ])
+    })
+  })
+
+  it('gives a name with its folders, a backslash as a slash, and shortens a long one', async () => {
     const pdf = makePdf({
       pages,
-      catalog: attachmentList(['C:/Users/op/../run.exe', 6], ['n'.repeat(1_001), 6], ['', 6]),
+      // Within a string, PDF syntax writes a backslash as two.
+      catalog: attachmentList(
+        ['C:/Users/op/../run.exe', 6],
+        ['C:\\\\Users\\\\run.exe', 6],
+        ['n'.repeat(1_001), 6],
+        ['', 6]
+      ),
       objects: [pdfStream(NOTE)]
     })
     expect((await files(pdf)).files.map(({ name }) => name)).toEqual([
       'C:/Users/op/../run.exe',
+      'C:/Users/run.exe',
       `${'n'.repeat(1_000)}…`,
       ''
     ])
@@ -220,6 +261,21 @@ describe('readPdfFiles (#1191)', () => {
     expect(await files(pdf)).toMatchObject({ files: [{ page: 1 }, { page: 3 }], damaged: true })
   })
 
+  // The library mends this file without an error, so only what it reports tells of the damage.
+  it('says a file may be missing from a PDF whose end mark points to the wrong place', async () => {
+    const pdf = makePdf({
+      pages,
+      catalog: attachmentList(['note.txt', 6]),
+      objects: [pdfStream(NOTE)]
+    })
+    const broken = pdf.toString('latin1').replace(/startxref\n\d+/, 'startxref\n3')
+    expect(await files(Buffer.from(broken, 'latin1'))).toEqual({
+      ...EMPTY,
+      files: [{ name: 'note.txt', page: null, content: whole(NOTE) }],
+      damaged: true
+    })
+  })
+
   it('says when it met damage while it looked, and not for a comment it cannot draw', async () => {
     const looped = makePdf({
       pages,
@@ -259,6 +315,43 @@ describe('readPdfFiles (#1191)', () => {
       pages,
       catalog: attachmentList(['a', 6], ['b', 6], ['c', 6]),
       objects: [compressed('x'.repeat(5_000))]
+    })
+
+    // The docs state the first two, and the process is stopped after 60 seconds.
+    describe('unless told otherwise', () => {
+      const same = (count: number, content: string) =>
+        makePdf({
+          pages,
+          catalog: attachmentList(
+            ...Array.from({ length: count }, (_, n): [string, number] => [`${n}`, 6])
+          ),
+          objects: [pdfStream(content)]
+        })
+
+      it('lists 1,000 files', async () => {
+        const { files: listed, cut } = await files(same(1_001, 'x'))
+        expect(listed).toHaveLength(1_000)
+        expect(cut).toBe(true)
+      })
+
+      it('unpacks no more after 250 MB', { timeout: 30_000 }, async () => {
+        const { files: listed, stopped } = await files(same(252, 'x'.repeat(1_000_000)))
+        expect(stopped).toBe('size')
+        const read = listed.filter(({ content }) => content.status === 'read')
+        expect(read).toHaveLength(251)
+      })
+
+      it('stops after 40 seconds', async () => {
+        const clock = vi.spyOn(Date, 'now')
+        try {
+          clock.mockReturnValueOnce(0).mockReturnValue(39_999)
+          expect((await files(same(1, 'x'))).stopped).toBeNull()
+          clock.mockReturnValueOnce(0).mockReturnValue(40_000)
+          expect((await files(same(1, 'x'))).stopped).toBe('time')
+        } finally {
+          clock.mockRestore()
+        }
+      })
     })
 
     it('unpacks no more files after the one that goes over the size limit', async () => {

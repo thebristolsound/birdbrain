@@ -48,8 +48,9 @@ async function readVersions(
     else if (room <= 0) stopped = 'text'
     else if (Date.now() >= until) stopped = 'time'
     if (stopped) break
-    // A copy, since the library takes over what it is given.
-    const text = await withPdf<PdfVersion['text']>(bytes.slice(0, size), async (open) => ({
+    // A copy, since the library takes over what it is given. A Buffer's own `slice` makes none.
+    const copy = new Uint8Array(bytes.subarray(0, size))
+    const text = await withPdf<PdfVersion['text']>(copy, async (open) => ({
       status: 'read',
       ...(await readText(open, { ...TEXT_LIMITS, maxText: room, until }))
     }))

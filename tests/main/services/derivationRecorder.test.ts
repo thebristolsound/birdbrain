@@ -187,7 +187,19 @@ describe('recordDerivations (#1190)', () => {
     logged.mockRestore()
   })
 
-  it('refuses a second record of a derivation, and one without a row too', async () => {
+  // As a crash between the entry and its row leaves it.
+  it('puts back the lost rows of an Exhibit, and signs nothing for them', async () => {
+    await record([output('one'), output('two')])
+    const rows = listDerivedFilesForCase(caseId).map((row) => ({ ...row, id: '' }))
+    const before = manifest()
+    getDb().prepare('DELETE FROM derived_files').run()
+    expect(await record([output('one')])).toEqual([{ derivation: 'one', status: 'recorded' }])
+    expect(await record([output('two')])).toMatchObject([{ reason: 'already-recorded' }])
+    expect(listDerivedFilesForCase(caseId).map((row) => ({ ...row, id: '' }))).toEqual(rows)
+    expect(manifest()).toBe(before)
+  })
+
+  it('refuses a second record of a derivation, and one without its row or file too', async () => {
     await record([output('one')])
     const before = manifest()
     const refusal = [{ derivation: 'one', status: 'not-recorded', reason: 'already-recorded' }]
@@ -257,12 +269,76 @@ describe('recordDerivations (#1190)', () => {
     expect(verifyManifestChain(caseDir()).valid).toBe(true)
   })
 
-  it('leaves a file alone that already has the name', async () => {
-    writeFileSync(join(folder, 'one.txt'), 'someone else wrote this')
+  // As a crash before the entry leaves it.
+  it.each([
+    ['whole', 'one bytes'],
+    ['cut short', 'one by'],
+    ['of the same length', 'one BYTES']
+  ])('records over what a stopped recording left, %s', async (_name, left) => {
+    writeFileSync(join(folder, 'one.txt'), left)
+    disk.synced = []
+    expect(await record([output('one')])).toEqual([{ derivation: 'one', status: 'recorded' }])
+    expect(disk.synced[0]).toBe(join(folder, 'one.txt'))
+    expect(readFileSync(join(folder, 'one.txt'), 'utf-8')).toBe('one bytes')
+    expect(inFolder()).toEqual([`${exhibitId}.bin`, 'one.txt'].sort())
+    expect(readManifestSnapshot(caseDir()).entries.at(-1)).toMatchObject({
+      derivation: 'one',
+      outputHash: sha256(Buffer.from('one bytes'))
+    })
+  })
+
+  it.each<[string, () => unknown]>([
+    [
+      'a row records',
+      () =>
+        getDb()
+          .prepare('UPDATE exhibits SET path = ?')
+          .run(join(caseId, 'attachments', 'one.txt'))
+    ],
+    [
+      'an entry signs',
+      () => {
+        appendManifestEntry(caseDir(), {
+          type: 'derivation',
+          caseId,
+          parentExhibitId: 'another',
+          parentContentHash: 'a'.repeat(64),
+          derivation: 'one',
+          derivationToolVersion: '0.1.0',
+          outputHash: 'b'.repeat(64),
+          outputPath: join(caseId, 'attachments', 'one.txt'),
+          timestamp: '2026-04-05T12:00:00.000Z',
+          operatorId: getInstallationId(),
+          operatorName: 'Test Operator',
+          toolVersion: '0.1.0'
+        })
+      }
+    ],
+    [
+      'an entry could have signed that the Manifest lost',
+      () =>
+        getDb()
+          .prepare(
+            `INSERT INTO derived_files
+               (id, exhibit_id, derivation, tool_version, content_hash, path, created_at, manifest_seq)
+             VALUES ('x', ?, 'lost', '1', 'c', 'nowhere', '2026', 9)`
+          )
+          .run(exhibitId)
+    ]
+  ])('leaves a file of that name alone when %s', async (_name, claim) => {
+    const left = join(folder, 'one.txt')
+    writeFileSync(left, 'someone else wrote this')
+    claim()
     const before = manifest()
     expect(await record([output('one')])).toMatchObject([{ reason: 'failed' }])
     expect(manifest()).toBe(before)
-    expect(readFileSync(join(folder, 'one.txt'), 'utf-8')).toBe('someone else wrote this')
+    expect(readFileSync(left, 'utf-8')).toBe('someone else wrote this')
+  })
+
+  it('refuses a folder with the name, and leaves it', async () => {
+    mkdirSync(join(folder, 'one.txt'))
+    expect(await record([output('one')])).toMatchObject([{ reason: 'failed' }])
+    expect(existsSync(join(folder, 'one.txt'))).toBe(true)
   })
 
   it('takes a file name and no path', async () => {
@@ -299,7 +375,13 @@ describe('recordDerivations (#1190)', () => {
     it('gives the hash and path of the signed entry, not those of the row', () => {
       const { path } = getExhibit(exhibitId)!
       getDb().prepare("UPDATE exhibits SET content_hash = 'x', path = 'y'").run()
-      expect(signedExhibit()).toEqual({ contentHash: sha256(FILE), path })
+      expect(signedExhibit()).toEqual({
+        signedId: exhibitId,
+        signerId: getInstallationId(),
+        contentHash: sha256(FILE),
+        sizeBytes: FILE.length,
+        path
+      })
     })
 
     it.each([

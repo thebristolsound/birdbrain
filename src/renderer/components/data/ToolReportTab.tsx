@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { LoaderCircle, TriangleAlert } from 'lucide-react'
 import type { Capture } from '@shared/types'
 import { Badge, Button, Skeleton } from '@renderer/components/ui'
+import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
 import { cn } from '@renderer/lib/utils'
 import {
   adapterName,
@@ -13,31 +14,32 @@ import {
   selectedAddresses,
   type RecordFilter,
   type RecordRow,
+  type ReportReading,
   type ToolReportOutcome
 } from '@renderer/components/data/toolReportModel'
+import type { ToolReportRecorder } from '@renderer/components/data/useToolReportRecorder'
 import type { ToolReportCapture } from '@renderer/components/data/useToolReportCapture'
 import type { ToolReportSuccess } from '../../../packages/tool-report/index'
 
-// The Tool report tab for a pooled file (#2443), frames 1 to 5 of the drawing accepted on
-// #2299, and the same preview of a committed one, whose list is not anchored either. Every field
+// The Tool report tab: the preview of a pooled file (#2443), frames 1 to 5 of the drawing accepted
+// on #2299, the same preview of a committed one, and its recorded list, frame 6. Every field
 // a report holds renders as React text: no address is a link, nothing is fetched, and the one
 // outbound action is Capture, through the queue's `enqueue`.
 
 interface ToolReportTabProps {
   // Absent while the file is read.
   outcome: Exclude<ToolReportOutcome, { place: 'properties' }> | undefined
-  // The file is an Exhibit and not in the Staging Pool, which changes the notice alone.
-  committed: boolean
   captures: readonly Capture[]
   capture: ToolReportCapture
+  recorder: ToolReportRecorder
   onOpenCapture: (captureId: string) => void
 }
 
 export function ToolReportTab({
   outcome,
-  committed,
   captures,
   capture,
+  recorder,
   onOpenCapture
 }: ToolReportTabProps) {
   if (outcome === undefined) {
@@ -56,7 +58,7 @@ export function ToolReportTab({
       </div>
     )
   }
-  if (outcome.place === 'refused') {
+  if (outcome.place !== 'list') {
     return (
       <p
         className="flex items-start gap-2 p-3.5 text-xs text-danger-fg"
@@ -64,15 +66,28 @@ export function ToolReportTab({
       >
         <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
         <span>
-          {NOT_READ} {outcome.reason} No records are shown.
+          {outcome.place === 'refused'
+            ? `${NOT_READ} ${outcome.reason} No records are shown.`
+            : `${outcome.reason} This is not an empty report.`}
         </span>
       </p>
     )
   }
-  const { report } = outcome
+  const { report, reading } = outcome
   if (report.records.length === 0) {
     return (
-      <div className="flex flex-col gap-2.5 p-3.5" data-testid="tool-report-empty">
+      <div
+        className="@container/report flex flex-col gap-2.5 p-3.5"
+        data-testid="tool-report-empty"
+      >
+        {reading.kind === 'recorded' && (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <ReadingHeader reading={reading} adapter={report.adapter} />
+            </div>
+            <NewerAdapter reading={reading} adapter={report.adapter} recorder={recorder} />
+          </>
+        )}
         <p className="flex items-start gap-2 text-xs text-text-secondary">
           <span aria-hidden className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-control" />
           Read by the {adapterName(report.adapter)}: 0 records. Nothing to capture.
@@ -88,12 +103,125 @@ export function ToolReportTab({
   return (
     <RecordList
       report={report}
-      committed={committed}
+      reading={reading}
       captures={captures}
       capture={capture}
+      recorder={recorder}
       onOpenCapture={onOpenCapture}
     />
   )
+}
+
+type Recorded = Extract<ReportReading, { kind: 'recorded' }>
+
+// The pill and the line beside it, which tell a stored list from a preview.
+function ReadingHeader({
+  reading,
+  adapter
+}: {
+  reading: ReportReading
+  adapter: ToolReportSuccess['adapter']
+}) {
+  const recorded = reading.kind === 'recorded'
+  return (
+    <>
+      {recorded ? (
+        <Badge
+          variant="success"
+          size="default"
+          className="text-[11px]"
+          data-testid="tool-report-anchored"
+        >
+          anchored
+        </Badge>
+      ) : (
+        <Badge
+          variant="outline"
+          size="default"
+          className="border-dashed border-border-strong text-[11px] text-text-muted"
+          data-testid="tool-report-not-anchored"
+        >
+          not anchored
+        </Badge>
+      )}
+      <span
+        className="hidden text-xs font-medium text-text-primary @2xl/report:inline"
+        data-testid="tool-report-adapter"
+      >
+        {recorded
+          ? `Recorded ${formatUtcTimestamp(reading.recordedAt)} · ${adapterName(adapter)}`
+          : `Preview · read by the ${adapterName(adapter)}`}
+      </span>
+      <span className="text-[11px] text-text-muted @2xl/report:hidden">
+        {adapterShortName(adapter)}
+      </span>
+      {recorded && reading.earlierVersion !== null && (
+        <span className="text-[11px] text-text-muted" data-testid="tool-report-earlier">
+          An earlier reading, v{reading.earlierVersion}, is in the Manifest.
+        </span>
+      )}
+    </>
+  )
+}
+
+// A corrected adapter reads a file again only when the Operator asks.
+function NewerAdapter({
+  reading: { newerVersion },
+  adapter,
+  recorder
+}: {
+  reading: Recorded
+  adapter: ToolReportSuccess['adapter']
+  recorder: ToolReportRecorder
+}) {
+  if (newerVersion === null) return null
+  return (
+    <div
+      className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-canvas px-3.5 py-2 text-xs text-text-secondary"
+      data-testid="tool-report-newer"
+    >
+      <span className="min-w-0 flex-1">
+        This version of Birdbrain has the {adapterName({ ...adapter, version: newerVersion })}. Its
+        reading is added beside this one; neither is replaced.
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={recorder.pending}
+        onClick={recorder.record}
+        data-testid="tool-report-read-newer"
+      >
+        Read with v{newerVersion}
+      </Button>
+      {recorder.failure && (
+        <p
+          role="alert"
+          className="w-full text-danger-fg"
+          data-testid="tool-report-recording-failure"
+        >
+          {recorder.failure}
+        </p>
+      )}
+    </div>
+  )
+}
+
+const NO_RECORD_OF_REPORT = 'A Capture made from it carries no record of this report.'
+
+function readingNotice(reading: ReportReading): string {
+  switch (reading.kind) {
+    case 'pooled':
+      return 'A Capture made from a preview carries no record of this report. Commit the file to keep one.'
+    case 'recorded':
+      return `This list is stored, and the Manifest holds its hash. ${NO_RECORD_OF_REPORT}`
+    case 'preview':
+      if (reading.recording === 'other-member') {
+        return 'Only the installation that added this Exhibit can record a reading. This preview is not stored.'
+      }
+      return reading.recording === 'possible'
+        ? `This preview is not stored. ${NO_RECORD_OF_REPORT} Choose Read as tool report in Properties to store the list.`
+        : `This preview is not stored. ${NO_RECORD_OF_REPORT}`
+  }
 }
 
 const FILTERS: { id: RecordFilter; label: string }[] = [
@@ -113,15 +241,17 @@ const ROW_GRID =
 
 function RecordList({
   report,
-  committed,
+  reading,
   captures,
   capture: { sent, sending, send, waiting, retryWaiting },
+  recorder,
   onOpenCapture
 }: {
   report: ToolReportSuccess
-  committed: boolean
+  reading: ReportReading
   captures: readonly Capture[]
   capture: ToolReportCapture
+  recorder: ToolReportRecorder
   onOpenCapture: (captureId: string) => void
 }) {
   const { adapter, records } = report
@@ -156,23 +286,7 @@ function RecordList({
   return (
     <div className="@container/report flex h-full min-h-0 flex-col" data-testid="tool-report">
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-3.5 py-2.5">
-        <Badge
-          variant="outline"
-          size="default"
-          className="border-dashed border-border-strong text-[11px] text-text-muted"
-          data-testid="tool-report-not-anchored"
-        >
-          not anchored
-        </Badge>
-        <span
-          className="hidden text-xs font-medium text-text-primary @2xl/report:inline"
-          data-testid="tool-report-adapter"
-        >
-          Preview · read by the {adapterName(adapter)}
-        </span>
-        <span className="text-[11px] text-text-muted @2xl/report:hidden">
-          {adapterShortName(adapter)}
-        </span>
+        <ReadingHeader reading={reading} adapter={adapter} />
         <div
           role="group"
           aria-label="Show records"
@@ -202,12 +316,16 @@ function RecordList({
       >
         <span
           aria-hidden
-          className="mt-1 h-2 w-2 shrink-0 rounded-full border-[1.5px] border-warning-mark"
+          className={cn(
+            'mt-1 h-2 w-2 shrink-0 rounded-full border-[1.5px]',
+            reading.kind === 'recorded' ? 'border-success-fg' : 'border-warning-mark'
+          )}
         />
-        {committed
-          ? 'This preview is not stored. A Capture made from it carries no record of this report.'
-          : 'A Capture made from a preview carries no record of this report. Commit the file to keep one.'}
+        {readingNotice(reading)}
       </p>
+      {reading.kind === 'recorded' && (
+        <NewerAdapter reading={reading} adapter={adapter} recorder={recorder} />
+      )}
       {retryWaiting && (
         <div
           role="status"

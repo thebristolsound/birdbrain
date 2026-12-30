@@ -23,6 +23,7 @@ import {
   type ChainVerifyResult
 } from '@main/services/manifest'
 import { getPublicKeyPem } from '@main/services/signingKey'
+import { readPackageFile } from '@main/services/packageFile'
 import { awaitingRenumber, hasRenumberEntry } from '@main/services/exhibitNumbering'
 import { trimmedOperatorName } from '@main/services/operatorName'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
@@ -349,7 +350,15 @@ function readDerivations(entries: Record<string, unknown>[]): DerivationEntryFac
   return facts
 }
 
-// One outcome per Derived File (X37). The recorded hash is compared against
+// The check of one Derived File once its bytes were hashed. `path` is the stored file to hash, or
+// null when the outcome does not depend on it; `settle` takes the hash, or null when the file
+// could not be read.
+interface DerivedFileCheck {
+  path: string | null
+  settle: (computed: string | null) => DerivedFileVerification
+}
+
+// One check per Derived File (X37). The recorded hash is compared against
 // the `derivation` entry the chain vouches for, never against the row alone:
 // the row is a mirror written in the same seam, and a mirror is what #234
 // showed cannot vouch for bytes. An unanchored file (X34) is reported as such.
@@ -359,13 +368,12 @@ function readDerivations(entries: Record<string, unknown>[]): DerivationEntryFac
 // cannot disagree about the same bytes. It replaces a lookup by the row's
 // manifest index alone, which was the advisory left open on PR #1469: an index
 // says where an entry sits, never that the entry is about this file.
-async function verifyDerivedFiles(
+function derivedFileChecks(
   exhibit: Exhibit,
-  store: CaptureStore,
   chains: CaseChains,
   author: AuthorChain,
-  describes = rowDescriber(store.caseDir(exhibit.caseId), chains.own)
-): Promise<DerivedFileVerification[]> {
+  describes: ReturnType<typeof rowDescriber>
+): DerivedFileCheck[] {
   // Two sets, because "the chain has no entry for this file" and "the chain has
   // one but does not verify" are different findings. Binding uses the verified
   // set — empty on a broken chain, since an unverified line is a forger's word
@@ -385,8 +393,7 @@ async function verifyDerivedFiles(
   const parentMatches = (entry: DerivationEntryFacts): boolean =>
     describes({ caseId: entry.caseId, rowId: entry.parentExhibitId }, exhibit)
 
-  const results: DerivedFileVerification[] = []
-  for (const file of listDerivedFilesForExhibit(exhibit.id)) {
+  return listDerivedFilesForExhibit(exhibit.id).map((file) => {
     const base = { derivedFileId: file.id, derivation: file.derivation }
     const claim = { parentExhibitId: exhibit.id, storedPath: file.path }
 
@@ -397,7 +404,7 @@ async function verifyDerivedFiles(
     // anchored it. Whether an entry exists is not a fact about the bytes.
     if (matchDerivationEntries(claim, entries, { parentMatches }).length === 0) {
       const named = matchDerivationEntries(claim, present, { parentMatches }).length > 0
-      results.push({
+      const unverified: DerivedFileVerification = {
         ...base,
         status: 'unverified',
         unanchoredCause: named ? 'chain-unverified' : 'no-entry',
@@ -406,63 +413,86 @@ async function verifyDerivedFiles(
           : file.manifestSeq === null
             ? 'No manifest entry anchors this derived file'
             : 'Derived file is not anchored in the verified chain'
-      })
-      continue
+      }
+      return { path: null, settle: () => unverified }
     }
 
     // Past this point the verified chain carries an entry for this file, so
     // `missing` can only mean "anchored, and the stored bytes could not be
     // read" — which is what every caller of that status now relies on.
-    let computed: string
-    try {
-      computed = await hashFile(store.resolveAbsolute(file.path))
-    } catch {
-      results.push({ ...base, status: 'missing', reason: 'Derived file unreadable' })
-      continue
-    }
-    const bound = bindDerivedFile({ ...claim, computedHash: computed }, entries, { parentMatches })
-    // Unreachable: the same match ran above. Reported rather than assumed away.
-    if (bound.status === 'unanchored') {
-      results.push({
-        ...base,
-        status: 'unverified',
-        unanchoredCause: 'no-entry',
-        reason: bound.reason
+    const settle = (computed: string | null): DerivedFileVerification => {
+      if (computed === null) {
+        return { ...base, status: 'missing', reason: 'Derived file unreadable' }
+      }
+      const bound = bindDerivedFile({ ...claim, computedHash: computed }, entries, {
+        parentMatches
       })
-      continue
+      // Unreachable: the same match ran above. Reported rather than assumed away.
+      return bound.status === 'unanchored'
+        ? { ...base, status: 'unverified', unanchoredCause: 'no-entry', reason: bound.reason }
+        : { ...base, status: bound.status }
     }
-    results.push({ ...base, status: bound.status })
+    return { path: file.path, settle }
+  })
+}
+
+async function verifyDerivedFiles(
+  exhibit: Exhibit,
+  store: CaptureStore,
+  chains: CaseChains,
+  author: AuthorChain
+): Promise<DerivedFileVerification[]> {
+  const describes = rowDescriber(store.caseDir(exhibit.caseId), chains.own)
+  const results: DerivedFileVerification[] = []
+  for (const { path, settle } of derivedFileChecks(exhibit, chains, author, describes)) {
+    const hash = path === null ? null : hashFile(store.resolveAbsolute(path)).catch(() => null)
+    results.push(settle(await hash))
   }
   return results
 }
 
+// The SHA-256 of a stored file, or null when it cannot be read.
+function storedHash(path: string, store: CaptureStore): string | null {
+  try {
+    return readPackageFile(store.resolveAbsolute(path)).sha256
+  } catch {
+    return null
+  }
+}
+
 /**
- * Every Derived File a Case holds, verified in ONE pass (X37): one manifest
- * read and one chain verification for the whole Case, keyed by parent Exhibit.
+ * Every Derived File of these Exhibits, or of all a Case holds, verified in ONE pass (X37): one
+ * manifest read and one chain verification for the whole Case, keyed by parent Exhibit.
  * The export path needs an outcome per Derived File across every kind, and
  * calling `verifyExhibit` per Exhibit to get it would re-read and re-verify the
  * chain once per Exhibit — and could resolve two Exhibits against two different
  * reads of a manifest the timestamp worker appends to.
+ *
+ * Synchronous, so an export can call it in the turn of its final snapshot (#2299). `hashOf` gives
+ * the hash of a stored file, or null for one that cannot be read; an export passes the read whose
+ * bytes it packages.
  */
-export async function verifyCaseDerivedFiles(
+export function verifyCaseDerivedFiles(
   caseId: string,
-  store: CaptureStore = defaultCaptureStore
-): Promise<Map<string, DerivedFileVerification[]>> {
+  exhibits: readonly Exhibit[] = listExhibits(caseId),
+  store: CaptureStore = defaultCaptureStore,
+  hashOf: (path: string) => string | null = (path) => storedHash(path, store),
+  chains: CaseChains = readCaseChains(store.caseDir(caseId))
+): Map<string, DerivedFileVerification[]> {
   const byExhibitId = new Map<string, DerivedFileVerification[]>()
-  const exhibits = listExhibits(caseId)
-  if (exhibits.length === 0) return byExhibitId
-  const chains = readCaseChains(store.caseDir(caseId))
   const describes = rowDescriber(store.caseDir(caseId), chains.own)
   for (const exhibit of exhibits) {
     const author = authorChain(chains, exhibit)
-    const results = await verifyDerivedFiles(exhibit, store, chains, author, describes)
+    const results = derivedFileChecks(exhibit, chains, author, describes).map(({ path, settle }) =>
+      settle(path === null ? null : hashOf(path))
+    )
     if (results.length > 0) byExhibitId.set(exhibit.id, results)
   }
   return byExhibitId
 }
 
 // The chain an Exhibit's author signed, which alone can vouch for its bytes.
-function authorChain(chains: CaseChains, exhibit: Exhibit): AuthorChain {
+export function authorChain(chains: CaseChains, exhibit: Exhibit): AuthorChain {
   const { authorInstallationId, manifestSeq, contentHash } = exhibit
   return authorChainOf(chains, { authorInstallationId, manifestIndex: manifestSeq, contentHash })
 }

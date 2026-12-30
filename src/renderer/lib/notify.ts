@@ -305,6 +305,9 @@ const CODE_LABELS: Record<LogCode, string> = {
   'exhibits.thumbnail_unconfirmed_id':
     "Left an exhibit's thumbnail unrecorded: the case's records do not confirm which entry it is",
   'exhibits.derivation_failed': "Couldn't record what was read from an exhibit",
+  'exhibits.derivation_unrecovered':
+    "Couldn't match a file named in the case's records to what is stored",
+  'exhibits.report_unchecked': "Couldn't check whether a committed file is a tool report",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",
   'staging.path_unrepaired': "Couldn't repair the file location of an imported pooled file",
   'staging.upload_failed': "Couldn't add a file to the Staging Pool",

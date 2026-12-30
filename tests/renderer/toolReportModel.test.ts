@@ -3,18 +3,22 @@ import type {
   Capture,
   ExhibitToolReportResult,
   InventoryStagedRow,
-  StagingToolReportResult
+  StagingToolReportResult,
+  ToolReportRecording
 } from '@shared/types'
 import {
   adapterName,
   adapterShortName,
   filterCounts,
   heldLabel,
+  offersRecording,
+  propertiesLine,
   readsAsToolReport,
   recordRows,
   refusalReason,
   selectedAddresses,
-  toolReportOutcome
+  toolReportOutcome,
+  unrecordedReason
 } from '@renderer/components/data/toolReportModel'
 import type { AdapterDescription, ToolReportRefusal } from '../../src/packages/tool-report/index'
 import { CAPTURE_A, STAGED_PDF, THUMB_A } from './dataFixtures'
@@ -149,7 +153,8 @@ describe('toolReportOutcome (decision 3)', () => {
     const report = { ok: true as const, adapter: SHERLOCK, records: [] }
     expect(outcome({ status: 'report', report })).toEqual({
       place: 'list',
-      report
+      report,
+      reading: { kind: 'pooled' }
     })
   })
 
@@ -188,14 +193,32 @@ describe('toolReportOutcome of a committed file', () => {
     })
   })
 
+  it.each([
+    [
+      'list-changed',
+      'The recorded list does not match its hash in the Manifest, so it is not shown.'
+    ],
+    ['list-missing', 'The recorded list is not on disk, so it is not shown.'],
+    [
+      'list-unreadable',
+      'The recorded list is in a form this version of Birdbrain does not read, so it is not shown.'
+    ]
+  ] as const)('shows no list for a recorded one that is %s', (refusal, reason) => {
+    expect(outcome({ status: 'refused', reason: refusal })).toEqual({ place: 'unshown', reason })
+  })
+
+  const preview = (result: StagingToolReportResult): ExhibitToolReportResult =>
+    result.status === 'report' ? { ...result, recording: 'possible' } : result
+
   it('answers a parsed file as the pooled file is answered', () => {
     const report = { ok: true as const, adapter: SHERLOCK, records: [] }
-    expect(outcome({ status: 'report', report })).toEqual({
+    expect(outcome(preview({ status: 'report', report }))).toEqual({
       place: 'list',
-      report
+      report,
+      reading: { kind: 'preview', recording: 'possible' }
     })
-    expect(outcome(refused('unknown-format')).place).toBe('properties')
-    expect(outcome(refused('invalid-record', 214))).toEqual({
+    expect(outcome(preview(refused('unknown-format'))).place).toBe('properties')
+    expect(outcome(preview(refused('invalid-record', 214)))).toEqual({
       place: 'refused',
       reason: 'The adapter that claims this file could not read line 214.'
     })
@@ -203,10 +226,90 @@ describe('toolReportOutcome of a committed file', () => {
 
   // Main refuses the signed size before it reads, so there is no grown file to tell apart.
   it('says a file over the size limit was committed over it', () => {
-    expect(outcome(refused('size-limit'))).toEqual({
+    expect(outcome(preview(refused('size-limit')))).toEqual({
       place: 'properties',
       reason: 'The file is over 32 MB, the limit for a tool report.'
     })
+  })
+
+  it('shows a recorded list with what its entry says', () => {
+    const report = { ok: true as const, adapter: SHERLOCK, records: [] }
+    const said = { recordedAt: '2026-12-01T10:02:00.000Z', earlierVersion: 1, newerVersion: 3 }
+    expect(outcome({ status: 'recorded', report, ...said })).toEqual({
+      place: 'list',
+      report,
+      reading: { kind: 'recorded', ...said }
+    })
+  })
+})
+
+describe('Read as tool report (frame 7)', () => {
+  const report = { ok: true as const, adapter: SHERLOCK, records: [] }
+
+  it('is offered on the Operator’s own file without a recorded reading, and nowhere else', () => {
+    const preview = { status: 'report', report } as const
+    expect(offersRecording({ ...preview, recording: 'possible' })).toBe(true)
+    expect(offersRecording({ ...preview, recording: 'other-member' })).toBe(false)
+    expect(offersRecording({ ...preview, recording: 'unconfirmed' })).toBe(false)
+    expect(offersRecording(preview)).toBe(false)
+    expect(offersRecording({ status: 'refused', reason: 'changed' })).toBe(false)
+    const recordedAt = '2026-12-01T10:02:00.000Z'
+    expect(
+      offersRecording({
+        status: 'recorded',
+        report,
+        recordedAt,
+        earlierVersion: 1,
+        newerVersion: 3
+      })
+    ).toBe(false)
+  })
+
+  it('has a line in Properties beside it', () => {
+    const reading = { kind: 'preview', recording: 'possible' } as const
+    const list = { place: 'list', report, reading } as const
+    expect(propertiesLine(list, true)).toBe('The list of this report is not recorded.')
+    expect(propertiesLine(list, false)).toBeUndefined()
+    expect(propertiesLine({ place: 'refused', reason: 'Why.' }, true)).toBe(
+      'Not read as a tool report. Why.'
+    )
+    expect(propertiesLine({ place: 'refused', reason: 'Why.' }, false)).toBeUndefined()
+    expect(propertiesLine({ place: 'properties', reason: 'Why.' }, false)).toBe(
+      'Not read as a tool report. Why.'
+    )
+  })
+
+  it.each<[ToolReportRecording, string | null]>([
+    [{ status: 'recorded', adapter: SHERLOCK, recordCount: 0 }, null],
+    [
+      { status: 'unrecorded', reason: 'operator_name_required' },
+      'Set an Operator name in Settings.'
+    ],
+    [
+      { status: 'unrecorded', reason: 'other-member' },
+      'Only the installation that added this Exhibit can record a reading.'
+    ],
+    [
+      { status: 'unrecorded', reason: 'exhibit-unconfirmed' },
+      'The Manifest does not confirm this file.'
+    ],
+    [
+      { status: 'unrecorded', reason: 'already-recorded' },
+      'A reading by this adapter is in the Manifest already.'
+    ],
+    [{ status: 'unrecorded', reason: 'failed' }, 'An error stopped it, and the log names it.'],
+    [{ status: 'unchecked', reason: 'failed' }, 'An error stopped it, and the log names it.'],
+    [{ status: 'unchecked', reason: 'not_found' }, 'This Exhibit is no longer in the Case.'],
+    [
+      { status: 'unchecked', reason: 'changed' },
+      'The stored file does not match its recorded hash.'
+    ],
+    [
+      { status: 'unread', refusal: { kind: 'invalid-record', message: 'x', line: 4 } },
+      'The adapter that claims this file could not read line 4.'
+    ]
+  ])('gives the reason of %o', (result, reason) => {
+    expect(unrecordedReason(result)).toBe(reason)
   })
 })
 

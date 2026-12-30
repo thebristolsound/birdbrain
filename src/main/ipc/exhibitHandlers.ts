@@ -18,7 +18,8 @@ import { readStoredExif } from '@main/services/exifReader/storedExif'
 import { recordPdfDerivations } from '@main/services/pdfReader/derivations'
 import type { PdfReader } from '@main/services/pdfReader/processClient'
 import { readStoredPdf } from '@main/services/pdfReader/storedPdf'
-import { readCommittedReport } from '@main/services/toolReportReading'
+import { readExhibitReport } from '@main/services/toolReportReading'
+import { recordCommittedReports, recordToolReports } from '@main/services/toolReportRecording'
 import { readToolReport } from '../../packages/tool-report/index'
 import { IpcFailure } from '@main/ipcWrap'
 import { validateIds } from '@main/ipc/batchPayload'
@@ -44,6 +45,7 @@ type ExhibitChannel =
   | 'exhibits:readPdf'
   | 'exhibits:readExif'
   | 'exhibits:readToolReport'
+  | 'exhibits:recordToolReport'
   | 'manifest:snapshot'
   | 'staging:upload'
   | 'staging:commit'
@@ -88,9 +90,15 @@ export function exhibitHandlers({
     // Parsed here, as `staging:readToolReport` is, and with one argument for the same reason.
     'exhibits:readToolReport': async (_, caseId, exhibitId) => {
       if (typeof exhibitId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_EXHIBIT_ID')
-      const committed = await readCommittedReport(caseId, exhibitId)
-      if (committed.status !== 'read') return committed
-      return { status: 'report', report: readToolReport(committed.bytes) }
+      return readExhibitReport(caseId, exhibitId)
+    },
+    // The Operator's own request to store and sign the list of a committed report. The renderer
+    // names the Exhibit and nothing else: the records come from the file, read again here.
+    'exhibits:recordToolReport': async (_, caseId, exhibitId) => {
+      if (typeof exhibitId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_EXHIBIT_ID')
+      const recorded = (await recordToolReports(caseId, [exhibitId])).get(exhibitId)
+      if (!recorded) throw new Error('The reading gave no answer')
+      return recorded
     },
     'manifest:snapshot': (_, caseId) => getManifestSnapshot(caseId),
 
@@ -110,7 +118,8 @@ export function exhibitHandlers({
         enqueueTimestamp: enqueueExhibitTimestamp
       })
       const withPdfs = await recordPdfDerivations(caseId, outcomes, pdfReader)
-      return { outcomes: await recordExifDerivations(caseId, withPdfs, exifReader) }
+      const withImages = await recordExifDerivations(caseId, withPdfs, exifReader)
+      return { outcomes: await recordCommittedReports(caseId, withImages) }
     },
     'staging:discard': (_, caseId, stagingIds) =>
       discardStagedFiles(caseId, validateIds(stagingIds)),

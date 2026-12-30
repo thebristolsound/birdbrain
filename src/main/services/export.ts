@@ -18,6 +18,7 @@ import {
   type ExhibitCitationResolver
 } from '@main/services/db/caseMemberRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
+import { restoreDerivedFiles } from '@main/services/derivedFileRecovery'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import * as noteRepo from '@main/services/db/noteRepo'
 import { casePins } from '@main/services/db/pinNoteRepo'
@@ -53,6 +54,7 @@ import {
   createArtifactAccumulator,
   importEntriesOf,
   initManifest,
+  readCaseChains,
   MIN_READER_SCHEMA_VERSION,
   packageHash as computePackageHash,
   readEntries,
@@ -1127,7 +1129,6 @@ async function writeExport(
   // once the package covers every kind.
   const scope = resolveScopedExhibits(allCaptures, allExhibits, options.captureIds)
   const { captures } = scope
-  const derivedByExhibitId = groupDerivedFiles(listDerivedFilesForCase(caseId))
   const scoped = options.captureIds !== undefined
 
   // Operator notes as package content (#399). Null means excluded; an empty
@@ -1232,15 +1233,6 @@ async function writeExport(
     }
   }
 
-  // NOT gated on the audit-trail toggle, because this decides what the package
-  // CONTAINS and not only what it reports: a Derived File the chain does not
-  // anchor (X34 — a legacy thumbnail whose source screenshot could not be
-  // verified) must not ship, and that question has to be answered on every
-  // export. Resolved through the same binding predicate the standalone verifier
-  // uses, so the app and the verifier cannot disagree about which files the
-  // chain covers.
-  const derivedVerifications = await verifyCaseDerivedFiles(caseId)
-
   // Every Exhibit file and Derived File this export encloses is read through
   // this, once, for its hash. The report's screenshot and the zip's bytes are
   // read again, and a read that differs from the first stops the export.
@@ -1308,6 +1300,28 @@ async function writeExport(
     const [first, ...rest] = undrawnCaptures
     if (first) throw new UndrawnAnnotations([first, ...rest])
   }
+
+  // From here to the signed `export` entry nothing is awaited. A Derived File is stored and signed
+  // while an export prepares, and the chain the package encloses requires each one it names. So
+  // the files are found only now, and one whose row was lost gets it back first (#2299).
+  const included = new Set([...captures, ...scope.fileExhibits].map(({ id }) => id))
+  const chains = readCaseChains(join(getStorageRoot(), caseId))
+  restoreDerivedFiles(caseId, scope.fileExhibits, defaultCaptureStore, chains)
+  const derivedByExhibitId = groupDerivedFiles(listDerivedFilesForCase(caseId))
+  // NOT gated on the audit-trail toggle, because this decides what the package
+  // CONTAINS and not only what it reports: a Derived File the chain does not
+  // anchor (X34 — a legacy thumbnail whose source screenshot could not be
+  // verified) must not ship, and that question has to be answered on every
+  // export. Resolved through the same binding predicate the standalone verifier
+  // uses, so the app and the verifier cannot disagree about which files the
+  // chain covers.
+  const derivedVerifications = verifyCaseDerivedFiles(
+    caseId,
+    allExhibits.filter(({ id }) => included.has(id)),
+    defaultCaptureStore,
+    (path) => source.storedFile(path)?.sha256 ?? null,
+    chains
+  )
 
   // One manifest snapshot, taken after every awaited stage and shared by the
   // report and the package. Reading it twice would let the timestamp worker
@@ -1908,12 +1922,12 @@ interface EvidenceZipResult {
  * reads stops the export when its bytes are not the ones the first read
  * hashed (`readPackageFile`).
  *
- * It is not the only read of those bytes: `verifyCaseDerivedFiles` hashes
- * every chain-anchored Derived File on every export, and when the audit trail
- * is included `verifyExhibit` hashes committed Exhibits and `verifyCaptures`
- * hashes each file a Capture's signed entry anchors. A read failure
- * there is the `missing` verification status the documents render. What this
- * read decides, and nothing else does, is whether the file is in the package.
+ * `verifyCaseDerivedFiles` takes its hash of a Derived File from this read. It
+ * is not the only read of an Exhibit's bytes: when the audit trail is included
+ * `verifyExhibit` hashes committed Exhibits and `verifyCaptures` hashes each
+ * file a Capture's signed entry anchors. A read failure there is the `missing`
+ * verification status the documents render. What this read decides, and nothing
+ * else does, is whether the file is in the package.
  *
  * A non-Capture Exhibit or a Derived File that exists and cannot be read (a
  * lock, a permission, a disconnected share) reads as null, the same answer as

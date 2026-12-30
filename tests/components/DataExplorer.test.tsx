@@ -16,7 +16,8 @@ import type {
   InventoryExhibitRow,
   InventoryStagedRow,
   MhtmlPartsListing,
-  StagingToolReportResult
+  StagingToolReportResult,
+  ToolReportRecording
 } from '@shared/types'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -1979,8 +1980,15 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
       ok: true,
       adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
       records: [{ site: 'ExampleCode', address: CODE, identifier: 'h', line: 2 }]
-    }
+    },
+    recording: 'possible'
   }
+  const SHERLOCK_V1 = {
+    id: 'sherlock-csv',
+    version: 1,
+    tool: 'Sherlock',
+    identifierKind: 'handle'
+  } as const
   let readToolReport: Mock<() => Promise<ExhibitToolReportResult>>
   let readPooled: Mock<() => Promise<StagingToolReportResult>>
 
@@ -2013,11 +2021,68 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     expect(readPooled).not.toHaveBeenCalled()
     expect(text(screen.getByTestId('tool-report-not-anchored'))).toBe('not anchored')
     expect(text(screen.getByTestId('tool-report-notice'))).toBe(
-      'This preview is not stored. A Capture made from it carries no record of this report.'
+      'This preview is not stored. A Capture made from it carries no record of this report. ' +
+        'Choose Read as tool report in Properties to store the list.'
     )
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select ExampleCode' }))
     expect((screen.getByTestId('tool-report-capture') as HTMLButtonElement).disabled).toBe(false)
-    expect(screen.queryByText(/Read as tool report/)).toBeNull()
+  })
+
+  const openProperties = () => fireEvent.click(screen.getByRole('tab', { name: /^Properties/ }))
+  const recordWith = (answer: ToolReportRecording) => {
+    const recordToolReport = vi.fn(async () => answer)
+    Object.assign(window.birdbrain.exhibits, { recordToolReport })
+    return recordToolReport
+  }
+
+  it('records the reading from Properties, and then shows the recorded list', async () => {
+    const adapter = { ...SHERLOCK_V1 }
+    const record = recordWith({ status: 'recorded', adapter, recordCount: 1 })
+    renderExplorer()
+    await openRow('report-a')
+    await screen.findByRole('tab', { name: 'Tool report' })
+    openProperties()
+    expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toContain(
+      'The list of this report is not recorded.'
+    )
+    if (READING.status !== 'report' || !READING.report.ok) throw new Error('unreachable')
+    readToolReport.mockResolvedValue({
+      status: 'recorded',
+      report: READING.report,
+      recordedAt: '2026-12-01T10:02:00.000Z',
+      earlierVersion: null,
+      newerVersion: null
+    })
+    fireEvent.click(screen.getByTestId('read-as-tool-report'))
+    await waitFor(() => expect(record.mock.calls).toEqual([['case1', 'report-a']]))
+    await waitFor(() => expect(screen.queryByTestId('read-as-tool-report')).toBeNull())
+    expect(screen.queryByTestId('tool-report-recording-failure')).toBeNull()
+    await openTab()
+    expect(text(await screen.findByTestId('tool-report-anchored'))).toBe('anchored')
+  })
+
+  it('says beside the button why nothing was recorded, and not on another row', async () => {
+    recordWith({ status: 'unrecorded', reason: 'operator_name_required' })
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, REPORT, { ...REPORT, id: 'report-b', name: 'sherlock-2.csv' }]
+    })
+    renderExplorer()
+    await openRow('report-a')
+    await screen.findByRole('tab', { name: 'Tool report' })
+    openProperties()
+    fireEvent.click(await screen.findByTestId('read-as-tool-report'))
+    expect(text(await screen.findByTestId('tool-report-recording-failure'))).toBe(
+      'Set an Operator name in Settings. Nothing was recorded.'
+    )
+    expect((await screen.findByTestId('read-as-tool-report')).textContent).toBe(
+      'Read as tool report'
+    )
+    await openRow('report-b')
+    await screen.findByRole('tab', { name: 'Tool report' })
+    openProperties()
+    await screen.findByTestId('read-as-tool-report')
+    expect(screen.queryByTestId('tool-report-recording-failure')).toBeNull()
   })
 
   it('marks a committed record whose address already waits in the queue', async () => {
@@ -2082,7 +2147,8 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
   it('says in Properties that a file no adapter recognized was not read, with no tab', async () => {
     readToolReport.mockResolvedValue({
       status: 'report',
-      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } },
+      recording: 'other-member'
     })
     renderExplorer()
     await openRow('report-a')
@@ -2090,6 +2156,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
       'Not read as a tool report. ' +
         "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
     )
+    expect(screen.queryByTestId('read-as-tool-report')).toBeNull()
     expect(tabNames()).not.toContain('Tool report')
   })
 

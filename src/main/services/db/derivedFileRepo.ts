@@ -100,3 +100,17 @@ export function hasDerivation(exhibitId: string, derivation: string): boolean {
       .get(exhibitId, derivation) !== undefined
   )
 }
+
+// Whether a non-Capture Exhibit, a Derived File or a pooled file of any Case is recorded at this
+// storage path.
+export function isRecordedPath(path: string): boolean {
+  return (
+    getDb()
+      .prepare(
+        `SELECT 1 FROM exhibits WHERE path = @path
+         UNION ALL SELECT 1 FROM derived_files WHERE path = @path
+         UNION ALL SELECT 1 FROM staging_files WHERE path = @path`
+      )
+      .get({ path }) !== undefined
+  )
+}

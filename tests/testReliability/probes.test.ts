@@ -417,6 +417,24 @@ describe('mutationProbe', () => {
     ])
   })
 
+  it('does not count a mutant as caught when the test run ended without a report', async () => {
+    const workspace = memoryWorkspace({ 'src/a.ts': SOURCE })
+    const run = async ({ mode }: RunArgs): Promise<RunResult> =>
+      mode === 'related' ? result([]) : { ok: false, report: null }
+    const outcome = await mutationProbe({
+      changes: sourceChanges([
+        { path: 'src/a.ts', status: 'A', addedLines: new Set([1]) },
+        { path: 'src/gone.ts', status: 'D', addedLines: new Set() }
+      ]),
+      read: (path: string) => workspace.tree.get(path) ?? '',
+      workspace,
+      run,
+      maxMutants: 10
+    })
+    expect(outcome.results).toMatchObject([{ outcome: 'no-report' }])
+    expect(outcome.coverage).toMatchObject([{ path: 'src/a.ts', sites: 1, missed: [{ line: 1 }] }])
+  })
+
   it('reports a mutant every test survives', async () => {
     const workspace = memoryWorkspace({ 'src/a.ts': SOURCE })
     const outcome = await mutationProbe({

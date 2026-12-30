@@ -36,8 +36,8 @@ describe('lineRanges', () => {
   })
 
   it('keeps only the line of a site whose expression is longer than ten lines', () => {
-    expect(lineRanges([at(7, 5, 15), at(45, 40, 51)])).toEqual([
-      [5, 15],
+    expect(lineRanges([at(7, 5, 14), at(45, 40, 50)])).toEqual([
+      [5, 14],
       [45, 45]
     ])
   })
@@ -76,7 +76,13 @@ describe('evidenceGaps', () => {
   })
 
   it('lists a blocking file the probe never edits', () => {
-    const other = [{ path: RULE }, { path: 'src/renderer/main.tsx' }, { path: 'README.md' }]
+    const other = [
+      { path: RULE, status: 'M' },
+      { path: 'src/main/services/gone.ts', status: 'D' },
+      { path: 'src/main/services/tests/helpers.ts', status: 'M' },
+      { path: 'src/renderer/main.tsx', status: 'M' },
+      { path: 'README.md', status: 'M' }
+    ]
     expect(gaps({ coverage: [], other })).toMatchObject([{ path: RULE, sites: 0 }])
   })
 

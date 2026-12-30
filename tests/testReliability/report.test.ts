@@ -42,14 +42,15 @@ describe('renderMarkdown', () => {
       },
       mutation: {
         candidates: 9,
-        selected: 6,
+        selected: 7,
         results: [
           mutant('survived'),
           mutant('killed'),
           mutant('timeout'),
           mutant('not-run'),
           mutant('skipped'),
-          mutant('no-tests')
+          mutant('no-tests'),
+          mutant('no-report')
         ],
         files: [
           { path: 'src/a.ts', outcome: 'probed', tests: [] },
@@ -67,7 +68,7 @@ describe('renderMarkdown', () => {
     expect(markdown).toContain('1 touched test(s) fail at HEAD and were not judged.')
     expect(markdown).toContain('| Test | Location |\n| --- | --- |\n| a \\| b works |')
     expect(markdown).toContain(
-      'Probed 6 of 9 mutation site(s) on the changed source lines: 1 survived, 2 caught, ' +
+      'Probed 7 of 9 mutation site(s) on the changed source lines: 1 survived, 2 caught, ' +
         '1 not run for time, 2 skipped.'
     )
     expect(markdown).toContain(
@@ -79,6 +80,10 @@ describe('renderMarkdown', () => {
       'Not probed, because their tests fail before any mutation: `src/c.ts`.'
     )
     expect(markdown).toContain('The time budget ran out before every selected mutant ran.')
+    expect(markdown).toContain('| no result, the test run ended without a report |')
+    expect(markdown).toContain(
+      '1 test run(s) ended without a report, so those mutants have no result.'
+    )
   })
 
   it('says when a probe was skipped, turned off, or found nothing to mutate', () => {

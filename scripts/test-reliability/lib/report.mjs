@@ -18,6 +18,7 @@ const OUTCOMES = {
   killed: 'caught',
   timeout: 'caught, the tests timed out',
   'not-run': 'not run for time',
+  'no-report': 'no result, the test run ended without a report',
   skipped: 'skipped, the tests fail before any mutation',
   'no-tests': 'skipped, no unit test imports the file'
 }
@@ -98,6 +99,10 @@ const mutationSection = (mutation) => {
   if (count(results, 'not-run') > 0) {
     lines.push('', 'The time budget ran out before every selected mutant ran.')
   }
+  const lost = count(results, 'no-report')
+  if (lost > 0) {
+    lines.push('', `${lost} test run(s) ended without a report, so those mutants have no result.`)
+  }
   return lines
 }
 
@@ -142,7 +147,8 @@ const gapsSection = (gaps) => {
       '```',
       '',
       'Stryker cannot make every edit the probe makes: it does not empty a `return` or delete a ' +
-        'single call. A line with no mutant in its HTML report is still untested.'
+        'single call. A line with no mutant in its HTML report is still untested, and an expression ' +
+        'of more than ten lines is covered only in part.'
     )
     if (missed.some(({ tests }) => tests.length === 0)) {
       lines.push(

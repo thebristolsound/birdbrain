@@ -1,7 +1,10 @@
 /**
- * Re-reads a span an engine shows, from the stored files alone (engine plan, E17). It shares only
- * the decoder, `readHtmlParts()`, with the app's own check in `claimCheck.ts`, so a fault in that
- * check cannot hide itself here.
+ * Re-reads a span an engine shows, from the stored files alone (engine plan, E17). The hashing,
+ * slicing and comparison are its own, so a fault in those steps of the app's check in
+ * `claimCheck.ts` cannot hide itself here. The two share the page decoder,
+ * `listHtmlPartsInMhtml()` (under `readHtmlParts()` here), the manifest reader
+ * `readManifestSnapshot()` and the Capture store's `readArtifact()`: a fault in one of those is
+ * hidden from both.
  */
 
 import { createHash } from 'crypto'

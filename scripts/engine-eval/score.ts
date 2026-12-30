@@ -313,9 +313,10 @@ function gapNames(
 }
 
 /**
- * Resolves every span the result shows as something the Case holds. A Joint's no-longer-counted
- * and dismissed spans are left out: the first list is where a correct engine puts a span whose
- * file has changed.
+ * Resolves every span in a Joint's support, conflicts and unreviewed material, and every span
+ * that waits on a Subject or was placed on one. A Joint's no-longer-counted and dismissed spans
+ * are left out: the first list is where a correct engine puts a span whose file has changed.
+ * Passage groups are not checked, since the contract gives their holders no locator.
  */
 function checkSpans(view: InvestigationView, resolve: SpanResolver, ids: Ids): RunScore['spans'] {
   const shown = [

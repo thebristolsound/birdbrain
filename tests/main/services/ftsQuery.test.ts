@@ -112,6 +112,10 @@ describe('toFtsMatchQuery', () => {
     expect(prepare('+44 20')).toBe('"+44" 20')
     expect(prepare('kestrel +442071234567')).toBe('kestrel "+442071234567"')
     expect(prepare('foo +bar')).toBe('foo "+bar"')
+    expect(prepare('foo+ bar')).toBe('"foo+" bar')
+    expect(prepare('A+')).toBe('"A+"')
+    expect(prepare('"foo" +bar')).toBe('"foo" "+bar"')
+    expect(prepare('foo+ "bar"')).toBe('"foo+" "bar"')
     expect(prepare('C++')).toBe('"C++"')
     expect(prepare('C++17')).toBe('"C++17"')
     expect(prepare('C++ OR rust')).toBe('"C++" OR rust')
@@ -276,6 +280,13 @@ describe('searches through toFtsMatchQuery', () => {
     const id = capture('call +442071234567 about the kestrel')
     capture('kestrel only')
     expect(searchCaptures('kestrel +442071234567', caseId).map((c) => c.id)).toEqual([id])
+  })
+
+  it('finds words that stand apart when a plus sign has a space on one side', () => {
+    const id = capture('fraud reported at Acme Ltd')
+    for (const query of ['fraud+ acme', 'fraud +acme', '"Acme Ltd" +fraud', 'fraud+ "Acme Ltd"']) {
+      expect(searchCaptures(query, caseId).map((c) => c.id)).toEqual([id])
+    }
   })
 
   it('keeps a plus sign that touches a quoted phrase as a phrase join', () => {

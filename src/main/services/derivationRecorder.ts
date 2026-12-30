@@ -24,10 +24,11 @@ import { signedFileLookup } from '@main/services/signedFiles'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { inCasePath } from '../../packages/evidence-package-layout/index'
 
-// The one recorder of a derivation at commit (#1190): it stores what was computed from an Exhibit
-// this installation committed as a Derived File, and signs a `derivation` entry for it. The caller
-// computes the bytes. "Committing the file anchors its records" in
-// docs/specs/2026-11-28-osint-tool-adapter-design.md lists what a recorder has to hold.
+// The one recorder of a derivation, at a commit or when the Operator asks (#1190, #2299): it stores
+// what was computed from an Exhibit as a Derived File, and signs a `derivation` entry for it. The
+// Exhibit is one this installation committed or, when the caller allows it, one that a Case Archive
+// brought into this Case. The caller computes the bytes. "Committing the file anchors its records"
+// in docs/specs/2026-11-28-osint-tool-adapter-design.md lists what a recorder has to hold.
 
 export interface DerivedOutput {
   /** The Derivation's name, as the signed entry gives it. */
@@ -71,10 +72,11 @@ function signerAt(chains: CaseChains, index: number): string {
 }
 
 /**
- * The verified `exhibit` entry this installation signed for each of these Exhibits, by id. One that
- * has none is left out: the Case's Manifest does not verify, or the Exhibit is another member's or,
- * unless `scope` accepts those, came with an archive. Nothing here is taken from the database row
- * but the place to look. The chain is verified once, which takes longer the more entries it holds.
+ * The verified `exhibit` entry on this Case's own chain for each of these Exhibits, by id: one this
+ * installation signed or, when `scope` accepts those, one that came with a Case Archive, whoever
+ * signed it. An Exhibit without such an entry is left out, as is another member's, and so are all
+ * of them when the chain does not verify. Nothing here is taken from the database row but the place
+ * to look. The chain is verified once, which takes longer the more entries it holds.
  */
 export function signedExhibits(
   caseId: string,

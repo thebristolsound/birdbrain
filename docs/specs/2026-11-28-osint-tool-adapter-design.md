@@ -112,7 +112,8 @@ The modules call the Staging Pool, the Manifest writer (`withManifestEntry()` in
 
 ### The interface
 
-This is a sketch of the package's entry point. Nothing is built.
+This is the sketch the package was built from. Its entry point as built is
+[`src/packages/tool-report/index.ts`](../../src/packages/tool-report/index.ts).
 
 ```ts
 export interface AdapterDescription {
@@ -629,8 +630,10 @@ already defines:
 
 ## Guarantees and what enforces them
 
-Nothing below is built. Each row names the code that must refuse and the test that tries to
-get past it.
+Each row names the code that must refuse and the test that tries to get past it. The rows were
+written before any of it was built, and the readings were built on 2026-12-30. Orphan cleanup
+differs from its row: it does not wait for the recorder's slot. It runs in one turn, and the
+recorder reads its file again before it signs.
 
 | Guarantee | What refuses | Counterexample the tests try |
 | --- | --- | --- |

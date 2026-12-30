@@ -23,8 +23,8 @@ src/main/services/db/        # Data access layer — see "Database" below (core,
 src/main/services/extraction/ # Extracted-data pipeline (source, IOC adapter, sanitizer, validators)
 src/main/services/pdfReader/ # Reads a stored PDF in a utility process of its own, through src/packages/pdf-document/;
                              #   derivations.ts makes the text and metadata a commit signs
-src/main/services/derivationRecorder.ts # Stores and signs what was computed from an Exhibit at its commit
-src/main/services/derivedFileRecovery.ts # Restores the database row of a Derived File this installation signed, when the row is lost
+src/main/services/derivationRecorder.ts # Stores and signs what was computed from an Exhibit, at its commit or when the Operator asks
+src/main/services/derivedFileRecovery.ts # Restores the database row of a Derived File its Exhibit's author signed, when the row is lost
 src/main/services/toolReportReading.ts # Reads a committed tool report, or its stored list, for the Data screen
 src/main/services/toolReportRecording.ts # Stores and signs the list of a tool report, at its commit or when the Operator asks
 src/main/services/exifReader/ # Reads a stored image's EXIF data in a utility process of its own, through src/packages/image-exif/;

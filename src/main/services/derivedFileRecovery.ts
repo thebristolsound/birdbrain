@@ -68,7 +68,7 @@ export function restoreDerivedFiles(
     const missing = derivationsOf(author.entries, exhibitId).filter(
       (entry) => !recorded.has(inCasePath(entry.outputPath))
     )
-    // The newest first, so an older entry for the same path never takes its place.
+    // The newest first: a second entry can name the same file, and one row stands for both.
     for (const entry of missing.reverse()) {
       const inCase = inCasePath(entry.outputPath)
       if (recorded.has(inCase)) continue

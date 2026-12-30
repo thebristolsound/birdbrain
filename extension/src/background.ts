@@ -101,6 +101,32 @@ function pageNotCleanError(detail: unknown): CaptureUiSuppressionError {
   return new CaptureUiSuppressionError([detail ?? 'teardown failed'])
 }
 
+/**
+ * A picture of the visible part of this tab. `captureVisibleTab` takes whatever tab is in front in
+ * the window at that moment, so when the operator switches tabs the picture can be of another page.
+ * It is refused when another tab came to the front while it was taken, even if this one is back.
+ */
+async function takeFrameOfTab(tabId: number, windowId: number): Promise<string> {
+  let switched = false
+  const onActivated = (active: { windowId: number }): void => {
+    if (active.windowId === windowId) switched = true
+  }
+  chrome.tabs.onActivated.addListener(onActivated)
+  try {
+    const frame = chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    // The tab is checked after a refusal too: Chrome also refuses because the other tab is one the
+    // extension has no permission for, and that passes when this tab is back.
+    await frame.catch(() => {})
+    const tab = await chrome.tabs.get(tabId)
+    if (switched || !tab.active || tab.windowId !== windowId) {
+      throw new Error('Another tab came to the front; the picture may be of that tab')
+    }
+    return await frame
+  } finally {
+    chrome.tabs.onActivated.removeListener(onActivated)
+  }
+}
+
 async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   let windowId: number
   try {
@@ -119,7 +145,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   // because the MHTML collected alongside it carries the same injected nodes.
   await prepareTabForCapture(tabId)
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    const dataUrl = await takeFrameOfTab(tabId, windowId)
     const res = await fetch(dataUrl)
     return await res.blob()
   } catch (err) {
@@ -131,7 +157,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
 // The two full-page helpers fall back down ScreenshotKind's list rather than
 // fail, so they report what they produced and the caller tells the operator
 // when it is less than what was asked for (#1667). `cut` is set when either
-// full-page kind stopped at the size limit before the end of the page (#2336).
+// full-page kind stopped before the end of the page (#2336, #2896).
 interface ScreenshotResult {
   blob: Blob | undefined
   kind: ScreenshotKind
@@ -152,15 +178,16 @@ const PRODUCED_SCREENSHOT_NOTE: Record<ScreenshotKind, string> = {
   none: 'no screenshot taken'
 }
 
-function cutNote({ reachedHeight, pageHeight }: ScreenshotCut): string {
+function cutNote({ reachedHeight, pageHeight, frameFailed }: ScreenshotCut): string {
   const reached = reachedHeight.toLocaleString('en-US')
   const full = pageHeight.toLocaleString('en-US')
-  return `partial screenshot: cut at the size limit, ${reached} pixels down a ${full}-pixel page`
+  const where = frameFailed ? 'cut where a picture failed' : 'cut at the size limit'
+  return `partial screenshot: ${where}, ${reached} pixels down a ${full}-pixel page`
 }
 
 /**
- * How the screenshot taken falls short of the one asked for: a fallback, a cut
- * at the size limit, or both. Undefined when it does not.
+ * How the screenshot taken falls short of the one asked for: a fallback, a cut,
+ * or both. Undefined when it does not.
  */
 function screenshotShortfallNote(
   requested: 'scrolling' | 'full-page',
@@ -1624,8 +1651,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ error: 'Tab is not the active tab; cannot capture visible tab' })
       return true
     }
-    chrome.tabs
-      .captureVisibleTab(tab.windowId, { format: 'png' })
+    takeFrameOfTab(tab.id, tab.windowId)
       .then((dataUrl) => sendResponse({ dataUrl }))
       .catch((err) => sendResponse({ error: String(err) }))
     return true // keep channel open for async

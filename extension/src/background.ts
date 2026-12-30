@@ -113,12 +113,15 @@ async function takeFrameOfTab(tabId: number, windowId: number): Promise<string> 
   }
   chrome.tabs.onActivated.addListener(onActivated)
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    const frame = chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    // The tab is checked after a refusal too: Chrome also refuses because the other tab is one the
+    // extension has no permission for, and that passes when this tab is back.
+    await frame.catch(() => {})
     const tab = await chrome.tabs.get(tabId)
     if (switched || !tab.active || tab.windowId !== windowId) {
       throw new Error('Another tab came to the front; the picture may be of that tab')
     }
-    return dataUrl
+    return await frame
   } finally {
     chrome.tabs.onActivated.removeListener(onActivated)
   }

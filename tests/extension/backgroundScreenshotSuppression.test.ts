@@ -54,7 +54,8 @@ let scrollingResponse: Record<string, unknown> | 'throw' = { screenshot: SCROLLI
 // How many archives come back unreadable, from the next one on
 let archivesGone = 0
 let viewportFails = false
-// Called while Chrome takes the visible-area frame.
+let viewportError = ''
+// Called while Chrome takes the visible-area frame, some time after it was asked for.
 let duringFrame: () => void = () => {}
 // What chrome.tabs.get answers
 let tabNow = TAB
@@ -170,11 +171,12 @@ beforeAll(async () => {
         }
         return Promise.resolve(tabNow)
       },
-      captureVisibleTab: () => {
+      captureVisibleTab: async () => {
         events.push('captureVisibleTab')
+        await new Promise((resolve) => setTimeout(resolve, 0))
         duringFrame()
-        if (viewportFails) return Promise.reject(new Error('Tab is not visible'))
-        return Promise.resolve(VIEWPORT_FRAME)
+        if (viewportFails) throw new Error(viewportError)
+        return VIEWPORT_FRAME
       },
       sendMessage: (
         _tabId: number,
@@ -259,6 +261,7 @@ beforeEach(() => {
   fullPageResponse = { screenshot: FULL_PAGE_FRAME }
   scrollingResponse = { screenshot: SCROLLING_FRAME }
   viewportFails = false
+  viewportError = 'Tab is not visible'
   duringFrame = () => {}
   tabNow = TAB
   archivesGone = 0
@@ -699,6 +702,7 @@ describe('the extension version a capture records (#726)', () => {
 // can be of another page.
 describe('a frame of another tab is refused', () => {
   const OTHER_TAB = 2
+  const NOT_PERMITTED = "Either the '<all_urls>' or 'activeTab' permission is required."
   const bringToFront = (tabId: number, windowId = TAB.windowId): void => {
     if (windowId === TAB.windowId) tabNow = { ...TAB, active: tabId === TAB.id }
     for (const listener of activatedListeners) listener({ tabId, windowId })
@@ -738,6 +742,19 @@ describe('a frame of another tab is refused', () => {
     expect(await requestFrame()).toEqual({
       error: 'Error: Another tab came to the front; the picture may be of that tab'
     })
+    expect(activatedListeners.size).toBe(0)
+  })
+
+  // The page script asks no more after this error, and here this tab may soon be back.
+  it.each([
+    [switchAway, 'Another tab came to the front; the picture may be of that tab'],
+    [() => {}, NOT_PERMITTED]
+  ])('says whether a frame Chrome does not permit was of this tab (%#)', async (change, error) => {
+    viewportFails = true
+    viewportError = NOT_PERMITTED
+    duringFrame = change
+
+    expect(await requestFrame()).toEqual({ error: `Error: ${error}` })
     expect(activatedListeners.size).toBe(0)
   })
 

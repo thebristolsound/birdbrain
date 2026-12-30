@@ -332,7 +332,8 @@ const MAX_MOVED_SLICES = 20
 // seconds: enough for several of Chrome's, and for a tab that was left for a moment.
 const MAX_FRAME_TRIES = 10
 const FRAME_RETRY_PAUSE_MS = 250
-// Chrome's words when the extension may not photograph the tab. Asking again does not change that.
+// Chrome's words when the extension may not photograph this tab. Asking again does not change that.
+// Where another tab was in front, the background answers with that instead.
 const NOT_ALLOWED = 'permission is required'
 
 interface PageScreenshot {

@@ -196,7 +196,7 @@ parallel:
   When it still has none, the screenshot ends there and the card calls it partial, because a blank
   band in the image would read as a blank part of the page. Chrome photographs whatever tab is in
   front, so the background also refuses a frame when another tab came to the front while it was
-  taken. A frame the extension has no permission to take is not asked for again.
+  taken. When the extension has no permission to photograph the captured tab, it asks only once.
 
 **Response headers** are cached per tab from `chrome.webRequest.onHeadersReceived` (main frame
 only) and attached only when the cached URL still matches the captured URL — no headers rather

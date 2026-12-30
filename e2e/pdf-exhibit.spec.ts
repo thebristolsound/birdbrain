@@ -111,6 +111,8 @@ test.describe('PDF Exhibit', () => {
     const file = page.getByTestId('pdf-file')
     await expect(file).toContainText('ledger.csv')
     await expect(file).toContainText(createHash('sha256').update(packed).digest('hex'))
+    // The built app holds a copy of the PDF library, whose own lists the reader has to find.
+    await expect(page.getByTestId('pdf-files-notice')).toHaveCount(0)
     expect(await caseFiles(page, caseId)).toEqual(before)
   })
 

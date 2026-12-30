@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ArchiveExportResult, ArchiveProgressEvent } from '@shared/ipc'
+import type { ArchiveExportResult, ArchiveProgressEvent, ExportResult } from '@shared/ipc'
 import type {
   ArchiveInspectReport,
   BirdbrainSettings,
@@ -68,6 +68,7 @@ const LOCAL = members({ members: [], invites: [], pendingJoins: [] })
 const NO_PEERS = sync({ peersTotal: 0, peersReachable: 0, peers: [] })
 const NEVER = new Promise<never>(() => {})
 const ARCHIVE_PATH = '/home/tester/Harbour.bbcase'
+const PACKAGE_PATH = '/home/tester/Harbour_evidence.zip'
 
 interface Reads {
   available?: boolean
@@ -78,6 +79,7 @@ interface Reads {
 }
 
 let exportArchive: ReturnType<typeof vi.fn>
+let generateReport: ReturnType<typeof vi.fn>
 let inspectArchive: ReturnType<typeof vi.fn>
 let showItemInFolder: ReturnType<typeof vi.fn>
 // Every listener the app has for archive progress, minus those it has stopped. A step reaches
@@ -121,7 +123,7 @@ function setup(reads: Reads = {}) {
     },
     captures: { countsByCase: vi.fn(async () => counts) },
     cases: { exportArchive, inspectArchive, get: getCase },
-    export: { preflight: vi.fn(async () => QUIET_PREFLIGHT) },
+    export: { preflight: vi.fn(async () => QUIET_PREFLIGHT), generateReport },
     settings: { get: vi.fn(async () => OPERATOR) },
     selectors: { matchCounts: vi.fn(async () => ({})) },
     wayback: { listForCase: vi.fn(async () => []) },
@@ -161,6 +163,7 @@ beforeEach(() => {
   notifyError.mockReset()
   progressListeners.clear()
   exportArchive = vi.fn(async () => ({ canceled: false, filePath: ARCHIVE_PATH }))
+  generateReport = vi.fn(async () => ({ canceled: false, filePath: PACKAGE_PATH }))
   inspectArchive = vi.fn(async () => null)
   showItemInFolder = vi.fn(async () => undefined)
   useAppStore.setState({ commandPaletteOpen: false, shareMarkOpen: false })
@@ -475,6 +478,14 @@ function exportArchiveFromMenu() {
   fireEvent.click(screen.getByTestId('export-submit'))
 }
 
+// The dialog opens on Evidence Package. It is returned to tell it from one opened later.
+function exportPackageFromMenu(): HTMLElement {
+  fireEvent.click(within(theMenu()).getByTestId('case-menu-export'))
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(screen.getByTestId('export-submit'))
+  return dialog
+}
+
 // Escape closes the dialog in either phase, as Close and Cancel do. The export it started
 // carries on, and the menu is within reach again.
 function closeExportDialog() {
@@ -765,6 +776,37 @@ describe('exporting from the Case menu', () => {
     await nextTurn()
     await nextTurn()
     expect(getCase.mock.calls.map(([id]) => id)).toEqual(['case-1'])
+  })
+
+  // A closed dialog stays in the document while it fades, and the menu is within reach of the
+  // keyboard by then.
+  it('opens a fresh form when Export is chosen while the last dialog fades', async () => {
+    setup()
+    const last = exportPackageFromMenu()
+    await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
+
+    fireEvent.click(within(theMenu()).getByTestId('case-menu-export'))
+    expect(document.contains(last)).toBe(true)
+    await waitFor(() => expect(document.contains(last)).toBe(false), { timeout: 3000 })
+    expect(within(screen.getByRole('dialog')).getByTestId('export-submit')).toBeTruthy()
+  })
+
+  it('keeps a reopened dialog open when the export of the last one ends', async () => {
+    let finish!: (result: ExportResult) => void
+    generateReport.mockReturnValue(new Promise<ExportResult>((resolve) => (finish = resolve)))
+    setup()
+    const last = exportPackageFromMenu()
+    await waitFor(() => expect(generateReport).toHaveBeenCalledOnce())
+    closeExportDialog()
+
+    fireEvent.click(within(theMenu()).getByTestId('case-menu-export'))
+    expect(document.contains(last)).toBe(true)
+    await act(async () => finish({ canceled: false, filePath: PACKAGE_PATH }))
+    expect(notifySuccess).toHaveBeenCalledOnce()
+    // The export ended before the fade did, so its dialog was still there to close something.
+    expect(document.contains(last)).toBe(true)
+    await waitFor(() => expect(document.contains(last)).toBe(false), { timeout: 3000 })
+    expect(within(screen.getByRole('dialog')).getByTestId('export-submit')).toBeTruthy()
   })
 
   it('holds Export while the Case has not loaded', () => {

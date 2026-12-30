@@ -2,7 +2,8 @@ import { useId, useState } from 'react'
 import { Circle, Info } from 'lucide-react'
 import type { DeletedCaptureSite } from '@shared/types'
 
-// What the dialog knows about the deleted Captures the Manifest holds entries for (#608).
+// What the dialog knows about the deleted Captures the export's Manifests hold entries for
+// (#608, #2438).
 // `reading` and `failed` are states of their own so that neither reads as a count of zero.
 export type DeletedCapturesState =
   | { kind: 'reading' }
@@ -13,6 +14,9 @@ interface DeletedCapturesNoticeProps {
   state: DeletedCapturesState
   // False for a Working Copy, the one choice that holds no Manifest.
   carriesManifest: boolean
+  // The export carries another member's Manifest, or one from an earlier Case, so an entry can be
+  // in any of them (#2438). False until the preflight answers, and when all of it failed.
+  severalManifests: boolean
   // The dialog was opened for a selection; the deleted Captures are outside it.
   selection: boolean
 }
@@ -23,10 +27,13 @@ const deletedCaptures = (count: number): string =>
   `${count} deleted ${count === 1 ? 'Capture' : 'Captures'}`
 
 // The wording is the accepted drawing's (#608, "Design input"): the Manifest is the subject of
-// every sentence, and Cancel in the footer is the only action offered.
+// every sentence, and Cancel in the footer is the only action offered. Where the export carries
+// several, the subject is all of them. While counting, how many it carries is not known yet, so
+// that sentence names none.
 export function DeletedCapturesNotice({
   state,
   carriesManifest,
+  severalManifests,
   selection
 }: DeletedCapturesNoticeProps) {
   const [showSites, setShowSites] = useState(false)
@@ -36,7 +43,7 @@ export function DeletedCapturesNotice({
     return (
       <p data-testid={TEST_ID} className="mb-4 flex gap-2 text-sm text-text-secondary">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={1.8} />
-        <span>Counting deleted Captures in the Manifest…</span>
+        <span>Counting deleted Captures…</span>
       </p>
     )
   }
@@ -46,10 +53,14 @@ export function DeletedCapturesNotice({
       <p data-testid={TEST_ID} className="mb-4 flex gap-2 text-sm text-text-secondary">
         <Circle className="mt-1 h-3 w-3 shrink-0 text-warning-fg" strokeWidth={2.5} />
         <span>
-          Birdbrain could not count deleted Captures in the Manifest.{' '}
-          {carriesManifest
-            ? 'The Manifest goes out whole, as always, so any it holds go out too.'
-            : 'A Working Copy holds no Manifest, so any it holds are left out.'}
+          {carriesManifest && severalManifests
+            ? 'Birdbrain could not count deleted Captures in the Manifests in this export. The ' +
+              'Manifests go out whole, as always, so any they hold go out too.'
+            : `Birdbrain could not count deleted Captures in the Manifest. ${
+                carriesManifest
+                  ? 'The Manifest goes out whole, as always, so any it holds go out too.'
+                  : 'A Working Copy holds no Manifest, so any it holds are left out.'
+              }`}
         </span>
       </p>
     )
@@ -70,7 +81,10 @@ export function DeletedCapturesNotice({
     )
   }
 
-  const subject = selection ? 'The full Manifest' : 'The Manifest'
+  const full = selection ? 'full ' : ''
+  const holds = severalManifests
+    ? `The ${full}Manifests in this export hold ${count === 1 ? 'an entry' : 'entries'}`
+    : `The ${full}Manifest holds entries`
   const scope = selection ? ', outside this selection' : ''
   const consequence =
     count === 1
@@ -84,7 +98,7 @@ export function DeletedCapturesNotice({
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={1.8} />
         <div className="min-w-0 flex-1">
           <p>
-            {subject} holds entries for {deletedCaptures(count)}
+            {holds} for {deletedCaptures(count)}
             {scope}. {consequence}{' '}
             <button
               type="button"
@@ -112,8 +126,8 @@ export function DeletedCapturesNotice({
         </div>
       </div>
       <p className="mt-2 text-xs text-text-secondary">
-        Nothing in Birdbrain removes these entries: the Manifest only grows. Cancel if this export
-        should not go out.
+        Nothing in Birdbrain removes these entries: {severalManifests ? 'a' : 'the'} Manifest only
+        grows. Cancel if this export should not go out.
       </p>
     </div>
   )

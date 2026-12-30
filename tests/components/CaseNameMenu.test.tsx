@@ -95,6 +95,7 @@ const QUIET_PREFLIGHT: ExportDialogPreflight = {
   pendingCaptureCount: 0,
   noneCaptureCount: 0,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
+  carriesOtherManifests: false,
   annotations: NO_ANNOTATIONS,
   contents: NO_CONTENTS,
   holdsExhibits: true

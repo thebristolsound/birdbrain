@@ -43,12 +43,10 @@ import { seedUnanchoredDerivedFile } from '../../helpers/mixedKindCase'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 
 // The known answers of `generateReport` (ADR-0004, ADR-0014): two fixed Cases, exported as
-// thirteen packages and one standalone HTML report, with every byte of every output pinned in
+// thirteen packages, with every byte of every output pinned in
 // tests/fixtures/export-known-answer/answers.json. A change that alters any member of any
 // package, the order of the members, or the Package Hash fails here and names the member.
-// The standalone report is pinned once, with Captures, screenshots, the audit trail and notes
-// on and annotations not burned. A standalone report with other options is not pinned; each
-// Evidence Package pins its own `report.html` member under the options it was exported with.
+// Each Evidence Package pins its own `report.html` member under the options it was exported with.
 // The Case Archive and the single-Capture PDF are other exports, written by other code, and
 // are not pinned here.
 //
@@ -56,7 +54,7 @@ import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 // zip, the Package Hash the `export` Manifest Entry signs, and what Package Verification
 // says of the unpacked zip: its outcome, and every check it ran with the status it ended in.
 //
-// One Case is written through the app's own writers and three shared test helpers. Eleven
+// One Case is written through the app's own writers and three shared test helpers. Ten
 // answers export it, one of them with a Redaction on one Capture, and two more export the copy an
 // archive import makes of it, whose rows the import renamed. The other is a Shared Case whose two chains this file writes by hand,
 // and one answer exports that. What the helpers write is part of each answer that encloses
@@ -177,22 +175,15 @@ interface PackageAnswer {
   members: string[]
 }
 
-interface FileAnswer {
-  sha256: string
-  bytes: number
-}
-
-type Answer = PackageAnswer | FileAnswer
-
-const pinned: Record<string, Answer> = existsSync(ANSWERS_PATH)
-  ? (JSON.parse(readFileSync(ANSWERS_PATH, 'utf-8')) as Record<string, Answer>)
+const pinned: Record<string, PackageAnswer> = existsSync(ANSWERS_PATH)
+  ? (JSON.parse(readFileSync(ANSWERS_PATH, 'utf-8')) as Record<string, PackageAnswer>)
   : {}
-const produced: Record<string, Answer> = {}
+const produced: Record<string, PackageAnswer> = {}
 /** The index and the export entry of every Evidence Package this run exported. */
 const signedLists: Array<{ index: Buffer; entry: Buffer; packageHash: string }> = []
 
 /** Compares one output with its pinned answer, or records it when updating. */
-function expectKnownAnswer(name: string, answer: Answer): void {
+function expectKnownAnswer(name: string, answer: PackageAnswer): void {
   produced[name] = answer
   if (UPDATE) return
   // An answer the file does not hold is a failure, never a pass.
@@ -755,21 +746,6 @@ describe.skipIf(sep !== '/')('export known answers', () => {
     expect(zip.has(PACKAGE_ROOT_FILES.notes)).toBe(false)
     expect(answer.verification.outcome).toBe('not-verifiable')
     expectKnownAnswer('working-copy-minimal', answer)
-  })
-
-  it('pins a standalone HTML report', async () => {
-    const { caseId } = await seedLocalCase()
-    ids.scope(0x7000)
-    at('2026-11-04T15:00:00.000Z')
-    const outputPath = join(tempDir, 'report.html')
-    await generateReport(
-      caseId,
-      { format: 'html', include: include(), exportClass: 'evidence', outputPath },
-      lifecycle
-    )
-
-    const bytes = readFileSync(outputPath)
-    expectKnownAnswer('report-html', { sha256: sha256(bytes), bytes: bytes.length })
   })
 
   it('pins a Shared Case package with an exclude entry', async () => {

@@ -311,6 +311,61 @@ describe('reconcileCaptureTrustedTime / reconcileAllMirrors (DB mirror reconcili
     expect(getCapture(cap.id)?.trustedTimeStatus).toBe('pending')
   })
 
+  it('logs a Case whose manifest cannot be read once until it reads again', () => {
+    const { caseId, caseDir } = caseWithManifest('Unreadable')
+    const manifest = join(caseDir, 'manifest.jsonl')
+    const { id, hash } = seedMhtmlCapture(caseId, 'unreadable-manifest')
+    appendCapture(caseDir, hash)
+    const kept = readFileSync(manifest)
+    const breakManifest = (): void => {
+      rmSync(manifest)
+      mkdirSync(manifest)
+    }
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => 'log-id')
+    setCaptureTrustedTime(id, 'rfc3161')
+    breakManifest()
+
+    // One Case on its own still throws, so a sync session does not take the refresh as done.
+    expect(() => reconcileCaseMirrors(caseId)).toThrow(/EISDIR/)
+    expect(logged).not.toHaveBeenCalled()
+
+    reconcileAllMirrors()
+    reconcileAllMirrors()
+    expect(getCapture(id)?.trustedTimeStatus).toBe('rfc3161')
+    expect(logged.mock.calls).toEqual([
+      [
+        'trustedTime',
+        'trustedTime.local_chain_unreadable',
+        { caseId },
+        expect.objectContaining({ code: 'EISDIR' })
+      ]
+    ])
+
+    rmSync(manifest, { recursive: true })
+    writeFileSync(manifest, kept)
+    reconcileAllMirrors()
+    expect(getCapture(id)?.trustedTimeStatus).toBe('pending')
+    expect(logged).toHaveBeenCalledTimes(1)
+
+    breakManifest()
+    reconcileAllMirrors()
+    expect(logged).toHaveBeenCalledTimes(2)
+    logged.mockRestore()
+  })
+
+  it('reconcileAllMirrors lets a database failure through', () => {
+    const { caseId, caseDir } = caseWithManifest('Database failure')
+    const { hash } = seedMhtmlCapture(caseId, 'database-failure')
+    appendCapture(caseDir, hash)
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => 'log-id')
+    getDb().exec(`CREATE TRIGGER refuse_status BEFORE UPDATE OF trusted_time_status ON captures
+      BEGIN SELECT RAISE(ABORT, 'status refused'); END`)
+
+    expect(() => reconcileAllMirrors()).toThrow(/status refused/)
+    expect(logged).not.toHaveBeenCalled()
+    logged.mockRestore()
+  })
+
   // #943. A second root beside the storage root, with an empty manifest for each Case.
   function storeAtOtherRoot(...caseIds: string[]): CaptureStore {
     const otherRoot = join(tempDir, 'other-captures')

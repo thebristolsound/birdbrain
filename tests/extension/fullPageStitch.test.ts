@@ -251,6 +251,114 @@ describe.each([
   })
 })
 
+// The worker started this script after an extension reload (#2890), and an earlier copy, cut off in
+// the middle of a scrolling capture, goes on scrolling the page.
+describe('a page that an earlier copy of the script still scrolls', () => {
+  const world = globalThis as { birdbrainStartedLate?: boolean }
+  const places = (): number[] => drawCalls.map((c) => c[5])
+  const WHOLE_PAGE = [0, Math.round(700 * DPR), Math.round(1300 * DPR)]
+  const captureWithRoomFor = (slices: number): Promise<unknown> =>
+    dispatchAsync({ ...FULL_PAGE, maxBytes: BYTES_PER_SLICE * slices })
+  const scrollAway = (): void => {
+    scrollY = Math.min(scrollY + VIEWPORT_H, PAGE_H - VIEWPORT_H)
+  }
+
+  beforeEach(() => {
+    world.birdbrainStartedLate = true
+    return () => {
+      delete world.birdbrainStartedLate
+    }
+  })
+
+  it('is stored whole when the page moves while a frame is taken', async () => {
+    onFrame = (frame) => {
+      if (frame < 2) scrollAway()
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    // Both frames of a moved page were taken again.
+    expect(frames).toBe(5)
+  })
+
+  it('is stored whole when the page moves before a frame is taken', async () => {
+    const scroller = setTimeout(scrollAway, 75)
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    expect(frames).toBe(3)
+    clearTimeout(scroller)
+  })
+
+  it('counts only the slices kept towards the size limit', async () => {
+    onFrame = (frame) => {
+      if (frame === 0) scrollAway()
+      return true
+    }
+
+    expect(await captureWithRoomFor(3)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('leaves the height a header adds out when the second slice is taken again', async () => {
+    header = document.createElement('header')
+    header.style.position = 'fixed'
+    document.body.append(header)
+    onFrame = (frame) => {
+      if (frame === 1) scrollAway()
+      return true
+    }
+
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 1400, pageHeight: PAGE_H }
+    })
+  })
+
+  it('is stored whole on a page that scrolls smoothly', async () => {
+    smoothPage = true
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('is stored whole when the page holds still after 20 moved slices', async () => {
+    onFrame = (frame) => {
+      if (frame < 20) scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    expect(frames).toBe(23)
+  })
+
+  it('takes no slice again in a page where Chrome started the script', async () => {
+    delete world.birdbrainStartedLate
+    onFrame = () => {
+      scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(frames).toBe(3)
+  })
+
+  it('gives up with an error when the page never holds still', async () => {
+    onFrame = () => {
+      scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({
+      error: 'Error: The page kept moving during the capture'
+    })
+    expect(frames).toBe(21)
+    expect(canvasDims).toBeNull()
+  })
+})
+
 // The limit the page script applies when the background's message names none.
 it('keeps a page below the default limit complete', async () => {
   expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })

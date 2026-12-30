@@ -95,7 +95,8 @@ One multipart/form-data endpoint for all sources, validated by `CaptureUploadSch
 |-------|-------|
 | `source` | `auto`, `manual`, or `selector` — the wire union; `recapture` never arrives here |
 | `caseId` | Required for `manual` and `selector`; inferred from the active case for `auto` |
-| `url`, `title`, `timestamp` | Page identity as the extension observed it |
+| `url`, `title` | Page identity as the extension observed it |
+| `timestamp` | Dropped. The schema does not name it, and no value of it refuses a capture |
 | `mhtml` | The MHTML file part — required |
 | `screenshot` | Optional PNG file part |
 | `textContent` | `document.body.innerText` at capture time |
@@ -108,6 +109,14 @@ settled, so it is already the post-redirect URL and the extension holds no reque
 compare it against. Sending one would restate `url` under a name that claims a redirect was
 observed, so the field stays absent on this path and is written only by the background renderer,
 which knows both URLs.
+
+The capture time is the app's own (#931): the moment the Capture Server had received the whole
+request, the page included. The server reads its clock once and passes it to admission as
+`receivedAt`; the signed entry and the database row both carry that value. The page uploads of
+`POST /api/tags/apply` and `POST /api/notes` follow the same rule, and a request that waits for
+another on the same page keeps the time it arrived. A Capture from a build before #931, and any
+Duplicate of one, keeps the time its extension sent, which nothing checked. A Capture that arrives
+from another installation or in an imported archive keeps the time it came with.
 
 ### Middleware stack, in order
 
@@ -196,6 +205,18 @@ parallel:
 only) and attached only when the cached URL still matches the captured URL — no headers rather
 than the wrong page's headers. The cache is cleared on navigation start and tab close.
 
+### Pages without a content script
+
+Chrome runs `content.js` when a page loads, so a page that was open before the extension was
+installed, updated or reloaded has none that the background can reach. The background starts it
+there with `chrome.scripting.executeScript` when a capture or a toast needs it, after it strips
+the elements an earlier copy added to the page. It does not put back a fixed page element that a
+capture cut off by a reload left moved (#2895). `content.js` listens only once in each page, because Chrome
+can run it in the same page as well. An earlier copy that a reload cut off in the middle of a capture
+can still be scrolling the page, so a copy the background started takes a slice again when the page
+moved under it, and gives up on the full page when that goes on. Where the script cannot run, how the capture ended shows on
+the toolbar icon of that tab, as a badge and a tooltip.
+
 ### Capture-UI suppression
 
 Birdbrain injects UI into the page it captures: the progress toast (`extension/src/toast.ts`) and
@@ -208,8 +229,8 @@ around every capture:
 - Each piece of in-page UI registers a teardown (`registerCaptureUiTeardown`). One
   `suppressCaptureUi()` call removes all of it; new in-page UI registers there rather than being
   added to each capture path. It must also be added to `removeInjectedBirdbrainUi()`
-  (`extension/src/captureHygiene.ts`), the background's fallback strip for a tab whose content
-  script is orphaned or cannot clear itself: that function is serialised into the page by
+  (`extension/src/captureHygiene.ts`), the background's strip before it starts a content script, and
+  its fallback for a tab where none can start or the one there cannot clear itself: that function is serialised into the page by
   `chrome.scripting.executeScript` and cannot reach the registry, so the two lists are kept in
   step by hand.
 - The background wraps a capture in `withSuppression()`: it strips the UI before any frame or DOM

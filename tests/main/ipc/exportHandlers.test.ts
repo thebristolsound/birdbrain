@@ -152,13 +152,21 @@ describe('exportHandlers', () => {
     })
   })
 
-  it('offers a file name and type for the format and class asked for', async () => {
+  it('offers a zip and nothing else, named for the class asked for', async () => {
     const { showSaveDialog, caller, handlers } = setup()
 
-    await handlers['export:generate'](caller, 'case-1', { ...options, format: 'html' })
+    await handlers['export:generate'](caller, 'case-1', options)
     expect(showSaveDialog).toHaveBeenLastCalledWith({
-      defaultPath: 'report.html',
-      filters: [{ name: 'HTML', extensions: ['html'] }]
+      defaultPath: 'evidence.zip',
+      filters: [{ name: 'Evidence Package', extensions: ['zip'] }]
+    })
+    await handlers['export:generate'](caller, 'case-1', {
+      ...options,
+      exportClass: 'working-copy'
+    })
+    expect(showSaveDialog).toHaveBeenLastCalledWith({
+      defaultPath: 'working-copy.zip',
+      filters: [{ name: 'Working Copy (non-evidentiary)', extensions: ['zip'] }]
     })
     await handlers['export:generate'](caller, 'case-1', {
       ...options,

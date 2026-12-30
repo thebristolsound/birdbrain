@@ -118,17 +118,17 @@ describe('createExifReader', () => {
 
   // A reading that lacks a field would show as an image that records none.
   it('rejects an answer that is no reading', async () => {
-    const reading = { status: 'read', make: null, model: null, taken: null }
+    const nothing = { status: 'read', make: null, model: null, taken: null, location: null }
+    const reading = { ...nothing, partial: false, fields: {}, tiffPage: null }
     const wrong: [string, unknown][] = [
       ['no answer', undefined],
       ['text', 'read'],
       ['no result', { ok: true }],
       ['a result without a status', { ok: true, result: {} }],
-      ['a reading without a location', { ok: true, result: { ...reading, partial: false } }],
-      [
-        'a reading that does not say if it is partial',
-        { ok: true, result: { ...reading, location: null } }
-      ],
+      ...['location', 'partial', 'fields', 'tiffPage'].map((field): [string, unknown] => [
+        `a reading without its ${field}`,
+        { ok: true, result: { ...reading, [field]: undefined } }
+      ]),
       ['a failure with no error', { ok: false }]
     ]
     for (const [name, reply] of wrong) {

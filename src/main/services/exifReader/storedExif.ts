@@ -11,8 +11,9 @@ import type { ExifReader } from '@main/services/exifReader/processClient'
 export const MAX_EXIF_IMAGE_BYTES = MAX_SCREENSHOT_SIZE
 
 // The camera, date and location in an image Exhibit or a pooled image, for the Data screen (#47).
-// Read from the stored file each time and never stored: no file, row or Manifest Entry comes of
-// it. The hash compared is the row's, so this is no verification; that is `verifyExhibit`'s to do.
+// Read from the stored file each time, and no file, row or Manifest Entry comes of it: a commit
+// stores and signs a reading of its own (derivations.ts). The hash compared is the row's, so this
+// is no verification; that is `verifyExhibit`'s to do.
 export async function readStoredExif(
   caseId: string,
   id: string,

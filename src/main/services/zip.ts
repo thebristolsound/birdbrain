@@ -288,10 +288,3 @@ function writeWhole(outputPath: string, write: (sink: ZipSink) => void): void {
 export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): void {
   writeWhole(outputPath, (sink) => emitStoredZip(entries, sink))
 }
-
-/** Writes `chunks` to `outputPath` in order, one at a time, whole or not at all. */
-export function writeChunks(outputPath: string, chunks: Iterable<Buffer>): void {
-  writeWhole(outputPath, ({ append }) => {
-    for (const chunk of chunks) append(chunk)
-  })
-}

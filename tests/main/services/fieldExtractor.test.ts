@@ -314,7 +314,7 @@ describe('extractFields: links', () => {
   // The version names the default budgets as well as the rules. A change to the shared
   // budgets fails here, and whoever edits these values moves the version with them.
   it('pins the default budgets the extractor version was built with', () => {
-    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/5')
+    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/6')
     expect(CAPTURE_LINK_BUDGETS).toEqual({
       maxPartBytes: 8 * 1024 * 1024,
       maxPartNodes: 1_000_000,
@@ -1029,6 +1029,16 @@ describe('extractFields: the page text identifiers fields/2 adds', () => {
     expect(only(fields, 'text.address').map((f) => [f.value, f.startOffset])).toEqual([
       ["o'neil@harrow.example.net", 8],
       ['x!bob@harrow.example.net', 41]
+    ])
+  })
+
+  // Both came with fields/6: patches/ioc-extractor@8.2.1.patch reads such a domain whole.
+  it('records an address before a dash of two hyphens, and one with two in its domain', () => {
+    const text = 'Mail info@north-gate.com -- we answer. Or ask desk@north--gate.example.net today.'
+    const { fields } = fromText(text)
+    expect(only(fields, 'text.address').map((f) => [f.value, f.startOffset])).toEqual([
+      ['info@north-gate.com', 5],
+      ['desk@north--gate.example.net', 46]
     ])
   })
 

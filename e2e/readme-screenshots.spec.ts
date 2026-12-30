@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures/electronApp'
 import { serverToken } from './fixtures/seed'
-import { mkdirSync, writeFileSync } from 'fs'
+import { readStoredZip } from '@main/services/zipRead'
+import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
@@ -642,8 +643,8 @@ test.describe('README screenshots', () => {
     await page.click('[data-testid="tour-skip"]')
     await page.waitForSelector('[data-testid="onboarding-tour"]', { state: 'hidden' })
 
-    // --- 5. Export: generate report and render it --------------------------
-    const exportPath = join(tmpdir(), `birdbrain-readme-report-${Date.now()}.html`)
+    // --- 5. Export: write a package and render the report in it -------------
+    const exportPath = join(tmpdir(), `birdbrain-readme-package-${Date.now()}.zip`)
     await electronApp.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath })
     }, exportPath)
@@ -660,7 +661,7 @@ test.describe('README screenshots', () => {
         }
       }
       return w.birdbrain.export.generateReport(caseId, {
-        format: 'html',
+        format: 'zip',
         exportClass: 'evidence',
         include: {
           captures: true,
@@ -673,6 +674,10 @@ test.describe('README screenshots', () => {
       })
     }, caseId)
     expect(exportResult.canceled).toBe(false)
+
+    const report = readStoredZip(readFileSync(exportResult.filePath!)).get('report.html')!
+    const reportPath = exportPath.replace(/\.zip$/, '.html')
+    writeFileSync(reportPath, report)
 
     const reportPng = await electronApp.evaluate(
       async ({ BrowserWindow }, { filePath, width, height }) => {
@@ -692,7 +697,7 @@ test.describe('README screenshots', () => {
           win.destroy()
         }
       },
-      { filePath: exportResult.filePath!, width: 1280, height: 1400 }
+      { filePath: reportPath, width: 1280, height: 1400 }
     )
     writeFileSync(join(OUT_DIR, 'screenshot-export.png'), Buffer.from(reportPng, 'base64'))
 

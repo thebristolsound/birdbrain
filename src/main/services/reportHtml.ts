@@ -163,19 +163,23 @@ export interface CaptureEngineEntry {
   launchedPersonaLabel?: string
   // Which rule took a `launched-passive` entry (ruling 48).
   passiveRule?: PassiveCaptureRule
+  // The Persona label a `background` entry carries: Birdbrain rendered the page through that
+  // Persona's session (#543).
+  backgroundPersonaLabel?: string
 }
 
 /**
  * The capture engine's fields per Capture, with a launched entry's method,
- * Persona label and passive rule, read from the `capture` entries of the
- * manifest snapshot a package is built from, never from the `captures` row:
- * its mirror columns are a cache that Settings -> Database can edit (the
- * plan's D9). Keyed by the id the entry names, which is the chain id. An entry
- * the strict schema refuses yields nothing. This checks no hash or
- * signature: `chainVerified` is the caller's verdict on the chain the entries
- * were read from, and resolveExportCaptureEngine in export.ts reaches it by
- * verifying that same read. Where a Capture has more than one entry, the last
- * one wins, as in resolveEntrySignatures in export.ts.
+ * Persona label and passive rule and a background entry's Persona label, read
+ * from the `capture` entries of the manifest snapshot a package is built from,
+ * never from the `captures` row: its mirror columns are a cache that
+ * Settings -> Database can edit (the plan's D9). Keyed by the id the entry
+ * names, which is the chain id. An entry the strict schema refuses yields
+ * nothing. This checks no hash or signature: `chainVerified` is the caller's
+ * verdict on the chain the entries were read from, and
+ * resolveExportCaptureEngine in export.ts reaches it by verifying that same
+ * read. Where a Capture has more than one entry, the last one wins, as in
+ * resolveEntrySignatures in export.ts.
  */
 export function resolveCaptureEngineFacts(
   entries: Record<string, unknown>[],
@@ -215,6 +219,7 @@ export function resolveCaptureEngineFacts(
       CaptureEngineEntry,
       'launchedMethod' | 'launchedPersonaLabel' | 'passiveRule'
     > = {}
+    let backgroundPersonaLabel: string | undefined
     if (parsed.success && parsed.data.type === 'capture') {
       const { inventory, scrollToLoad, transactionRecordHash, boundTls, boundTlsAbsent, pdfHash } =
         parsed.data
@@ -232,12 +237,19 @@ export function resolveCaptureEngineFacts(
         launched.launchedMethod = method
         if (personaLabel !== undefined) launched.launchedPersonaLabel = personaLabel
         if (passiveRule !== undefined) launched.passiveRule = passiveRule
+      } else if (method === 'background') {
+        backgroundPersonaLabel = personaLabel
       }
     }
     const hasFacts = Object.keys(facts).length > 0
     if (hasFacts && takenInLaunchedBrowser(raw.captureId)) facts.launchedBrowser = true
-    if (hasFacts || launched.launchedMethod !== undefined) {
-      byCaptureId.set(raw.captureId, { facts, chainVerified, ...launched })
+    if (hasFacts || launched.launchedMethod !== undefined || backgroundPersonaLabel !== undefined) {
+      byCaptureId.set(raw.captureId, {
+        facts,
+        chainVerified,
+        ...launched,
+        ...(backgroundPersonaLabel !== undefined ? { backgroundPersonaLabel } : {})
+      })
     } else {
       byCaptureId.delete(raw.captureId)
     }
@@ -1847,8 +1859,12 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   }
   add('Format', c.format === 'mhtml' ? 'MHTML archive' : 'HTML page')
   add('Method', c.method)
-  // From the signed entry, and only over a chain that verified; nothing otherwise (#1833, #600).
+  // From the signed entry, and only over a chain that verified; nothing otherwise (#1833, #600,
+  // #543).
   const verifiedEngine = e.engine?.chainVerified ? e.engine : undefined
+  if (verifiedEngine?.backgroundPersonaLabel !== undefined) {
+    add('Persona', `${verifiedEngine.backgroundPersonaLabel}, persona session used`)
+  }
   if (verifiedEngine?.launchedMethod !== undefined) {
     const { launchedMethod, launchedPersonaLabel, passiveRule } = verifiedEngine
     if (launchedPersonaLabel !== undefined) {

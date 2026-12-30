@@ -488,9 +488,11 @@ you cannot afford to lose.
 - Export is the only backup that includes capture files. The in-app database backup copies the
   database alone.
 - Only a pasted URL's capture, a recapture, and a capture in a browser launched under a persona
-  can load under a persona. A report names the persona of a capture from the launched browser
-  when the manifest chain verifies at export. For a pasted URL's capture or a recapture, the
-  report does not name the persona yet, though the capture's signed manifest entry records it.
+  can load under a persona. When the manifest chain verifies at export, the report names the
+  persona of each of these captures, and the certification says that a persona was used without
+  naming it. The PDF of a single capture names the persona of a pasted URL's capture or a
+  recapture on the same condition. It does not name the persona of a capture from the launched
+  browser.
 - The extension runs in Chrome and Chromium only.
 - When you capture with the extension, text you selected in an embedded frame from another site can
   still show as highlighted in the screenshot. A frame on another subdomain, or one the page has

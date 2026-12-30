@@ -2095,6 +2095,86 @@ describe('export', () => {
       expect(report).not.toContain('Artifact inventory')
     })
 
+    // #543: the Persona of a background render, from its signed entry alone.
+    describe('under a Persona', () => {
+      const ROW_LABEL = '<div class="rail-label">Persona</div>'
+      const REPORT_WORDING = 'Harbor Desk, persona session used'
+      const CERTIFICATION_SENTENCE =
+        'A capture whose method is background and whose manifest entry names a Persona was ' +
+        'captured with that persona session used.'
+      const seedPersona = (persona = { personaId: 'p-harbor', personaLabel: 'Harbor Desk' }) =>
+        seedEngineCapture({
+          caseDir: join(tempDir, 'captures', caseId),
+          caseId,
+          captureId: ENGINE_ID,
+          store: defaultCaptureStore,
+          persona
+        })
+      const documentsOf = async (name: string) => {
+        const { entries } = await exportZip(name)
+        return {
+          report: entries.get('report.html')!.toString('utf-8'),
+          certification: entries.get('certification.html')!.toString('utf-8')
+        }
+      }
+
+      it('names it in report.html and states it in certification.html without the label', async () => {
+        await seedPersona()
+        updateRow('captures', { id: ENGINE_ID }, { persona_label: 'Forged Desk' })
+        expect(getCapture(ENGINE_ID)?.personaLabel).toBe('Forged Desk')
+
+        const { report, certification } = await documentsOf('persona')
+        expect(report).toContain(REPORT_WORDING)
+        expect(report.split(ROW_LABEL)).toHaveLength(2)
+        expect(report).not.toContain('Forged Desk')
+        expect(certification.split(CERTIFICATION_SENTENCE)).toHaveLength(2)
+        expect(certification).not.toContain('Harbor Desk')
+        expect(certification).not.toContain('Forged Desk')
+        for (const html of [report, certification]) expect(html).toContain('Test Operator')
+      })
+
+      it('states it in neither when the entry line was edited', async () => {
+        await seedPersona()
+        const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+        const original = readFileSync(manifestPath, 'utf-8')
+        const edited = original.replace('"Harbor Desk"', '"Forged Desk"')
+        expect(edited).not.toBe(original)
+        writeFileSync(manifestPath, edited, 'utf-8')
+
+        const { report, certification } = await documentsOf('persona-edited')
+        expect(report).not.toContain(ROW_LABEL)
+        expect(report).not.toContain('persona session used')
+        expect(certification).not.toContain(CERTIFICATION_SENTENCE)
+      })
+
+      it('states it in neither when only the database row names one', async () => {
+        await seed()
+        updateRow(
+          'captures',
+          { id: ENGINE_ID },
+          { persona_id: 'p-harbor', persona_label: 'Harbor Desk' }
+        )
+        expect(getCapture(ENGINE_ID)?.personaLabel).toBe('Harbor Desk')
+
+        const { report, certification } = await documentsOf('persona-row-only')
+        expect(report).not.toContain(ROW_LABEL)
+        expect(certification).not.toContain(CERTIFICATION_SENTENCE)
+      })
+
+      // The report and the certification look the entry up by the id its chain names.
+      it('states it in both for a row an archive import renamed', async () => {
+        await seedPersona()
+        const archivePath = join(tempDir, 'persona.bbcase')
+        await exportCaseArchive(caseId, archivePath)
+        caseId = (await importCaseArchive(archivePath)).newCaseId
+        expect(listCaptures(caseId)[0].id).not.toBe(ENGINE_ID)
+
+        const { report, certification } = await documentsOf('persona-renamed')
+        expect(report).toContain(REPORT_WORDING)
+        expect(certification).toContain(CERTIFICATION_SENTENCE)
+      })
+    })
+
     // An import into the installation that already holds the row renames it,
     // while the imported chain keeps naming the Capture by its original id.
     it('finds the fields by the chain id for a row an archive import renamed', async () => {

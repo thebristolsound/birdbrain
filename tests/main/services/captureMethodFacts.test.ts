@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createHash, createSign, generateKeyPairSync } from 'crypto'
@@ -19,7 +19,10 @@ import {
 } from '@main/services/installationId'
 import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { initSettings, updateSettings } from '@main/services/settings'
-import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
+import {
+  readBackgroundPersonaLabel,
+  readCaptureMethodFacts
+} from '@main/services/captureMethodFacts'
 import { MANIFEST_FILENAME } from '@shared/constants'
 import { BOUND_TLS_ABSENCES } from '@shared/types'
 import { BoundTlsSchema, CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
@@ -356,5 +359,97 @@ describe('readCaptureMethodFacts', () => {
     const duplicateId = await duplicateOfEngine()
     sql('UPDATE captures SET manifest_index = ? WHERE id = ?', indexOf(duplicateId), ENGINE_ID)
     expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({ status: 'withheld' })
+  })
+})
+
+// The Persona the single-Capture PDF names (#543), over the same checks as the facts above.
+describe('readBackgroundPersonaLabel', () => {
+  const PERSONA = { personaId: 'p-harbor', personaLabel: 'Harbor Desk' }
+
+  function seedWithPersona() {
+    return seedEngineCapture({ caseDir, caseId, captureId: ENGINE_ID, store, persona: PERSONA })
+  }
+
+  function label(id = ENGINE_ID): string | null {
+    return readBackgroundPersonaLabel(getCapture(id)!, store)
+  }
+
+  it('gives the label the signed entry carries, not the one the row was edited to', async () => {
+    await seedWithPersona()
+    expect(label()).toBe('Harbor Desk')
+
+    sql('UPDATE captures SET persona_label = ? WHERE id = ?', 'Forged Desk', ENGINE_ID)
+    expect(getCapture(ENGINE_ID)?.personaLabel).toBe('Forged Desk')
+    expect(label()).toBe('Harbor Desk')
+  })
+
+  it('gives none for an entry with no Persona, whatever the row says', async () => {
+    await seed()
+    sql(
+      'UPDATE captures SET persona_id = ?, persona_label = ? WHERE id = ?',
+      PERSONA.personaId,
+      PERSONA.personaLabel,
+      ENGINE_ID
+    )
+    expect(getCapture(ENGINE_ID)?.personaLabel).toBe('Harbor Desk')
+    expect(label()).toBeNull()
+  })
+
+  it('gives none when the entry line was edited after signing', async () => {
+    await seedWithPersona()
+    const path = join(caseDir, MANIFEST_FILENAME)
+    const signed = readFileSync(path, 'utf-8')
+    const edited = signed.replace('"Harbor Desk"', '"Forged Desk"')
+    expect(edited).not.toBe(signed)
+    writeFileSync(path, edited)
+    expect(label()).toBeNull()
+  })
+
+  it('gives none when the row index was edited', async () => {
+    await seedWithPersona()
+    sql('UPDATE captures SET manifest_index = 40 WHERE id = ?', ENGINE_ID)
+    expect(label()).toBeNull()
+  })
+
+  // A teammate's row sends the read to every member's chain, so one that cannot be read, here a
+  // directory at an unrelated member's chain path, stops it.
+  it('gives none when no chain answers for a teammate, and throws when a chain cannot be read', async () => {
+    await seedWithPersona()
+    sql(
+      'UPDATE exhibits SET author_installation_id = ? WHERE id = ?',
+      'installation-peer-0001',
+      ENGINE_ID
+    )
+    expect(label()).toBeNull()
+
+    mkdirSync(join(caseDir, memberChainPath('installation-broken-0001')), { recursive: true })
+    expect(() => label()).toThrow('EISDIR')
+  })
+
+  it('gives none for a Duplicate of the Capture, which carries its Persona', async () => {
+    await seedWithPersona()
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle,
+      store
+    })
+    const result = await lifecycle.duplicate(ENGINE_ID)
+    if (result.status !== 'duplicated') throw new Error(`duplicate ${result.status}`)
+    expect(getCapture(result.capture.id)?.personaLabel).toBe('Harbor Desk')
+    expect(label(result.capture.id)).toBeNull()
+  })
+
+  it('gives none for a legacy Capture, which has no entry to read', () => {
+    insertCapture({
+      id: 'legacy-persona',
+      caseId,
+      url: 'https://example.com/legacy',
+      title: 'Legacy',
+      hash: 'a'.repeat(64),
+      timestamp: '2025-01-01T00:00:00.000Z',
+      format: 'html',
+      method: 'background',
+      ...PERSONA
+    })
+    expect(label('legacy-persona')).toBeNull()
   })
 })

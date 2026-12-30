@@ -34,6 +34,7 @@ vi.mock('@shared/verify/tsaServices', async (importOriginal) => {
 })
 
 const FIXTURES = join(process.cwd(), 'tests/fixtures/timestamp')
+const genuine = (file: string): Buffer => readFileSync(join(FIXTURES, file))
 const HASH = 'a1'.repeat(32)
 const OTHER_HASH = 'b2'.repeat(32)
 const OWN_SIGNATURE = "the token's own signature does not hold, whichever service it names"
@@ -76,7 +77,10 @@ describe('check_token', () => {
     imprint: string
   }
 
-  /** What each shell makes of the token, once both agree. `before` runs first. */
+  /**
+   * What each shell makes of the token, once both agree with each other and with TypeScript.
+   * `before` runs first.
+   */
   function check(token: Buffer, { hash = HASH, before = '' } = {}): Answer {
     writeFileSync(join(dir, 'token.der'), token)
     const code = `set -u
@@ -96,10 +100,25 @@ rm -rf "$tmp"`
       return { status: Number(status), service, root, why, imprint }
     })
     expect(bash).toEqual(dash)
+    const parsed = parsedImprint(token)
+    if (parsed !== undefined) expect(dash.imprint).toBe(parsed)
+    // A token that fails for its signature or its hash is not asked for a name.
+    if (dash.service !== '' || /^the token names |states no name$/.test(dash.why)) {
+      const listed = LISTED.filter((name) => dash.why === TWO_SERVICES || name === dash.service)
+      expect(namesIn(token)).toEqual(listed)
+    }
     return dash
   }
 
+  const LISTED = KNOWN_TSA_SERVICES.map(({ name }) => name)
   const namesIn = (token: Buffer): string[] => listedServicesIn(token).map(({ name }) => name)
+  const parsedImprint = (token: Buffer): string | undefined => {
+    try {
+      return parseTimestampToken(token).messageImprintHex
+    } catch {
+      return undefined
+    }
+  }
 
   it.skipIf(!HAS_OPENSSL)('passes a token of each service against the root of that service', () => {
     const { digicert, freetsa } = standInServices()
@@ -118,7 +137,8 @@ rm -rf "$tmp"`
   })
 
   describe.skipIf(!HAS_OPENSSL)('fails a token whose own signature does not hold', () => {
-    const sound = (): Buffer => standInServices().digicert.issueToken(HASH)
+    // With no `tsa` field, only the signer names the service.
+    const sound = (): Buffer => standInServices().digicert.signContent(buildTstInfo(TST))
     // The same statement, signed twice: by a listed service and by nobody known.
     const signedTwice = (): Buffer => {
       const content = buildTstInfo(TST)
@@ -137,34 +157,46 @@ rm -rf "$tmp"`
         }
       })
     }
-    const ALTERED: Array<[string, () => Buffer]> = [
+    // The last column is what TypeScript reads, which decides the roots a package encloses.
+    // It must hold each service that a token states anywhere the script could look.
+    const DIGICERT = ['DigiCert']
+    const ALTERED: Array<[string, () => Buffer, string[]]> = [
       [
         'an edited time',
         () => {
           const token = sound()
           const time = parseTimestampToken(token).stampedAt.toISOString().slice(0, 4)
           return swapBytes(token, `\x18\x0f${time}`, '\x18\x0f1999')
-        }
+        },
+        DIGICERT
       ],
       [
+        // Its certificate then matches by serial number alone, and still names the service.
         'the issuer replaced where the signer is named',
         () =>
           alterToken(sound(), ({ signers }) => ({
             signers: swapBytes(signers, 'DigiCert, Inc.', 'Some One Else.')
-          }))
+          })),
+        DIGICERT
       ],
-      ['no signer', () => alterToken(sound(), () => ({ signers: der(SET) }))],
-      ['two signers', signedTwice],
-      ['a set after the signers', () => alterToken(sound(), () => ({ after: der(SET) }))],
+      ['no signer', () => alterToken(sound(), () => ({ signers: der(SET) })), []],
+      ['two signers', signedTwice, DIGICERT],
+      ['a set after the signers', () => alterToken(sound(), () => ({ after: der(SET) })), DIGICERT],
       [
+        // Only the issuer that the signer states is left to name the service.
         'no certificate of the signer',
-        () => alterToken(sound(), () => ({ certificates: undefined }))
+        () => alterToken(sound(), () => ({ certificates: undefined })),
+        DIGICERT
       ],
-      ['no token at all', () => Buffer.from('no token')],
-      ['no bytes', () => Buffer.alloc(0)]
+      ['a genuine token cut short', () => genuine('digicert-token.der').subarray(0, -1), DIGICERT],
+      ['no token, with a listed word', () => Buffer.from('see www.FreeTSA.org'), ['FreeTSA']],
+      ['no token at all', () => Buffer.from('no token'), []],
+      ['no bytes', () => Buffer.alloc(0), []]
     ]
-    it.each(ALTERED)('%s', (_name, token) => {
-      expect(check(token())).toMatchObject({ status: 1, why: OWN_SIGNATURE })
+    it.each(ALTERED)('%s', (_name, make, names) => {
+      const token = make()
+      expect(check(token)).toMatchObject({ status: 1, why: OWN_SIGNATURE })
+      expect(namesIn(token)).toEqual(names)
     })
 
     it('and an altered token of an unlisted service', () => {
@@ -194,13 +226,10 @@ rm -rf "$tmp"`
     it('under a listed and under an unlisted name', () => {
       for (const tsa of [standInServices().digicert, authority()]) {
         const token = tsa.issueToken(OTHER_HASH)
-        expect(check(token)).toMatchObject({ status: 1, why: elsewhere, imprint: OTHER_HASH })
-        expect(check(withDecoy(token))).toMatchObject({
-          status: 1,
-          why: elsewhere,
-          imprint: OTHER_HASH
-        })
-        expect(parseTimestampToken(withDecoy(token)).messageImprintHex).toBe(OTHER_HASH)
+        for (const one of [token, withDecoy(token)]) {
+          expect(check(one)).toMatchObject({ status: 1, why: elsewhere, imprint: OTHER_HASH })
+          expect(parseTimestampToken(one).messageImprintHex).toBe(OTHER_HASH)
+        }
       }
     })
   })
@@ -363,7 +392,7 @@ rm -rf "$tmp"`
     // A token of another root, and one that carries the attribute an old LibreSSL reads.
     const elsewhere = says('LibreSSL 3.3.6', 'certificate verify error')
     expect(check(token, { before: elsewhere })).toMatchObject(failed)
-    const withOldAttribute = readFileSync(join(FIXTURES, 'digicert-token.der'))
+    const withOldAttribute = genuine('digicert-token.der')
     const hash = parseTimestampToken(withOldAttribute).messageImprintHex
     expect(check(withOldAttribute, { hash, before: says('LibreSSL 3.3.6') })).toMatchObject(failed)
   })
@@ -374,7 +403,7 @@ rm -rf "$tmp"`
     ['merge-digicert-token.der', ['DigiCert']],
     ['freetsa-token.der', ['FreeTSA']]
   ])('finds the service %s names', (file, names) => {
-    const token = readFileSync(join(FIXTURES, file))
+    const token = genuine(file)
     expect(namesIn(token)).toEqual(names)
     if (!HAS_OPENSSL) return
     const hash = parseTimestampToken(token).messageImprintHex

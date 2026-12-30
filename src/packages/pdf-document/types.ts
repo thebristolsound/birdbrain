@@ -57,6 +57,7 @@ export interface PdfReading {
    * The pages, counted from 1, on which the library reported damage or something it does not
    * support and went on, so text may be missing from them. It reports a broken font only on the
    * first page that uses it, and some losses not at all: a content stream the file lacks is one.
+   * Nor does it report a font that does not say which letters it shows, and its text can be wrong.
    */
   incompletePages: number[]
   /** Null when it could not be read. */

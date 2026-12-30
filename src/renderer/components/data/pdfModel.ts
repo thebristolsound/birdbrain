@@ -49,10 +49,11 @@ function pageList(numbers: number[]): string {
   return `${numbers.length === 1 ? 'page' : 'pages'} ${named}${more > 0 ? ` and ${countText(more)} more` : ''}`
 }
 
-/** Said over every reading: what the text never holds, and that a loss can go unnoticed. */
+/** Said over every reading: what the text never holds, and that a fault can go unnoticed. */
 export const TEXT_SCOPE =
   'The text in the visible area of each page. Comments, stamps and other annotations are not ' +
-  'included. Damage in the file can remove or change text without a notice here.'
+  'included. Damage in the file, or a font that does not say correctly which letters it shows, ' +
+  'can remove or change text without a notice here.'
 
 /** What the reading leaves out, a few sentences for each cause. */
 export function readingNotices(reading: PdfReading): string[] {

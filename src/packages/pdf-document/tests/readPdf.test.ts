@@ -236,6 +236,24 @@ describe('readPdf', () => {
     })
   })
 
+  // Why the Data screen says that a font can change text unnoticed. Neither font has a ToUnicode
+  // map, and what its glyphs draw is not looked at: the first gives the codes, the second the names.
+  it.each([
+    ['does not say which letters it shows', '/g1 /g2 /g3', 'ABC'],
+    ['names its glyphs after letters', '/T /w /o', 'Two']
+  ])('takes the text of a font that %s as it stands', async (_name, glyphs, text) => {
+    const font = `<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0]
+/FirstChar 65 /LastChar 67 /Widths [1 1 1] /CharProcs << >>
+/Encoding << /Type /Encoding /Differences [65 ${glyphs}] >> >>`
+    const pdf = makePdf({ pages: ['BT /F2 12 Tf 72 700 Td (ABC) Tj ET'], font })
+    expect(await reading(pdf)).toMatchObject({
+      pages: [text],
+      missingCharacterMaps: [],
+      repaired: false,
+      incompletePages: []
+    })
+  })
+
   // Without the name, the page would read as one with no text on it.
   it.each([
     ['UniJIS-UTF16-H', 'UniJIS-UTF16-H'],

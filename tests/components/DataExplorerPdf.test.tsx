@@ -127,6 +127,7 @@ describe('DataExplorer, a PDF (#1190)', () => {
     const scope = screen.getByTestId('pdf-scope').textContent
     expect(scope).toContain('visible area')
     expect(scope).toContain('annotations are not included')
+    expect(scope).toContain('Damage in the file, or a font that does not say correctly')
     expect(scope).toContain('without a notice')
     expect(readPdf).toHaveBeenLastCalledWith('case1', 'doc-a')
 

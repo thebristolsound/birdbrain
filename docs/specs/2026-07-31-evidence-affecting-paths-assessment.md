@@ -256,6 +256,17 @@ Operator's name and the line that names the Operator, which `reportHtml.ts` held
 there changes what an export says for the Operator, and what the Export dialog shows before the
 export.
 
+On the same day `src/main/services/reportFile.ts` and `src/main/services/toolReportReading.ts` were
+added to the same table at blocking tier, in the change that creates them (#2299). The first holds
+the bounded read that the already-listed `staging.ts` used for a pooled tool report, moved out so
+that a committed report is read the same way. The second checks a committed file against its signed
+entry before the Data screen lists its records. Neither file matched an entry before these rows.
+
+On the same day `src/renderer/components/export/ArchiveEncryption.tsx` was added to Export,
+reporting, archive at blocking tier with #418, in the change that creates it. It decides whether
+the passphrase typed twice in the Export dialog is accepted, as `AnnotationChoices.tsx` holds
+another part of that dialog's choices.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -497,6 +508,8 @@ independent of the Operator who holds it.
 | `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read (#1190). Added 2026-12-29 |
 | `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing (#47). Added 2026-12-30 |
 | `src/main/services/exifReader/**` | blocking | Finds a stored image by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has its EXIF data read in a process of its own; it states why a file was not read (#47). Added 2026-12-30 |
+| `src/main/services/reportFile.ts` | blocking | The one route from a stored tool report to its bytes: opens the file once, checks its size before it reads a byte, and stops one byte past the size allowed. A read that took another file's bytes, or part of a file, would hand the reader a report nobody stored (#2299). Added 2026-12-30 |
+| `src/main/services/toolReportReading.ts` | blocking | Reads a committed tool report for the preview on the Data screen. It finds the `exhibit` entry on the chain its author signed, and hands over bytes only when they match the size and Content Hash that entry signs, never the row's. A list shown for changed bytes is a wrong statement about what the Exhibit says (#2299). Added 2026-12-30 |
 
 ### Annotation, redaction, notes-to-evidence binding
 
@@ -536,6 +549,7 @@ independent of the Operator who holds it.
 | `src/main/services/csvEscape.ts` | blocking | Escaping behind CSV exports of case data |
 | `src/renderer/components/export/ExportDialog.tsx` | blocking | Export options directly shape the package. Narrowed from `src/renderer/components/export/**` on 2026-08-23. See the tier amendment |
 | `src/renderer/components/export/AnnotationChoices.tsx` | blocking | The switches that choose which annotations the report draws, Redactions among them. Added 2026-12-18 |
+| `src/renderer/components/export/ArchiveEncryption.tsx` | blocking | The switch and the two passphrase fields that encrypt a Case Archive (ADR-0071). A defect here can lock an archive with words the Operator did not mean, which nobody can then open. Added 2026-12-30 with #418 |
 | `src/renderer/components/export/UndrawnPrompt.tsx` | blocking | Names the Captures whose annotations cannot be drawn and asks before the export goes on without them. Added 2026-12-18 |
 
 ### Interpretation surfaces (renderer)

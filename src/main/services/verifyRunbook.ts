@@ -74,6 +74,8 @@ export interface VerifyRunbookVersions {
 export interface VerifyRunbookContents {
   // At least one enclosed Capture's signed entry has method `launched-passive` (#600).
   holdsPassiveCapture: boolean
+  // `holdsCompanionCapture` (reportHtml.ts) of the same export (#2380). Absent means none does.
+  holdsCompanionCapture?: boolean
 }
 
 // Ruling 47's wording and ruling 48's rule (#600), and the Capture Scope the design states
@@ -90,9 +92,22 @@ browser: the entry states that boundary through its method, as one the capture
 engine enforced, not as an operator declaration.
 `
 
+// What the method means (the Companion design, D13), and where the entry says why it has no
+// screenshot.
+const COMPANION_CAPTURE_PARAGRAPH = `
+**Captures taken through the Companion.** At least one capture entry this
+package encloses has \`method: "companion"\`. The Operator took such a capture
+in their own browser, through the Birdbrain Companion and after the page had
+loaded, so it is operator-witnessed. It holds no Transaction Record and no Bound
+TLS Details, its entry records no HTTP status, and the page was not sent through
+the Egress. When it has no screenshot, its \`inventory.screenshot.reason\` says
+why: \`"failed"\` when Birdbrain tried to take one and stored none, or
+\`"turned-off"\` when the setting for screenshots was off.
+`
+
 export function buildVerifyRunbook(
   { requiredSchemaVersion, readerSchemaVersion, appVersion }: VerifyRunbookVersions,
-  { holdsPassiveCapture }: VerifyRunbookContents
+  { holdsPassiveCapture, holdsCompanionCapture }: VerifyRunbookContents
 ): string {
   return `# Verifying this evidence package by hand
 
@@ -601,7 +616,9 @@ was replaced, and Birdbrain's verifier quotes that list. A token anywhere else
 stays in the record: in a URL, in a response body, in any other header, and in
 a request body of a \`background\` record, the record a \`background\` Capture
 made, which a Duplicate of that Capture carries byte for byte.
-${holdsPassiveCapture ? PASSIVE_CAPTURE_PARAGRAPH : ''}
+${holdsPassiveCapture ? PASSIVE_CAPTURE_PARAGRAPH : ''}${
+    holdsCompanionCapture ? COMPANION_CAPTURE_PARAGRAPH : ''
+  }
 **Exhibits of other kinds.** A capture is one kind of exhibit; an attachment,
 image or document committed to the case is another, and each has its own signed
 \`exhibit\` entry carrying an exhibit number, the path the tool stores it at and

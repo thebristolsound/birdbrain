@@ -1,4 +1,5 @@
 import {
+  COMPANION_METHOD_SENTENCES,
   REPORT_PAGE_CSS,
   describeSharedCaseExclusion,
   describeSharedCaseMember,
@@ -169,6 +170,8 @@ export interface CertificationInput {
    * columns the Operator can edit, and it carries no label. Absent means none does.
    */
   holdsBackgroundPersona?: boolean
+  /** `holdsCompanionCapture` of the same export (#2380). Absent means none does. */
+  holdsCompanionCapture?: boolean
 }
 
 /** One run of chain entries that verify under one key, by entry position. */
@@ -406,6 +409,7 @@ export function buildCertificationFields(
       (hasPassivePersona ? ` ${LAUNCHED_PASSIVE_PERSONA_SENTENCE}` : '') +
       (hasPassiveWithoutPersona ? ` ${LAUNCHED_PASSIVE_SENTENCE}` : '') +
       (data.holdsBackgroundPersona ? ` ${BACKGROUND_PERSONA_SENTENCE}` : '') +
+      (data.holdsCompanionCapture ? ` ${COMPANION_METHOD_SENTENCES}` : '') +
       (hasDuplicates ? ` ${DUPLICATE_SENTENCE}` : ''),
     // A declined installation still names its configured endpoint and says that
     // timestamping was switched off (#1169 round-2 review). The process paragraph

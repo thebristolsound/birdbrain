@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import {
+import fs, {
   mkdtempSync,
   mkdirSync,
   readdirSync,
   rmSync,
   readFileSync,
   existsSync,
+  symlinkSync,
   writeFileSync
 } from 'fs'
+import { syncBuiltinESMExports } from 'module'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -631,7 +633,8 @@ describe('export', () => {
     expect(evidence.warnings.unreconciledChainCaptureCount).toBe(0)
   })
 
-  it('reports deleted Captures as unreadable, not zero, when the Case directory lost its Manifest', () => {
+  it('reports deleted Captures as unreadable, not zero, when the Case directory lost its Manifest', async () => {
+    await ingest(caseId, 'page')
     rmSync(join(tempDir, 'captures', caseId, 'manifest.jsonl'))
 
     expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
@@ -667,9 +670,133 @@ describe('export', () => {
     expect(await discardStagedFiles(fresh.id, [pooled.id])).toEqual({ discarded: [pooled.id] })
     expect(getExportPreflight(fresh.id).deletedCaptures).toEqual(none)
 
-    // Anything beside the pool makes a missing Manifest unreadable again.
+    // Any other file beside the pool makes a missing Manifest unreadable again.
     writeFileSync(join(caseDir, 'stray.mhtml'), '')
     expect(getExportPreflight(fresh.id).deletedCaptures).toEqual({ status: 'unreadable' })
+  })
+
+  // The maintainer's ruling of 2026-12-27 on #2444: with no Manifest, empty folders and the
+  // files a system file browser writes are nothing to count, and any other item still is.
+  describe('for a Case folder with no Manifest (#2444)', () => {
+    const none = { status: 'read', count: 0, sites: [] }
+    const unreadable = { status: 'unreadable' }
+    let id: string
+    let caseDir: string
+
+    // Writes each path into the Case folder. One that ends in a slash is an empty folder.
+    const hold = (paths: readonly string[]): void => {
+      for (const path of paths) {
+        const target = join(caseDir, path)
+        mkdirSync(path.endsWith('/') ? target : dirname(target), { recursive: true })
+        if (!path.endsWith('/')) writeFileSync(target, 'x')
+      }
+    }
+
+    beforeEach(() => {
+      id = createCase({ name: 'No Manifest' }).id
+      caseDir = ensureCaseDir(id)
+    })
+
+    it.each([
+      ['nothing', []],
+      ['an empty Staging Pool and .DS_Store', ['staging/', '.DS_Store']],
+      ['a pooled file and .DS_Store', ['staging/pooled.pdf', '.DS_Store']],
+      ['an empty folder', ['documents/']],
+      ['a pooled file and an empty folder', ['staging/pooled.pdf', 'documents/']],
+      ['each system file', ['.DS_Store', 'Thumbs.db', 'desktop.ini']],
+      ['system files in another letter case', ['.ds_store', 'THUMBS.DB', 'Desktop.ini']],
+      ['folders that hold only empty folders', ['images/a/b/', 'images/c/']],
+      ['a system file inside nested folders', ['images/a/Thumbs.db', 'images/.DS_Store']],
+      ['an empty folder with the name of a system file', ['.DS_Store/']]
+    ])('counts no deleted Captures when it holds %s', (_, paths) => {
+      hold(paths)
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(none)
+    })
+
+    // The known answer: a Case that lost its Manifest and kept a file is reported, never zero.
+    it.each([
+      ['a file', ['page.mhtml']],
+      ['a file beside the pool and a system file', ['staging/', '.DS_Store', 'page.mhtml']],
+      ['a file inside a folder', ['documents/lease.pdf']],
+      ['a file inside nested folders', ['documents/a/b/lease.pdf', 'documents/.DS_Store']],
+      ['a file parked by a delete', ['.pending-delete/capture/page.mhtml']],
+      ['a file whose name only starts as a system file does', ['.DS_Store.pdf']],
+      ['a file inside a folder with the name of a system file', ['Thumbs.db/lease.pdf']],
+      ['a file in a staging folder that is not the pool', ['documents/staging/lease.pdf']],
+      ['a file with the name of the pool', ['staging']]
+    ])('is unreadable when it holds %s', (_, paths) => {
+      hold(paths)
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    it.each([
+      ['an empty folder', 'link'],
+      ['an empty folder, named as a system file', '.DS_Store'],
+      ['an empty folder, named as the pool', 'staging'],
+      ['an empty folder, inside a folder', 'documents/link']
+    ])('is unreadable when it holds a symbolic link to %s', (_, name) => {
+      const target = join(tempDir, 'link-target')
+      mkdirSync(target)
+      hold(['documents/'])
+      symlinkSync(target, join(caseDir, name), 'junction')
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    it('is unreadable when the Case folder is a symbolic link to nothing', () => {
+      rmSync(caseDir, { recursive: true })
+      symlinkSync(join(tempDir, 'gone'), caseDir, 'junction')
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    // Permissions cannot stage this: they do not stop root, which the tests can run as.
+    it.each([
+      ['the Case folder', ''],
+      ['a folder inside it', 'documents']
+    ])('is unreadable when %s cannot be listed', (_, refused) => {
+      hold(['documents/'])
+      const real = fs.readdirSync
+      vi.spyOn(fs, 'readdirSync').mockImplementation(((path: string, options: never) => {
+        if (path === join(caseDir, refused)) {
+          throw Object.assign(new Error('EACCES: permission denied, scandir'), { code: 'EACCES' })
+        }
+        return real(path, options)
+      }) as never)
+      syncBuiltinESMExports()
+      try {
+        expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+      } finally {
+        vi.mocked(fs.readdirSync).mockRestore()
+        syncBuiltinESMExports()
+      }
+    })
+
+    // The ruling counts a folder of empty folders as empty, the one a delete leaves included.
+    it('counts none when every Capture was deleted and then the Manifest was lost', async () => {
+      const { capture } = await ingest(id, 'page')
+      await captureLifecycle.delete(capture.id, 'operator')
+      expect(getExportPreflight(id).deletedCaptures).toMatchObject({ status: 'read', count: 1 })
+
+      rmSync(join(caseDir, 'manifest.jsonl'))
+
+      expect(readdirSync(caseDir)).toEqual(['.pending-delete'])
+      expect(getExportPreflight(id).deletedCaptures).toEqual(none)
+    })
+
+    it('reads the Manifest when there is one, whatever else the folder holds', async () => {
+      const { capture } = await ingest(id, 'page', 'https://a.example/page')
+      await captureLifecycle.delete(capture.id, 'operator')
+      hold(['documents/lease.pdf', '.DS_Store', 'images/', 'page.mhtml'])
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'a.example', count: 1 }]
+      })
+    })
   })
 
   it('fails the preflight, rather than counting zero, when the Manifest cannot be read', () => {

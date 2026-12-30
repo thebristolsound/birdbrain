@@ -44,6 +44,7 @@ import {
 import {
   SCREENSHOT_FAILED,
   SCREENSHOT_TURNED_OFF,
+  SCROLL_NOT_REQUESTED,
   companionFields,
   companionFieldsWithout
 } from '../../helpers/companion'
@@ -1529,46 +1530,187 @@ describe('report.html on a launched-passive Capture', () => {
   })
 })
 
-// Companion step 3 (#2378) gives the screenshot an absent form, and the report
-// takes one guard for it: no screenshot line. Its wording for the absence is
-// Companion step 5's.
-describe('report.html for a Capture whose screenshot is absent', () => {
-  it.each([SCREENSHOT_FAILED, SCREENSHOT_TURNED_OFF])(
-    'renders no screenshot line for a screenshot absent as $reason, and does not throw',
-    (screenshot) => {
-      const entry = engineCaptureEntry(companionFieldsWithout(screenshot), 8)
-      const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
-      expect(facts.get(ENGINE_CAPTURE_ID)?.facts.inventory?.screenshot).toEqual(screenshot)
+// #2380, the Companion design's D13: what a `companion` Capture's method means, and what its entry
+// records, printed only in a report that holds one.
+describe('report.html on a companion Capture', () => {
+  const SOURCE_ID = 'source-capture-id'
+  const MEANING =
+    "The method companion names a capture taken through the Birdbrain Companion in the Operator's " +
+    'own browser, after the page had loaded. Such a capture is operator-witnessed. It holds no ' +
+    'Transaction Record and no Bound TLS Details and records no HTTP status, and the page was not ' +
+    'sent through the Egress. It can hold a PDF. Where its exhibit prints an inventory, a ' +
+    'screenshot that was not stored is listed there with the reason.'
+  const companion = (fields = companionFields(), captureId = ENGINE_CAPTURE_ID) =>
+    engineCaptureEntry({ ...fields, captureId }, 8)
+  const duplicate = (fields = companionFields()) =>
+    companion({
+      ...fields,
+      method: 'duplicate',
+      duplicateOfCaptureId: SOURCE_ID,
+      duplicatedAt: '2026-12-30T12:30:00.000Z'
+    })
 
-      let html = ''
-      expect(() => {
-        html = buildHtmlReport(
-          reportData([capture({ screenshotHash: undefined })], {
-            captureEngineByCaptureId: facts
-          }),
-          OPTIONS
-        )
-      }).not.toThrow()
+  // The report on one read of line-wrapped prose.
+  function reportOf(
+    entries: Record<string, unknown>[],
+    { chainVerified = true, row = {} }: { chainVerified?: boolean; row?: Partial<Capture> } = {}
+  ): string {
+    const signed = signedEntries(entries)
+    expect(signed.every((entry) => ManifestEntrySchema.safeParse(entry).success)).toBe(true)
+    return buildHtmlReport(
+      reportData([capture({ method: 'companion', ...row })], {
+        captureEngineByCaptureId: resolveCaptureEngineFacts(signed, chainVerified)
+      }),
+      OPTIONS
+    ).replace(/\s+/g, ' ')
+  }
 
-      expect(html).toContain('Artifact inventory')
-      expect(html).not.toContain('<strong>Screenshot:</strong>')
-      expect(html).toContain(
-        'Transaction Record:</strong> not taken: the network recording did not cover this page.'
-      )
-      expect(html).toContain('PDF:</strong> taken, printed after network collection stopped')
-    }
-  )
+  it('says once what the method means, in the method section', () => {
+    const html = reportOf([companion()])
+    expect(html.split(MEANING)).toHaveLength(2)
+    expect(exhibitSheets(html)).not.toContain(MEANING)
+    expect(html.indexOf(MEANING)).toBeGreaterThan(
+      html.indexOf('<h2>Method of capture and preservation</h2>')
+    )
+  })
 
-  it('still renders the screenshot line for the same Capture with its screenshot', () => {
-    const entry = engineCaptureEntry(companionFields(), 8)
-    const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
+  it('says it for an entry with no capture engine field, and prints no engine block', () => {
+    const entries = [companion({ method: 'companion' })]
+    expect(resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)).toEqual({
+      facts: {},
+      chainVerified: true,
+      companion: true
+    })
+    const html = reportOf(entries)
+    expect(html).toContain(MEANING)
+    expect(html).not.toContain('Artifact inventory')
+  })
+
+  // The sentence says what the printed method means and quotes no entry, so a chain that did not
+  // verify does not remove it.
+  it('says it over a chain that did not verify, and quotes no value there', () => {
+    const html = reportOf([companion()], { chainVerified: false })
+    expect(html).toContain(MEANING)
+    expect(html).toContain('Capture engine fields not reported')
+    expect(html).not.toContain('Artifact inventory')
+  })
+
+  it('says it from the signed entry only, never from the Capture row', () => {
+    const fields = engineFields({ method: 'background' })
+    expect(reportOf([engineCaptureEntry(fields, 8)])).not.toContain('The method companion')
+    expect(reportOf([companion()], { row: { method: 'background' } })).toContain(MEANING)
+  })
+
+  it('never says that images were pinned, and explains the two pinning counts', () => {
+    const html = reportOf([companion()])
+    expect(html).toContain(
+      'Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture taken ' +
+        "through the Companion, so no image was pinned before the screenshot or the save; the entry's " +
+        'two pinning counts, 12 and 10, are not the result of a pin.'
+    )
+    expect(html).not.toContain('offered as a set of sources and pinned')
+    expect(html).not.toContain('browser Birdbrain launched, so no image')
+  })
+
+  it.each([
+    [SCREENSHOT_FAILED, 'not stored: the capture engine attempted this file and stored none'],
+    [
+      SCREENSHOT_TURNED_OFF,
+      'not taken: the setting for screenshots was off when this capture was taken'
+    ]
+  ])('names a screenshot absent as $reason, with the reason', (screenshot, text) => {
+    const html = reportOf([companion(companionFieldsWithout(screenshot))], {
+      row: { screenshotHash: undefined }
+    })
+    expect(html).toContain(`<li><strong>Screenshot:</strong> ${text}.</li>`)
+  })
+
+  it('says that no network recording ran, and why', () => {
+    const html = reportOf([companion()])
+    expect(html).toContain(
+      'Transaction Record:</strong> not taken: no network recording ran, because the page had ' +
+        'loaded before the Companion attached to it.'
+    )
+    expect(html).not.toContain('the network recording did not cover this page')
+  })
+
+  it('finds the method by the id the signed entry names when the row was renamed', () => {
+    const facts = resolveCaptureEngineFacts(signedEntries([companion()]), true)
     const html = buildHtmlReport(
-      reportData([capture()], { captureEngineByCaptureId: facts }),
+      reportData([capture({ id: 'renamed-row-id', method: 'companion' })], {
+        chainIdByCaptureId: new Map([['renamed-row-id', ENGINE_CAPTURE_ID]]),
+        captureEngineByCaptureId: facts
+      }),
       OPTIONS
     )
-    expect(html).toMatch(
-      /<strong>Screenshot:<\/strong> taken, 1280 × 24800 pixels, of a\s+content area of 1280 × 40000 CSS/
+    expect(html.replace(/\s+/g, ' ')).toContain(MEANING)
+  })
+
+  it('still renders the screenshot line for the same Capture with its screenshot', () => {
+    expect(reportOf([companion()])).toContain(
+      '<strong>Screenshot:</strong> taken, 1280 × 24800 pixels, of a content area of 1280 × 40000 CSS'
     )
+  })
+
+  it('does not say that a network recording ran before its PDF', () => {
+    const html = reportOf([companion()])
+    expect(html).toContain(
+      'PDF:</strong> taken, printed after the other files were taken; the entry'
+    )
+    expect(html).not.toContain('printed after network collection stopped')
+  })
+
+  it('says when Scroll-to-load was not requested', () => {
+    const html = reportOf([companion(companionFields({ scrollToLoad: SCROLL_NOT_REQUESTED }))])
+    expect(html).toContain(
+      '<p class="note-title">Scroll-to-load</p> <p>Not requested, so it did not run.</p>'
+    )
+    expect(reportOf([companion()])).toContain('<p>Requested, and ran; ')
+  })
+
+  it("words a Duplicate's files by the companion entry it copies, and not its method", () => {
+    const html = reportOf(
+      [
+        companion(companionFields(), SOURCE_ID),
+        duplicate(companionFieldsWithout(SCREENSHOT_FAILED))
+      ],
+      { row: { method: 'duplicate' } }
+    )
+    expect(html).toContain('for a capture taken through the Companion, so no image was pinned')
+    expect(html).toContain('<strong>Screenshot:</strong> not stored:')
+    expect(html).not.toContain('The method companion')
+  })
+
+  // An archive import can rename the source's row, and the Duplicate names it by that row id.
+  it('words a Duplicate by the companion entry that took its bytes when its source id is in no entry', () => {
+    const html = reportOf([companion(companionFields(), 'id-before-the-import'), duplicate()], {
+      row: { method: 'duplicate' }
+    })
+    expect(html).toContain('for a capture taken through the Companion, so no image was pinned')
+    expect(html).toContain('printed after the other files were taken')
+    expect(html).toContain('not taken: no network recording ran, because')
+  })
+
+  it("claims neither pinning nor a recording when no entry took a companion Duplicate's bytes", () => {
+    const html = reportOf([duplicate()], { row: { method: 'duplicate' } })
+    expect(html).toContain(
+      'Page archive (MHTML):</strong> taken. The manifest entries this report read do not include ' +
+        'the one this capture was copied from, so the report does not say whether Image Source ' +
+        "Pinning ran. The entry's two pinning counts are 12 and 10."
+    )
+    expect(html).toContain('not taken: no network recording covered this page.')
+    expect(html).toContain('PDF:</strong> taken; the entry anchors it')
+    expect(html).not.toContain('offered as a set of sources and pinned')
+    expect(html).not.toContain('network collection stopped')
+  })
+
+  it.each([
+    ['background', engineFields()],
+    ['launched', { ...companionFields(), browserFamily: 'chrome' }]
+  ])('leaves the wording of a %s Duplicate with no source entry as it was', (_method, fields) => {
+    const html = reportOf([duplicate(fields)], { row: { method: 'duplicate' } })
+    expect(html).toContain('offered as a set of sources and pinned')
+    expect(html).toContain('printed after network collection stopped')
   })
 })
 

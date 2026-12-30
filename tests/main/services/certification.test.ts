@@ -1661,7 +1661,7 @@ describe('certification from a literal input', () => {
     const token: TrustedTimeResult = { trustedTime: 'none' }
     const certify = (
       captures: Capture[],
-      over: { holdsBackgroundPersona?: boolean } = {}
+      over: { holdsBackgroundPersona?: boolean; holdsCompanionCapture?: boolean } = {}
     ): string =>
       buildCertification(
         {
@@ -1775,6 +1775,32 @@ describe('certification from a literal input', () => {
       })
     })
 
+    // #2380, the Companion design's D13: what the method means, once, for a package holding one.
+    describe('and a companion Capture', () => {
+      const companion: Capture = { ...withoutPersona, id: 'cap-kat-n', method: 'companion' }
+      const held = { holdsCompanionCapture: true }
+
+      it('says what the method means, once, before the Duplicate sentence', () => {
+        const duplicate: Capture = {
+          ...companion,
+          id: 'cap-kat-d',
+          method: 'duplicate',
+          duplicateOfCaptureId: companion.id
+        }
+        const html = certify([companion, { ...companion, id: 'cap-kat-o' }, duplicate], held)
+        expect(html).toContain(
+          `${TSA_SENTENCE_END} ${COMPANION_SENTENCES} ${DUPLICATE_SENTENCE}</p>`
+        )
+        expect(html.split(COMPANION_SENTENCES)).toHaveLength(2)
+      })
+
+      it('says nothing about it when only the Capture row names the method', () => {
+        for (const over of [{}, { holdsCompanionCapture: false }]) {
+          expect(certify([companion], over)).toContain(`${TSA_SENTENCE_END}</p>`)
+        }
+      })
+    })
+
     // #600, ruling 47: a Capture nobody clicked to take is named on this document, with a
     // Persona or without one.
     describe('and a launched-passive Capture', () => {
@@ -1848,3 +1874,9 @@ const LAUNCHED_PASSIVE_SENTENCE =
 
 const BACKGROUND_PERSONA_SENTENCE =
   'A capture whose method is background and whose manifest entry names a Persona was captured with that persona session used.'
+
+const COMPANION_SENTENCES =
+  "The method companion names a capture taken through the Birdbrain Companion in the Operator's " +
+  'own browser, after the page had loaded. Such a capture is operator-witnessed. It holds no ' +
+  'Transaction Record and no Bound TLS Details and records no HTTP status, and the page was not ' +
+  'sent through the Egress.'

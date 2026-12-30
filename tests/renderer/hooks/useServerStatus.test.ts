@@ -7,7 +7,8 @@ import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 // Mock the router module so we don't pull in the full route tree, and so we can
 // assert navigation intent and control the current pathname. vi.hoisted keeps
 // these refs available inside the hoisted vi.mock factory.
-const { navigate, routerState, diagnosticsLog } = vi.hoisted(() => ({
+const { navigate, routerState, diagnosticsLog, listBatches } = vi.hoisted(() => ({
+  listBatches: vi.fn<() => Promise<BackgroundBatch[]>>(async () => []),
   navigate: vi.fn(),
   routerState: { location: { pathname: '/' } },
   diagnosticsLog: vi.fn(async () => {})
@@ -23,11 +24,14 @@ vi.mock('@renderer/router', () => ({
 
 import { useServerStatus } from '@renderer/hooks/useServerStatus'
 import { useAppStore } from '@renderer/stores/appStore'
+import { useStatusStore } from '@renderer/stores/statusStore'
+import { notify } from '@renderer/lib/notify'
 import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { useSessionMutations } from '@renderer/lib/api/session'
 import type { Capture, LaunchedBrowserStatus } from '@shared/types'
 import type {
+  BackgroundBatch,
   BackgroundJobView,
   DeepLinkTarget,
   ExtensionAttachEvent,
@@ -67,6 +71,7 @@ function installBirdbrain(
   fakeBridge({
     session: { snapshot, activateCase: vi.fn() },
     diagnostics: { log: diagnosticsLog },
+    recapture: { listBatches },
     onExtensionConnection: register('extension', 'extension'),
     onSessionStateChanged: register('session', 'session'),
     onCaptureActivity: register('capture', 'capture'),
@@ -77,7 +82,15 @@ function installBirdbrain(
     onDeepLinkNavigate: register('deepLink', 'deepLink'),
     onLaunchedBrowserStatus: register('launchedBrowser', 'launchedBrowser'),
     onLaunchedBrowserPopOut: register('popOut', 'popOut'),
-    onRecaptureJob: register('recaptureJob', 'recaptureJob')
+    // Two followers listen here: the waiting jobs, and the ends of Batches.
+    onRecaptureJob: (cb: (job: BackgroundJobView) => void) => {
+      const earlier = handlers.recaptureJob
+      handlers.recaptureJob = (job) => {
+        earlier?.(job)
+        cb(job)
+      }
+      return (unsubs[`recaptureJob${Object.keys(unsubs).length}`] = vi.fn())
+    }
   })
 }
 
@@ -638,6 +651,35 @@ describe('useServerStatus', () => {
     )
   })
 
+  it('says when a Batch has ended with failures (#2124)', async () => {
+    const attention = vi.spyOn(notify, 'attention').mockImplementation(() => {})
+    listBatches.mockResolvedValue([
+      {
+        batchId: 'b2',
+        caseId: 'case-1',
+        caseName: 'Ferry Line',
+        kind: 'pasted',
+        counts: { queued: 0, held: 0, running: 0, stored: 0, skipped: 0, failed: 1, cancelled: 0 },
+        endedAt: '2026-12-28T09:05:00.000Z'
+      }
+    ])
+    renderHook(() => useServerStatus())
+    act(() =>
+      handlers.recaptureJob?.({
+        jobId: 'j2',
+        batchId: 'b2',
+        caseId: 'case-1',
+        url: 'https://a.example/',
+        state: 'failed',
+        attempts: 1,
+        queuedAt: '2026-12-28T09:00:00.000Z'
+      })
+    )
+    await waitFor(() => expect(attention).toHaveBeenCalledTimes(1))
+    expect(attention.mock.calls[0][0]).toBe('Batch of 1 ended with 1 failure')
+    expect(useStatusStore.getState().newFailures).toEqual({ b2: { caseId: 'case-1', count: 1 } })
+  })
+
   it('routes deep links to settings, its Operator section or the dashboard', () => {
     renderHook(() => useServerStatus())
     act(() => handlers.deepLink?.('settings'))
@@ -657,6 +699,6 @@ describe('useServerStatus', () => {
     for (const fn of Object.values(unsubs)) {
       expect(fn).toHaveBeenCalledTimes(1)
     }
-    expect(Object.keys(unsubs)).toHaveLength(11)
+    expect(Object.keys(unsubs)).toHaveLength(12)
   })
 })

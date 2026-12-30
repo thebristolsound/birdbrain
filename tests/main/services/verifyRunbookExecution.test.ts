@@ -3954,23 +3954,17 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         join(process.cwd(), 'website/content/docs/threat-model.mdx')
       ].map((path) => readFileSync(path, 'utf-8'))
       const [runbook, page] = documents.map((text) => text.replace(/\s+/g, ' '))
-      expect(runbook).toContain(
-        'If `tsa-root.pem` is absent, this package encloses no anchor. Birdbrain encloses one ' +
-          'only when its default authority is the one set at export. If `evidence.json` still ' +
-          'lists the file, it is missing from this copy, and step 1 fails.'
-      )
-      expect(runbook).toContain(
-        'as `-CAfile` below; step 6c shows how to read which authority that is.'
-      )
-      expect(page).toContain(
-        'If `tsa-root.pem` is absent, Birdbrain was set to a non-default authority at export'
-      )
       for (const flat of [runbook, page]) {
         expect(flat).toMatch(
-          /(Get|obtain) the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
+          /If `tsa-root\.pem` is absent, (this|the) package encloses no anchor\. Birdbrain encloses one only when its default authority is the one set at export\. If `evidence\.json` still lists the file, it is missing from this copy, and step 1 (of `VERIFY\.md` )?fails\./
         )
+        expect(flat).toMatch(
+          /obtain the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
+        )
+        expect(flat).toMatch(/step 6c (of `VERIFY\.md` )?shows how to read which authority that is/)
         expect(flat).toContain('Never use `tsa-intermediates.pem` as `-CAfile`')
       }
+      expect(page).not.toContain('non-default')
       const { status, output } = runVerifyScript(dir)
       expect(status, output).toBe(3)
       expect(output).toContain(

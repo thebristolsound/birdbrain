@@ -520,7 +520,7 @@ describe('exporting from the Case menu', () => {
     exportArchive.mockResolvedValue({ canceled: true } satisfies ArchiveExportResult)
     setup()
     exportArchiveFromMenu()
-    await waitFor(() => expect(exportArchive).toHaveBeenCalledWith('case-1'))
+    await waitFor(() => expect(exportArchive).toHaveBeenCalledWith('case-1', undefined))
     await nextTurn()
     expect(notifySuccess).not.toHaveBeenCalled()
   })
@@ -574,7 +574,7 @@ describe('exporting from the Case menu', () => {
     expect(screen.queryByTestId('case-export-progress')).toBeNull()
     expect(isDisabledItem(within(theMenu()).getByTestId('case-menu-export'))).toBe(false)
     exportArchiveFromMenu()
-    await waitFor(() => expect(exportArchive).toHaveBeenLastCalledWith('case-2'))
+    await waitFor(() => expect(exportArchive).toHaveBeenLastCalledWith('case-2', undefined))
   })
 
   it('keeps a failed export on screen until the Operator dismisses it', async () => {

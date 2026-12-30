@@ -16,6 +16,7 @@ import type { ExifReader } from '@main/services/exifReader/processClient'
 import { readStoredExif } from '@main/services/exifReader/storedExif'
 import type { PdfReader } from '@main/services/pdfReader/processClient'
 import { readStoredPdf } from '@main/services/pdfReader/storedPdf'
+import { readCommittedReport } from '@main/services/toolReportReading'
 import { readToolReport } from '../../packages/tool-report/index'
 import { IpcFailure } from '@main/ipcWrap'
 import { validateIds } from '@main/ipc/batchPayload'
@@ -40,6 +41,7 @@ type ExhibitChannel =
   | 'exhibits:saveCopy'
   | 'exhibits:readPdf'
   | 'exhibits:readExif'
+  | 'exhibits:readToolReport'
   | 'manifest:snapshot'
   | 'staging:upload'
   | 'staging:commit'
@@ -80,6 +82,13 @@ export function exhibitHandlers({
     'exhibits:readExif': async (_, caseId, id) => {
       if (!exifReader) throw new Error('No EXIF reader is registered')
       return readStoredExif(caseId, id, exifReader)
+    },
+    // Parsed here, as `staging:readToolReport` is, and with one argument for the same reason.
+    'exhibits:readToolReport': async (_, caseId, exhibitId) => {
+      if (typeof exhibitId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_EXHIBIT_ID')
+      const committed = await readCommittedReport(caseId, exhibitId)
+      if (committed.status !== 'read') return committed
+      return { status: 'report', report: readToolReport(committed.bytes) }
     },
     'manifest:snapshot': (_, caseId) => getManifestSnapshot(caseId),
 

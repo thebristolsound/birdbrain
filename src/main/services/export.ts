@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'fs'
 import { createHash } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -89,6 +97,7 @@ import {
 import { resolveToolVersion } from '@main/services/toolVersion'
 import {
   buildReportParts,
+  holdsCompanionCapture,
   resolveCaptureEngineFacts,
   resolveLinkSources
 } from '@main/services/reportHtml'
@@ -773,17 +782,45 @@ function pagesLeftOut(captures: Capture[], hidden: ReadonlySet<string>): Set<str
   return new Set(held.map(({ id }) => id))
 }
 
-// Creating a Case writes no Case directory, and pooling a file writes only the
-// Staging Pool into it, with no Manifest Entry (ADR-0024). Neither leaves a
-// Manifest or a deletion to count. readManifestSnapshot returns no
-// entries for a missing file, which would count as no deletions, so any other
-// Case directory without its Manifest, an empty one included, is unreadable
-// instead. A read that throws fails the whole preflight, which the dialog shows
-// as a failed read.
+// Files a system file browser can write into a folder it shows, in lower case: the names match
+// whatever their letter case.
+const SYSTEM_FILES: ReadonlySet<string> = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
+
+// Whether a directory holds nothing but system files and directories that hold nothing else. A
+// symbolic link is neither, so it counts as an item and is not followed. `except` names one
+// directory directly inside `dir` to pass over. Throws when a directory cannot be listed.
+function holdsNothing(dir: string, except?: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).every((item) =>
+    item.isDirectory()
+      ? item.name === except || holdsNothing(join(dir, item.name))
+      : item.isFile() && SYSTEM_FILES.has(item.name.toLowerCase())
+  )
+}
+
+// Whether a Case directory is absent, or holds only the Staging Pool, empty directories and system
+// files. A Case that never had a Manifest looks like this: creating it writes no directory, pooling
+// a file writes only the Staging Pool (ADR-0024), and a failed first commit leaves an empty one.
+// It does not prove there never was a Manifest: deleting every Capture leaves an empty
+// `.pending-delete`, which counts as an empty directory by the ruling on #2444.
+function holdsNoCaseFiles(caseDir: string): boolean {
+  try {
+    if (!lstatSync(caseDir, { throwIfNoEntry: false })) return true
+    return holdsNothing(caseDir, STAGING_SUBDIRECTORY)
+  } catch {
+    return false
+  }
+}
+
+// readManifestSnapshot returns no entries for a missing file, which would count as no deletions,
+// so a missing Manifest reads as zero only where the Case directory holds no Case files, and as
+// unreadable anywhere else. So a Case whose Captures were all deleted, and which then loses only its
+// Manifest, can read as zero. A read of the Manifest that throws fails the whole preflight, which
+// the dialog shows as a failed read.
 function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
   if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
-    const unwritten = !existsSync(caseDir) || readdirSync(caseDir).join() === STAGING_SUBDIRECTORY
-    return unwritten ? { status: 'read', count: 0, sites: [] } : { status: 'unreadable' }
+    return holdsNoCaseFiles(caseDir)
+      ? { status: 'read', count: 0, sites: [] }
+      : { status: 'unreadable' }
   }
   return { status: 'read', ...resolveDeletedCaptures(readManifestSnapshot(caseDir).entries) }
 }
@@ -2097,7 +2134,8 @@ function buildEvidenceZip(
         holdsBackgroundPersona: data.captures.some(({ id }) => {
           const engine = data.captureEngineByCaptureId.get(chainIdOf(id))
           return engine?.chainVerified === true && engine.backgroundPersonaLabel !== undefined
-        })
+        }),
+        holdsCompanionCapture: holdsCompanionCapture(data)
       },
       resolveToolVersion()
     )
@@ -2117,7 +2155,8 @@ function buildEvidenceZip(
         holdsPassiveCapture: data.captures.some(
           ({ id }) =>
             data.captureEngineByCaptureId.get(chainIdOf(id))?.launchedMethod === 'launched-passive'
-        )
+        ),
+        holdsCompanionCapture: holdsCompanionCapture(data)
       }
     )
   )

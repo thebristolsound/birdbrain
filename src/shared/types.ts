@@ -2586,6 +2586,16 @@ export type StagingToolReportResult =
   | { status: 'refused'; reason: 'changed' | 'missing' | 'not_found' }
   | { status: 'report'; report: ToolReport }
 
+// A committed attachment read as a tool report (#2299), checked against the `exhibit` entry its
+// author signed. `unverified`: no entry on a verified chain stands behind the row. `unsupported`:
+// the chain holds an entry of a newer schema, which is never reported as tampering (X25).
+export type ExhibitToolReportResult =
+  | {
+      status: 'refused'
+      reason: 'changed' | 'missing' | 'not_found' | 'unverified' | 'unsupported'
+    }
+  | { status: 'report'; report: ToolReport }
+
 // --- Shared Case sync (#1512) ----------------------------------------------
 
 // Why the last sync session of a Case stopped or refused something. The four

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { open } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { handleExifMessage, type ExifFileRequest } from '@main/services/exifReader/handler'
@@ -192,6 +193,25 @@ describe('handleExifMessage', () => {
   it('reads nothing from a file that does not have the recorded hash', async () => {
     writeFileSync(request.absolutePath, jpegWith(null))
     expect(await handleExifMessage(request)).toEqual({ ok: true, result: { status: 'changed' } })
+  })
+
+  // The recorded bytes are all there, with more after them.
+  it('reads nothing from a file that grew after its size was taken', async () => {
+    const probe = await open(request.absolutePath, 'r')
+    const handles = Object.getPrototypeOf(probe) as typeof probe
+    await probe.close()
+    const stat = handles.stat
+    const grown = vi.spyOn(handles, 'stat').mockImplementation(async function (this: typeof probe) {
+      const before = await stat.call(this)
+      appendFileSync(request.absolutePath, 'more')
+      return before
+    } as typeof stat)
+    try {
+      expect(await handleExifMessage(request)).toEqual({ ok: true, result: { status: 'changed' } })
+      expect(grown).toHaveBeenCalledOnce()
+    } finally {
+      grown.mockRestore()
+    }
   })
 
   it('passes on what the reader says of an image without EXIF data', async () => {

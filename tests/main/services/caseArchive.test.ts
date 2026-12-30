@@ -1686,6 +1686,31 @@ describe('caseArchive import', () => {
         }
       ])
     })
+
+    it('exports no status_code text that an earlier archive brought in (#871)', async () => {
+      const hostile = '<script>alert(871)</script>'
+      const row = { ...rowOf.captureArchiveRefs({}), capture_id: mhtmlCaptureId }
+      const poisoned = join(tempDir, 'text-status.birdbrain')
+      copyFileSync(archivePath, poisoned)
+      rewriteDataJson(poisoned, (data) => ({
+        ...data,
+        captureArchiveRefs: [{ ...row, status_code: hostile }]
+      }))
+      const { newCaseId } = await importCaseArchive(poisoned)
+      const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!.id
+      const stored = getDb()
+        .prepare('SELECT * FROM capture_archive_refs WHERE capture_id = ?')
+        .get(restored) as Record<string, unknown>
+      expect(stored.status_code).toBe(hostile)
+
+      const next = join(tempDir, 'next.birdbrain')
+      await exportCaseArchive(newCaseId, next)
+
+      const dataJson = readStoredZip(readFileSync(next)).get('data.json')!.toString('utf-8')
+      expect(JSON.parse(dataJson).captureArchiveRefs).toEqual([{ ...stored, status_code: null }])
+      expect(dataJson).not.toContain(hostile)
+      expect(inspectCaseArchive(next).verification.overallValid).toBe(true)
+    })
   })
 
   // A Capture whose id another Case holds in `exhibits` gets no row there of its own, which a

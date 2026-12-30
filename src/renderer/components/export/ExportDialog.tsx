@@ -937,7 +937,7 @@ export function ExportDialog({
               </div>
 
               <div className="shrink-0 border-t border-border px-6 py-4">
-                {!archiveChosen && !workingCopy && (
+                {packageChosen && !workingCopy && (
                   <OperatorStatement
                     preflight={preflight}
                     preflightFailed={preflightFailed}

@@ -21,34 +21,29 @@ const presence = vi.hoisted(() => ({ present: true }))
 
 vi.mock('motion/react', async () => {
   const React = await import('react')
-  const motion = new Proxy(
+  // Kept by tag, as motion does: a new component on each render would mount the whole dialog
+  // again, and start its reads again.
+  const motion = new Proxy<Record<string, unknown>>(
     {},
     {
-      get: (_, tag: string) =>
-        React.forwardRef<HTMLElement, Record<string, unknown> & { children?: React.ReactNode }>(
-          ({ children, ...props }, ref) => {
-            const {
-              initial,
-              animate,
-              exit,
-              transition,
-              whileTap,
-              whileHover,
-              layout,
-              ...domProps
-            } = props
-            void initial
-            void animate
-            void exit
-            void transition
-            void whileTap
-            void whileHover
-            void layout
-            // forwardRef wraps P in PropsWithoutRef, which collapses an index-signature
-            // props type through Omit and widens children to unknown. Narrow it back.
-            return React.createElement(tag, { ...domProps, ref }, children as React.ReactNode)
-          }
-        )
+      get: (made, tag: string) =>
+        (made[tag] ??= React.forwardRef<
+          HTMLElement,
+          Record<string, unknown> & { children?: React.ReactNode }
+        >(({ children, ...props }, ref) => {
+          const { initial, animate, exit, transition, whileTap, whileHover, layout, ...domProps } =
+            props
+          void initial
+          void animate
+          void exit
+          void transition
+          void whileTap
+          void whileHover
+          void layout
+          // forwardRef wraps P in PropsWithoutRef, which collapses an index-signature
+          // props type through Omit and widens children to unknown. Narrow it back.
+          return React.createElement(tag, { ...domProps, ref }, children as React.ReactNode)
+        }))
     }
   )
 
@@ -2060,16 +2055,17 @@ describe('ExportDialog', () => {
       expect(words(await statement())[1]).toBe('Operator: Riley Quinn.')
     })
 
-    it('shows none for a Working Copy or a Case Archive, which have no report', async () => {
+    it('shows none for a Working Copy, a Case Archive or single files, which have no report', async () => {
       renderDialog()
       await statement()
 
-      fireEvent.click(screen.getByRole('radio', { name: WORKING }))
-      expectNone()
-      fireEvent.click(screen.getByRole('radio', { name: ARCHIVE }))
-      expectNone()
-      fireEvent.click(screen.getByRole('radio', { name: EVIDENCE }))
-      expect(words(await statement())[0]).toBe(STATEMENT_VERIFIED)
+      // Each from the Evidence Package, since a Working Copy stays selected behind the other two.
+      for (const name of [WORKING, ARCHIVE, FILES]) {
+        fireEvent.click(screen.getByRole('radio', { name }))
+        expectNone()
+        fireEvent.click(screen.getByRole('radio', { name: EVIDENCE }))
+        expect(words(await statement())[0]).toBe(STATEMENT_VERIFIED)
+      }
     })
 
     it.each([
@@ -2099,6 +2095,9 @@ describe('ExportDialog', () => {
       expect(screen.queryByRole('region', region)).toBeNull()
       expect(exportEnabled()).toBe(true)
 
+      // Files first, since a Working Copy stays selected behind it.
+      fireEvent.click(screen.getByRole('radio', { name: FILES }))
+      expectNone()
       fireEvent.click(screen.getByRole('radio', { name: WORKING }))
       expectNone()
     })

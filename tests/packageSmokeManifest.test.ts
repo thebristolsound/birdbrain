@@ -105,20 +105,72 @@ describe('unpacking the Evidence Package for the verifier', () => {
     expect(readFileSync(join(target(), 'captures/one/page.mhtml'), 'utf8')).toBe(ARCHIVE)
   })
 
-  it('fails on a package with a compressed file in it, and names the file', () => {
-    const zip = createStoredZip([{ name: 'manifest.jsonl', data: '{}\n' }])
-    const METHOD_OFFSET = 8
-    const DEFLATE = 8
-    zip.writeUInt16LE(DEFLATE, METHOD_OFFSET)
+  // Offsets of a zip's fixed fields: an entry of the directory, and the record that ends it.
+  const DIRECTORY_END_SIZE = 22
+  const directoryAt = (zip: Buffer) => zip.readUInt32LE(zip.length - 6)
+  const twoFiles = () =>
+    createStoredZip([
+      { name: 'manifest.jsonl', data: '{}\n' },
+      { name: 'captures/one/page.mhtml', data: ARCHIVE }
+    ])
+  const unpack = (zip: Buffer | string) => {
     writeFileSync(zipPath(), zip)
-    expect(() => unpackPackage(zipPath(), target())).toThrow(
-      `manifest.jsonl in ${zipPath()} is compressed`
+    return () => unpackPackage(zipPath(), target())
+  }
+
+  it('fails on a package with a compressed file in it, and names the file', () => {
+    const zip = twoFiles()
+    const METHOD_OFFSET = 10
+    const DEFLATE = 8
+    zip.writeUInt16LE(DEFLATE, directoryAt(zip) + METHOD_OFFSET)
+    expect(unpack(zip)).toThrow(`manifest.jsonl in ${zipPath()} is compressed`)
+  })
+
+  it('fails on a package cut off after its files, though every file is there', () => {
+    const zip = twoFiles()
+    expect(unpack(zip.subarray(0, directoryAt(zip)))).toThrow(
+      `no zip directory at the end of ${zipPath()}: it is cut short or is not a zip`
+    )
+    expect(existsSync(target())).toBe(false)
+  })
+
+  it('fails on a package that lost its last byte', () => {
+    const zip = twoFiles()
+    expect(unpack(zip.subarray(0, zip.length - 1))).toThrow(/^no zip directory at the end of /)
+  })
+
+  it('fails when the directory lists fewer files than it states', () => {
+    const zip = twoFiles()
+    zip.writeUInt16LE(3, zip.length - DIRECTORY_END_SIZE + 10)
+    expect(unpack(zip)).toThrow(`the zip directory of ${zipPath()} lacks entry 3 of 3`)
+  })
+
+  it('fails when a file the directory lists is not where it says', () => {
+    const zip = twoFiles()
+    const LOCAL_HEADER_OFFSET = 42
+    zip.writeUInt32LE(5, directoryAt(zip) + LOCAL_HEADER_OFFSET)
+    expect(unpack(zip)).toThrow(
+      `manifest.jsonl is in the directory of ${zipPath()} but not in the zip`
     )
   })
 
-  it('fails on a file with no zip entry in it, and writes nothing', () => {
-    writeFileSync(zipPath(), 'not a zip')
-    expect(() => unpackPackage(zipPath(), target())).toThrow(/^no files in the package at /)
-    expect(existsSync(target())).toBe(false)
+  it('fails when one byte of a file changed, and names the file', () => {
+    const zip = twoFiles()
+    zip.write('smokf', zip.indexOf('smoke'))
+    expect(unpack(zip)).toThrow(
+      `captures/one/page.mhtml in ${zipPath()} does not match its checksum`
+    )
   })
+
+  it('fails on a zip with no file in it', () => {
+    expect(unpack(createStoredZip([]))).toThrow(/^no files in the package at /)
+  })
+
+  it.each(['', 'not a zip', 'not a zip, but longer than the record that ends one'])(
+    'fails on a file that is not a zip, and writes nothing (%j)',
+    (text) => {
+      expect(unpack(text)).toThrow(/^no zip directory at the end of /)
+      expect(existsSync(target())).toBe(false)
+    }
+  )
 })

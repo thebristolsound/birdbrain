@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { crc32 } from 'node:zlib'
 
 function readEntries(path) {
   if (!existsSync(path)) throw new Error(`no Manifest at ${path}`)
@@ -63,25 +64,48 @@ export function checkCaptureRecord(caseDir, url) {
  * Unpacks an Evidence Package into `dir`, for the verifier, which reads a folder. The app stores
  * every file uncompressed (src/main/services/zip.ts), so this needs no unzip tool on the runner.
  *
+ * It finds the files through the directory at the end of the zip, as every unzip tool does, so
+ * a package that a recipient could not open fails here too. It checks each file against the
+ * checksum the zip states for it.
+ *
  * @param {string} zipPath
  * @param {string} dir
  */
 export function unpackPackage(zipPath, dir) {
   const LOCAL_FILE_HEADER = 0x04034b50
+  const DIRECTORY_ENTRY = 0x02014b50
+  const DIRECTORY_END = 0x06054b50
   const zip = readFileSync(zipPath)
-  let offset = 0
-  let files = 0
-  while (offset + 30 <= zip.length && zip.readUInt32LE(offset) === LOCAL_FILE_HEADER) {
-    const nameEnd = offset + 30 + zip.readUInt16LE(offset + 26)
-    const name = zip.toString('utf8', offset + 30, nameEnd)
-    if (zip.readUInt16LE(offset + 8) !== 0) throw new Error(`${name} in ${zipPath} is compressed`)
-    const start = nameEnd + zip.readUInt16LE(offset + 28)
-    const end = start + zip.readUInt32LE(offset + 18)
+  const holds = (signature, at, size) =>
+    at + size <= zip.length && zip.readUInt32LE(at) === signature
+
+  const end = zip.length - 22
+  if (end < 0 || !holds(DIRECTORY_END, end, 22)) {
+    throw new Error(`no zip directory at the end of ${zipPath}: it is cut short or is not a zip`)
+  }
+  const count = zip.readUInt16LE(end + 10)
+  if (count === 0) throw new Error(`no files in the package at ${zipPath}`)
+
+  let at = zip.readUInt32LE(end + 16)
+  for (let file = 1; file <= count; file += 1) {
+    if (!holds(DIRECTORY_ENTRY, at, 46)) {
+      throw new Error(`the zip directory of ${zipPath} lacks entry ${file} of ${count}`)
+    }
+    const nameEnd = at + 46 + zip.readUInt16LE(at + 28)
+    const name = zip.toString('utf8', at + 46, nameEnd)
+    if (zip.readUInt16LE(at + 10) !== 0) throw new Error(`${name} in ${zipPath} is compressed`)
+    const header = zip.readUInt32LE(at + 42)
+    if (!holds(LOCAL_FILE_HEADER, header, 30)) {
+      throw new Error(`${name} is in the directory of ${zipPath} but not in the zip`)
+    }
+    const start = header + 30 + zip.readUInt16LE(header + 26) + zip.readUInt16LE(header + 28)
+    const bytes = zip.subarray(start, start + zip.readUInt32LE(at + 20))
+    if (crc32(bytes) !== zip.readUInt32LE(at + 16)) {
+      throw new Error(`${name} in ${zipPath} does not match its checksum`)
+    }
     const path = join(dir, name)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, zip.subarray(start, end))
-    offset = end
-    files += 1
+    writeFileSync(path, bytes)
+    at = nameEnd + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32)
   }
-  if (files === 0) throw new Error(`no files in the package at ${zipPath}`)
 }

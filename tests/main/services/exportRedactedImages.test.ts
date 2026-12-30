@@ -288,6 +288,79 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
     expect(imagesIn(zip).sort()).toEqual([copyPath(image), copyPath(other)].sort())
   })
 
+  describe('when a second Redaction arrives after its own copy was begun', () => {
+    // A square in the corner, which the first box leaves white.
+    const LATER = box(80, 80, 15, 15, 'later')
+
+    beforeEach(() => {
+      held.share({ id: MEMBER, name: 'J. Lind' })
+      held.receiveOnImage(image.id, null, [BOX])
+    })
+
+    const expectBoth = async (zip: Map<string, Buffer>) => {
+      const at = await pixelsOf(zip.get(copyPath(image))!)
+      expect([at(35, 35), at(85, 85), at(70, 70)]).toEqual([BLACK, BLACK, WHITE])
+    }
+
+    it('is drawn again with both when it comes during its own drawing', async () => {
+      burn.during = () => held.receiveOnImage(image.id, MEMBER, [LATER])
+      const { zip, row } = await workingCopy()
+      expect(burn.during).toBeUndefined()
+      await expectBoth(zip)
+      expect(row(image.id).redactedCopy?.redactions).toBe(2)
+    })
+
+    it('is drawn again with both when it comes while a later image is drawn', async () => {
+      const other = await held.addImage('sign.png', await picture(60, 60).png().toBuffer())
+      held.receiveOnImage(other.id, null, [BOX], { width: 60, height: 60 })
+      // Nothing for the first drawing, which is of the first image.
+      const drawn: string[] = []
+      burn.during = () => {
+        drawn.push('first')
+        burn.during = () => {
+          drawn.push('second')
+          held.receiveOnImage(image.id, MEMBER, [LATER])
+        }
+      }
+      const { zip, row } = await workingCopy()
+      expect(drawn).toEqual(['first', 'second'])
+      expect(imagesIn(zip).sort()).toEqual([copyPath(image), copyPath(other)].sort())
+      await expectBoth(zip)
+      expect(row(image.id).redactedCopy?.redactions).toBe(2)
+      expect(row(other.id).redactedCopy?.redactions).toBe(1)
+    })
+
+    it('keeps the copy it has when its Redaction is taken off meanwhile', async () => {
+      burn.during = () =>
+        getDb().prepare('DELETE FROM exhibit_annotations WHERE exhibit_id = ?').run(image.id)
+      const { zip, row } = await workingCopy()
+      expect(burn.during).toBeUndefined()
+      expect(imagesIn(zip)).toEqual([copyPath(image)])
+      expect(row(image.id).redactedCopy?.redactions).toBe(1)
+    })
+
+    it('asks about the image when the second cannot be drawn', async () => {
+      burn.during = () => held.receiveOnImage(image.id, MEMBER, '{}')
+      await expect(workingCopy()).rejects.toMatchObject({
+        captures: [{ captureId: image.id, image: true, redaction: true }]
+      })
+    })
+
+    it('asks no more about an image whose Redaction can be drawn by then', async () => {
+      const other = await held.addImage('sign.png', await picture(60, 60).png().toBuffer())
+      const drawnOn = (width: number) => {
+        getDb().prepare('DELETE FROM exhibit_annotations WHERE exhibit_id = ?').run(image.id)
+        held.receiveOnImage(image.id, null, [BOX], { width, height: 100 })
+      }
+      drawnOn(101)
+      held.receiveOnImage(other.id, null, [BOX], { width: 60, height: 60 })
+      burn.during = () => drawnOn(100)
+      const { zip } = await workingCopy()
+      expect(burn.during).toBeUndefined()
+      expect((await pixelsOf(zip.get(copyPath(image))!))(35, 35)).toEqual(BLACK)
+    })
+  })
+
   it('ships as it is, with its Derived Files, when Redactions are switched off', async () => {
     held.receiveOnImage(image.id, null, [BOX])
     await derive(image, 'exif', 'the camera')

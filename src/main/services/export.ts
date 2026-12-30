@@ -1370,29 +1370,35 @@ async function writeExport(
     }
   }
   // Every image with a Redaction gets an entry here, so nothing below can enclose the image itself
-  // or a file made from it. Asked again after each drawing, until none is left: a sync can bring a
-  // Redaction while another image is drawn, and nothing is awaited after the last answer.
+  // or a file made from it. A sync can bring a Redaction while an image is drawn, to that image or
+  // to another. So all are read again after each round, and one whose annotations are not those its
+  // copy was made from is drawn again, until a round finds none. Nothing is awaited after that. An
+  // image that loses its last Redaction meanwhile keeps the copy that has it.
   const redactedImages = new Map<string, RedactedImage>()
   const imageCopies = new Map<string, PackageFile | null>()
-  const asked = new Set<string>()
-  const nextImage = () =>
-    imagesToRedact(caseId, options, scope.fileExhibits).find(
-      ({ exhibit }) => !asked.has(exhibit.id)
-    )
-  for (let next = nextImage(); next; next = nextImage()) {
-    const { exhibit, authors } = next
-    asked.add(exhibit.id)
-    const stored = exhibit.path ? source.storedFile(exhibit.path) : null
-    const redacted = await redactImage(stored, authors, agreed.get(exhibit.id))
-    if ('undrawn' in redacted) {
-      undrawnCaptures.push(undrawnImage(exhibit, cite(exhibit), redacted.undrawn))
-      continue
+  const undrawnImages = new Map<string, UndrawnCapture>()
+  // Image Exhibit id -> the annotations its last answer was made from.
+  const answered = new Map<string, string>()
+  const imagesToDraw = () =>
+    imagesToRedact(caseId, options, scope.fileExhibits)
+      .map((image) => ({ ...image, read: JSON.stringify(image.authors) }))
+      .filter(({ exhibit, read }) => answered.get(exhibit.id) !== read)
+  for (let round = imagesToDraw(); round.length > 0; round = imagesToDraw()) {
+    for (const { exhibit, authors, read } of round) {
+      const stored = exhibit.path ? source.storedFile(exhibit.path) : null
+      const redacted = await redactImage(stored, authors, agreed.get(exhibit.id))
+      answered.set(exhibit.id, read)
+      undrawnImages.delete(exhibit.id)
+      if ('undrawn' in redacted) {
+        undrawnImages.set(exhibit.id, undrawnImage(exhibit, cite(exhibit), redacted.undrawn))
+        continue
+      }
+      imageCopies.set(exhibit.id, redacted.copy && drawnImages.keep(redacted.copy))
+      // The copy is in its file now, and is not held here as well.
+      redactedImages.set(exhibit.id, { ...redacted, copy: null })
     }
-    imageCopies.set(exhibit.id, redacted.copy && drawnImages.keep(redacted.copy))
-    // The copy is in its file now, and is not held here as well.
-    redactedImages.set(exhibit.id, { ...redacted, copy: null })
   }
-  const [firstUndrawn, ...otherUndrawn] = undrawnCaptures
+  const [firstUndrawn, ...otherUndrawn] = [...undrawnCaptures, ...undrawnImages.values()]
   if (firstUndrawn) throw new UndrawnAnnotations([firstUndrawn, ...otherUndrawn])
 
   // One manifest snapshot, taken after every awaited stage and shared by the

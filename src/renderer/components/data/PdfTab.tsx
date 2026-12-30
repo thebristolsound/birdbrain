@@ -371,18 +371,17 @@ function Reading({ caseId, id, reading }: { caseId: string; id: string; reading:
         </section>
         <section data-testid="pdf-facts">
           <Heading>Worked out by the reader</Heading>
-          {facts.length === 0 ? (
-            <Caption>These could not be worked out.</Caption>
-          ) : (
-            <Rows>
-              {facts.map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-text-faint">{label}</dt>
-                  <dd className={VALUE}>{value}</dd>
-                </div>
-              ))}
-            </Rows>
+          {reading.facts === null && (
+            <Caption>The facts about this file could not be worked out.</Caption>
           )}
+          <Rows>
+            {facts.map(([label, value]) => (
+              <div key={label} className="contents">
+                <dt className="text-text-faint">{label}</dt>
+                <dd className={VALUE}>{value}</dd>
+              </div>
+            ))}
+          </Rows>
         </section>
       </aside>
     </div>

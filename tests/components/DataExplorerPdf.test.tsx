@@ -196,10 +196,6 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect(facts.queryByText('Title')).toBeNull()
     expect(facts.queryByText(/language/i)).toBeNull()
     expect(facts.queryByText('Form fields')).toBeNull()
-    // Said of every PDF, since a missing warning would read as none being there.
-    expect(facts.getByText('Scripts and actions').nextSibling?.textContent).toBe(
-      'Birdbrain did not look for any.'
-    )
   })
 
   it('says which parts of a file it does not read', async () => {
@@ -219,7 +215,9 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect(facts.getByText('Encryption').nextSibling?.textContent).toContain('Standard')
     expect(facts.getByText('Form fields').nextSibling?.textContent).toContain('not in the text')
     expect(facts.getByText('XFA form').nextSibling?.textContent).toContain('not read')
-    expect(facts.getByText('Portfolio').nextSibling?.textContent).toContain('none was opened')
+    expect(facts.getByText('Portfolio').nextSibling?.textContent).toBe(
+      'Yes. See "Files inside" for what was found.'
+    )
     expect(facts.getByText('Signatures').nextSibling?.textContent).toContain('checks none')
     expect(facts.getByText('Linearized').nextSibling?.textContent).toBe('Yes')
   })
@@ -244,6 +242,18 @@ describe('DataExplorer, a PDF (#1190)', () => {
     await open({ ...READING, metadata: null, facts: null })
     expect((await screen.findByTestId('pdf-stated')).textContent).toContain('could not be read')
     expect(screen.getByTestId('pdf-facts').textContent).toContain('could not be worked out')
+  })
+
+  // A missing warning would read as none being there.
+  it.each([
+    ['with facts', READING],
+    ['whose facts could not be worked out', { ...READING, facts: null }]
+  ])('says that it did not look for scripts or actions in a PDF %s', async (_name, reading) => {
+    await open(reading)
+    const facts = within(await screen.findByTestId('pdf-facts'))
+    expect(facts.getByText('Scripts and actions').nextSibling?.textContent).toBe(
+      'Birdbrain did not look for any.'
+    )
   })
 
   it('says a PDF without text may be a scan, and lists no blank page', async () => {
@@ -498,7 +508,11 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
       ]
     })
     const listed = screen.getAllByTestId('pdf-file').map((file) => file.textContent)
-    expect(section('pdf-files').textContent).toContain('stores and opens none of the files')
+    const said = section('pdf-files').textContent
+    expect(said).toContain('stores and opens none of the files')
+    // Two files under one key: one is not listed, and the other can have its size and hash.
+    expect(said).toContain('list two files under the same key, which show here as one')
+    expect(said).toContain('they can be those of the one whose name is not shown')
     expect(listed[0]).toBe(`ledger.csv1,234 bytesSHA-256 ${sha256}`)
     expect(listed[1]).toContain('(no name)In a comment on page 7')
     expect(listed[1]).toContain('size and SHA-256 may be wrong')

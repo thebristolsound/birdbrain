@@ -131,9 +131,15 @@ export function hasNoText(reading: PdfText): boolean {
   )
 }
 
+// Said of every PDF that was read, since without it a reader could take it that none is there.
+const NOT_LOOKED_FOR: [label: string, value: string] = [
+  'Scripts and actions',
+  'Birdbrain did not look for any.'
+]
+
 /** The facts the reader worked out, with a row for a feature only when the file has it. */
 export function factRows({ facts, pageCount }: PdfReading): [label: string, value: string][] {
-  if (facts === null) return []
+  if (facts === null) return [NOT_LOOKED_FOR]
   const { pdfVersion, encryption, linearized, form, xfa, portfolio, signatures } = facts
   const rows: [string, string | null | false][] = [
     ['PDF version', pdfVersion ?? 'Not stated'],
@@ -141,13 +147,10 @@ export function factRows({ facts, pageCount }: PdfReading): [label: string, valu
     ['Encryption', encryption === null ? 'None' : `${encryption}. It opened without a password.`],
     ['Form fields', form && 'Yes. Values filled in are not in the text.'],
     ['XFA form', xfa && 'Yes. Its contents are not read.'],
-    [
-      'Portfolio',
-      portfolio && 'Yes. The files found inside are listed above, and none was opened.'
-    ],
+    ['Portfolio', portfolio && 'Yes. See "Files inside" for what was found.'],
     ['Signatures', signatures && 'The file is marked as signed. Birdbrain checks none here.'],
     ['Linearized', linearized && 'Yes'],
-    ['Scripts and actions', 'Birdbrain did not look for any.']
+    NOT_LOOKED_FOR
   ]
   return rows.filter((row): row is [string, string] => Boolean(row[1]))
 }
@@ -232,12 +235,14 @@ export function unopenedVersion({ status }: PdfUnopened): string {
 /** Where Birdbrain looked for files. */
 export const FILES_SCOPE =
   "Birdbrain looks in the PDF's list of attachments and in the file comments on its pages, as last " +
-  'saved. A PDF can hold files elsewhere, so this list can be short.'
+  'saved. A PDF can hold files elsewhere, or list two files under the same key, which show here as ' +
+  'one. So this list can be short.'
 
 /** Said over the files found: what their sizes and hashes are, and what was not done. */
 export const FILES_MEASURED =
-  'Each size and SHA-256 is of the unpacked file, computed now. Damage in the PDF can change them ' +
-  'without a notice. Birdbrain stores and opens none of the files.'
+  'Each size and SHA-256 is of an unpacked file, computed now. When the PDF lists two files under ' +
+  'the same key, they can be those of the one whose name is not shown. Damage in the PDF can change ' +
+  'them too. Either can happen without a notice. Birdbrain stores and opens none of the files.'
 
 /** Why the list of files may lack one, or a file its size and hash. */
 export function filesNotices({ files, cut, pagesLeftOut, damaged, stopped }: PdfFiles): string[] {

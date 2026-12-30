@@ -361,7 +361,9 @@ prove and what they do not.
   it. An earlier version can hold text that someone removed later.
 - The same tab lists the files Birdbrain finds inside a PDF, each with its name, size, and SHA-256. It
   looks in the PDF's list of attachments and in the file comments on its pages. A PDF can hold files
-  elsewhere, so the list can be short. Damage in the PDF can change a size or hash without a warning.
+  elsewhere, so the list can be short. A PDF can also list two files under the same key. The tab then
+  shows one of them, and its size and SHA-256 can be those of the other file. Damage in the PDF can
+  change a size or hash too. Either can happen without a warning.
 - The tab stores and signs neither list, and opens none of the files. It reads the text of the latest
   20 earlier versions, lists the first 1,000 files, and stops unpacking after 250 MB. It says when it
   reaches one of these limits. It does not look for scripts or actions in a PDF.

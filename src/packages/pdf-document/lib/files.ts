@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import type { PdfFile, PdfFiles, PdfFilesResult } from '../types'
 import { inTurn, withPdf, type OpenPdf } from './document'
+import { watchLists, type ListWatch } from './lists'
 
 export interface PdfFileLimits {
   maxFiles: number
@@ -48,10 +49,21 @@ export function readPdfFiles(
   limits: Partial<PdfFileLimits> = {}
 ): Promise<PdfFilesResult> {
   const all = { ...LIMITS, ...limits }
-  return inTurn(() => withPdf(bytes, (open) => readFiles(open, all), { forFiles: true }))
+  return inTurn(async () => {
+    const lists = watchLists()
+    try {
+      return await withPdf(bytes, (open) => readFiles(open, lists, all), { forFiles: true })
+    } finally {
+      lists.stop()
+    }
+  })
 }
 
-async function readFiles(open: OpenPdf, limits: PdfFileLimits): Promise<PdfFiles> {
+async function readFiles(
+  open: OpenPdf,
+  lists: ListWatch,
+  limits: PdfFileLimits
+): Promise<PdfFiles> {
   const { pdf, damageSince } = open
   const until = Date.now() + limits.maxMilliseconds
   let failed = false
@@ -83,6 +95,7 @@ async function readFiles(open: OpenPdf, limits: PdfFileLimits): Promise<PdfFiles
       failed = true
     }
   }
+  if (!failed && !lists.whole(page)) failed = true
   // Read before the unpacking, which tells the damage in each file apart.
   const damaged = damageSince() || failed
 

@@ -154,7 +154,10 @@ export interface PdfFiles {
   cut: boolean
   /** Whether a limit left the comments of some pages unread. */
   pagesLeftOut: boolean
-  /** Whether the library reported damage while it looked, so a file may be missing. */
+  /**
+   * Whether the library reported damage while it looked, or a part of the list of attachments or
+   * a comment is not where the PDF says, so a file may be missing.
+   */
   damaged: boolean
   /** The limit that left the later files `not-reached`: the bytes unpacked, or the time. */
   stopped: 'size' | 'time' | null

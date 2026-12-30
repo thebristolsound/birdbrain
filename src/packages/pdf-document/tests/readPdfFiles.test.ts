@@ -276,6 +276,93 @@ ${first} ${fileSpec('invoice.pdf', 6)} ${second} ${fileSpec('payload.exe', 7)}] 
     })
   })
 
+  // The library leaves out what is not there and reports nothing.
+  describe('a part missing from where the files are listed', () => {
+    const list = (names: string, ...objects: string[]) =>
+      makePdf({ pages, catalog: `/Names ${names}`, objects: [pdfStream(NOTE), ...objects] })
+    const tree = (root: string, ...objects: string[]) =>
+      list(`<< /EmbeddedFiles ${root} >>`, ...objects)
+    const node = (key: string) => `<< /Names [(${key}) ${fileSpec(`${key}.txt`, 6)}] >>`
+    const entry = (key: string) => ({ name: `${key}.txt`, page: null, content: whole(NOTE) })
+    const LOST = { ...EMPTY, damaged: true }
+
+    it('gives the files of a list in several parts, and no notice, when each part is there', async () => {
+      const pdf = tree('<< /Kids [7 0 R 8 0 R] >>', node('a'), '<< /Kids [9 0 R] >>', node('b'))
+      expect(await files(pdf)).toEqual({ ...EMPTY, files: [entry('a'), entry('b')] })
+      for (const none of ['null', '<< /EmbeddedFiles null >>', '<< /Dests 7 0 R >>']) {
+        expect(await files(list(none)), none).toEqual(EMPTY)
+      }
+    })
+
+    it.each([
+      ['a part', '<< /Kids [7 0 R 40 0 R] >>'],
+      ['a part of a part', '<< /Kids [7 0 R << /Kids [40 0 R] >>] >>'],
+      ['the parts of a part', '<< /Kids [7 0 R << /Kids 40 0 R >>] >>'],
+      ['the files of a part', '<< /Kids [7 0 R << /Names 40 0 R >>] >>'],
+      ['what a part holds', '<< /Kids [7 0 R << /Limits [(b) (b)] >>] >>'],
+      ['a part, which is a number instead,', '<< /Kids [7 0 R 5] >>']
+    ])(
+      'gives the other files and says one may be missing when %s is not there',
+      async (_n, root) => {
+        expect(await files(tree(root, node('a')))).toEqual({ ...LOST, files: [entry('a')] })
+      }
+    )
+
+    it('says so when a part has both files and parts, of which the library reads the parts', async () => {
+      const both = `<< /Kids [7 0 R] /Names [(b) ${fileSpec('b.txt', 6)}] >>`
+      expect(await files(tree(both, node('a')))).toEqual({ ...LOST, files: [entry('a')] })
+    })
+
+    it('says so when only one of two pages lacks a comment', async () => {
+      const sheet = (comments: string) =>
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Annots [${comments}] >>`
+      for (const sheets of [
+        ['40 0 R', ''],
+        ['', '40 0 R']
+      ]) {
+        const pdf = assemblePdf([
+          '<< /Type /Catalog /Pages 2 0 R >>',
+          '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>',
+          ...sheets.map(sheet)
+        ])
+        expect(await files(pdf), sheets.join('|')).toEqual(LOST)
+      }
+    })
+
+    it('says so when a part names no other part and the library skips its files', async () => {
+      const none = `<< /Kids null /Names [(b) ${fileSpec('b.txt', 6)}] >>`
+      expect(await files(tree(`<< /Kids [7 0 R ${none}] >>`, node('a')))).toEqual({
+        ...LOST,
+        files: [entry('a')]
+      })
+    })
+
+    it('says so when a file has a key and no entry', async () => {
+      const { files: listed, damaged } = await files(
+        tree(`<< /Names [(a) ${fileSpec('a.txt', 6)} (b)] >>`)
+      )
+      expect(listed[0]).toEqual(entry('a'))
+      expect(damaged).toBe(true)
+    })
+
+    it('says so when the whole list is not there', async () => {
+      expect(await files(tree('40 0 R'))).toEqual(LOST)
+      expect(await files(list('40 0 R'))).toEqual(LOST)
+    })
+
+    it("says so when a comment, or the list of a page's comments, is not there", async () => {
+      const page = (annotations: string) =>
+        makePdf({ pages, page: `/Annots ${annotations}`, objects: [pdfStream(NOTE)] })
+      const note = comment(fileSpec('a.txt', 6))
+      expect(await files(page(`[${note} 40 0 R]`))).toEqual({
+        ...LOST,
+        files: [{ ...entry('a'), page: 1 }]
+      })
+      expect(await files(page('40 0 R'))).toEqual(LOST)
+      expect(await files(page('null'))).toEqual(EMPTY)
+    })
+  })
+
   it('says when it met damage while it looked, and not for a comment it cannot draw', async () => {
     const looped = makePdf({
       pages,
@@ -289,13 +376,15 @@ ${first} ${fileSpec('invoice.pdf', 6)} ${second} ${fileSpec('payload.exe', 7)}] 
     expect(await files(makePdf({ pages, page: `/Annots [${note}]` }))).toEqual(EMPTY)
   })
 
-  it('prints nothing, and gives the console back', async () => {
+  it('prints nothing, and gives back the console and what it watches the lists with', async () => {
     const spies = (['warn', 'info'] as const).map((name) => vi.spyOn(console, name))
     const { warn, info } = console
+    const { defineProperty } = Object
     try {
       await files(makePdf({ pages: [flate('x', (bytes) => bytes.subarray(0, 3))] }))
       for (const spy of spies) expect(spy).not.toHaveBeenCalled()
       expect(console).toMatchObject({ warn, info })
+      expect(Object.defineProperty).toBe(defineProperty)
     } finally {
       for (const spy of spies) spy.mockRestore()
     }

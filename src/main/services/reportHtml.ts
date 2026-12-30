@@ -3157,9 +3157,9 @@ function hostOf(url: string): string {
  * ISO 8601 UTC, seconds precision — the canonical form for every timestamp.
  *
  * Both this and local() return HTML-safe output, including on the unparseable
- * path: capture timestamps originate from an upload payload, so an unparseable
- * value is attacker-controlled text that most call sites interpolate without
- * escaping. Callers must therefore NOT wrap these in esc().
+ * path: a Capture from a build before #931 can hold whatever time its upload
+ * sent, so an unparseable value is attacker-controlled text that most call
+ * sites interpolate without escaping. Callers must therefore NOT wrap these in esc().
  */
 function isoUtc(iso: string): string {
   const d = new Date(iso)

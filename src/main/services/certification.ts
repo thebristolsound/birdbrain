@@ -875,9 +875,9 @@ function sharedCaseFields(shared: ExportSharedCase): string {
 }
 
 /**
- * Returns HTML-safe output on both paths. Capture timestamps come from an
- * upload payload, so an unparseable value is attacker-controlled text that call
- * sites interpolate directly. Callers must therefore NOT wrap this in esc().
+ * Returns HTML-safe output on both paths. A Capture from a build before #931
+ * can hold whatever time its upload sent, so an unparseable value is
+ * attacker-controlled text that call sites interpolate directly. Callers must therefore NOT wrap this in esc().
  */
 function isoUtc(iso: string): string {
   const d = new Date(iso)

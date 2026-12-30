@@ -49,8 +49,8 @@ export interface CaptureUrlCandidate {
  * Deterministic when several captures share the canonical URL: the most
  * recent wins — the page state the operator saw last — with ties broken by
  * the lexicographically greater id. Recency compares parsed instants, not
- * strings: the wire schema leaves the timestamp unconstrained, so an offset
- * form like `2026-01-01T00:30:00+01:00` must not out-rank a later `Z`
+ * strings: before #931 the row kept whatever time the extension sent, so an
+ * offset form like `2026-01-01T00:30:00+01:00` must not out-rank a later `Z`
  * instant lexically. A timestamp that does not parse loses to one that does,
  * and two unparseable ones fall back to string order, so the answer is still
  * total and stable for any input.

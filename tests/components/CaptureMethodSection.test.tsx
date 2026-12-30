@@ -28,6 +28,7 @@ import {
   NOTHING_MISSING_WORDING as NOTHING_MISSING_TEXT,
   NOT_RECORDED_WORDING as NOT_RECORDED_TEXT,
   PDF_ABSENCE_WORDING,
+  SCREENSHOT_ABSENCE_WORDING,
   SCROLL_TO_LOAD_WORDING,
   TRANSACTION_RECORD_ABSENCE_WORDING,
   WITHHELD_WORDING as WITHHELD_TEXT
@@ -183,6 +184,13 @@ describe('captureMethodModel wording', () => {
       scrollLockLifted: false
     })
     expect(text).toBe(SCROLL_TO_LOAD_WORDING[outcome])
+  })
+
+  // #2380: only a `companion` Capture records the phase as not requested.
+  it('says a phase nobody asked for was not requested', () => {
+    expect(scrollToLoadText({ requested: false, ran: false, scrollLockLifted: false })).toBe(
+      'Not requested'
+    )
   })
 
   it("states each ending in the drawing's words", () => {
@@ -344,7 +352,7 @@ describe('captureMethodView', () => {
   )
 
   it.each(SCREENSHOT_ABSENCE_REASONS)(
-    'states a screenshot absent because %s without dimensions',
+    'words a screenshot absent because %s, without dimensions',
     (reason) => {
       const inventory = withInventory((i) => {
         i.screenshot = { present: false, reason }
@@ -356,7 +364,8 @@ describe('captureMethodView', () => {
       expect(factRows({ inventory }, false).find(({ key }) => key === 'screenshot')?.value).toEqual(
         {
           recorded: true,
-          text: 'Absent'
+          text: 'Absent',
+          detail: SCREENSHOT_ABSENCE_WORDING[reason]
         }
       )
     }

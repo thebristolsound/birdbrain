@@ -50,6 +50,7 @@ import type {
   WaybackRef
 } from '@shared/types'
 import { LAUNCHED_CAPTURE_METHODS } from '@shared/types'
+import type { SCREENSHOT_ABSENCE_REASONS } from '@shared/types'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 import type { TrustedTimeResult } from '@shared/verify'
@@ -146,6 +147,9 @@ export interface CaptureEngineFacts {
   // The entry, or for a Duplicate the entry it copies, was taken in a browser Birdbrain launched:
   // no Image Source Pinning ran, and the record keeps no body the browser returned as text.
   launchedBrowser?: true
+  // The same for one taken through the Companion (#2380): no Image Source Pinning ran, and no
+  // network recording did.
+  throughCompanion?: true
 }
 
 const LAUNCHED_METHODS: ReadonlySet<string> = new Set(LAUNCHED_CAPTURE_METHODS)
@@ -172,15 +176,17 @@ export interface CaptureEngineEntry {
   // The Persona label a `background` entry carries: Birdbrain rendered the page through that
   // Persona's session (#543).
   backgroundPersonaLabel?: string
+  // Set when the entry's own method is `companion` (#2380).
+  companion?: true
 }
 
 /**
  * The capture engine's fields per Capture, with a launched entry's method,
- * Persona label and passive rule and a background entry's Persona label, read
- * from the `capture` entries of the manifest snapshot a package is built from,
- * never from the `captures` row: its mirror columns are a cache that
- * Settings -> Database can edit (the plan's D9). Keyed by the id the entry
- * names, which is the chain id. An entry the strict schema refuses yields
+ * Persona label and passive rule, a background entry's Persona label and
+ * whether the method is `companion`, read from the `capture` entries of the
+ * manifest snapshot a package is built from, never from the `captures` row: its
+ * mirror columns are a cache that Settings -> Database can edit (the plan's
+ * D9). Keyed by the id the entry names, which is the chain id. An entry the strict schema refuses yields
  * nothing. This checks no hash or signature: `chainVerified` is the caller's
  * verdict on the chain the entries were read from, and
  * resolveExportCaptureEngine in export.ts reaches it by verifying that same
@@ -204,18 +210,16 @@ export function resolveCaptureEngineFacts(
     }
   }
   // A Duplicate signs its source's facts under its own method, so the source names the browser.
-  const takenInLaunchedBrowser = (captureId: string): boolean => {
+  const observingMethod = (captureId: string): string | undefined => {
     const seen = new Set<string>()
     let id: string | undefined = captureId
     while (id !== undefined && !seen.has(id)) {
       seen.add(id)
       const origin = origins.get(id)
-      if (origin?.method !== 'duplicate') {
-        return origin?.method !== undefined && LAUNCHED_METHODS.has(origin.method)
-      }
+      if (origin?.method !== 'duplicate') return origin?.method
       id = origin.duplicateOf
     }
-    return false
+    return undefined
   }
   for (const raw of entries) {
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
@@ -226,6 +230,7 @@ export function resolveCaptureEngineFacts(
       'launchedMethod' | 'launchedPersonaLabel' | 'passiveRule'
     > = {}
     let backgroundPersonaLabel: string | undefined
+    let companion = false
     if (parsed.success && parsed.data.type === 'capture') {
       const { inventory, scrollToLoad, transactionRecordHash, boundTls, boundTlsAbsent, pdfHash } =
         parsed.data
@@ -245,22 +250,58 @@ export function resolveCaptureEngineFacts(
         if (passiveRule !== undefined) launched.passiveRule = passiveRule
       } else if (method === 'background') {
         backgroundPersonaLabel = personaLabel
+      } else if (method === 'companion') {
+        companion = true
       }
     }
     const hasFacts = Object.keys(facts).length > 0
-    if (hasFacts && takenInLaunchedBrowser(raw.captureId)) facts.launchedBrowser = true
-    if (hasFacts || launched.launchedMethod !== undefined || backgroundPersonaLabel !== undefined) {
+    if (hasFacts) {
+      const method = observingMethod(raw.captureId)
+      if (method !== undefined && LAUNCHED_METHODS.has(method)) facts.launchedBrowser = true
+      if (method === 'companion') facts.throughCompanion = true
+    }
+    if (
+      hasFacts ||
+      companion ||
+      launched.launchedMethod !== undefined ||
+      backgroundPersonaLabel !== undefined
+    ) {
       byCaptureId.set(raw.captureId, {
         facts,
         chainVerified,
         ...launched,
-        ...(backgroundPersonaLabel !== undefined ? { backgroundPersonaLabel } : {})
+        ...(backgroundPersonaLabel !== undefined ? { backgroundPersonaLabel } : {}),
+        ...(companion ? { companion } : {})
       })
     } else {
       byCaptureId.delete(raw.captureId)
     }
   }
   return byCaptureId
+}
+
+// What the method means (the Companion design, D13), as report.html and certification.html print
+// it for a package `holdsCompanionCapture` names; VERIFY.md has its own paragraph in
+// verifyRunbook.ts.
+export const COMPANION_METHOD_SENTENCES =
+  "The method companion names a capture taken through the Birdbrain Companion in the Operator's " +
+  'own browser, after the page had loaded. Such a capture is operator-witnessed. It holds no ' +
+  'Transaction Record and no Bound TLS Details and records no HTTP status, and the page was not ' +
+  'sent through the Egress.'
+
+/**
+ * Whether a Capture in this export has the method `companion` in its signed entry, never in its
+ * row, which the Operator can edit. The three documents that say what the method means all ask
+ * this. A chain that did not verify changes nothing here, because the sentences define a method
+ * the exhibit prints anyway and quote nothing from the entry.
+ */
+export function holdsCompanionCapture(
+  data: Pick<ReportData, 'captures' | 'chainIdByCaptureId' | 'captureEngineByCaptureId'>
+): boolean {
+  return data.captures.some(
+    ({ id }) =>
+      data.captureEngineByCaptureId.get(data.chainIdByCaptureId.get(id) ?? id)?.companion === true
+  )
 }
 
 /**
@@ -1333,7 +1374,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   methodology: {
     id: 'methodology',
     title: 'Method of capture and preservation',
-    render: ({ options }) => `
+    render: ({ data, options }) => `
 <section class="sheet">
   <h2>Method of capture and preservation</h2>
   <div class="rule-medium"></div>
@@ -1344,7 +1385,13 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   Birdbrain rendered itself, or took in a browser it launched, can also hold a Transaction Record
   and, unless it was taken without a click, a PDF. Where the Manifest Entry carries an inventory and
   the Manifest chain verified, the exhibit prints what it records about the files taken, with its
-  reason for a Transaction Record or a PDF that was not.</p>
+  reason for a Transaction Record or a PDF that was not.</p>${
+    holdsCompanionCapture(data)
+      ? `
+  <p>${esc(COMPANION_METHOD_SENTENCES)} It can hold a PDF. Where its exhibit prints an inventory, a
+  screenshot that was not stored is listed there with the reason.</p>`
+      : ''
+  }
   <p>Each exhibit that has a Manifest Entry has its digest recorded there, with the entry index, the
   previous entry's hash and the hash of the entry itself. The exhibit says when it has none.
   Editing, removing or reordering a line breaks the chain at that point. Removing lines from the end
@@ -2122,6 +2169,11 @@ const INVENTORY_ABSENCE_TEXT: Record<InventoryAbsenceReason, string> = {
   'not-taken-passive': 'not taken: a capture taken without a click takes no PDF'
 }
 
+const SCREENSHOT_ABSENCE_TEXT: Record<(typeof SCREENSHOT_ABSENCE_REASONS)[number], string> = {
+  failed: INVENTORY_ABSENCE_TEXT.failed,
+  'turned-off': 'not taken: the setting for screenshots was off when this capture was taken'
+}
+
 const SCROLL_TO_LOAD_OUTCOME_TEXT: Record<ScrollToLoadOutcome, string> = {
   'nothing-to-scroll': 'it found nothing to scroll',
   'height-cap': 'it stopped when the page reached the height limit the phase scrolls to',
@@ -2154,10 +2206,13 @@ function captureEngineBlocks(engine: CaptureEngineEntry | undefined): string {
     boundTls,
     boundTlsAbsent,
     pdfHash,
-    launchedBrowser = false
+    launchedBrowser = false,
+    throughCompanion = false
   } = engine.facts
   return [
-    inventory ? inventoryBlock(inventory, transactionRecordHash, pdfHash, launchedBrowser) : '',
+    inventory
+      ? inventoryBlock(inventory, transactionRecordHash, pdfHash, launchedBrowser, throughCompanion)
+      : '',
     inventory?.transactionRecord.present
       ? transactionRecordBlock(inventory.transactionRecord, launchedBrowser)
       : '',
@@ -2180,14 +2235,21 @@ function inventoryBlock(
   inventory: CaptureInventory,
   transactionRecordHash: string | undefined,
   pdfHash: string | undefined,
-  launchedBrowser: boolean
+  launchedBrowser: boolean,
+  throughCompanion: boolean
 ): string {
   const { mhtml, screenshot, transactionRecord, pdf } = inventory
   const digest = (hash: string | undefined): string =>
     hash ? `; the entry anchors it by SHA-256 <span class="mono break">${esc(hash)}</span>` : ''
-  const pageArchive = launchedBrowser
+  // Pinning is for background renders only (ADR-0055).
+  const unpinned = launchedBrowser
+    ? 'in a browser Birdbrain launched'
+    : throughCompanion
+      ? 'through the Companion'
+      : undefined
+  const pageArchive = unpinned
     ? `<strong>Page archive (MHTML):</strong> taken. No Image Source Pinning runs for a capture
-    taken in a browser Birdbrain launched, so no image was pinned before the screenshot or the
+    taken ${unpinned}, so no image was pinned before the screenshot or the
     save; the entry's two pinning counts, ${mhtml.pinnedImages} and ${
       mhtml.pinnedImagesNotLoaded
     }, are not the result of a pin.`
@@ -2202,15 +2264,13 @@ function inventoryBlock(
     one shown from a <code>blob:</code> address were left as they were and are not counted.`
   const items = [
     pageArchive,
-    ...(screenshot.present
-      ? [
-          `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
+    screenshot.present
+      ? `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
     content area of ${screenshot.contentWidth} × ${screenshot.contentHeight} CSS pixels. Scaled
     down: ${yesNo(screenshot.scaled)}. Cut short of the content height: ${yesNo(
       screenshot.truncated
     )}. Trailing background trimmed: ${yesNo(screenshot.trimmed)}.`
-        ]
-      : []),
+      : `<strong>Screenshot:</strong> ${esc(SCREENSHOT_ABSENCE_TEXT[screenshot.reason])}.`,
     `<strong>Transaction Record:</strong> ${
       transactionRecord.present
         ? `taken${digest(transactionRecordHash)}.`
@@ -2218,7 +2278,9 @@ function inventoryBlock(
     }`,
     `<strong>PDF:</strong> ${
       pdf.present
-        ? `taken, printed after network collection stopped${digest(pdfHash)}.`
+        ? `taken, printed after ${
+            throughCompanion ? 'the other files were taken' : 'network collection stopped'
+          }${digest(pdfHash)}.`
         : `${esc(INVENTORY_ABSENCE_TEXT[pdf.reason])}.`
     }`
   ]
@@ -2303,7 +2365,14 @@ function transactionRecordBlock(
 }
 
 function scrollToLoadBlock(record: ScrollToLoadRecord): string {
-  const { ran, outcome, endHeight, scrollLockLifted } = record
+  const { requested, ran, outcome, endHeight, scrollLockLifted } = record
+  // Only a `companion` Capture records this (the Companion design, D9).
+  if (!requested) {
+    return `<div class="note">
+    <p class="note-title">Scroll-to-load</p>
+    <p>Not requested, so it did not run.</p>
+  </div>`
+  }
   const how = !ran
     ? 'Requested, and did not run.'
     : `Requested, and ran; ${

@@ -21,11 +21,12 @@ const render = (
   requiredSchemaVersion: number,
   readerSchemaVersion = MANIFEST_SCHEMA_VERSION,
   appVersion = '1.2.3-beta.4',
-  holdsPassiveCapture = false
+  holdsPassiveCapture = false,
+  holdsCompanionCapture?: boolean
 ): string =>
   buildVerifyRunbook(
     { requiredSchemaVersion, readerSchemaVersion, appVersion },
-    { holdsPassiveCapture }
+    { holdsPassiveCapture, holdsCompanionCapture }
   )
 
 // The runbook wraps prose at any space, so the assertions read it collapsed.
@@ -218,6 +219,41 @@ describe('buildVerifyRunbook on a package holding a launched-passive Capture', (
   // #599 criterion 1, as the design's "Capture Methods" section states it.
   it('calls the Capture witnessed only to say it never is', () => {
     expect(prose(holding).match(/[^ ]+ [^ ]*witness[^ ]*/gi)).toEqual(['never operator-witnessed.'])
+  })
+})
+
+// #2380, the Companion design's D13: as for a launched-passive Capture above.
+describe('buildVerifyRunbook on a package holding a companion Capture', () => {
+  const PARAGRAPH =
+    '**Captures taken through the Companion.** At least one capture entry this package encloses ' +
+    'has `method: "companion"`. The Operator took such a capture in their own browser, through ' +
+    'the Birdbrain Companion and after the page had loaded, so it is operator-witnessed. It holds ' +
+    'no Transaction Record and no Bound TLS Details, its entry records no HTTP status, and the ' +
+    'page was not sent through the Egress. When it has no screenshot, its ' +
+    '`inventory.screenshot.reason` says why: `"failed"` when Birdbrain tried to take one and ' +
+    'stored none, or `"turned-off"` when the setting for screenshots was off.'
+  const without = render(8, 8, '1.0.0', false)
+  const holding = render(8, 8, '1.0.0', false, true)
+
+  it('adds what the method means and nothing else, in Step 5 after the credentials paragraph', () => {
+    const start = holding.indexOf('**Captures taken through the Companion.**')
+    const end = holding.indexOf('\n\n', start)
+    expect(prose(holding.slice(start, end))).toBe(PARAGRAPH)
+    expect(start).toBeGreaterThan(holding.indexOf('**What the Transaction Record holds of'))
+    expect(end).toBeLessThan(holding.indexOf('**Exhibits of other kinds.**'))
+    expect(holding.slice(0, start) + holding.slice(end + 2)).toBe(without)
+  })
+
+  it('prints nothing about it in a package without one', () => {
+    expect(without).not.toMatch(/companion/i)
+    expect(render(8, 8, '1.0.0', false, false)).toBe(without)
+  })
+
+  it('stands after the paragraph on a launched-passive Capture in a package holding both', () => {
+    const both = render(8, 8, '1.0.0', true, true)
+    const passive = both.indexOf('**Captures taken without a click.**')
+    expect(passive).toBeGreaterThan(-1)
+    expect(both.indexOf('**Captures taken through the Companion.**')).toBeGreaterThan(passive)
   })
 })
 

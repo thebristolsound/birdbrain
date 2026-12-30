@@ -4,6 +4,7 @@ import { join } from 'path'
 import { signEntryHash } from '@main/services/signingKey'
 import { canonicalStringify } from '@shared/verify'
 import { packageHash } from '@shared/verify/packageHash'
+import { EvidencePackageSchema } from '@shared/schemas'
 import {
   PACKAGE_ROOT_FILES,
   TIMESTAMP_PACKAGE_DIRECTORY,
@@ -99,16 +100,26 @@ export function resignExportEntry(dir: string, change: Entry): void {
   writeFileSync(path, JSON.stringify({ ...body, entryHash, signature: signEntryHash(entryHash) }))
 }
 
+/** What Package Verification hashes of the index: the fields it reads of each row. */
+export function hashOfIndex(dir: string): string {
+  const index: unknown = JSON.parse(
+    readFileSync(join(dir, PACKAGE_ROOT_FILES.evidenceIndex), 'utf-8')
+  )
+  return packageHash(EvidencePackageSchema.parse(index).artifacts)
+}
+
+/** Signs the export entry again over the files the index now lists. */
+export function signFiles(dir: string): void {
+  resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+}
+
 /** Links the export entry to the manifest head as it now stands, and signs it again. */
 export function relinkExportEntry(dir: string): void {
   const head = readEntries(dir).at(-1)!
-  const { artifacts } = JSON.parse(
-    readFileSync(join(dir, PACKAGE_ROOT_FILES.evidenceIndex), 'utf-8')
-  ) as { artifacts: Parameters<typeof packageHash>[0] }
   resignExportEntry(dir, {
     index: (head.index as number) + 1,
     prevHash: head.entryHash,
-    packageHash: packageHash(artifacts)
+    packageHash: hashOfIndex(dir)
   })
 }
 

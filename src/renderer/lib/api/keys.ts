@@ -24,6 +24,10 @@ export const queryKeys = {
     ['captures', 'matchingSelectors', caseId] as const,
   captureCounts: ['captureCounts'] as const,
   captureFavorites: (caseId: string) => ['captures', 'favorites', caseId] as const,
+  // Prefixes over every query text. The field search is not under the first: its second element is
+  // 'fields', not the Case.
+  searchAll: (caseId: string) => ['search', caseId] as const,
+  fieldSearchAll: (caseId: string) => ['search', 'fields', caseId] as const,
   search: (caseId: string, query: string) => ['search', caseId, query] as const,
   fieldSearch: (caseId: string, query: string) => ['search', 'fields', caseId, query] as const,
   // Prefix over every tag read. A write to a tag itself (create, update, delete,

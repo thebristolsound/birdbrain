@@ -494,6 +494,18 @@ describe('release.yml publishes through publish.sh', () => {
     )
   })
 
+  // A long page can be stored incomplete under a green check, so until that is fixed the notes are
+  // the only thing that says so. Remove this case and the paragraph with the fix (#2896).
+  it('warns that a full-page screenshot of a very long page can be incomplete', () => {
+    const notes = job.slice(at('Compose release notes'), at('Export the bill of materials'))
+    const text = notes.replace(/\s+/g, ' ')
+    expect(text).toContain(
+      'The screenshot then has blank bands or a missing end, and the card still shows a green ' +
+        'check. Compare it with the page before you rely on it ' +
+        '([#2896](https://github.com/thebristolsound/birdbrain/issues/2896)).'
+    )
+  })
+
   // A pushed version tag is in the update feed before its files are uploaded, so the run
   // starts by hand and GitHub creates the tag when the draft is published (ADR-0047).
   it('starts by hand, and nothing in it pushes a tag', () => {

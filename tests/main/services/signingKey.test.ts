@@ -217,7 +217,7 @@ describe('signingKey: a key wrapped by the credential store (#588)', () => {
     expect(bytesOnDisk()).toEqual(before)
   })
 
-  const refused: Array<[string, OsKeyStore | null]> = [
+  const refused: Array<[string, OsKeyStore | null, string]> = [
     [
       'the store refuses',
       createOsKeyStore(
@@ -227,9 +227,14 @@ describe('signingKey: a key wrapped by the credential store (#588)', () => {
           }
         }),
         'linux'
-      )
+      ),
+      'temporarily unavailable'
     ],
-    ['only the fixed key is left', createOsKeyStore(fakeSafeStorage('v10'), 'linux')],
+    [
+      'only the fixed key is left',
+      createOsKeyStore(fakeSafeStorage('v10'), 'linux'),
+      'Error while decrypting the ciphertext'
+    ],
     [
       'the store gives nothing back',
       createOsKeyStore(
@@ -237,23 +242,28 @@ describe('signingKey: a key wrapped by the credential store (#588)', () => {
           decryptStringAsync: async () => ({ result: '', shouldReEncrypt: false })
         }),
         'linux'
-      )
+      ),
+      'the OS credential store gave back an empty key'
     ],
-    ['there is no store', null]
+    ['there is no store', null, 'there is no OS credential store']
   ]
 
-  it.each(refused)('keeps both files as they were when %s', async (_, keyStore) => {
-    await initSigningKey(dir, { keyStore: createOsKeyStore(fakeSafeStorage('v11'), 'linux') })
-    const before = bytesOnDisk()
-    resetSigningKey()
-    const confirmUnprotectedKey = vi.fn(() => true)
-    await expect(initSigningKey(dir, { confirmUnprotectedKey, keyStore })).rejects.toThrow(
-      /refusing to generate a new keypair/
-    )
-    expect(confirmUnprotectedKey).not.toHaveBeenCalled()
-    expect(() => signEntryHash(SAMPLE_HASH)).toThrow('Signing key not initialized')
-    expect(bytesOnDisk()).toEqual(before)
-  })
+  it.each(refused)(
+    'keeps both files as they were and says why when %s',
+    async (_, keyStore, reason) => {
+      await initSigningKey(dir, { keyStore: createOsKeyStore(fakeSafeStorage('v11'), 'linux') })
+      const before = bytesOnDisk()
+      resetSigningKey()
+      const confirmUnprotectedKey = vi.fn(() => true)
+      await expect(initSigningKey(dir, { confirmUnprotectedKey, keyStore })).rejects.toMatchObject({
+        message: expect.stringContaining('refusing to generate a new keypair'),
+        cause: { message: reason }
+      })
+      expect(confirmUnprotectedKey).not.toHaveBeenCalled()
+      expect(() => signEntryHash(SAMPLE_HASH)).toThrow('Signing key not initialized')
+      expect(bytesOnDisk()).toEqual(before)
+    }
+  )
 
   it('logs a request to encrypt the key again, and rewrites nothing', async () => {
     const storage = fakeSafeStorage('v11')
@@ -450,6 +460,15 @@ describe('signingKey: persistence', () => {
     writeFileSync(join(dir, 'signing-public-key.pem'), '-----BEGIN PUBLIC KEY-----\n')
 
     await expect(initSigningKey(dir)).rejects.toThrow(/refusing to generate a new keypair/)
+  })
+
+  it('fails closed when the private key file is empty', async () => {
+    await initSigningKey(dir, ACK)
+    resetSigningKey()
+    writeFileSync(join(dir, 'signing-key.pem'), '')
+
+    await expect(initSigningKey(dir, ACK)).rejects.toThrow(/refusing to generate a new keypair/)
+    expect(readFileSync(join(dir, 'signing-key.pem'), 'utf-8')).toBe('')
   })
 })
 

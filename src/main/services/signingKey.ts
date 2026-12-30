@@ -65,23 +65,22 @@ interface UnwrappedKey {
   shouldReEncrypt: boolean
 }
 
-// Null when the key is wrapped and the credential store does not give it back.
+// Rejects, with the reason, when the file gives no key: it is empty, or the
+// key is wrapped and the credential store does not give it back.
 async function unwrapPrivateKey(
   stored: string,
   keyStore: OsKeyStore | null
-): Promise<UnwrappedKey | null> {
+): Promise<UnwrappedKey> {
+  if (stored === '') throw new Error('the key file is empty')
   if (!stored.startsWith(WRAPPED_PREFIX)) {
     return { pem: stored, protection: 'plaintext', shouldReEncrypt: false }
   }
-  if (keyStore === null) return null
+  if (keyStore === null) throw new Error('there is no OS credential store')
   const encrypted = Buffer.from(stored.slice(WRAPPED_PREFIX.length), 'base64')
-  try {
-    const { result, shouldReEncrypt } = await keyStore.decrypt(encrypted)
-    const protection = keyStore.isProtected(encrypted) ? 'protected' : 'plaintext'
-    return { pem: result, protection, shouldReEncrypt }
-  } catch {
-    return null
-  }
+  const { result, shouldReEncrypt } = await keyStore.decrypt(encrypted)
+  if (result === '') throw new Error('the OS credential store gave back an empty key')
+  const protection = keyStore.isProtected(encrypted) ? 'protected' : 'plaintext'
+  return { pem: result, protection, shouldReEncrypt }
 }
 
 // Exported so a test can check the text: under vitest _dialog is always null,
@@ -175,8 +174,7 @@ export async function initSigningKey(
 
   if (existsSync(privPath) && existsSync(pubPath)) {
     const stored = readFileSync(privPath, 'utf-8')
-    const unwrapped = await unwrapPrivateKey(stored, keyStore)
-    if (!unwrapped?.pem) {
+    const unwrapped = await unwrapPrivateKey(stored, keyStore).catch((cause: unknown) => {
       // Fail closed: the keypair exists but the private key could not be
       // unwrapped (OS credential store unavailable). Regenerating here would
       // silently rotate the installation key and invalidate every previously
@@ -185,9 +183,10 @@ export async function initSigningKey(
         `Failed to unwrap installation signing key at ${privPath} ` +
           `(public key: ${pubPath}). The OS credential store may be ` +
           `unavailable; refusing to generate a new keypair to avoid silently ` +
-          `rotating the installation signing key.`
+          `rotating the installation signing key.`,
+        { cause }
       )
-    }
+    })
     // The file is left as it is: it still loads, and a rewrite that failed
     // part way would lose the key.
     if (unwrapped.shouldReEncrypt) logEvent('signingKey.re_encrypt_suggested')

@@ -80,7 +80,7 @@ const standInSignature = (entryHash: string): string =>
 
 const ANSWERS = {
   verifyRunbook: '42c0a1f4f0fb2d7065e96580ddc80a2b516962b65ffae046e8e15b001951d538',
-  report: 'fbc0cb140c4912d6283ccc12287fb50ab5efb5ed13019cb5416f8e65a024d0c7',
+  report: '6746e422c8b4a85a51bfb04b8c23ce6910325d3f5bd69563ec6ba44925fd45dc',
   certification: '0a2a757a5d7aa15caa69538e9b312d755b39a9d5f6199ec1ad3e181d58e040ff'
 }
 

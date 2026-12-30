@@ -23,10 +23,8 @@ interface SignalRowProps {
   onDuplicate: () => void
   /** Selectors only: put the pattern on the clipboard. */
   onCopyPattern: () => void
-  /** Selectors only: export an Evidence Package of the captures it matched. */
-  onExportCaptures: () => void
-  /** Selectors only: write this selector's matches out as CSV. */
-  onExportMatches: () => void
+  /** Selectors only: open the export dialog on this selector. */
+  onExport: () => void
   /** Tags only: narrow the captures list by this tag and go there (#918). */
   onFilterCaptures: () => void
   onDuplicateTag: () => void
@@ -75,8 +73,7 @@ export function SignalRow({
   onShowMatches,
   onDuplicate,
   onCopyPattern,
-  onExportCaptures,
-  onExportMatches,
+  onExport,
   onFilterCaptures,
   onDuplicateTag,
   onExportTag,
@@ -204,8 +201,7 @@ export function SignalRow({
           duplicate: onDuplicate,
           showMatches: onShowMatches,
           copyPattern: onCopyPattern,
-          exportCaptures: onExportCaptures,
-          exportMatches: onExportMatches,
+          openExport: onExport,
           remove: onDelete
         }
       }

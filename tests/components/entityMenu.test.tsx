@@ -22,7 +22,6 @@ import {
   type StagedMenuTarget,
   type MenuAction,
   type MenuEntry,
-  type MenuSubmenu,
   type NoteMenuTarget,
   type SelectorMenuTarget,
   type TagMenuTarget
@@ -83,8 +82,7 @@ const selectorTarget: SelectorMenuTarget = {
     duplicate: vi.fn(),
     showMatches: vi.fn(),
     copyPattern: vi.fn(),
-    exportCaptures: vi.fn(),
-    exportMatches: vi.fn(),
+    openExport: vi.fn(),
     remove: vi.fn()
   }
 }
@@ -117,12 +115,6 @@ function labels(entries: MenuEntry[]): string[] {
 function actionById(entries: MenuEntry[], id: string): MenuAction {
   const found = entries.find((entry) => entry.id === id)
   if (!found || isSubmenu(found)) throw new Error(`no action ${id}`)
-  return found
-}
-
-function submenuById(entries: MenuEntry[], id: string): MenuSubmenu {
-  const found = entries.find((entry) => entry.id === id)
-  if (!found || !isSubmenu(found)) throw new Error(`no submenu ${id}`)
   return found
 }
 
@@ -372,16 +364,9 @@ describe('note, selector and tag menus', () => {
     expect(selectorTarget.actions.duplicate).toHaveBeenCalledOnce()
   })
 
-  it('drills into an Evidence Package and the CSV, each running its own callback', () => {
-    const selectorExport = submenuById(selectorMenuEntries(selectorTarget), 'selector-export')
-    expect(selectorExport.drill).toBe(true)
-    expect(labels(selectorExport.items)).toEqual(['Evidence Package…', 'Export matches to CSV'])
-
-    actionById(selectorExport.items, 'selector-export-evidence').run()
-    expect(selectorTarget.actions.exportCaptures).toHaveBeenCalledOnce()
-    expect(selectorTarget.actions.exportMatches).not.toHaveBeenCalled()
-    actionById(selectorExport.items, 'selector-export-csv').run()
-    expect(selectorTarget.actions.exportMatches).toHaveBeenCalledOnce()
+  it('opens the export dialog from one selector row, with no list of its own', () => {
+    actionById(selectorMenuEntries(selectorTarget), 'selector-export').run()
+    expect(selectorTarget.actions.openExport).toHaveBeenCalledOnce()
   })
 
   it.each([
@@ -389,10 +374,9 @@ describe('note, selector and tag menus', () => {
     [0, true],
     // An unread count is not a count of zero (#683).
     [undefined, false]
-  ])('with a match count of %s, has both exports disabled: %s', (matchCount, disabled) => {
+  ])('with a match count of %s, has its export disabled: %s', (matchCount, disabled) => {
     const entries = selectorMenuEntries({ ...selectorTarget, matchCount })
-    const { items } = submenuById(entries, 'selector-export')
-    expect(items.map((item) => item.disabled)).toEqual([disabled, disabled])
+    expect(actionById(entries, 'selector-export').disabled).toBe(disabled)
   })
 
   it('marks only the tag colour the tag already has', () => {
@@ -427,9 +411,7 @@ describe('note, selector and tag menus', () => {
     expect(labels(tagExport.items)).toEqual(['Evidence Package…', 'Copy as markdown'])
     expect(tagExport.icon).toBe(ExportIcon)
     expect(evidence.icon).toBe(ExportIcon)
-    const selectorExport = submenuById(selectorMenuEntries(selectorTarget), 'selector-export')
-    expect(selectorExport.icon).toBe(ExportIcon)
-    expect(selectorExport.items.map((item) => item.icon)).toEqual([ExportIcon, ExportIcon])
+    expect(actionById(selectorMenuEntries(selectorTarget), 'selector-export').icon).toBe(ExportIcon)
   })
 
   it('runs the tag filter action from the first item', () => {

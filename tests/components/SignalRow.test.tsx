@@ -50,8 +50,7 @@ function renderRow(signal: Signal = selectorSignal, overrides: Record<string, un
     onShowMatches: vi.fn(),
     onDuplicate: vi.fn(),
     onCopyPattern: vi.fn(),
-    onExportCaptures: vi.fn(),
-    onExportMatches: vi.fn(),
+    onExport: vi.fn(),
     onFilterCaptures: vi.fn(),
     onDuplicateTag: vi.fn(),
     onExportTag: vi.fn(),
@@ -369,7 +368,7 @@ describe('SignalRow rendering', () => {
   })
 
   it('runs the selector actions the row cannot reach on its own', async () => {
-    const { onShowMatches, onExportCaptures, onExportMatches } = renderRow()
+    const { onShowMatches, onExport } = renderRow()
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
     await screen.findByRole('menu')
 
@@ -379,15 +378,7 @@ describe('SignalRow rendering', () => {
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
     await screen.findByRole('menu')
     fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
-    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-csv'))
-    expect(onExportMatches).toHaveBeenCalledOnce()
-    expect(onExportCaptures).not.toHaveBeenCalled()
-
-    fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
-    await screen.findByRole('menu')
-    fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
-    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-evidence'))
-    expect(onExportCaptures).toHaveBeenCalledOnce()
+    expect(onExport).toHaveBeenCalledOnce()
   })
 
   it('starts the inline rename from the menu, same as Enter does', async () => {
@@ -451,8 +442,7 @@ describe('SignalRow rendering', () => {
 
   // Ruling 3: the menu is an accelerator, so nothing may appear in it that the
   // app cannot reach another way. Backfill stays on the rail by the 2026-09-23
-  // ruling (#1549). Export… has inline routes: the rail's CSV button, and
-  // Filter in Captures, select all, Export for the Evidence Package (#830).
+  // ruling (#1549). Export… opens what the rail's button opens (#830).
   it('offers no action the app has no inline route for', async () => {
     renderRow()
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
@@ -490,13 +480,12 @@ describe('SignalRow with matches that were not read (#683)', () => {
     expect(strip.querySelectorAll('[data-covered]')).toHaveLength(0)
   })
 
-  it('leaves the match export enabled in the row menu', async () => {
-    const { onExportMatches } = renderRow({ ...selectorSignal, count: undefined })
+  it('leaves the export enabled in the row menu', async () => {
+    const { onExport } = renderRow({ ...selectorSignal, count: undefined })
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
 
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Export…' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /Export matches/ }))
 
-    await waitFor(() => expect(onExportMatches).toHaveBeenCalledOnce())
+    await waitFor(() => expect(onExport).toHaveBeenCalledOnce())
   })
 })

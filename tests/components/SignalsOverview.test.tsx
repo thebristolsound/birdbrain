@@ -31,12 +31,14 @@ vi.mock('@renderer/components/signals/SignalDetailRail', () => ({
     signal,
     failure,
     signalsRead,
-    matchFailure
+    matchFailure,
+    onExport
   }: {
     signal: { id: string; name: string } | null
     failure?: { what: string; onRetry: () => void } | null
     signalsRead?: boolean
     matchFailure?: { what: string } | null
+    onExport: (signal: unknown) => void
   }) => (
     <>
       <div
@@ -48,6 +50,7 @@ vi.mock('@renderer/components/signals/SignalDetailRail', () => ({
         {signal ? signal.name : 'empty'}
       </div>
       <button onClick={failure?.onRetry}>Retry in the rail</button>
+      <button onClick={() => onExport(signal)}>Export in the rail</button>
     </>
   )
 }))
@@ -58,12 +61,21 @@ vi.mock('@renderer/components/signals/AutoCaptureCard', () => ({
 vi.mock('@renderer/components/export/ExportDialog', () => ({
   ExportDialog: ({
     selectedCaptureIds,
+    selector,
+    startWithFiles,
     onClose
   }: {
     selectedCaptureIds?: string[]
+    selector?: { id: string; name: string }
+    startWithFiles?: boolean
     onClose: () => void
   }) => (
-    <div data-testid="scoped-export-dialog">
+    <div
+      data-testid="scoped-export-dialog"
+      data-scope={selectedCaptureIds ? 'captures' : 'case'}
+      data-selector={selector && `${selector.id} ${selector.name}`}
+      data-files={startWithFiles ?? false}
+    >
       {selectedCaptureIds?.join(',')}
       <button onClick={onClose}>Close scoped export</button>
     </div>
@@ -118,7 +130,6 @@ function install(overrides: Record<string, unknown> = {}) {
       create: vi.fn(async () => ({ ...selectors[0], id: 's3', pattern: 'new' })),
       update: vi.fn(async () => selectors[0]),
       delete: vi.fn(async () => true),
-      exportMatches: vi.fn(async () => ({ exported: true })),
       ...(overrides.selectors as object)
     },
     tags: {
@@ -371,27 +382,23 @@ describe('SignalsOverview', () => {
     expect(screen.queryByTestId('bulk-add-modal')).toBeNull()
   })
 
-  it('exports every match in the case from the card header', async () => {
-    const exportMatches = vi.fn(async () => ({ exported: true }))
-    install({ selectors: { exportMatches } })
+  it('opens the whole-Case export on its single files from the card header', async () => {
     renderScreen()
     await screen.findByTestId('signal-row-s1')
     // Disabled until the match counts land, so wait rather than click into a
-    // no-op and then wait for a call that can never arrive.
-    await waitFor(() =>
-      expect(screen.getByTestId('export-matches-btn')).toHaveProperty('disabled', false)
-    )
+    // no-op and then wait for a dialog that can never open.
+    const button = screen.getByTestId('export-matches-btn')
+    await waitFor(() => expect(button).toHaveProperty('disabled', false))
+    expect(button.textContent).toBe('Export…')
+    expect(button.querySelector(exportIconSelector())).not.toBeNull()
 
-    // The label says what the file holds and its type, under the one export icon.
-    expect(screen.getByTestId('export-matches-btn').textContent).toBe('Export all matches (CSV)')
-    expect(
-      screen.getByTestId('export-matches-btn').querySelector(exportIconSelector())
-    ).not.toBeNull()
+    fireEvent.click(button)
 
-    fireEvent.click(screen.getByTestId('export-matches-btn'))
-
-    // No selector id: this button is the case-wide export, unlike the rail's.
-    await waitFor(() => expect(exportMatches).toHaveBeenCalledWith('case-1', undefined))
+    const { dataset } = screen.getByTestId('scoped-export-dialog')
+    expect(dataset).toMatchObject({ scope: 'case', files: 'true' })
+    expect(dataset.selector).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Close scoped export' }))
+    expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
   })
 
   it('disables the case-wide export when nothing has matched', async () => {
@@ -605,38 +612,6 @@ describe('SignalsOverview row context menus', () => {
       to: '/cases/$caseId/captures',
       params: { caseId: 'case-1' }
     })
-  })
-
-  it('exports one selector’s matches from its row menu', async () => {
-    const exportMatches = vi.fn(async () => ({ exported: true }))
-    install({ selectors: { exportMatches } })
-    renderScreen()
-
-    fireEvent.contextMenu(await screen.findByTestId('signal-row-s1'))
-    await screen.findByRole('menu')
-    fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
-    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-csv'))
-
-    await waitFor(() => expect(exportMatches).toHaveBeenCalledWith('case-1', 's1'))
-    expect(notifyError).not.toHaveBeenCalled()
-  })
-
-  // The export is not a mutation, so the mutation cache's onError never sees
-  // it: without the toast a failed write looks exactly like a successful one.
-  it('tells the operator when a selector’s export fails', async () => {
-    const exportMatches = vi.fn(async () => {
-      throw new Error('no disk')
-    })
-    install({ selectors: { exportMatches } })
-    renderScreen()
-
-    fireEvent.contextMenu(await screen.findByTestId('signal-row-s1'))
-    await screen.findByRole('menu')
-    fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
-    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-csv'))
-
-    await waitFor(() => expect(notifyError).toHaveBeenCalled())
-    expect(String(notifyError.mock.calls[0][0])).toContain('export')
   })
 })
 
@@ -895,12 +870,11 @@ describe('SignalsOverview layout against the mock (#1549)', () => {
   })
 })
 
-describe('a Selector’s Evidence Package (#830)', () => {
-  async function exportEvidence() {
+describe('a Selector’s export (#830)', () => {
+  async function exportFromMenu() {
     fireEvent.contextMenu(await screen.findByTestId('signal-row-s1'))
     await screen.findByRole('menu')
     fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Evidence Package…' }))
   }
 
   it('exports every matched capture, past the coverage strip, and only this selector’s', async () => {
@@ -908,30 +882,44 @@ describe('a Selector’s Evidence Package (#830)', () => {
     const matchingCaptures = vi.fn().mockResolvedValue(ids)
     install({ selectors: { matchingCaptures } })
     renderScreen()
-    await exportEvidence()
+    await exportFromMenu()
     const dialog = await screen.findByTestId('scoped-export-dialog')
     expect(matchingCaptures).toHaveBeenCalledExactlyOnceWith('case-1', ['s1'])
     expect(dialog.textContent).toContain(ids.join(','))
+    expect(dialog.dataset).toMatchObject({ selector: 's1 Acme mentions', files: 'true' })
     fireEvent.click(screen.getByRole('button', { name: 'Close scoped export' }))
     expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
+  })
+
+  it('opens the same dialog from the rail', async () => {
+    install({ selectors: { matchingCaptures: vi.fn().mockResolvedValue(['c1']) } })
+    renderScreen()
+    await screen.findByTestId('signal-row-s1')
+    fireEvent.click(screen.getByRole('button', { name: 'Export in the rail' }))
+    const { dataset } = await screen.findByTestId('scoped-export-dialog')
+    expect(dataset).toMatchObject({
+      scope: 'captures',
+      selector: 's1 Acme mentions',
+      files: 'true'
+    })
   })
 
   it('reads the matches again on each export', async () => {
     const matchingCaptures = vi.fn().mockResolvedValueOnce(['c1']).mockResolvedValueOnce(['c2'])
     install({ selectors: { matchingCaptures } })
     renderScreen()
-    await exportEvidence()
+    await exportFromMenu()
     expect((await screen.findByTestId('scoped-export-dialog')).textContent).toContain('c1')
     fireEvent.click(screen.getByRole('button', { name: 'Close scoped export' }))
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-    await exportEvidence()
+    await exportFromMenu()
     expect((await screen.findByTestId('scoped-export-dialog')).textContent).toContain('c2')
   })
 
   it('says so, and opens no whole-case export, when the matches are gone', async () => {
     install({ selectors: { matchingCaptures: vi.fn().mockResolvedValue([]) } })
     renderScreen()
-    await exportEvidence()
+    await exportFromMenu()
     await waitFor(() =>
       expect(notifyInfo).toHaveBeenCalledWith('This selector has no matched captures in this case')
     )
@@ -942,7 +930,7 @@ describe('a Selector’s Evidence Package (#830)', () => {
     const cause = new Error('DB unavailable')
     install({ selectors: { matchingCaptures: vi.fn().mockRejectedValue(cause) } })
     renderScreen()
-    await exportEvidence()
+    await exportFromMenu()
     await waitFor(() =>
       expect(notifyError).toHaveBeenCalledWith("Couldn't export the selector's captures", { cause })
     )
@@ -959,7 +947,7 @@ describe('a Selector’s Evidence Package (#830)', () => {
       const matchingCaptures = vi.fn(() => new Promise<string[]>((resolve) => (answer = resolve)))
       install({ selectors: { matchingCaptures } })
       const { rerender } = renderScreen()
-      await exportEvidence()
+      await exportFromMenu()
       await waitFor(() => expect(matchingCaptures).toHaveBeenCalledOnce())
 
       routeParams.caseId = 'case-2'
@@ -1002,6 +990,9 @@ describe('tag menu additions', () => {
     expect(capturesWithAnyTag).toHaveBeenCalledWith('case-1', ['t1'])
     expect(dialog.textContent).toContain(ids.join(','))
     expect(dialog.textContent).not.toContain('cap-0,')
+    // A Tag has no single files to offer.
+    expect(dialog.dataset.selector).toBeUndefined()
+    expect(dialog.dataset.files).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'Close scoped export' }))
     expect(screen.queryByTestId('scoped-export-dialog')).toBeNull()
   })

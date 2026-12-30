@@ -3000,10 +3000,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
       async () => {
         ownerReplica()
         const { dir } = await exportPackage()
-        const indexPath = join(dir, 'evidence.json')
-        const index = JSON.parse(readFileSync(indexPath, 'utf-8'))
-        index.artifacts = index.artifacts.filter((a: { path: string }) => a.path !== peerChain)
-        writeFileSync(indexPath, JSON.stringify(index))
+        unindex(dir, peerChain)
         chmodSync(join(dir, peerChain), 0)
 
         try {

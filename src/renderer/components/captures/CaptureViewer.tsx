@@ -40,6 +40,7 @@ import {
 } from '@renderer/components/captures/annotation/AnnotationBanner'
 import { DeleteToast, useDeleteToast } from '@renderer/components/captures/annotation/DeleteToast'
 import { copyValue } from '@renderer/components/data/copy'
+import type { RedactionScope } from '@renderer/components/captures/annotation/redactionScope'
 import { SaveStatusChip } from '@renderer/components/captures/annotation/SaveStatusChip'
 import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
 import type { SaveFailure } from '@renderer/components/captures/annotation/saveFailure'
@@ -577,9 +578,9 @@ interface ScreenshotTabPanelProps {
   onStopAnnotating: () => void
   overlayVisible: boolean
   setOverlayVisible: (next: boolean) => void
-  // False on an image Exhibit, which the report does not print yet: the Redaction tool and the
-  // Preview report switch are left out (#2552).
-  redaction?: boolean
+  // Which export hides what a Redaction covers: on an image Exhibit, a Working Copy (#1195). The
+  // report does not print one yet, so there the Preview report switch is left out too (#2552).
+  redactionScope?: RedactionScope
   // The header's Back while annotating closes the Capture. On an image Exhibit it leaves the
   // editor as Done does, and waits as Done does while a save has failed (#2552).
   backLeaves?: boolean
@@ -603,7 +604,7 @@ export function ScreenshotTabPanel({
   overlayVisible,
   setOverlayVisible,
   layers = true,
-  redaction = true,
+  redactionScope = 'report',
   backLeaves = false,
   placeAtFit = false
 }: ScreenshotTabPanelProps) {
@@ -821,7 +822,7 @@ export function ScreenshotTabPanel({
     onDimmedTool: pointAtHidden,
     styleOpen,
     setStyleOpen,
-    redaction,
+    redactionScope,
     disabled: !loaded
   }
 
@@ -843,7 +844,7 @@ export function ScreenshotTabPanel({
             if (canEdit) editor.removeSelected()
           }}
           previewing={previewing}
-          onPreviewChange={redaction ? requestPreview : undefined}
+          onPreviewChange={redactionScope === 'report' ? requestPreview : undefined}
           canPreview={loaded}
           scale={zoomPan.scale}
           zoomIn={() => zoomBy(1.25)}
@@ -910,7 +911,7 @@ export function ScreenshotTabPanel({
                 zoomBy={zoomBy}
                 fit={fit}
                 oneToOne={oneToOne}
-                redaction={redaction}
+                redactionScope={redactionScope}
                 reveal={(x, y) => zoomPan.reveal(x, y, zoomMs)}
                 onReadOnly={readOnlyToast.show}
                 endPreview={() => setPreviewOn(false)}
@@ -943,6 +944,7 @@ export function ScreenshotTabPanel({
                         : undefined
                   }
                   selectedCount={editor.selectedIds.length}
+                  redactionScope={redactionScope}
                   docked={docked}
                   barHeight={barHeight}
                 />

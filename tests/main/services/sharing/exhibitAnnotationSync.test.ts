@@ -277,7 +277,8 @@ describe('annotations on image Exhibits between members (#2552)', () => {
         strokeWidth: 2
       },
       { kind: 'label', id: 's3', x: 1, y: 2, text: 'Gate <4>', color: '#ef4444', size: 'S' },
-      { kind: 'draw', id: 's4', points: [1, 3, 4, 0, 6, 8], stroke: '#a855f7', strokeWidth: 4 }
+      { kind: 'draw', id: 's4', points: [1, 3, 4, 0, 6, 8], stroke: '#a855f7', strokeWidth: 4 },
+      { kind: 'redact', id: 's5', x: 50, y: 60, w: 70, h: 80, mode: 'solid' }
     ]
     saveExhibitAnnotations({ captureId: exhibitId, shapes, imageWidth: 4032, imageHeight: 3024 })
     const first = upsertExhibitPin({ captureId: exhibitId, body: 'First' })

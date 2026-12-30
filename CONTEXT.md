@@ -270,8 +270,8 @@ _Avoid_: pin, star.
 
 **Annotation**:
 A mark on a Capture's screenshot or on an image Exhibit, such as a rectangle, arrow, highlight, text
-label, freehand stroke, Redaction or Pin. The image is never changed. An image Exhibit takes no
-Redaction until the report prints image Exhibits.
+label, freehand stroke, Redaction or Pin. The image is never changed. A Redaction on
+an image Exhibit is applied only in a Working Copy, because the report does not print image Exhibits.
 _Avoid_: markup, drawing, note.
 
 **Pin**:

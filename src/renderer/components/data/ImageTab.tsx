@@ -14,6 +14,10 @@ import { AnnotationBanner } from '@renderer/components/captures/annotation/Annot
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { readableShapes } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { overlayOwnsKeys } from '@renderer/components/captures/annotation/keyboardShortcuts'
+import {
+  imageRedactionScope,
+  type RedactionScope
+} from '@renderer/components/captures/annotation/redactionScope'
 import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 import {
   AnnotateButton,
@@ -119,6 +123,7 @@ function AnnotationLayer({
   scale: number
   panX: number
   panY: number
+  redactionScope: RedactionScope
 }) {
   const layer = useQuery(annotationsQueryOptions(exhibitId))
   const bundle = layer.data
@@ -351,6 +356,7 @@ function StoredImage({
             scale={scale}
             panX={left + panX}
             panY={panY}
+            redactionScope={imageRedactionScope(dataUrl)}
           />
         )}
         {shown && annotations && (
@@ -419,9 +425,9 @@ export function ImageTab({
 }
 
 /**
- * A Capture's editor on an image Exhibit (#2552), with the Redaction tool left out until the
- * report prints these images. It reads the stored file again, and leaves when the file no longer
- * reads as an image.
+ * A Capture's editor on an image Exhibit (#2552). A Working Copy applies its Redactions, and the
+ * report does not print these images yet (#1195). It reads the stored file again, and leaves when
+ * the file no longer reads as an image.
  */
 export function ImageExhibitEditor({
   caseId,
@@ -467,7 +473,7 @@ export function ImageExhibitEditor({
           overlayVisible={overlayVisible}
           setOverlayVisible={setOverlayVisible}
           layers={false}
-          redaction={false}
+          redactionScope={imageRedactionScope(data.dataUrl)}
           backLeaves
           placeAtFit
         />

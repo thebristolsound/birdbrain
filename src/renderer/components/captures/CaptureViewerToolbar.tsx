@@ -23,6 +23,10 @@ import type { AnnotationTool } from '@renderer/components/captures/annotation/us
 import type { ToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
 import { ANNOTATION_COLORS } from '@renderer/components/captures/annotation/toolColors'
 import { RedactionIcon } from '@renderer/components/captures/annotation/RedactionIcon'
+import {
+  REDACTION_TEXT,
+  type RedactionScope
+} from '@renderer/components/captures/annotation/redactionScope'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import { TOAST_OFFSET, TOAST_OFFSET_OVER_BAR } from '@renderer/components/ui/toaster'
 
@@ -94,7 +98,6 @@ export const DOCK_LABELS: Record<ToolbarPosition, string> = {
 interface ToolSpec {
   tool: AnnotationTool
   label: string
-  tooltip: string
   shortcut: string
   Icon: IconComponent
 }
@@ -103,10 +106,9 @@ function spec(
   tool: AnnotationTool,
   label: string,
   shortcut: string,
-  Icon: IconComponent,
-  tooltip = label
+  Icon: IconComponent
 ): ToolSpec {
-  return { tool, label, tooltip, shortcut, Icon }
+  return { tool, label, shortcut, Icon }
 }
 
 // In the design's order, one group per run between dividers.
@@ -120,11 +122,12 @@ const TOOL_GROUPS: ToolSpec[][] = [
     spec('draw', 'Free-draw', 'D', DrawIcon)
   ],
   [spec('pin', 'Pin', 'P', MapPin)],
-  [spec('redact', 'Redaction', 'X', RedactionIcon, 'Redaction: hidden in the report only')]
+  // Its tooltip names the export that hides what it covers (REDACTION_TEXT).
+  [spec('redact', 'Redaction', 'X', RedactionIcon)]
 ]
 
-// The hint above the bar names the active tool's gesture.
-export const TOOL_HINTS: Record<AnnotationTool, string> = {
+// The hint above the bar names the active tool's gesture. The Redaction's is in REDACTION_TEXT.
+export const TOOL_HINTS: Record<Exclude<AnnotationTool, 'redact'>, string> = {
   hand: 'Drag to pan',
   select: 'Click to select. Drag to move.',
   rect: 'Drag to draw. Shift for a square.',
@@ -132,8 +135,7 @@ export const TOOL_HINTS: Record<AnnotationTool, string> = {
   highlight: 'Drag across text',
   label: 'Click to place. Enter to finish.',
   draw: 'Drag to draw',
-  pin: 'Click to drop a pin',
-  redact: 'Drag over what the report should hide. The Capture keeps the original.'
+  pin: 'Click to drop a pin'
 }
 
 export const HIDDEN_HINT = 'Annotations hidden'
@@ -264,9 +266,8 @@ interface BarProps {
   onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
-  // False on an image Exhibit (#2552): the report does not print it yet, so the tool and its
-  // promise to hide are left out.
-  redaction?: boolean
+  // Which export hides what a Redaction covers, for the tool's tooltip.
+  redactionScope?: RedactionScope
   // Every tool, the style button and the eye dimmed, as while the stored annotations are loading;
   // the dock button still moves the tools.
   disabled?: boolean
@@ -346,26 +347,22 @@ function ToolbarContents({
   onDimmedTool,
   styleOpen,
   setStyleOpen,
-  redaction = true,
+  redactionScope = 'report',
   disabled: locked = false
 }: BarProps) {
   const reduce = useReduceMotion()
   const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
-  const groups = redaction
-    ? TOOL_GROUPS
-    : TOOL_GROUPS.map((group) => group.filter(({ tool: key }) => key !== 'redact')).filter(
-        (group) => group.length > 0
-      )
   const rail = position === 'rail'
   const side = rail ? 'right' : 'top'
   const next: ToolbarPosition = rail ? 'bar' : 'rail'
 
   return (
     <>
-      {groups.map((group, i) => (
+      {TOOL_GROUPS.map((group, i) => (
         <div key={group[0].tool} className={`flex items-center gap-0.5 ${rail ? 'flex-col' : ''}`}>
           {i > 0 && <Divider across={rail} />}
-          {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {
+          {group.map(({ tool: key, label, shortcut, Icon }) => {
+            const tooltip = key === 'redact' ? REDACTION_TEXT[redactionScope].tooltip : label
             const active = tool === key
             // The preview draws nothing: its drawing tools are off, not dimmed to point at the eye.
             const off = previewing && isDrawingTool(key)
@@ -655,7 +652,8 @@ export function ToolHint({
   docked,
   barHeight = BAR_ROW_HEIGHT,
   labelHint,
-  selectedCount = 0
+  selectedCount = 0,
+  redactionScope = 'report'
 }: {
   tool: AnnotationTool
   overlayVisible: boolean
@@ -666,7 +664,9 @@ export function ToolHint({
   barHeight?: number
   labelHint?: string
   selectedCount?: number
+  redactionScope?: RedactionScope
 }) {
+  const toolHint = tool === 'redact' ? REDACTION_TEXT[redactionScope].hint : TOOL_HINTS[tool]
   const reduce = useReduceMotion()
   const { toasts } = useSonner()
   if (drawing || toasts.length > 0) return null
@@ -675,7 +675,7 @@ export function ToolHint({
     ? HIDDEN_HINT
     : ownHidden
       ? OWN_HIDDEN_HINT
-      : (labelHint ?? (selectedCount > 1 ? selectionHint(selectedCount) : TOOL_HINTS[tool]))
+      : (labelHint ?? (selectedCount > 1 ? selectionHint(selectedCount) : toolHint))
   return (
     <motion.div
       className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
@@ -691,7 +691,7 @@ export function ToolHint({
         animate={{ opacity: 1, y: 0 }}
         exit={reduce ? undefined : { opacity: 0, y: 6 }}
         transition={reduce ? { duration: 0 } : { duration: 0.22, ease: RISE }}
-        className="flex h-[30px] items-center rounded-full border border-border bg-elevated px-3.5 text-xs text-text-secondary shadow-[var(--shadow-menu)]"
+        className="flex min-h-[30px] items-center rounded-[15px] border border-border bg-elevated px-3.5 py-1 text-center text-xs text-text-secondary shadow-[var(--shadow-menu)]"
       >
         {text}
       </motion.div>

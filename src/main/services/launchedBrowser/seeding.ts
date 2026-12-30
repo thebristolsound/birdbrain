@@ -9,7 +9,9 @@ import {
 import type { CdpResult, CookieParam } from '@main/services/launchedBrowser/commands'
 import {
   commandLineReader,
+  killRefused,
   switchesRefusal,
+  type KillProcess,
   type ReadCommandLine
 } from '@main/services/launchedBrowser/commandLine'
 import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
@@ -62,6 +64,8 @@ export interface SeedingDeps {
   buildArgs?: (input: LaunchArgsInput) => string[]
   // Reads the browser process's command line; null leaves it unchecked, as on Windows.
   readCommandLine?: ReadCommandLine | null
+  // Ends a refused browser whose launcher takes the kill; `process.kill` by default.
+  killProcess?: KillProcess
   openPersonaProfile?: (
     sessionDataPath: string,
     personaId: string,
@@ -141,6 +145,7 @@ export async function seedPersonaProfile(
     spawn = defaultSpawn,
     buildArgs = buildLaunchArgs,
     readCommandLine = commandLineReader(),
+    killProcess,
     openPersonaProfile: openPersona = openPersonaProfile,
     connect = createCdpClient
   } = deps
@@ -228,7 +233,9 @@ export async function seedPersonaProfile(
         readCommandLine
       })
       if (refusal) {
-        await closeRefused(client, exited, timeouts.closeMs)
+        await closeRefused(client, exited, timeouts.closeMs, () =>
+          killRefused(refusal, args, readCommandLine, killProcess)
+        )
         throw refusal
       }
     }

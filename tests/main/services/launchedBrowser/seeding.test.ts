@@ -291,6 +291,32 @@ describe('seedPersonaProfile', () => {
     expect(browser.methods()).not.toContain('Storage.setCookies')
   })
 
+  it('kills the browser process itself when it does not act on Browser.close', async () => {
+    // The spawned process is a launcher: the browser it started runs on past Browser.close.
+    const killed: Array<[number, string]> = []
+    const { browser, readPids, seeding } = start(
+      {
+        commandLine: (args) => ['--password-store=gnome-libsecret', ...args],
+        exitOnClose: false,
+        respond: ({ method }) =>
+          method === 'SystemInfo.getProcessInfo'
+            ? { result: { processInfo: [{ type: 'browser', id: 5151, cpuTime: 0 }] } }
+            : undefined
+      },
+      {
+        deps: {
+          timeouts: { closeMs: 20 },
+          killProcess: (pid, signal) => killed.push([pid, signal])
+        }
+      }
+    )
+    await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_SWITCHES_ADDED' })
+    expect(browser.methods().at(-1)).toBe('Browser.close')
+    expect(killed).toEqual([[5151, 'SIGKILL']])
+    // Read once for the check and again just before the kill.
+    expect(readPids).toEqual([5151, 5151])
+  })
+
   it('kills a refused browser that does not close', async () => {
     const { browser, seeding } = start(
       { commandLine: () => [], exitOnClose: false },

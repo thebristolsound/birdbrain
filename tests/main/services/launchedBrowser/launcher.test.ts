@@ -43,7 +43,8 @@ import {
   fakeBrowser,
   settle,
   targetInfo,
-  type FakeBrowserOptions
+  type FakeBrowserOptions,
+  type FakeBrowserProcess
 } from '../../../helpers/fakeLaunchedBrowser'
 import { buildSuiteLaunchArgs } from '../../../helpers/launchedBrowserSuite'
 
@@ -527,10 +528,54 @@ describe('launchBrowser: switches Birdbrain did not set', () => {
     expect(existsSync(profileDirOf(calls[0].args))).toBe(true)
   })
 
+  // The spawned process is a launcher: the browser it started runs on past Browser.close.
+  const LAUNCHED_AS_CHILD: FakeBrowserOptions = {
+    ...ADDED,
+    exitOnClose: false,
+    respond: ({ method }) =>
+      method === 'SystemInfo.getProcessInfo'
+        ? { result: { processInfo: [{ type: 'browser', id: 5151, cpuTime: 0 }] } }
+        : undefined
+  }
+
+  it('kills the browser process itself when it does not act on Browser.close', async () => {
+    const killed: Array<[number, string]> = []
+    const { browser, readPids, launching } = start({
+      options: LAUNCHED_AS_CHILD,
+      deps: {
+        timeouts: { closeMs: 20 },
+        killProcess: (pid, signal) => killed.push([pid, signal])
+      }
+    })
+    expect(codeOf(await launching.catch((err: unknown) => err))).toBe('BROWSER_SWITCHES_ADDED')
+    expect(browser.methods().at(-1)).toBe('Browser.close')
+    expect(killed).toEqual([[5151, 'SIGKILL']])
+    // Read once for the check and again just before the kill.
+    expect(readPids).toEqual([5151, 5151])
+  })
+
+  it('kills that browser too when the launch is cancelled while it closes', async () => {
+    const controller = new AbortController()
+    const killed: Array<[number, string]> = []
+    const { browser, launching } = start({
+      signal: controller.signal,
+      options: { ...LAUNCHED_AS_CHILD, exitOnKill: false },
+      deps: {
+        timeouts: { closeMs: 20, killMs: 20 },
+        killProcess: (pid, signal) => killed.push([pid, signal])
+      }
+    })
+    await settle()
+    expect(browser.methods().at(-1)).toBe('Browser.close')
+    controller.abort()
+    expect(codeOf(await launching.catch((err: unknown) => err))).toBe('BROWSER_LAUNCH_CANCELLED')
+    expect(killed).toEqual([[5151, 'SIGKILL']])
+  })
+
   it('kills a refused browser that does not close', async () => {
     const { browser, calls, launching } = start({
       options: { ...ADDED, exitOnClose: false },
-      deps: { timeouts: { closeMs: 20 } }
+      deps: { timeouts: { closeMs: 20 }, killProcess: () => {} }
     })
     expect(codeOf(await launching.catch((err: unknown) => err))).toBe('BROWSER_SWITCHES_ADDED')
     expect(browser.signals).toEqual(['SIGKILL'])
@@ -853,6 +898,84 @@ describe('launchBrowser: attaching', () => {
     )
     await settle()
     expect(failures).toEqual(['component'])
+  })
+
+  // A browser closed just after it opened takes its own extension worker with it, resume unanswered.
+  const CLOSES = (browser: FakeBrowserProcess): void => browser.exit(0)
+  const DETACHES = (browser: FakeBrowserProcess): void =>
+    browser.event('Target.detachedFromTarget', { sessionId: 'session-2', targetId: 'component' })
+
+  it.each<[string, string, (browser: FakeBrowserProcess) => void, boolean]>([
+    ['held during the checks', 'closes with the browser', CLOSES, true],
+    ['held during the checks', 'detaches', DETACHES, true],
+    ['opened after the checks', 'closes with the browser', CLOSES, false],
+    ['opened after the checks', 'detaches', DETACHES, false]
+  ])('does not report a worker %s that %s before it resumes', async (_when, _how, go, held) => {
+    const failures: string[] = []
+    const fake = fakeBrowser({
+      respond: ({ method }) => (method === 'Runtime.runIfWaitingForDebugger' ? 'silent' : undefined)
+    })
+    const attachWorker = async (): Promise<void> => {
+      fake.browser.attach(targetInfo('component', 'service_worker', 'chrome-extension://x/sw.js'))
+      await settle()
+    }
+    await launchBrowser(
+      {
+        browser: CHROME,
+        egress: DIRECT,
+        sessionDataPath: sessionData,
+        hooks: {
+          checkFirstTab: held ? attachWorker : undefined,
+          onTargetSetupFailed: ({ targetId }) => failures.push(targetId)
+        }
+      },
+      { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
+    )
+    if (!held) await attachWorker()
+    await settle()
+    expect(fake.browser.methods().at(-1)).toBe('Runtime.runIfWaitingForDebugger@session-2')
+    go(fake.browser)
+    await settle()
+    expect(failures).toEqual([])
+  })
+
+  // The pinned Chrome refuses a command for a session that has ended, as `respond` does here.
+  it.each<[string, TargetInfo, string]>([
+    ['worker', targetInfo('gone', 'service_worker', 'chrome-extension://x/sw.js'), ''],
+    ['tab', targetInfo('gone', 'page', ''), ''],
+    ['frame of the first tab', targetInfo('gone', 'iframe', 'https://a.test/'), 'session-1']
+  ])('neither resumes nor reports a held %s that detaches during the checks', async (...row) => {
+    const [, target, parentSessionId] = row
+    const failures: string[] = []
+    const fake = fakeBrowser({
+      respond: ({ method, sessionId }) =>
+        method === 'Runtime.runIfWaitingForDebugger' && sessionId === 'session-2'
+          ? { error: { message: 'Session with given id not found.' } }
+          : undefined
+    })
+    const checkFirstTab = async (): Promise<void> => {
+      fake.browser.attach(target, { parentSessionId })
+      fake.browser.attach(targetInfo('stays', 'page', ''))
+      await settle()
+      const detached = { sessionId: 'session-2', targetId: 'gone' }
+      fake.browser.event('Target.detachedFromTarget', detached, parentSessionId)
+      await settle()
+    }
+    await launchBrowser(
+      {
+        browser: CHROME,
+        egress: DIRECT,
+        sessionDataPath: sessionData,
+        hooks: { checkFirstTab, onTargetSetupFailed: ({ targetId }) => failures.push(targetId) }
+      },
+      { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
+    )
+    await settle()
+    expect(failures).toEqual([])
+    // The other held tab is still resumed.
+    expect(
+      fake.browser.methods().filter((name) => name.startsWith('Runtime.runIfWaitingForDebugger'))
+    ).toEqual(['Runtime.runIfWaitingForDebugger@session-3'])
   })
 })
 

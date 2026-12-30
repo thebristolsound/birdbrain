@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   commandLineReader,
+  killRefused,
   readProcCommandLine,
   switchesRefusal,
   type CommandLine
@@ -188,6 +189,70 @@ describe('switchesRefusal', () => {
   })
 })
 
+describe('killRefused', () => {
+  // The refusal for a browser process with an added switch, or with one of its own missing.
+  async function refusalFor(args: string[]): Promise<Error> {
+    const refusal = await switchesRefusal({
+      label: 'Chromium',
+      args: SET,
+      askProcesses: async () => [{ type: 'browser', id: PID, cpuTime: 0 }],
+      readCommandLine: () => ({ args })
+    })
+    if (!refusal) throw new Error('the browser was not refused')
+    return refusal
+  }
+
+  // What is killed when the process holds `now` as the kill comes.
+  function killedWith(refusal: Error, now: CommandLine | Error): Array<[number, string]> {
+    const killed: Array<[number, string]> = []
+    killRefused(
+      refusal,
+      SET,
+      () => {
+        if (now instanceof Error) throw now
+        return now
+      },
+      (pid, signal) => killed.push([pid, signal])
+    )
+    return killed
+  }
+
+  it.each(FORMS)(
+    "kills the process that still holds the spawn's arguments, %s",
+    async (_, line) => {
+      const args = ['--no-sandbox', ...SET]
+      expect(killedWith(await refusalFor(args), line(args))).toEqual([[PID, 'SIGKILL']])
+    }
+  )
+
+  it.each<[string, CommandLine | Error]>([
+    ['another program', { args: ['-c', 'sleep 60'] }],
+    [
+      "a browser on another launch's profile",
+      { args: ['--user-data-dir=/home/op/other', ...SET.slice(1)] }
+    ],
+    ['a process with no argument', { args: [] }],
+    ['a process it cannot read', new Error('ENOENT')]
+  ])('leaves alone %s that has the id by then', async (_, now) => {
+    expect(killedWith(await refusalFor(['--no-sandbox', ...SET]), now)).toEqual([])
+  })
+
+  it('kills nothing after a refusal that could not tell whose process it read', async () => {
+    const refusal = await refusalFor(SET.slice(1))
+    expect(refusal).toMatchObject({ code: 'BROWSER_SWITCHES_UNCHECKED' })
+    expect(killedWith(refusal, { args: SET })).toEqual([])
+  })
+
+  it('does not throw when the process goes before the signal reaches it', async () => {
+    const args = ['--no-sandbox', ...SET]
+    const refusal = await refusalFor(args)
+    const gone = (): never => {
+      throw new Error('kill ESRCH')
+    }
+    expect(() => killRefused(refusal, SET, () => ({ args }), gone)).not.toThrow()
+  })
+})
+
 describe('commandLineReader', () => {
   it('reads the command line on Linux alone', () => {
     expect(commandLineReader('linux')).toBe(readProcCommandLine)
@@ -255,6 +320,28 @@ describe.skipIf(process.platform !== 'linux')('readProcCommandLine', () => {
     const deadline = Date.now() + 5_000
     while (readFileSync(`/proc/${pid}/cmdline`, 'utf8') !== '' && Date.now() < deadline);
     expect(() => readProcCommandLine(pid)).toThrow('it is empty')
+  })
+
+  it('lets killRefused end the running process it read, and no other', async () => {
+    const args = ['-s', '--', '--name=two words']
+    const pid = await running([...args, '--added'])
+    const exited = new Promise((resolve) => child?.once('exit', (_, signal) => resolve(signal)))
+    const refusal = await switchesRefusal({
+      label: 'Chromium',
+      args,
+      askProcesses: async () => [{ type: 'browser', id: pid, cpuTime: 0 }],
+      readCommandLine: readProcCommandLine
+    })
+    expect(refusal).toMatchObject({ code: 'BROWSER_SWITCHES_ADDED' })
+    // Checked against another launch's arguments, no signal is sent. The process could still be
+    // read just after a wrong one, so the calls are what is checked.
+    const signalled: number[] = []
+    killRefused(refusal as Error, [...args, '--other'], readProcCommandLine, (id) =>
+      signalled.push(id)
+    )
+    expect(signalled).toEqual([])
+    killRefused(refusal as Error, args, readProcCommandLine)
+    expect(await exited).toBe('SIGKILL')
   })
 
   it('throws for a process that does not exist', () => {

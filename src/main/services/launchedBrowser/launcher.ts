@@ -22,7 +22,9 @@ import type { CdpEventMap, CdpResult, TargetInfo } from '@main/services/launched
 import {
   browserProcessIn,
   commandLineReader,
+  killRefused,
   switchesRefusal,
+  type KillProcess,
   type ReadCommandLine
 } from '@main/services/launchedBrowser/commandLine'
 import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
@@ -164,6 +166,8 @@ export interface LauncherDeps {
   buildArgs?: (input: LaunchArgsInput) => string[]
   // Reads the browser process's command line; null leaves it unchecked, as on Windows.
   readCommandLine?: ReadCommandLine | null
+  // Ends a refused browser whose launcher takes the kill; `process.kill` by default.
+  killProcess?: KillProcess
   createProfile?: (sessionDataPath: string, family: BrowserFamily) => SessionProfile
   removeProfile?: (sessionDataPath: string, profile: SessionProfile) => void
   openPersonaProfile?: (
@@ -227,15 +231,18 @@ export function within(promise: Promise<unknown>, ms: number): Promise<boolean> 
 }
 
 // Asks a refused browser to close, and waits for its connection and the spawned process to end. A
-// kill reaches only the spawned process, which leaves the browser running when that process is a
-// launcher that stayed as its parent.
+// kill of the spawned process leaves the browser running when that process is a launcher that
+// stayed as its parent, so `killBrowser` ends the browser process itself. Chrome for Testing 149
+// can need that when Browser.close reaches it before its first page, in pipe or port mode: it
+// answers, then runs on with no page, and ignores a second one.
 export async function closeRefused(
   client: CdpClient,
   processExited: Promise<unknown>,
-  closeMs: number
+  closeMs: number,
+  killBrowser: () => void
 ): Promise<void> {
   client.send('Browser.close', {}, { timeoutMs: closeMs }).catch(() => {})
-  await within(Promise.all([client.disconnected, processExited]), closeMs)
+  if (!(await within(Promise.all([client.disconnected, processExited]), closeMs))) killBrowser()
 }
 
 export function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
@@ -326,6 +333,7 @@ export async function launchBrowser(
     spawn = defaultSpawn,
     buildArgs = buildLaunchArgs,
     readCommandLine = commandLineReader(),
+    killProcess,
     createProfile = (path: string, family: BrowserFamily) => createSessionProfile(path, family),
     removeProfile = removeSessionProfile,
     openPersonaProfile: openPersona = openPersonaProfile,
@@ -544,7 +552,9 @@ export async function launchBrowser(
 
   // Closes the browser over its switches, and returns the error to throw.
   async function refuse(refusal: Error): Promise<Error> {
-    await closeRefused(client, processExited, timeouts.closeMs)
+    await closeRefused(client, processExited, timeouts.closeMs, () => {
+      if (readCommandLine) killRefused(refusal, args, readCommandLine, killProcess)
+    })
     return abandon(signal?.aborted ? cancelled() : refusal)
   }
 
@@ -628,6 +638,12 @@ export async function launchBrowser(
     hooks.onTargetSetupFailed?.(target, errorOf(error))
   }
 
+  // A target that went, alone or with the browser, before it answered its resume did not fail.
+  function reportUnresumed(target: TargetInfo, error: unknown): void {
+    const code = (error as { code?: unknown } | null)?.code
+    if (code !== 'CDP_SESSION_DETACHED' && code !== 'CDP_DISCONNECTED') reportFailure(target, error)
+  }
+
   // The setup is pipelined with the resume, so a target whose Network.enable or auto-attach
   // failed may already be browsing with no response events. The browser's target list says
   // whether it is still open; a list that cannot be read counts it as open (fail closed).
@@ -660,6 +676,13 @@ export async function launchBrowser(
     return session.send('Runtime.runIfWaitingForDebugger', {})
   }
 
+  // A held target that goes before the checks pass has nothing left to resume. A resume sent to its
+  // ended session is refused, which would read as a failed setup.
+  function dropHeld({ sessionId }: CdpEventMap['Target.detachedFromTarget']): void {
+    const index = held.findIndex(({ session }) => session.sessionId === sessionId)
+    if (index !== -1) held.splice(index, 1)
+  }
+
   // The setup of a recorded target, in the spec's order ("Attach before request", step 2):
   // `Network.enable`, `Network.setCacheDisabled` (D6), `Page.enable` on a page (the commit
   // signal), `Target.setAutoAttach`, then the resume, all written together so the resume never
@@ -685,6 +708,7 @@ export async function launchBrowser(
     hooks.onRecordedSession?.(session, target, { tabId, setup, firstTab: isFirstTab })
     if (attaches) {
       session.on('Target.attachedToTarget', (params) => onAttached(params, tabId))
+      session.on('Target.detachedFromTarget', dropHeld)
     }
     const enabled = session.send('Network.enable', NETWORK_LIMITS)
     const cacheDisabled = session.send('Network.setCacheDisabled', { cacheDisabled: true })
@@ -709,7 +733,7 @@ export async function launchBrowser(
     const recorded = ownerTab !== null ? RECORDED_UNDER_TAB.has(type) : type === 'page'
     if (!recorded) {
       resume(session, targetInfo, waitingForDebugger, false).catch((error) =>
-        reportFailure(targetInfo, error)
+        reportUnresumed(targetInfo, error)
       )
       return
     }
@@ -772,6 +796,7 @@ export async function launchBrowser(
   }
 
   client.on('Target.attachedToTarget', (params) => onAttached(params, null))
+  client.on('Target.detachedFromTarget', dropHeld)
   client.on('Target.targetCreated', trackTab)
   client.on('Target.targetInfoChanged', trackTab)
   client.on('Target.targetDestroyed', ({ targetId }) => {
@@ -839,7 +864,7 @@ export async function launchBrowser(
   for (const { session, target } of held.splice(0)) {
     session
       .send('Runtime.runIfWaitingForDebugger', {})
-      .catch((error) => reportFailure(target, error))
+      .catch((error) => reportUnresumed(target, error))
   }
 
   let refreshing = false

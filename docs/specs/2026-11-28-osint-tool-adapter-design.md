@@ -1,8 +1,9 @@
 # OSINT tool adapter
 
-**Status:** Accepted by the maintainer on 2026-11-28. Nothing is built and nothing is queued.
-[#2299](https://github.com/thebristolsound/birdbrain/issues/2299) tracks the first pull request
-and records the decisions.
+**Status:** Accepted by the maintainer on 2026-11-28. On 2026-12-30 the readings it describes were
+built, without the line about the Source Class.
+[#2299](https://github.com/thebristolsound/birdbrain/issues/2299) tracks the work and records the
+decisions.
 
 **Revised:** 2026-11-29 to answer the reviews of #2300. Earlier revisions checked both report
 formats against files the tools wrote and recorded the maintainer's acceptance. "Corrections

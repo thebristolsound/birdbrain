@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createServer, type AddressInfo } from 'net'
 import { readPdf } from '../index'
 import type { PdfReading } from '../types'
-import { assemblePdf, japaneseFont, makePdf, textPage } from '../../../../tests/helpers/makePdf'
+import {
+  assemblePdf,
+  flate,
+  japaneseFont,
+  makePdf,
+  textPage
+} from '../../../../tests/helpers/makePdf'
 
 const XMP =
   '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">' +
@@ -29,14 +35,16 @@ describe('readPdf', () => {
       pageCount: 2,
       pages: ['First page\nits second line', 'Second'],
       lastPageCut: false,
-      missingCharacterMaps: []
+      missingCharacterMaps: [],
+      repaired: false,
+      incompletePages: []
     })
   })
 
   it('gives the information dictionary as the file writes it, custom fields apart', async () => {
     const info = `/Title (Ledger) /Author () /CreationDate (D:20260102030405+01'00')
 /ModDate (last Tuesday) /Trapped /True
-/CaseRef (X-1) /Copies 12 /Draft false /Status /Final /PDFFormatVersion (9.9)`
+/CaseRef (X-1) /Copies 12 /Rate 1.50 /Draft false /Status /Final /PDFFormatVersion (9.9)`
     const { metadata, facts } = await reading(makePdf({ pages: [textPage('x')], info }))
     expect(metadata).toEqual({
       info: [
@@ -47,10 +55,14 @@ describe('readPdf', () => {
         { name: 'Trapped', value: '/True', custom: false },
         { name: 'CaseRef', value: 'X-1', custom: true },
         { name: 'Copies', value: '12', custom: true },
+        // By value: the reader is not told how the file writes it.
+        { name: 'Rate', value: '1.5', custom: true },
         { name: 'Draft', value: 'false', custom: true },
         { name: 'Status', value: '/Final', custom: true },
         { name: 'PDFFormatVersion', value: '9.9', custom: true }
       ],
+      fieldsLeftOut: false,
+      language: null,
       xmp: null,
       cut: false
     })
@@ -58,15 +70,37 @@ describe('readPdf', () => {
     expect(facts?.pdfVersion).toBe('1.7')
   })
 
-  it('gives the XMP packet unchanged, and the facts it worked out', async () => {
+  it('says that it left out a field whose value is of a kind it does not take', async () => {
+    const left = '/Title 12 /Author /Bob /Trapped true /ModDate 5'
+    for (const info of [left, '/Parts [1 2]']) {
+      const { metadata } = await reading(makePdf({ pages: [textPage('x')], info }))
+      expect(metadata, info).toMatchObject({ info: [], fieldsLeftOut: true })
+    }
+  })
+
+  // Nothing tells it apart from a file with no packet, so the Data screen says that one may be there.
+  it.each([
+    ['in UTF-16', Buffer.from('\ufeff<a>b</a>', 'utf16le').toString('latin1')],
+    ['with a byte that is not UTF-8', '<a>\xe9</a>']
+  ])('gives no XMP for a packet %s', async (_name, xmp) => {
+    const { metadata } = await reading(makePdf({ pages: [textPage('x')], xmp }))
+    expect(metadata?.xmp).toBeNull()
+  })
+
+  it('gives the XMP packet and the language the file states, and the facts it worked out', async () => {
     const catalog = '/Lang (en-GB) /AcroForm << /Fields [(a field)] /SigFlags 1 >>'
     const { metadata, facts } = await reading(
       makePdf({ pages: [textPage('x')], xmp: XMP, catalog })
     )
-    expect(metadata).toEqual({ info: [], xmp: XMP, cut: false })
+    expect(metadata).toEqual({
+      info: [],
+      fieldsLeftOut: false,
+      language: 'en-GB',
+      xmp: XMP,
+      cut: false
+    })
     expect(facts).toEqual({
       pdfVersion: '1.7',
-      language: 'en-GB',
       encryption: null,
       linearized: false,
       form: true,
@@ -95,7 +129,110 @@ describe('readPdf', () => {
     const drawing = '0 0 100 100 re f'
     expect(await reading(makePdf({ pages: [drawing, drawing] }))).toMatchObject({
       pages: ['', ''],
-      missingCharacterMaps: []
+      missingCharacterMaps: [],
+      incompletePages: []
+    })
+  })
+
+  // The Data screen says both, above the text.
+  it('leaves out text in annotations and outside the visible area, and reports neither', async () => {
+    const outside = 'BT /F1 12 Tf 72 100 Td (Cropped away) Tj ET'
+    const pdf = makePdf({
+      pages: [`${textPage('Shown')} ${outside}`],
+      page: `/CropBox [0 400 612 792] /Annots [<< /Type /Annot /Subtype /FreeText
+/Rect [72 500 300 520] /DA (/F1 12 Tf 0 g) /Contents (PAID IN FULL) >>]`
+    })
+    expect(await reading(pdf)).toMatchObject({ pages: ['Shown'], incompletePages: [] })
+  })
+
+  describe('damage', () => {
+    const lines = Array.from({ length: 45 }, (_, n) => `Entry ${n}: ${(n * 7919) % 1000}`)
+    const content = textPage(...lines)
+    const headless = flate(content, (bytes) => bytes.fill(0, 0, 2))
+
+    it('reports none for a compressed page that is whole', async () => {
+      expect(await reading(makePdf({ pages: [flate(content)] }))).toMatchObject({
+        pages: [lines.join('\n')],
+        repaired: false,
+        incompletePages: []
+      })
+    })
+
+    // pdf.js gives what it has of such a page, as if it were all of it.
+    it.each([
+      ['overwritten from the middle', flate(content, (bytes) => bytes.fill(0xff, 150))],
+      ['cut short', flate(content, (bytes) => bytes.subarray(0, bytes.length / 2))],
+      ['without its header', headless],
+      ['in a filter it does not know', { data: '(x)', entries: '/Filter /Unknown' }],
+      ['of bytes that are no content', '\x01\x02 ((( ']
+    ])('names a page whose content stream is %s', async (_name, broken) => {
+      const { pages, incompletePages } = await reading(
+        makePdf({ pages: [textPage('Whole'), broken, textPage('Also whole')] })
+      )
+      expect(pages).toHaveLength(3)
+      expect([pages[0], pages[2]]).toEqual(['Whole', 'Also whole'])
+      expect(pages[1]!.length).toBeLessThan(lines.join('\n').length)
+      expect(incompletePages).toEqual([2])
+    })
+
+    it.each([
+      [
+        'without descendants',
+        '<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H >>'
+      ],
+      ['that names a character map nobody knows', japaneseFont('NoSuchMap-H')]
+    ])('names a page set in a font %s', async (_name, font) => {
+      expect(await reading(makePdf({ pages: [showsJapanese], font }))).toMatchObject({
+        pages: [''],
+        missingCharacterMaps: [],
+        incompletePages: [1]
+      })
+    })
+
+    it('does not pass the damage of a page it cannot read on to the next one', async () => {
+      const unreadable = { data: ')', entries: '/Filter /Unknown' }
+      expect(await reading(makePdf({ pages: [unreadable, textPage('x')] }))).toMatchObject({
+        pages: [null, 'x'],
+        incompletePages: []
+      })
+    })
+
+    it('says that it rebuilt the index of a file whose own is wrong', async () => {
+      const pdf = makePdf({ pages: [textPage('x')] }).toString('latin1')
+      const moved = Buffer.from(pdf.replace(/startxref\n\d+/, 'startxref\n5'), 'latin1')
+      expect(await reading(moved)).toMatchObject({
+        pages: ['x'],
+        repaired: true,
+        incompletePages: []
+      })
+    })
+
+    // Why the Data screen says that damage can go unnoticed.
+    it('does not notice a content stream the file lacks', async () => {
+      const pdf = makePdf({ pages: [textPage('x')] }).toString('latin1')
+      const lacking = Buffer.from(pdf.replace(/\/Contents \d /, '/Contents 9 '), 'latin1')
+      expect(await reading(lacking)).toMatchObject({
+        pages: [''],
+        repaired: false,
+        incompletePages: []
+      })
+    })
+
+    it('prints nothing, gives the console back, and keeps reads made at once apart', async () => {
+      const warn = vi.spyOn(console, 'warn')
+      try {
+        const spied = console.warn
+        const [broken, whole] = await Promise.all([
+          reading(makePdf({ pages: [headless] })),
+          reading(makePdf({ pages: [textPage('x')] }))
+        ])
+        expect(broken.incompletePages).toEqual([1])
+        expect(whole.incompletePages).toEqual([])
+        expect(warn).not.toHaveBeenCalled()
+        expect(console.warn).toBe(spied)
+      } finally {
+        warn.mockRestore()
+      }
     })
   })
 
@@ -111,14 +248,19 @@ describe('readPdf', () => {
     })
     expect(await reading(pdf)).toMatchObject({
       pages: ['', 'Latin text'],
-      missingCharacterMaps: [missing]
+      missingCharacterMaps: [missing],
+      incompletePages: []
     })
   })
 
   it('reads a font whose file it does not carry, and names no character map for it', async () => {
     const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>'
     const pdf = makePdf({ pages: ['BT /F2 12 Tf 72 700 Td (abc) Tj ET'], font })
-    expect(await reading(pdf)).toMatchObject({ pages: ['αβχ'], missingCharacterMaps: [] })
+    expect(await reading(pdf)).toMatchObject({
+      pages: ['αβχ'],
+      missingCharacterMaps: [],
+      incompletePages: []
+    })
   })
 
   it('says when a password is needed', async () => {
@@ -186,9 +328,24 @@ describe('readPdf', () => {
     const { metadata } = await reading(pdf, { maxMetadata: 8 })
     expect(metadata).toEqual({
       info: [{ name: 'Title', value: 'Led', custom: false }],
+      fieldsLeftOut: false,
+      language: null,
       xmp: '',
       cut: true
     })
+  })
+
+  // A hundred thousand empty fields hold few characters, and each is a row to lay out.
+  it('stops at the field limit, and says it is cut', async () => {
+    const info = Array.from({ length: 1_001 }, (_, n) => `/F${n} ()`)
+    const fields = async (entries: string[]) =>
+      (await reading(makePdf({ pages: [textPage('x')], info: entries.join(' ') }))).metadata!
+    const over = await fields(info)
+    expect(over.info).toHaveLength(1_000)
+    expect(over.cut).toBe(true)
+    const at = await fields(info.slice(1))
+    expect(at.info).toHaveLength(1_000)
+    expect(at.cut).toBe(false)
   })
 
   it('requests nothing the file names, and runs none of its scripts', async () => {

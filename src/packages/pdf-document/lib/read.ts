@@ -5,13 +5,28 @@ export interface PdfLimits {
   maxPages: number
   /** Characters of page text, over all pages. */
   maxText: number
-  /** Characters of metadata: every information dictionary value and the XMP packet together. */
+  /** Fields of the information dictionary. */
+  maxFields: number
+  /** Characters of metadata: every information dictionary field and the XMP packet together. */
   maxMetadata: number
 }
 
 // A small file can hold pages and text without end, and every character of a reading is sent
 // between processes and shown.
-const LIMITS: PdfLimits = { maxPages: 5_000, maxText: 5_000_000, maxMetadata: 1_000_000 }
+const LIMITS: PdfLimits = {
+  maxPages: 5_000,
+  maxText: 5_000_000,
+  maxFields: 1_000,
+  maxMetadata: 1_000_000
+}
+
+// Warnings that cost no text: a fault in a TrueType font's hinting program, a file NoFiles
+// below refused, whose loss it records itself, and pdf.js starting without a worker. Any other
+// one counts as damage, so a warning a later version adds is shown and not lost.
+const HARMLESS =
+  /^Warning: (?:TT: |(?:loadFont - translateFont failed: ")?UnknownErrorException: \S+ is not carried|Setting up fake worker)/
+
+const FIELD_LEFT_OUT = /^Warning: Bad value, for .* in Info: /s
 
 type PdfDocument = Awaited<ReturnType<typeof getDocumentProxy>>
 
@@ -49,10 +64,12 @@ function written(value: unknown): string {
   return String(value)
 }
 
+type ReadMeta = { metadata: Omit<PdfMetadata, 'fieldsLeftOut'>; facts: PdfFacts }
+
 async function readMeta(
   pdf: PdfDocument,
-  maxMetadata: number
-): Promise<{ metadata: PdfMetadata; facts: PdfFacts } | null> {
+  { maxFields, maxMetadata }: PdfLimits
+): Promise<ReadMeta | null> {
   try {
     const { info: read, metadata: packet } = await getMeta(pdf)
     const info: Record<string, unknown> = { ...read }
@@ -66,17 +83,19 @@ async function readMeta(
       ...Array.from(custom, ([name, value]) => [name, value, true] as [string, unknown, boolean])
     ]
     const fields: PdfInfoField[] = []
-    for (const [name, value, isCustom] of present) {
+    for (const [name, value, isCustom] of present.slice(0, maxFields)) {
       if (room.wasCut()) break
       fields.push({ name: room.take(name), value: room.take(written(value)), custom: isCustom })
     }
-    const xmp = packet === null ? null : room.take(packet.getRaw())
     const text = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+    const stated = text(info.Language)
+    const language = stated && room.take(stated)
+    const xmp = packet === null ? null : room.take(packet.getRaw())
+    const cut = room.wasCut() || present.length > maxFields
     return {
-      metadata: { info: fields, xmp, cut: room.wasCut() },
+      metadata: { info: fields, language, xmp, cut },
       facts: {
         pdfVersion: text(info.PDFFormatVersion),
-        language: text(info.Language),
         encryption: text(info.EncryptFilterName),
         linearized: info.IsLinearized === true,
         form: info.IsAcroFormPresent === true,
@@ -90,65 +109,98 @@ async function readMeta(
   }
 }
 
+// The reads take turns: pdf.js reports damage only on the console, which all of them share.
+let lastRead: Promise<unknown> = Promise.resolve()
+
 /**
  * Reads a PDF's text by page and its metadata. Nothing in the file runs and nothing is fetched:
  * the library is given bytes, no address to load from, and never the code that runs a PDF's
- * scripts. It takes over the bytes, so hash them first.
+ * scripts. It takes over the bytes, so hash them first. The text is what lies in each page's
+ * visible area, without annotations. `console.warn` prints nothing until the read is done.
  */
-export async function readPdf(
-  bytes: Uint8Array,
-  limits: Partial<PdfLimits> = {}
-): Promise<PdfResult> {
-  const { maxPages, maxText, maxMetadata } = { ...LIMITS, ...limits }
+export function readPdf(bytes: Uint8Array, limits: Partial<PdfLimits> = {}): Promise<PdfResult> {
+  const read = lastRead.then(() => readAlone(bytes, { ...LIMITS, ...limits }))
+  lastRead = read.catch(() => undefined)
+  return read
+}
+
+async function readAlone(bytes: Uint8Array, limits: PdfLimits): Promise<PdfResult> {
   // Apart from the open below, so that a library that does not load is a fault, not a damaged file.
   await getResolvedPDFJS()
 
+  // pdf.js goes on past damage and returns what it has, with nothing but a console warning to say
+  // so. The warnings hold text from the file, so none is printed.
+  let damage = false
+  let fieldsLeftOut = false
+  const { warn } = console
+  console.warn = (message: unknown) => {
+    const warning = String(message)
+    if (FIELD_LEFT_OUT.test(warning)) fieldsLeftOut = true
+    else if (!HARMLESS.test(warning)) damage = true
+  }
+  const damageSince = (): boolean => {
+    const found = damage
+    damage = false
+    return found
+  }
+
   const missingCharacterMaps = new Set<string>()
   // pdf.js asks this for each file it does not carry. A character map it goes without leaves the
-  // text of that font out, with nothing but a console warning to say so.
+  // text of that font out.
   class NoFiles {
     fetch({ kind, filename }: { kind: string; filename: string }): Promise<never> {
       if (kind === 'cMapUrl') missingCharacterMaps.add(filename.replace(/\.bcmap$/, ''))
+      // HARMLESS knows these words.
       return Promise.reject(new Error(`${filename} is not carried`))
     }
   }
 
-  let pdf: PdfDocument
+  let pdf: PdfDocument | null = null
   try {
-    pdf = await getDocumentProxy(bytes, {
-      BinaryDataFactory: NoFiles,
-      useWorkerFetch: false,
-      // The console would otherwise get text from the file.
-      verbosity: 0
-    })
-  } catch (err) {
-    return { status: (err as Error).name === 'PasswordException' ? 'password' : 'damaged' }
-  }
-
-  try {
+    try {
+      pdf = await getDocumentProxy(bytes, {
+        BinaryDataFactory: NoFiles,
+        useWorkerFetch: false,
+        // Warnings, and nothing below them.
+        verbosity: 1
+      })
+    } catch (err) {
+      return { status: (err as Error).name === 'PasswordException' ? 'password' : 'damaged' }
+    }
     const pageCount = pdf.numPages
     if (pageCount === 0) return { status: 'damaged' }
-    const room = allowance(maxText)
+    const repaired = damageSince()
+    const room = allowance(limits.maxText)
     const pages: (string | null)[] = []
-    while (pages.length < Math.min(pageCount, maxPages) && !room.wasCut()) {
+    const incompletePages: number[] = []
+    while (pages.length < Math.min(pageCount, limits.maxPages) && !room.wasCut()) {
+      const number = pages.length + 1
       try {
-        const { text } = await extractText(pdf, { pages: [pages.length + 1] })
+        const { text } = await extractText(pdf, { pages: [number] })
         pages.push(room.take(text[0]))
+        if (damageSince()) incompletePages.push(number)
       } catch {
+        damageSince()
         pages.push(null)
       }
     }
-    const meta = await readMeta(pdf, maxMetadata)
+    const meta = await readMeta(pdf, limits)
     return {
       status: 'read',
       pageCount,
       pages,
       lastPageCut: room.wasCut(),
       missingCharacterMaps: [...missingCharacterMaps],
-      metadata: meta?.metadata ?? null,
+      repaired,
+      incompletePages,
+      metadata: meta && { ...meta.metadata, fieldsLeftOut },
       facts: meta?.facts ?? null
     }
   } finally {
-    await pdf.loadingTask.destroy()
+    try {
+      await pdf?.loadingTask.destroy()
+    } finally {
+      console.warn = warn
+    }
   }
 }

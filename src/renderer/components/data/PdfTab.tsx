@@ -9,7 +9,8 @@ import {
   factRows,
   hasNoText,
   readingNotices,
-  refusalSentence
+  refusalSentence,
+  TEXT_SCOPE
 } from '@renderer/components/data/pdfModel'
 import type { PdfMetadata, PdfReading } from '../../../packages/pdf-document/types'
 
@@ -51,15 +52,15 @@ function Page({ number, of, text }: { number: number; of: number; text: string |
 
 function Stated({ metadata }: { metadata: PdfMetadata | null }) {
   if (metadata === null) return <Caption>The metadata could not be read.</Caption>
-  const { info, xmp } = metadata
+  const { info, language, xmp } = metadata
   return (
     <>
       <Caption>
-        The file says this of itself, and whoever made or edited it could write anything. Values
-        that are not text, numbers, names, or true or false are left out.
+        The file says this of itself, and whoever made or edited it could write anything. Text is
+        shown as written, and a number by its value.
       </Caption>
-      {info.length === 0 ? (
-        <p className="text-xs text-text-muted">The file states no properties.</p>
+      {info.length === 0 && language === null ? (
+        <p className="text-xs text-text-muted">No properties were read.</p>
       ) : (
         <Rows>
           {info.map(({ name, value, custom }) => (
@@ -77,11 +78,21 @@ function Stated({ metadata }: { metadata: PdfMetadata | null }) {
               </dd>
             </div>
           ))}
+          {language !== null && (
+            <div className="contents">
+              <dt className="text-text-faint">Document language</dt>
+              <dd className={VALUE}>{language}</dd>
+            </div>
+          )}
         </Rows>
       )}
-      {xmp !== null && (
+      {xmp === null ? (
+        <p className="mt-3 text-xs text-text-muted">
+          No XMP was read. The file may hold some in a form the reader does not take.
+        </p>
+      ) : (
         <>
-          <p className="mb-1 mt-3 text-xs text-text-faint">XMP</p>
+          <p className="mb-1 mt-3 text-xs text-text-faint">XMP, as the reader repaired it</p>
           <pre
             className="whitespace-pre-wrap wrap-anywhere rounded border border-border bg-canvas p-2 font-mono text-[11px] text-text-secondary"
             data-testid="pdf-xmp"
@@ -100,6 +111,12 @@ function Reading({ reading }: { reading: PdfReading }) {
   return (
     <div className="flex h-full min-h-0">
       <div className="min-w-0 flex-1 overflow-auto" data-testid="pdf-text">
+        <p
+          className="border-b border-border px-4 py-2 text-[11px] leading-relaxed text-text-faint"
+          data-testid="pdf-scope"
+        >
+          {TEXT_SCOPE}
+        </p>
         {readingNotices(reading).map((notice) => (
           <p
             key={notice}
@@ -112,7 +129,7 @@ function Reading({ reading }: { reading: PdfReading }) {
         ))}
         {hasNoText(reading) ? (
           <p className="p-9 text-center text-xs text-text-muted" data-testid="pdf-no-text">
-            No text was found in this PDF. Its pages may be scans.
+            No text was found on the pages of this PDF. They may be scans, or damaged.
           </p>
         ) : (
           pages.map((text, index) => (

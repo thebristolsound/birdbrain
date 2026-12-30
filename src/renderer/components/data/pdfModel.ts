@@ -41,10 +41,36 @@ function pageLimit({ pageCount, pages, lastPageCut }: PdfReading): string | null
   return pages.length < pageCount ? `Only the first ${read} of ${total} pages were read.` : null
 }
 
-/** What the reading leaves out, one sentence or two for each cause. */
+const NAMED_PAGES = 10
+
+function pageList(numbers: number[]): string {
+  const named = numbers.slice(0, NAMED_PAGES).map(countText).join(', ')
+  const more = numbers.length - NAMED_PAGES
+  return `${numbers.length === 1 ? 'page' : 'pages'} ${named}${more > 0 ? ` and ${countText(more)} more` : ''}`
+}
+
+/** Said over every reading: what the text never holds, and that a loss can go unnoticed. */
+export const TEXT_SCOPE =
+  'The text in the visible area of each page. Comments, stamps and other annotations are not ' +
+  'included. Damage in the file can remove or change text without a notice here.'
+
+/** What the reading leaves out, a few sentences for each cause. */
 export function readingNotices(reading: PdfReading): string[] {
-  const { missingCharacterMaps, pages, metadata } = reading
+  const { missingCharacterMaps, repaired, incompletePages, pages, metadata } = reading
   const notices: string[] = []
+  if (repaired) {
+    notices.push(
+      'The text may be incomplete. The reader met damage when it opened this file and worked ' +
+        'around it, so pages or text may be missing.'
+    )
+  }
+  if (incompletePages.length > 0) {
+    notices.push(
+      'The text may be incomplete. The reader met damage, or something it does not support, on ' +
+        `${pageList(incompletePages)}. Text there may be missing or wrong, and so may text on ` +
+        'another page that uses the same part of the file.'
+    )
+  }
   if (missingCharacterMaps.length > 0) {
     notices.push(
       'The text is incomplete. This PDF has text that needs a character map the reader does not ' +
@@ -63,13 +89,22 @@ export function readingNotices(reading: PdfReading): string[] {
   if (metadata?.cut) {
     notices.push('The metadata is longer than this tab reads. The rest is left out.')
   }
+  if (metadata?.fieldsLeftOut) {
+    notices.push(
+      'The metadata is incomplete. The file has a property whose value is of a kind the reader ' +
+        'does not take, and it is left out.'
+    )
+  }
   return notices
 }
 
-/** Whether every page was read in full and none holds text, as in a scan. */
-export function hasNoText({ pageCount, pages, missingCharacterMaps }: PdfReading): boolean {
+/** Whether every page was read, with no loss reported, and none holds text, as in a scan. */
+export function hasNoText(reading: PdfReading): boolean {
+  const { pageCount, pages, missingCharacterMaps, repaired, incompletePages } = reading
   return (
     missingCharacterMaps.length === 0 &&
+    !repaired &&
+    incompletePages.length === 0 &&
     pages.length === pageCount &&
     pages.every((page) => page !== null && page.trim() === '')
   )
@@ -78,11 +113,10 @@ export function hasNoText({ pageCount, pages, missingCharacterMaps }: PdfReading
 /** The facts the reader worked out, with a row for a feature only when the file has it. */
 export function factRows({ facts, pageCount }: PdfReading): [label: string, value: string][] {
   if (facts === null) return []
-  const { pdfVersion, language, encryption, linearized, form, xfa, portfolio, signatures } = facts
+  const { pdfVersion, encryption, linearized, form, xfa, portfolio, signatures } = facts
   const rows: [string, string | null | false][] = [
     ['PDF version', pdfVersion ?? 'Not stated'],
     ['Pages', countText(pageCount)],
-    ['Language', language],
     ['Encryption', encryption === null ? 'None' : `${encryption}. It opened without a password.`],
     ['Form fields', form && 'Yes. Values filled in are not in the text.'],
     ['XFA form', xfa && 'Yes. Its contents are not read.'],

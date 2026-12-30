@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { deflateSync } from 'zlib'
 
 // Small PDFs written by hand for the tests (#1190). Each object is the PDF syntax between
 // `N 0 obj` and `endobj`, and the first one is the catalog.
@@ -23,6 +24,18 @@ export function assemblePdf(objects: string[], trailer = ''): Buffer {
 const pdfStream = (data: string, entries = ''): string =>
   `<< /Length ${data.length} ${entries} >>\nstream\n${data}\nendstream`
 
+/** A page's content stream whose bytes are not its text: `entries` name the filter that reads it. */
+export interface EncodedContent {
+  data: string
+  entries: string
+}
+
+/** The content deflated as most PDF writers do, after `damage` changed the compressed bytes. */
+export function flate(content: string, damage = (bytes: Buffer): Buffer => bytes): EncodedContent {
+  const data = damage(deflateSync(latin1(content))).toString('latin1')
+  return { data, entries: '/Filter /FlateDecode' }
+}
+
 const LATIN_FONT =
   '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'
 
@@ -36,7 +49,7 @@ export const japaneseFont = (encoding: string): string =>
 
 export interface TestPdf {
   /** One content stream for each page. */
-  pages: string[]
+  pages: (string | EncodedContent)[]
   /** PDF syntax: the entries of the document information dictionary. */
   info?: string
   xmp?: string
@@ -60,7 +73,8 @@ export function makePdf({ pages, info, xmp, catalog = '', font, page = '', trail
   add('')
   const fonts = `/F1 ${add(LATIN_FONT)} ${font ? `/F2 ${add(font)}` : ''}`
   const kids = pages.map((content) => {
-    const contents = add(pdfStream(content))
+    const { data, entries } = typeof content === 'string' ? { data: content, entries: '' } : content
+    const contents = add(pdfStream(data, entries))
     return add(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contents}
 /Resources << /Font << ${fonts} >> >> ${page} >>`

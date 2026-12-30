@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import type { BirdbrainAPI } from '@shared/birdbrainApi'
-import { japaneseFont, makePdf, textPage } from '../tests/helpers/makePdf'
+import { flate, japaneseFont, makePdf, textPage } from '../tests/helpers/makePdf'
 import { test, expect } from './fixtures/electronApp'
 import { createCase } from './fixtures/seed'
 
@@ -108,6 +108,9 @@ test.describe('PDF Exhibit', () => {
           pages: ['BT /F2 12 Tf 72 700 Td <65E5672C> Tj ET'],
           font: japaneseFont('UniJIS-UTF16-H')
         }),
+        'damaged.pdf': makePdf({
+          pages: [flate(textPage('Lost'), (bytes) => bytes.fill(0, 0, 2))]
+        }),
         'broken.pdf': Buffer.from('%PDF-1.7\nnothing more')
       })
 
@@ -124,11 +127,15 @@ test.describe('PDF Exhibit', () => {
       await showRow(page, 'japanese.pdf')
       await expect(page.getByTestId('pdf-notice')).toContainText('UniJIS-UTF16-H')
       await expect(page.getByTestId('pdf-no-text')).toHaveCount(0)
+      await showRow(page, 'damaged.pdf')
+      await expect(page.getByTestId('pdf-notice')).toContainText('on page 1.')
+      await expect(page.getByTestId('pdf-no-text')).toHaveCount(0)
 
       await openNode(page, 'kind:document')
       await showRow(page, 'ledger.pdf')
       await expect(page.getByTestId('artifact-tabs')).toContainText('Page 2 of 2')
       await expect(page.getByTestId('pdf-page-2')).toContainText('Closing balance')
+      await expect(page.getByTestId('pdf-notice')).toHaveCount(0)
       await expect(page.getByTestId('pdf-stated')).toContainText("D:20260102030405+01'00'")
       await expect(page.getByTestId('pdf-stated')).toContainText('CaseRef')
       await expect(page.getByTestId('pdf-facts')).toContainText('1.7')

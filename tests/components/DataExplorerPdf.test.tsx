@@ -33,18 +33,21 @@ const READING: PdfReading = {
   pages: ['First page\nits second line', 'Second page'],
   lastPageCut: false,
   missingCharacterMaps: [],
+  repaired: false,
+  incompletePages: [],
   metadata: {
     info: [
       { name: 'Title', value: 'Ledger', custom: false },
       { name: 'CreationDate', value: "D:20260102030405+01'00'", custom: false },
       { name: 'CaseRef', value: 'X-1', custom: true }
     ],
+    fieldsLeftOut: false,
+    language: 'en-GB',
     xmp: '<x:xmpmeta>packet</x:xmpmeta>',
     cut: false
   },
   facts: {
     pdfVersion: '1.7',
-    language: 'en-GB',
     encryption: null,
     linearized: false,
     form: false,
@@ -121,6 +124,10 @@ describe('DataExplorer, a PDF (#1190)', () => {
       'Page 2 of 2Second page'
     ])
     expect(notices()).toEqual([])
+    const scope = screen.getByTestId('pdf-scope').textContent
+    expect(scope).toContain('visible area')
+    expect(scope).toContain('annotations are not included')
+    expect(scope).toContain('without a notice')
     expect(readPdf).toHaveBeenLastCalledWith('case1', 'doc-a')
 
     fireEvent.click(
@@ -148,6 +155,7 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect(value('CaseRef')).toBe('X-1')
     expect(stated.getByText('custom').closest('dt')?.textContent).toContain('CaseRef')
     expect(stated.getByTestId('pdf-xmp').textContent).toBe('<x:xmpmeta>packet</x:xmpmeta>')
+    expect(value('Document language')).toBe('en-GB')
     expect(stated.queryByText('PDF version')).toBeNull()
 
     const facts = within(screen.getByTestId('pdf-facts'))
@@ -155,6 +163,7 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect(facts.getByText('Pages').nextSibling?.textContent).toBe('2')
     expect(facts.getByText('Encryption').nextSibling?.textContent).toBe('None')
     expect(facts.queryByText('Title')).toBeNull()
+    expect(facts.queryByText(/language/i)).toBeNull()
     expect(facts.queryByText('Form fields')).toBeNull()
   })
 
@@ -180,9 +189,13 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect(facts.getByText('Linearized').nextSibling?.textContent).toBe('Yes')
   })
 
-  it('says a file has no metadata, and tells that apart from metadata it could not read', async () => {
-    await open({ ...READING, metadata: { info: [], xmp: null, cut: false } })
-    expect((await screen.findByTestId('pdf-stated')).textContent).toContain('states no properties')
+  // The library does not report every property or packet it could not take.
+  it('says no metadata was read, not that the file has none, apart from a failed reading', async () => {
+    const none = { info: [], fieldsLeftOut: false, language: null, xmp: null, cut: false }
+    await open({ ...READING, metadata: none })
+    const stated = (await screen.findByTestId('pdf-stated')).textContent
+    expect(stated).toContain('No properties were read')
+    expect(stated).toContain('No XMP was read. The file may hold some')
     expect(screen.queryByTestId('pdf-xmp')).toBeNull()
     cleanup()
 
@@ -196,6 +209,24 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect((await screen.findByTestId('pdf-no-text')).textContent).toContain('may be scans')
     expect(screen.queryAllByTestId(/^pdf-page-/)).toEqual([])
     expect(notices()).toEqual([])
+  })
+
+  it.each<[string, Partial<PdfReading>]>([
+    ['a page the reader met damage on', { incompletePages: [2] }],
+    ['a file it opened past damage', { repaired: true }],
+    ['pages the limit left unread', { pageCount: 9 }]
+  ])('does not say a PDF has no text after %s', async (_name, change) => {
+    await open({ ...READING, pages: ['', ''], ...change })
+    expect(await pages()).toHaveLength(2)
+    expect(notices()).toHaveLength(1)
+    expect(screen.queryByTestId('pdf-no-text')).toBeNull()
+  })
+
+  it('names the first ten pages with damage, and counts the rest', async () => {
+    const incompletePages = Array.from({ length: 12 }, (_, n) => n + 1)
+    await open({ ...READING, pageCount: 12, pages: incompletePages.map(String), incompletePages })
+    await screen.findByTestId('pdf-notice')
+    expect(notices()[0]).toContain('on pages 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more.')
   })
 
   it('says text is incomplete, never blank or a scan, when a character map is missing', async () => {
@@ -222,6 +253,13 @@ describe('DataExplorer, a PDF (#1190)', () => {
       'a stop at the text limit',
       { pageCount: 9, lastPageCut: true },
       'stops part of the way through page 2 of 9'
+    ],
+    ['damage on a page', { incompletePages: [2] }, 'not support, on page 2. Text there may be'],
+    ['damage when it opened the file', { repaired: true }, 'pages or text may be missing'],
+    [
+      'a property left out',
+      { metadata: { ...READING.metadata!, fieldsLeftOut: true } },
+      'The metadata is incomplete'
     ],
     [
       'metadata cut short',

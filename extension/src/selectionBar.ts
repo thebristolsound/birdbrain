@@ -44,6 +44,7 @@ export const SELECTION_BAR_ID = 'birdbrain-selection-bar'
  * which is the one place a host is created. A page can still forge it; that
  * is the same residual limit `captureHygiene.ts` documents for the highlight
  * style nodes, and there is no in-page proof of ownership better than this.
+ * So the bar this script raised is held in `bar`, not looked up by the attribute.
  */
 export const SELECTION_BAR_MARKER = 'data-birdbrain-ui'
 export const SELECTION_BAR_MARKER_VALUE = 'selection-bar'
@@ -104,9 +105,10 @@ let hideTimeout: ReturnType<typeof setTimeout> | null = null
 /** Where the box was in the window when Selector or Create was pressed: see holdPressedBox. */
 let pressedBox: DOMRect | null = null
 let pressedTimeout: ReturnType<typeof setTimeout> | undefined
-// The root is closed, so page script reading host.shadowRoot gets null, and so would render().
-// Keyed by host because a strip removes the host and the next render creates a new one.
-const barRoots = new WeakMap<HTMLElement, ShadowRoot>()
+// The bar this script raised, held because a lookup by the marker finds a page's forged host when
+// that comes first. The root is closed, so page script reading host.shadowRoot gets null, and so
+// would render().
+let bar: { host: HTMLElement; root: ShadowRoot } | null = null
 
 // Colors match toast.ts's palette rather than the mock's CSS variables: the
 // app's theme tokens do not exist on arbitrary pages.
@@ -266,7 +268,10 @@ function scheduleHide(ms: number): void {
 }
 
 function removeHost(): void {
-  document.querySelector(SELECTION_BAR_SELECTOR)?.remove()
+  bar?.host.remove()
+  bar = null
+  // One that an earlier copy of this script left in the page is known only by the marker.
+  document.querySelectorAll(SELECTION_BAR_SELECTOR).forEach((node) => node.remove())
 }
 
 function barMarkup(current: BarState): string {
@@ -356,11 +361,10 @@ function placeBox(host: HTMLElement, width: string, x: number, y: number, belowY
  */
 function holdPressedBox(): void {
   clearTimeout(pressedTimeout)
-  pressedBox = document.querySelector(SELECTION_BAR_SELECTOR)?.getBoundingClientRect() ?? null
+  pressedBox = bar?.host.getBoundingClientRect() ?? null
   pressedTimeout = setTimeout(() => {
     pressedBox = null
-    const host = document.querySelector<HTMLElement>(SELECTION_BAR_SELECTOR)
-    if (host) barRoots.get(host)?.querySelector('.cover')?.remove()
+    bar?.root.querySelector('.cover')?.remove()
   }, DOUBLE_CLICK_MS)
 }
 
@@ -388,17 +392,14 @@ function render(): void {
     return
   }
 
-  let host = document.querySelector<HTMLElement>(SELECTION_BAR_SELECTOR)
-  if (!host) {
-    host = document.createElement('div')
-    host.id = SELECTION_BAR_ID
-    host.setAttribute(SELECTION_BAR_MARKER, SELECTION_BAR_MARKER_VALUE)
-    barRoots.set(host, host.attachShadow({ mode: 'closed' }))
-    document.body.appendChild(host)
+  if (!bar?.host.isConnected) {
+    const created = document.createElement('div')
+    created.id = SELECTION_BAR_ID
+    created.setAttribute(SELECTION_BAR_MARKER, SELECTION_BAR_MARKER_VALUE)
+    bar = { host: created, root: created.attachShadow({ mode: 'closed' }) }
+    document.body.appendChild(created)
   }
-  // A marker host whose root this script did not attach is not ours: render nothing into it.
-  const shadow = barRoots.get(host)
-  if (!shadow) return
+  const { host, root: shadow } = bar
   host.style.cssText = `position:absolute;left:${state.x}px;top:${state.y}px;z-index:2147483647;`
 
   shadow.innerHTML = `<style>${BAR_STYLES}</style>${barMarkup(state)}`

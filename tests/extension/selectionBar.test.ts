@@ -3203,6 +3203,56 @@ describe("the bar is the page's guest, not its owner", () => {
     expect(pageRoot.querySelector('button')).toBeNull()
   })
 
+  describe('with a page-forged host first in the body (#824)', () => {
+    // Raises the bar and returns its host, which bar() no longer finds behind the forged one.
+    async function raiseBehindForged(): Promise<HTMLElement> {
+      selectParagraph()
+      await mouseUp()
+      const own = bar()!
+      const forged = document.createElement('div')
+      forged.setAttribute(SELECTION_BAR_MARKER, SELECTION_BAR_MARKER_VALUE)
+      document.body.prepend(forged)
+      expect(bar()).toBe(forged)
+      return own
+    }
+
+    async function openStepIn(host: HTMLElement): Promise<void> {
+      operatorClick(shadowRoots.get(host)!.querySelector('[data-action="selector"]')!)
+      await flushTimers()
+      expect(shadowRoots.get(host)!.querySelector('.confirm')).not.toBeNull()
+    }
+
+    it('a strip takes the real step off the page, and release brings it back', async () => {
+      const baseline = document.documentElement.outerHTML
+      const own = await raiseBehindForged()
+      await openStepIn(own)
+
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toContainEqual({ ok: true })
+      expect(own.isConnected).toBe(false)
+      expect(document.documentElement.outerHTML).toBe(baseline)
+
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(confirmStep()!.actions).toEqual(['Cancel', 'Create'])
+    })
+
+    it('a strip takes the real bar off the page when the page took its marker', async () => {
+      const own = await raiseBehindForged()
+      own.removeAttribute(SELECTION_BAR_MARKER)
+
+      dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+      expect(own.isConnected).toBe(false)
+    })
+
+    it('the unseen cover still goes once a double-click is over', async () => {
+      const own = await raiseBehindForged()
+      await openStepIn(own)
+      expect(shadowRoots.get(own)!.querySelector('.cover')).not.toBeNull()
+
+      await new Promise((resolve) => setTimeout(resolve, 650))
+      expect(shadowRoots.get(own)!.querySelector('.cover')).toBeNull()
+    })
+  })
+
   it('raises the bar on a page that stops mouseup propagation', async () => {
     // Custom editors routinely swallow mouseup, and they are exactly the pages
     // worth investigating; a bubble-phase listener would never run there.

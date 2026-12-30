@@ -798,13 +798,13 @@ describe('stored background jobs', () => {
       ensureCaseDir(caseId)
     })
 
-    const takeBackup = () => getDb().exec(`VACUUM INTO '${backup}'`)
+    const takeBackup = (to = backup) => getDb().exec(`VACUUM INTO '${to}'`)
 
     // What the restore handlers do: read this session's jobs, replace the file, re-open, finish.
-    async function restore(svc: ReturnType<typeof makeService>): Promise<void> {
+    async function restore(svc: ReturnType<typeof makeService>, from = backup): Promise<void> {
       const before = svc.beginRestore()
       closeDatabase()
-      copyFileSync(backup, dbPath)
+      copyFileSync(from, dbPath)
       await initDatabase(dbPath)
       svc.finishRestore(before)
     }
@@ -823,6 +823,59 @@ describe('stored background jobs', () => {
         [batches[0], 'close'],
         [batches[1], 'restore']
       ])
+    })
+
+    // The copy holds the row as `held` already, so the pass after the restore changes nothing.
+    it('says a restore brought back a Batch that was held at startup and had ended since', async () => {
+      const [id] = earlierSession(['https://example.com/held'])
+      const { batchId } = backgroundJobRepo.getJob(id)!
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      takeBackup()
+      svc.resume(batchId)
+      await svc.idle()
+      expect(stateOf(id)).toBe('stored')
+
+      await restore(svc)
+      expect(stateOf(id)).toBe('held')
+      expect(svc.listBatches()).toEqual([
+        expect.objectContaining({ batchId, heldSince: 'restore' })
+      ])
+    })
+
+    it('reads why a Batch is held again after each restore', async () => {
+      const [, cancelled] = earlierSession(['https://example.com/1', 'https://example.com/2'])
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      const heldSince = () => svc.listBatches().map((batch) => batch.heldSince)
+      const later = join(tempDir, 'later.db')
+      takeBackup()
+      svc.cancel({ jobId: cancelled })
+      takeBackup(later)
+
+      await restore(svc)
+      expect(stateOf(cancelled)).toBe('held')
+      expect(heldSince()).toEqual(['restore'])
+      // A second restore of the same copy finds the job held by the first one.
+      await restore(svc)
+      expect(heldSince()).toEqual(['restore'])
+      // The later copy holds only the job that has waited since startup.
+      await restore(svc, later)
+      expect(stateOf(cancelled)).toBe('cancelled')
+      expect(heldSince()).toEqual(['close'])
+    })
+
+    it('keeps why a Batch is held when a second restore starts with no database open', async () => {
+      earlierSession(['https://example.com/held'])
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      takeBackup()
+      // The first restore closed the database and left its file unreadable.
+      svc.beginRestore()
+      closeDatabase()
+
+      await restore(svc)
+      expect(svc.listBatches().map(({ heldSince }) => heldSince)).toEqual(['close'])
     })
 
     it('lets the job still running end stored when the restored copy holds its row as running', async () => {

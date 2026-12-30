@@ -1339,8 +1339,9 @@ export interface BackgroundBatch {
   caseName: string
   kind: BackgroundBatchKind
   counts: Record<BackgroundJobState, number>
-  // Only while a job of the Batch is `held`: whether a restore in this run of the app held one, or
-  // the app's last close did.
+  // Only while a job of the Batch is `held`: `restore` when a restore in this run of the app brought
+  // one of them back, one that was not held just before it, and `close` when each has waited since
+  // the app last closed.
   heldSince?: 'close' | 'restore'
   // When its last job ended, once none is queued, held or running.
   endedAt?: string

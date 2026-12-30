@@ -8,6 +8,7 @@ import {
   jobSite,
   queuePlaces
 } from '@main/services/backgroundJobPool'
+import { isDatabaseOpen } from '@main/services/db/core'
 import * as backgroundJobRepo from '@main/services/db/backgroundJobRepo'
 import type { JobEnd, RunningAttempt, SettledJobs } from '@main/services/db/backgroundJobRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
@@ -242,7 +243,8 @@ export interface RecaptureService {
   // The pass before the queue runs at startup. `finishRestore` runs it after a restore too.
   recoverStoredJobs: () => void
   // Read before a restore closes the database: the jobs this session has queued or is running.
-  // None when no database is open, as after a restore that left the file unreadable.
+  // None when no database is open, as after a restore that left the file unreadable. It also notes
+  // which jobs are held, which is how `listBatches` tells the ones the restore brings back.
   beginRestore: () => BackgroundJobView[]
   // After a restore re-opens the database: the startup pass, which first writes back the rows of
   // the jobs this process is still running, so each one's end is recorded, and a `failed` event
@@ -475,9 +477,12 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   const stopping = new Map<string, number>()
   // The Personas whose session a render could not reset. Kept until the app closes.
   const unusableSessions = new Set<string>()
-  // The Batches a restore in this process held a queued job of. Every other held one has waited
-  // since the app last closed.
-  const heldByRestore = new Set<string>()
+  // The jobs held just before the last restore. A restore that starts with no database open keeps
+  // the ones read before the restore that lost it.
+  let heldBeforeRestore = new Set<string>()
+  // The held jobs a restore in this process brought back: `held` after it, and not just before it.
+  // Every other held job has waited since the app last closed.
+  let heldByRestore = new Set<string>()
   let memoryRetry: NodeJS.Timeout | undefined
   let memoryHeld = false
 
@@ -586,8 +591,6 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       interruptedError: INTERRUPTED_JOB_ERROR,
       running
     })
-    // Only a restore passes `running`, empty when no job runs.
-    if (running) for (const { batchId } of restored.held) heldByRestore.add(batchId)
     for (const job of restored.running) emitJob(job)
     reportSettled(restored)
     for (const job of restored.held) emitJob(job)
@@ -1258,7 +1261,12 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       }
     },
     recoverStoredJobs: () => recover(),
-    beginRestore: () => backgroundJobRepo.listActiveJobs(),
+    beginRestore() {
+      if (isDatabaseOpen()) {
+        heldBeforeRestore = new Set(backgroundJobRepo.listHeldJobs().map(({ jobId }) => jobId))
+      }
+      return backgroundJobRepo.listActiveJobs()
+    },
     restartQueue: () => drain(),
     finishRestore(before) {
       recover(
@@ -1266,6 +1274,12 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
           job: { ...claimed, ...(phase ? { phase } : {}) },
           captureId
         }))
+      )
+      heldByRestore = new Set(
+        backgroundJobRepo
+          .listHeldJobs()
+          .map(({ jobId }) => jobId)
+          .filter((jobId) => !heldBeforeRestore.has(jobId) || heldByRestore.has(jobId))
       )
       const finishedAt = new Date().toISOString()
       for (const view of before) {
@@ -1294,14 +1308,21 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         return place ? { ...view, place } : view
       })
     },
-    listBatches: () =>
-      backgroundJobRepo
+    listBatches() {
+      const broughtBack = new Set(
+        backgroundJobRepo
+          .listHeldJobs()
+          .filter(({ jobId }) => heldByRestore.has(jobId))
+          .map(({ batchId }) => batchId)
+      )
+      return backgroundJobRepo
         .listBatches()
         .map((batch) =>
           batch.counts.held > 0
-            ? { ...batch, heldSince: heldByRestore.has(batch.batchId) ? 'restore' : 'close' }
+            ? { ...batch, heldSince: broughtBack.has(batch.batchId) ? 'restore' : 'close' }
             : batch
-        ),
+        )
+    },
     resume(batchId) {
       // The operator gate (X47), as at enqueue: a held job that cannot be signed is not rendered.
       if (!trimmedOperatorName()) {

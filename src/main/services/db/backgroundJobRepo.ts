@@ -323,6 +323,12 @@ export function listHeldBatches(): HeldBatch[] {
     .all() as HeldBatch[]
 }
 
+export function listHeldJobs(): Array<{ jobId: string; batchId: string }> {
+  return getDb()
+    .prepare("SELECT id AS jobId, batch_id AS batchId FROM background_jobs WHERE state = 'held'")
+    .all() as Array<{ jobId: string; batchId: string }>
+}
+
 interface BatchRow {
   batchId: string
   caseId: string

@@ -1318,6 +1318,20 @@ describe('ExportDialog', () => {
       expect(screen.queryByRole('status')).toBeNull()
     })
 
+    it('drops the word on a closed save box when the next save fails', async () => {
+      exportMatches
+        .mockResolvedValueOnce({ exported: false })
+        .mockRejectedValueOnce(new Error('disk full'))
+      renderSelector()
+      fireEvent.click(screen.getByTestId('export-submit'))
+      expect(await screen.findByRole('status')).toBeDefined()
+
+      fireEvent.click(screen.getByTestId('export-submit'))
+
+      expect((await screen.findByTestId('export-error')).textContent).toBe('Error: disk full')
+      expect(screen.queryByRole('status')).toBeNull()
+    })
+
     it('shows a failed write in the dialog, for this choice only, and offers a retry', async () => {
       exportMatches.mockRejectedValueOnce(new Error('disk full'))
       const onClose = vi.fn()

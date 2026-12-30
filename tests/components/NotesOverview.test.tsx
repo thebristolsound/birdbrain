@@ -495,6 +495,7 @@ describe('NotesOverview list column', () => {
 // jsdom has no layout, so these cases show which row is scrolled and when. Where the row lands
 // on screen is e2e/dashboard-activity.spec.ts's to check (#688).
 describe("scrolls the requested note's row into view", () => {
+  // The row scrolls in an effect, which can run after its aria-current has changed.
   const scrolled: Element[] = []
   const scrollIntoView = vi.fn(function (this: Element) {
     scrolled.push(this)
@@ -524,7 +525,7 @@ describe("scrolls the requested note's row into view", () => {
     const row = await screen.findByTestId('note-row-c')
 
     expect(row.getAttribute('aria-current')).toBe('true')
-    expect(scrolled).toEqual([row])
+    await waitFor(() => expect(scrolled).toEqual([row]))
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   })
 
@@ -538,7 +539,7 @@ describe("scrolls the requested note's row into view", () => {
     act(() => useAppStore.getState().setSelectedNoteId('c'))
 
     await waitFor(() => expect(row.getAttribute('aria-current')).toBe('true'))
-    expect(scrolled).toEqual([row])
+    await waitFor(() => expect(scrolled).toEqual([row]))
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   })
 
@@ -546,7 +547,7 @@ describe("scrolls the requested note's row into view", () => {
     useAppStore.getState().setSelectedNoteId('c')
     renderNotes()
     const row = await screen.findByTestId('note-row-c')
-    expect(scrolled).toEqual([row])
+    await waitFor(() => expect(scrolled).toEqual([row]))
     scrolled.length = 0
     const reads = list.mock.calls.length
 

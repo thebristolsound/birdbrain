@@ -51,6 +51,29 @@ const KNOWN_ENTRIES = () => [
 
 const CHUNK = 64 * 1024
 
+// What the central directory adds for one entry named `a`, and what its local header takes.
+const CENTRAL = 46 + 1
+const LOCAL = 30 + 1
+// The largest value of a 32-bit zip field, which marks a zip64 archive.
+const MARKER_32 = 0xffffffff
+const TOO_LARGE =
+  'This export is larger than 4 GB, the most one export can hold. ' +
+  'Select fewer captures and export them instead.'
+const TOO_MANY =
+  'This export holds more than 65,534 files, the most one export can hold. ' +
+  'Select fewer captures and export them instead.'
+
+/** A source of `sizeBytes` bytes on paper, which fails the test's `reads` when it is read. */
+function unread(sizeBytes: number, reads: () => void): ZipEntrySource {
+  return {
+    sizeBytes,
+    chunks() {
+      reads()
+      return []
+    }
+  }
+}
+
 /**
  * `bytes` as a source that hands out one reused buffer per chunk, as a file read from disk
  * does, and calls `onPull` before each chunk after the first with the bytes handed out so far.
@@ -251,6 +274,64 @@ describe('stored zip', () => {
     const long: ZipEntrySource = { sizeBytes: 2, chunks: () => [Buffer.from('three')] }
     expect(() => createStoredZip([{ name: 'long.bin', data: long }])).toThrow(
       'zip: long.bin read 5 bytes, 2 expected'
+    )
+  })
+
+  // Each size is a total: the entries' headers, names and bytes, and the central directory.
+  it.each([
+    { name: 'one entry of 4 GiB', sizes: [2 ** 32] },
+    {
+      name: 'entries that reach the limit only together',
+      sizes: [2 ** 31, MARKER_32 - 2 ** 31 - 2 * (LOCAL + CENTRAL)]
+    }
+  ])('refuses $name in a plain sentence before it reads or writes a byte', ({ sizes }) => {
+    const out = join(dir, 'out.zip')
+    writeFileSync(out, 'an earlier export')
+    const reads = vi.fn()
+
+    expect(() =>
+      writeStoredZip(
+        out,
+        sizes.map((size) => ({ name: 'a', data: unread(size, reads) }))
+      )
+    ).toThrow(new Error(TOO_LARGE))
+    expect(reads).not.toHaveBeenCalled()
+    expect(writeSync).not.toHaveBeenCalled()
+    expect(readdirSync(dir)).toEqual(['out.zip'])
+    expect(readFileSync(out, 'utf-8')).toBe('an earlier export')
+  })
+
+  it('goes on to write a package one byte under the size limit', () => {
+    const size = MARKER_32 - 1 - LOCAL - CENTRAL
+    // The source holds no bytes, so the write starts and then stops at its missing ones.
+    expect(() =>
+      writeStoredZip(join(dir, 'out.zip'), [{ name: 'a', data: unread(size, () => {}) }])
+    ).toThrow(`zip: a read 0 bytes, ${size} expected`)
+  })
+
+  it('counts a name in the bytes it is written as', () => {
+    // One character and two bytes, so one byte more in each header than `a` takes.
+    const size = MARKER_32 - 1 - LOCAL - CENTRAL
+    expect(() =>
+      writeStoredZip(join(dir, 'out.zip'), [{ name: 'é', data: unread(size, () => {}) }])
+    ).toThrow(new Error(TOO_LARGE))
+  })
+
+  it('refuses 65,535 entries and writes 65,534', () => {
+    const entries = Array.from({ length: 65_535 }, (_, n) => ({ name: `${n}`, data: '' }))
+
+    expect(() => writeStoredZip(join(dir, 'out.zip'), entries)).toThrow(new Error(TOO_MANY))
+    expect(writeSync).not.toHaveBeenCalled()
+    expect(readdirSync(dir)).toEqual([])
+    expect(readStoredZip(createStoredZip(entries.slice(1))).size).toBe(65_534)
+  })
+
+  it('refuses the same exports when it builds the zip in memory', () => {
+    const entries = Array.from({ length: 65_535 }, (_, n) => ({ name: `${n}`, data: '' }))
+
+    expect(() => createStoredZip(entries)).toThrow(new Error(TOO_MANY))
+    expect(() => createStoredZip([{ name: 'a', data: unread(2 ** 32, () => {}) }])).toThrow(
+      new Error(TOO_LARGE)
     )
   })
 

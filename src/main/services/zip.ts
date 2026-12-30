@@ -37,6 +37,13 @@ interface ZipSink {
   rewrite(bytes: Buffer, position: number): void
 }
 
+const LOCAL_HEADER_BYTES = 30
+const CENTRAL_HEADER_BYTES = 46
+// The largest value of a 16-bit count and of a 32-bit size or offset. Each marks a zip64 archive,
+// which this writer does not make, so a zip has to stay below both.
+const ZIP64_COUNT = 0xffff
+const ZIP64_SIZE = 0xffffffff
+
 const CRC_TABLE = new Uint32Array(256)
 for (let i = 0; i < CRC_TABLE.length; i++) {
   let c = i
@@ -67,7 +74,7 @@ const LOCAL_HEADER_CRC_OFFSET = 14
 function localHeader(entry: WrittenEntry, dt: { time: number; date: number }): Buffer {
   const name = Buffer.from(entry.name, 'utf-8')
   const { time, date } = dt
-  const header = Buffer.alloc(30)
+  const header = Buffer.alloc(LOCAL_HEADER_BYTES)
   header.writeUInt32LE(0x04034b50, 0)
   header.writeUInt16LE(20, 4)
   header.writeUInt16LE(0x0800, 6)
@@ -85,7 +92,7 @@ function localHeader(entry: WrittenEntry, dt: { time: number; date: number }): B
 function centralHeader(entry: WrittenEntry, dt: { time: number; date: number }): Buffer {
   const name = Buffer.from(entry.name, 'utf-8')
   const { time, date } = dt
-  const header = Buffer.alloc(46)
+  const header = Buffer.alloc(CENTRAL_HEADER_BYTES)
   header.writeUInt32LE(0x02014b50, 0)
   header.writeUInt16LE(20, 4)
   header.writeUInt16LE(20, 6)
@@ -129,9 +136,39 @@ function sourceOf(data: ZipEntryData): ZipEntrySource {
   return { sizeBytes: bytes.length, chunks: () => [bytes] }
 }
 
+function sizeOf(data: ZipEntryData): number {
+  if (typeof data === 'string') return Buffer.byteLength(data, 'utf-8')
+  return Buffer.isBuffer(data) ? data.length : data.sizeBytes
+}
+
+// Every size and offset a header states is below this total, so a zip that passes has a field for
+// each. The advice also fits a Case Archive, which holds the whole Case: captures selected from it
+// are exported as a package instead.
+function refuseOversizedZip(entries: ZipEntryInput[]): void {
+  const advice = 'Select fewer captures and export them instead.'
+  if (entries.length >= ZIP64_COUNT) {
+    throw new Error(
+      `This export holds more than 65,534 files, the most one export can hold. ${advice}`
+    )
+  }
+  const total = entries.reduce(
+    (sum, { name, data }) =>
+      sum +
+      LOCAL_HEADER_BYTES +
+      CENTRAL_HEADER_BYTES +
+      2 * Buffer.byteLength(name, 'utf-8') +
+      sizeOf(data),
+    0
+  )
+  if (total >= ZIP64_SIZE) {
+    throw new Error(`This export is larger than 4 GB, the most one export can hold. ${advice}`)
+  }
+}
+
 // The one layout both writers below share, so the zip in memory and the zip on
 // disk are the same bytes for the same entries.
 function emitStoredZip(entries: ZipEntryInput[], sink: ZipSink): void {
+  refuseOversizedZip(entries)
   const written: WrittenEntry[] = []
   let offset = 0
 

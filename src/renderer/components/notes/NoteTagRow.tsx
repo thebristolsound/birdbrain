@@ -1,6 +1,7 @@
 import { useRef, useState, type MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
+import type { RemoveTagFromNoteResult } from '@shared/ipc'
 import type { Note, NoteTag, Tag } from '@shared/types'
 import { tagsQueryOptions, useTagsMutations } from '@renderer/lib/api/tags'
 import { notify } from '@renderer/lib/notify'
@@ -67,25 +68,27 @@ export function NoteTagRow({ note, tags, resolve, onOpenTag }: NoteTagRowProps) 
   }
 
   async function remove(tag: Tag, button: HTMLElement) {
+    let result: RemoveTagFromNoteResult
     try {
-      const result = await removeFromNote.mutateAsync({ noteId: note.id, tagId: tag.id })
-      const { tone, title, description } = removalNotice(
-        tag.name,
-        result,
-        linkedCapture ?? 'Its Capture'
-      )
-      notify[tone](title, {
-        description,
-        wrap: true,
-        // The same words can be about two Notes, and each Undo is for its own.
-        key: `${note.id}:${tag.id}`,
-        action: result.removed ? { label: 'Undo', onClick: () => void putBack(tag) } : undefined
-      })
-      // The mark goes with the application, and the keyboard focus would go with it.
-      if (document.activeElement === button) addRef.current?.focus()
+      result = await removeFromNote.mutateAsync({ noteId: note.id, tagId: tag.id })
     } catch (err) {
       notWritten(`${tag.name} was not removed`, err)
+      return
     }
+    const { tone, title, description } = removalNotice(
+      tag.name,
+      result,
+      linkedCapture ?? 'Its Capture'
+    )
+    notify[tone](title, {
+      description,
+      wrap: true,
+      // The same words can be about two Notes, and each Undo is for its own.
+      key: `${note.id}:${tag.id}`,
+      action: result.removed ? { label: 'Undo', onClick: () => void putBack(tag) } : undefined
+    })
+    // The mark goes with the application, and the keyboard focus would go with it.
+    if (document.activeElement === button) addRef.current?.focus()
   }
 
   return (

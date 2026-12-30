@@ -92,6 +92,7 @@ function placesOf(view: InvestigationView, page: BuiltIds['pages'][PageId]): str
 /**
  * The canary address stands on one eligible Exhibit and one withheld one (fixture A2), so its
  * holder count is 1. A span with no count fails too, since nothing then shows what was counted.
+ * Only a Joint's spans carry a count: the contract gives none to a same-name span of a Subject.
  */
 function canaryCounts(
   view: InvestigationView,

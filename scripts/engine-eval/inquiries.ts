@@ -14,6 +14,7 @@ export const STARTING_SUBJECTS: Record<RunKey, SubjectId[]> = {
   N1: ['calloway'],
   N2: ['ferryman']
 }
+export const RUN_KEYS = Object.keys(STARTING_SUBJECTS) as RunKey[]
 
 /**
  * The six requests for one built Case. The Subject ids in them are the seed's, since the build

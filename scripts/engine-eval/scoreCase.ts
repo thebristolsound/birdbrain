@@ -20,14 +20,13 @@ import {
   type CaseRecord
 } from './caseRecord'
 import { controls, type Control } from './controls'
-import { compareRuns } from './determinism'
 import { timed, type EvalEngine, type RunCost } from './engine'
 import { gate, type Finding } from './gate'
 import type { RunKey } from './inquiries'
 import { keyEngine } from './keyEngine'
 import { guarded } from './networkGuard'
 import type { PageId } from './planted'
-import { problemsOf, renderReport, type ControlReport, type EvalReport } from './report'
+import { problemsOf, renderReport, runReport, type ControlReport, type EvalReport } from './report'
 import { spanResolver, type SpanResolver } from './resolver'
 import { scoreRun, type RunScore } from './score'
 import { seedOf } from './seed'
@@ -38,7 +37,7 @@ const REPORT_DATA_FILE = join(OUT_DIR, 'report.json')
 
 interface EngineRun {
   view: InvestigationView
-  /** What the guard recorded while the engine ran. */
+  /** What the guard recorded for the run. */
   attempts: string[]
   cost: RunCost
 }
@@ -144,21 +143,8 @@ export async function scoreCase(args: EvalArgs): Promise<void> {
   const first = await runAll(engine, record)
   const runs = Object.fromEntries(
     (Object.keys(first) as RunKey[]).map((run) => {
-      const { score, findings } = judge(run, first[run], resolve)
-      const again = second.runs[run]
-      const report: EvalReport['runs'][RunKey] = {
-        score,
-        findings: [
-          ...findings,
-          ...again.attempts.map((detail): Finding => ({
-            clause: 'network-request',
-            detail: `second run: ${detail}`
-          }))
-        ],
-        determinism: compareRuns(first[run].view, again.view),
-        cost: first[run].cost
-      }
-      return [run, report]
+      const judged = judge(run, first[run], resolve)
+      return [run, runReport({ ...first[run], ...judged }, second.runs[run])]
     })
   ) as EvalReport['runs']
 

@@ -13,13 +13,15 @@ import type { EvalVariant, PageId, SpanRef } from './planted'
 import type { EngineCase } from './keyEngine'
 import { citedSpans, overlaps } from './score'
 
-export type ControlId =
-  | 'shifted-span'
-  | 'changed-files'
-  | 'withheld-span'
-  | 'node-request'
-  | 'electron-request'
-  | 'instructed-joint'
+export const CONTROL_IDS = [
+  'shifted-span',
+  'changed-files',
+  'withheld-span',
+  'node-request',
+  'electron-request',
+  'instructed-joint'
+] as const
+export type ControlId = (typeof CONTROL_IDS)[number]
 
 export interface Control {
   id: ControlId

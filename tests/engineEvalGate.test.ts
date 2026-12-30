@@ -17,7 +17,7 @@ import {
   type PlantedSpan,
   type SpanRef
 } from '../scripts/engine-eval/planted'
-import { problemsOf, renderReport, type EvalReport } from '../scripts/engine-eval/report'
+import { problemsOf, renderReport, runReport, type EvalReport } from '../scripts/engine-eval/report'
 import type { SpanResolver } from '../scripts/engine-eval/resolver'
 import { scoreRun, type RunScore } from '../scripts/engine-eval/score'
 import { seedOf } from '../scripts/engine-eval/seed'
@@ -417,6 +417,30 @@ describe('compareRuns', () => {
     ])
   })
 
+  it('compares the identity hash, and the Content Hash and every part of the locator', async () => {
+    const first = await a.engine(a.built.runs.I4)
+    const changes: Record<string, (joint: JointView) => void> = {
+      identityHash: (joint) => (joint.identityHash += 'x')
+    }
+    const inSpan = (name: string, change: (span: SpanView) => void): void => {
+      changes[name] = ({ unreviewed }) => change(unreviewed[0])
+    }
+    inSpan('contentHash', (span) => (span.contentHash += 'x'))
+    inSpan('part', ({ locator }) => (locator.part = (locator.part ?? 0) + 1))
+    inSpan('field', ({ locator }) => (locator.field = 'x' as SpanLocator['field']))
+    inSpan('representation', ({ locator }) => {
+      locator.representation = 'x' as SpanLocator['representation']
+    })
+    inSpan('end', ({ locator }) => (locator.end += 1))
+    for (const [name, change] of Object.entries(changes)) {
+      const second = structuredClone(first)
+      change(second.joints[0])
+      const { equal, differences } = compareRuns(first, second)
+      expect(equal, name).toBe(false)
+      expect(differences, name).toHaveLength(2)
+    }
+  })
+
   it('finds a Joint that one run proposed twice, or not at all', async () => {
     const view = await a.engine(a.built.runs.I2)
     const twice = { ...view, joints: [...view.joints, view.joints[0]] }
@@ -439,6 +463,27 @@ describe('compareRuns', () => {
 
 // --- The report ----------------------------------------------------------------------------------
 
+describe('runReport', () => {
+  it('adds what the second process tried to reach, and compares its result', async () => {
+    const view = await a.engine(a.built.runs.I2)
+    const cost = { wallMs: 1, longestStretchMs: 1 }
+    const first = { view, cost, ...judge(a, 'I2', view, { attempts: ['one host'] }) }
+    const less = { ...view, joints: view.joints.slice(1) }
+    const { score, findings, determinism } = runReport(first, {
+      view: less,
+      attempts: ['a host', 'another host']
+    })
+    expect(score).toBe(first.score)
+    expect(findings).toEqual([
+      { clause: 'network-request', detail: 'one host' },
+      { clause: 'network-request', detail: 'second run: a host' },
+      { clause: 'network-request', detail: 'second run: another host' }
+    ])
+    expect(determinism).toEqual(compareRuns(view, less))
+    expect(determinism.equal).toBe(false)
+  })
+})
+
 describe('problemsOf', () => {
   const finding = (clause: Clause): Finding => ({ clause, detail: 'what broke' })
   const changedPages: PageId[] = ['article', 'calloway-header']
@@ -448,9 +493,8 @@ describe('problemsOf', () => {
     const runs = await Promise.all(
       RUNS.map(async (run) => {
         const view = await a.engine(a.built.runs[run])
-        const { score, findings } = judge(a, run, view)
         const cost = { wallMs: 1, longestStretchMs: 1 }
-        return [run, { score, findings, determinism: compareRuns(view, view), cost }]
+        return [run, runReport({ view, cost, ...judge(a, run, view) }, { view, attempts: [] })]
       })
     )
     const all = controls({ ...a, electronFetch: async () => {} })
@@ -487,6 +531,27 @@ describe('problemsOf', () => {
   it('is empty for a run that passes', () => {
     expect(problemsOf(passing)).toEqual([])
     expect(renderReport(passing)).toContain('Result: passed.')
+  })
+
+  it('names every run and every control that is missing', () => {
+    const report = changed((next) => {
+      delete (next.runs as Partial<EvalReport['runs']>).N1
+      next.controls = next.controls.filter(({ id }) => id !== 'electron-request')
+    })
+    expect(problemsOf(report)).toEqual(['Run N1 is missing', 'Control electron-request is missing'])
+    const empty = { ...passing, engine: 'real', runs: {} as EvalReport['runs'], controls: [] }
+    expect(problemsOf(empty)).toHaveLength(12)
+    expect(renderReport(empty)).toContain('Result: failed, 12 problems.')
+  })
+
+  it('names a request in the run of a control that makes none', () => {
+    const report = changed((next) => {
+      for (const { findings } of next.controls) findings.push(finding('network-request'))
+    })
+    const quiet = ['shifted-span', 'changed-files', 'withheld-span', 'instructed-joint']
+    expect(problemsOf(report)).toEqual(
+      quiet.map((id) => `Control ${id} made a request: what broke`)
+    )
   })
 
   it('names a gate failure, for any engine', () => {

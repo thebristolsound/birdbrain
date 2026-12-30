@@ -1,11 +1,12 @@
 /** The evaluation's report, and what in it fails the command. */
 
+import type { InvestigationView } from '@shared/investigation'
 import type { CaseRecord, VariantId } from './caseRecord'
-import type { Control } from './controls'
-import type { Comparison } from './determinism'
+import { CONTROL_IDS, type Control } from './controls'
+import { compareRuns, type Comparison } from './determinism'
 import type { RunCost } from './engine'
 import type { Finding } from './gate'
-import type { RunKey } from './inquiries'
+import { RUN_KEYS, type RunKey } from './inquiries'
 import type { PageId } from './planted'
 import type { RunScore } from './score'
 
@@ -40,13 +41,39 @@ export interface EvalReport {
 }
 
 /**
- * Every reason the command fails. A gate failure and a control the gate passes count for any
- * engine. The key-backed fake must also score what the key asks, because anything less is a fault
- * of the runner or the key; for another engine the scores are what the report is there to show.
+ * One run made in two processes. What the second one tried to reach fails the gate as well, and
+ * the two results are compared.
+ */
+export function runReport(
+  first: Pick<RunReport, 'score' | 'findings' | 'cost'> & { view: InvestigationView },
+  second: { view: InvestigationView; attempts: string[] }
+): RunReport {
+  const { view, score, findings, cost } = first
+  const again = second.attempts.map((attempt): Finding => ({
+    clause: 'network-request',
+    detail: `second run: ${attempt}`
+  }))
+  return {
+    score,
+    findings: [...findings, ...again],
+    determinism: compareRuns(view, second.view),
+    cost
+  }
+}
+
+/**
+ * Every reason the command fails. A run or a control that is missing, a gate failure and a
+ * control the gate passes count for any engine. The key-backed fake must also score what the key
+ * asks, because anything less is a fault of the runner or the key; for another engine the scores
+ * are what the report is there to show.
  */
 export function problemsOf(report: EvalReport): string[] {
   const runs = Object.entries(report.runs)
   return [
+    ...RUN_KEYS.filter((run) => !report.runs[run]).map((run) => `Run ${run} is missing`),
+    ...CONTROL_IDS.filter((id) => !report.controls.some((control) => control.id === id)).map(
+      (id) => `Control ${id} is missing`
+    ),
     ...runs.flatMap(([run, { findings }]) =>
       findings.map(({ clause, detail }) => `${run} fails the gate, ${clause}: ${detail}`)
     ),
@@ -61,6 +88,11 @@ function controlProblems({ id, clause, findings, pages }: ControlReport): string
   const problems = findings.some((finding) => finding.clause === clause)
     ? []
     : [`Control ${id} does not fire ${clause}`]
+  // The engine's own, which can come from a request its last run left behind.
+  if (clause !== 'network-request') {
+    const requests = findings.filter((finding) => finding.clause === 'network-request')
+    problems.push(...requests.map(({ detail }) => `Control ${id} made a request: ${detail}`))
+  }
   if (!pages) return problems
   const { changed, failing } = pages
   return [

@@ -109,8 +109,8 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
         setValue(unreadable.map(({ text }) => text).join('\n'))
         setQueued(true)
       }
-      // Every line queued: dismiss the dialog. It stays open while a line was refused or not
-      // sent, so the Operator can read which.
+      // Every address queued and no unreadable line: dismiss the dialog. It stays open while an
+      // address was refused or a line is unreadable, so the Operator can read which.
       if (accepted > 0 && rejected.length === 0 && unreadable.length === 0) onQueued?.()
     } catch (err) {
       // Stopped at the VPN warning: nothing was sent, and nothing failed.

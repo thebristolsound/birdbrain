@@ -25,7 +25,8 @@ prove and what they do not.
   banners using consent filter lists.
 - The dialog for that list takes one address per line. Before you send the list, it counts the
   addresses, the repeats it will drop, and the lines that are not `http` or `https` addresses,
-  which it does not send. If a line was not queued, the dialog stays open and shows which.
+  which it does not send. If an address is refused, or a line is not an address, the dialog stays
+  open and says why.
 - Before a background capture saves the page, it scrolls to load content that appears on
   scroll. The capture's signed manifest entry records whether the scroll ran and how it ended:
   nothing to scroll, the page stopped growing, the page reached the height limit, or the time

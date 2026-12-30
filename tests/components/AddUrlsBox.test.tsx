@@ -235,6 +235,19 @@ describe('AddUrlsBox', () => {
     expect(screen.queryByTestId('add-urls-rejections')).toBeNull()
   })
 
+  // A repeat was announced before the press, and its address did queue.
+  it('dismisses after a list whose only dropped lines were repeats', async () => {
+    const onQueued = renderBox()
+    paste('https://example.com/a\nhttps://example.com/b\nhttps://example.com/a')
+
+    await waitFor(() => expect(onQueued).toHaveBeenCalledTimes(1))
+    expect(enqueue.mock.calls[0][0].urls).toEqual([
+      'https://example.com/a',
+      'https://example.com/b'
+    ])
+    expect(box().value).toBe('')
+  })
+
   it('says that nothing was queued when the call is rejected, and keeps the list', async () => {
     enqueue.mockRejectedValue(new Error('queue offline'))
     renderBox()

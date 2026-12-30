@@ -569,7 +569,8 @@ test.describe('Transaction Record of a background capture', () => {
         ...(script.length > 0 ? [] : [scriptUrl])
       ])
     )
-    // The request left hanging is in flight in every case, beside the script's own count.
+    // The request left hanging is expected in flight, beside the script's own count. The counts
+    // carry no address, so with one of each they cannot tell which of the two is in flight.
     const { finishedWithoutResponse, inFlight } = transactionRecord
     expect(
       script.length > 0

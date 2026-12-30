@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events'
-import { handlePdfMessage, type PdfFileRequest } from '@main/services/pdfReader/handler'
+import { handlePdfMessage, type PdfPartRequest } from '@main/services/pdfReader/handler'
 import type { PdfReaderChild, PdfReaderDeps } from '@main/services/pdfReader/processClient'
 
 // Stand-ins for the process that reads a PDF (#1190), as inProcessExtraction.ts has for
@@ -9,14 +9,14 @@ import type { PdfReaderChild, PdfReaderDeps } from '@main/services/pdfReader/pro
 export type FakePdfBehaviour = 'answer' | 'exit' | 'hang'
 
 export class FakePdfChild extends EventEmitter implements PdfReaderChild {
-  readonly received: PdfFileRequest[] = []
+  readonly received: PdfPartRequest[] = []
   kills = 0
 
   constructor(private readonly behaviour: FakePdfBehaviour = 'answer') {
     super()
   }
 
-  postMessage(message: PdfFileRequest): void {
+  postMessage(message: PdfPartRequest): void {
     this.received.push(message)
     if (this.behaviour === 'exit') setTimeout(() => this.emit('exit', 1), 0)
     if (this.behaviour !== 'answer') return

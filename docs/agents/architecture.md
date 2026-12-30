@@ -21,8 +21,9 @@ src/main/services/           # Main-process services: captureServer, captureStor
                              #   noteAnchorResolver, logSafe
 src/main/services/db/        # Data access layer — see "Database" below (core, migrations, per-domain repos, dbAdmin)
 src/main/services/extraction/ # Extracted-data pipeline (source, IOC adapter, sanitizer, validators)
-src/main/services/pdfReader/ # Reads a stored PDF in a utility process of its own, through src/packages/pdf-document/;
-                             #   derivations.ts makes the text and metadata a commit signs
+src/main/services/pdfReader/ # Reads a stored PDF in a utility process of its own, through src/packages/pdf-document/:
+                             #   its text and metadata, its earlier versions, and the files packed in it, each in
+                             #   a process apart; derivations.ts makes the text and metadata a commit signs
 src/main/services/derivationRecorder.ts # Stores and signs what was computed from an Exhibit at its commit
 src/main/services/exifReader/ # Reads a stored image's EXIF data in a utility process of its own, through src/packages/image-exif/;
                              #   derivations.ts makes the file a commit signs of what the image states

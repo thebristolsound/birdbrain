@@ -5,7 +5,16 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import type { BirdbrainAPI } from '@shared/birdbrainApi'
-import { flate, japaneseFont, makePdf, textPage } from '../tests/helpers/makePdf'
+import {
+  attachmentList,
+  FIRST_CONTENT,
+  flate,
+  japaneseFont,
+  makePdf,
+  pdfStream,
+  savedAgain,
+  textPage
+} from '../tests/helpers/makePdf'
 import { test, expect } from './fixtures/electronApp'
 import { createCase } from './fixtures/seed'
 
@@ -75,6 +84,37 @@ test.describe('PDF Exhibit', () => {
         })
     )
   }
+
+  test('shows an earlier version and a packed file, and stores neither (#1191)', async ({
+    electronApp,
+    page
+  }) => {
+    const packed = 'date,amount'
+    const caseId = await createCase(page, 'PDF History E2E')
+    await upload(electronApp, page, {
+      'saved-twice.pdf': savedAgain(
+        makePdf({
+          pages: [textPage('Amount 100')],
+          catalog: attachmentList(['ledger.csv', 6]),
+          objects: [pdfStream(packed)]
+        }),
+        { [FIRST_CONTENT]: pdfStream(textPage('Amount 900')) }
+      )
+    })
+    const before = await caseFiles(page, caseId)
+
+    await showRow(page, 'saved-twice.pdf')
+    await expect(page.getByTestId('pdf-page-1')).toContainText('Amount 900')
+    await page.getByTestId('pdf-versions').getByRole('button', { name: 'Version 1 of 2' }).click()
+    await expect(page.getByTestId('pdf-page-1')).toContainText('Amount 100')
+    await expect(page.getByTestId('pdf-version-scope')).toContainText('Version 1 of 2')
+    const file = page.getByTestId('pdf-file')
+    await expect(file).toContainText('ledger.csv')
+    await expect(file).toContainText(createHash('sha256').update(packed).digest('hex'))
+    // The built app holds a copy of the PDF library, whose own lists the reader has to find.
+    await expect(page.getByTestId('pdf-files-notice')).toHaveCount(0)
+    expect(await caseFiles(page, caseId)).toEqual(before)
+  })
 
   test('shows a pooled and a committed PDF, and signs its text and metadata at the commit only', async ({
     electronApp,

@@ -21,8 +21,18 @@ import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import { initManifest } from '@main/services/manifest'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSettings, updateSettings } from '@main/services/settings'
-import { createPdfReader, type PdfReader } from '@main/services/pdfReader/processClient'
-import { MAX_VIEWED_PDF_BYTES, readStoredPdf } from '@main/services/pdfReader/storedPdf'
+import {
+  createPdfReader,
+  type PdfHistoryReader,
+  type PdfReader,
+  type PdfReaderProcess
+} from '@main/services/pdfReader/processClient'
+import {
+  MAX_VIEWED_PDF_BYTES,
+  readStoredPdf,
+  readStoredPdfFiles,
+  readStoredPdfVersions
+} from '@main/services/pdfReader/storedPdf'
 import { fakePdfFork } from '../../../helpers/inProcessPdfReader'
 import { makePdf, sha256, textPage } from '../../../helpers/makePdf'
 
@@ -32,7 +42,7 @@ describe('readStoredPdf (#1190)', () => {
   let tempDir: string
   let storageRoot: string
   let caseId: string
-  let reader: PdfReader
+  let reader: PdfReaderProcess
 
   async function pool(name: string, bytes: Buffer): Promise<string> {
     const source = join(tempDir, name)
@@ -93,6 +103,14 @@ describe('readStoredPdf (#1190)', () => {
         pages: ['First'],
         metadata: { info: [{ name: 'Title', value: 'Ledger' }] }
       })
+      expect(await readStoredPdfVersions(caseId, id, reader)).toMatchObject({
+        status: 'read',
+        found: 0
+      })
+      expect(await readStoredPdfFiles(caseId, id, reader)).toMatchObject({
+        status: 'read',
+        files: []
+      })
     }
     expect({ files: onDisk(), changes: changes() }).toEqual(before)
   })
@@ -107,6 +125,27 @@ describe('readStoredPdf (#1190)', () => {
       maxFileBytes: MAX_VIEWED_PDF_BYTES
     })
     expect(MAX_VIEWED_PDF_BYTES).toBe(104_857_600)
+  })
+
+  it('asks for the versions and the files with the same hash and limit (#1191)', async () => {
+    const id = await commit()
+    const readVersions = vi.fn<PdfHistoryReader['readVersions']>(async () => ({
+      status: 'crashed'
+    }))
+    const readFiles = vi.fn<PdfHistoryReader['readFiles']>(async () => ({ status: 'crashed' }))
+    const history = { readVersions, readFiles }
+    expect(await readStoredPdfVersions(caseId, id, history)).toEqual({ status: 'crashed' })
+    expect(await readStoredPdfFiles(caseId, id, history)).toEqual({ status: 'crashed' })
+    for (const read of [readVersions, readFiles]) {
+      expect(read).toHaveBeenCalledExactlyOnceWith({
+        absolutePath: expect.stringMatching(/\.pdf$/),
+        contentHash: sha256(PDF),
+        maxFileBytes: MAX_VIEWED_PDF_BYTES
+      })
+    }
+    const other = createCase({ name: 'Other' }).id
+    expect(await readStoredPdfVersions(other, id, history)).toEqual({ status: 'not-found' })
+    expect(await readStoredPdfFiles(other, id, history)).toEqual({ status: 'not-found' })
   })
 
   it('says a file changed since its upload', async () => {

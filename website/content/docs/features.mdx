@@ -358,6 +358,19 @@ prove and what they do not.
   which letters it shows, can remove or change text without a warning. The tab leaves out
   annotations and text outside a page's visible area, and does not recognize text in a scan.
   Search, selectors, and Extracted Data do not cover this text yet.
+- The PDF tab also lists the earlier versions a PDF still holds. Some programs save a PDF by adding
+  the changes to its end, so the file keeps what it held before. Signing a PDF or filling in a form
+  usually adds a version. Pick one to read its text. When the tab finds none, that does not show that
+  the PDF never changed, because a program that rewrites the whole file leaves no earlier version in
+  it. An earlier version can hold text that someone removed later.
+- The same tab lists the files Birdbrain finds inside a PDF, each with its name, size, and SHA-256. It
+  looks in the PDF's list of attachments and in the file comments on its pages. A PDF can hold files
+  elsewhere, so the list can be short. A PDF can also list two files under the same key. The tab then
+  shows one of them, and its size and SHA-256 can be those of the other file. Damage in the PDF can
+  change a size or hash too. Either can happen without a warning.
+- The tab stores and signs neither list, and opens none of the files. It reads the text of the latest
+  20 earlier versions, lists the first 1,000 files, and stops unpacking after 250 MB. It says when it
+  reaches one of these limits. It does not look for scripts or actions in a PDF.
 - When you commit a PDF, Birdbrain also stores its text and its metadata as two files beside it, and
   signs a manifest entry for each. For a JPEG, PNG, WebP, or TIFF image that states a camera, a date
   taken, or a location in its EXIF data, it stores one more file and signs an entry for that. An

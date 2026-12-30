@@ -106,7 +106,7 @@ import type {
   UnmarkOwnIdentifierParams
 } from '@shared/investigation'
 import type { ExifResult } from '../packages/image-exif/types'
-import type { PdfResult } from '../packages/pdf-document/types'
+import type { PdfFilesResult, PdfResult, PdfVersions } from '../packages/pdf-document/types'
 
 export const IPC_CHANNELS = {
   // Cases
@@ -325,6 +325,9 @@ export const IPC_CHANNELS = {
   EXHIBITS_SAVE_COPY: 'exhibits:saveCopy',
   // Read-only: the text and metadata of a document Exhibit or a pooled PDF (#1190).
   EXHIBITS_READ_PDF: 'exhibits:readPdf',
+  // Read-only: the earlier versions such a PDF holds, and the files packed in it (#1191).
+  EXHIBITS_READ_PDF_VERSIONS: 'exhibits:readPdfVersions',
+  EXHIBITS_READ_PDF_FILES: 'exhibits:readPdfFiles',
   // Read-only: the camera, date and location in an image Exhibit or a pooled image (#47).
   EXHIBITS_READ_EXIF: 'exhibits:readExif',
   // Read-only: a committed attachment read as a tool report (#2299).
@@ -685,6 +688,11 @@ export type StoredPdfRefusal =
 // A stored PDF for the Data screen's PDF tab (#1190): what the reader made of the file, or why it
 // made nothing.
 export type StoredPdfResult = PdfResult | StoredPdfRefusal
+
+// The same PDF's earlier versions and packed files (#1191). Each is a read of its own, so the text
+// shows whatever becomes of these.
+export type StoredPdfVersionsResult = PdfVersions | StoredPdfRefusal
+export type StoredPdfFilesResult = PdfFilesResult | StoredPdfRefusal
 
 // The EXIF reader (#47) gives no answer for the same reasons.
 export type StoredExifRefusal = StoredPdfRefusal
@@ -1808,6 +1816,11 @@ export interface IpcInvokeContract {
   // The path written, or null when the dialog was canceled.
   'exhibits:saveCopy': { args: [caseId: string, exhibitId: string]; result: string | null }
   'exhibits:readPdf': { args: [caseId: string, id: string]; result: StoredPdfResult }
+  'exhibits:readPdfVersions': {
+    args: [caseId: string, id: string]
+    result: StoredPdfVersionsResult
+  }
+  'exhibits:readPdfFiles': { args: [caseId: string, id: string]; result: StoredPdfFilesResult }
   'exhibits:readExif': { args: [caseId: string, id: string]; result: StoredExifResult }
   'exhibits:readToolReport': {
     args: [caseId: string, exhibitId: string]

@@ -100,7 +100,11 @@ export interface TransactionRecorder {
   start(): Promise<boolean>
   /** Collection stops: later events are not recorded, and a target that attaches is resumed. */
   stop(): void
-  /** Waits for the body fetches still out, up to `ms`, then collects. Throws on the bound. */
+  /**
+   * Waits for the body fetches still out, up to `ms`, then collects what arrived: a body that did
+   * not is counted as left out, and one that arrives later changes nothing (ruling of 2026-12-29
+   * on #2121). Throws when `ms` is zero or less, and when the page overflowed the event budget.
+   */
   collect(ms: number): Promise<CollectedExchanges>
   /** Removes the message listener. */
   dispose(): void
@@ -121,6 +125,17 @@ class Bound extends Error {
     const { what, name } = BOUNDS[kind]
     super(`${what} did not settle within ${ms}ms`)
     this.name = name
+  }
+}
+
+// The page sent more events than the budget holds. It has its own name for the same reason.
+class EventOverflow extends Error {
+  constructor({ maxEvents, maxEventBytes }: RecorderBudget) {
+    super(
+      `The page sent more network events than the Transaction Record holds ` +
+        `(${maxEvents} events or ${maxEventBytes} bytes)`
+    )
+    this.name = 'TransactionRecordOverflow'
   }
 }
 
@@ -218,12 +233,7 @@ export function createTransactionRecorder(
     if (overflow) return false
     const size = JSON.stringify(event.params)?.length ?? 0
     if (events.length >= budget.maxEvents || eventBytes + size > budget.maxEventBytes) {
-      release(
-        new Error(
-          `The page sent more network events than the Transaction Record holds ` +
-            `(${budget.maxEvents} events or ${budget.maxEventBytes} bytes)`
-        )
-      )
+      release(new EventOverflow(budget))
       return false
     }
     events.push(event)
@@ -402,8 +412,11 @@ export function createTransactionRecorder(
     },
     async collect(ms) {
       if (overflow) throw overflow
-      await withinMs(Promise.allSettled([...pending]), ms, 'collect')
+      // With no time left the writer has none either, so the record is absent.
+      if (ms <= 0) throw new Bound('collect', 0)
+      await answered(Promise.allSettled([...pending]), ms)
       if (overflow) throw overflow
+      // No await from here on, so a body that arrives after the wait cannot get in.
       const bodies = new Map<string, ResponseBodyResult>()
       for (const [requestId, sessionId] of lastFinished) {
         const body = responseBodies.get(bodyKey(sessionId, requestId))
@@ -429,14 +442,38 @@ export type TransactionRecordOutcome =
   // when the end phases started, for the log only; the inventory records the reason alone.
   | { present: false; reason: 'failed'; error: unknown; timeLeftMs?: number }
 
-export interface FinishOptions {
-  /** The most the body fetches still out when collection stopped may take. */
+export interface EndPhaseTimings {
+  /** The longest wait for the body fetches still out when collection stopped. */
   collectMs: number
+  /**
+   * The wait the body fetches get, up to half the time left, when the phases after them would
+   * leave less; `collectMs` when absent.
+   */
+  collectReserveMs?: number
   /** The most the writer may take. */
   writeMs: number
+  /** The most the print, which follows the writer, may take; none when absent. */
+  printMs?: number
+}
+
+/**
+ * How long to wait for the body fetches with `leftMs` left: up to `collectMs`, less what the
+ * writer and the print may take. On a short render the fetches keep `collectReserveMs` but never
+ * more than half the time left, so the writer always gets some of it (#2121).
+ */
+export function bodyWaitMs(
+  leftMs: number,
+  { collectMs, collectReserveMs = collectMs, writeMs, printMs = 0 }: EndPhaseTimings
+): number {
+  const besideLaterPhases = Math.min(collectMs, leftMs - writeMs - printMs)
+  return Math.max(besideLaterPhases, Math.min(collectMs, collectReserveMs, leftMs / 2))
+}
+
+export interface FinishOptions extends EndPhaseTimings {
   /**
-   * The time the render has left; each phase is cut to it, so a phase that would run past the
-   * render's deadline records the Transaction Record `failed` instead.
+   * The time the render has left. The wait for the bodies is taken from it (`bodyWaitMs`) and the
+   * writer is cut to it, so a writer that would run past the render's deadline records the
+   * Transaction Record `failed` instead.
    */
   timeLeftMs?: () => number
   writer: Omit<WriterInput, 'exchanges'>
@@ -451,20 +488,21 @@ export interface FinishOptions {
 
 /**
  * The two end phases of a background render's record: the body fetches still out, then the
- * writer, each under its own bound and cut to the time left. Never throws. A phase that fails or
- * runs out, or a field the strict schema refuses, records the Transaction Record absent as
- * `failed`, and the Capture still stores (open question E).
+ * writer, each under its own bound and within the time left. Never throws. A wait for bodies that
+ * runs out keeps the record with what arrived, and counts the rest as left out (ruling of
+ * 2026-12-29 on #2121). A writer that fails or runs out, a page that sent more events than the
+ * budget holds, no time left at all, or a field the strict schema refuses, records the Transaction
+ * Record absent as `failed`, and the Capture still stores (open question E).
  */
 export async function finishTransactionRecord(
   recorder: TransactionRecorder,
   {
-    collectMs,
-    writeMs,
     timeLeftMs = () => Number.POSITIVE_INFINITY,
     writer,
     committedUrl,
     budget = TRANSACTION_RECORD_BUDGET,
-    write
+    write,
+    ...timings
   }: FinishOptions
 ): Promise<TransactionRecordOutcome> {
   let leftAtStart = Number.POSITIVE_INFINITY
@@ -472,10 +510,10 @@ export async function finishTransactionRecord(
     // A background record signs none of the launched browser's facts.
     collect: async () => {
       leftAtStart = timeLeftMs()
-      const collected = await recorder.collect(Math.min(collectMs, leftAtStart))
+      const collected = await recorder.collect(bodyWaitMs(leftAtStart, timings))
       return { ...collected, methodFacts: {} }
     },
-    boundWrite: (writing) => withinMs(writing, Math.min(writeMs, timeLeftMs()), 'write'),
+    boundWrite: (writing) => withinMs(writing, Math.min(timings.writeMs, timeLeftMs()), 'write'),
     writer,
     committedUrl,
     budget,

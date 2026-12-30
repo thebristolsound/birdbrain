@@ -11,6 +11,10 @@ import {
   readGuestContextMenu,
   type GuestPointer
 } from '@renderer/components/captures/guestLink'
+import {
+  GuestLoadFailure,
+  useGuestLoadFailure
+} from '@renderer/components/captures/guestLoadFailure'
 import { useLinkMenuTarget, type LinkHit } from '@renderer/components/captures/useLinkMenuTarget'
 import { MHTML_PARTITION } from '@shared/constants'
 
@@ -76,6 +80,7 @@ export function MhtmlViewer({
   const [notInCase, setNotInCase] = useState<string | null>(null)
   const [hit, setHit] = useState<LinkHit>(NO_HIT)
   const [frameChanged, setFrameChanged] = useState(false)
+  const { failed: loadFailed, expectLoad } = useGuestLoadFailure(ref, error ? null : fileUrl)
   const linkTarget = useLinkMenuTarget(caseId, captureId, { toastWayback: true })
 
   useEffect(() => {
@@ -229,7 +234,7 @@ export function MhtmlViewer({
           webpreferences="javascript=no,contextIsolation=yes,sandbox=yes"
           style={{ width: '100%', height: '100%', background: 'white' }}
         />
-        {frameChanged && (
+        {frameChanged && !loadFailed && (
           <div
             role="status"
             data-testid="frame-changed-notice"
@@ -241,13 +246,16 @@ export function MhtmlViewer({
             <button
               type="button"
               className="shrink-0 rounded border border-border px-2 py-0.5 text-text-primary hover:bg-elevated"
-              onClick={() => (ref.current as Electron.WebviewTag | null)?.reload()}
+              onClick={() => {
+                expectLoad()
+                ;(ref.current as Electron.WebviewTag | null)?.reload()
+              }}
             >
               Reload
             </button>
           </div>
         )}
-        {unheldTarget ? (
+        {unheldTarget && !loadFailed ? (
           <div
             role="status"
             data-testid="link-not-in-case"
@@ -279,6 +287,7 @@ export function MhtmlViewer({
             </div>
           )
         )}
+        {loadFailed && <GuestLoadFailure />}
       </div>
     </EntityContextMenu>
   )

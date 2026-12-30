@@ -41,6 +41,7 @@ const LINK_JOB: BackgroundJobIdentity = {
   ...JOB,
   linkedFrom: { captureId: 'source-1', linkHref: PAGE }
 }
+const PERSONA_JOB: BackgroundJobIdentity = { ...JOB, personaLabel: 'Harbor Desk' }
 
 describe('Capture Lifecycle: the background route', () => {
   let tempDir: string
@@ -209,6 +210,21 @@ describe('Capture Lifecycle: the background route', () => {
       expect(events.map(({ skipReason }) => skipReason)).toEqual(['Case is archived'])
     })
 
+    it("names a job's Persona on the skipped events, and has no such key for a job with none", () => {
+      setAutoCapturePolicy(caseId, { exclusions: ['example.com'], mode: 'stack' })
+      const lifecycle = buildLifecycle()
+      lifecycle.screenBackground(caseId, PAGE, PERSONA_JOB)
+      lifecycle.screenBackground(caseId, PAGE, JOB)
+      updateCase({ id: caseId, archived: true })
+      lifecycle.screenBackground(caseId, PAGE, PERSONA_JOB)
+      expect(events.map(({ skipReason, personaLabel }) => [skipReason, personaLabel])).toEqual([
+        ['Ignored by your rule example.com', 'Harbor Desk'],
+        ['Ignored by your rule example.com', undefined],
+        ['Case is archived', 'Harbor Desk']
+      ])
+      expect(events[1]).not.toHaveProperty('personaLabel')
+    })
+
     it('refuses a Case that does not exist only while a job is being queued', () => {
       const lifecycle = buildLifecycle()
       deleteCase(caseId)
@@ -268,6 +284,16 @@ describe('Capture Lifecycle: the background route', () => {
       ])
       // Counted from the job's start, which the request sets a second and a half back.
       expect(events[0].durationMs).toBeGreaterThanOrEqual(1500)
+    })
+
+    // The stamp comes from the page's `persona` alone, never from the name the feed shows.
+    it("names the job's Persona on the stored event and signs none from it", async () => {
+      const outcome = await buildLifecycle().admit(request({ job: PERSONA_JOB }))
+      expect(outcome.ok).toBe(true)
+      expect(events).toMatchObject([{ type: 'stored', personaLabel: 'Harbor Desk' }])
+      const manifest = readFileSync(join(caseDir(), MANIFEST_FILENAME), 'utf8')
+      expect(readEntries(manifest)).toHaveLength(1)
+      expect(manifest).not.toContain('Harbor Desk')
     })
 
     it('refuses a page that landed on an excluded address and stores nothing', async () => {

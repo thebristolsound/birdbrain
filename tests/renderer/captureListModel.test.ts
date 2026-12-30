@@ -36,7 +36,8 @@ const NO_FILTERS: CaptureListFilters = {
   sortBy: 'newest',
   formatFilter: 'all',
   dateFilter: 'all',
-  favoritesOnly: false
+  favoritesOnly: false,
+  searchesOnly: false
 }
 
 const BASE = {
@@ -87,10 +88,11 @@ describe('countActiveFilters', () => {
     expect(countActiveFilters(NO_FILTERS, 0)).toBe(0)
   })
 
-  it('counts format, date, and favorites independently (sort is not a filter)', () => {
+  it('counts format, date, favorites, and searches independently (sort is not a filter)', () => {
     expect(countActiveFilters({ ...NO_FILTERS, formatFilter: 'html' }, 0)).toBe(1)
     expect(countActiveFilters({ ...NO_FILTERS, dateFilter: '7days' }, 0)).toBe(1)
     expect(countActiveFilters({ ...NO_FILTERS, favoritesOnly: true }, 0)).toBe(1)
+    expect(countActiveFilters({ ...NO_FILTERS, searchesOnly: true }, 0)).toBe(1)
     expect(countActiveFilters({ ...NO_FILTERS, sortBy: 'url-az' }, 0)).toBe(0)
     // The badge must keep meaning exactly what the Filter menu shows, and the
     // menu has no query field.
@@ -102,11 +104,12 @@ describe('countActiveFilters', () => {
           sortBy: 'oldest',
           formatFilter: 'mhtml',
           dateFilter: 'today',
-          favoritesOnly: true
+          favoritesOnly: true,
+          searchesOnly: true
         },
         0
       )
-    ).toBe(3)
+    ).toBe(4)
   })
 
   // The menu grew a Tags section (#918), so each picked tag is one more tick
@@ -221,7 +224,8 @@ describe('computeDisplayedCaptures', () => {
           sortBy: 'title-az',
           formatFilter: 'mhtml',
           dateFilter: '7days',
-          favoritesOnly: true
+          favoritesOnly: true,
+          searchesOnly: false
         }
       },
       NOW
@@ -318,6 +322,13 @@ describe('describeNarrowings', () => {
         tagFilterCount: 0
       })
     ).toEqual(['Favorites only'])
+    expect(
+      describeNarrowings({
+        filters: { ...NO_FILTERS, searchesOnly: true },
+        selectorFilterCount: 0,
+        tagFilterCount: 0
+      })
+    ).toEqual(['Searches only'])
   })
 
   it('names every active narrowing at once, and sort is not one', () => {
@@ -327,7 +338,8 @@ describe('describeNarrowings', () => {
         sortBy: 'url-az' as const,
         formatFilter: 'html' as const,
         dateFilter: 'today' as const,
-        favoritesOnly: true
+        favoritesOnly: true,
+        searchesOnly: true
       },
       selectorFilterCount: 2,
       tagFilterCount: 2
@@ -338,7 +350,8 @@ describe('describeNarrowings', () => {
       '2 tag filters (any)',
       'HTML',
       'Today',
-      'Favorites only'
+      'Favorites only',
+      'Searches only'
     ])
     expect(isNarrowed(input)).toBe(true)
     expect(
@@ -479,5 +492,58 @@ describe('computeDisplayedCaptures query filter', () => {
       NOW
     )
     expect(out.map((c) => c.id)).toEqual(['keep'])
+  })
+})
+
+describe('computeDisplayedCaptures searches filter (#44)', () => {
+  const captures = [
+    cap({ id: 'page', title: 'Acme Holdings', url: 'https://acme.example.com/' }),
+    cap({
+      id: 'google',
+      title: 'acme holdings - Google Search',
+      url: 'https://www.google.com/search?q=acme+holdings',
+      format: 'mhtml'
+    }),
+    cap({
+      id: 'bing',
+      title: 'acme holdings - Search',
+      url: 'https://www.bing.com/search?q=acme+holdings',
+      format: 'html'
+    }),
+    cap({
+      id: 'other',
+      title: 'port notices at DuckDuckGo',
+      url: 'https://duckduckgo.com/?q=port+notices',
+      timestamp: dayAgo(10)
+    }),
+    cap({ id: 'noWords', title: 'Google', url: 'https://www.google.com/search?q=' }),
+    cap({ id: 'lookalike', title: 'acme', url: 'https://google.evil.com/search?q=acme' })
+  ]
+  const ids = (
+    filters: Partial<CaptureListFilters>,
+    rest: Partial<Parameters<typeof computeDisplayedCaptures>[0]> = {}
+  ) =>
+    computeDisplayedCaptures(
+      { ...BASE, captures, ...rest, filters: { ...NO_FILTERS, searchesOnly: true, ...filters } },
+      NOW
+    ).map((c) => c.id)
+
+  it('keeps only the Captures of search results pages', () => {
+    expect(ids({})).toEqual(['google', 'bing', 'other'])
+  })
+
+  it('intersects with the text, format, date and favorite filters', () => {
+    expect(ids({ query: 'acme' })).toEqual(['google', 'bing'])
+    expect(ids({ formatFilter: 'html' })).toEqual(['bing'])
+    expect(ids({ query: 'acme', formatFilter: 'mhtml' })).toEqual(['google'])
+    expect(ids({ dateFilter: '7days' })).toEqual(['google', 'bing'])
+    expect(ids({ favoritesOnly: true }, { favorites: new Set(['page', 'other']) })).toEqual([
+      'other'
+    ])
+  })
+
+  it('intersects with the tag and Selector filters', () => {
+    expect(ids({}, { tagFilteredCaptureIds: ['page', 'bing'] })).toEqual(['bing'])
+    expect(ids({}, { filteredCaptureIds: ['page', 'google'] })).toEqual(['google'])
   })
 })

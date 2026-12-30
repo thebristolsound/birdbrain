@@ -195,7 +195,7 @@ export function CaseOverview() {
   }
 
   const showDeltas = lastVisitAt != null && derived.newCount > 0
-  // The banner states all four numbers, so it waits for the three reads they come from.
+  // The banner drops a zero, so it waits for the three reads its numbers come from.
   const showBanner = showDeltas && !!capturesRead.data && !!selectorsRead.data && !!notesRead.data
 
   return (

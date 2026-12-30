@@ -16,6 +16,7 @@ import type { Capture, MhtmlPartsListing } from '@shared/types'
 import { MAX_MHTML_SIZE } from '@shared/constants'
 import { readHtmlParts } from '@main/services/htmlParts'
 import { listMhtmlParts, MHTML_PARTS_LIMITS, readMhtmlParts } from '@main/services/mhtmlParts'
+import { inProcessMhtmlParts } from '../../helpers/inProcessMhtmlParts'
 
 vi.mock('fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs/promises')>()
@@ -697,6 +698,29 @@ describe('readMhtmlParts', () => {
     expect(result.parts.map(({ sha256 }) => sha256)).toEqual(KNOWN_PARTS.map((p) => p.sha256))
     expect(result.fileSize).toBe(FIXTURE_SIZE)
     expect(result.readAt >= before && result.readAt <= after).toBe(true)
+  })
+
+  // The app reads in a process of its own (#2183): the same file gets the same answer there.
+  it('gives the whole answer it gives here when the read goes through the process', async () => {
+    const { store } = caseDir()
+    const { read } = inProcessMhtmlParts()
+    for (const mhtmlPath of ['c1.mhtml', 'gone.mhtml']) {
+      const from = capture({ format: 'mhtml', mhtmlPath })
+      const here = await readMhtmlParts(from, store)
+      const there = await readMhtmlParts(from, store, MHTML_PARTS_LIMITS, read)
+      expect(there).not.toBeNull()
+      expect(there).toEqual({ ...here, readAt: there?.readAt })
+    }
+  })
+
+  it('starts no read for a Capture with no stored MHTML', async () => {
+    const { store } = caseDir()
+    const read = vi.fn()
+    expect(await readMhtmlParts(null, store, MHTML_PARTS_LIMITS, read)).toBeNull()
+    expect(
+      await readMhtmlParts(capture({ format: 'mhtml' }), store, MHTML_PARTS_LIMITS, read)
+    ).toBeNull()
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('answers null when there is no Capture or no stored MHTML to read', async () => {

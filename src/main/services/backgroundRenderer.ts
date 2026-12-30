@@ -64,12 +64,17 @@ const PIN_POLL_MS = 50
 const ARTIFACT_PHASE_MS = 20_000
 // The Transaction Record's two end phases, each under its own bound (step 9 of
 // docs/plans/2026-10-10-capture-engine-first-slice.md, "Time"): the body
-// fetches still out when collection stops, and the writer. Each is also cut to
-// the time the render has left, less END_MARGIN_MS for handing the page
-// back, so a phase that runs out records the Transaction Record absent as
-// `failed` and the Capture stores, and the render never runs past its deadline
-// for it (ruled 2026-10-26).
-const BODY_COLLECT_TIMEOUT_MS = 5_000
+// fetches still out when collection stops, and the writer. Both are also held
+// to the time the render has left, less END_MARGIN_MS for handing the page
+// back, so the render never runs past its deadline for them (ruled
+// 2026-10-26). A wait for bodies that runs out keeps the record with what
+// arrived and counts the rest as left out (ruled 2026-12-29); a writer that
+// runs out records the Transaction Record absent as `failed`. The Capture
+// stores either way.
+const BODY_COLLECT_MAX_MS = 30_000
+// What the end reserve below holds for the body fetches. A longer wait uses only
+// time the earlier phases left, so it takes none from Scroll-to-load.
+const BODY_COLLECT_RESERVE_MS = 5_000
 const RECORD_WRITE_TIMEOUT_MS = 10_000
 // The print, the render's last phase (step 10), under its own bound and cut to
 // the time left by the same rule, so a print that runs out records the PDF
@@ -79,7 +84,7 @@ const END_MARGIN_MS = 1_000
 // Reserved at the end of the render, so the phases before it can't starve the
 // artifacts, the Transaction Record and the PDF into the outer deadline.
 const FINAL_ARTIFACT_RESERVE_MS =
-  ARTIFACT_PHASE_MS + BODY_COLLECT_TIMEOUT_MS + RECORD_WRITE_TIMEOUT_MS + PRINT_TIMEOUT_MS
+  ARTIFACT_PHASE_MS + BODY_COLLECT_RESERVE_MS + RECORD_WRITE_TIMEOUT_MS + PRINT_TIMEOUT_MS
 // Chromium's max texture dimension; captures beyond it fail or OOM.
 const MAX_CAPTURE_DIMENSION_PX = 16_384
 const MAX_CAPTURE_PIXELS = 32_000_000
@@ -1261,8 +1266,10 @@ export const renderPageInHiddenWindow: RenderPage = async (
       steps.enter('transaction-record')
       const transactionRecord: TransactionRecordOutcome = recording
         ? await finishTransactionRecord(activeRecorder, {
-            collectMs: BODY_COLLECT_TIMEOUT_MS,
+            collectMs: BODY_COLLECT_MAX_MS,
+            collectReserveMs: BODY_COLLECT_RESERVE_MS,
             writeMs: RECORD_WRITE_TIMEOUT_MS,
+            printMs: PRINT_TIMEOUT_MS,
             timeLeftMs: () => remainingMs(END_MARGIN_MS),
             committedUrl: saved.committedUrl,
             writer: {

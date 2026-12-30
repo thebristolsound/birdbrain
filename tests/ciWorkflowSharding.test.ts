@@ -567,6 +567,7 @@ describe('setup-ci-deps: the caches', () => {
         'save-electron-cache': "${{ matrix.shard == 1 && 'true' || 'false' }}"
       }
     ],
+    ['launched-browser', ci, { electron: 'true', native: 'true' }],
     ['test', ci, { electron: 'false', native: 'false' }],
     ['build', ci, { electron: 'false', native: 'false' }],
     ['e2e', ci, { electron: 'false', native: 'false' }],
@@ -809,6 +810,7 @@ describe('the jobs the ruleset requires', () => {
       'typecheck',
       'test-shard',
       'relay-browser',
+      'launched-browser',
       'test',
       'coverage-badge',
       'build',
@@ -856,6 +858,51 @@ describe('the relay suite in a real browser', () => {
   })
 })
 
+describe('every real-browser suite', () => {
+  const launched = job('launched-browser')
+
+  it('starts whenever the unit test shards do', () => {
+    const { condition, needs } = job('test-shard')
+    expect(launched).toMatchObject({ condition, needs })
+  })
+
+  // No file is named, so a suite added later runs without a change here. The verifier comes
+  // first because captureKnownAnswer.test.ts leaves its check out, silently, when the program
+  // is absent; the self-check fails when it is not at the path that suite reads.
+  it('prepares what the suites need and then runs them all', () => {
+    const runs = launched.steps.map(({ run }) => run?.trim()).filter(Boolean)
+    expect(runs.slice(-6)).toEqual([
+      'node scripts/fetch-chrome-for-testing.mjs',
+      'pnpm build:extension',
+      'pnpm build:verifier',
+      'dist/verifier/birdbrain-verify --self-check',
+      'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
+      'pnpm test:real-browser'
+    ])
+    expect(launched.steps.flatMap((candidate) => candidate.if ?? [])).toEqual([])
+  })
+
+  it('keeps the sandbox on, lets no failure pass and names no environment', () => {
+    const lines = [...launched.keys.values()].flatMap(({ value, body }) => [value, ...body])
+    const text = lines.join('\n')
+    expect(text).not.toContain('--no-sandbox')
+    expect(text).not.toContain('continue-on-error')
+    expect(launched.keys.has('continue-on-error')).toBe(false)
+    expect(launched.keys.has('environment')).toBe(false)
+    expect(launched.keys.has('timeout-minutes')).toBe(true)
+    const [checkout] = launched.steps
+    expect(usesAction(checkout, 'actions/checkout')).toBe(true)
+    expect(checkout.with).toEqual({ 'persist-credentials': 'false' })
+  })
+
+  // The ruleset requires `test`, so waiting there would make this job required too. That is the
+  // maintainer's choice. Dispatch's pre-pass waits for the job either way (dispatch/checks.sh).
+  it('is waited for by no other job', () => {
+    const waiting = [...ci].filter(([, { needs }]) => needs.includes('launched-browser'))
+    expect(waiting.map(([id]) => id)).toEqual([])
+  })
+})
+
 describe('the unit test shards', () => {
   const shard = job('test-shard')
   const merge = job('test')
@@ -870,14 +917,31 @@ describe('the unit test shards', () => {
   // The package script, not `pnpm exec`: a script run is what sets npm_package_version, which
   // resolveToolVersion() falls back on under the test harness.
   it('runs one shard through the coverage script, with a blob report', () => {
-    expect(step(shard.steps, 'Run unit test shard')).toMatchObject({
-      run: 'pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob',
-      env: { BIRDBRAIN_REQUIRE_OPENSSL: '1', BIRDBRAIN_VITEST_SHARD: '1' }
+    const run = step(shard.steps, 'Run unit test shard')
+    expect(run.run).toBe(
+      'pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob'
+    )
+    // The whole mapping: a lost BIRDBRAIN_REQUIRE_* flag turns a failure into a silent skip.
+    expect(run.env).toEqual({
+      BIRDBRAIN_REQUIRE_OPENSSL: '1',
+      BIRDBRAIN_REQUIRE_VERIFIER_BINARY: '1',
+      BIRDBRAIN_VITEST_SHARD: '1'
     })
     const { scripts } = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
     expect(scripts['test:coverage']).toMatch(
       /cross-env ELECTRON_RUN_AS_NODE=1 electron \.\/node_modules\/vitest\/vitest\.mjs run --coverage$/
     )
+  })
+
+  // tests/verifier/binary.test.ts runs the built program, and any shard may hold that file.
+  it('builds the verifier and runs its self-check before the tests, in every shard', () => {
+    const last = shard.steps.filter(({ run }) => run !== undefined).slice(-3)
+    expect(last.map(({ run }) => run)).toEqual([
+      'pnpm build:verifier',
+      'dist/verifier/birdbrain-verify --self-check',
+      step(shard.steps, 'Run unit test shard').run
+    ])
+    expect(last.map((candidate) => candidate.if)).toEqual([undefined, undefined, undefined])
   })
 
   it('uploads the report, hidden directory included, unless the run was cancelled', () => {

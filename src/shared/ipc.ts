@@ -65,6 +65,7 @@ import type {
   WaybackLookupResult,
   WaybackSnapshot,
   KnownEgress,
+  KeptSignIn,
   Persona,
   PersonaImportResult,
   PersonaStorageState,
@@ -189,6 +190,8 @@ export const IPC_CHANNELS = {
   PERSONAS_IMPORT: 'persona:import',
   PERSONAS_STORAGE_STATE: 'persona:storageState',
   PERSONAS_DESCRIBE: 'persona:describe',
+  PERSONAS_KEPT_SIGN_INS: 'persona:keptSignIns',
+  PERSONAS_CLEAR_KEPT_SIGN_IN: 'persona:clearKeptSignIn',
 
   // Session (renderer-side session control; the extension drives HTTP)
   SESSION_SNAPSHOT: 'session:snapshot',
@@ -678,7 +681,8 @@ export interface ExtensionAttachEvent {
 }
 
 // Deep-link (birdbrain://) navigation targets pushed from main to the renderer
-export type DeepLinkTarget = 'dashboard' | 'settings' | { caseId: string; captureId: string }
+export type DeepLinkTarget =
+  'dashboard' | 'settings' | 'settings-operator' | { caseId: string; captureId: string }
 
 // Payload types for IPC calls
 export interface CreateCaseParams {
@@ -1495,6 +1499,10 @@ export interface IpcInvokeContract {
   'persona:import': { args: [personaId: string]; result: PersonaImportResult | null }
   'persona:storageState': { args: []; result: PersonaStorageState }
   'persona:describe': { args: [personaId: string]; result: PersonaCookieSummary }
+  // The sign-ins whose Persona has no row, and the clear of one (#2637). The clear is refused for
+  // an id that is not on the list.
+  'persona:keptSignIns': { args: []; result: KeptSignIn[] }
+  'persona:clearKeptSignIn': { args: [personaId: string]; result: void }
 
   'selectors:list': { args: [caseId: string]; result: Selector[] }
   'selectors:get': { args: [id: string]; result: Selector | undefined }
@@ -1807,6 +1815,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 export const IPC_REFUSALS = {
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED', 'PERSONA_BROWSER_OPEN'],
   'persona:delete': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
+  'persona:clearKeptSignIn': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'launchedBrowser:launch': [
     'BROWSER_NOT_FOUND',
     'BROWSER_UNRECOGNIZED',

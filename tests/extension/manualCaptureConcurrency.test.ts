@@ -3,13 +3,14 @@
 // selector highlights (CHECK_SELECTORS) or show a toast while either capture
 // is still collecting its MHTML/screenshot frames — the finishing capture's
 // restore path would otherwise bake extension UI into the in-flight one.
-import { describe, it, expect, vi, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest'
 import type {
   CaptureCardDetails,
   ActiveSelectorsResult,
   CaptureServerStatus,
   CaptureUploadResult
 } from '@shared/schemas'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 
 vi.mock('@extension/utils/api', () => ({
   getStatus: vi.fn(),
@@ -98,7 +99,7 @@ function dispatchWithResponse(message: unknown): Promise<unknown> {
   })
 }
 
-const ALREADY_RUNNING = 'Not captured — a capture of this page is already running'
+const ALREADY_RUNNING = 'Not captured: a capture, Tag or Quote in this tab is already running.'
 
 const runningNotices = (tabId: number): number =>
   sentMessages.filter(
@@ -463,7 +464,7 @@ describe('a tab that navigates mid-capture (#982)', () => {
     expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(uploadCalls)
     expect(lastToastTo(tabId)).toMatchObject({
       status: 'error',
-      message: 'Page navigated during capture — nothing saved'
+      message: 'Not captured: the page navigated during capture.'
     })
   }
 
@@ -548,7 +549,10 @@ describe('a tab that navigates mid-capture (#982)', () => {
     await flush()
 
     expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(uploadCalls)
-    expect(lastToastTo(TAB.id)).toMatchObject({ status: 'skipped' })
+    expect(lastToastTo(TAB.id)).toMatchObject({
+      status: 'skipped',
+      message: 'Capture stopped. Nothing saved.'
+    })
   })
 })
 
@@ -695,7 +699,91 @@ describe('capture card acquisition boundary', () => {
     mhtmlCallbacks[cb](new Blob(['must not be stored']))
     await flush()
     expect(uploadResolvers).toHaveLength(uploads)
-    expect(sentMessages.at(-1)).toMatchObject({ type: 'UPDATE_CAPTURE_TOAST', status: 'skipped' })
+    expect(sentMessages.at(-1)).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'skipped',
+      message: 'Capture stopped. Nothing saved.'
+    })
+  })
+})
+
+describe('the notice of an upload that fails', () => {
+  const REFUSED = 'Not captured: the app refused the page. Check your ignore rules.'
+
+  async function failUpload(error: unknown): Promise<void> {
+    const archive = mhtmlCallbacks.length
+    const upload = uploadRejecters.length
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
+    await flush()
+    mhtmlCallbacks[archive](new Blob(['refused']))
+    await flush()
+    uploadRejecters[upload](error)
+    await flush()
+  }
+
+  // The notice is drawn in an open shadow root, which the visited page can read.
+  it('keeps the ignore rule out of the notice when the app refuses the page', async () => {
+    await failUpload({ status: 403, detail: 'Ignored by your rule *secret-target*' })
+
+    const notice = sentMessages.at(-1)
+    expect(notice).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message: REFUSED
+    })
+    expect(JSON.stringify(notice)).not.toContain('secret-target')
+  })
+
+  it.each([
+    {
+      failure: 'a request the app forbids',
+      error: { status: 403, detail: 'Forbidden' },
+      message: REFUSED
+    },
+    {
+      failure: 'a page an app from before #2753 refuses',
+      error: { status: 403, detail: 'URL blocked by ignored pattern' },
+      message: REFUSED
+    },
+    {
+      failure: 'a capture the app rejects, with its reason',
+      error: { status: 400, detail: 'Case is archived' },
+      message: 'Capture rejected: Case is archived'
+    },
+    {
+      failure: 'a Case the app does not have',
+      error: { status: 404, detail: 'Case not found' },
+      message: 'Case not found'
+    },
+    {
+      failure: 'any other refusal only as a failure',
+      error: { status: 401, detail: 'This browser is not paired with Birdbrain' },
+      message: 'Capture failed'
+    },
+    {
+      failure: 'a repeat inside the double-click window',
+      error: { status: 409, detail: 'Duplicate capture' },
+      message:
+        'Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.'
+    },
+    {
+      failure: 'a page the app could not store',
+      error: { status: 500, detail: 'Failed to process capture' },
+      message: 'Not captured: the app could not store the page.'
+    },
+    {
+      failure: 'an app that does not answer',
+      error: new TypeError('Failed to fetch'),
+      message: "Can't reach the Birdbrain app. Is it running?"
+    }
+  ])('names $failure', async ({ error, message }) => {
+    await failUpload(error)
+
+    expect(sentMessages.at(-1)).toMatchObject({
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message
+    })
   })
 })
 
@@ -766,5 +854,164 @@ describe('a page archive that cannot be read', () => {
     expect(mhtmlCallbacks).toHaveLength(refused.archives + 1)
     expect(uploadResolvers).toHaveLength(refused.uploads)
     expect(sentMessages.at(-1)).toMatchObject({ type: 'UPDATE_CAPTURE_TOAST', status: 'error' })
+  })
+})
+// #2748. The status is asked for again at each click, and a no stops the Capture before the page
+// is stripped or archived.
+describe('no Operator name saved', () => {
+  const NAMELESS: CaptureServerStatus = { ...STATUS, operatorNameSaved: false }
+  // Its own tab, so the card is this suite's alone.
+  const CARD_TAB = { ...TAB, id: 77 }
+
+  const taken = () => ({
+    archives: mhtmlCallbacks.length,
+    prepared: sentOfType('PREPARE_FOR_CAPTURE')
+  })
+
+  function recapture(url = TAB.url): Promise<unknown> {
+    return new Promise((resolve) => {
+      for (const listener of runtimeListeners)
+        listener(
+          {
+            type: 'CAPTURE_CARD_ACTION',
+            captureId: 'cap-1',
+            action: 'recapture',
+            scrolling: false
+          },
+          { id: EXTENSION_ID, tab: { ...CARD_TAB, url } },
+          resolve
+        )
+    })
+  }
+
+  // Lets the Capture that is mid-frame finish, so its card is on the page.
+  async function finish(): Promise<void> {
+    mhtmlCallbacks[mhtmlCallbacks.length - 1](new Blob(['mhtml']))
+    await flush()
+    uploadResolvers[uploadResolvers.length - 1](UPLOAD_RESULT)
+    await flush()
+  }
+
+  // Holds each status asked for from here on until the test answers it.
+  function holdStatus(): Array<(status: CaptureServerStatus) => void> {
+    const held: Array<(status: CaptureServerStatus) => void> = []
+    vi.mocked(getStatus).mockImplementation(() => new Promise((resolve) => held.push(resolve)))
+    return held
+  }
+
+  beforeAll(async () => {
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: CARD_TAB.id, caseId: 'case-b' })
+    await flush()
+    await finish()
+  })
+
+  afterEach(async () => {
+    tabUrlOverride.clear()
+    vi.mocked(getStatus).mockReset().mockResolvedValue(STATUS)
+    // The worker keeps the ignore rules of the last status it read, so it reads one more.
+    dispatch({ type: 'CASE_ACTIVATED' })
+    await flush()
+  })
+
+  it.each(['birdbrain-capture-full-page', 'birdbrain-capture-scrolling'])(
+    'takes no archive for %s and says so',
+    async (menuItemId) => {
+      vi.mocked(getStatus).mockResolvedValue(NAMELESS)
+      const before = taken()
+      await contextMenuListener?.({ menuItemId }, TAB)
+      await flush()
+
+      expect(taken()).toEqual(before)
+      expect(sentMessages.at(-1)).toMatchObject({
+        type: 'UPDATE_CAPTURE_TOAST',
+        status: 'error',
+        message: NO_OPERATOR_NAME
+      })
+    }
+  )
+
+  it("answers the card's Recapture with the sentence and takes no archive", async () => {
+    vi.mocked(getStatus).mockResolvedValue(NAMELESS)
+    const before = taken()
+    expect(await recapture()).toEqual({ ok: false, error: NO_OPERATOR_NAME })
+    await flush()
+    expect(taken()).toEqual(before)
+  })
+
+  it.each<[string, () => void, string]>([
+    [
+      'does not answer',
+      () => vi.mocked(getStatus).mockRejectedValue(new TypeError('Failed to fetch')),
+      'Not captured — Birdbrain did not answer'
+    ],
+    [
+      'is no longer paired',
+      () =>
+        vi
+          .mocked(getStatus)
+          .mockResolvedValue({ running: true, paired: false, protocol: 1, theme: 'dark' }),
+      'Not captured — this browser is not paired with Birdbrain'
+    ]
+  ])('recaptures nothing when the app %s', async (_what, answer, error) => {
+    answer()
+    const before = taken()
+    expect(await recapture()).toEqual({ ok: false, error })
+    await flush()
+    expect(taken()).toEqual(before)
+  })
+
+  it('recaptures nothing when the page navigated while the app was asked', async () => {
+    const held = holdStatus()
+    const before = taken()
+    const answered = recapture()
+    tabUrlOverride.set(CARD_TAB.id, 'https://example.test/elsewhere')
+    held.forEach((answer) => answer(STATUS))
+
+    expect(await answered).toEqual({ ok: false, error: 'This page cannot be captured now.' })
+    await flush()
+    expect(taken()).toEqual(before)
+  })
+
+  it('recaptures nothing when the answer brings an ignore rule for the page', async () => {
+    const held = holdStatus()
+    const before = taken()
+    const answered = recapture()
+    // Asked at all: the rules from before the click did not refuse the page.
+    expect(held).toHaveLength(1)
+    held[0]({ ...STATUS, effectiveIgnoredUrlPatterns: ['example.test'] })
+
+    expect(await answered).toEqual({ ok: false, error: 'This page cannot be captured now.' })
+    await flush()
+    expect(taken()).toEqual(before)
+  })
+
+  it("starts one Capture, in the card's own Case, for two quick clicks on Recapture", async () => {
+    const held = holdStatus()
+    const before = taken()
+    const answers = [recapture(), recapture()]
+    held.forEach((answer) => answer(STATUS))
+
+    expect(await Promise.all(answers)).toEqual([
+      { ok: true },
+      { ok: false, error: ALREADY_RUNNING }
+    ])
+    await flush()
+    expect(taken()).toEqual({ archives: before.archives + 1, prepared: before.prepared + 1 })
+    await finish()
+    expect(vi.mocked(sendMhtmlCapture).mock.lastCall?.[0].caseId).toBe('case-b')
+  })
+
+  it('recaptures nothing for a card that a newer Capture replaced while the app was asked', async () => {
+    const held = holdStatus()
+    const answered = recapture()
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: CARD_TAB.id, caseId: 'case-b' })
+    await flush()
+    await finish()
+    const before = taken()
+    held.forEach((answer) => answer(STATUS))
+
+    expect(await answered).toEqual({ ok: false, error: 'This capture card has expired.' })
+    await flush()
+    expect(taken()).toEqual(before)
   })
 })

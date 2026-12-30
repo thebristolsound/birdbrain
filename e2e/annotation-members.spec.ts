@@ -195,7 +195,7 @@ test.describe("another member's annotations", () => {
     await joinerPage.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
     }, caseId)
-    await joinerPage.locator('[role="button"]', { hasText: 'Members page' }).first().click()
+    await joinerPage.getByTestId('capture-item').filter({ hasText: 'Members page' }).first().click()
     await expect(joinerPage.locator('.konvajs-content').first()).toBeVisible({ timeout: 15000 })
     await joinerPage.mouse.move(1, 1)
     await expect.poll(async () => (await memberNodes(joinerPage)).count).toBe(2)
@@ -236,7 +236,8 @@ test.describe("another member's annotations", () => {
     await joinerPage.keyboard.press('Escape')
     await joinerPage.reload()
     await joinerPage
-      .locator('[role="button"]', { hasText: 'Members page' })
+      .getByTestId('capture-item')
+      .filter({ hasText: 'Members page' })
       .first()
       .click({ timeout: 15000 })
     await expect(joinerPage.locator('.konvajs-content').first()).toBeVisible({ timeout: 15000 })

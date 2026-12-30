@@ -209,6 +209,22 @@ time that `report.html`, `certification.html` and the PDF cover print, and the p
 timestamping switched off, which only the first two print. An edit there changes what an export
 says of a token or of its absence. The file matched no entry before this row.
 
+On the same day `src/renderer/components/captures/LegacyHtmlViewer.tsx` was added to Interpretation
+surfaces at blocking tier with #933. #906 added that viewer for a pre-v11 `format: 'html'`
+Capture, with the same rendering invariants as the listed `MhtmlViewer.tsx`, and it had matched no
+entry. The React Compiler skips every blocking renderer file (`scripts/react-compiler.ts`), so it
+now skips this one too. The same change removed the "AI analysis" section, whose three rows named
+`src/main/services/ai/**`, `AnalysisTab.tsx` and `AIConfig.tsx`, and the exclusion row for
+`src/main/services/openrouter.ts`. #1646 removed that feature, and none of the four paths exists.
+`tests/jevLens/backstop.test.ts` now fails while an include-list entry matches no tracked file, so
+a change that deletes or renames a listed file corrects its row too.
+
+On the same day `src/main/services/mhtmlPartsClient.ts`, `src/main/services/mhtmlPartsHandler.ts`
+and `src/main/services/mhtmlPartsProcess.ts` were added to the Capture lifecycle table at blocking
+tier with #2183, in the change that creates them. They run the reader in `mhtmlParts.ts` in a
+process of its own and carry its answer to the main process, so a fault there could show a wrong
+or an empty list of parts for a Capture. None of the three matched an entry before these rows.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -220,6 +236,12 @@ person or an agent noticed while reading a diff.
 Whether that is the intended control or a gap worth closing with a check is open (#1410). Read
 this as an unresolved gap rather than a decision already taken. It has happened in practice:
 two further carve-outs from `src/main/index.ts` sat on neither list until 2026-11-09 (#1409).
+
+### New displays of stored evidence bring their own row
+
+A change that adds a component that displays stored evidence adds the component's row to
+"Interpretation surfaces (renderer)" in the same pull request. Nothing detects a missing row, so
+the author adds it and the reviewer looks for it.
 
 ## List format
 
@@ -425,8 +447,13 @@ independent of the Operator who holds it.
 | `src/main/services/exhibitBackfill.ts` | blocking | Startup backfill that appends signed `renumber` and `derivation` entries and anchors each Derived File's `outputHash`. Added 2026-10-01; it shipped off the list |
 | `src/main/services/thumbnails.ts` | blocking | Renders the thumbnail bytes the backfill hashes into a signed `derivation` entry; those Derived Files ship in evidence packages and the package verifier binds them. Moved from the exclusions on 2026-10-01 |
 | `src/main/services/storage.ts` | blocking | Storage root and case directory layout |
+| `src/main/services/storageFolderCheck.ts` | blocking | Decides whether another folder may become the storage root: a copy it wrongly accepts leaves Captures missing after the restart (#2338). It reads both folders and writes to neither. Added 2026-12-29 |
+| `src/main/services/pendingStorageFolder.ts` | blocking | Opens the storage folder that waited for a restart, once `src/main/services/storageFolderCheck.ts` has passed it again, and otherwise keeps the old one: it decides which storage root a start uses (#2338). Added 2026-12-29 |
 | `src/main/services/mhtmlDecoder.ts` | blocking | MHTML parsing feeding text extraction |
 | `src/main/services/mhtmlParts.ts` | blocking | Reads a Capture's stored MHTML and states its parts: the boundaries, types, byte offsets, sizes and per-part SHA-256 it returns over IPC, for the MHTML Parts tab planned in #991. Added 2026-11-10 with #991 |
+| `src/main/services/mhtmlPartsClient.ts` | blocking | Sends the path of a Capture's stored MHTML to the process that reads it and lists its parts, and decides which answer is passed on as the listing and which is a failure. Added 2026-12-29 with #2183 |
+| `src/main/services/mhtmlPartsHandler.ts` | blocking | Runs the reader of `mhtmlParts.ts` in that process and turns a read error into an answer the main process rejects on. Added 2026-12-29 with #2183 |
+| `src/main/services/mhtmlPartsProcess.ts` | blocking | The entry of that process: passes the request to the handler and the answer back. Added 2026-12-29 with #2183 |
 | `src/main/services/dataExtractor.ts` | blocking | IOC extraction pipeline entry |
 | `src/main/services/extraction/**` | blocking | Source selection, sanitizer, IOC adapter, validators — determine extracted results |
 | `src/main/services/db/**` | blocking | All evidentiary records: schema, repos, dbAdmin row edit/restore/purge |
@@ -466,19 +493,11 @@ independent of the Operator who holds it.
 | `src/main/services/importIdMaps.ts` | blocking | Checks and composes the import id maps that bind a renamed row to its signed entries and decide which Derived Files a Case Archive carries (#1017) |
 | `src/main/services/zip.ts` | blocking | Evidence container write |
 | `src/main/services/zipRead.ts` | blocking | Evidence container read |
-| `src/main/services/packageFile.ts` | blocking | Hashes each file an export encloses and reads it again for the zip and the report's screenshot, stopping the export when the second read differs. Added 2026-11-28 (#932) |
+| `src/main/services/packageFile.ts` | blocking | Hashes each file an export encloses and reads it again for the zip and the report's screenshot, stopping the export when the second read differs. Encodes the images of a report as it is hashed and written (#2304). Added 2026-11-28 (#932) |
 | `src/main/services/csvEscape.ts` | blocking | Escaping behind CSV exports of case data |
 | `src/renderer/components/export/ExportDialog.tsx` | blocking | Export options directly shape the package. Narrowed from `src/renderer/components/export/**` on 2026-08-23. See the tier amendment |
 | `src/renderer/components/export/AnnotationChoices.tsx` | blocking | The switches that choose which annotations the report draws, Redactions among them. Added 2026-12-18 |
 | `src/renderer/components/export/UndrawnPrompt.tsx` | blocking | Names the Captures whose annotations cannot be drawn and asks before the export goes on without them. Added 2026-12-18 |
-
-### AI analysis
-
-| Path | Tier | Why |
-|---|---|---|
-| `src/main/services/ai/**` | blocking | Analysis pipeline + chat client (truncation changes model input, hence output) |
-| `src/renderer/components/captures/AnalysisTab.tsx` | blocking | Triggers analysis, selects model/prompt, saves results |
-| `src/renderer/components/settings/AIConfig.tsx` | blocking | Writes `defaultModel` and `analysisSystemPrompt` — same rationale as AnalysisTab |
 
 ### Interpretation surfaces (renderer)
 
@@ -487,6 +506,7 @@ independent of the Operator who holds it.
 | `src/renderer/components/captures/ForensicsTab.tsx` | blocking | Hash chain / chain status / trusted time / headers display |
 | `src/renderer/components/captures/getProvenanceColor.ts` | blocking | Status-to-meaning mapping |
 | `src/renderer/components/captures/MhtmlViewer.tsx` | blocking | Evidence rendering invariants (JS disabled, navigation blocked) |
+| `src/renderer/components/captures/LegacyHtmlViewer.tsx` | blocking | The sibling of `src/renderer/components/captures/MhtmlViewer.tsx`, for a pre-v11 `format: 'html'` Capture: the same guest shape, with scripts off and navigation blocked. Added 2026-12-29 (#933) |
 | `src/renderer/components/captures/LinksTab.tsx` | blocking | Shows the links a stored page holds, marks a link whose visible text names another host, and hands the chosen row's address to Capture link, which signs it as the new Capture's `linkHref` (ADR-0040) and prints it in the report. Added 2026-11-09 (#1728) |
 | `src/main/services/captureLinks.ts` | blocking | Reads the links out of a Capture's MHTML for the Links tab. The address it reports for a row is the one Capture link signs as `linkHref`, so a wrong resolution signs a claim that the source page named an address it did not. Added 2026-11-09 (#1728) |
 | `src/main/services/htmlParts.ts` | blocking | Reads a stored page's HTML parts under fixed ceilings and resolves each link's href, for `src/main/services/captureLinks.ts` and the Case search field index: the resolution that becomes a signed `linkHref`. Added 2026-11-09 |
@@ -544,7 +564,7 @@ records state.
 | `src/shared/schemas.ts` | advisory | Zod validation at trust boundaries (upload, manifest entry, settings) |
 | `src/shared/constants.ts` | advisory | Manifest filename/schema version, TSA URL, size caps, default analysis prompt |
 | `src/main/services/settings.ts` | advisory | Persists TSA URL, operator identity, capture prefs, key encryption |
-| `src/main/services/waybackMachine.ts` | blocking | Corroboration lookups pinned as evidence references |
+| `src/main/services/waybackMachine.ts` | blocking | Corroboration lookups pinned as evidence references, and holds the test-only switch for the lookup's address, which a packaged build ignores (#862) |
 
 ### Software distribution
 
@@ -573,7 +593,6 @@ It is *notable* exclusions, not an exhaustive complement of the include list.
 | `src/main/services/sessionLog.ts` | Operational logging |
 | `src/main/services/bugReport.ts` | Bug-report zip deliberately excludes captures and the DB |
 | `src/main/services/diagnostics.ts` | Operational telemetry |
-| `src/main/services/openrouter.ts` | API-key test + model catalog only; cannot alter analysis output. Distinct from the included `src/main/services/ai/openrouter.ts` chat client |
 | `src/main/services/deepLink.ts` | Navigation plumbing |
 | `src/main/services/extensionPath.ts` | Extension setup plumbing |
 | `src/main/windowSize.ts` | Main-window geometry, and the `BIRDBRAIN_WINDOW_SIZE` override read only in an unpackaged build. It holds none of the invariants `src/main/index.ts` is listed for: no capture, content hash, manifest entry, canonical JSON field or signature depends on the size of the window the evidence is later viewed in. Split out of the included `src/main/index.ts` by #478, and left off both lists until #515 |

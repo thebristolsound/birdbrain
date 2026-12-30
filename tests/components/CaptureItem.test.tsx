@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import type { Capture, Selector } from '@shared/types'
+import type { CaptureSharing } from '@renderer/components/sharing/useCaptureSharing'
 
 const thumbnail = vi.hoisted(() =>
   vi.fn((): { thumbnail: string | null; loading: boolean } => ({ thumbnail: null, loading: false }))
@@ -205,8 +206,8 @@ describe('CaptureItem — detailed view', () => {
     expect(chip.getAttribute('title')).toBe('beta, alpha, gamma')
     const description = document.getElementById(chip.getAttribute('aria-describedby') ?? '')
     expect(description?.textContent).toBe('Matching Selectors: beta, alpha, gamma')
-    // In the row, and hidden from sight only: the row is a button whose name
-    // comes from its content, so a screen reader reads the names with the row.
+    // In the row, and hidden from sight only: the title button is described by it, so a
+    // screen reader reads the names with the title.
     expect(screen.getByTestId('capture-item').contains(description)).toBe(true)
     expect(description?.className).toBe('sr-only')
     expect(description?.closest('[aria-hidden="true"], [hidden]')).toBeNull()
@@ -379,6 +380,89 @@ describe('CaptureItem — list view', () => {
   })
 })
 
+describe('CaptureItem — search text (#44)', () => {
+  const searchText = 'Google · acme holdings'
+
+  it('takes the place of the host name in the detailed view, under the title', () => {
+    renderItem({ searchText })
+
+    const text = screen.getByText(searchText)
+    expect(text.className).toContain('truncate')
+    expect(text.getAttribute('title')).toBe(searchText)
+    expect(screen.getByText('Example evidence page').getAttribute('title')).toBe(
+      'Example evidence page'
+    )
+    expect(screen.queryByText('example.com')).toBeNull()
+  })
+
+  it('takes the place of the title in the list view, with both in the tooltip', () => {
+    renderItem({ view: 'list', searchText })
+
+    const text = screen.getByText(searchText)
+    expect(text.className).toContain('truncate')
+    // The narrow row cuts most of the words, so the tooltip is where they can be read whole.
+    expect(text.getAttribute('title')).toBe('Google · acme holdings\nExample evidence page')
+    expect(screen.queryByText('Example evidence page')).toBeNull()
+    expect(screen.getByText('example.com')).toBeDefined()
+  })
+
+  it.each(['detailed', 'list'] as const)('shows markup in the words as text in %s view', (view) => {
+    const { container } = renderItem({ view, searchText: 'Google · <b>acme</b>' })
+    expect(screen.getByText('Google · <b>acme</b>')).toBeDefined()
+    expect(container.querySelector('b')).toBeNull()
+  })
+
+  it('leaves the row as it was without the text', () => {
+    renderItem()
+    expect(screen.getByText('Example evidence page')).toBeDefined()
+    expect(screen.getByText('example.com').getAttribute('title')).toBeNull()
+    cleanup()
+
+    renderItem({ view: 'list' })
+    expect(screen.getByText('Example evidence page').getAttribute('title')).toBe(
+      'Example evidence page'
+    )
+    expect(screen.getByText('example.com')).toBeDefined()
+  })
+
+  // A long list measures one row and takes every other row to be as tall, on and off.
+  it.each(['detailed', 'list'] as const)('draws the same boxes on and off in %s view', (view) => {
+    const boxes = (container: HTMLElement) =>
+      [...container.querySelectorAll('*')].map((el) => [el.tagName, el.getAttribute('class')])
+    const off = boxes(renderItem({ view }).container)
+    cleanup()
+    expect(boxes(renderItem({ view, searchText }).container)).toEqual(off)
+  })
+
+  it('names the title button by the search text in the list view (#685)', () => {
+    renderItem({ view: 'list', searchText })
+    screen.getByRole('button', { name: searchText, description: 'example.com 5m' })
+  })
+
+  it('describes the title button by the search text in the detailed view (#685)', () => {
+    renderItem({ searchText })
+    // The whole description, so the host name is not in it.
+    screen.getByRole('button', {
+      name: 'Example evidence page',
+      description: `${searchText} 5 minutes ago`
+    })
+  })
+
+  it.each(['detailed', 'list'] as const)(
+    'keeps the current mark and the description of the title button in the %s view (#685)',
+    (view) => {
+      renderItem({ view, searchText, isSelected: true })
+      const button = screen.getByRole('button', {
+        name: view === 'list' ? searchText : 'Example evidence page'
+      })
+      expect(button.getAttribute('aria-current')).toBe('true')
+      const ids = button.getAttribute('aria-describedby')?.split(' ') ?? []
+      expect(ids).toHaveLength(2)
+      for (const id of ids) expect(document.getElementById(id)).not.toBeNull()
+    }
+  )
+})
+
 describe('CaptureItem — selection affordances survive both views', () => {
   it.each(['detailed', 'list'] as const)('keeps the checkbox in the %s view', (view) => {
     const onToggleMultiSelect = vi.fn()
@@ -419,16 +503,132 @@ describe('CaptureItem — selection affordances survive both views', () => {
     }
   )
 
-  it('activates on Enter and Space without scrolling the list', () => {
+  // A click leaves the focus on the row itself, so its keys work there too.
+  it('activates on Enter and Space on the row itself without scrolling the list', () => {
     const onClick = vi.fn()
     renderItem({ onClick })
 
     const row = screen.getByTestId('capture-item')
-    fireEvent.keyDown(row, { key: 'Enter' })
-    fireEvent.keyDown(row, { key: ' ' })
-    fireEvent.keyDown(row, { key: 'a' })
+    expect(fireEvent.keyDown(row, { key: 'Enter' })).toBe(false)
+    expect(fireEvent.keyDown(row, { key: ' ' })).toBe(false)
+    expect(fireEvent.keyDown(row, { key: 'a' })).toBe(true)
 
     expect(onClick).toHaveBeenCalledTimes(2)
+  })
+})
+
+// #685: a screen reader may ignore a control inside a button, so no control has one above it.
+describe('CaptureItem - controls a screen reader can reach (#685)', () => {
+  const VIEWS = ['detailed', 'list'] as const
+  const titleButton = () => screen.getByRole('button', { name: 'Example evidence page' })
+  const buttonAbove = (el: HTMLElement) => el.parentElement?.closest('button, [role="button"]')
+
+  it.each(VIEWS)('puts no control of the %s view under a button', (view) => {
+    renderItem({ view, isMultiSelected: true, isFavorite: true })
+
+    const checkbox = screen.getByRole('checkbox', { name: 'Deselect capture' })
+    expect(buttonAbove(checkbox)).toBeNull()
+    expect(checkbox.getAttribute('aria-checked')).toBe('true')
+    if (view === 'detailed') {
+      const star = screen.getByRole('button', { name: 'Unfavorite capture' })
+      expect(buttonAbove(star)).toBeNull()
+      expect(star.getAttribute('aria-pressed')).toBe('true')
+    }
+    expect(buttonAbove(titleButton())).toBeNull()
+  })
+
+  it('leaves Enter and Space on the checkbox and the star to those controls', () => {
+    const onClick = vi.fn()
+    renderItem({ onClick })
+
+    for (const control of [
+      screen.getByRole('checkbox', { name: 'Select capture' }),
+      screen.getByRole('button', { name: 'Favorite capture' })
+    ]) {
+      for (const key of ['Enter', ' ']) {
+        // False means the row cancelled the key, which stops the control's own activation.
+        expect(fireEvent.keyDown(control, { key })).toBe(true)
+      }
+      // Without it the annotation editor takes Space from the control.
+      expect(control.getAttribute('data-keeps-keys')).toBe('Space')
+    }
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it.each(VIEWS)('opens once for a click, Enter or Space on the title in the %s view', (view) => {
+    const onClick = vi.fn()
+    renderItem({ view, onClick })
+
+    fireEvent.click(titleButton(), { shiftKey: true })
+    expect(onClick).toHaveBeenCalledOnce()
+    expect(onClick.mock.lastCall?.[0].shiftKey).toBe(true)
+    // Cancelled, so the browser adds no click of its own and does not scroll the list.
+    expect(fireEvent.keyDown(titleButton(), { key: 'Enter', ctrlKey: true })).toBe(false)
+    expect(onClick).toHaveBeenCalledTimes(2)
+    expect(onClick.mock.lastCall?.[0].ctrlKey).toBe(true)
+    expect(fireEvent.keyDown(titleButton(), { key: ' ' })).toBe(false)
+    expect(onClick).toHaveBeenCalledTimes(3)
+    expect(fireEvent.keyDown(titleButton(), { key: 'a' })).toBe(true)
+    expect(onClick).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(VIEWS)(
+    'marks the title of the open Capture as the current one in the %s view',
+    (view) => {
+      renderItem({ view, isSelected: true })
+      expect(titleButton().getAttribute('aria-current')).toBe('true')
+      cleanup()
+
+      renderItem({ view })
+      expect(titleButton().hasAttribute('aria-current')).toBe(false)
+    }
+  )
+
+  it('describes the title by the rest of the row in the detailed view', () => {
+    renderItem({
+      capture: { ...capture, method: 'duplicate', exhibitCitation: 'NK-12' },
+      sharing: { exclusions: new Map([['cap1', {}]]) } as unknown as CaptureSharing,
+      matchingSelectors: [selector('s1', 'alpha'), selector('s2', 'beta')]
+    })
+    screen.getByRole('button', {
+      name: 'Example evidence page',
+      description:
+        'NK-12 Marked as excluded example.com Duplicate of another capture 5 minutes ago ' +
+        'Matching Selectors: alpha, beta'
+    })
+  })
+
+  it('describes the title by the rest of the row in the list view', () => {
+    renderItem({
+      view: 'list',
+      isFavorite: true,
+      capture: { ...capture, method: 'launched-passive', exhibitCitation: 'NK-12' },
+      sharing: { exclusions: new Map([['cap1', {}]]) } as unknown as CaptureSharing
+    })
+    screen.getByRole('button', {
+      name: 'Example evidence page',
+      description: 'NK-12 Marked as excluded Favorite Taken without a click example.com 5m'
+    })
+  })
+
+  it.each(VIEWS)('describes the title by the duplicate or passive badge in the %s view', (view) => {
+    for (const [method, description] of [
+      ['duplicate', /Duplicate of another capture/],
+      ['launched-passive', /Taken without a click/]
+    ] as const) {
+      renderItem({ view, capture: { ...capture, method } })
+      screen.getByRole('button', { name: 'Example evidence page', description })
+      cleanup()
+    }
+  })
+
+  it('says in the list view that a Capture is a favorite, and nothing when it is not', () => {
+    renderItem({ view: 'list', isFavorite: true })
+    expect(screen.getByText('Favorite').className).toBe('sr-only')
+    cleanup()
+
+    renderItem({ view: 'list' })
+    expect(screen.queryByText('Favorite')).toBeNull()
   })
 })
 

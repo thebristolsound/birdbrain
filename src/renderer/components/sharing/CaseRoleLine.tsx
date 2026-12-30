@@ -33,7 +33,7 @@ export function CaseRoleLine({ shared, members, nowMs, className }: CaseRoleLine
       {(line.kind === 'owner' || line.kind === 'joined') && (
         <MemberCodeChip code={line.code} hue="accent" size={16} dot />
       )}
-      <span className="truncate">{line.text}</span>
+      <span className={line.kind === 'invite' ? 'min-w-0' : 'truncate'}>{line.text}</span>
     </div>
   )
 }

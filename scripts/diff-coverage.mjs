@@ -119,9 +119,11 @@ export const executableChangedLines = (lines, hits) => {
 }
 
 // Which uninstrumented changed files are worth naming. Docs, lockfiles and
-// workflow YAML have no business in a coverage report; code does. `extension/**`
-// is the case that motivated this: it is excluded from vitest's coverage
-// `include`, so an extension-only PR scored zero lines and printed a pass.
+// workflow YAML have no business in a coverage report; code does. The extension
+// is the case that motivated this: vitest did not instrument `extension/src/`
+// then, so an extension-only PR scored zero lines and printed a pass. It does now,
+// but a file outside its `include`, such as `extension/vite.config.ts`, still
+// has no coverage entry and is named here.
 // `scripts/` is tooling and stays out, except the directories vitest.config.ts
 // instruments so the gate scores them like source.
 const SOURCE_LIKE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/

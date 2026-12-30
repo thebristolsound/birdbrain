@@ -147,6 +147,18 @@ describe('the rows of a long captures list', () => {
     expect(counts[0]).toBeLessThanOrEqual(fits() + 20)
   })
 
+  // Only some rows are drawn, so a screen reader would count those and not the Captures (#685).
+  it('say their place among all the Captures, wherever the list is scrolled', async () => {
+    await renderLong(2000)
+    for (const index of [0, 1000]) {
+      scrollToRow(index)
+      const item = row(index)?.closest('[role="listitem"]')
+      expect(item?.parentElement).toBe(screen.getByRole('list'))
+      expect(item?.getAttribute('aria-setsize')).toBe('2000')
+      expect(item?.getAttribute('aria-posinset')).toBe(String(index + 1))
+    }
+  })
+
   it('are all drawn up to 100', async () => {
     await renderLong(100)
     expect(rows()).toHaveLength(100)
@@ -235,6 +247,10 @@ describe('the rows of a long captures list', () => {
     await screen.findByText('Showing 150 of 2000 captures')
     expect(row(149)).toBeTruthy()
     await waitFor(() => expect(rows().length).toBeLessThanOrEqual(fits() + 20))
+    // The place counts the Captures the search leaves, not all 2,000 (#685).
+    const last = row(149)?.closest('[role="listitem"]')
+    expect(last?.getAttribute('aria-setsize')).toBe('150')
+    expect(last?.getAttribute('aria-posinset')).toBe('150')
 
     // A list this short is drawn whole, and clearing the search windows the list again.
     type('Invoice 14')

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { CaseCard } from '@renderer/components/dashboard/CaseCard'
 import type { Case, SharingMembers } from '@shared/types'
@@ -47,11 +47,11 @@ afterEach(() => cleanup())
 // The badge and the role line of docs/design-handoff/2026-10-28-share-a-case/,
 // frame E.
 describe('the Case card', () => {
-  it('says a local Case is on this machine only and carries no badge', () => {
+  it('says a Case nobody shared is not shared and carries no badge', () => {
     renderCard(LOCAL)
     const line = screen.getByTestId('case-role-line')
     expect(line.dataset.kind).toBe('local')
-    expect(line.textContent).toBe('On this machine only')
+    expect(line.textContent).toBe('Not shared')
     expect(screen.queryByTestId('case-shared-badge')).toBeNull()
   })
 
@@ -77,7 +77,15 @@ describe('the Case card', () => {
     renderCard(SHARED, members({ members: [AR], invites: [{ inviteId: 'inv-1', expiresAt }] }))
     const line = await screen.findByTestId('case-role-line')
     expect(line.dataset.kind).toBe('invite')
-    expect(line.textContent).toMatch(/^Invite waiting · expires (today|tomorrow) \d\d:\d\d$/)
+    expect(line.textContent).toMatch(
+      /^Invite waiting · until (today|tomorrow) \d\d:\d\d or you quit$/
+    )
+    // The end of the line says when the invite stops, so the line wraps and is never cut.
+    expect(
+      within(line)
+        .getByText(/^Invite waiting/)
+        .classList.contains('truncate')
+    ).toBe(false)
     expect(screen.queryByTestId('case-shared-badge')).toBeNull()
   })
 

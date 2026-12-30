@@ -4,6 +4,8 @@ import { useCaptureThumbnail } from '@renderer/hooks/useCaptureThumbnail'
 import { withLastVerification } from '@renderer/components/captures/lastVerification'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
+import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
+import logoImg from '@renderer/assets/logo.png'
 
 interface RecentCapturesStripProps {
   captures: Capture[]
@@ -19,19 +21,12 @@ function hostOf(url: string): string {
   }
 }
 
-function isTampered(status?: Capture['lastVerifiedStatus']): boolean {
-  return status === 'tampered' || status === 'chain-broken' || status === 'missing'
-}
-
-// A passed check, Legacy HTML and Verifier too old match getProvenanceColor's
-// words; tampered, chain-broken and missing collapse to Verification failed,
-// since the shield has one failure colour. Only an absent status has never been checked.
+// getProvenanceColor's words, but for two: tampered and chain-broken share the red shield, so
+// they share one label, and an absent status has never been checked.
 function shieldLabelFor(status?: Capture['lastVerifiedStatus']): string {
-  if (status === 'verified') return 'Matches the recorded hash'
-  if (status === 'legacy') return 'Legacy HTML'
-  if (status === 'verifier-too-old') return 'Verifier too old'
-  if (isTampered(status)) return 'Verification failed'
-  return 'Not yet verified'
+  if (!status) return 'Not yet verified'
+  if (status === 'tampered' || status === 'chain-broken') return 'Verification failed'
+  return getProvenanceColor(status).label
 }
 
 function RecentCaptureCard({
@@ -46,11 +41,9 @@ function RecentCaptureCard({
   onOpen: (id: string) => void
 }) {
   const { thumbnail } = useCaptureThumbnail(capture.id)
-  const verified = capture.lastVerifiedStatus === 'verified'
-  const tampered = isTampered(capture.lastVerifiedStatus)
-  const ShieldIcon = verified ? ShieldCheck : ShieldAlert
+  const ShieldIcon = capture.lastVerifiedStatus === 'verified' ? ShieldCheck : ShieldAlert
   const shieldLabel = shieldLabelFor(capture.lastVerifiedStatus)
-  const shieldColor = verified ? 'text-success-fg' : tampered ? 'text-danger-fg' : 'text-warning-fg'
+  const shieldColor = getProvenanceColor(capture.lastVerifiedStatus).text
 
   return (
     <button
@@ -62,7 +55,14 @@ function RecentCaptureCard({
         {thumbnail ? (
           <img src={thumbnail} alt="" className="h-full w-full object-cover object-top" />
         ) : (
-          <div className="h-full w-full bg-gradient-to-br from-accent-subtle to-elevated" />
+          <div className="grid h-full w-full place-items-center bg-gradient-to-br from-accent-subtle to-elevated">
+            <img
+              src={logoImg}
+              alt=""
+              data-testid="overview-recent-fallback"
+              className="h-[46px] w-[46px] opacity-[.28] brightness-[1.9] grayscale"
+            />
+          </div>
         )}
         {/* A card chip over a screenshot: the mock's black/40 scrim
             over a white page left the red shield at 1.03:1. */}
@@ -86,10 +86,15 @@ function RecentCaptureCard({
         ) : null}
       </div>
       <div className="mt-2">
-        <div className="line-clamp-2 font-display text-[11px] font-semibold leading-snug text-text-primary">
+        {/* Two lines high for a one-line title too, so the row below is level across cards. */}
+        <div
+          data-testid="overview-recent-title"
+          className="line-clamp-2 h-[2lh] font-display text-[11px] font-semibold leading-snug text-text-primary"
+        >
           {capture.title || hostOf(capture.url)}
         </div>
-        <div className="mt-1 flex items-center gap-1.5">
+        {/* As high as the citation chip, so a card without one keeps the same row. */}
+        <div className="mt-1 flex min-h-[18px] items-center gap-1.5">
           {capture.exhibitCitation ? (
             <span
               data-testid="overview-recent-citation"
@@ -117,7 +122,7 @@ export function RecentCapturesStrip({ captures, lastVisitAt, onOpen }: RecentCap
   }
   return (
     <div
-      className="flex gap-[var(--d-gap)] overflow-x-auto pb-1"
+      className="flex items-start gap-[var(--d-gap)] overflow-x-auto pb-1"
       data-testid="overview-recent-captures"
     >
       {captures.map((cap) => (

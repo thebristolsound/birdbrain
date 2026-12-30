@@ -11,17 +11,41 @@ vi.mock('@renderer/lib/api/cases', () => ({
 import { CaseSubhead } from '@renderer/components/overview/CaseSubhead'
 import type { Case } from '@shared/types'
 
-describe('CaseSubhead case number (#399)', () => {
-  const CASE: Case = {
-    id: 'case-1',
-    name: 'Op Nightshade',
-    description: 'desc',
-    isDemo: false,
-    archived: false,
-    createdAt: '2026-08-01T00:00:00.000Z',
-    updatedAt: '2026-08-01T00:00:00.000Z'
-  }
+const CASE: Case = {
+  id: 'case-1',
+  name: 'Op Nightshade',
+  description: 'desc',
+  isDemo: false,
+  archived: false,
+  createdAt: '2026-08-01T00:00:00.000Z',
+  updatedAt: '2026-08-01T00:00:00.000Z'
+}
 
+describe('CaseSubhead case type (#1547)', () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  it.each<[string, Case['type'], string, string]>([
+    ['Crypto', 'crypto', 'lucide-folder-open', 'text-hue-orange-fg'],
+    ['Malware', 'malware', 'lucide-shield-alert', 'text-hue-sky-fg'],
+    ['Fraud', 'fraud', 'lucide-users', 'text-hue-pink-fg'],
+    ['Case', undefined, 'lucide-folder-open', 'text-accent']
+  ])('draws a neutral %s pill whose icon keeps the hue', (label, type, icon, hue) => {
+    render(<CaseSubhead caseData={{ ...CASE, type }} />)
+    const pill = screen.getByTestId('case-subhead-type-pill')
+    const colours = (el: Element) =>
+      [...el.classList].filter((name) => /^(bg|border|text)-(?!\[)/.test(name))
+
+    expect(pill.textContent).toBe(label)
+    expect(colours(pill)).toEqual(['border-border-strong', 'bg-surface', 'text-text-secondary'])
+    const glyph = pill.querySelector('svg')!
+    expect(glyph.classList).toContain(icon)
+    expect(colours(glyph)).toEqual([hue])
+  })
+})
+
+describe('CaseSubhead case number (#399)', () => {
   beforeEach(() => {
     updateMutateSpy.mockReset()
     updateMutateSpy.mockResolvedValue(undefined)

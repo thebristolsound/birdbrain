@@ -809,6 +809,14 @@ export type PersonaProfilesResult =
   | { state: 'not-seeded'; reason: 'no-cookies' }
   | { state: 'not-seeded'; reason: 'not-started'; message: string }
 
+// A sign-in left on this computer by a Persona that has no row in the open database, live or
+// deleted (#1628). Its label was on the row, and no cookie's name or value is here.
+export interface KeptSignIn {
+  personaId: string
+  // Null when a cookie store of it could not be read, so its last use is not known.
+  lastUsedAt: string | null
+}
+
 // Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
 // does not protect the partition's cookie store, which the build writes
 // unencrypted either way (ADR-0030). False means the import UI requires
@@ -847,6 +855,9 @@ export interface BirdbrainSettings {
   dedupeWindowSeconds: number
   ignoredUrlPatterns: string[]
   storagePath: string
+  // The storage folder the next start opens, once it has checked it again, or '' for no change
+  // (#2338). Only the main process writes it: a folder gets here by passing the check.
+  pendingStoragePath: string
   theme: 'dark' | 'light'
   reduceMotion: boolean
   density: UiDensity
@@ -1160,6 +1171,7 @@ export const LOG_CODES = [
   'app.render_process_gone',
   'app.child_process_gone',
   'app.storage_init_failed',
+  'app.storage_change_refused',
   'capture.failed',
   'capture.screenshot_dropped',
   'capture.server_started',
@@ -1439,7 +1451,8 @@ export const LOG_CODES = [
   // installation's annotations still open.
   'db.member_annotations_unreadable',
   // An imported row whose path the startup repair (#1610) could not point at
-  // a file: none or several carry its id, or the directory could not be read.
+  // a file: none or several carry its id, the directory could not be read, or
+  // the one file could not be resolved or is outside the Case folder (#2119).
   // The row keeps the bare Case id as its path and is retried next launch.
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',
@@ -1503,12 +1516,12 @@ export const LOG_CODES = [
   // The Owner's chain could not be read for the date a member left, so Layers leaves it out.
   'sharing.member_left_unreadable',
   // The launched browser (#1831): a launch that failed, with its error code; a Capture Session
-  // Birdbrain ended because a response bypassed the Egress proxy, because a tab stayed open
-  // after its setup failed and so sent no responses to check, or because the Egress changed; a
-  // browser that did not exit after the kill; a throwaway profile left on disk; a tab whose
-  // setup failed; and a launch version Settings could not save. From the startup sweep: the
-  // leftover profiles it removed, one it could not read or remove, and a browser from an earlier
-  // run still running.
+  // Birdbrain ended because a response did not come from an address and port found for the Egress
+  // proxy, because a tab stayed open after its setup failed and so sent no responses to check, or
+  // because the Egress changed; a browser that did not exit after the kill; a throwaway profile
+  // left on disk; a tab whose setup failed; and a launch version Settings could not save. From the
+  // startup sweep: the leftover profiles it removed, one it could not read or remove, and a
+  // browser from an earlier run still running.
   'launchedBrowser.launch_failed',
   'launchedBrowser.egress_bypass',
   'launchedBrowser.target_unwatched',
@@ -1639,6 +1652,8 @@ export const ERROR_NAMES = [
   'TransactionRecordCollectTimeout',
   'TransactionRecordWriteTimeout',
   'PrintTimeout',
+  // A page that sent more network events than the Transaction Record holds (#2121).
+  'TransactionRecordOverflow',
   // Thrown before a render's first step, so the name is all its failed line says of the cause.
   'EgressUnavailableError',
   // No class: the name of the call stack the main window was running when it stopped
@@ -2218,6 +2233,11 @@ export interface CaptureEvent {
   // the launched browser run no job, so their events carry neither.
   jobId?: string
   batchId?: string
+  // The name of the job's Persona, on every event of a job that has one. For the capture log
+  // alone: a Capture's stamp comes from the ingest. Absent when the database has no row for it.
+  personaLabel?: string
+  // Set on the event that ends a job whose Persona was gone before the job started.
+  personaGone?: boolean
 }
 
 export interface OperatorIdentity {

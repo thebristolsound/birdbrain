@@ -36,6 +36,8 @@ import type { Capture, CaptureEvent } from '@shared/types'
 // queue take one (#2404); the fifteen before it were left as they were.
 // Two texts were reworded later, in 12 lines edited by hand: the sign-in warning of a job with no
 // Persona, and the reason an ignore rule gives. No recorded entry or row moved.
+// Then the three events of the job under a Persona gained its name (#2434), three lines added by
+// hand. Its recorded entry and rows did not move, nor did any answer of a job with none.
 // The feed takes the lifecycle's events and the queue's on one channel, as main wires them, so
 // the recorded order holds whichever of the two emits an event. Content is invented.
 //

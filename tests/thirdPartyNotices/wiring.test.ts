@@ -10,6 +10,7 @@ import {
   overrideProblems
   // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 } from '../../scripts/third-party-notices/notices.mjs'
+import { fontCopyright } from '../helpers/fontNotices'
 
 type Override = { note: string; texts?: string[]; packageFiles?: string[]; append?: boolean }
 type Vendored = { name: string; license: string; note: string; texts: string[] }
@@ -70,6 +71,23 @@ describe('the committed overrides file', () => {
     ]) {
       expect(overrides.packages[name]?.texts?.length).toBeGreaterThan(0)
     }
+  })
+
+  // The app bundles the fonts the package's default stylesheet names. When the last line fails,
+  // the package's own licence file names the right notice again and the entry can go.
+  it('gives Inter the copyright notice its font files carry, which its licence file lacks', () => {
+    const folder = join(ROOT, 'node_modules', '@fontsource-variable', 'inter')
+    const css = readFileSync(join(folder, 'index.css'), 'utf8')
+    const fonts = [...css.matchAll(/url\(([^)]+\.woff2)\)/g)].map(([, file]) => join(folder, file))
+    expect(fonts.length).toBeGreaterThan(0)
+    const [notice, ...others] = new Set(fonts.map(fontCopyright))
+    expect(others).toEqual([])
+
+    const entry = overrides.packages['@fontsource-variable/inter']
+    expect(entry?.append).toBe(true)
+    const texts = entry.texts?.map((file) => readFileSync(join(TEXTS_DIR, file), 'utf8').trimEnd())
+    expect(texts).toEqual([notice])
+    expect(readFileSync(join(folder, 'LICENSE'), 'utf8')).not.toContain(notice)
   })
 
   it('has one shadcn/ui entry, under MIT, for the shared UI folder', () => {

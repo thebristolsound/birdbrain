@@ -13,7 +13,7 @@ test('a Redaction dragged up and to the left covers the whole drag', async ({ pa
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: title }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: title }).first().click()
 
   // The Screenshot view opens for reading; Annotate brings the tools (#2530).
   await page.getByTestId('annotate-button').click({ timeout: 10000 })

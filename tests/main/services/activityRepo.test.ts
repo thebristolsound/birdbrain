@@ -64,20 +64,36 @@ function ancestors(plan: PlanStep[], step: PlanStep): string[] {
   return parent ? [parent.detail, ...ancestors(plan, parent)] : []
 }
 
-// What encloses the step that reads `alias` in one source of the union, from the step out to that
-// source. The notes source reads a `c` of its own for a pin's Capture title, so the side is part
-// of the match.
-function enclosing(plan: PlanStep[], side: 'LEFT' | 'RIGHT', alias: string): string[] {
+// The step that reads `alias` in one source of the union, and what encloses it, from the step out
+// to that source. The notes source reads a `c` of its own for a pin's Capture title, so the side
+// is part of the match.
+function readOf(
+  plan: PlanStep[],
+  side: 'LEFT' | 'RIGHT',
+  alias: string
+): { detail: string; enclosing: string[] } {
   const reads = new RegExp(`^(?:SCAN|SEARCH) ${alias}(?: |$)`)
   const found = plan
     .filter(({ detail }) => reads.test(detail))
-    .map((step) => ancestors(plan, step))
-    .filter((details) => details.includes(side))
+    .map((step) => ({ detail: step.detail, enclosing: ancestors(plan, step) }))
+    .filter(({ enclosing }) => enclosing.includes(side))
   if (found.length !== 1) {
     const steps = plan.map(({ detail }) => detail).join('\n')
     throw new Error(`${found.length} steps read ${alias} under ${side}, expected 1:\n${steps}`)
   }
-  return found[0].slice(0, found[0].indexOf(side))
+  const [{ detail, enclosing }] = found
+  return { detail, enclosing: enclosing.slice(0, enclosing.indexOf(side)) }
+}
+
+const SUBQUERY = /^(?:CO-ROUTINE|MATERIALIZE)\b/
+
+// The sorts inside a source's bounded subquery. The outer ORDER BY sorts once under each side too,
+// over at most `limit` rows, and those sorts stay.
+function sortsInsideSources(plan: PlanStep[]): string[] {
+  return plan
+    .filter(({ detail }) => /^USE TEMP B-TREE/.test(detail))
+    .filter((step) => ancestors(plan, step).some((detail) => SUBQUERY.test(detail)))
+    .map(({ detail }) => detail)
 }
 
 describe('activityRepo.listRecentActivity', () => {
@@ -180,6 +196,19 @@ describe('activityRepo.listRecentActivity', () => {
     expect(first.indexOf('bravo')).toBeLessThan(first.indexOf('alpha'))
   })
 
+  it('returns notes of one instant in descending id, cut to the limit in that order', () => {
+    const c = createCase({ name: 'Tied notes' })
+    const ids = Array.from({ length: 8 }, (_, i) =>
+      seedNote(c.id, `note-${i}`, '2026-08-04T12:00:00.000Z')
+    )
+    const descending = ids.sort().reverse()
+    const listed = (limit: number): unknown[] =>
+      listRecentActivity(limit).map((e) => e.kind === 'note' && e.noteId)
+
+    expect(listed(10)).toEqual(descending)
+    expect(listed(4)).toEqual(descending.slice(0, 4))
+  })
+
   it('bounds the result at the requested limit', () => {
     const c = createCase({ name: 'Busy' })
     for (let i = 0; i < 6; i += 1) {
@@ -197,10 +226,24 @@ describe('activityRepo.listRecentActivity', () => {
   // reads the plan: SQLite keeps a source as a subquery of its own only while it has its LIMIT.
   it('bounds each source before the union', () => {
     const plan = recentActivityPlan(3)
-    const boundedSubquery = expect.stringMatching(/^(?:CO-ROUTINE|MATERIALIZE)\b/)
+    const boundedSubquery = expect.stringMatching(SUBQUERY)
 
-    expect(enclosing(plan, 'LEFT', 'c')).toContainEqual(boundedSubquery)
-    expect(enclosing(plan, 'RIGHT', 'n')).toContainEqual(boundedSubquery)
+    expect(readOf(plan, 'LEFT', 'c').enclosing).toContainEqual(boundedSubquery)
+    expect(readOf(plan, 'RIGHT', 'n').enclosing).toContainEqual(boundedSubquery)
+  })
+
+  it('reads each source newest first through its index, without sorting it', () => {
+    const plan = recentActivityPlan(3)
+
+    expect({
+      captures: readOf(plan, 'LEFT', 'c').detail,
+      notes: readOf(plan, 'RIGHT', 'n').detail,
+      sorts: sortsInsideSources(plan)
+    }).toEqual({
+      captures: 'SCAN c USING INDEX idx_captures_created_at',
+      notes: 'SCAN n USING INDEX idx_notes_updated_at',
+      sorts: []
+    })
   })
 
   it('clamps a limit that arrives out of range rather than trusting it', () => {

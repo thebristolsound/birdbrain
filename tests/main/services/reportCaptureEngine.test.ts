@@ -270,7 +270,7 @@ describe('report.html capture engine fields', () => {
       ['Still in flight when collection stopped, recorded as a request only', 4],
       ['Finished with no response, recorded as a request only', 13],
       [
-        'Responses recorded without their body, which was over the size budget or which the browser did not return',
+        'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
         5
       ],
       ['Requests whose body the browser did not hand over in full', 6],
@@ -427,7 +427,7 @@ describe('report.html capture engine fields', () => {
       'Failed, recorded as a request only',
       'Still in flight when collection stopped, recorded as a request only',
       'Finished with no response, recorded as a request only',
-      'Responses recorded without their body, which was over the size budget or which the browser did not return',
+      'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
       'Requests whose body the browser did not hand over in full',
       'WebSocket connections opened, whose messages are not recorded',
       'Targets recorded: the page, and the frames and workers whose setup answered',
@@ -1023,7 +1023,7 @@ describe('report.html for a Capture taken in a launched browser', () => {
     }
   })
   const BACKGROUND_BODIES =
-    'Responses recorded without their body, which was over the size budget or which the browser did not return'
+    'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it'
 
   function launchedFacts(entries: Record<string, unknown>[]) {
     return resolveCaptureEngineFacts(signedEntries(entries), true)

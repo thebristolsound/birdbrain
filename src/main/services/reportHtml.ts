@@ -33,6 +33,7 @@
  *    has nothing to say returns null and is dropped, including from contents.
  */
 
+import { randomBytes } from 'crypto'
 import type {
   BoundTlsAbsence,
   Capture,
@@ -61,12 +62,14 @@ import {
 import { recordedHttpStatus } from '@shared/httpStatus'
 import { formatSnapshotDelta, isSnapshotOfUrl } from '@shared/wayback'
 import type { DrawnByAuthor, ExhibitAnnotations } from '@main/services/reportAnnotations'
+import type { DocumentPart } from '@main/services/packageFile'
 import { KEY_COMPARISON, sentenceStart, stepRef } from '@main/services/verifyProcedure'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
   LINEAGE_DIRECTORY,
   TIMESTAMP_PACKAGE_DIRECTORY
 } from '../../packages/evidence-package-layout/index'
+import type { PackageFile } from '../../packages/evidence-package-contents/index'
 import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
@@ -416,8 +419,8 @@ export interface ReportData {
   exportTimestamp: string
   captures: Capture[]
   verifications: HashVerification[]
-  /** captureId -> base64 PNG, as rendered into the report (may be annotated). */
-  screenshots: Map<string, string>
+  /** captureId -> PNG, as reproduced in the report (may be annotated). */
+  screenshots: Map<string, PackageFile>
   /** captureId -> what was drawn on its image, for a Capture whose annotations were read. */
   annotations: Map<string, ExhibitAnnotations>
   installationId: string
@@ -673,8 +676,8 @@ interface ExhibitView {
   integrity: StateView
   time: StateView & { basis: TrustedTime }
   entrySignature: StateView
-  /** base64 PNG as reproduced in this report, if screenshots were included. */
-  screenshot?: string
+  /** Stands where the image's base64 text goes, when the report reproduces one. */
+  imageMark?: string
   annotations: ExhibitAnnotations
   /** Packaged artefact paths for this capture; all null for a non-package export. */
   packaged: PackagedArtifacts
@@ -783,7 +786,11 @@ const hasAnnotations = ({ annotations: { drawn, legend, leftOut } }: ExhibitView
 
 const NO_TRUSTED_TIME: TrustedTimeResult = { trustedTime: 'none' }
 
-function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] {
+function buildExhibits(
+  data: ReportData,
+  options: ExportOptions,
+  markFor: (image: PackageFile) => string
+): ExhibitView[] {
   const byCaptureId = new Map(data.verifications.map((v) => [v.captureId, v]))
   // Ordered by the Exhibit Number the `exhibits` table assigned (X18), with
   // capture time breaking a tie only for a row that carries no number. Sorting
@@ -803,6 +810,7 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
     const packaged = data.packagedPaths.get(capture.id) ?? NO_ARTIFACTS
     const number = data.exhibitNumberByCaptureId.get(capture.id) ?? 0
     const captureId = data.chainIdByCaptureId.get(capture.id) ?? capture.id
+    const image = data.screenshots.get(capture.id)
     return {
       number,
       citation: number > 0 ? (data.exhibitCitationByCaptureId.get(capture.id) ?? `${number}`) : '',
@@ -815,7 +823,8 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
         data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry',
         isPackage
       ),
-      screenshot: data.screenshots.get(capture.id),
+      // A stored screenshot of no bytes is no image to show.
+      imageMark: image && image.sizeBytes > 0 ? markFor(image) : undefined,
       annotations: data.annotations.get(capture.id) ?? NO_ANNOTATIONS,
       packaged,
       // Only a package can be missing a packaged file. A standalone HTML export
@@ -1998,9 +2007,9 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
     : ''
 
   const annotated = e.annotations.drawn.length > 0
-  const image = e.screenshot
+  const image = e.imageMark
     ? `${annotated ? drawnNote(e) : ''}<figure class="plate">
-    <div class="plate-frame"><img src="data:image/png;base64,${e.screenshot}" alt="${exhibitTag(
+    <div class="plate-frame"><img src="data:image/png;base64,${e.imageMark}" alt="${exhibitTag(
       e.citation
     )} screenshot"></div>
     <figcaption>
@@ -2230,7 +2239,7 @@ function transactionRecordBlock(
     [
       launchedBrowser
         ? 'Responses recorded without their body: every body the launched browser returned as text, which the capture engine does not keep, and any body over the size budget or not returned by the browser'
-        : 'Responses recorded without their body, which was over the size budget or which the browser did not return',
+        : 'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
       record.bodiesOmitted
     ],
     ['Requests whose body the browser did not hand over in full', record.incompleteRequestBodies],
@@ -2643,12 +2652,44 @@ function renderFileExhibit(e: FileExhibitView, total: number, packaged: boolean)
 // Renderer
 // ---------------------------------------------------------------------------
 
-export function buildHtmlReport(
+/** The report whole, its images included. An export writes `buildReportParts` instead (#2304). */
+export function buildHtmlReport(data: ReportData, options: ExportOptions): string {
+  return buildReportParts(data, options)
+    .map((part) => (typeof part === 'string' ? part : part.bytes().toString('base64')))
+    .join('')
+}
+
+/**
+ * The report in order, as its text and the images whose base64 text goes between, so an export
+ * can write it with no more than a part of one image in memory. Each image is rendered as a mark.
+ * The mark holds random bytes chosen for this one rendering, so no text of a Capture can hold it.
+ */
+export function buildReportParts(
   data: ReportData,
   options: ExportOptions,
   moduleOrder: ReportModuleId[] = DEFAULT_REPORT_MODULES
+): DocumentPart[] {
+  const nonce = randomBytes(16).toString('hex')
+  const images: PackageFile[] = []
+  const html = renderReport(
+    data,
+    options,
+    moduleOrder,
+    (image) => `<image ${nonce} ${images.push(image) - 1}>`
+  )
+  // Splitting on a pattern with one group leaves the text at even places and the group at odd.
+  return html
+    .split(new RegExp(`<image ${nonce} (\\d+)>`))
+    .map((piece, at) => (at % 2 === 0 ? piece : images[Number(piece)]))
+}
+
+function renderReport(
+  data: ReportData,
+  options: ExportOptions,
+  moduleOrder: ReportModuleId[],
+  markFor: (image: PackageFile) => string
 ): string {
-  const exhibits = buildExhibits(data, options)
+  const exhibits = buildExhibits(data, options, markFor)
   const fileExhibits = buildFileExhibits(data, options)
 
   // Two passes: the first discovers which modules actually render, so the

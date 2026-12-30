@@ -124,6 +124,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'app.render_process_gone': 'A page process stopped',
   'app.child_process_gone': 'A helper process stopped',
   'app.storage_init_failed': "Couldn't open the storage folder. Using the default location.",
+  'app.storage_change_refused':
+    'The storage folder was not changed: Birdbrain could not confirm that the new one holds every Case folder. Choose it again in Settings → Storage to see why.',
   'app.egress_apply_failed': "Couldn't send the Wayback pane through the Egress",
   'app.vpn_check_failed': "Couldn't read this computer's routing table to check for a VPN",
   'capture.failed': 'Capture failed',
@@ -305,8 +307,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'sharing.member_left_unreadable': "Couldn't read when a member left a shared case",
   'launchedBrowser.launch_failed': "Couldn't launch the browser",
   'launchedBrowser.egress_bypass':
-    'Ended the Capture Session: a response in the launched browser did not come through the ' +
-    'Egress proxy',
+    'Ended the Capture Session: a response in the launched browser did not come from an address ' +
+    'and port Birdbrain found for the Egress proxy',
   'launchedBrowser.target_unwatched':
     'Ended the Capture Session: a tab in the launched browser could not be watched',
   'launchedBrowser.egress_changed': 'Ended the Capture Session: the Egress changed',

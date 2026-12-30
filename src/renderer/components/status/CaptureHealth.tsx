@@ -92,7 +92,11 @@ function EventRow({ event }: { event: CaptureEvent }) {
         <div className="min-w-0 flex-1">
           <div className="truncate text-text-secondary">{urlShort}</div>
           <div className="flex gap-2 text-text-muted">
-            <span>{event.source}</span>
+            {/* A job whose Persona was gone says so in its sentence, so its line adds no name. */}
+            <span>{event.personaGone ? 'Recapture with Persona' : event.source}</span>
+            {event.personaLabel && !event.personaGone && (
+              <span className="max-w-20 break-words">{event.personaLabel}</span>
+            )}
             <span>{time}</span>
             {event.durationMs !== undefined && <span>{event.durationMs}ms</span>}
             {event.error && <span className="text-danger-fg">{event.error}</span>}

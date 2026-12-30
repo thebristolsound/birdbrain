@@ -90,7 +90,7 @@ test('a pin is drawn in its author color with its tip on the point, on screen an
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: 'Pin Color Page' }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: 'Pin Color Page' }).first().click()
   const stage = page.locator('.konvajs-content').first()
   await expect(stage).toBeVisible({ timeout: 10000 })
   await expect.poll(async () => (await markers(page)).pins.length).toBe(2)

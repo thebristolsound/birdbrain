@@ -71,7 +71,7 @@ tests, covering the 22 items below, passed on each of the three pairings.
 | Cross-site frame | Its document and its fetch are in the record, on its own session | As expected, `unrecordedTargets: 0` |
 | Cross-site navigation | Recorded from its first request | As expected |
 | `target=_blank` and `window.open` | Each tab has its own record, its document request first, with its opener named in `warcinfo` | As expected |
-| A tab behind another | Refused before anything is taken | Refused: "This tab is behind another in its window. Bring it to the front, then capture." |
+| A tab behind another | Refused before anything is taken (replaced on 2026-12-29, below) | Refused: "This tab is behind another in its window. Bring it to the front, then capture." |
 | Bound TLS Details | Match the TLS fixture's certificate | Subject, issuer, validity and alternative names equal the leaf's |
 | Egress | Through the SOCKS5 fixture the entry carries the Egress fields, and the record and inventory hold neither the proxy's address nor any `WARC-IP-Address` | As expected |
 | Abandoned Capture | A page that loads another during the artifact commands stores nothing and reports a failed event | As expected |
@@ -87,6 +87,20 @@ committed URL to the exclusion check along with the address at the cut, which un
 | Over the per-resource budget | A 10,000,001-byte response is recorded without its body and counted | An empty payload; `bodiesOmitted` at least 1 |
 | Back-forward cache restore | **Back** to a page the browser kept in memory is captured with no Transaction Record | `{ present: false, reason: 'back-forward-cache' }` in the signed entry |
 | A new tab | A blank tab opened with `noopener`, then a typed navigation, records every request the fixture logged once | Equal sets and counts. The command list has no `Target.createTarget`, so the suite does not open a tab as Ctrl+T does |
+
+Three items follow the maintainer's ruling of 2026-12-04 that a clicked Capture brings a tab behind
+another to the front (#1832). They were measured on 2026-12-29 under `xvfb-run` on another Linux
+machine (kernel 6.18.44, Electron 45.8.2), on the pinned Chrome for Testing 149.0.7827.55 and on
+Chrome for Testing 159.0.8154.112. All 29 tests of the suite passed on both. Chromium 154, Brave
+Origin, Windows, and a desktop with a window manager were not run.
+
+| Item | Expected | Observed on both builds |
+| --- | --- | --- |
+| A tab behind another | The first click brings it to the front with one `Page.bringToFront` and stores it | Stored with its own address, title, and Transaction Record, and every band of the fixture page in its own colour in the screenshot |
+| A tab behind one its own link opened | As above | Stored |
+| Another tab opened in front as Birdbrain brings the named one forward | The named tab is stored with a correct picture, or nothing is; no second `Page.bringToFront` | As expected. On build 149 it was stored with an animated page in front, and refused with a blank one |
+
+On build 149 the page read `visible` within 0.2 seconds of the command, in 10 Captures.
 
 The unit suites cover what the browsers above could not be driven to do with the engine's
 command list: a tab whose document request reached no session (`page-not-recorded`, the case of
@@ -117,6 +131,10 @@ controls cover `Runtime.enable` only, so its silence does not show that a page c
 fixture's own reports and the lazy content Scroll-to-load loads; scrolling is visible to the
 page through scroll and intersection events (probe P3).
 
+Since 2026-12-29 a clicked Capture of a tab behind another has one more effect. The page's
+`document.visibilityState` changes from `hidden` to `visible`, which the page can detect and react
+to before anything is taken. The table above was measured on tabs already in front.
+
 ## Deviations
 
 - **Text response bodies are left out.** The first slice keeps a body the browser returns as a
@@ -125,11 +143,14 @@ page through scroll and intersection events (probe P3).
   spike, rulings of 2026-10-26). The 2026-10-17 ruling rules durable messages out of the launched
   browser. The engine therefore keeps only bodies returned as base64, and every text body,
   an HTML document included, is `body-omitted`. The PR asks the maintainer to rule.
-- **A tab behind another is refused.** The full-page screenshot with `captureBeyondViewport` of a
-  hidden tab did not answer within the 20-second command bound on Chrome for Testing 149, as on
-  Chromium 154 in the probe (P2). The engine reads `document.visibilityState` first and refuses
-  such a tab with a message. Whether it should bring the tab to the front instead is a question
-  for the maintainer.
+- **A tab behind another is brought to the front.** The full-page screenshot with
+  `captureBeyondViewport` of a hidden tab did not answer within the 20-second command bound on
+  Chrome for Testing 149, as on Chromium 154 in the probe (P2). The engine reads
+  `document.visibilityState` first, and until 2026-12-29 it refused such a tab with a message. By
+  the maintainer's ruling of 2026-12-04 (#1832), a clicked Capture now sends `Page.bringToFront`
+  once and goes on when the page reads `visible`. It refuses a tab still hidden after 5 seconds,
+  with the same message. The signed entry does not record that the tab was brought forward. A
+  passive Capture still refuses a hidden tab.
 - **No Image Source Pinning.** ADR-0055 covers background renders only, and a pin edits the page
   the Operator is reading, so a launched Capture pins nothing and its MHTML part records zero for
   both counts. The schema has no form that says the pin did not run.

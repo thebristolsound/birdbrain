@@ -8,6 +8,7 @@ import { QuickNotesBlock } from '@renderer/components/overview/QuickNotesBlock'
 import { OverviewTagsBlock } from '@renderer/components/overview/OverviewTagsBlock'
 import { OverviewSelectorsBlock } from '@renderer/components/overview/OverviewSelectorsBlock'
 import { SinceLastVisitBanner } from '@renderer/components/overview/SinceLastVisitBanner'
+import { SourcesBlock } from '@renderer/components/overview/SourcesBlock'
 import { MetricRow } from '@renderer/components/overview/MetricRow'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -256,6 +257,24 @@ describe('SinceLastVisitBanner', () => {
     expect(card.textContent).toContain('new captures')
   })
 
+  it('draws no tile for a kind with nothing new', () => {
+    render(
+      <SinceLastVisitBanner
+        deltas={{ captures: 2, sources: 0, selectors: 0, notes: 1 }}
+        lastVisitAt="2026-08-01T00:00:00.000Z"
+        newCount={3}
+        onReview={vi.fn()}
+      />
+    )
+    const text = screen.getByTestId('overview-since-last-visit').textContent
+
+    expect(text).toContain('+2new captures')
+    expect(text).toContain('+1notes added')
+    expect(text).not.toContain('+0')
+    expect(text).not.toContain('new sources')
+    expect(text).not.toContain('new selectors')
+  })
+
   it('offers a review action carrying the total', () => {
     const onReview = vi.fn()
     render(
@@ -269,6 +288,26 @@ describe('SinceLastVisitBanner', () => {
 
     fireEvent.click(screen.getByText(/Review 10/))
     expect(onReview).toHaveBeenCalled()
+  })
+})
+
+describe('SourcesBlock', () => {
+  it('draws every row in the accent colour, each bar as long as its share of the largest', () => {
+    render(
+      <SourcesBlock
+        sources={[
+          { host: 'aaa.example', count: 4 },
+          { host: 'bbb.example', count: 1 }
+        ]}
+      />
+    )
+    const dots = screen.getAllByTestId('overview-source-dot')
+    const bars = screen.getAllByTestId('overview-source-bar')
+
+    expect(dots.map((dot) => dot.classList.contains('bg-accent'))).toEqual([true, true])
+    expect(bars.map((bar) => bar.classList.contains('bg-accent/75'))).toEqual([true, true])
+    expect(dots.map((dot) => dot.getAttribute('style'))).toEqual([null, null])
+    expect(bars.map((bar) => bar.getAttribute('style'))).toEqual(['width: 100%;', 'width: 25%;'])
   })
 })
 

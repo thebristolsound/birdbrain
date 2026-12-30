@@ -19,7 +19,7 @@ async function openCapture(page: Page, name: string) {
   await page.evaluate((id) => {
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
-  await page.locator('[role="button"]', { hasText: title }).first().click()
+  await page.getByTestId('capture-item').filter({ hasText: title }).first().click()
   await expect(page.locator('.konvajs-content').first()).toBeVisible({ timeout: 10000 })
   return { caseId, captureId, title }
 }
@@ -171,7 +171,7 @@ test.describe('docking the tools (#2531)', () => {
     await expect(rail).toBeVisible()
     await expect.poll(() => imageOffCenter(page)).toBeLessThanOrEqual(1)
     await page.reload()
-    await page.locator('[role="button"]', { hasText: 'Dock E2E Page' }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: 'Dock E2E Page' }).first().click()
     await startAnnotating(page)
     await expect(rail).toBeVisible()
     await expect(bar).toHaveCount(0)
@@ -223,7 +223,7 @@ test.describe('a color for each tool (#2534)', () => {
       ])
 
     await page.reload()
-    await page.locator('[role="button"]', { hasText: title }).first().click()
+    await page.getByTestId('capture-item').filter({ hasText: title }).first().click()
     await startAnnotating(page)
     await tool(page, 'Rectangle').click()
     await tool(page, 'Color and stroke').click()

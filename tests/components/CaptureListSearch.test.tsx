@@ -38,7 +38,7 @@ const CAPTURES = [
   makeCapture('cap-c', 'Third party', 'https://two.example.com/c', 3)
 ]
 
-function renderList() {
+function renderList(view: 'detailed' | 'list' = 'detailed') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -46,7 +46,7 @@ function renderList() {
   return render(
     <CaptureList
       caseId="case1"
-      view="detailed"
+      view={view}
       onChangeView={vi.fn()}
       onCollapse={vi.fn()}
       onDeleteSelection={vi.fn()}
@@ -251,6 +251,100 @@ describe('CaptureList per-list search', () => {
     fireEvent.click(filterButton)
     fireEvent.click(screen.getByText('Favorites only'))
     expect(filterButton.textContent).toBe('Filter1')
+  })
+})
+
+describe('CaptureList searches filter (#44)', () => {
+  const SEARCH_CAPTURES = [
+    makeCapture('cap-a', 'Acme quarterly', 'https://one.example.com/a', 1),
+    makeCapture('cap-g', 'First results', 'https://www.google.com/search?q=acme+holdings', 2),
+    makeCapture('cap-d', 'Second results', 'https://duckduckgo.com/?q=port%20notices', 3)
+  ]
+
+  function searchCase() {
+    fakeBridge({
+      captures: {
+        list: vi.fn(async () => SEARCH_CAPTURES),
+        listFavorites: vi.fn(async () => []),
+        matchingSelectorsForCase: vi.fn(async () => ({})),
+        getThumbnail: vi.fn(async () => null)
+      }
+    })
+  }
+
+  function turnOn() {
+    fireEvent.click(screen.getByRole('button', { name: /^Filter$/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Searches only' }))
+  }
+
+  it('shows only results pages, each with its engine and words', async () => {
+    searchCase()
+    renderList()
+    await settledTitles(3)
+    expect(screen.queryByText('Google · acme holdings')).toBeNull()
+
+    turnOn()
+
+    const shown = await settledTitles(2)
+    expect(shown[0]).toContain('First results')
+    expect(shown[0]).toContain('Google · acme holdings')
+    expect(shown[1]).toContain('Second results')
+    expect(shown[1]).toContain('DuckDuckGo · port notices')
+    expect(screen.getByRole('button', { name: /^Filter/ }).textContent).toBe('Filter1')
+    expect(screen.getByRole('button', { name: 'Searches only' }).getAttribute('aria-pressed')).toBe(
+      'true'
+    )
+    expect(screen.getByText('Showing 2 of 3 captures')).toBeDefined()
+  })
+
+  it('shows the engine and words in the list view too', async () => {
+    searchCase()
+    renderList('list')
+    await settledTitles(3)
+
+    turnOn()
+
+    const shown = await settledTitles(2)
+    expect(shown[0]).toContain('Google · acme holdings')
+    expect(screen.getByText('Google · acme holdings').getAttribute('title')).toContain(
+      'First results'
+    )
+  })
+
+  it('is named in the strip, which clears it', async () => {
+    searchCase()
+    renderList()
+    await settledTitles(3)
+    turnOn()
+    await settledTitles(2)
+
+    const strip = screen.getByTestId('capture-list-narrowing')
+    expect(strip.textContent).toContain('Searches only')
+    fireEvent.click(within(strip).getByRole('button', { name: CLEAR_NARROWING_LABEL }))
+
+    await settledTitles(3)
+    expect(screen.queryByTestId('capture-list-narrowing')).toBeNull()
+    expect(screen.queryByText('Google · acme holdings')).toBeNull()
+  })
+
+  it('shows the narrowed empty state when no Capture is a results page', async () => {
+    renderList()
+    await settledTitles(3)
+    turnOn()
+
+    await settledTitles(0)
+    const empty = screen.getByTestId('capture-list-narrowed-empty')
+    expect(within(empty).getByText('No captures match')).toBeDefined()
+  })
+
+  it('keeps the first-run empty state on an empty case', async () => {
+    emptyCase()
+    renderList()
+    await screen.findByTestId('capture-list-empty-state')
+    turnOn()
+
+    expect(screen.getByTestId('capture-list-empty-state')).toBeDefined()
+    expect(screen.queryByTestId('capture-list-narrowed-empty')).toBeNull()
   })
 })
 

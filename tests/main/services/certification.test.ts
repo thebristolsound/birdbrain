@@ -30,6 +30,7 @@ import { insertCapture, setCaptureTrustedTime } from '@main/services/db/captureR
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { canonicalStringify } from '@shared/verify'
 import {
+  TRUSTED_TIME_LABELS,
   TRUSTED_TIME_UNNAMED_TSA,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT
 } from '@shared/trustedTimeDisclosure'
@@ -520,31 +521,17 @@ describe('certification', () => {
     )
     setCaptureTrustedTime(capture.id, 'rfc3161')
 
-    // No timestamp entry was appended, so the manifest snapshot resolves 'none'.
-    const html = buildCertification(
-      {
-        caseName: 'Cert Case',
-        ...DIRECT_INPUT_EXTRAS,
-        exportTimestamp: '2026-04-05T13:00:00.000Z',
-        installationId: 'install-1',
-        operatorName: 'Alex Smith',
-        operatorRole: 'Researcher',
-        operatorOrganization: 'Independent Research Group',
-        tsaUrl: 'https://tsa.example/timestamp',
-        captures: [
-          {
-            capture: { ...capture, trustedTimeStatus: 'rfc3161' },
-            trustedTime: { trustedTime: 'none' }
-          }
-        ],
-        entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>([[capture.id, 'signed']])
-      },
-      resolveToolVersion()
-    )
+    // No timestamp entry was appended, so the manifest snapshot resolves 'pending': a
+    // capture entry of schema version 2 or later with no matching token.
+    const entries = await exportZip({
+      include: { ...ZIP_OPTIONS.include, auditTrail: false }
+    })
+    const html = entries.get('certification.html')!.toString('utf-8')
 
     expect(html).toContain('Exhibits without trusted time')
-    expect(html).toContain('Local clock only')
+    expect(html).toContain(TRUSTED_TIME_LABELS.pending)
     expect(html).not.toContain('Timestamped exhibits')
+    expect(html).not.toContain(TRUSTED_TIME_LABELS.none)
     expect(html).not.toMatch(/All \d+ exhibits? in this export carry an/i)
   })
 

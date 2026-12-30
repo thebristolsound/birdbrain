@@ -82,6 +82,9 @@ const archiveFailure = () =>
     code: 'WAYBACK_LOOKUP_FAILED'
   })
 
+// A row's own button is its date and time (#685).
+const dateButton = (row: HTMLElement) => within(row).getByRole('button', { name: / UTC$/ })
+
 let wayback: Record<string, ReturnType<typeof vi.fn>>
 let onClose: Mock<() => void>
 
@@ -202,21 +205,83 @@ describe('WaybackPanel', () => {
     fireEvent.click(rows[0])
 
     expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[0].snapshotUrl)
-    expect(rows[0].getAttribute('aria-current')).toBe('true')
+    expect(dateButton(rows[0]).getAttribute('aria-current')).toBe('true')
+    expect(dateButton(rows[1]).getAttribute('aria-current')).toBe('false')
+
+    fireEvent.click(dateButton(rows[1]))
+    expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[1].snapshotUrl)
   })
 
   it('selects a row from the keyboard as well as the pointer', async () => {
     await renderWithResult()
     const rows = screen.getAllByTestId('wayback-snapshot-row')
 
-    fireEvent.keyDown(rows[1], { key: 'Enter' })
+    expect(fireEvent.keyDown(dateButton(rows[1]), { key: 'Enter' })).toBe(false)
     expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[1].snapshotUrl)
 
-    fireEvent.keyDown(rows[2], { key: ' ' })
+    expect(fireEvent.keyDown(dateButton(rows[2]), { key: ' ' })).toBe(false)
     expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[2].snapshotUrl)
 
-    fireEvent.keyDown(rows[3], { key: 'Escape' })
+    fireEvent.keyDown(dateButton(rows[3]), { key: 'Escape' })
     expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[2].snapshotUrl)
+
+    // A click leaves the focus on the row itself, so its keys work there too.
+    expect(fireEvent.keyDown(rows[3], { key: 'Enter' })).toBe(false)
+    expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[3].snapshotUrl)
+  })
+
+  it('puts no control under a button, in the pinned list and in the results (#685)', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    await renderWithResult()
+    await screen.findByTestId('wayback-pinned')
+
+    // The pinned row is drawn above the results.
+    const rows = screen.getAllByTestId('wayback-snapshot-row')
+    for (const [row, pin] of [
+      [rows[0], 'Unpin snapshot'],
+      [rows[1], 'Pin snapshot']
+    ] as const) {
+      for (const control of [
+        within(row).getByRole('button', { name: pin }),
+        within(row).getByRole('button', { name: 'Open snapshot' }),
+        dateButton(row)
+      ]) {
+        expect(control.parentElement?.closest('button, [role="button"]')).toBeNull()
+      }
+      // Tab goes to the date and skips the row, which a click still focuses.
+      expect(row.getAttribute('tabindex')).toBe('-1')
+    }
+  })
+
+  it('lists the pinned snapshots and the results, each described by its row (#685)', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    await renderWithResult()
+    await screen.findByTestId('wayback-pinned')
+
+    const pinnedList = screen.getByRole('list', { name: 'Pinned, not in the lookup results' })
+    const results = screen.getByRole('list', { name: 'Snapshots' })
+    for (const [list, count] of [
+      [pinnedList, 1],
+      [results, 6]
+    ] as const) {
+      const items = within(list).getAllByRole('listitem')
+      expect(items).toEqual([...list.children])
+      expect(items).toHaveLength(count)
+      expect(within(items[0]).getAllByTestId('wayback-snapshot-row')).toHaveLength(1)
+    }
+    within(pinnedList).getByRole('button', {
+      name: 'Jan 2, 2025 03:04:05 UTC',
+      description: /^text\/html 301 .+/
+    })
+    within(results).getByRole('button', { description: /^closest text\/html 200 .+/ })
+  })
+
+  it('has no list while it has no snapshot to show (#685)', async () => {
+    wayback.lookup.mockResolvedValue({ snapshots: [], closestIndex: null, checkedAt: CAPTURE_AT })
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-empty')
+    expect(screen.queryByRole('list')).toBeNull()
   })
 
   it('leaves the selection alone when Enter or Space is pressed on a control inside the row', async () => {
@@ -565,7 +630,7 @@ describe('pinned references (#914)', () => {
     expect(fireEvent.keyDown(within(row).getByLabelText('Unpin snapshot'), { key: ' ' })).toBe(true)
     expect(useAppStore.getState().waybackSelection).toBeNull()
 
-    fireEvent.keyDown(row, { key: 'Enter' })
+    fireEvent.keyDown(dateButton(row), { key: 'Enter' })
     await waitFor(() =>
       expect(useAppStore.getState().waybackSelection).toEqual({
         captureId: 'cap1',
@@ -586,7 +651,7 @@ describe('pinned references (#914)', () => {
     renderPanel()
     await screen.findByTestId('wayback-pinned')
 
-    expect(pinnedRows()[0].getAttribute('aria-current')).toBe('false')
+    expect(dateButton(pinnedRows()[0]).getAttribute('aria-current')).toBe('false')
   })
 
   it('passes the VPN warning before a pinned row is selected for replay', async () => {
@@ -597,7 +662,7 @@ describe('pinned references (#914)', () => {
     renderPanel()
     await screen.findByTestId('wayback-pinned')
 
-    fireEvent.click(pinnedRows()[0])
+    fireEvent.click(dateButton(pinnedRows()[0]))
     await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
     expect(checkVpnWarning).toHaveBeenCalledExactlyOnceWith({ captureId: 'cap1' }, 'site')
     expect(useAppStore.getState().waybackSelection).toBeNull()
@@ -610,7 +675,7 @@ describe('pinned references (#914)', () => {
     await waitFor(() =>
       expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(OLD_SNAPSHOT.snapshotUrl)
     )
-    expect(pinnedRows()[0].getAttribute('aria-current')).toBe('true')
+    expect(dateButton(pinnedRows()[0]).getAttribute('aria-current')).toBe('true')
     expect(wayback.lookup).not.toHaveBeenCalled()
   })
 

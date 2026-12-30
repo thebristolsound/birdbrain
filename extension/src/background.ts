@@ -16,7 +16,11 @@ import type { CachedResponse, CaptureResponseFacts } from '@extension/utils/head
 import { removeInjectedBirdbrainUi } from '@extension/captureHygiene'
 import { CaptureUiSuppressionError, createCaptureSuppression } from '@extension/captureSuppression'
 import { protocolDiffers } from '@shared/companionPairing'
-import { MAX_SCREENSHOT_BITMAP_BYTES } from '@shared/constants'
+import {
+  MANUAL_DEDUPE_WINDOW_MS,
+  MAX_SCREENSHOT_BITMAP_BYTES,
+  NO_OPERATOR_NAME
+} from '@shared/constants'
 import { matchIgnoredUrl } from '@shared/urlPatterns'
 import { isQuoteTextOf, selectionToTagName } from '@shared/selectionKind'
 import { canonicalizeUrl } from '@shared/urlCanonicalize'
@@ -251,7 +255,8 @@ const SELECTOR_CONTEXT_MENU_ID = 'birdbrain-create-selector'
 // with a notice rather than queueing behind or joining the running one; the
 // ruling on #963 gives why.
 const captureRunningTabs = new Set<number>()
-const CAPTURE_RUNNING_NOTICE = 'Not captured — a capture of this page is already running'
+const CAPTURE_RUNNING_NOTICE =
+  'Not captured: a capture, Tag or Quote in this tab is already running.'
 
 // Manual captures in flight, tabId:caseId: what STOP_CAPTURE and the popup's
 // "capturing" state read
@@ -467,6 +472,9 @@ type StatusRead = {
   paired: boolean
   mismatched: boolean
   activeCaseId: string | null
+  // True only when the app says that no Operator name is saved (#2748). An app from before that
+  // answer says nothing, and it decides once it has the Capture.
+  noOperatorName: boolean
 }
 
 // The app is running and answers this browser nothing (#2379): the two are not paired, or they speak
@@ -493,7 +501,13 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
     const status = await getStatus()
     if (!status.paired) {
       const mismatched = protocolDiffers(status)
-      onAnswered?.({ connected: false, paired: false, mismatched, activeCaseId: null })
+      onAnswered?.({
+        connected: false,
+        paired: false,
+        mismatched,
+        activeCaseId: null,
+        noOperatorName: false
+      })
       forgetApp()
       return
     }
@@ -516,7 +530,8 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
       connected: status.running,
       paired: true,
       mismatched: false,
-      activeCaseId: status.activeCase?.id || null
+      activeCaseId: status.activeCase?.id || null,
+      noOperatorName: status.operatorNameSaved === false
     })
 
     if (connected && !wasConnected) {
@@ -591,16 +606,16 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
   }
 }
 
-// How long a click waits for the app to name its Active Case before it is refused.
+// How long a click waits for the app's status before it is refused.
 const CLICK_STATUS_MS = 10_000
 
-type ClickRefusal = 'unanswered' | 'mismatched' | 'not-paired' | 'no-case'
-type ClickCase = { caseId: string } | { refusal: ClickRefusal }
+type StatusRefusal = 'unanswered' | 'mismatched' | 'not-paired'
+type ClickRefusal = StatusRefusal | 'no-case'
+type ClickTarget = { caseId: string; noOperatorName: boolean }
 
-// The Case a right-click item or a selection-bar button files into, asked of the app at the
-// click (#2516). The copy the 30 s alarm keeps can name the Case the Operator has since left in
-// the app, and nothing tells the worker about a switch made there.
-async function activeCaseAtClick(): Promise<ClickCase> {
+// The app's status, asked for at a click. The copy the 30 s alarm keeps can be out of date, and
+// nothing tells the worker about a change made in the app.
+async function statusAtClick(): Promise<StatusRead | { refusal: StatusRefusal }> {
   let answer: StatusRead | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeUp = new Promise<void>((resolve) => {
@@ -613,8 +628,16 @@ async function activeCaseAtClick(): Promise<ClickCase> {
   if (!answer) return { refusal: 'unanswered' }
   if (answer.mismatched) return { refusal: 'mismatched' }
   if (!answer.paired) return { refusal: 'not-paired' }
-  if (!answer.connected || !answer.activeCaseId) return { refusal: 'no-case' }
-  return { caseId: answer.activeCaseId }
+  return answer
+}
+
+// The Case a right-click item or a selection-bar button files into (#2516). Selectors need no
+// Operator name, so a missing one is for the caller to refuse, before it starts a Capture.
+async function activeCaseAtClick(): Promise<ClickTarget | { refusal: ClickRefusal }> {
+  const read = await statusAtClick()
+  if ('refusal' in read) return read
+  if (!read.connected || !read.activeCaseId) return { refusal: 'no-case' }
+  return { caseId: read.activeCaseId, noOperatorName: read.noOperatorName }
 }
 
 const CLICK_REFUSAL_REASON: Record<ClickRefusal, string> = {
@@ -713,7 +736,7 @@ function selectorFailureMessage(err: unknown): string {
     if (apiErr.status === 400) message = `Selector rejected: ${apiErr.detail}`
     else if (apiErr.status === 404) message = 'Case not found'
   } else if (err instanceof TypeError) {
-    message = "Can't reach Birdbrain — is it running?"
+    message = "Can't reach the Birdbrain app. Is it running?"
   }
   return message
 }
@@ -785,6 +808,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   // Read after the check, which loaded the ignore rules from its answer. A status check
   // already in flight can replace them first; they are advisory either way (see checkStatus).
   if (blockedCaptureReason(tab.url) !== null) return
+  if (target.noOperatorName) {
+    sendCaptureOutcomeToast(tab.id, {
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message: NO_OPERATOR_NAME
+    })
+    return
+  }
 
   const scrolling = info.menuItemId === CONTEXT_MENU_SCROLLING_ID
   manualCaptureTab(tab.id, tab.url, target.caseId, scrolling)
@@ -855,6 +886,11 @@ function pageStatusForTab(tabId: number, url: string | undefined): PopupPageStat
     activeSelectorCount,
     rulesLoaded: ignoreRulesLoaded
   }
+}
+
+// The app's refusal is a sentence ("Ignored by your rule ‹pattern›"); here it follows a colon.
+function ignoredDetail(detail: string): string {
+  return detail.replace(/^Ignored /, 'ignored ')
 }
 
 async function manualCaptureTab(
@@ -991,28 +1027,33 @@ async function manualCaptureTab(
       sendCaptureOutcomeToast(tabId, {
         type: 'UPDATE_CAPTURE_TOAST',
         status: 'skipped',
-        message: 'Capture stopped — nothing saved'
+        message: 'Capture stopped. Nothing saved.'
       })
     } else if (navigatedAway) {
       sendCaptureOutcomeToast(tabId, {
         type: 'UPDATE_CAPTURE_TOAST',
         status: 'error',
-        message: 'Page navigated during capture — nothing saved'
+        message: 'Not captured: the page navigated during capture.'
       })
     }
   } catch (err) {
     console.error('[Birdbrain] Manual capture failed:', err)
     let message = 'Capture failed'
     if (err instanceof CaptureUiSuppressionError) {
-      message = 'Capture aborted: Birdbrain UI could not be removed from the page'
+      message = 'Not captured: Birdbrain could not clear its own controls from the page.'
     } else if (err && typeof err === 'object' && 'status' in err) {
       const apiErr = err as { status: number; detail: string }
       if (apiErr.status === 400) message = 'Capture rejected: ' + apiErr.detail
-      else if (apiErr.status === 403) message = 'URL is blacklisted'
+      // A fixed text: the detail can hold the Operator's ignore rule, and the visited page can
+      // read this notice.
+      else if (apiErr.status === 403)
+        message = 'Not captured: the app refused the page. Check your ignore rules.'
       else if (apiErr.status === 404) message = 'Case not found'
-      else if (apiErr.status === 500) message = 'Server error - check Birdbrain app'
+      else if (apiErr.status === 409) {
+        message = `Not captured: Birdbrain received this page less than ${MANUAL_DEDUPE_WINDOW_MS / 1000} seconds ago. Check the Case, then try again.`
+      } else if (apiErr.status === 500) message = 'Not captured: the app could not store the page.'
     } else if (err instanceof TypeError) {
-      message = "Can't reach Birdbrain - is it running?"
+      message = "Can't reach the Birdbrain app. Is it running?"
     }
     // Reported outside the boundary, so this capture no longer counts as
     // collecting: the toast is shown only when the tab has no capture left
@@ -1027,15 +1068,41 @@ async function manualCaptureTab(
   }
 }
 
+// The capture card's Capture again, into the card's own Case. The status is asked for at the click,
+// as for the right-click items (#2748). While it is out, a second click can start its own Capture and
+// the page can change, so the tab is looked at again before this one starts.
+async function recaptureFromCard(
+  tabId: number,
+  card: CaptureCardDetails,
+  url: string,
+  scrolling: boolean
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const read = await statusAtClick()
+  if ('refusal' in read) {
+    return { ok: false, error: `Not captured — ${CLICK_REFUSAL_REASON[read.refusal]}` }
+  }
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined)
+  if (captureCardByTab.get(tabId) !== card) {
+    return { ok: false, error: 'This capture card has expired.' }
+  }
+  if (canonicalizeUrl(tab?.url ?? '') !== canonicalizeUrl(url) || blockedCaptureReason(url)) {
+    return { ok: false, error: 'This page cannot be captured now.' }
+  }
+  if (captureRunningTabs.has(tabId)) return { ok: false, error: CAPTURE_RUNNING_NOTICE }
+  if (read.noOperatorName) return { ok: false, error: NO_OPERATOR_NAME }
+  void manualCaptureTab(tabId, url, card.caseId, scrolling)
+  return { ok: true }
+}
+
 // --- In-page selection bar actions (#393) ----------------------------------
 
 // Maps an attach-route failure to the operator-facing line the bar renders
 // verbatim. ApiError details are already written for the operator ('Failed to
 // capture page; nothing was attached', 'Operator name required', ...), so
-// they pass through.
+// they pass through. A 403 gets the lead "Nothing attached".
 function selectionAttachFailureMessage(err: unknown): string {
   if (err instanceof CaptureUiSuppressionError) {
-    return 'Aborted: Birdbrain UI could not be removed from the page'
+    return 'Nothing attached: Birdbrain could not clear its own controls from the page.'
   }
   if (err && typeof err === 'object' && 'status' in err) {
     const apiErr = err as {
@@ -1054,15 +1121,16 @@ function selectionAttachFailureMessage(err: unknown): string {
     if (apiErr.captureId) {
       const clause =
         apiErr.captured === true
-          ? 'the page was captured, but nothing was attached to it'
+          ? 'The page was captured.'
           : apiErr.captured === false
-            ? "the case already held this page's capture; nothing was attached to it"
-            : 'a capture of this page exists in the case, but nothing was attached to it'
-      return `${detail} — ${clause}`
+            ? 'The Case already held a Capture of this page.'
+            : 'The Case holds a Capture of this page.'
+      return `${detail}. ${clause}`
     }
+    if (apiErr.status === 403) return 'Nothing attached: ' + ignoredDetail(detail)
     return detail
   }
-  if (err instanceof TypeError) return "Can't reach Birdbrain — is it running?"
+  if (err instanceof TypeError) return "Can't reach the Birdbrain app. Is it running?"
   return 'Action failed'
 }
 
@@ -1152,7 +1220,6 @@ async function handleSelectionAction(
               : `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
     }
   }
-  const { caseId } = target
   const text = requestText.trim()
   if (!text) return { ok: false, error: 'Nothing selected' }
   const quoteText = requestRawText.trim()
@@ -1162,7 +1229,7 @@ async function handleSelectionAction(
 
   if (action === 'selector') {
     try {
-      await createSelectorFromSelection(tabId, url, caseId, text)
+      await createSelectorFromSelection(tabId, url, target.caseId, text)
       return { ok: true, detail: 'Selector created', captured: false }
     } catch (err) {
       console.error('[Birdbrain] Selection bar selector failed:', err)
@@ -1173,11 +1240,14 @@ async function handleSelectionAction(
   // Held from before the lookup: a manual capture that started after a lookup
   // missed would store the same page the attach is about to store.
   if (captureRunningTabs.has(tabId)) {
-    return { ok: false, error: 'A capture of this page was already running; nothing was attached' }
+    return {
+      ok: false,
+      error: 'Nothing attached: a capture, Tag or Quote in this tab is already running.'
+    }
   }
   captureRunningTabs.add(tabId)
   try {
-    return await attachSelection(tabId, url, action, caseId, text, quoteText)
+    return await attachSelection(tabId, url, action, target, text, quoteText)
   } finally {
     captureRunningTabs.delete(tabId)
   }
@@ -1187,7 +1257,7 @@ async function attachSelection(
   tabId: number,
   url: string,
   action: Exclude<SelectionActionKind, 'selector'>,
-  caseId: string,
+  { caseId, noOperatorName }: ClickTarget,
   text: string,
   quoteText: string
 ): Promise<SelectionActionResponse> {
@@ -1247,10 +1317,12 @@ async function attachSelection(
       return {
         ok: false,
         error: blocked.pattern
-          ? `URL excluded by pattern: ${blocked.pattern}`
-          : 'This URL cannot be captured'
+          ? `Nothing attached: ignored by your rule ${blocked.pattern}`
+          : "Nothing attached: this page can't be captured."
       }
     }
+    // Here and not before the lookup: attaching to a Capture the Case holds takes no archive.
+    if (noOperatorName) return { ok: false, error: NO_OPERATOR_NAME }
 
     // The case holds no capture of this URL, so the extension supplies the
     // bytes (R2) — collected inside the same suppression bracket every
@@ -1303,7 +1375,7 @@ async function attachSelection(
         ) {
           return {
             ok: false,
-            error: 'The page navigated while it was being captured; nothing was attached'
+            error: 'Nothing attached: the page navigated during capture.'
           }
         }
 
@@ -1539,15 +1611,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } else if (message.action === 'recapture') {
       const url = sender.tab?.url
       if (!url || !ignoreRulesLoaded || blockedCaptureReason(url)) {
-        sendResponse({ ok: false, error: 'This page cannot be captured now.' })
+        sendResponse({ ok: false, error: "This page can't be captured." })
       } else if (captureRunningTabs.has(tabId)) {
         // Answered here rather than by manualCaptureTab's in-page toast: the
         // card closes the toast host once its action is acknowledged, which
         // would take the notice with it.
         sendResponse({ ok: false, error: CAPTURE_RUNNING_NOTICE })
       } else {
-        void manualCaptureTab(tabId, url, card.caseId, message.scrolling === true)
-        sendResponse({ ok: true })
+        void recaptureFromCard(tabId, card, url, message.scrolling === true).then(sendResponse)
       }
     } else if (
       message.action === 'tag' &&

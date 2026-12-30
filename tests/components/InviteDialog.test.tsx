@@ -94,7 +94,7 @@ describe('InviteDialog, invite created (mock 1c step 1)', () => {
     expect(within(dialog()).queryByText('Earlier peer')).toBeNull()
   })
 
-  it('shows an arriving QR join without requiring Copy first', () => {
+  it('shows an arriving join without requiring Copy first', () => {
     renderDialog(CREATED, members({ pendingJoins: [JO] }))
     expect(dialog().dataset.step).toBe('request')
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
@@ -104,8 +104,8 @@ describe('InviteDialog, invite created (mock 1c step 1)', () => {
     expect(screen.getByRole('heading', { name: 'Invite to Operation Nightjar' })).toBeTruthy()
     expect(
       screen.getByText(
-        'Send this to one person over a channel you already use, such as Signal or email. It ' +
-          'works once and expires in 24 hours. You need to be online when they use it.'
+        'Send it to one person over a channel you trust. It carries your Operator name, works ' +
+          'once, and stops working after 24 hours or when you quit Birdbrain.'
       )
     ).toBeTruthy()
     expect(screen.getByTestId('invite-string').textContent).toBe(INVITE.invite)
@@ -113,19 +113,12 @@ describe('InviteDialog, invite created (mock 1c step 1)', () => {
     expect(screen.getByText('Expires tomorrow 14:07')).toBeTruthy()
   })
 
-  it('shows the QR code by default and toggles it', () => {
+  it('offers no QR code', () => {
     renderDialog(CREATED)
-    expect(screen.getByRole('img', { name: 'QR code for the same invite' })).toBeTruthy()
-    expect(
-      screen.getByText(
-        'Same invite as the text. Useful when the peer is in the room: they scan it from the ' +
-          'Join screen. The code is the invite itself, so treat the screen like the string.'
-      )
-    ).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Hide QR' }))
-    expect(screen.queryByRole('img', { name: 'QR code for the same invite' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show QR' }))
-    expect(screen.getByRole('img', { name: 'QR code for the same invite' })).toBeTruthy()
+    expect(dialog().dataset.step).toBe('created')
+    expect(screen.queryByRole('img')).toBeNull()
+    expect(screen.queryByRole('button', { name: /QR/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy invite' })).toBeTruthy()
   })
 
   it('copies the string and moves to waiting', async () => {
@@ -153,8 +146,8 @@ describe('InviteDialog, waiting (mock 1c step 2)', () => {
     expect(screen.getByText('Waiting for someone to use this invite')).toBeTruthy()
     expect(
       screen.getByText(
-        'You can close this. The invite stays valid until tomorrow 14:07 or until it is used. ' +
-          'A join request will appear in Members.'
+        'Closing this keeps the invite open until tomorrow 14:07, until it is used, or until ' +
+          'you quit Birdbrain.'
       )
     ).toBeTruthy()
   })
@@ -217,7 +210,7 @@ describe('InviteDialog, join request (mock 1c step 3)', () => {
   it('shows who used the invite, their fingerprint and the suggested code', () => {
     renderDialog(REQUEST)
     expect(screen.getByRole('heading', { name: 'Join request' })).toBeTruthy()
-    expect(screen.getByText('An installation used your invite from 14:07.')).toBeTruthy()
+    expect(screen.getByText('Received 14:07.')).toBeTruthy()
     expect(screen.getByText('J. Okafor')).toBeTruthy()
     expect(screen.getByTestId('join-fingerprint').textContent).toBe(
       '7c2f d418 9f3a 1c7e 44b2 08d1 e6a0 5b93'
@@ -231,9 +224,8 @@ describe('InviteDialog, join request (mock 1c step 3)', () => {
     )
     expect(
       screen.getByText(
-        'The name is what they typed into their own settings. The fingerprint identifies their ' +
-          'installation. If you want to be sure this is J. Okafor, ask them to read the ' +
-          'fingerprint back over a channel you already trust.'
+        'They typed this name themselves. To be sure it is J. Okafor, ask them to read their ' +
+          'fingerprint to you over a channel you already trust.'
       )
     ).toBeTruthy()
   })
@@ -290,7 +282,8 @@ describe('InviteDialog, join request (mock 1c step 3)', () => {
     expect(within(done).getByText('JO')).toBeTruthy()
     expect(within(done).getByText('J. Okafor')).toBeTruthy()
     expect(within(done).getByText('Member')).toBeTruthy()
-    expect(within(done).getByText('Syncing')).toBeTruthy()
+    expect(within(done).getByText('Added')).toBeTruthy()
+    expect(done.querySelector('.animate-spin')).toBeNull()
     expect(
       within(done).getByText('Manifest entry member-add #0032 written to your chain.')
     ).toBeTruthy()

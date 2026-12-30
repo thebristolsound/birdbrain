@@ -534,6 +534,8 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
       }
     })
 
+    // The two Captures take about nine seconds on an idle machine, nearly all of it the waits a
+    // Capture makes: half a second after each scroll step, and then for the page to be quiet.
     it('scrolls when asked, and waits for what the page loads then', async () => {
       const address = await visit('/growing')
       const still = await (await capture({ url: address })).taken
@@ -557,7 +559,7 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
       })
       expect(images).toEqual([PIXEL.toString('base64')])
       expect(inventory.screenshot).toMatchObject({ contentHeight: scrollToLoad.endHeight })
-    })
+    }, 60_000)
 
     it('is abandoned when the tab moves to another page between two commands', async () => {
       const address = await visit('/long')

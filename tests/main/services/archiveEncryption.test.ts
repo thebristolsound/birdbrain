@@ -51,14 +51,22 @@ describe('archiveEncryption', () => {
     expect(String((error as Error).stack)).not.toContain(attempt)
   })
 
-  it('cannot tell a changed header from a wrong passphrase', async () => {
-    const salt = encrypted.indexOf('-> scrypt ') + '-> scrypt '.length
-    await expect(
-      decryptArchive(withByteChanged(encrypted, salt), PASSPHRASE)
-    ).rejects.toMatchObject({ message: HEADER_PROBLEM, problem: 'passphrase-or-header' })
+  // The package reads the 16 bytes after the header along with it, so a cut there counts as the
+  // header's. The next test has the first cut that does not.
+  it.each([
+    ['its salt changed', () => withByteChanged(encrypted, encrypted.indexOf('-> scrypt ') + 10)],
+    ['its header MAC changed', () => withByteChanged(encrypted, encrypted.indexOf('\n--- ') + 5)],
+    ['nothing after its header', () => encrypted.subarray(0, contentsStart)],
+    ['15 bytes after its header', () => encrypted.subarray(0, contentsStart + 15)]
+  ])('reports a file with %s as it does a wrong passphrase', async (_, damage) => {
+    await expect(decryptArchive(damage(), PASSPHRASE)).rejects.toMatchObject({
+      message: HEADER_PROBLEM,
+      problem: 'passphrase-or-header'
+    })
   })
 
   it.each([
+    ['16 bytes after its header', () => encrypted.subarray(0, contentsStart + 16)],
     ['a byte changed in the middle', () => withByteChanged(encrypted, encrypted.length >> 1)],
     ['its last byte changed', () => withByteChanged(encrypted, encrypted.length - 1)],
     ['its last byte cut off', () => encrypted.subarray(0, -1)],

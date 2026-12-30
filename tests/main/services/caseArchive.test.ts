@@ -650,6 +650,7 @@ describe('caseArchive export', () => {
     it('writes nothing for a Case deleted while its archive was being encrypted', async () => {
       const out = join(tempDir, 'deleted.birdbrain.age')
       const exporting = exportCaseArchive(caseId, out, undefined, PASSPHRASE)
+      // In this same turn: with today's package no other request gets in before the export ends.
       deleteCase(caseId)
       rmSync(join(getStorageRoot(), caseId), { recursive: true })
 

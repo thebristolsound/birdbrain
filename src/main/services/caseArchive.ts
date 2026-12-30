@@ -494,8 +494,10 @@ export async function exportCaseArchive(
   if (passphrase !== undefined) {
     onProgress?.('Encrypting archive...', 85)
     encrypted = await encryptArchive(createStoredZip(entries), passphrase)
-    // Nothing before this waits, so this is where a delete of the Case can land. Going on would
-    // give the deleted Case a new directory and chain.
+    // With age-encryption 0.4.0 the encryption never returns to the event loop, so no other request
+    // is served during it. This check is for a version that does, or a move off the main process: a
+    // delete could then land here, and going on would give the deleted Case a new directory and
+    // chain.
     if (!caseRepo.getCase(caseId)) throw new Error('Case not found')
   }
 

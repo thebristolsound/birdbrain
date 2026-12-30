@@ -12,9 +12,11 @@ import { Decrypter, Encrypter } from 'age-encryption'
 
 /** What stopped an encrypted archive from opening. */
 type ArchiveDecryptProblem =
-  // A changed header looks the same as a wrong passphrase, so nothing here can tell them apart.
+  // The header did not open. A changed salt or wrapped key cannot be told from a wrong passphrase,
+  // so every failure this early is reported alike. That includes a file cut off within the 16
+  // bytes after the header, which the package reads before it answers.
   | 'passphrase-or-header'
-  // The passphrase opened the header, and the contents after it were changed or cut off.
+  // The passphrase opened the header, and what follows it was changed, or cut off later than that.
   | 'contents'
 
 const PROBLEM_MESSAGES: Record<ArchiveDecryptProblem, string> = {
@@ -50,8 +52,8 @@ export async function encryptArchive(archive: Buffer, passphrase: string): Promi
 export async function decryptArchive(encrypted: Buffer, passphrase: string): Promise<Buffer> {
   const decrypter = new Decrypter()
   decrypter.addPassphrase(passphrase)
-  // Given a stream, the package answers once it has read the header, before it reads the contents,
-  // which is what separates the two problems.
+  // Given a stream, the package answers once it has read the header and the 16 bytes after it,
+  // before it reads the contents, which is what separates the two problems.
   const file = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(encrypted)

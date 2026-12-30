@@ -32,10 +32,12 @@ export const notesSearchQueryOptions = (caseId: string, query: string) =>
 
 // The pin notes of a Case that hold the text, grouped by Capture (#2548). The last results stay up
 // while the next ones are read, so the list does not blink at each key. They are read again each
-// time the search opens: a member's pin note can arrive by sync without this window's knowing.
-export const pinNoteSearchQueryOptions = (caseId: string, query: string) =>
+// time the search opens: a member's pin note can arrive by sync without this window's knowing. The
+// opening is in the key, because a closed panel holds its rows until its exit animation ends, and
+// the same text opened again by then would show them.
+export const pinNoteSearchQueryOptions = (caseId: string, query: string, opening: number) =>
   queryOptions({
-    queryKey: queryKeys.pinNoteSearch(caseId, query),
+    queryKey: queryKeys.pinNoteSearch(caseId, query, opening),
     queryFn: () => birdbrain.notes.searchPins(caseId, query),
     enabled: !!caseId && query !== '',
     placeholderData: keepPreviousData,

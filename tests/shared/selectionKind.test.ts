@@ -262,6 +262,15 @@ describe('selectionToTagName', () => {
     expect(selectionToTagName('Mu\u0308ller')).toBe(selectionToTagName('M\u00fcller'))
   })
 
+  // Lowercasing the Turkish capital leaves a combining dot over the i, which
+  // draws the same as a plain i.
+  it.each([
+    ['one character', '\u0130brahim'],
+    ['a letter and a dot', 'I\u0307brahim']
+  ])('gives a plain i for a dotted capital typed as %s', (_label, input) => {
+    expect(selectionToTagName(input)).toBe('ibrahim')
+  })
+
   it.each([
     ['a heart emoji', '\u2764\ufe0f\u2764\ufe0f\u2764\ufe0f'],
     ['a joined emoji', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}'],

@@ -147,14 +147,17 @@ export function classifySelection(raw: string): ClassifiedSelection {
  *
  * Letters and digits of every alphabet are kept, or every name outside a-z
  * would land on the one `tagged` Tag. Characters that draw nothing (variation
- * selectors, soft hyphens, direction marks) go first, so two names that look
- * alike are alike, and a combining mark counts only after a letter or digit.
+ * selectors, soft hyphens, direction marks) go first, so none can split a name
+ * or make a second Tag for it. A combining mark counts only after a letter or
+ * digit. Lookalike letters of two alphabets stay two names.
  */
 export function selectionToTagName(raw: string): string {
   const { value } = classifySelection(raw)
   const words = value
     .replace(/\p{Default_Ignorable_Code_Point}+/gu, '')
     .toLowerCase()
+    // The lower case of a Turkish İ is an i with a second dot over its own.
+    .replace(/i\u0307/g, 'i')
     .normalize('NFC')
     .match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
   // Spread by code point, so the cut cannot leave half of a character.

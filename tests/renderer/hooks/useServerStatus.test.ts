@@ -25,6 +25,7 @@ import { useServerStatus } from '@renderer/hooks/useServerStatus'
 import { useAppStore } from '@renderer/stores/appStore'
 import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { useSessionMutations } from '@renderer/lib/api/session'
 import type { Capture, LaunchedBrowserStatus } from '@shared/types'
 import type {
   BackgroundJobView,
@@ -64,7 +65,7 @@ function installBirdbrain(
     return unsubs[unsubKey]
   }
   fakeBridge({
-    session: { snapshot },
+    session: { snapshot, activateCase: vi.fn() },
     diagnostics: { log: diagnosticsLog },
     onExtensionConnection: register('extension', 'extension'),
     onSessionStateChanged: register('session', 'session'),
@@ -189,6 +190,85 @@ describe('useServerStatus', () => {
     renderHook(() => useServerStatus())
     act(() => handlers.session?.({ sessionActive: false, activeCaseId: 'case-3' }))
     expect(navigate).toHaveBeenCalledWith({ to: '/cases/$caseId', params: { caseId: 'case-3' } })
+  })
+
+  // Main pushes the session state for the Case that a Case screen opened. On a busy machine that
+  // push arrived after the Operator had left, and pulled them back into the Case.
+  describe('a Case this window opens itself', () => {
+    const opened: SessionStateEvent = {
+      sessionActive: false,
+      activeCaseId: 'case-3',
+      captureCount: 0
+    }
+    const intoCase = (caseId: string) => ({ to: '/cases/$caseId', params: { caseId } })
+    const push = (state = opened) => act(() => handlers.session?.(state))
+
+    /** Mounts the hook, activates case-3 through `mutation` and waits for main's `reply`. */
+    async function activate(
+      mutation: 'openCase' | 'activateCase',
+      reply: () => Promise<SessionStateEvent> = async () => opened
+    ) {
+      vi.mocked(window.birdbrain.session.activateCase).mockImplementation(reply)
+      const { result } = renderHook(
+        () => {
+          useServerStatus()
+          return useSessionMutations()
+        },
+        {
+          wrapper: ({ children }) =>
+            createElement(QueryClientProvider, { client: queryClient }, children)
+        }
+      )
+      await act(async () => {
+        await result.current[mutation].mutateAsync('case-3').catch(() => {})
+      })
+    }
+
+    it('leaves an Operator who left on the dashboard when the push follows the reply', async () => {
+      await activate('openCase')
+      push()
+      expect(navigate).not.toHaveBeenCalled()
+      expect(useAppStore.getState().activeCaseId).toBe('case-3')
+    })
+
+    it('leaves them there when the push comes before the reply', async () => {
+      await activate('openCase', async () => {
+        handlers.session?.(opened)
+        return opened
+      })
+      expect(navigate).not.toHaveBeenCalled()
+    })
+
+    it('follows the extension into that Case afterwards', async () => {
+      await activate('openCase')
+      push()
+      push()
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
+    })
+
+    it('follows the extension into another Case while the push is still to come', async () => {
+      await activate('openCase')
+      push({ ...opened, activeCaseId: 'case-4' })
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-4'))
+      push()
+      expect(navigate).toHaveBeenCalledTimes(1)
+    })
+
+    // Main pushes nothing for these, so the next push that names the Case is the extension's.
+    it.each([
+      ['a pin refuses', async () => ({ ...opened, activeCaseId: 'case-9' })],
+      ['fails', () => Promise.reject(new Error('Case not found'))]
+    ])('waits for no push after an activation that %s', async (_, reply) => {
+      await activate('openCase', reply)
+      push()
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
+    })
+
+    it('still opens the Case a launch from another screen activates', async () => {
+      await activate('activateCase')
+      push()
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
+    })
   })
 
   // #815: a reload starts the store Idle, and main pushes only on a change, so the Dashboard read

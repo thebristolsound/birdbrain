@@ -12,16 +12,13 @@ async function openCaselessDashboard(page: Page): Promise<void> {
   await reloadToDashboard(page)
 }
 
-// Retried: a hash assignment that lands while the router is still settling a
-// previous navigation is silently dropped, which showed up as a flake rather
-// than a failure.
+// Not retried: a Case that takes the window back from the dashboard is a defect of the app, and a
+// second try would hide it.
 async function goDashboard(page: Page): Promise<void> {
-  await expect(async () => {
-    await page.evaluate(() => {
-      window.location.hash = '/'
-    })
-    await expect(page.getByTestId('dashboard')).toBeVisible({ timeout: 3000 })
-  }).toPass({ timeout: 20000 })
+  await page.evaluate(() => {
+    window.location.hash = '/'
+  })
+  await expect(page.getByTestId('dashboard')).toBeVisible()
 }
 
 // Seeding goes straight at the capture server and the IPC bridge, so it writes

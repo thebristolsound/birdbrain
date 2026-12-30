@@ -7,7 +7,7 @@ import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
 import { invalidateNoteQueries, invalidateNotesOfDeletedCaptures } from '@renderer/lib/api/notes'
 import { followPairing } from '@renderer/lib/api/pairing'
-import { sessionQueryOptions } from '@renderer/lib/api/session'
+import { sessionQueryOptions, takeOpenedHere } from '@renderer/lib/api/session'
 import {
   followLaunchedBrowserPopOut,
   followLaunchedBrowserStatus
@@ -63,6 +63,9 @@ export function useServerStatus() {
       const { sessionActive: wasActive, setSessionActive, setActiveCaseId } = useAppStore.getState()
       setSessionActive(state.sessionActive)
       setActiveCaseId(state.activeCaseId ?? null)
+      // The Case screen's own activation comes back here too. An Operator who has left that Case
+      // by then, for the dashboard or another Case, stays where they went.
+      if (state.activeCaseId && takeOpenedHere(state.activeCaseId)) return
       // A stop still names its Case. Following it would pull an Operator who stopped the
       // Capture Session from the dashboard or Settings into that Case.
       if (wasActive && !state.sessionActive) return

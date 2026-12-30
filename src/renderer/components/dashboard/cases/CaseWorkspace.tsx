@@ -17,7 +17,7 @@ export function CaseWorkspace() {
   const { captureId } = useSearch({ strict: false })
   const casesRead = useQuery(casesQueryOptions)
   const casesFailure = failedRead(['the case', casesRead])
-  const { activateCase } = useSessionMutations()
+  const { openCase } = useSessionMutations()
   const ensureSearchFields = useEnsureCaseSearchFieldsMutation()
   const { update } = useSettingsMutations()
 
@@ -44,7 +44,7 @@ export function CaseWorkspace() {
   // Activate case in the session service + persist session state
   useEffect(() => {
     if (caseId) {
-      activateCase.mutate(caseId)
+      openCase.mutate(caseId)
       // Persist last active case for session restore
       update.mutate({ lastActiveCaseId: caseId })
       ensureSearchFields.mutate(caseId)

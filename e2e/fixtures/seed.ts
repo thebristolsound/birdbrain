@@ -12,8 +12,7 @@ export { CAPTURE_SERVER_BASE_URL }
 
 /**
  * Creates a case through the New Case form and returns its id. From inside a
- * case it leaves through the sidebar's Home button first: a hash change made
- * from a case workspace is put back to that workspace.
+ * case it leaves through the sidebar's Home button first.
  */
 export async function createCase(page: Page, name: string): Promise<string> {
   const home = page.getByRole('button', { name: 'Home', exact: true })

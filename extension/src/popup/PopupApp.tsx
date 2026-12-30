@@ -14,6 +14,7 @@ import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
 import type { CaptureServerCase, CaptureServerCaseRef } from '@shared/schemas'
 import type { VpnWarningCheck, VpnWarningChoice } from '@shared/ipc'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import { protocolDiffers } from '@shared/companionPairing'
 import { extensionVersionOf } from '@shared/extensionVersion'
 import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
@@ -70,9 +71,9 @@ const CASE_MENU_NOTE = "Also sets the app's Active Case, except while a launched
 // (vpnDetection.ts).
 const APP_ANSWER_MS = 30_000
 
-// How long the popup waits for each of the two answers a Case switch needs. The app reads no
-// network for either, and the popup offers no Capture meanwhile.
-const SWITCH_ANSWER_MS = 10_000
+// How long the popup waits for an answer the app reads no network for: each of the two a Case
+// switch needs, and the status Capture now asks for. The popup offers no Capture meanwhile.
+const QUICK_ANSWER_MS = 10_000
 
 // Rejects when the app has not answered in time, as no answer does. An answer that comes later
 // settles nothing, so it cannot send a Capture.
@@ -465,6 +466,9 @@ export function Popup(): React.JSX.Element {
   const [sessionActive, setSessionActive] = useState(false)
   const [activeCase, setActiveCase] = useState<CaptureServerCaseRef | null>(null)
   const [cases, setCases] = useState<CaptureServerCase[]>([])
+  // True only when the app says that no Operator name is saved. An app from before #2748 says
+  // nothing, so Capture now stays and the app decides.
+  const [noOperatorName, setNoOperatorName] = useState(false)
   const [pageStatus, setPageStatus] = useState<PopupPageStatus | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [blockedNotice, setBlockedNotice] = useState<string | null>(null)
@@ -518,6 +522,7 @@ export function Popup(): React.JSX.Element {
         if (!status.paired) return
         setSessionActive(status.sessionActive)
         setActiveCase(status.activeCase)
+        setNoOperatorName(status.operatorNameSaved === false)
         if (status.running) {
           setCases(await getCases())
           if (tellBackground) await askBackground({ type: 'CASE_ACTIVATED' })
@@ -607,14 +612,14 @@ export function Popup(): React.JSX.Element {
     let refused = false
     const request = new AbortController()
     try {
-      const reply = await withinAnswerTime(activateCase(id, request.signal), SWITCH_ANSWER_MS)
+      const reply = await withinAnswerTime(activateCase(id, request.signal), QUICK_ANSWER_MS)
       refused = reply.status === 'refused'
     } catch {
       request.abort()
     }
     let status: StatusAnswer
     try {
-      status = await withinAnswerTime(readStatus({ includeCases: false }), SWITCH_ANSWER_MS)
+      status = await withinAnswerTime(readStatus({ includeCases: false }), QUICK_ANSWER_MS)
     } catch {
       // Nothing says which Case the app holds, so the popup names none until Retry reads it.
       setConnected(false)
@@ -629,6 +634,7 @@ export function Popup(): React.JSX.Element {
     const held = status.activeCase
     setActiveCase(held)
     setSessionActive(status.sessionActive)
+    setNoOperatorName(status.operatorNameSaved === false)
     if (held?.id !== id) {
       const picked = cases.find((entry) => entry.id === id)?.name
       setSwitchNotice(
@@ -716,6 +722,24 @@ export function Popup(): React.JSX.Element {
     // Asked at every press, so a Capture Session started or stopped in the app while the popup
     // was open is the one the app answers for.
     setVpnPrompt({ step: 'checking' })
+    // Ahead of the VPN check, so no answer to its warning is recorded for a Capture that cannot
+    // start (#2748).
+    let status: StatusAnswer
+    try {
+      status = await withinAnswerTime(readStatus({ includeCases: false }), QUICK_ANSWER_MS)
+    } catch {
+      if (pressRef.current === press) endPress(CHECK_UNANSWERED)
+      return
+    }
+    if (pressRef.current !== press) return
+    setPaired(status.paired)
+    setMismatched(protocolDiffers(status))
+    const nameless = status.paired && status.operatorNameSaved === false
+    setNoOperatorName(nameless)
+    if (!status.paired || nameless) {
+      endPress(null)
+      return
+    }
     let check: VpnWarningCheck
     try {
       // After what is stored is withdrawn, so the app does not answer from the old record. A
@@ -796,7 +820,7 @@ export function Popup(): React.JSX.Element {
           : "This page can't be captured."
       )
     } else if (response.alreadyRunning) {
-      setBlockedNotice('Not captured: a capture of this page is already running.')
+      setBlockedNotice('Not captured: a capture, Tag or Quote in this tab is already running.')
     } else if (!response.started) {
       setBlockedNotice('Not captured: this tab has no page.')
     }
@@ -1035,6 +1059,7 @@ export function Popup(): React.JSX.Element {
             For a scrolling screenshot, right-click the page.
           </p>
         )}
+        {offersCapture && noOperatorName && <Notice>{NO_OPERATOR_NAME}</Notice>}
         {switchNotice && <Notice>{switchNotice}</Notice>}
         {blockedNotice && <Notice>{blockedNotice}</Notice>}
         {notWithdrawn && <Notice>{NOT_WITHDRAWN}</Notice>}
@@ -1057,7 +1082,19 @@ export function Popup(): React.JSX.Element {
                 Stop session
               </button>
             )}
-            {offersCapture && (
+            {offersCapture && noOperatorName && (
+              <button
+                type="button"
+                // The guard handleStopCapture describes: a double click on Capture now can end here.
+                onClick={({ detail }) => {
+                  if (detail <= 1) openInApp('settings?section=operator')
+                }}
+                className="col-start-2 h-7 cursor-pointer rounded border border-border-strong bg-transparent px-3 font-body text-xs font-medium text-text-primary hover:bg-surface"
+              >
+                Set Operator name
+              </button>
+            )}
+            {offersCapture && !noOperatorName && (
               <button
                 type="button"
                 onClick={handleCaptureNow}

@@ -907,40 +907,50 @@ describe.skipIf(skipReason !== null)(
       expect(events.at(-1)).toMatchObject({ type: 'failed', source: 'launched' })
     }, 60_000)
 
+    // Reads in the first tab's page, with a gesture, as a click in it would give.
+    async function evaluateInFirst(expression: string): Promise<unknown> {
+      const { result } = await browser.firstTab.session.send('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+        userGesture: true
+      } as never)
+      return result.value
+    }
+    const visibility = (): Promise<unknown> => evaluateInFirst('document.visibilityState')
+
+    // Opens `url` in a new tab from the first tab's page, which goes behind it, and gives the new
+    // tab's id once it attaches.
+    async function openInFront(url: string): Promise<string> {
+      const known = new Set(sessions.keys())
+      await evaluateInFirst(`void window.open(${JSON.stringify(url)}, '_blank')`)
+      return waitFor(
+        () => [...sessions.keys()].find((id) => !known.has(id)),
+        'the tab in front to attach'
+      )
+    }
+    const closeTab = (id: string): void => {
+      sessions
+        .get(id)
+        ?.send('Runtime.evaluate', { expression: 'window.close()' })
+        .catch(() => {})
+    }
+
     // A Capture of `/bands-holding` whose tab goes behind `frontUrl` during the wait for quiet. The
     // wait runs out more than 6 seconds later. By then Chrome for Testing 149 gives a hidden tab no
     // screenshot, unless the tab in front keeps drawing (#2495).
     async function captureHiddenDuringWait(frontUrl: string) {
       await navigate('/bands-holding', '/hold')
-      const { session } = browser.firstTab
-      const evaluate = async (expression: string): Promise<unknown> =>
-        (
-          await session.send('Runtime.evaluate', {
-            expression,
-            returnByValue: true,
-            userGesture: true
-          } as never)
-        ).result.value
-      const visibility = (): Promise<unknown> => evaluate('document.visibilityState')
-      const known = new Set(sessions.keys())
       expect(await visibility()).toBe('visible')
       const running = capture()
       // Past the sequence's first read of the tab, and well inside the wait.
       await new Promise((resolve) => setTimeout(resolve, 1_000))
-      await evaluate(`void window.open(${JSON.stringify(frontUrl)}, '_blank')`)
-      const front = await waitFor(
-        () => [...sessions.keys()].find((id) => !known.has(id)),
-        'the tab in front to attach'
-      )
+      const front = await openInFront(frontUrl)
       await waitFor(async () => (await visibility()) === 'hidden', 'the first tab to be hidden')
       const progress = await running
       expect(await visibility()).toBe('hidden')
       // Resolves the moment the first tab is visible again.
       const bringBack = async (): Promise<void> => {
-        sessions
-          .get(front)
-          ?.send('Runtime.evaluate', { expression: 'window.close()' })
-          .catch(() => {})
+        closeTab(front)
         const deadline = Date.now() + 15_000
         while ((await visibility()) !== 'visible') {
           if (Date.now() > deadline) throw new Error('the first tab did not come back')
@@ -989,6 +999,65 @@ describe.skipIf(skipReason !== null)(
       expect(lastAdmitted().url).toBe(`${fixture.origin}/bands`)
       expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
     }, 60_000)
+
+    const activations = (): number =>
+      browser.client.commandLog().filter((method) => method === 'Page.bringToFront').length
+
+    // The maintainer's ruling of 2026-12-04 (#1832): the first click finishes the Capture.
+    it('brings a tab behind another to the front and stores a correct picture of it', async () => {
+      await navigate('/bands')
+      const front = await openInFront(`${fixture.origin}/other`)
+      await waitFor(async () => (await visibility()) === 'hidden', 'the first tab to be hidden')
+      // Long enough for the browser to give a hidden tab no screenshot (#2495).
+      await new Promise((resolve) => setTimeout(resolve, 6_000))
+      const before = activations()
+      const progress = await capture()
+      expect(await visibility()).toBe('visible')
+      closeTab(front)
+      expect(progress).toMatchObject({ state: 'captured' })
+      expect(activations()).toBe(before + 1)
+      expect(lastAdmitted()).toMatchObject({ url: `${fixture.origin}/bands`, title: 'Bands' })
+      expect(requestRecords(readWarc(lastAdmitted().transactionRecord!)).map(pathOf)[0]).toBe(
+        '/bands'
+      )
+      expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
+    }, 60_000)
+
+    // The Operator goes to another tab as Birdbrain brings the first forward. Whether the browser
+    // still gives the first tab's screenshot depends on the tab in front, so either end is right,
+    // and a stored Capture is of the first tab.
+    it.each(['/animated', 'about:blank'])(
+      'stores the named tab or nothing when %s opens in front as it comes forward',
+      async (frontUrl) => {
+        await navigate('/bands-holding', '/hold')
+        const first = await openInFront(`${fixture.origin}/other`)
+        await waitFor(async () => (await visibility()) === 'hidden', 'the first tab to be hidden')
+        const stored = admitted.length
+        const before = activations()
+        const running = capture()
+        await waitFor(() => activations() > before, 'the first tab to be brought forward')
+        const second = await openInFront(frontUrl)
+        const progress = await running
+        expect(await visibility()).toBe('hidden')
+        closeTab(second)
+        closeTab(first)
+        await waitFor(async () => (await visibility()) === 'visible', 'the first tab in front')
+        fixture.release()
+        expect(activations()).toBe(before + 1)
+        if (progress.state === 'captured') {
+          expect(admitted).toHaveLength(stored + 1)
+          expect(lastAdmitted()).toMatchObject({
+            url: `${fixture.origin}/bands-holding`,
+            title: 'Bands'
+          })
+          expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
+        } else {
+          expect(progress).toEqual({ state: 'refused', targetId: tabId(), message: NOT_IN_FRONT })
+          expect(admitted).toHaveLength(stored)
+        }
+      },
+      60_000
+    )
 
     // Two page changes with the first page's screenshot open, and then Back. The browser answers that
     // screenshot once it draws the restored page. Drawing is paused around the commands, so that
@@ -1186,13 +1255,11 @@ describe.skipIf(skipReason !== null)(
         expect(info).toContain(`tab-target-id: ${targetId}`)
         expect(info).toContain(`tab-opener-target-id: ${tabId()}`)
       }
-      // The first tab is now behind the popups: its Capture is refused before anything is taken.
-      const stored = admitted.length
-      expect(await capture()).toMatchObject({
-        state: 'refused',
-        message: expect.stringMatching(/Bring it to the front/)
-      })
-      expect(admitted).toHaveLength(stored)
+      // The first tab is now behind the tab its link opened: its Capture brings it to the front.
+      expect(await visibility()).toBe('hidden')
+      expect(await capture()).toMatchObject({ state: 'captured' })
+      expect(await visibility()).toBe('visible')
+      expect(lastAdmitted()).toMatchObject({ url: `${fixture.origin}/opener`, title: 'Opener' })
     }, 60_000)
 
     // The engine's command list has no Target.createTarget, so the suite cannot open a tab as

@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Mock } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { BirdbrainSettings } from '@shared/types'
 
@@ -46,11 +47,13 @@ vi.mock('motion/react', async () => {
 import { StorageConfig } from '@renderer/components/settings/StorageConfig'
 import { fakeBridge } from '../renderer/fakeBridge'
 
-const RESTART_NOTICE = /restart to use it/i
-// Nothing moves a Case folder when the setting changes (#2338), so the notice says so before the
-// restart. Reset can return to the folder that holds the Cases, so it names only files elsewhere.
+const RESTART_NOTICE = /restart birdbrain now/i
+// The main process saves a folder only when every Case folder is in it (#2338), and compares
+// again at the restart, because what is captured in between still goes to the folder in use.
 const NOTICE_TEXT =
-  'Restart to use it. Case files are not moved, so Birdbrain will not find those stored in another folder.'
+  'After a restart: /home/tester/NewRoot' +
+  'Restart Birdbrain now to use it. Birdbrain compares the folders again as it starts, and keeps ' +
+  'the old one if a Case has changed since.'
 const FAILURE = /couldn't update the storage location/i
 
 // StorageConfig reads only storagePath (non-empty so Reset renders), but the
@@ -61,6 +64,7 @@ const settings = {
   dedupeWindowSeconds: 5,
   ignoredUrlPatterns: [],
   storagePath: '/home/tester/Birdbrain',
+  pendingStoragePath: '',
   theme: 'light',
   reduceMotion: false,
   density: 'compact',
@@ -101,8 +105,17 @@ afterEach(() => {
   cleanup()
 })
 
-function renderConfig() {
-  return render(<StorageConfig settings={settings} onUpdate={onUpdate} />)
+function renderConfig(initial: Partial<BirdbrainSettings> = {}) {
+  // Settings come back through the props, as they do from the settings query.
+  function Host() {
+    const [current, setCurrent] = useState<BirdbrainSettings>({ ...settings, ...initial })
+    const update = async (partial: Partial<BirdbrainSettings>) => {
+      await onUpdate(partial)
+      setCurrent({ ...current, pendingStoragePath: '/home/tester/NewRoot' })
+    }
+    return <StorageConfig settings={current} onUpdate={update} />
+  }
+  return render(<Host />)
 }
 
 describe('StorageConfig failure surfacing', () => {
@@ -127,6 +140,24 @@ describe('StorageConfig failure surfacing', () => {
 
     expect(await screen.findByText(FAILURE)).toBeTruthy()
     expect(onUpdate).toHaveBeenCalledWith({ storagePath: '' })
+    expect(screen.queryByText(RESTART_NOTICE)).toBeNull()
+  })
+
+  it('gives each Case of a refusal its own line, with no restart notice', async () => {
+    const cases = ['Harbour (a1): not in the new folder', 'Quarry (b2): page.mhtml is missing']
+    onUpdate.mockRejectedValue(
+      new Error(['The new folder does not hold every Case folder.', ...cases].join('\n'))
+    )
+    renderConfig()
+
+    fireEvent.click(screen.getByText('Browse...'))
+
+    const alert = await screen.findByRole('alert')
+    expect([...alert.children].map((line) => line.textContent)).toEqual([
+      "Couldn't update the storage location.",
+      'The new folder does not hold every Case folder.',
+      ...cases
+    ])
     expect(screen.queryByText(RESTART_NOTICE)).toBeNull()
   })
 
@@ -163,7 +194,7 @@ describe('StorageConfig failure surfacing', () => {
 
     fireEvent.click(screen.getByText('Browse...'))
 
-    const notice = await screen.findByText(RESTART_NOTICE)
+    const notice = (await screen.findByText(RESTART_NOTICE)).parentElement!
     expect(notice.textContent).toBe(NOTICE_TEXT)
     // The notice has no icon, so its text carries the warning colour itself.
     expect(notice.className).toContain('text-warning-fg')
@@ -175,9 +206,20 @@ describe('StorageConfig failure surfacing', () => {
 
     fireEvent.click(screen.getByText('Reset'))
 
-    const notice = await screen.findByText(RESTART_NOTICE)
+    const notice = (await screen.findByText(RESTART_NOTICE)).parentElement!
     expect(onUpdate).toHaveBeenCalledWith({ storagePath: '' })
     expect(notice.textContent).toBe(NOTICE_TEXT)
     expect(screen.queryByText(FAILURE)).toBeNull()
+  })
+
+  it('shows the folder in use and the one that waits, before any click', () => {
+    renderConfig({ pendingStoragePath: '/home/tester/NewRoot' })
+    expect(screen.getByText('/home/tester/Birdbrain')).toBeTruthy()
+    expect(screen.getByText('/home/tester/NewRoot')).toBeTruthy()
+  })
+
+  it('offers Reset while a change waits with the default folder in use', () => {
+    renderConfig({ storagePath: '', pendingStoragePath: '/home/tester/NewRoot' })
+    expect(screen.getByText('Reset')).toBeTruthy()
   })
 })

@@ -219,6 +219,12 @@ now skips this one too. The same change removed the "AI analysis" section, whose
 `tests/jevLens/backstop.test.ts` now fails while an include-list entry matches no tracked file, so
 a change that deletes or renames a listed file corrects its row too.
 
+On the same day `src/main/services/mhtmlPartsClient.ts`, `src/main/services/mhtmlPartsHandler.ts`
+and `src/main/services/mhtmlPartsProcess.ts` were added to the Capture lifecycle table at blocking
+tier with #2183, in the change that creates them. They run the reader in `mhtmlParts.ts` in a
+process of its own and carry its answer to the main process, so a fault there could show a wrong
+or an empty list of parts for a Capture. None of the three matched an entry before these rows.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -441,8 +447,13 @@ independent of the Operator who holds it.
 | `src/main/services/exhibitBackfill.ts` | blocking | Startup backfill that appends signed `renumber` and `derivation` entries and anchors each Derived File's `outputHash`. Added 2026-10-01; it shipped off the list |
 | `src/main/services/thumbnails.ts` | blocking | Renders the thumbnail bytes the backfill hashes into a signed `derivation` entry; those Derived Files ship in evidence packages and the package verifier binds them. Moved from the exclusions on 2026-10-01 |
 | `src/main/services/storage.ts` | blocking | Storage root and case directory layout |
+| `src/main/services/storageFolderCheck.ts` | blocking | Decides whether another folder may become the storage root: a copy it wrongly accepts leaves Captures missing after the restart (#2338). It reads both folders and writes to neither. Added 2026-12-29 |
+| `src/main/services/pendingStorageFolder.ts` | blocking | Opens the storage folder that waited for a restart, once `src/main/services/storageFolderCheck.ts` has passed it again, and otherwise keeps the old one: it decides which storage root a start uses (#2338). Added 2026-12-29 |
 | `src/main/services/mhtmlDecoder.ts` | blocking | MHTML parsing feeding text extraction |
 | `src/main/services/mhtmlParts.ts` | blocking | Reads a Capture's stored MHTML and states its parts: the boundaries, types, byte offsets, sizes and per-part SHA-256 it returns over IPC, for the MHTML Parts tab planned in #991. Added 2026-11-10 with #991 |
+| `src/main/services/mhtmlPartsClient.ts` | blocking | Sends the path of a Capture's stored MHTML to the process that reads it and lists its parts, and decides which answer is passed on as the listing and which is a failure. Added 2026-12-29 with #2183 |
+| `src/main/services/mhtmlPartsHandler.ts` | blocking | Runs the reader of `mhtmlParts.ts` in that process and turns a read error into an answer the main process rejects on. Added 2026-12-29 with #2183 |
+| `src/main/services/mhtmlPartsProcess.ts` | blocking | The entry of that process: passes the request to the handler and the answer back. Added 2026-12-29 with #2183 |
 | `src/main/services/dataExtractor.ts` | blocking | IOC extraction pipeline entry |
 | `src/main/services/extraction/**` | blocking | Source selection, sanitizer, IOC adapter, validators — determine extracted results |
 | `src/main/services/db/**` | blocking | All evidentiary records: schema, repos, dbAdmin row edit/restore/purge |
@@ -509,6 +520,7 @@ independent of the Operator who holds it.
 | `src/renderer/components/dashboard/cases/DataExplorer.tsx` | blocking | The Data screen shell: per-row SHA-256, anchored versus not-anchored state, Integrity Exceptions and the manifest ledger (#1149). Extraction results display + reprocess trigger before that |
 | `src/renderer/components/data/**` | blocking | The Data screen's models and parts (#1149): what the artifact table says about anchoring, verification buckets and hashes is decided here |
 | `src/main/services/exhibits.ts` | blocking | The Exhibit model read paths (#1147): inventory with the anchored/pooled discriminator, manifest snapshot verdict and signer segments, per-Exhibit verify. Added 2026-09-14; it shipped off the list |
+| `src/main/services/exhibitCopy.ts` | blocking | Save a copy on the Data screen (#1194): hands out an Exhibit's stored bytes, refuses them when they do not match the recorded hash, and keeps the copy out of the storage root. Added 2026-12-29 |
 | `src/renderer/components/settings/DatabaseAdmin.tsx` | blocking | Direct DB administration over evidence tables |
 | `src/renderer/components/settings/db/**` | blocking | The DB administration views behind it (browse, row edit, utilities) |
 | `src/renderer/components/settings/OperatorConfig.tsx` | blocking | Operator identity embedded verbatim in export certification |

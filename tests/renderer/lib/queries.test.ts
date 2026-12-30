@@ -117,6 +117,8 @@ function installBirdbrainMock() {
       addToCaptures: vi.fn().mockResolvedValue({ affected: 2 }),
       findOrCreate: fn(),
       applyToNote: vi.fn().mockResolvedValue({ tag: { id: 't1', name: 't' } }),
+      removeFromNote: vi.fn().mockResolvedValue({ removed: true, others: [], captureId: 'cap1' }),
+      restoreToNote: fn(),
       merge: fn()
     },
     selectors: {
@@ -654,6 +656,21 @@ describe('useTagsMutations', () => {
 
       expect(stale()).toEqual(EVERY_READ.filter((name) => name !== 'cap2'))
     })
+
+    // Neither touches the Capture's own tag (#2284), so no read of Captures goes stale.
+    it.each(['removeFromNote', 'restoreToNote'] as const)(
+      'stales only the list and the note tags on %s',
+      async (write) => {
+        const { result, stale } = setupSeeded()
+
+        await act(async () => {
+          await result.current[write].mutateAsync({ noteId: 'note1', tagId: 't1' })
+        })
+
+        expect(api.tags[write]).toHaveBeenCalledExactlyOnceWith({ noteId: 'note1', tagId: 't1' })
+        expect(stale()).toEqual(['list', 'noteTags'])
+      }
+    )
 
     // Applying a name can restore a deleted tag, which then shows again on every
     // capture and note that kept it. The list leaves deleted tags out, so a tag

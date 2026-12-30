@@ -7,7 +7,8 @@
  * a real Chromium window over an intercepted https scheme, saved as MHTML, and
  * ingested through `ingestMhtmlCapture`. The extraction and the field build the
  * app runs after an ingest run here too, because `ingestMhtmlCapture` alone
- * runs neither. Every page is fictional; see `targets.ts`.
+ * runs neither. `caseBuild.ts` does that part for any page list. Every page is
+ * fictional; see `targets.ts`.
  *
  * Run it with `pnpm eval:retrieval`, which bundles this file and hands it to
  * Electron. `--eval-captures=<n>` sets the Case size (target pages included),
@@ -20,12 +21,12 @@
  * that profile (`revisionCost.ts`).
  */
 
-import { app, BrowserWindow, session } from 'electron'
+import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { performance } from 'perf_hooks'
 import { fileURLToPath } from 'url'
-import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
+import { closeDatabase, getDb } from '@main/services/db/core'
 import * as caseRepo from '@main/services/db/caseRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as extractedDataRepo from '@main/services/db/extractedDataRepo'
@@ -36,15 +37,9 @@ import { listUnreviewedCaptures } from '@main/services/db/unreviewedRepo'
 import { buildExhibitFields, rebuildAllFields } from '@main/services/search/fieldIndex'
 import { checkFieldHit } from '@main/services/investigation/claimCheck'
 import type { ClaimCheck } from '@shared/investigation'
-import { initSettings, updateSettings } from '@main/services/settings'
-import { getInstallationId, initInstallationId } from '@main/services/installationId'
-import { initSigningKey } from '@main/services/signingKey'
-import { initStorage } from '@main/services/storage'
-import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
-import { readExtractionHtml } from '@main/services/extraction/extractionSource'
-import { extractData } from '@main/services/dataExtractor'
 import { FIELD_EXTRACTOR_VERSION } from '@main/services/search/fieldExtractor'
 import { uploadToStaging } from '@main/services/staging'
+import { ingestPages, openProfile } from './caseBuild'
 import { fillerPage } from './filler'
 import { QUERIES } from './queries'
 import {
@@ -112,53 +107,8 @@ interface CaseRecord {
   targetUrls: Record<string, TargetKey>
 }
 
-async function openProfile(fresh: boolean, dir = PROFILE_DIR): Promise<void> {
-  if (fresh) rmSync(dir, { recursive: true, force: true })
-  mkdirSync(dir, { recursive: true })
-  await initDatabase(join(dir, 'birdbrain.db'))
-  initSettings(dir)
-  updateSettings({ operatorName: OPERATOR_NAME, operatorRole: '', operatorOrganization: '' })
-  initInstallationId(dir)
-  // A throwaway profile under out/, so there is nothing for the OS credential
-  // store to protect and the run stays non-interactive.
-  initSigningKey(dir, {
-    isEncryptionAvailable: () => false,
-    confirmUnprotectedKey: () => true
-  })
-  initStorage(join(dir, 'captures'))
-}
-
-function withoutTrailingSlash(url: string): string {
-  return url.replace(/\/$/, '')
-}
-
-function bufferStream(buf: Buffer): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new Uint8Array(buf))
-      controller.close()
-    }
-  })
-}
-
-interface Rendered {
-  mhtml: Buffer
-  text: string
-  title: string
-  userAgent: string
-}
-
-async function render(win: BrowserWindow, url: string, scratch: string): Promise<Rendered> {
-  await win.loadURL(url)
-  const mhtmlPath = join(scratch, 'page.mhtml')
-  await win.webContents.savePage(mhtmlPath, 'MHTML')
-  const text = (await win.webContents.executeJavaScript('document.body.innerText')) as string
-  return {
-    mhtml: readFileSync(mhtmlPath),
-    text,
-    title: win.webContents.getTitle(),
-    userAgent: win.webContents.getUserAgent()
-  }
+function openEvalProfile(fresh: boolean, dir = PROFILE_DIR): Promise<void> {
+  return openProfile({ dir, operatorName: OPERATOR_NAME, fresh })
 }
 
 async function build(size: number): Promise<CaseRecord> {
@@ -167,7 +117,7 @@ async function build(size: number): Promise<CaseRecord> {
   }
   // A build that fails must not leave the last Case's ids beside the new profile for a measure run.
   rmSync(CASE_FILE, { force: true })
-  await openProfile(true)
+  await openEvalProfile(true)
   const scratch = join(OUT_DIR, 'scratch')
   rmSync(scratch, { recursive: true, force: true })
   mkdirSync(scratch, { recursive: true })
@@ -187,29 +137,6 @@ async function build(size: number): Promise<CaseRecord> {
     })),
     ...Array.from({ length: fillerCount }, (_, index) => ({ ...fillerPage(index), target: null }))
   ]
-  const htmlByUrl = new Map(pages.map((page) => [withoutTrailingSlash(page.url), page.html]))
-  session.fromPartition(PARTITION).protocol.handle('https', (request) => {
-    const html = htmlByUrl.get(withoutTrailingSlash(request.url))
-    if (html === undefined) return new Response('Not found', { status: 404 })
-    return new Response(html, {
-      status: 200,
-      headers: { 'content-type': 'text/html; charset=utf-8' }
-    })
-  })
-
-  // One hidden window for every page: the pages carry no scripts, and neither
-  // savePage nor innerText needs the window on a display.
-  const win = new BrowserWindow({
-    show: false,
-    width: 1280,
-    height: 900,
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      partition: PARTITION
-    }
-  })
 
   const record: CaseRecord = {
     caseId: evalCase.id,
@@ -220,57 +147,32 @@ async function build(size: number): Promise<CaseRecord> {
   }
   const texts: Array<{ captureId: string; text: string }> = []
   const startedAt = performance.now()
-  try {
-    for (const [index, page] of pages.entries()) {
-      const rendered = await render(win, page.url, scratch)
-      const { capture } = await ingestMhtmlCapture(
-        {
-          caseId: evalCase.id,
-          url: page.url,
-          title: rendered.title,
-          timestamp: new Date().toISOString(),
-          stream: bufferStream(rendered.mhtml),
-          textContent: rendered.text,
-          headers: { 'content-type': 'text/html; charset=utf-8' },
-          browserVersion: process.versions.chrome,
-          userAgent: rendered.userAgent,
-          httpStatus: 200,
-          operatorId: getInstallationId(),
-          operatorName: OPERATOR_NAME,
-          toolVersion: app.getVersion()
-        },
-        // Fictional hosts have no certificate to fetch.
-        async () => null
-      )
-      // What runDataExtraction does after an app ingest.
-      const html = readExtractionHtml(evalCase.id, capture.id)
-      if (html) {
-        extractedDataRepo.insertExtractedData(capture.id, evalCase.id, page.url, extractData(html))
-      }
-      // What runFieldBuild does next.
-      buildExhibitFields(capture.id)
-      texts.push({ captureId: capture.id, text: rendered.text })
-
+  await ingestPages({
+    caseId: evalCase.id,
+    operatorName: OPERATOR_NAME,
+    pages,
+    partition: PARTITION,
+    scratchDir: scratch,
+    onIngested: ({ page, index, captureId, text }) => {
+      texts.push({ captureId, text })
       const annotated = page.target
         ? page.target.annotated
         : (index * 2654435761) % 1000 < FILLER_NOTE_SHARE * 1000
       if (annotated) {
         noteRepo.createNote({
           caseId: evalCase.id,
-          captureId: capture.id,
+          captureId,
           title: 'Read',
           body: 'Read this page; nothing new.'
         })
       }
       if (page.target) {
-        record.targets[capture.id] = page.target.key
+        record.targets[captureId] = page.target.key
         record.targetUrls[page.url] = page.target.key
       }
       if ((index + 1) % 50 === 0) log(`ingested ${index + 1} of ${pages.length}`)
     }
-  } finally {
-    win.destroy()
-  }
+  })
   log(`ingested ${pages.length} pages in ${((performance.now() - startedAt) / 1000).toFixed(1)} s`)
 
   const selector = selectorRepo.createSelector({
@@ -508,7 +410,7 @@ async function run(): Promise<void> {
       scratchDir: join(OUT_DIR, 'revision-cost'),
       caseId: record.caseId,
       captures: record.captures,
-      open: (dir) => openProfile(false, dir),
+      open: (dir) => openEvalProfile(false, dir),
       close: closeDatabase
     })
     const markdown = renderRevisionCost(report)
@@ -524,7 +426,7 @@ async function run(): Promise<void> {
   let record: CaseRecord
   let earlier: PathLatency[][] = []
   if (phase === 'measure') {
-    await openProfile(false)
+    await openEvalProfile(false)
     record = JSON.parse(readFileSync(CASE_FILE, 'utf-8')) as CaseRecord
     earlier = earlierLatency(record.caseId)
   } else {

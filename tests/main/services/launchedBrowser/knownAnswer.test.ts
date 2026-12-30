@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'crypto'
 import {
   existsSync,
@@ -23,6 +23,7 @@ import { initManifest } from '@main/services/manifest'
 import { createSessionService, type SessionService } from '@main/services/session'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
 import type { CdpClient } from '@main/services/launchedBrowser/cdpClient'
+import { readProcCommandLine } from '@main/services/launchedBrowser/commandLine'
 import {
   LAUNCHED_BROWSER_COMMANDS,
   type NetworkResponse
@@ -49,13 +50,16 @@ import {
 } from '../../../helpers/browserProcesses'
 import {
   buildSuiteLaunchArgs,
+  COMMAND_LINE_FORMS,
+  INVENTED_SWITCH,
   loopbackOnly,
   NEVER_SENT,
   PINNED_BROWSER,
   PINNED_VERSION,
   realBrowserSkipReason,
   suiteSpawn,
-  withSwitches
+  withSwitches,
+  writeLauncher
 } from '../../../helpers/launchedBrowserSuite'
 import { startSocks5Fixture, type Socks5Fixture } from '../../../helpers/socks5Fixture'
 import { startTargetFixture, type TargetFixture } from '../../../helpers/targetFixture'
@@ -411,6 +415,66 @@ describe.skipIf(skipReason !== null)(
           expect(preferences().credentials_enable_service).toBe(false)
           expect(h.service.launchedPersona()).toBeUndefined()
           expect(h.logged).toEqual([])
+        },
+        LAUNCH_MS
+      )
+    })
+
+    // The real process table (#2073), read in both forms a browser's command line takes.
+    describe.each(COMMAND_LINE_FORMS)('with the command line %s', (_form, busAddress) => {
+      beforeEach(() => vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', busAddress))
+      afterEach(() => vi.unstubAllEnvs())
+
+      it(
+        "opens a browser that runs with Birdbrain's arguments and nothing else",
+        async () => {
+          const h = harness(DIRECT)
+          await h.service.launch(BROWSER)
+          const { pid, client } = h.browser()
+          expect(client.commandLog().slice(0, 3)).toEqual([
+            'Browser.getVersion',
+            'SystemInfo.getProcessInfo',
+            'Browser.setPermission'
+          ])
+          const [{ args }] = h.spawns
+          expect(readProcCommandLine(pid as number)).toEqual(
+            busAddress === undefined ? { args } : { joined: args.join(' ') }
+          )
+          h.session.stop()
+          await waitFor(() => h.service.status().state === 'none', 'the browser to close')
+        },
+        LAUNCH_MS
+      )
+
+      it.each([
+        ['in its place', 'pipe'],
+        ['as its child', 'pipe'],
+        ['in its place', 'port'],
+        ['as its child', 'port']
+      ] as const)(
+        'refuses a browser that a launcher adding a switch started %s, over the %s, and leaves none',
+        async (starts, connection) => {
+          const executablePath = writeLauncher(join(root, `launcher ${starts}`), starts)
+          const h = harness(DIRECT)
+          const error: unknown = await h.service
+            .launch({ ...BROWSER, executablePath }, { connection })
+            .catch((err: unknown) => err)
+          expect(error).toMatchObject({
+            code: 'BROWSER_SWITCHES_ADDED',
+            message:
+              'Google Chrome for Testing started with more than the switches Birdbrain set: ' +
+              `${INVENTED_SWITCH}. Birdbrain closed it. Choose the browser program itself in ` +
+              'Settings → Capture, not a launcher that adds switches.'
+          })
+          const [{ args }] = h.spawns
+          const profileDir = args
+            .find((arg) => arg.startsWith('--user-data-dir='))
+            ?.slice('--user-data-dir='.length) as string
+          // The browser's helpers end a moment after it.
+          await waitFor(() => processesNaming(profileDir).length === 0, 'the browser to exit')
+          expect(existsSync(dirname(profileDir))).toBe(false)
+          expect(h.service.status()).toEqual({ state: 'none' })
+          expect(h.session.snapshot().sessionActive).toBe(false)
         },
         LAUNCH_MS
       )

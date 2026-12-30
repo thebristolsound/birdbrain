@@ -15,10 +15,16 @@ const staging = vi.hoisted(() => ({
   readPooledReport: vi.fn(),
   uploadToStaging: vi.fn()
 }))
+const exhibitCopy = vi.hoisted(() => ({
+  copyableExhibit: vi.fn(),
+  saveExhibitCopy: vi.fn(),
+  suggestedCopyName: vi.fn()
+}))
 const readToolReport = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/exhibits', () => exhibits)
+vi.mock('@main/services/exhibitCopy', () => exhibitCopy)
 vi.mock('@main/services/staging', () => staging)
 vi.mock('../../../src/packages/tool-report/index', () => ({ readToolReport }))
 
@@ -29,12 +35,21 @@ const caller: IpcCaller = { send: vi.fn() }
 describe('exhibitHandlers', () => {
   function setup() {
     const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
+    const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: '' }))
     const enqueueExhibitTimestamp = vi.fn()
+    const rememberRevealOnly = vi.fn()
     const handlers = exhibitHandlers({
-      dialog: { showOpenDialog },
+      dialog: { showOpenDialog, showSaveDialog },
+      rememberRevealOnly,
       enqueueExhibitTimestamp
     })
-    return { showOpenDialog, enqueueExhibitTimestamp, handlers }
+    return {
+      showOpenDialog,
+      showSaveDialog,
+      rememberRevealOnly,
+      enqueueExhibitTimestamp,
+      handlers
+    }
   }
 
   beforeEach(() => {
@@ -105,6 +120,61 @@ describe('exhibitHandlers', () => {
     await expect(handlers['staging:readToolReport'](caller, 'case-1', 's1')).resolves.toEqual({
       status: 'report',
       report: { kind: 'parsed' }
+    })
+  })
+
+  // #1194. The file work itself is tests/main/services/exhibitCopy.test.ts.
+  describe('exhibits:saveCopy', () => {
+    const exhibit = { id: 'ex-1', name: 'report.pdf' }
+
+    it('writes and permits nothing when the dialog is canceled', async () => {
+      const { showSaveDialog, rememberRevealOnly, handlers } = setup()
+      exhibitCopy.copyableExhibit.mockReturnValueOnce(exhibit)
+      exhibitCopy.suggestedCopyName.mockReturnValueOnce('report.pdf')
+
+      await expect(handlers['exhibits:saveCopy'](caller, 'case-1', 'ex-1')).resolves.toBeNull()
+      expect(exhibitCopy.copyableExhibit).toHaveBeenCalledWith('case-1', 'ex-1')
+      expect(showSaveDialog).toHaveBeenCalledWith({
+        title: 'Save a copy',
+        defaultPath: 'report.pdf'
+      })
+      expect(exhibitCopy.saveExhibitCopy).not.toHaveBeenCalled()
+      expect(rememberRevealOnly).not.toHaveBeenCalled()
+    })
+
+    it('permits reveal for the chosen path, once the copy is whole', async () => {
+      const { showSaveDialog, rememberRevealOnly, handlers } = setup()
+      exhibitCopy.copyableExhibit.mockReturnValueOnce(exhibit)
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: '/out/report.pdf' })
+      exhibitCopy.saveExhibitCopy.mockImplementationOnce(async () => {
+        expect(rememberRevealOnly).not.toHaveBeenCalled()
+      })
+
+      await expect(handlers['exhibits:saveCopy'](caller, 'case-1', 'ex-1')).resolves.toBe(
+        '/out/report.pdf'
+      )
+      expect(exhibitCopy.saveExhibitCopy).toHaveBeenCalledWith(exhibit, '/out/report.pdf')
+      expect(rememberRevealOnly).toHaveBeenCalledExactlyOnceWith('/out/report.pdf')
+    })
+
+    it('permits nothing when the copy fails, and asks for no path when it is refused', async () => {
+      const { showSaveDialog, rememberRevealOnly, handlers } = setup()
+      exhibitCopy.copyableExhibit.mockReturnValueOnce(exhibit)
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: '/out/report.pdf' })
+      exhibitCopy.saveExhibitCopy.mockRejectedValueOnce(new Error('disk full'))
+      await expect(handlers['exhibits:saveCopy'](caller, 'case-1', 'ex-1')).rejects.toThrow(
+        'disk full'
+      )
+
+      showSaveDialog.mockClear()
+      exhibitCopy.copyableExhibit.mockImplementationOnce(() => {
+        throw new IpcFailure('no such Exhibit')
+      })
+      await expect(handlers['exhibits:saveCopy'](caller, 'case-1', 'other')).rejects.toThrow(
+        'no such Exhibit'
+      )
+      expect(showSaveDialog).not.toHaveBeenCalled()
+      expect(rememberRevealOnly).not.toHaveBeenCalled()
     })
   })
 })

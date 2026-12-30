@@ -10,6 +10,7 @@ import {
   listWaybackRefs,
   listWaybackRefsForCase,
   deleteWaybackRef,
+  collectWaybackRefsForCase,
   importWaybackRefRows
 } from '@main/services/db/waybackRefRepo'
 import type { WaybackSnapshot } from '@shared/types'
@@ -351,6 +352,29 @@ describe('untrusted status_code and snapshot_timestamp', () => {
     importRef(c.id, cap.id, 404)
 
     expect(listWaybackRefs(cap.id)[0].statusCode).toBe(404)
+  })
+
+  // The Case Archive export copies these rows, so the stored text must not reach the next archive
+  // (#871). Every other key, and the key order that data.json is written in, is the table's own.
+  it.each([
+    ['text', HOSTILE, null],
+    ['a number', 404, 404],
+    ['nothing', null, null]
+  ])('exports a status_code stored as %s as a number or null', (_, stored, exported) => {
+    const c = createCase({ name: 'Imported' })
+    const cap = makeCapture(c.id)
+    importRef(c.id, cap.id, stored)
+    const row = getDb().prepare('SELECT * FROM capture_archive_refs').get() as Record<
+      string,
+      unknown
+    >
+    expect(row.status_code).toBe(stored)
+
+    const collected = collectWaybackRefsForCase(c.id)
+    const columns = getDb().pragma('table_info(capture_archive_refs)') as Array<{ name: string }>
+
+    expect(collected).toEqual([{ ...row, status_code: exported }])
+    expect(Object.keys(collected[0])).toEqual(columns.map(({ name }) => name))
   })
 
   // Unlike status_code, the timestamp is required and has no neutral value to fall back to, so

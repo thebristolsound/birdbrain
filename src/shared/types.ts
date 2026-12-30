@@ -136,6 +136,11 @@ export interface LaunchedBrowserTab {
   // The Active Case Selectors the tab's page matched when the engine last checked it (#2423);
   // absent until a check of the page has answered. Live only: no Persisted Match stands behind it.
   matchesNow?: LaunchedTabSelector[]
+  // The check of the tab's page ended with no answer, whatever the cause (#2433): the page was
+  // still loading at the check's limit, its address changed just as the engine read it, the Case
+  // excludes it, or the check failed. Absent while a check is still to end, and never beside
+  // `matchesNow` or `refusal`.
+  notChecked?: boolean
 }
 
 // A Selector as a tab row names it: by its label, or by its pattern when it has none.
@@ -855,6 +860,9 @@ export interface BirdbrainSettings {
   dedupeWindowSeconds: number
   ignoredUrlPatterns: string[]
   storagePath: string
+  // The storage folder the next start opens, once it has checked it again, or '' for no change
+  // (#2338). Only the main process writes it: a folder gets here by passing the check.
+  pendingStoragePath: string
   theme: 'dark' | 'light'
   reduceMotion: boolean
   density: UiDensity
@@ -1168,6 +1176,7 @@ export const LOG_CODES = [
   'app.render_process_gone',
   'app.child_process_gone',
   'app.storage_init_failed',
+  'app.storage_change_refused',
   'capture.failed',
   'capture.screenshot_dropped',
   'capture.server_started',
@@ -1648,6 +1657,8 @@ export const ERROR_NAMES = [
   'TransactionRecordCollectTimeout',
   'TransactionRecordWriteTimeout',
   'PrintTimeout',
+  // A page that sent more network events than the Transaction Record holds (#2121).
+  'TransactionRecordOverflow',
   // Thrown before a render's first step, so the name is all its failed line says of the cause.
   'EgressUnavailableError',
   // No class: the name of the call stack the main window was running when it stopped
@@ -1925,6 +1936,19 @@ export interface NoteAuthor {
   /** Null when the roster does not hold the author. */
   name: string | null
   hue: RosterHue
+}
+
+/** Another member who applied a tag to a note (#2284). */
+export interface NoteTagMember extends NoteAuthor {
+  /** Their Member Code; null when the roster does not hold them. */
+  code: string | null
+}
+
+/** A tag on a note and who applied it: each member can remove only their own application. */
+export interface NoteTag extends Tag {
+  /** This installation applied it. */
+  own: boolean
+  others: NoteTagMember[]
 }
 
 /**

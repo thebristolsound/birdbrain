@@ -39,4 +39,43 @@ export function removeInjectedBirdbrainUi(): void {
   // Of what selectionBar.ts held before this ran, a page selection and a text field's selection
   // come back on release; a selection inside an email or number input does not.
   window.getSelection()?.removeAllRanges()
+  // An embedded frame has a selection of its own (#2168). The walk is the one readableDocuments in
+  // selectionBar.ts makes, kept in step by hand: a frame from another site is passed over, not the
+  // frames inside it. Chrome does not report an error thrown here to the background, so the capture
+  // can go on and show what was not cleared.
+  const shadowRootsUnder = (root: Document | ShadowRoot): ShadowRoot[] =>
+    Array.from(root.querySelectorAll('*')).flatMap((element) => {
+      const isHtml = element.namespaceURI === 'http://www.w3.org/1999/xhtml'
+      // A form reports its controls named "shadowRoot" here: only a fragment is a root.
+      const own = element.shadowRoot
+      const shadow =
+        own?.nodeType === 11
+          ? own
+          : isHtml
+            ? chrome.dom?.openOrClosedShadowRoot(element as HTMLElement)
+            : null
+      return shadow ? [shadow, ...shadowRootsUnder(shadow)] : []
+    })
+  const framesIn = (view: Window, doc: Document | null): Window[] => [
+    ...Array.from({ length: view.length }, (_, index) => view[index]),
+    // The window's own list leaves out the frames inside web components.
+    ...(doc ? shadowRootsUnder(doc) : [])
+      .flatMap((root) =>
+        Array.from(root.querySelectorAll<HTMLIFrameElement | HTMLObjectElement>('iframe, object'))
+      )
+      .flatMap((holder) => holder.contentWindow ?? [])
+  ]
+  const clearFrames = (frames: Window[]): void => {
+    for (const view of frames) {
+      let doc: Document | null = null
+      try {
+        doc = view.document
+      } catch {
+        // Another site's
+      }
+      if (doc) view.getSelection()?.removeAllRanges()
+      clearFrames(framesIn(view, doc))
+    }
+  }
+  clearFrames(framesIn(window, document))
 }

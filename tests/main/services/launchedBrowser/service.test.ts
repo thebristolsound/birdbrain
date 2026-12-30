@@ -133,7 +133,11 @@ function harness(options: HarnessOptions = {}) {
     launch: (request) => {
       const fake = fakeBrowser(browserOptions)
       fakes.push(fake)
-      return launchBrowser(request, { spawn: fake.spawn, ...launcher })
+      return launchBrowser(request, {
+        spawn: fake.spawn,
+        readCommandLine: fake.readCommandLine,
+        ...launcher
+      })
     },
     prepareEgress: (setting, label) =>
       prepareEgressChecks(setting, label, { connect: async () => {}, ...egressChecks }),

@@ -31,6 +31,7 @@ import { dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { registerHandlers } from '@main/ipc/handlers'
 import { initStorage } from '@main/services/storage'
 import { seedDemoCaseIfNeeded } from '@main/services/demoCase'
+import { openPendingStorageFolder } from '@main/services/pendingStorageFolder'
 import { sweepPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
 import { syncPackagedExtension } from '@main/services/extensionPath'
 import {
@@ -111,6 +112,7 @@ import {
 } from '@main/services/companionPairing'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createExtractionProcess } from '@main/services/extraction/processClient'
+import { createMhtmlPartsProcess } from '@main/services/mhtmlPartsClient'
 import { SharingService } from '@main/services/sharing/sharingService'
 import { startIrohTransport } from '@main/services/sharing/irohTransport'
 import {
@@ -187,6 +189,8 @@ let updaterService: UpdaterService | null = null
 // Data extraction's utility process (#598). Forked on the first extraction,
 // not here, since utilityProcess.fork needs the app to be ready; stopped on quit.
 const extractionProcess = createExtractionProcess({ entryPath: join(__dirname, 'extraction.js') })
+// The MHTML Parts tab's reads (#2183), each in a process of its own; those running stop on quit.
+const mhtmlPartsProcess = createMhtmlPartsProcess({ entryPath: join(__dirname, 'mhtmlParts.js') })
 // The sharing service, closed on quit so a listening transport does not
 // outlive the window.
 let sharingService: SharingService | null = null
@@ -1029,6 +1033,10 @@ if (!gotSingleInstanceLock) {
         logger.warn('app', 'app.storage_init_failed', undefined, err)
       }
 
+      // A new storage folder chosen in the last run (#2338), checked once more against the one
+      // just opened. Before anything writes to the storage folder.
+      await openPendingStorageFolder()
+
       // The temp roots earlier self-tests left (#1183). Before the capture
       // server, so no self-test can be running. It removes no case.
       sweepPipelineSelfTestResidue()
@@ -1271,6 +1279,7 @@ if (!gotSingleInstanceLock) {
         checkLeftoverBrowsers,
         popOut: { open: openPopOut, show: showPopOut, dock: dockPopOut, isOpen: popOutIsOpen },
         sharingService,
+        mhtmlParts: mhtmlPartsProcess,
         enqueueExhibitTimestamp: (exhibitId) => timestampWorker.enqueueExhibit(exhibitId),
         onOperatorNameSet: () =>
           runHeldSigningWork({
@@ -1436,6 +1445,7 @@ if (!gotSingleInstanceLock) {
     stopExtensionConnectionCheck()
     updaterService?.dispose()
     extractionProcess.dispose()
+    mhtmlPartsProcess.dispose()
     // Started, not awaited: the transport's close is native work Electron
     // would not wait for, and the steps below must still run.
     const closingSharing = syncService?.stop() ?? sharingService?.close()

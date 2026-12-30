@@ -65,7 +65,8 @@ pnpm build
 pnpm build:extension   # if you touched extension/
 ```
 
-E2E tests (`pnpm test:e2e`) are optional locally; CI runs the full suite. Formatting
+E2E tests (`pnpm test:e2e`) are optional locally; CI runs the full suite. On Linux with no
+display they run under `xvfb-run` (package `xvfb` on Debian and Ubuntu). Formatting
 is enforced by Prettier/ESLint — `pnpm format` fixes style rather than debating it.
 
 ## Evidence-affecting changes

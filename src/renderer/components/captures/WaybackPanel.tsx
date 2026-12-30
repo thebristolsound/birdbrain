@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Calendar,
@@ -480,20 +480,23 @@ export function WaybackPanel({ capture, onClose }: Props) {
             <h3 id="wayback-pinned-heading" className={LIST_HEADING_CLASS}>
               {pinsBesideResult ? 'Pinned, not in the lookup results' : 'Pinned to case'}
             </h3>
-            {outsidePins.map((ref) => {
-              const row = pinnedRow(ref, capture.timestamp)
-              return (
-                <SnapshotRow
-                  key={ref.id}
-                  row={row}
-                  isSelected={isSelected(row.key)}
-                  isPinned
-                  onSelect={() => selectPinned(row.snapshot)}
-                  onTogglePin={() => unpinRef(ref.id)}
-                  onOpen={() => open(row.key)}
-                />
-              )
-            })}
+            <div role="list" aria-labelledby="wayback-pinned-heading">
+              {outsidePins.map((ref) => {
+                const row = pinnedRow(ref, capture.timestamp)
+                return (
+                  <div key={ref.id} role="listitem">
+                    <SnapshotRow
+                      row={row}
+                      isSelected={isSelected(row.key)}
+                      isPinned
+                      onSelect={() => selectPinned(row.snapshot)}
+                      onTogglePin={() => unpinRef(ref.id)}
+                      onOpen={() => open(row.key)}
+                    />
+                  </div>
+                )
+              })}
+            </div>
           </section>
         )}
         {lookup.isFetching && (
@@ -521,18 +524,22 @@ export function WaybackPanel({ capture, onClose }: Props) {
               : 'No snapshots in this range.'}
           </div>
         )}
-        {!lookup.isFetching &&
-          list.rows.map((row) => (
-            <SnapshotRow
-              key={row.key}
-              row={row}
-              isSelected={isSelected(row.key)}
-              isPinned={pinnedUrls.has(row.key)}
-              onSelect={() => selectSnapshot(row.snapshot)}
-              onTogglePin={() => togglePin(row.snapshot)}
-              onOpen={() => open(row.key)}
-            />
-          ))}
+        {!lookup.isFetching && list.rows.length > 0 && (
+          <div role="list" aria-label="Snapshots">
+            {list.rows.map((row) => (
+              <div key={row.key} role="listitem">
+                <SnapshotRow
+                  row={row}
+                  isSelected={isSelected(row.key)}
+                  isPinned={pinnedUrls.has(row.key)}
+                  onSelect={() => selectSnapshot(row.snapshot)}
+                  onTogglePin={() => togglePin(row.snapshot)}
+                  onOpen={() => open(row.key)}
+                />
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3.5 py-2.5">
@@ -587,6 +594,27 @@ function SnapshotRow({
   onTogglePin: () => void
   onOpen: () => void
 }) {
+  const baseId = useId()
+  const closestId = `${baseId}-closest`
+  const typeId = `${baseId}-type`
+  const statusId = `${baseId}-status`
+  const intervalId = `${baseId}-interval`
+  const hasStatus = row.snapshot.statusCode !== undefined && !!row.band
+  const describedBy = [
+    row.isClosest && closestId,
+    row.snapshot.mimeType && typeId,
+    hasStatus && statusId,
+    row.delta && intervalId
+  ]
+    .filter(Boolean)
+    .join(' ')
+  function selectOnKey(e: React.KeyboardEvent) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onSelect()
+    }
+  }
+
   return (
     <EntityContextMenu
       target={{
@@ -603,27 +631,38 @@ function SnapshotRow({
     >
       <div
         data-testid="wayback-snapshot-row"
-        role="button"
-        tabIndex={0}
-        aria-current={isSelected}
+        // No role: a screen reader may ignore a control inside a button (#685). Out of the Tab
+        // order, and still focused by a click.
+        tabIndex={-1}
         onClick={onSelect}
         onKeyDown={(e) => {
           // A key press on a control inside the row bubbles here and belongs to that control.
-          if (e.target !== e.currentTarget) return
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onSelect()
-          }
+          if (e.target === e.currentTarget) selectOnKey(e)
         }}
         className={`flex cursor-pointer flex-col gap-0.5 border-b border-l-2 border-border px-3.5 py-2 ${
           isSelected ? 'border-l-accent bg-accent-subtle' : 'border-l-transparent'
         }`}
       >
         <div className="flex items-center gap-2">
-          <span className="shrink-0 text-xs font-medium text-text-primary">{row.date}</span>
-          <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{row.time} UTC</span>
+          {/* No onClick: a click bubbles to the row, so a press chooses the snapshot once. */}
+          <button
+            type="button"
+            aria-label={`${row.date} ${row.time} UTC`}
+            aria-current={isSelected}
+            aria-describedby={describedBy || undefined}
+            onKeyDown={selectOnKey}
+            className="flex shrink-0 cursor-pointer items-center gap-2 text-left"
+          >
+            <span className="shrink-0 text-xs font-medium text-text-primary">{row.date}</span>
+            <span className="shrink-0 text-[11px] tabular-nums text-text-muted">
+              {row.time} UTC
+            </span>
+          </button>
           {row.isClosest && (
-            <span className="shrink-0 rounded bg-accent-fill px-1.5 py-px text-[10px] font-semibold text-white">
+            <span
+              id={closestId}
+              className="shrink-0 rounded bg-accent-fill px-1.5 py-px text-[10px] font-semibold text-white"
+            >
               closest
             </span>
           )}
@@ -658,12 +697,13 @@ function SnapshotRow({
         </div>
         <div className="flex min-w-0 items-center gap-2">
           {row.snapshot.mimeType && (
-            <span className="shrink-0 font-mono text-[11px] text-text-faint">
+            <span id={typeId} className="shrink-0 font-mono text-[11px] text-text-faint">
               {row.snapshot.mimeType}
             </span>
           )}
           {row.snapshot.statusCode !== undefined && row.band && (
             <span
+              id={statusId}
               className={`shrink-0 font-mono text-[11px] font-semibold ${BAND_CLASS[row.band]}`}
             >
               {row.snapshot.statusCode}
@@ -671,6 +711,7 @@ function SnapshotRow({
           )}
           {row.delta && (
             <span
+              id={intervalId}
               className={`min-w-0 truncate text-[11px] ${
                 row.isClosest ? 'text-text-primary' : 'text-text-muted'
               }`}

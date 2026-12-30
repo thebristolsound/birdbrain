@@ -1,9 +1,11 @@
 import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { Capture } from '@shared/types'
 import type {
+  ApplyTagToNoteParams,
   BatchCountResult,
   CreateTagParams,
   MergeTagsParams,
+  NoteTagParams,
   UpdateTagParams
 } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
@@ -22,8 +24,8 @@ export const tagsForCaptureQueryOptions = (captureId: string) =>
     enabled: !!captureId
   })
 
-// The tags of every note in the case, by note id (#859). One read for the case,
-// so the Notes screen does not ask once for each note.
+// The tags of every note in the case and who applied each, by note id (#859). One
+// read for the case, so the Notes screen does not ask once for each note.
 export const noteTagsForCaseQueryOptions = (caseId: string) =>
   queryOptions({
     queryKey: queryKeys.noteTagsForCase(caseId),
@@ -204,16 +206,16 @@ export function useTagsMutations(caseId?: string, { toast }: { toast?: false } =
     meta: { action: 'create tag', toast }
   })
 
-  // Note-level tag apply (#391). Named by string, not by id: main resolves
-  // create-or-reuse, so the renderer never has to decide whether the tag it is
-  // about to name already exists. The capture and membership invalidations are
-  // conditional on what main reports it actually did: an unanchored note touches
-  // no capture, and the counts and the matrix read capture tags only.
+  // Note-level tag apply (#391). A name is resolved create-or-reuse in main, so a
+  // caller that has only a name never has to decide whether the tag it is about
+  // to name already exists; the note header's picker sends the id of a tag it
+  // lists (#2284). The capture and membership invalidations are conditional on
+  // what main reports it actually did: an unanchored note touches no capture, and
+  // the counts and the matrix read capture tags only.
   // That scope holds only for a tag that already existed: a created or restored
   // one is a write to the tag itself, so it stales every tag read.
   const applyToNote = useMutation({
-    mutationFn: ({ noteId, name }: { noteId: string; name: string }) =>
-      birdbrain.tags.applyToNote({ noteId, name }),
+    mutationFn: (params: ApplyTagToNoteParams) => birdbrain.tags.applyToNote(params),
     onSuccess: (data) => {
       if (!listVouchesForTag(queryClient, data.tag.id)) {
         queryClient.invalidateQueries({ queryKey: queryKeys.tags })
@@ -227,6 +229,26 @@ export function useTagsMutations(caseId?: string, { toast }: { toast?: false } =
       }
     },
     meta: { action: 'apply tag to note', toast }
+  })
+
+  // Taking a tag off a note, and the Undo of it (#2284). Neither touches the
+  // note's Capture nor the tag itself, so the counts and the per-capture lists
+  // stay as they are.
+  const invalidateNoteTags = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.noteTagsAll })
+    queryClient.invalidateQueries({ queryKey: queryKeys.tagsList })
+  }
+
+  const removeFromNote = useMutation({
+    mutationFn: (params: NoteTagParams) => birdbrain.tags.removeFromNote(params),
+    onSuccess: invalidateNoteTags,
+    meta: { action: 'remove tag from note', toast }
+  })
+
+  const restoreToNote = useMutation({
+    mutationFn: (params: NoteTagParams) => birdbrain.tags.restoreToNote(params),
+    onSuccess: invalidateNoteTags,
+    meta: { action: 'put tag back on note', toast }
   })
 
   // Merge source into target (#828). One prefix invalidation: every tag query
@@ -249,6 +271,8 @@ export function useTagsMutations(caseId?: string, { toast }: { toast?: false } =
     removeFromCaptures,
     findOrCreate,
     applyToNote,
+    removeFromNote,
+    restoreToNote,
     merge
   }
 }

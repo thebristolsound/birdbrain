@@ -3,6 +3,7 @@ import type { DeepLinkTarget } from '@shared/ipc'
 import type { LaunchedBrowserLeftover } from '@shared/types'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
+import type { MhtmlPartsReader } from '@main/services/mhtmlPartsClient'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import type { RecaptureService } from '@main/services/recapture'
 import type { UpdaterService } from '@main/services/updater'
@@ -56,6 +57,8 @@ export function registerIpcHandlers(deps: {
   // Optional for the same reason; with none, the panel does not pop out.
   popOut?: PopOutWindowControls
   sharingService: SharingService
+  // Lists a stored archive's parts outside the main process (#2183).
+  mhtmlParts: MhtmlPartsReader
   // Hand-off for a freshly committed Exhibit to the trusted-timestamp worker
   // (X26). Optional so tests without a worker can register the handlers.
   enqueueExhibitTimestamp?: (exhibitId: string) => void
@@ -78,7 +81,8 @@ export function registerIpcHandlers(deps: {
     recaptureService,
     updaterService,
     sessionService,
-    sharingService
+    sharingService,
+    mhtmlParts
   } = deps
   const vpnWarning = deps.vpnWarning ?? createVpnWarningService()
   const revealFiles = createRevealFiles(shell)
@@ -103,7 +107,7 @@ export function registerIpcHandlers(deps: {
       popOut: deps.popOut
     })
   )
-  registerHandlers(captureHandlers({ dialog, shell, captureLifecycle }))
+  registerHandlers(captureHandlers({ dialog, shell, captureLifecycle, mhtmlParts }))
   registerHandlers(
     tagHandlers({ dialog, launchedBrowser, recaptureService, sessionDataPath, getUserDataPath })
   )
@@ -118,7 +122,11 @@ export function registerIpcHandlers(deps: {
   // The startup recovery window's channels (#1739) refuse once the app has started.
   registerHandlers(closedDbRecoveryHandlers())
   registerHandlers(
-    exhibitHandlers({ dialog, enqueueExhibitTimestamp: deps.enqueueExhibitTimestamp })
+    exhibitHandlers({
+      dialog,
+      rememberRevealOnly: revealFiles.rememberRevealOnly,
+      enqueueExhibitTimestamp: deps.enqueueExhibitTimestamp
+    })
   )
   registerHandlers(sharingHandlers({ sharingService }))
   registerHandlers(

@@ -271,7 +271,7 @@ describe('report.html capture engine fields', () => {
       ['Still in flight when collection stopped, recorded as a request only', 4],
       ['Finished with no response, recorded as a request only', 13],
       [
-        'Responses recorded without their body, which was over the size budget or which the browser did not return',
+        'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
         5
       ],
       ['Requests whose body the browser did not hand over in full', 6],
@@ -428,7 +428,7 @@ describe('report.html capture engine fields', () => {
       'Failed, recorded as a request only',
       'Still in flight when collection stopped, recorded as a request only',
       'Finished with no response, recorded as a request only',
-      'Responses recorded without their body, which was over the size budget or which the browser did not return',
+      'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
       'Requests whose body the browser did not hand over in full',
       'WebSocket connections opened, whose messages are not recorded',
       'Targets recorded: the page, and the frames and workers whose setup answered',
@@ -1026,7 +1026,7 @@ describe('report.html for a Capture taken in a launched browser', () => {
     }
   })
   const BACKGROUND_BODIES =
-    'Responses recorded without their body, which was over the size budget or which the browser did not return'
+    'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it'
 
   function launchedFacts(entries: Record<string, unknown>[]) {
     return resolveCaptureEngineFacts(signedEntries(entries), true)
@@ -1595,7 +1595,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
       status: 'chain-broken',
       reason: 'Entry 3 does not follow entry 2'
     })
-    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
+    expect(words(exhibitSheets(html))).toContain(`Chain check failed ${CHAIN_BROKEN}`)
     expect(html).toMatch(/0 \/ 1<\/[^>]+>\s*<[^>]+>Marked “Matches the recorded hash”</)
   })
 
@@ -1603,7 +1603,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     const html = fileReport({
       verification: fileChecked('chain-broken', 'Entry 3 does not follow entry 2')
     })
-    expect(words(exhibitSheets(html))).toContain(`Chain broken ${CHAIN_BROKEN}`)
+    expect(words(exhibitSheets(html))).toContain(`Chain check failed ${CHAIN_BROKEN}`)
   })
 
   it('says of a changed exhibit only that it no longer matches', () => {
@@ -1758,7 +1758,8 @@ describe('what report.html says about a result, the Manifest and a time', () => 
         "this report has not checked the authority's signature. This is stated for each exhibit " +
         `and never for the ${packaged ? 'package' : 'captures described'} as a whole: the ` +
         'exhibit index gives each result, and any capture recorded there as changed since ' +
-        'capture, chain-broken, absent, legacy or not verified is excluded from this statement.',
+        'capture, chain check failed, absent, legacy or not verified is excluded from this ' +
+        'statement.',
       'Operator name, role and organization are entered by the operator and are not ' +
         'cryptographically authenticated by Birdbrain. Nor that the Operator, who holds this ' +
         "installation's signing key, did not write a new, consistent chain. A trusted timestamp " +
@@ -1833,13 +1834,23 @@ describe('what report.html says about a result, the Manifest and a time', () => 
   it.each(FORMATS)(
     'names the Manifest file as hash-chained and no more in a %s',
     (_kind, options) => {
-      const row = captureReport({}, options).match(
+      const html = captureReport({}, options)
+      const row = html.match(
         /<div class="field-label">Manifest file<\/div>\s*<div class="field-value">(.*?)<\/div>/s
       )?.[1]
       expect(row).toBe('<code>manifest.jsonl</code> (hash-chained)')
-      expect(row).not.toContain('append-only')
+      expect(html).not.toContain('append-only')
     }
   )
+
+  it.each(FORMATS)('says whose root is enclosed in step 6 of a %s', (kind, options) => {
+    const built = kind === 'package' ? 'the package was built' : 'this report was generated'
+    expect(words(captureReport({}, options))).toContain(
+      'the self-signed root shipped as tsa-root.pem . It is the root of the authority configured ' +
+        `when ${built}, so a token from another authority does not chain to it and needs that ` +
+        "authority's own root. The file is a convenience copy, not an independent anchor:"
+    )
+  })
 
   it.each(FORMATS)('keeps the exhibit tag on one line in a %s', (_kind, options) => {
     const html = captureReport({}, options)
@@ -1891,7 +1902,7 @@ describe('what report.html says about a result, the Manifest and a time', () => 
       ],
       ['Changed since capture', 'A stored file no longer matches the hash recorded for it.'],
       [
-        'Chain broken',
+        'Chain check failed',
         'The Manifest chain did not verify, or the check found no entry in it that matches this ' +
           'exhibit. This does not say whether the bytes changed.'
       ],

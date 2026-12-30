@@ -19,7 +19,7 @@ import { join } from 'path'
 import { readStoredZip } from '@main/services/zipRead'
 import { hostname, tmpdir } from 'os'
 import { pathToFileURL } from 'url'
-import { generateKeyPairSync } from 'crypto'
+import { createHash, generateKeyPairSync } from 'crypto'
 import sharp from 'sharp'
 import type { IpcMainInvokeEvent, Session } from 'electron'
 
@@ -254,6 +254,8 @@ import { createSelector, matchSelectorAgainstCaptures } from '@main/services/db/
 import * as storage from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import * as settings from '@main/services/settings'
+import type { MhtmlPartsProcess } from '@main/services/mhtmlPartsClient'
+import { inProcessMhtmlParts } from '../helpers/inProcessMhtmlParts'
 import { initInstallationId } from '@main/services/installationId'
 import { initServerToken } from '@main/services/serverToken'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
@@ -335,6 +337,7 @@ function expectOk<T = unknown>(res: { ok: boolean; data?: T; error?: string }): 
 
 let sessionService: SessionService
 let sharingService: SharingService
+let mhtmlParts: MhtmlPartsProcess
 let dbPath = ''
 let caseId = ''
 let captureId = ''
@@ -431,7 +434,9 @@ beforeEach(async () => {
   }
   sessionService = createSessionService()
   sharingService = new SharingService({ receivedCaptures: captureLifecycle })
+  mhtmlParts = inProcessMhtmlParts()
   registerIpcHandlers({
+    mhtmlParts,
     selectorLifecycle,
     captureLifecycle,
     recaptureService,
@@ -709,6 +714,7 @@ describe('ipcHandlers — captures', () => {
       defaultCaptureStore.resolveAbsolute(mhtmlPath),
       readFileSync(join(__dirname, 'services/fixtures/mhtml-parts.mhtml'))
     )
+    const read = vi.spyOn(mhtmlParts, 'read')
 
     const listing = expectOk<MhtmlPartsListing | null>(
       await invoke(IPC_CHANNELS.CAPTURES_LIST_MHTML_PARTS, cap.id)
@@ -716,6 +722,21 @@ describe('ipcHandlers — captures', () => {
     if (listing?.status !== 'listed') throw new Error(`expected a listing, got ${listing?.status}`)
     expect(listing.totalParts).toBe(6)
     expect(listing.snapshotLocation).toBe('https://example.com/report')
+    // The archive is read through the process handed in at registration, not here (#2183).
+    expect(read.mock.calls.map(([{ storedPath }]) => storedPath)).toEqual([mhtmlPath])
+  })
+
+  it('passes on a refusal to list the parts, and a failure of the process', async () => {
+    const mhtmlPath = join(caseId, 'not-there.mhtml')
+    const { id } = seedCapture({ format: 'mhtml', mhtmlPath })
+    expect(expectOk(await invoke(IPC_CHANNELS.CAPTURES_LIST_MHTML_PARTS, id))).toMatchObject({
+      status: 'refused',
+      refusal: { reason: 'file-missing', path: mhtmlPath }
+    })
+
+    const exited = Object.assign(new Error('process exited'), { code: 'MHTML_PARTS_EXITED' })
+    vi.spyOn(mhtmlParts, 'read').mockRejectedValueOnce(exited)
+    await expect(invoke(IPC_CHANNELS.CAPTURES_LIST_MHTML_PARTS, id)).rejects.toBe(exited)
   })
 
   // #906. The legacy viewer is a <webview> that loads the artefact by file URL, so
@@ -1124,6 +1145,7 @@ describe('ipcHandlers — captures', () => {
       .mockRejectedValueOnce(fault)
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: { ...createCaptureLifecycle({ selectorLifecycle }), delete: remove },
       recaptureService,
@@ -2277,8 +2299,28 @@ describe('ipcHandlers — settings', () => {
     expect(identity.installationId).toBeTruthy()
     expect(identity.operatorName).toBe('Agent Smith')
 
+    // A reset checks the default folder against the one in use (#2338). The default is set once
+    // for the process, so here it is an earlier test's folder; make it the one in use, as it is
+    // in an app that never changed it.
+    storage.initStorage(settings.getDefaultSettings().storagePath)
     const reset = expectOk<{ operatorName?: string }>(await invoke(IPC_CHANNELS.SETTINGS_RESET))
     expect(reset).toBeDefined()
+  })
+
+  it('refuses a storage folder without the Case folders, and saves nothing (#2338)', async () => {
+    const empty = join(userDataPath, 'empty')
+    mkdirSync(empty)
+    const before = expectOk<{ storagePath: string }>(await invoke(IPC_CHANNELS.SETTINGS_GET))
+    const refused = await invoke(IPC_CHANNELS.SETTINGS_UPDATE, {
+      storagePath: empty,
+      operatorName: 'Someone else'
+    })
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'STORAGE_FOLDER_INCOMPLETE',
+      error: expect.stringContaining(`(${caseId}): not in the new folder`)
+    })
+    expect(expectOk(await invoke(IPC_CHANNELS.SETTINGS_GET))).toEqual(before)
   })
 
   it('reports a refused settings edit as a structured failure (#1522)', async () => {
@@ -2329,6 +2371,7 @@ describe('ipcHandlers — settings', () => {
     })
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2366,6 +2409,7 @@ describe('ipcHandlers — settings', () => {
     })
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2405,6 +2449,7 @@ describe('ipcHandlers — settings', () => {
     function registerWithHeldWork(processPendingTimestamps: () => Promise<unknown>): void {
       const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
       registerIpcHandlers({
+        mhtmlParts,
         selectorLifecycle,
         captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
         recaptureService,
@@ -2495,6 +2540,7 @@ describe('ipcHandlers — deep links', () => {
 
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2518,6 +2564,7 @@ describe('ipcHandlers — unsaved notes', () => {
     const noteSaves = { reportUnsaved: vi.fn(), answerSave: vi.fn() }
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -2750,6 +2797,34 @@ describe('ipcHandlers — export', () => {
     expect(res.ok).toBe(false)
     expect(res.code).toBe('FORBIDDEN_PATH')
     expect(showItemInFolder).not.toHaveBeenCalled()
+  })
+})
+
+describe('ipcHandlers — a saved copy of an Exhibit (#1194)', () => {
+  it('can be revealed and never opened, and the stored original can be neither', async () => {
+    const stored = 'stored-bytes'
+    const cap = seedCapture({
+      format: 'mhtml',
+      hash: createHash('sha256').update(stored).digest('hex'),
+      mhtmlPath: 'pending'
+    })
+    const original = defaultCaptureStore.artifactPaths(caseId, cap.id, 'mhtml')
+    writeFileSync(original.abs, stored)
+    getDb().prepare('UPDATE exhibits SET path = ? WHERE id = ?').run(original.rel, cap.id)
+
+    const target = join(userDataPath, 'copy.mhtml')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+    expect(expectOk(await invoke(IPC_CHANNELS.EXHIBITS_SAVE_COPY, caseId, cap.id))).toBe(target)
+    expect(readFileSync(target, 'utf-8')).toBe(stored)
+
+    expectOk(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, target))
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(target)
+    const forbidden = { ok: false, error: 'Path not permitted', code: 'FORBIDDEN_PATH' }
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, target)).toEqual(forbidden)
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, original.abs)).toEqual(forbidden)
+    expect(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, original.abs)).toEqual(forbidden)
+    expect(openPath).not.toHaveBeenCalled()
+    expect(showItemInFolder).toHaveBeenCalledOnce()
   })
 })
 
@@ -4685,6 +4760,7 @@ describe('ipcHandlers — personas (#1497)', () => {
       return () => order.push(`release ${id}`)
     })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService,
@@ -4891,13 +4967,17 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
       sessionDataPath: userDataPath,
       readSettings: () => ({ operatorName: 'Matt', egress: { kind: 'direct' } }),
       saveVersion: () => {},
-      launch: (request) => launchBrowser(request, { spawn: fakeBrowser().spawn }),
+      launch: (request) => {
+        const { spawn, readCommandLine } = fakeBrowser()
+        return launchBrowser(request, { spawn, readCommandLine })
+      },
       prepareEgress: (setting, label) =>
         prepareEgressChecks(setting, label, { connect: async () => {} }),
       subscribeEgressChange: () => () => {}
     })
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
       recaptureService: recapture,
@@ -5111,6 +5191,7 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
       unmuteNetwork: () => {}
     })
     registerIpcHandlers({
+      mhtmlParts,
       selectorLifecycle: createSelectorLifecycle({ emitRematched: vi.fn() }),
       captureLifecycle: createCaptureLifecycle({
         selectorLifecycle: createSelectorLifecycle({ emitRematched: vi.fn() })

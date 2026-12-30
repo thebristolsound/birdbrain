@@ -299,7 +299,9 @@ describe('Notes opened after a sync round', () => {
   it('reads the note tags again, so a tag a member applied shows', async () => {
     stored = [MINE]
     queryClient.setQueryData(queryKeys.noteTagsForCase('case1'), {})
-    noteTagsForCase.mockResolvedValue({ mine: [{ id: 't1', name: 'evidence' }] })
+    noteTagsForCase.mockResolvedValue({
+      mine: [{ id: 't1', name: 'evidence', own: true, others: [] }]
+    })
     await show(<NotesOverview />)
     await waitFor(() => expect(screen.getByTestId('note-tags').textContent).toBe('evidence'))
     expect(noteTagsForCase).toHaveBeenCalledExactlyOnceWith('case1')

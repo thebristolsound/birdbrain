@@ -197,4 +197,13 @@ describe('the storage folder fallback in index.ts', () => {
       /try \{\s*initStorage\(capturesDir\)\s*\} catch \(err\) \{\s*(?:\/\/.*\n\s*)*initStorage\(defaultCapturesDir\)\s*(?:\/\/.*\n\s*)*logger\.warn\('app', 'app\.storage_init_failed', undefined, err\)\s*\}/
     )
   })
+
+  // The change is compared with the folder that opened, and before the first writer to it.
+  it('opens a waiting storage folder after the fallback and before anything uses one', () => {
+    const step = 'await openPendingStorageFolder()'
+    expect(boot.split(step)).toHaveLength(2)
+    expect(boot.indexOf(notice)).toBeLessThan(boot.indexOf(step))
+    expect(boot.indexOf(step)).toBeLessThan(boot.indexOf('sweepPipelineSelfTestResidue()\n'))
+    expect(boot.indexOf(step)).toBeLessThan(boot.indexOf('await seedDemoCaseIfNeeded()'))
+  })
 })

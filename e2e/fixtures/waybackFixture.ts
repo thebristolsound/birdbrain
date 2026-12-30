@@ -16,6 +16,9 @@ const ARCHIVE = 'https://web.archive.org'
 const OFF_LIST_HOST = 'off-list.test'
 const OUTSIDE_REPLAY = `${ARCHIVE}/account`
 
+/** The image on another host that each archived page names. */
+export const OFF_LIST_IMAGE = `https://${OFF_LIST_HOST}/image.png`
+
 /** The two snapshots the list names for any address it is asked about. */
 export const SNAPSHOTS = { older: '20240102030405', newer: '20250607080910' } as const
 
@@ -47,7 +50,7 @@ function archivedPage(timestamp: string): string {
   const link = (id: keyof typeof MOVES) => `<p><a id="${id}" href="${MOVES[id]}">${id}</a></p>`
   return `<!doctype html><html><head><title>${title}</title></head><body>
 <h1>${title}</h1>
-<img src="https://${OFF_LIST_HOST}/image.png" alt="">
+<img src="${OFF_LIST_IMAGE}" alt="">
 <button id="scriptToOtherHost">scriptToOtherHost</button>
 <script>
   document.getElementById('scriptToOtherHost').addEventListener('click', () => {

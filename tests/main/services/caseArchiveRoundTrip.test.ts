@@ -45,7 +45,12 @@ import {
   importSelectorRows,
   importSelectorMatchRows
 } from '@main/services/db/selectorRepo'
-import { createNote, collectNotesForCase, importNoteRows } from '@main/services/db/noteRepo'
+import {
+  createNote,
+  collectNotesForCase,
+  importNoteRows,
+  type NoteImportCtx
+} from '@main/services/db/noteRepo'
 import {
   createWaybackRef,
   collectWaybackRefsForCase,
@@ -92,9 +97,10 @@ type Row = Record<string, unknown>
 const NEW_CASE = 'imported-case-id'
 const mapId = (id: string): string => `X-${id}`
 const mapTag = (id: string): string => id
-const ctx: ImportCtx = {
+const ctx: NoteImportCtx = {
   newCaseId: NEW_CASE,
   mapId,
+  carries: () => true,
   mapTag,
   getText: (oldId) => `text-of-${oldId}`
 }
@@ -445,6 +451,35 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
     // one after the round trip (#399/#405).
     expect(getCase(NEW_CASE)?.caseNumber).toBe('CPS 2026/114')
     expect(getCase(NEW_CASE)?.isDemo).toBe(true)
+  })
+
+  // The archive read promises insertion order (#2459). With every index in place SQLite returns
+  // that order even without an ORDER BY, so the second half drops the index it reads through: the
+  // next best one, on (case_id, category), would return the rows by category.
+  it('reads extracted rows in insertion order, whichever index SQLite picks', async () => {
+    await initDatabase(':memory:')
+    const c = createCase({ name: 'Order' })
+    const capture = insertCapture({
+      caseId: c.id,
+      url: 'https://a.example',
+      title: 'A',
+      hash: 'h1',
+      timestamp: '2026-01-01T00:00:00Z'
+    })
+    const inserted = ['Vulnerability', 'Tracking Code', 'Infrastructure', 'Accounts']
+    insertExtractedData(
+      capture.id,
+      c.id,
+      'https://a.example',
+      inserted.map((category) => ({ category, subcategory: 's', value: `value of ${category}` }))
+    )
+
+    const indexed = collectExtractedDataForCase(c.id)
+    expect(indexed.map((row) => row.category)).toEqual(inserted)
+
+    getDb().exec('DROP INDEX idx_extracted_data_case_id')
+    expect(collectExtractedDataForCase(c.id)).toEqual(indexed)
+    expect(collectExtractedDataForCase(c.id)).toEqual(indexed)
   })
 
   // A pre-v30 archive has no exclusion keys on its case row. It must import as

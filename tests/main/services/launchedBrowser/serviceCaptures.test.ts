@@ -159,6 +159,7 @@ function harness(options: Options = {}) {
       // In port mode the fake's descriptors stand in for the WebSocket behind the port.
       return launchBrowser(request, {
         spawn: fake.spawn,
+        readCommandLine: fake.readCommandLine,
         timeouts: { tabRefreshMs: 3_600_000 },
         pickPort: async () => 9333,
         readEndpoint: async () => ({

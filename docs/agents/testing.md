@@ -3,7 +3,7 @@
 Paths in this document are repository-root relative.
 
 - **Unit tests** (`tests/`) - Vitest running via Electron runtime (`ELECTRON_RUN_AS_NODE=1`). Config in `vitest.config.ts` (node environment, globals enabled). Covers database, services, store, types.
-- **E2E tests** (`e2e/`) - Playwright with Electron. Config in `playwright.config.ts` (30s timeout, 1 worker, trace on-first-retry). Requires `pnpm build` first (handled by `pretest:e2e` script). New specs seed through `e2e/fixtures/seed.ts`: `createCase` drives the New Case form, and `serverToken` plus `seedCapture` post a manual capture to the local capture server with the app's own token, read from the profile's `server-token` file. `e2e/companion-pairing.spec.ts` covers the path a paired extension takes. Older specs keep their own copies of these helpers.
+- **E2E tests** (`e2e/`) - Playwright with Electron. Config in `playwright.config.ts` (30s timeout, 1 worker, trace on-first-retry). Requires `pnpm build` first (handled by `pretest:e2e` script). On Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, `pnpm test:e2e` runs under `xvfb-run` (`scripts/test-e2e.mjs`). New specs seed through `e2e/fixtures/seed.ts`: `createCase` drives the New Case form, and `serverToken` plus `seedCapture` post a manual capture to the local capture server with the app's own token, read from the profile's `server-token` file. `e2e/companion-pairing.spec.ts` covers the path a paired extension takes. Older specs keep their own copies of these helpers.
 
 **A flaky E2E spec is a finding.** CI retries a failed spec twice, so a spec that fails and then passes leaves the job green. The E2E job's last step, `scripts/e2e-flaky-summary.mjs`, writes the counts to the job summary and a warning annotation for each spec that needed a retry. Fix the spec in the change that saw it, or list it in that PR body's findings, rather than reading the green job as a pass. It becomes an issue only when the flake is user-visible or evidence-affecting, and the PR has not already filed two (ADR-0028).
 
@@ -41,8 +41,16 @@ one file can sit in front of the other's while it captures. To run one file, pas
 `pnpm test:real-browser <file>`.
 
 The relay suite, `tests/main/services/companionRelay/relayBrowser.test.ts`, also needs the built
-extension (`pnpm build:extension`), `xdotool`, and port 19845, so quit Birdbrain first. It is the one
-real-browser suite CI runs, in the `relay-browser` job.
+extension (`pnpm build:extension`), `xdotool`, and port 19845, so quit Birdbrain first.
+
+CI runs these suites in two jobs. `relay-browser` runs the relay suite, and `test` fails when that
+job did not pass. `launched-browser` runs every suite, the relay suite included. The ruleset does not
+require it and no other job waits for it. On a pull request Dispatch opened, a red or running
+`launched-browser` still holds the reviewer pre-pass, and so the merge, because
+`.github/scripts/dispatch/checks.sh` counts every job of the CI workflow. The job builds the
+standalone verifier first (`pnpm build:verifier`), because `captureKnownAnswer.test.ts` skips its
+check with that program when the program is absent. It also lifts Ubuntu 24.04's limit on
+unprivileged user namespaces, which Chrome's sandbox and the Egress suite's network namespace need.
 
 ## sharp under Electron on Linux
 

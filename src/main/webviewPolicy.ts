@@ -141,6 +141,11 @@ const WAYBACK_POLICY: WebviewPartitionPolicy = {
   // is the archived page, and both of which are a request the operator did not ask
   // to make. Widening this is a one-line edit with a known-answer test beside it,
   // not something to reach for the moment a replay looks less polished.
+  //
+  // The address of a blocked request is kept nowhere: not on screen, not in the log and
+  // not in a problem report (ruled 2026-12-29 on #1140, confirming the ruling of
+  // 2026-08-29 on #898). The pane and the log get a count of the refusals and no address
+  // (webviewBlockedRequests.ts), and e2e/blocked-address-report.spec.ts checks the report.
   allowedRequestHosts: ['web.archive.org']
 }
 

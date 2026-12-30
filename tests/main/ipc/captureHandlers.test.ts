@@ -6,7 +6,9 @@ import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { BatchCrossCaseError, UnconfirmedExhibitIdError } from '@main/services/captureLifecycle'
 import { OperatorNameRequiredError } from '@main/services/operatorName'
-import type { Capture } from '@shared/types'
+import { MHTML_PARTS_LIMITS } from '@main/services/mhtmlParts'
+import type { MhtmlPartsReader } from '@main/services/mhtmlPartsClient'
+import type { Capture, MhtmlPartsListing } from '@shared/types'
 
 const REDACTION = { kind: 'redact', id: 'r', x: 1, y: 1, w: 5, h: 5, mode: 'solid' }
 
@@ -43,7 +45,6 @@ const getServerToken = vi.hoisted(() => vi.fn(() => 'tok'))
 const getStorageRoot = vi.hoisted(() => vi.fn(() => '/storage'))
 const resolveTrustedTime = vi.hoisted(() => vi.fn())
 const readCaptureLinks = vi.hoisted(() => vi.fn())
-const readMhtmlParts = vi.hoisted(() => vi.fn())
 const readCaptureMethodFacts = vi.hoisted(() => vi.fn())
 // No Capture of these tests was deleted, unless a test says otherwise.
 const captureDeletion = vi.hoisted(() => vi.fn((): { deletedBy: string | null } | null => null))
@@ -60,7 +61,6 @@ vi.mock('@main/services/serverToken', () => ({ getServerToken }))
 vi.mock('@main/services/storage', () => ({ getStorageRoot }))
 vi.mock('@main/services/trustedTime', () => ({ resolveTrustedTime }))
 vi.mock('@main/services/captureLinks', () => ({ readCaptureLinks }))
-vi.mock('@main/services/mhtmlParts', () => ({ readMhtmlParts }))
 vi.mock('@main/services/captureMethodFacts', () => ({ readCaptureMethodFacts }))
 vi.mock('@main/services/sharing/captureDeletedBy', () => ({ captureDeletion }))
 
@@ -97,12 +97,14 @@ describe('captureHandlers', () => {
       duplicate: vi.fn(),
       verify: vi.fn()
     }
+    const mhtmlParts = { read: vi.fn<MhtmlPartsReader['read']>() }
     const handlers = captureHandlers({
       dialog: { showSaveDialog },
       shell: { openExternal },
-      captureLifecycle
+      captureLifecycle,
+      mhtmlParts
     })
-    return { showSaveDialog, openExternal, captureLifecycle, handlers }
+    return { showSaveDialog, openExternal, captureLifecycle, mhtmlParts, handlers }
   }
 
   beforeEach(() => {
@@ -121,6 +123,44 @@ describe('captureHandlers', () => {
     readCaptureMethodFacts.mockReturnValue({ status: 'withheld' })
     expect(handlers['captures:getMethodFacts'](caller, 'cap-1')).toEqual({ status: 'withheld' })
     expect(readCaptureMethodFacts).toHaveBeenCalledWith('cap-1')
+  })
+
+  // #2183: the archive is read and walked in the port's process, never here.
+  it('asks the parts process for a stored MHTML and passes its answer or failure on', async () => {
+    const { mhtmlParts, handlers } = setup()
+    const list = () => handlers['captures:listMhtmlParts'](caller, 'cap-1')
+    captureRepo.getCapture.mockReturnValue({ ...SAMPLE_CAPTURE, mhtmlPath: 'case-1/cap-1.mhtml' })
+    defaultCaptureStore.resolveAbsolute.mockImplementation((path: string) => `/storage/${path}`)
+
+    const refused: MhtmlPartsListing = {
+      status: 'refused',
+      readAt: '2026-12-29T00:00:00.000Z',
+      refusal: { reason: 'no-mime-header' }
+    }
+    mhtmlParts.read.mockResolvedValueOnce(refused)
+    expect(await list()).toBe(refused)
+    expect(mhtmlParts.read).toHaveBeenCalledExactlyOnceWith({
+      absolutePath: '/storage/case-1/cap-1.mhtml',
+      storedPath: 'case-1/cap-1.mhtml',
+      limits: MHTML_PARTS_LIMITS
+    })
+
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' })
+    mhtmlParts.read.mockRejectedValueOnce(denied)
+    await expect(list()).rejects.toBe(denied)
+  })
+
+  it('answers null parts without a process for a Capture with no stored MHTML', async () => {
+    const { mhtmlParts, handlers } = setup()
+    for (const row of [
+      null,
+      SAMPLE_CAPTURE,
+      { ...SAMPLE_CAPTURE, format: 'html', mhtmlPath: 'x' }
+    ]) {
+      captureRepo.getCapture.mockReturnValue(row)
+      expect(await handlers['captures:listMhtmlParts'](caller, 'cap-1')).toBeNull()
+    }
+    expect(mhtmlParts.read).not.toHaveBeenCalled()
   })
 
   it('maps OperatorNameRequiredError on captures:delete without rejecting', async () => {

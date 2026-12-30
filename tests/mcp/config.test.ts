@@ -51,6 +51,17 @@ describe('MCP server configuration', () => {
     expect(resolveConfig(['--user-data', userData], {}).storageRoot).toBe(elsewhere)
   })
 
+  it('stays on the folder in use while another waits for a restart (#2338)', () => {
+    const elsewhere = join(userData, 'evidence')
+    mkdirSync(elsewhere)
+    writeFileSync(
+      join(userData, 'settings.json'),
+      JSON.stringify({ storagePath: elsewhere, pendingStoragePath: join(userData, 'next') })
+    )
+
+    expect(resolveConfig(['--user-data', userData], {}).storageRoot).toBe(elsewhere)
+  })
+
   it('uses the default storage folder when settings.json leaves the path empty', () => {
     writeFileSync(join(userData, 'settings.json'), JSON.stringify({ storagePath: '' }))
 

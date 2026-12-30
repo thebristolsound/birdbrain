@@ -134,8 +134,8 @@ export function registerCaptureTools(server: McpServer): void {
     'get_capture_screenshot',
     {
       description:
-        "A Capture's full-page screenshot as an image. One too large to return inline " +
-        'comes back as its size and path on disk.',
+        "A Capture's stored screenshot as an image. It can show only part of the page. One " +
+        'too large to return inline comes back as its size and path on disk.',
       inputSchema: z.object({ captureId: z.string() }),
       annotations: READ_ONLY
     },

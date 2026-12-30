@@ -928,7 +928,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 #   sh ${ROOT.verifyScript} -v    The same, with one line per item that count covers.
 #
 # Exit codes: 0 every check passed, 1 at least one check FAILED, 2 the script
-# could not run at all (a missing tool, or this is not an evidence package),
+# could not run at all (for example a missing tool, an unknown option, or no
+# ${ROOT.manifest} beside it),
 # 3 INCOMPLETE - nothing failed, but a check could not be completed, so this is
 # not a pass either. A check that cannot run is never folded into exit 0.
 # 4 NO SIGNED ENTRY - every check passed, but no entry in ${ROOT.manifest} is
@@ -939,9 +940,11 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # for it - the enclosed public key, or, for an entry before an import entry,
 # the key the first import entry after it carries - and recomputes to its own
 # entryHash, and for every capture this package's
-# signed chain still calls active and in scope, its page and RFC 3161 token are
-# enclosed and match that signed entry, and so are its screenshot, Transaction
-# Record and PDF wherever that entry carries their hashes. In a Shared Case package
+# signed chain still calls active and in scope, its page is enclosed and matches
+# that signed entry, and so does its RFC 3161 token where the chain holds one,
+# and so do its screenshot, Transaction Record and PDF wherever that entry
+# carries their hashes. Where the chain holds no token for a capture, exit 0
+# says nothing of its time. In a Shared Case package
 # it also means that every other member's chain the package carries verifies,
 # to its last line and by that same rule, under the key the member-add for that
 # member in its Case Owner's chain carries, and is empty or holds a signed
@@ -1033,7 +1036,7 @@ fi
 cd "$(dirname "$0")" || exit 2
 
 if [ ! -f "$MANIFEST_FILE" ]; then
-  printf "${ROOT.verifyScript}: no $MANIFEST_FILE beside this script, so this is not an evidence package.\\n" >&2
+  printf "${ROOT.verifyScript}: $MANIFEST_FILE is missing beside this script, so nothing was checked. Either this copy of the package is incomplete or this folder is not an Evidence Package.\\n" >&2
   exit 2
 fi
 
@@ -1373,7 +1376,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 done <"$MANIFEST_FILE"
 if [ "$expect" -gt 0 ]; then
   note "$expect entr(ies) linked from index 0"
-  note "index 0 prevHash is not compared: a chain continued from an imported case carries the source head there"
+  note "index 0 prevHash is not compared here; birdbrain-verify requires it to be empty"
 fi
 
 ${MEMBER_CHAINS_BLOCK}
@@ -1907,8 +1910,8 @@ if [ "$required_tokens" -eq 0 ] && [ "$entry_tokens" -eq 0 ]; then
 elif [ ! -f "$TSA_ROOT" ]; then
   # The export encloses the root by the setting at export, whichever authority
   # signed the token, so nothing here says who that was.
-  note "$TSA_ROOT is absent: Birdbrain was set to a non-default authority at export, and no anchor is bundled"
-  note "obtain the root of the authority that signed the token yourself and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile"
+  note "$TSA_ROOT is absent, so no anchor is enclosed: Birdbrain encloses one only when its default authority is the one set at export"
+  note "obtain the root of the authority that signed the token yourself and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile; ${stepRef('6c')} shows how to read which authority that is"
   incomplete "$((required_tokens + entry_tokens)) signed token(s) were not verified: no anchor is enclosed for this script to name"
 elif openssl x509 -in "$TSA_ROOT" -noout -subject -issuer -fingerprint -sha256 \\
   >"$tmp/anchor.txt" 2>&1; then

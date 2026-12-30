@@ -25,6 +25,21 @@ describe('deepLink', () => {
       expect(parseDeepLink('birdbrain://settings')).toBe('settings')
     })
 
+    // Windows adds the slash before the query.
+    it.each(['birdbrain://settings?section=operator', 'birdbrain://settings/?section=operator'])(
+      'maps %s to the Operator section',
+      (url) => {
+        expect(parseDeepLink(url)).toBe('settings-operator')
+      }
+    )
+
+    it.each(['birdbrain://settings?section=nope', 'birdbrain://settings?section='])(
+      'maps %s, which names no section it knows, to settings',
+      (url) => {
+        expect(parseDeepLink(url)).toBe('settings')
+      }
+    )
+
     it('is case-insensitive on the host', () => {
       expect(parseDeepLink('birdbrain://Settings')).toBe('settings')
     })

@@ -11,6 +11,7 @@ import {
   extensionWarningTitle,
   formatElapsed,
   matchesNow,
+  notChecked,
   noticeCard,
   panelView,
   passiveBadge,
@@ -230,6 +231,32 @@ describe('matchesNow (#2423)', () => {
   it('shows no list for a page that matched none, or that no check has answered for', () => {
     expect(matchesNow(tab({ matchesNow: [] }))).toBeNull()
     expect(matchesNow(tab())).toBeNull()
+  })
+})
+
+describe('notChecked (#2433)', () => {
+  const tab = (extra: Partial<LaunchedBrowserTab> = {}): LaunchedBrowserTab => ({
+    targetId: 't1',
+    title: 'Order',
+    url: 'https://acme.test/order',
+    firstRequest: true,
+    ...extra
+  })
+
+  it('says a page was not checked, and that a Capture of it still stores its matches', () => {
+    expect(notChecked(tab({ notChecked: true }))).toEqual({
+      label: 'Not checked',
+      tip:
+        "Birdbrain did not check this page's text for the Case's Selectors. " +
+        'If the page is captured, the Capture still stores its matches.'
+    })
+    expect(matchesNow(tab({ notChecked: true }))).toBeNull()
+  })
+
+  it('says nothing of a page that matched, matched none, or whose check has not ended', () => {
+    expect(notChecked(tab({ matchesNow: [{ id: 's1', pattern: 'acme' }] }))).toBeNull()
+    expect(notChecked(tab({ matchesNow: [] }))).toBeNull()
+    expect(notChecked(tab())).toBeNull()
   })
 })
 

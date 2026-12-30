@@ -19,7 +19,8 @@ import {
   onEgressChange,
   InvalidSettingsError,
   recordLaunchedBrowserVersion,
-  setLaunchedBrowserExecutable
+  setLaunchedBrowserExecutable,
+  setStorageFolders
 } from '@main/services/settings'
 import { DEFAULT_TSA_URL } from '@shared/constants'
 import { PartialBirdbrainSettingsSchema } from '@shared/schemas'
@@ -308,6 +309,31 @@ describe('settings', () => {
         expect(stored().launchedBrowserVersions).toEqual({})
       }
     )
+  })
+
+  describe('a storage folder that waits for a restart (#2338)', () => {
+    const folders = { storagePath: '/old', pendingStoragePath: '/new' }
+
+    it('does not let a settings edit write the waiting folder', () => {
+      setStorageFolders(folders)
+      updateSettings({ operatorName: 'Matt', pendingStoragePath: '/unchecked' })
+      expect(getSettings()).toMatchObject({ operatorName: 'Matt', ...folders })
+      expect(JSON.parse(readFileSync(settingsFile, 'utf-8'))).toMatchObject(folders)
+    })
+
+    it('has none waiting in an older file, and reads one that is not text as none', () => {
+      writeFileSync(settingsFile, JSON.stringify({ storagePath: '/old' }), 'utf-8')
+      expect(getSettings()).toMatchObject({ storagePath: '/old', pendingStoragePath: '' })
+      writeFileSync(settingsFile, JSON.stringify({ ...folders, pendingStoragePath: 7 }), 'utf-8')
+      expect(getSettings()).toMatchObject({ storagePath: '/old', pendingStoragePath: '' })
+      expect(loggerWarn).not.toHaveBeenCalled()
+    })
+
+    it('keeps the folders it is given through a reset of every other setting', () => {
+      updateSettings({ operatorName: 'Matt' })
+      expect(resetSettings(folders)).toMatchObject({ operatorName: '', ...folders })
+      expect(getSettings()).toMatchObject({ operatorName: '', ...folders })
+    })
   })
 
   it('returns default settings when no file exists', () => {

@@ -17,6 +17,7 @@ import type {
   UrlLookupResult
 } from '@shared/schemas'
 import type { SelectionActionResponse } from '@extension/messages'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 
 vi.mock('@extension/utils/api', () => ({
   getStatus: vi.fn(),
@@ -524,5 +525,33 @@ describe('when the app speaks another version', () => {
         "Nothing was done: the Companion's version does not match Birdbrain. " +
         'Reload Birdbrain Capture at chrome://extensions'
     })
+  })
+})
+
+describe('the Operator name at the click (#2748)', () => {
+  it('honours a name saved after the last status check', async () => {
+    await poll({ ...CASE_A, operatorNameSaved: false })
+    appAnswers({ ...CASE_A, operatorNameSaved: true })
+    await menuListener?.(CAPTURE_FULL_PAGE, TAB)
+    await flush()
+
+    expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledOnce()
+  })
+
+  it('stops for a name removed after the last status check', async () => {
+    await poll({ ...CASE_A, operatorNameSaved: true })
+    appAnswers({ ...CASE_A, operatorNameSaved: false })
+    await menuListener?.(CAPTURE_FULL_PAGE, TAB)
+    await flush()
+
+    expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
+    expect(toasts()).toEqual([['error', NO_OPERATOR_NAME]])
+  })
+
+  it('creates a right-click Selector with no name saved', async () => {
+    await poll({ ...CASE_A, operatorNameSaved: false })
+    await menuListener?.(CREATE_SELECTOR, TAB)
+
+    expect(vi.mocked(createSelector)).toHaveBeenCalledOnce()
   })
 })

@@ -121,14 +121,20 @@ function rowToWaybackRef(row: Record<string, unknown>): WaybackRef {
 
 // --- Case-archive bulk ops (export/import of a .birdbrain package) ---
 
+/**
+ * The stored rows, except that a `status_code` which is not a number is exported as null. The
+ * import keeps whatever an archive carried, so the column can hold unvalidated text, and a plain
+ * copy would write that text into the next archive (#871). Every other column is as stored.
+ */
 export function collectWaybackRefsForCase(caseId: string): Record<string, unknown>[] {
-  return getDb()
+  const rows = getDb()
     .prepare(
       `SELECT ar.* FROM capture_archive_refs ar
        JOIN captures c ON c.id = ar.capture_id
        WHERE c.case_id = ?`
     )
     .all(caseId) as Record<string, unknown>[]
+  return rows.map((row) => ({ ...row, status_code: toStatusCode(row.status_code) ?? null }))
 }
 
 // Orders archived rows by `pinned_at`, by code unit rather than locale. A row without one compares

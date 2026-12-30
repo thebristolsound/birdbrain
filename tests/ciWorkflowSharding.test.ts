@@ -567,6 +567,7 @@ describe('setup-ci-deps: the caches', () => {
         'save-electron-cache': "${{ matrix.shard == 1 && 'true' || 'false' }}"
       }
     ],
+    ['launched-browser', ci, { electron: 'true', native: 'true' }],
     ['test', ci, { electron: 'false', native: 'false' }],
     ['build', ci, { electron: 'false', native: 'false' }],
     ['e2e', ci, { electron: 'false', native: 'false' }],
@@ -809,6 +810,7 @@ describe('the jobs the ruleset requires', () => {
       'typecheck',
       'test-shard',
       'relay-browser',
+      'launched-browser',
       'test',
       'coverage-badge',
       'build',
@@ -853,6 +855,51 @@ describe('the relay suite in a real browser', () => {
     expect(verify.if).toBe("always() && needs.changes.result == 'success'")
     const script = (verify.run ?? '').replaceAll('${{ needs.relay-browser.result }}', result)
     expect(runShell(script, WORKFLOW_SHELL).status).toBe(status)
+  })
+})
+
+describe('every real-browser suite', () => {
+  const launched = job('launched-browser')
+
+  it('starts whenever the unit test shards do', () => {
+    const { condition, needs } = job('test-shard')
+    expect(launched).toMatchObject({ condition, needs })
+  })
+
+  // No file is named, so a suite added later runs without a change here. The verifier comes
+  // first because captureKnownAnswer.test.ts leaves its check out, silently, when the program
+  // is absent; the self-check fails when it is not at the path that suite reads.
+  it('prepares what the suites need and then runs them all', () => {
+    const runs = launched.steps.map(({ run }) => run?.trim()).filter(Boolean)
+    expect(runs.slice(-6)).toEqual([
+      'node scripts/fetch-chrome-for-testing.mjs',
+      'pnpm build:extension',
+      'pnpm build:verifier',
+      'dist/verifier/birdbrain-verify --self-check',
+      'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
+      'pnpm test:real-browser'
+    ])
+    expect(launched.steps.flatMap((candidate) => candidate.if ?? [])).toEqual([])
+  })
+
+  it('keeps the sandbox on, lets no failure pass and names no environment', () => {
+    const lines = [...launched.keys.values()].flatMap(({ value, body }) => [value, ...body])
+    const text = lines.join('\n')
+    expect(text).not.toContain('--no-sandbox')
+    expect(text).not.toContain('continue-on-error')
+    expect(launched.keys.has('continue-on-error')).toBe(false)
+    expect(launched.keys.has('environment')).toBe(false)
+    expect(launched.keys.has('timeout-minutes')).toBe(true)
+    const [checkout] = launched.steps
+    expect(usesAction(checkout, 'actions/checkout')).toBe(true)
+    expect(checkout.with).toEqual({ 'persist-credentials': 'false' })
+  })
+
+  // The ruleset requires `test`, so waiting there would make this job required too. That is the
+  // maintainer's choice. Dispatch's pre-pass waits for the job either way (dispatch/checks.sh).
+  it('is waited for by no other job', () => {
+    const waiting = [...ci].filter(([, { needs }]) => needs.includes('launched-browser'))
+    expect(waiting.map(([id]) => id)).toEqual([])
   })
 })
 

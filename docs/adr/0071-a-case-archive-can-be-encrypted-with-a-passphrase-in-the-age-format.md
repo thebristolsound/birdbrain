@@ -39,8 +39,19 @@ through the `age-encryption` package at an exact version.**
 
 It lands in three steps, so that no release makes a file it cannot open: the encryption and an
 optional passphrase in the main process, then import, then the export dialog and the public pages.
-Only the first step is built. No screen sends a passphrase, and Birdbrain cannot yet import an
-encrypted archive.
+The first two steps are built. No screen exports with a passphrase yet.
+
+## How an encrypted archive is imported
+
+- **It is known by its first line**, `age-encryption.org/v1`, and never by its name. Until someone
+  enters the passphrase, Birdbrain says only that the file is encrypted.
+- **The passphrase opens the ordinary report.** The archive inside goes through the same checks as
+  an unencrypted one, with the same choice to import an archive that fails them.
+- **A file that does not decrypt has no such choice.** Birdbrain has no report to judge and no Case
+  to import. The dialog says what went wrong and takes another passphrase.
+- **The import decrypts the file again.** It reads the file once and decrypts it once, then checks
+  and imports those bytes. The decrypted archive is never written to the disk. The import dialog
+  keeps the passphrase in memory from the check to the import, and drops it when it closes.
 
 ## What encryption shows, and what it does not
 

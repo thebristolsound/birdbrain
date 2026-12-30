@@ -98,8 +98,9 @@ const rootRoute = createRootRoute({
     const [reportCorrelationId, setReportCorrelationId] = useState<string | undefined>(undefined)
 
     // The single wiring point between every "Report this" trigger — the toast
-    // action in notify.ts/mainLogBridge.ts, the DiagnosticsPanel button, and
-    // the CommandPalette entry — and the one ReportProblemDialog instance
+    // action in notify.ts/mainLogBridge.ts, the DiagnosticsPanel button, the
+    // CommandPalette entry, the CrashRecoveryPrompt button, and the
+    // StartDialog's refusal card — and the one ReportProblemDialog instance
     // mounted here. Each trigger just dispatches this event; only this
     // listener owns open/correlationId state.
     useEffect(() => {

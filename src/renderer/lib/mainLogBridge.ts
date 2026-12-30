@@ -36,8 +36,9 @@ const SEEN_LIMIT = 200
 // recorded or shown goes on and ends as it would have. A failed Staging Pool
 // upload already shows through its mutation, which names the file and the reason. A window
 // that stopped responding is recorded for a bug report and leaves the operator no action. A failed
-// launch already shows as a card in the start dialog, with Report this on it, and the Personas
-// section names each browser profile a cookie import could not fill, with the reason.
+// launch already shows as a card in the start dialog, with Report this on it. A cookie import that
+// fails to fill a browser profile logs the same code: the Personas section says so while it is
+// open, and a failure after the operator leaves the section is only in the log.
 const LOG_ONLY: ReadonlySet<LogCode> = new Set<LogCode>([
   'app.window_unresponsive',
   'app.window_call_stack',

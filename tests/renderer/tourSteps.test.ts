@@ -19,6 +19,7 @@ import {
   tourSteps,
   type TourChapter
 } from '@renderer/components/onboarding/tourSteps'
+import { MENTION_KINDS, mentionKindName } from '@renderer/components/notes/mention/mentionModel'
 
 /** Every anchor the app emits, and the only values a step may target. */
 const EMITTED_ANCHORS = new Set([
@@ -93,6 +94,17 @@ describe('tourSteps', () => {
         'Emails, wallets, panel IPs — matches are highlighted across every capture.'
       )
     }
+  })
+
+  // Read from the mention list's own kinds, so moving or adding one fails here.
+  it('names the kinds that @ and # each list in a note', () => {
+    const body = tourSteps('case').find((s) => s.target === 'noteeditor')?.body ?? ''
+    const [, afterAt, afterHash] = body.match(/@([^#.]*)#([^.]*)\./) ?? []
+    const kinds = Object.values(MENTION_KINDS).flat().map(mentionKindName)
+    const named = (words = '') => kinds.filter((kind) => new RegExp(`\\b${kind}\\b`).test(words))
+
+    expect(named(afterAt)).toEqual(MENTION_KINDS['@'].map(mentionKindName))
+    expect(named(afterHash)).toEqual(MENTION_KINDS['#'].map(mentionKindName))
   })
 
   it.each([

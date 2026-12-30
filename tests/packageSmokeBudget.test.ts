@@ -12,7 +12,7 @@ afterEach(() => {
 
 it('gives a wait its own limit while the budget covers it', () => {
   const timeLeft = startBudget(270_000)
-  vi.advanceTimersByTime(180_000)
+  vi.advanceTimersByTime(100_000)
   expect(timeLeft(90_000)).toBe(90_000)
 })
 

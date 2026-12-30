@@ -321,6 +321,26 @@ describe('stored zip', () => {
     ).toThrow(new Error(TOO_LARGE))
   })
 
+  // The source alone is three bytes under the limit, and each entry beside it adds just those three.
+  it.each([
+    { name: 'a Buffer', data: Buffer.from('abc') },
+    { name: 'a string, in the bytes it is written as', data: '€' }
+  ])('counts the bytes of $name', ({ data }) => {
+    const source = unread(MARKER_32 - 3 - 2 * HEADERS - END, () => {})
+    const entries = (counted: Buffer | string) => [
+      { name: 'a', data: source },
+      { name: 'b', data: counted }
+    ]
+    const out = join(dir, 'out.zip')
+
+    expect(() => writeStoredZip(out, entries(data))).toThrow(new Error(TOO_LARGE))
+    expect(() => createStoredZip(entries(data))).toThrow(new Error(TOO_LARGE))
+    // One byte less passes the check, and the write then stops at the source's missing bytes.
+    const passed = `zip: a read 0 bytes, ${source.sizeBytes} expected`
+    expect(() => writeStoredZip(out, entries('ab'))).toThrow(passed)
+    expect(() => createStoredZip(entries('ab'))).toThrow(passed)
+  })
+
   it('knows the size of a zip before it is made', () => {
     expect(storedZipSize(KNOWN_ENTRIES())).toBe(createStoredZip(KNOWN_ENTRIES()).length)
     expect(storedZipSize([])).toBe(createStoredZip([]).length)

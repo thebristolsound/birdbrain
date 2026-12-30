@@ -24,6 +24,7 @@ function fakeRecaptureService() {
       activeUrl: null
     })),
     listJobs: vi.fn(() => []),
+    listBatches: vi.fn(() => []),
     resume: vi.fn(() => ({ resumed: 2 })),
     dismiss: vi.fn(() => ({ dismissed: 1 })),
     cancel: vi.fn(() => ({ cancelled: 3, refused: 1 })),
@@ -265,6 +266,14 @@ describe('recaptureHandlers', () => {
     expect(service.listJobs).toHaveBeenCalledTimes(2)
   })
 
+  it('recapture:listBatches reads every Batch', () => {
+    const service = fakeRecaptureService()
+    const handlers = recaptureHandlers({ recaptureService: service as never })
+
+    expect(handlers['recapture:listBatches'](caller)).toEqual([])
+    expect(service.listBatches).toHaveBeenCalledTimes(1)
+  })
+
   it('recapture:resume hands the Batch id to the queue', () => {
     const service = fakeRecaptureService()
     const handlers = recaptureHandlers({ recaptureService: service as never })
@@ -328,4 +337,28 @@ describe('recaptureHandlers', () => {
       expect(service[method]).toHaveBeenCalledTimes(2)
     }
   )
+
+  it('recapture:retry takes a Batch with only its failed jobs, and refuses a flag it cannot read', () => {
+    const service = fakeRecaptureService()
+    const handlers = recaptureHandlers({ recaptureService: service as never })
+
+    handlers['recapture:retry'](caller, { batchId: 'batch-1', failedOnly: true })
+    handlers['recapture:retry'](caller, { batchId: 'batch-1', failedOnly: false })
+    expect(service.retry.mock.calls).toEqual([
+      [{ batchId: 'batch-1', failedOnly: true }],
+      [{ batchId: 'batch-1' }]
+    ])
+
+    for (const target of [
+      { batchId: 'batch-1', failedOnly: 'yes' },
+      { batchId: 'batch-1', failedOnly: null },
+      { jobId: 'job-1', failedOnly: true }
+    ]) {
+      expectFailureCode(
+        () => handlers['recapture:retry'](caller, target as never),
+        'INVALID_RECAPTURE_PAYLOAD'
+      )
+    }
+    expect(service.retry).toHaveBeenCalledTimes(2)
+  })
 })

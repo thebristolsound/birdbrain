@@ -405,6 +405,7 @@ beforeEach(async () => {
     finishRestore: vi.fn(),
     restartQueue: vi.fn(),
     listJobs: vi.fn(() => []),
+    listBatches: vi.fn(() => []),
     resume: vi.fn(() => ({ resumed: 2 })),
     dismiss: vi.fn(() => ({ dismissed: 1 })),
     cancel: vi.fn(() => ({ cancelled: 3, refused: 1 })),

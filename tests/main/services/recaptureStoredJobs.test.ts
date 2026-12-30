@@ -20,6 +20,7 @@ import {
   updateCase
 } from '@main/services/db/caseRepo'
 import { getCapture, insertCapture, listCaptures } from '@main/services/db/captureRepo'
+import * as personaRepo from '@main/services/db/personaRepo'
 import * as backgroundJobRepo from '@main/services/db/backgroundJobRepo'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
@@ -419,6 +420,105 @@ describe('stored background jobs', () => {
       expect(jobs.filter(({ jobId }) => jobId === orphan || jobId === landed)).toHaveLength(2)
     })
 
+    // An answer that says nothing was queued would have the Operator send the same list again,
+    // and every address would then be stored twice (review of #2862).
+    describe('a failure once the jobs are stored', () => {
+      const urls = ['https://example.com/a', 'https://example.org/b']
+      const accepted = {
+        batchId: expect.any(String),
+        accepted: 2,
+        jobIds: [expect.any(String), expect.any(String)],
+        rejected: []
+      }
+
+      it('answers accepted and runs the jobs when an event cannot be sent', async () => {
+        const error = vi.spyOn(logger, 'error')
+        const failure = new Error('the window is gone')
+        let refuse = true
+        const svc = createRecaptureService({
+          renderPage: render,
+          captureLifecycle: feedLifecycle(),
+          emitEvent: (event) => {
+            if (refuse) {
+              refuse = false
+              throw failure
+            }
+            events.push(event)
+          },
+          emitJob: (job) => jobs.push(job)
+        })
+
+        const answer = svc.enqueue(urls.map((url) => ({ url, caseId })))
+        expect(answer).toEqual(accepted)
+        expect(error.mock.calls).toContainEqual([
+          'backgroundRenderer',
+          'backgroundRenderer.job_view_failed',
+          undefined,
+          failure
+        ])
+        // The other job's event still goes out.
+        expect(events.filter(({ type }) => type === 'queued').map(({ url }) => url)).toEqual([
+          urls[1]
+        ])
+        await svc.idle()
+        expect(answer.jobIds.map(stateOf)).toEqual(['stored', 'stored'])
+      })
+
+      it('answers accepted and runs the jobs when the stored rows cannot be read back', async () => {
+        const error = vi.spyOn(logger, 'error')
+        const failure = new Error('disk I/O error')
+        vi.spyOn(backgroundJobRepo, 'listJobs').mockImplementationOnce(() => {
+          throw failure
+        })
+        const svc = makeService()
+
+        const answer = svc.enqueue(urls.map((url) => ({ url, caseId })))
+        expect(answer).toEqual(accepted)
+        expect(error.mock.calls).toContainEqual([
+          'backgroundRenderer',
+          'backgroundRenderer.job_view_failed',
+          undefined,
+          failure
+        ])
+        await svc.idle()
+        expect(answer.jobIds.map(stateOf)).toEqual(['stored', 'stored'])
+      })
+
+      it('answers accepted when the first job cannot be started, and settles its row later', async () => {
+        const error = vi.spyOn(logger, 'error')
+        const failure = new Error('disk I/O error')
+        const persona = personaRepo.createPersona({ label: 'Dana' })
+        vi.spyOn(personaRepo, 'getPersonaLabel').mockImplementationOnce(() => {
+          throw failure
+        })
+        const svc = makeService()
+
+        const answer = svc.enqueue(
+          urls.map((url) => ({ url, caseId })),
+          { personaId: persona.id }
+        )
+        expect(answer).toEqual(accepted)
+        expect(error.mock.calls).toContainEqual([
+          'backgroundRenderer',
+          'backgroundRenderer.job_queue_failed',
+          undefined,
+          failure
+        ])
+        svc.restartQueue()
+        await svc.idle()
+        expect(answer.jobIds.map(stateOf)).toEqual(['failed', 'stored'])
+      })
+
+      it('still rejects a call whose jobs could not be stored', () => {
+        const failure = new Error('disk full')
+        vi.spyOn(backgroundJobRepo, 'insertQueuedJobs').mockImplementationOnce(() => {
+          throw failure
+        })
+        expect(() => makeService().enqueue([{ url: urls[0], caseId }])).toThrow(failure)
+        expect(events).toEqual([])
+      })
+    })
+
     it('starts the loop again when asked, as the restore handlers do after a failed restore', async () => {
       const [id] = earlierSession(['https://example.com/a'])
       const renderPage = vi.fn(render)
@@ -615,6 +715,42 @@ describe('stored background jobs', () => {
       expect([running, queued].map(stateOf)).toEqual(['failed', 'held'])
     })
 
+    it('lists a Batch held at startup as held since the last close, until it resumes', async () => {
+      const [id] = earlierSession(['https://held.example.com/1'])
+      const { batchId } = backgroundJobRepo.getJob(id)!
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      expect(svc.listBatches()).toEqual([
+        {
+          batchId,
+          caseId,
+          caseName: 'Stored jobs',
+          kind: 'pasted',
+          counts: {
+            queued: 0,
+            held: 1,
+            running: 0,
+            stored: 0,
+            skipped: 0,
+            failed: 0,
+            cancelled: 0
+          },
+          heldSince: 'close'
+        }
+      ])
+
+      svc.resume(batchId)
+      expect(svc.listBatches()[0]).not.toHaveProperty('heldSince')
+      await svc.idle()
+      expect(svc.listBatches()).toEqual([
+        expect.objectContaining({
+          batchId,
+          counts: expect.objectContaining({ held: 0, stored: 1 }),
+          endedAt: backgroundJobRepo.getJob(id)!.finishedAt
+        })
+      ])
+    })
+
     it('runs a resumed Batch after the jobs already queued, and before a Batch queued later', async () => {
       const tick = () => new Promise((resolve) => setTimeout(resolve, 5))
       const heldIds = earlierSession(['https://held.example.com/1', 'https://held.example.com/2'])
@@ -662,16 +798,85 @@ describe('stored background jobs', () => {
       ensureCaseDir(caseId)
     })
 
-    const takeBackup = () => getDb().exec(`VACUUM INTO '${backup}'`)
+    const takeBackup = (to = backup) => getDb().exec(`VACUUM INTO '${to}'`)
 
     // What the restore handlers do: read this session's jobs, replace the file, re-open, finish.
-    async function restore(svc: ReturnType<typeof makeService>): Promise<void> {
+    async function restore(svc: ReturnType<typeof makeService>, from = backup): Promise<void> {
       const before = svc.beginRestore()
       closeDatabase()
-      copyFileSync(backup, dbPath)
+      copyFileSync(from, dbPath)
       await initDatabase(dbPath)
       svc.finishRestore(before)
     }
+
+    it('tells a Batch the restore held from one held since the last close', async () => {
+      const batchOf = (id: string) => backgroundJobRepo.getJob(id)!.batchId
+      const [closed] = earlierSession(['https://example.com/closed'])
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      const [queued] = earlierSession(['https://example.com/queued'])
+      const batches = [batchOf(closed), batchOf(queued)]
+      takeBackup()
+      await restore(svc)
+
+      expect(svc.listBatches().map(({ batchId, heldSince }) => [batchId, heldSince])).toEqual([
+        [batches[0], 'close'],
+        [batches[1], 'restore']
+      ])
+    })
+
+    // The copy holds the row as `held` already, so the pass after the restore changes nothing.
+    it('says a restore brought back a Batch that was held at startup and had ended since', async () => {
+      const [id] = earlierSession(['https://example.com/held'])
+      const { batchId } = backgroundJobRepo.getJob(id)!
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      takeBackup()
+      svc.resume(batchId)
+      await svc.idle()
+      expect(stateOf(id)).toBe('stored')
+
+      await restore(svc)
+      expect(stateOf(id)).toBe('held')
+      expect(svc.listBatches()).toEqual([
+        expect.objectContaining({ batchId, heldSince: 'restore' })
+      ])
+    })
+
+    it('reads why a Batch is held again after each restore', async () => {
+      const [, cancelled] = earlierSession(['https://example.com/1', 'https://example.com/2'])
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      const heldSince = () => svc.listBatches().map((batch) => batch.heldSince)
+      const later = join(tempDir, 'later.db')
+      takeBackup()
+      svc.cancel({ jobId: cancelled })
+      takeBackup(later)
+
+      await restore(svc)
+      expect(stateOf(cancelled)).toBe('held')
+      expect(heldSince()).toEqual(['restore'])
+      // A second restore of the same copy finds the job held by the first one.
+      await restore(svc)
+      expect(heldSince()).toEqual(['restore'])
+      // The later copy holds only the job that has waited since startup.
+      await restore(svc, later)
+      expect(stateOf(cancelled)).toBe('cancelled')
+      expect(heldSince()).toEqual(['close'])
+    })
+
+    it('keeps why a Batch is held when a second restore starts with no database open', async () => {
+      earlierSession(['https://example.com/held'])
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      takeBackup()
+      // The first restore closed the database and left its file unreadable.
+      svc.beginRestore()
+      closeDatabase()
+
+      await restore(svc)
+      expect(svc.listBatches().map(({ heldSince }) => heldSince)).toEqual(['close'])
+    })
 
     it('lets the job still running end stored when the restored copy holds its row as running', async () => {
       const { renderPage, gate } = gatedRender()
@@ -1186,6 +1391,21 @@ describe('stored background jobs', () => {
       expect(getDb().prepare('SELECT phase FROM background_jobs').all()).toEqual([{ phase: null }])
     })
 
+    it('keeps the phase a timed-out job reached, on its row and its last view', async () => {
+      const svc = makeService(async (_url, { onStep }) => {
+        onStep?.('setup')
+        onStep?.('scroll')
+        throw new RecaptureTimeout(45_000)
+      })
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: 'https://example.com/a', caseId }])
+      await svc.idle()
+      const ended = { state: 'failed', failureKind: 'timeout', phase: 'scrolling' }
+      expect(jobs.at(-1)).toMatchObject(ended)
+      expect(backgroundJobRepo.getJob(id)).toMatchObject(ended)
+    })
+
     it('clears the phase of a job whose render fails', async () => {
       const svc = makeService(async (_url, { onStep }) => {
         onStep?.('setup')
@@ -1661,6 +1881,27 @@ describe('stored background jobs', () => {
         [cancel, 'stored', 1]
       ])
       expect(backgroundJobRepo.getJob(ok)!.captureId).toBe(storedCapture)
+    })
+
+    it("leaves a Batch's cancelled jobs as they ended when the target names its failed ones only", async () => {
+      const failing = new Set(['https://example.com/fail'])
+      const rendered: string[] = []
+      const svc = makeService(steeredRender(failing, rendered))
+      const {
+        batchId,
+        jobIds: [fail, cancel]
+      } = svc.enqueue(
+        ['fail', 'cancel'].map((name) => ({ url: `https://example.com/${name}`, caseId }))
+      )
+      svc.cancel({ jobId: cancel })
+      await svc.idle()
+      failing.clear()
+      rendered.length = 0
+
+      expect(svc.retry({ batchId, failedOnly: true })).toEqual({ retried: 1 })
+      await svc.idle()
+      expect(rendered).toEqual(['https://example.com/fail'])
+      expect([fail, cancel].map(stateOf)).toEqual(['stored', 'cancelled'])
     })
 
     it('queues a retried job behind the jobs already queued, and ahead of later ones', async () => {

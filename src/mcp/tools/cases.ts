@@ -56,7 +56,7 @@ export function registerCaseTools(server: McpServer): void {
       description:
         'The most recent Captures and Note edits across the Cases that are not archived, ' +
         'newest first. A Capture carries selectorMatchCount, the number of Selectors that ' +
-        'matched it.',
+        'matched it, unless it is withheld from analysis.',
       inputSchema: z.object({ limit: z.number().int().min(1).max(200).default(50) }),
       annotations: READ_ONLY
     },
@@ -68,9 +68,13 @@ export function registerCaseTools(server: McpServer): void {
       return json(
         events.map((event) => {
           const read = readers.get(event.caseId)!
-          return event.kind === 'capture'
-            ? withoutTitle(event, read.withheld.has(event.captureId))
-            : { ...event, title: read.name(event.noteId) || event.title }
+          if (event.kind === 'note') {
+            return { ...event, title: read.name(event.noteId) || event.title }
+          }
+          // The count is drawn from the page's text. JSON leaves out a key with no value.
+          return read.withheld.has(event.captureId)
+            ? withoutTitle({ ...event, selectorMatchCount: undefined }, true)
+            : event
         })
       )
     }

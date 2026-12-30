@@ -236,7 +236,7 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
     expect(description('recent_activity')).toBe(
       'The most recent Captures and Note edits across the Cases that are not archived, ' +
         'newest first. A Capture carries selectorMatchCount, the number of Selectors that ' +
-        'matched it.'
+        'matched it, unless it is withheld from analysis.'
     )
     expect(description('get_capture')).toBe(
       "One Capture's acquisition record (headers, TLS chain, operator, tool versions, " +
@@ -1077,6 +1077,12 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     expect(noteTitle(titled)).toBe(address)
     // A pin on a Capture that is not withheld keeps that Capture's title.
     expect(noteTitle(mentioningPin)).toBe('Pin 1 \u00b7 Page')
+    // How many Selectors matched a page is drawn from its text.
+    const uncounted = events.filter((e) => e.kind === 'capture' && !('selectorMatchCount' in e))
+    expect(uncounted.map((event) => event.captureId)).toEqual([captureId])
+    expect(events.find((event) => event.captureId === fixture.captureId)).toMatchObject({
+      selectorMatchCount: 1
+    })
   })
 
   it('tells the agent the rule, in the instructions and with each content tool', async () => {
@@ -1165,6 +1171,10 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
         'verify_exhibit'
       ])
     )
+    const events = await data<Row[]>('recent_activity', { limit: 200 })
+    expect(events.find((event) => event.captureId === marked.captureId)).toMatchObject({
+      selectorMatchCount: 1
+    })
   })
 
   it('names it by its address in a quote title that holds another title of the page', async () => {

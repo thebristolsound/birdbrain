@@ -449,3 +449,34 @@ A package from before v1.0.1-beta.22 can hold the first token instead of the
 correct one. Such a package can still fail in a corrected verifier, with the
 reason "swapped token", and no check tells that case apart from an altered
 package.
+
+### Verifiers from v1.0.1-beta.10 to v1.0.1-beta.27
+
+A standalone verifier built from one of these versions can fail a package
+although nothing in it was altered. It reports "escapes package" or "escapes the
+package" for every file the package lists.
+
+These versions compare the path you give with the real path of the folder on the
+disk. They fail a sound package when the two differ:
+
+- The path goes through a symbolic link or a junction.
+- The path holds a Windows short name, such as `RUNNER~1`, or a folder name in
+  other letter case than the folder has.
+
+They also fail every package that lies at the top of a drive, not in a folder.
+
+An altered package can list a path that does leave it, and fails with the same
+reasons, so check it again before you decide. The second check decides. Do it in
+one of two ways:
+
+- Build the standalone verifier with `pnpm build:verifier`, from the source of a
+  release after v1.0.1-beta.27, and run it on the package.
+- Run the verifier you have on the real path of the folder, which the command
+  below prints. Copy a package at the top of a drive to a folder first.
+
+```sh
+node -p "fs.realpathSync.native(process.argv[1])" <package-dir>
+```
+
+If the check still reports one of these reasons, the failure stands. The
+`verify.sh` in a package does not have this fault.

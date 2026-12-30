@@ -448,9 +448,9 @@ export interface CaptureLifecycle {
   // the activity event admit would emit. Null when a Capture of the page would
   // be admitted.
   screenLaunched: (caseId: string, url: string, committedUrl?: string) => AdmissionRefusal | null
-  // A launched Capture the engine abandoned because a new document committed
-  // before every artifact was taken: nothing is stored, and the activity feed
-  // says so.
+  // A launched Capture the engine abandoned because a new document committed, or
+  // the page's address changed, before every artifact was taken: nothing is
+  // stored, and the activity feed says so.
   abandonedLaunched: (url: string) => void
   // The passive route's checks before the engine collects anything (#600): those of
   // `screenLaunched`, except that an exclusion pattern that times out counts as a match

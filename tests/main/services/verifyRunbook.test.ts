@@ -281,6 +281,74 @@ describe('what the verification documents say a check proves', () => {
     )
   })
 
+  // A refusal by a strict parser says nothing about who changed the file, either way.
+  it("does not call a strict parser's refusal of a token proof that nobody altered it", () => {
+    expect(runbook).toContain(
+      '**6c. A parser that enforces the Distinguished Encoding Rules (DER) may refuse to read a ' +
+        'token that nobody altered.** DER requires'
+    )
+    expect(runbook).toContain(
+      'The refusal alone does not show whether the file was changed. Compare the file with the ' +
+        'token in its signed entry, whose SHA-256 the block in step 6b prints, and run ' +
+        '`openssl ts -verify` from step 6b.'
+    )
+    expect(runbook).toContain(
+      'A file whose bytes differ from the signed token fails, whatever a parser says of it.'
+    )
+    expect(runbook).not.toContain('not tampering')
+    expect(runbook).not.toContain('not a failed verification')
+    expect(runbook).not.toMatch(/not\*\* evidence that this package was altered/)
+  })
+
+  it('says in step 6b that a token from another authority fails against the enclosed root', () => {
+    expect(runbook).toContain(
+      'The enclosed `tsa-root.pem` is the root of the authority that was set in Birdbrain at ' +
+        'export. A Case can also hold tokens from another authority, from an import, from another ' +
+        'member of a Shared Case, or from before the setting changed. Such a token does not chain ' +
+        'to the enclosed root, so this command does not verify it, and `verify.sh` prints `FAIL` ' +
+        'for it when this step requires the token, even when nobody altered the package. Read the ' +
+        "authority from the token as step 6c shows, obtain that authority's own root, check it as " +
+        'in step 6a, and run the command again with that root as `-CAfile`. Until the token ' +
+        'verifies to a root you checked, the failure stands: a forged token gives the same result.'
+    )
+  })
+
+  it('says what exit 2 is and when a root is enclosed, and names no cause for its absence', () => {
+    expect(runbook).toContain(
+      'naming the step that failed — 2 if it could not start, for example because a tool it ' +
+        'needs or `manifest.jsonl` is missing, and 3 (`INCOMPLETE`) if a check could not be run ' +
+        'at all, which this package can cause by enclosing no root of a timestamp authority, or, ' +
+        'in a Shared Case package,'
+    )
+    expect(runbook).toContain(
+      'A skipped check is never folded into its `PASS`. Exit 2 is not a pass: a package with no ' +
+        '`manifest.jsonl` fails verification.'
+    )
+    expect(runbook).toContain(
+      "(enclosed only when Birdbrain's default authority was the one set at export)"
+    )
+    expect(runbook).not.toContain('non-default')
+    expect(VERIFY_SCRIPT).not.toContain('non-default')
+  })
+
+  it('says in verify.sh what exit 2, exit 0 and the note on index 0 mean', () => {
+    const script = prose(VERIFY_SCRIPT.replace(/\n# /g, ' '))
+    expect(script).toContain(
+      '2 the script could not run at all (for example a missing tool, an unknown option, ' +
+        'or no manifest.jsonl beside it), 3 INCOMPLETE'
+    )
+    expect(script).toContain(
+      'its page is enclosed and matches that signed entry, and so does its RFC 3161 token where ' +
+        'the chain holds one, and so do its screenshot, Transaction Record and PDF wherever that ' +
+        'entry carries their hashes. Where the chain holds no token for a capture, exit 0 says ' +
+        'nothing of its time.'
+    )
+    expect(script).toContain(
+      'index 0 prevHash is not compared here; birdbrain-verify requires it to be empty'
+    )
+    expect(script).not.toContain('carries the source head there')
+  })
+
   it('claims no cover for an unsigned entry in either document', () => {
     expect(runbook).toContain(
       'They are legitimate, and they carry no signature of their own, so step 2 does not apply ' +

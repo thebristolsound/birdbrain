@@ -21,6 +21,7 @@ const BITMAP_W = Math.round(VIEWPORT_W * DPR)
 const BITMAP_H = Math.round(VIEWPORT_H * DPR)
 
 const scrollRequests: number[] = []
+const scrollBehaviors: Array<ScrollBehavior | undefined> = []
 const drawCalls: number[][] = []
 let canvasDims: { w: number; h: number } | null = null
 let scrollY = 0
@@ -29,6 +30,8 @@ let header: HTMLElement | null = null
 let pageHeight = PAGE_H
 // How far short of the place asked for a scroll past the top ends, as smooth scrolling can.
 let scrollShortBy = 0
+// Whether the page's CSS sets `scroll-behavior: smooth`.
+let smoothPage = false
 // Called before each frame with its number from 0; answering false fails the frame.
 let onFrame: (frame: number) => boolean = () => true
 let frames = 0
@@ -81,22 +84,38 @@ beforeAll(async () => {
     get: () => pageHeight + (header?.style.position === 'relative' ? HEADER_H : 0)
   })
   // Browser semantics: scroll requests past the end clamp to the last viewport
-  window.scrollTo = ((_x: number, y: number) => {
-    scrollRequests.push(y)
+  const scroll = (y: number, behavior: ScrollBehavior | undefined): void => {
+    scrollBehaviors.push(behavior)
     const end = document.documentElement.scrollHeight - VIEWPORT_H
-    scrollY = Math.max(0, Math.min(y - scrollShortBy, end))
+    const target = Math.max(0, Math.min(y - scrollShortBy, end))
+    // jsdom does not animate. On a smooth page, a scroll that does not ask to be instant is
+    // still under way when the capture reads the position.
+    scrollY = smoothPage && behavior !== 'instant' ? (scrollY + target) / 2 : target
+  }
+  type ScrollArgs = [ScrollToOptions] | [number, number]
+  const parse = (args: ScrollArgs): ScrollToOptions =>
+    args.length === 1 ? args[0] : { left: args[0], top: args[1] }
+  window.scrollTo = ((...args: ScrollArgs) => {
+    const { top = 0, behavior } = parse(args)
+    scrollRequests.push(top)
+    scroll(top, behavior)
   }) as typeof window.scrollTo
-  window.scrollBy = () => {}
+  window.scrollBy = ((...args: ScrollArgs) => {
+    const { top = 0, behavior } = parse(args)
+    scroll(scrollY + top, behavior)
+  }) as typeof window.scrollBy
   await import('../../extension/src/content')
 })
 
 beforeEach(() => {
   scrollRequests.length = 0
+  scrollBehaviors.length = 0
   drawCalls.length = 0
   canvasDims = null
   scrollY = 0
   pageHeight = PAGE_H
   scrollShortBy = 0
+  smoothPage = false
   header?.remove()
   header = null
   onFrame = () => true
@@ -259,5 +278,33 @@ describe.each([
 
     expect(await dispatchAsync(request)).toEqual({ screenshot: SCREENSHOT })
     expect(drawCalls.map((c) => c[5])).toEqual([0, Math.round(1300 * DPR)])
+  })
+})
+
+// A page whose CSS asks for smooth scrolling animates every scroll that does not say otherwise, so
+// the offset was read, and the frame taken, on the way to the place asked for.
+describe.each([
+  // The scrolling route also makes one step to load the page, and a second return to the start.
+  { route: 'full-page', request: FULL_PAGE, scrolls: 4, scrollsOnFailure: 4 },
+  { route: 'scrolling', request: SCROLLING, scrolls: 7, scrollsOnFailure: 8 }
+])('a smooth-scrolling page on the $route route', ({ request, scrolls, scrollsOnFailure }) => {
+  beforeEach(() => {
+    smoothPage = true
+    scrollY = 300
+  })
+
+  it('is stitched where a plain page is, and left where the operator had it', async () => {
+    expect(await dispatchAsync(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(canvasDims).toEqual({ w: BITMAP_W, h: Math.round(PAGE_H * DPR) })
+    expect(drawCalls.map((c) => c[5])).toEqual([0, BITMAP_H, Math.round(1300 * DPR)])
+    expect(scrollY).toBe(300)
+    expect(scrollBehaviors).toEqual(Array(scrolls).fill('instant'))
+  })
+
+  it('is left where the operator had it when no frame could be taken', async () => {
+    onFrame = () => false
+    expect(await dispatchAsync(request)).toHaveProperty('error')
+    expect(scrollY).toBe(300)
+    expect(scrollBehaviors).toEqual(Array(scrollsOnFailure).fill('instant'))
   })
 })

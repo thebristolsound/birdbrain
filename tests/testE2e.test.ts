@@ -123,21 +123,21 @@ describe('test-e2e --virtual', () => {
     ])
   })
 
-  it('takes the Wayland socket from the environment, so no window opens on the desktop', () => {
+  it('drops the desktop from the environment, so no window opens on it', () => {
     const { call } = drive({ argv: ['--virtual'], env: desktop })
-    expect(call.env).toEqual({ DISPLAY: ':0', XDG_SESSION_TYPE: 'x11' })
-    expect(desktop.WAYLAND_DISPLAY).toBe('wayland-1')
+    expect(call.env).toEqual({ XDG_SESSION_TYPE: 'x11' })
+    expect(desktop).toMatchObject({ DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-1' })
   })
 
-  it('does not say the machine has no display when xvfb-run is missing', () => {
+  it('says how to go without it when xvfb-run is missing', () => {
     const { code, errors } = drive({
       argv: ['--virtual'],
       env: desktop,
       result: { status: null, error: missing('xvfb-run') }
     })
     expect(code).toBe(1)
-    expect(errors).toContain('--virtual needs xvfb-run')
-    expect(errors).not.toContain('neither a display')
+    expect(errors).toContain('xvfb-run is not installed')
+    expect(errors).toContain('leave out --virtual')
   })
 
   it.each(['darwin', 'win32'])('fails on %s and starts nothing', (platform) => {

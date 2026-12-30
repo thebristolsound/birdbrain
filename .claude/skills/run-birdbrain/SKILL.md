@@ -84,10 +84,9 @@ pnpm test tests/main/services/csvEscape.test.ts   # one file; no `--`
 pnpm test:e2e --virtual e2e/cases.spec.ts         # builds first
 ```
 
-`--virtual` keeps the app's windows on `Xvfb` on a Linux desktop; CI does not need it. To rerun a
-spec without a build, use `node scripts/test-e2e.mjs --virtual <spec>`. Most main-process
-changes are covered faster by a unit test than by the driver. The full verify block is
-`pnpm preflight`; see `docs/agents/testing.md`.
+To rerun a spec without a build, use `node scripts/test-e2e.mjs --virtual <spec>`. Most
+main-process changes are covered faster by a unit test than by the driver. The full verify
+block is `pnpm preflight`; see `docs/agents/testing.md`.
 
 ## Capture proof
 

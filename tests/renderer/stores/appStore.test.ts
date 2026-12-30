@@ -788,6 +788,19 @@ describe('appStore', () => {
         )
       })
 
+      it('keeps a running job past the cap when ended captures fill the feed', () => {
+        const running = { ...jobEvent('job-a', 'received'), supersedesCaptureId: 'cap-a' }
+        add(running)
+        for (let i = 0; i < 60; i++) {
+          add({ type: 'stored', source: 'auto', url: `${url}/${i}`, timestamp: '' })
+        }
+
+        const events = useAppStore.getState().captureEvents
+        expect(events).toHaveLength(50)
+        expect(events).toContain(running)
+        expect(events[0]).toMatchObject({ type: 'stored', url: `${url}/59` })
+      })
+
       // The capture log shows no waiting job, so a large Batch would otherwise empty it (#2124).
       it('drops waiting jobs before anything else, so a large Batch leaves the earlier rows', () => {
         for (let i = 0; i < 5; i++) {

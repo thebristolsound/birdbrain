@@ -87,6 +87,9 @@ export function unpackPackage(zipPath, dir) {
   if (count === 0) throw new Error(`no files in the package at ${zipPath}`)
 
   let at = zip.readUInt32LE(end + 16)
+  if (at + zip.readUInt32LE(end + 12) !== end) {
+    throw new Error(`the zip directory of ${zipPath} does not have the size it states`)
+  }
   for (let file = 1; file <= count; file += 1) {
     if (!holds(DIRECTORY_ENTRY, at, 46)) {
       throw new Error(`the zip directory of ${zipPath} lacks entry ${file} of ${count}`)
@@ -95,8 +98,9 @@ export function unpackPackage(zipPath, dir) {
     const nameBytes = zip.subarray(at + 46, nameEnd)
     const name = nameBytes.toString('utf8')
     const size = zip.readUInt32LE(at + 20)
-    if (zip.readUInt16LE(at + 10) !== 0 || zip.readUInt32LE(at + 24) !== size) {
-      throw new Error(`${name} in ${zipPath} is compressed`)
+    if (zip.readUInt16LE(at + 10) !== 0) throw new Error(`${name} in ${zipPath} is compressed`)
+    if (zip.readUInt32LE(at + 24) !== size) {
+      throw new Error(`${name} in ${zipPath} is uncompressed but states two sizes`)
     }
     const header = zip.readUInt32LE(at + 42)
     if (!holds(LOCAL_FILE_HEADER, header, 30)) {

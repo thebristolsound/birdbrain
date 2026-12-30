@@ -139,6 +139,24 @@ describe('unpacking the Evidence Package for the verifier', () => {
     expect(unpack(zip.subarray(0, zip.length - 1))).toThrow(/^no zip directory at the end of /)
   })
 
+  it('fails when the directory is not as long as the zip says', () => {
+    const zip = twoFiles()
+    const sizeAt = zip.length - DIRECTORY_END_SIZE + 12
+    zip.writeUInt32LE(zip.readUInt32LE(sizeAt) - 1, sizeAt)
+    expect(unpack(zip)).toThrow(
+      `the zip directory of ${zipPath()} does not have the size it states`
+    )
+  })
+
+  it('fails when the directory gives an uncompressed file two sizes', () => {
+    const zip = twoFiles()
+    const UNCOMPRESSED_SIZE_OFFSET = 24
+    zip.writeUInt32LE(1, directoryAt(zip) + UNCOMPRESSED_SIZE_OFFSET)
+    expect(unpack(zip)).toThrow(
+      `manifest.jsonl in ${zipPath()} is uncompressed but states two sizes`
+    )
+  })
+
   it('fails when the directory lists fewer files than it states', () => {
     const zip = twoFiles()
     zip.writeUInt16LE(3, zip.length - DIRECTORY_END_SIZE + 10)

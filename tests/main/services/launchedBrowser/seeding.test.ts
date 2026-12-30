@@ -399,6 +399,16 @@ describe('seedPersonaProfile', () => {
     expect(browser.fromBrowser.destroyed).toBe(true)
   })
 
+  it('says why the browser could not start when no file descriptor is left', async () => {
+    const outOfDescriptors = Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' })
+    const { browser, seeding } = start({ spawnError: outOfDescriptors })
+    await expect(seeding).rejects.toMatchObject({
+      code: 'BROWSER_SPAWN_FAILED',
+      message: 'Google Chrome could not be started: spawn EMFILE'
+    })
+    expect(browser.commands).toEqual([])
+  })
+
   it('fails the store when a cookie goes unanswered, and kills the browser', async () => {
     const { browser, seeding } = start(
       { respond: ({ method }) => (method === 'Storage.setCookies' ? 'silent' : undefined) },

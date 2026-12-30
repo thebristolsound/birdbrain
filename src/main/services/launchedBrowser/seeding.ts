@@ -188,7 +188,7 @@ export async function seedPersonaProfile(
         'BROWSER_SPAWN_FAILED'
       )
     }
-    const [, , , toBrowser, fromBrowser] = child.stdio
+    const [, , , toBrowser, fromBrowser] = child.stdio ?? []
     if (!isWritable(toBrowser) || !isReadable(fromBrowser)) {
       throw codedError(`${label} could not be started: no debugging pipe.`, 'BROWSER_SPAWN_FAILED')
     }

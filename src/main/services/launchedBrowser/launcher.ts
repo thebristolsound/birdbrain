@@ -100,7 +100,8 @@ const RECORDED_UNDER_TAB: ReadonlySet<string> = new Set(['iframe', 'worker', 'se
 
 export interface BrowserChild {
   readonly pid?: number
-  readonly stdio: readonly (Readable | Writable | null | undefined)[]
+  // Node leaves this undefined when the spawn fails because no file descriptor is left.
+  readonly stdio?: readonly (Readable | Writable | null | undefined)[]
   kill: (signal?: NodeJS.Signals) => boolean
   once(
     event: 'exit',
@@ -261,7 +262,8 @@ export async function closeRefused(
 // Closes Birdbrain's ends of the debugging pipe, which port mode does not open. Chrome exits when
 // its pipe closes, and a kill of the spawned process does not reach a browser whose launcher
 // stayed as its parent.
-export function closePipe({ stdio: [, , , toBrowser, fromBrowser] }: BrowserChild): void {
+export function closePipe(child: BrowserChild): void {
+  const [, , , toBrowser, fromBrowser] = child.stdio ?? []
   toBrowser?.destroy()
   fromBrowser?.destroy()
 }
@@ -438,7 +440,7 @@ export async function launchBrowser(
 
   // Kept until the start succeeds, to say why a browser did not open its connection.
   let stderrTail: Buffer | null = Buffer.alloc(0)
-  const [, , stderr, toBrowser, fromBrowser] = child.stdio
+  const [, , stderr, toBrowser, fromBrowser] = child.stdio ?? []
   if (isReadable(stderr)) {
     stderr.on('data', (chunk: Buffer) => {
       if (stderrTail === null) return

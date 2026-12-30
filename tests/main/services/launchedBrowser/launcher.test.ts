@@ -325,6 +325,16 @@ describe('launchBrowser: starting', () => {
     expect(browser.commands).toEqual([])
     expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
   })
+
+  it('says why the browser could not start when no file descriptor is left', async () => {
+    const outOfDescriptors = Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' })
+    const { calls, launching } = start({ options: { spawnError: outOfDescriptors } })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_SPAWN_FAILED')
+    expect((error as Error).message).toBe('Google Chrome could not be started: spawn EMFILE')
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
   it('kills a process that came up without the debugging pipe', async () => {
     const { browser } = fakeBrowser()
     const noPipe = Object.assign(browser, { stdio: [null, null, null, null, null] })

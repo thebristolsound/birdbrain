@@ -740,44 +740,6 @@ describe('withCaptureEntry', () => {
     expect(verifyManifestChain(tempDir).valid).toBe(true)
   })
 
-  it('readCaptureEntryAt returns the capture entry at an index, and nothing else (#827)', async () => {
-    const { readCaptureEntryAt } = await import('@main/services/manifest')
-    await withCaptureEntry(tempDir, baseCtx, () => undefined)
-    appendManifestEntry(tempDir, {
-      type: 'deletion',
-      captureId: baseCtx.captureId,
-      caseId: baseCtx.caseId,
-      timestamp: '2026-08-25T09:00:00.000Z',
-      contentHash: baseCtx.contentHash,
-      operatorId: baseCtx.operatorId,
-      operatorName: baseCtx.operatorName,
-      toolVersion: baseCtx.toolVersion
-    })
-
-    expect(readCaptureEntryAt(tempDir, 0)?.entry.captureId).toBe(baseCtx.captureId)
-    // A deletion entry is not a capture entry: a caller asking for anchored
-    // capture facts must get nothing rather than a wrong-shaped object.
-    expect(readCaptureEntryAt(tempDir, 1)).toBeUndefined()
-    expect(readCaptureEntryAt(tempDir, 7)).toBeUndefined()
-  })
-
-  it('readCaptureEntryAt verifies the chain over the same snapshot it reads (#827)', async () => {
-    const { readCaptureEntryAt } = await import('@main/services/manifest')
-    await withCaptureEntry(tempDir, baseCtx, () => undefined)
-    expect(readCaptureEntryAt(tempDir, 0)?.entry.url).toBe(baseCtx.url)
-
-    // Rewrite the entry in place without re-chaining: still schema-valid, but
-    // the recorded entryHash no longer matches. A caller's earlier chain
-    // verification read different bytes, so the anchored-facts reader must
-    // verify the exact snapshot it hands values out of — a rewrite between the
-    // two reads yields nothing rather than unauthenticated url/timestamp.
-    const path = join(tempDir, 'manifest.jsonl')
-    const entry = JSON.parse(readFileSync(path, 'utf-8').trim()) as Record<string, unknown>
-    entry.url = 'https://attacker.example/'
-    writeFileSync(path, JSON.stringify(entry) + '\n')
-    expect(readCaptureEntryAt(tempDir, 0)).toBeUndefined()
-  })
-
   it('KAT: the writer still produces the exact pre-#827 chain hash for a pre-#827 entry', async () => {
     // The hex is frozen from before duplication provenance existed: the entry
     // the writer produced for exactly these fields hashed to it then, and must

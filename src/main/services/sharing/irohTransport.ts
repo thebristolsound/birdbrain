@@ -3,7 +3,8 @@ import { parseRelayUrl } from '@shared/schemas'
 import { logger } from '@main/services/logger'
 import { updateSettings } from '@main/services/settings'
 import { SharingError } from '@main/services/sharing/errors'
-import { loadOrCreateNodeKey, type KeyCipher } from '@main/services/sharing/nodeKey'
+import type { OsKeyStore } from '@main/services/osKeyStore'
+import { loadOrCreateNodeKey } from '@main/services/sharing/nodeKey'
 import {
   PeerUnreachableError,
   TransportError,
@@ -368,7 +369,7 @@ export class IrohTransport implements Transport {
 
 export interface StartIrohTransportOptions {
   userDataDir: string
-  cipher: KeyCipher | null
+  keyStore: OsKeyStore | null
   // The stored `sharingRelayUrl` setting.
   relayUrl: string
   load?: () => IrohBinding | null
@@ -385,6 +386,6 @@ export async function startIrohTransport(
   if (binding === null) return null
   const relayUrl = parseRelayUrl(options.relayUrl)
   if (relayUrl === null) throw new SharingError('relay-url-invalid')
-  const secretKey = loadOrCreateNodeKey(options.userDataDir, options.cipher)
+  const secretKey = await loadOrCreateNodeKey(options.userDataDir, options.keyStore)
   return IrohTransport.start({ binding, secretKey, relayUrl })
 }

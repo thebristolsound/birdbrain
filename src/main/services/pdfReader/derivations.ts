@@ -137,12 +137,9 @@ async function recordPdf(
       derivation,
       output: output(exhibitId, reading)
     }))
-    const recorded = await recordDerivations(
-      caseId,
-      { exhibitId, contentHash: exhibit.contentHash },
-      made.flatMap(({ output }) => (typeof output === 'string' ? [] : [output])),
-      store
-    )
+    const outputs = made.flatMap(({ output }) => (typeof output === 'string' ? [] : [output]))
+    const { contentHash } = exhibit
+    const [recorded] = await recordDerivations(caseId, [{ exhibitId, contentHash, outputs }], store)
     return made.flatMap(({ derivation, output }) =>
       typeof output === 'string'
         ? [{ derivation, status: 'not-recorded' as const, reason: output }]

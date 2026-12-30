@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createSign, generateKeyPairSync } from 'crypto'
+import { createHash, createSign, generateKeyPairSync } from 'crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -24,6 +24,7 @@ import {
   upsertPin
 } from '@main/services/annotations'
 import { generateReport } from '@main/services/export'
+import { readStoredZip } from '@main/services/zipRead'
 import { initSettings, updateSettings } from '@main/services/settings'
 import {
   getInstallationId,
@@ -74,7 +75,7 @@ describe("another member's annotation rows beside this installation's", () => {
     await initDatabase(':memory:')
     resetInstallationId()
     initInstallationId(tempDir)
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
     caseId = createCase({ name: 'Member layers' }).id
@@ -87,6 +88,9 @@ describe("another member's annotation rows beside this installation's", () => {
       hash: 'h',
       timestamp: '2026-12-18T09:00:00.000Z'
     }).id
+    // The package encloses the page its signed entry records.
+    const page = '<html>Layers</html>'
+    writeFileSync(defaultCaptureStore.artifactPaths(caseId, captureId, 'mhtml').abs, page)
     // The report names this Operator on a Capture whose signed entry is here (#2549).
     appendManifestEntry(join(getStorageRoot(), caseId), {
       type: 'capture',
@@ -94,8 +98,8 @@ describe("another member's annotation rows beside this installation's", () => {
       caseId,
       url: 'https://example.com/layers',
       timestamp: '2026-12-18T09:00:00.000Z',
-      contentHash: 'a'.repeat(64),
-      sizeBytes: 1,
+      contentHash: createHash('sha256').update(page).digest('hex'),
+      sizeBytes: page.length,
       operatorId: getInstallationId(),
       operatorName: 'Test Operator',
       toolVersion: '0.1.0'
@@ -199,11 +203,11 @@ describe("another member's annotation rows beside this installation's", () => {
       .filter((row) => (row as { author: string | null }).author !== null)
 
   async function report() {
-    const outputPath = join(tempDir, 'report.html')
+    const outputPath = join(tempDir, 'package.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         exportClass: 'evidence',
         include: {
           captures: true,
@@ -216,7 +220,7 @@ describe("another member's annotation rows beside this installation's", () => {
       },
       lifecycle
     )
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = readStoredZip(readFileSync(outputPath)).get('report.html')!.toString('utf-8')
     const image = html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)" alt="Exhibit/)
     if (!image) throw new Error('no exhibit image in the report')
     const { data, info } = await sharp(Buffer.from(image[1], 'base64'))

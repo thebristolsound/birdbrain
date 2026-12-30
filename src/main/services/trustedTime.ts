@@ -74,6 +74,12 @@ function chainOf(key: string, author: string): boolean {
 // local stamp is shown ahead of it. When the row names no other member, or the
 // author's chain holds no valid stamp, walk order picks among the other
 // chains, and one that records the hash can still supply a forged token.
+// A Duplicate observed nothing, so its entry does not make its bytes this
+// installation's own Content: a copy of another member's Capture does not hide
+// that Capture's stamp. The copy's own row names no other member, so the copy
+// is not matched to the source's author: where a further member also stamped
+// those bytes, it can show that member's stamp. A copy of this installation's
+// Capture has the source's entry beside it on the local chain.
 // `contentHash` narrows the read to one hash, skipping the walk for own Content.
 function trustedTimeEntries(
   caseDir: string,
@@ -81,7 +87,7 @@ function trustedTimeEntries(
   contentHash?: string
 ): Record<string, unknown>[] {
   const manifest = readManifestSnapshot(caseDir)
-  const own = recordedContentHashes(manifest.entries)
+  const own = recordedContentHashes(manifest.entries.filter((e) => e.method !== 'duplicate'))
   if (contentHash !== undefined && own.has(contentHash)) return manifest.entries
   const verification = sharedCaseVerification(caseDir, manifest)
   if (!verification) return manifest.entries
@@ -124,6 +130,31 @@ function sharedCaseVerification(
         'trustedTime',
         'trustedTime.shared_case_walk_failed',
         { caseId: ident(basename(caseDir)) },
+        err
+      )
+    }
+    return undefined
+  }
+}
+
+// Cases whose own chain could not be read last time, logged once each like `failedWalks`.
+const unreadableChains = new Set<string>()
+
+// Runs a read of one Case's own chain for a pass over every Case. A read that throws is logged
+// against that Case and returns undefined, so the pass goes on to the others. The caller must
+// leave the Case as it was: undefined says nothing about its stamps.
+export function readCaseChain<T>(caseId: string, read: () => T): T | undefined {
+  try {
+    const result = read()
+    unreadableChains.delete(caseId)
+    return result
+  } catch (err) {
+    if (!unreadableChains.has(caseId)) {
+      unreadableChains.add(caseId)
+      logger.error(
+        'trustedTime',
+        'trustedTime.local_chain_unreadable',
+        { caseId: ident(caseId) },
         err
       )
     }
@@ -234,18 +265,28 @@ export function reconcileCaptureTrustedTime(
 // column purely from the manifest, so the timestamp queue survives a lost/corrupt
 // column (#120 AC). Builds a one-pass index per case (O(captures), not
 // O(captures²)) before writing. Non-MHTML captures have no manifest entry and
-// are skipped.
+// are skipped. The worker's start runs this, so a Case whose manifest cannot be
+// read keeps the statuses it has and does not stop the app from opening. A
+// database error still throws.
 export function reconcileAllMirrors(store: CaptureStore = defaultCaptureStore): void {
-  for (const c of caseRepo.listCases()) reconcileCaseMirrors(c.id, store)
+  for (const { id } of caseRepo.listCases()) {
+    const exhibits = listExhibits(id)
+    const index = readCaseChain(id, () => buildTrustedTimeIndex(store.caseDir(id), exhibits))
+    if (index) writeCaseMirrors(id, index)
+  }
 }
 
 // The same refresh for one Case. A sync session runs it after new entries land, because another
-// member's stamp can arrive in a later session than the Capture it stamps (#1811).
+// member's stamp can arrive in a later session than the Capture it stamps (#1811). It throws when
+// the manifest cannot be read.
 export function reconcileCaseMirrors(
   caseId: string,
   store: CaptureStore = defaultCaptureStore
 ): void {
-  const index = buildTrustedTimeIndex(store.caseDir(caseId), listExhibits(caseId))
+  writeCaseMirrors(caseId, buildTrustedTimeIndex(store.caseDir(caseId), listExhibits(caseId)))
+}
+
+function writeCaseMirrors(caseId: string, index: Map<string, TrustedTimeResult>): void {
   for (const cap of captureRepo.listCaptures(caseId)) {
     if (cap.format !== 'mhtml') continue
     captureRepo.setCaptureTrustedTime(cap.id, index.get(cap.hash)?.trustedTime ?? 'none')

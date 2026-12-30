@@ -2747,12 +2747,12 @@ describe('ipcHandlers — export', () => {
 
     // Cancelled dialog → no report generated, and the result reports canceled.
     const canceled = expectOk<{ canceled: boolean; filePath?: string }>(
-      await invoke(IPC_CHANNELS.EXPORT_GENERATE, caseId, { format: 'html' })
+      await invoke(IPC_CHANNELS.EXPORT_GENERATE, caseId, { format: 'zip' })
     )
     expect(canceled).toEqual({ canceled: true })
     expect(generateReport).not.toHaveBeenCalled()
 
-    const target = join(userDataPath, 'report.html')
+    const target = join(userDataPath, 'evidence.zip')
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
     generateReport.mockResolvedValue(undefined)
     const done = expectOk<{ canceled: boolean; filePath?: string }>(
@@ -2947,6 +2947,26 @@ describe('ipcHandlers — a saved copy of an Exhibit (#1194)', () => {
     expect(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, original.abs)).toEqual(forbidden)
     expect(openPath).not.toHaveBeenCalled()
     expect(showItemInFolder).toHaveBeenCalledOnce()
+  })
+})
+
+describe('ipcHandlers — a saved CSV of Selector matches', () => {
+  it('can be revealed and never opened', async () => {
+    const target = join(userDataPath, 'matches.csv')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+    expect(expectOk(await invoke(IPC_CHANNELS.SELECTORS_EXPORT_MATCHES, caseId))).toEqual({
+      exported: true,
+      path: target
+    })
+
+    expectOk(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, target))
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(target)
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, target)).toEqual({
+      ok: false,
+      error: 'Path not permitted',
+      code: 'FORBIDDEN_PATH'
+    })
+    expect(openPath).not.toHaveBeenCalled()
   })
 })
 

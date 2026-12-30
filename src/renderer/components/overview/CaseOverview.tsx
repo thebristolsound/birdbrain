@@ -253,7 +253,8 @@ export function CaseOverview() {
             onAction={goToNotes}
           >
             <CardBody failure={failedRead(['notes', notesRead])} ready={!!notesRead.data}>
-              <QuickNotesBlock caseId={caseId} notes={notes} />
+              {/* The key drops typed text on a move to another Case, where Enter would save it. */}
+              <QuickNotesBlock key={caseId} caseId={caseId} notes={notes} />
             </CardBody>
           </SectionCard>
           {showBanner && lastVisitAt != null ? (

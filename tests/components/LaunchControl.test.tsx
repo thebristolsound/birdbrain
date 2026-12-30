@@ -43,6 +43,7 @@ vi.mock('@renderer/components/captures/PasteUrlsDialog', () => ({
 
 import { LaunchControl } from '@renderer/components/status/LaunchControl'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { takeOpenedHere } from '@renderer/lib/api/session'
 import { useAppStore } from '@renderer/stores/appStore'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -656,6 +657,17 @@ describe("starting the extension's session from the menu", () => {
     const mark = await screen.findByTestId('topbar-capture-session')
     expect(within(mark).getByTestId('topbar-rec').textContent).toBe('Session runningextension▾')
     expect(screen.queryByRole('button', { name: /^Launch browser/ })).toBeNull()
+  })
+
+  // useServerStatus reads this, so that main's pushes for the activation and for the start do not
+  // return an Operator who has left the Case by then.
+  it('counts both the activation and the start as made here', async () => {
+    useAppStore.setState({ connectedToExtension: true })
+    // Its own Case: no push arrives here, so the starts in other tests leave case-1 counted.
+    setup({ caseId: 'case-5' })
+    fireEvent.click(startItem())
+    await waitFor(() => expect(useAppStore.getState().sessionActive).toBe(true))
+    expect([1, 2, 3].map(() => takeOpenedHere('case-5'))).toEqual([true, true, false])
   })
 
   // A session's Captures contact sites, so its start passes the VPN warning (ADR-0032 rule 3).

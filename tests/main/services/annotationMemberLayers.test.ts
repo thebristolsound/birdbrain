@@ -63,7 +63,7 @@ describe("the editor's read of every author's annotations", () => {
     await initDatabase(':memory:')
     resetInstallationId()
     initInstallationId(tempDir)
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     caseId = createCase({ name: 'Shared' }).id
     captureId = insertCapture({
       caseId,

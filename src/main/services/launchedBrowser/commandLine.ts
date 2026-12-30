@@ -153,11 +153,12 @@ export async function switchesRefusal({
 export type KillProcess = (pid: number, signal: NodeJS.Signals) => unknown
 
 /**
- * Kills the browser process a `BROWSER_SWITCHES_ADDED` refusal read. Its command line is read
- * again just before the kill and must still hold every argument of the spawn, the profile folder
- * among them, so a process that took the id since is left alone. Any other refusal carries no id
- * and kills nothing: the process named may not be this browser's. Where `commandLineReader` gives
- * no reader there is no refusal, so nothing is killed there either.
+ * Kills the browser process a refusal names in `browserPid`: `BROWSER_SWITCHES_ADDED`, and port
+ * mode's `BROWSER_PORT_NOT_OURS` for a process that holds the spawn's arguments and no other. Its
+ * command line is read again just before the kill and must still hold every argument of the spawn,
+ * the profile folder among them, so a process that took the id since is left alone. Any other
+ * refusal carries no id and kills nothing: the process named may not be this browser's. Where
+ * `commandLineReader` gives no reader no refusal carries one, so nothing is killed there either.
  */
 export function killRefused(
   refusal: Error,

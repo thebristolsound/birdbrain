@@ -55,8 +55,9 @@ import {
 // names, and before any other command checks with `SystemInfo.getProcessInfo` that the browser
 // process id the listener reports is the id of the process it spawned. The id comes from the
 // listener's own answer, so this catches another browser on the port, not an impostor. Another
-// program can hold the port, and then Chrome runs with no debugging server, so the wait times out;
-// either failure closes the browser.
+// program can hold the port, and then Chrome runs with no debugging server, so the wait times out.
+// Either failure ends the spawned process. A listener whose command line holds every argument of
+// this launch is closed too: the spawned process is a launcher that stayed as its parent.
 
 export const LAUNCHER_TIMEOUTS = {
   connectMs: DEFAULT_COMMAND_TIMEOUT_MS,
@@ -99,7 +100,8 @@ const RECORDED_UNDER_TAB: ReadonlySet<string> = new Set(['iframe', 'worker', 'se
 
 export interface BrowserChild {
   readonly pid?: number
-  readonly stdio: readonly (Readable | Writable | null | undefined)[]
+  // Node leaves this undefined when the spawn fails because no file descriptor is left.
+  readonly stdio?: readonly (Readable | Writable | null | undefined)[]
   kill: (signal?: NodeJS.Signals) => boolean
   once(
     event: 'exit',
@@ -234,15 +236,36 @@ export function within(promise: Promise<unknown>, ms: number): Promise<boolean> 
 // kill of the spawned process leaves the browser running when that process is a launcher that
 // stayed as its parent, so `killBrowser` ends the browser process itself. Chrome for Testing 149
 // can need that when Browser.close reaches it before its first page, in pipe or port mode: it
-// answers, then runs on with no page, and ignores a second one.
+// answers, then runs on with no page, and ignores a second one. Once `signal` aborts,
+// `killBrowser` runs at once instead of after the wait: Electron does not await before-quit.
 export async function closeRefused(
   client: CdpClient,
   processExited: Promise<unknown>,
   closeMs: number,
-  killBrowser: () => void
+  killBrowser: () => void,
+  signal?: AbortSignal
 ): Promise<void> {
-  client.send('Browser.close', {}, { timeoutMs: closeMs }).catch(() => {})
-  if (!(await within(Promise.all([client.disconnected, processExited]), closeMs))) killBrowser()
+  if (signal?.aborted) {
+    killBrowser()
+    return
+  }
+  signal?.addEventListener('abort', killBrowser, { once: true })
+  try {
+    client.send('Browser.close', {}, { timeoutMs: closeMs }).catch(() => {})
+    const ended = await within(Promise.all([client.disconnected, processExited]), closeMs)
+    if (!ended && !signal?.aborted) killBrowser()
+  } finally {
+    signal?.removeEventListener('abort', killBrowser)
+  }
+}
+
+// Closes Birdbrain's ends of the debugging pipe, which port mode does not open. Chrome exits when
+// its pipe closes, and a kill of the spawned process does not reach a browser whose launcher
+// stayed as its parent.
+export function closePipe(child: BrowserChild): void {
+  const [, , , toBrowser, fromBrowser] = child.stdio ?? []
+  toBrowser?.destroy()
+  fromBrowser?.destroy()
 }
 
 export function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
@@ -417,7 +440,7 @@ export async function launchBrowser(
 
   // Kept until the start succeeds, to say why a browser did not open its connection.
   let stderrTail: Buffer | null = Buffer.alloc(0)
-  const [, , stderr, toBrowser, fromBrowser] = child.stdio
+  const [, , stderr, toBrowser, fromBrowser] = child.stdio ?? []
   if (isReadable(stderr)) {
     stderr.on('data', (chunk: Buffer) => {
       if (stderrTail === null) return
@@ -427,11 +450,13 @@ export async function launchBrowser(
   }
 
   let abandoned = false
-  // Kills the process during the start, waits for it to go, and returns the error to throw.
+  // Kills the process and closes its pipe during the start, waits for it to go, and returns the
+  // error to throw.
   async function abandon(error: Error): Promise<Error> {
     abandoned = true
     signal?.removeEventListener('abort', onAbort)
     child.kill('SIGKILL')
+    closePipe(child)
     if (await within(processExited, timeouts.killMs)) await exited
     return error
   }
@@ -492,7 +517,7 @@ export async function launchBrowser(
           if (url === null) {
             throw codedError(
               `${label} could not be confirmed on port ${onPort}: what answered there named no ` +
-                'browser connection on that port, so Birdbrain closed it.',
+                'browser connection on that port, so Birdbrain stopped the launch.',
               'BROWSER_PORT_NOT_OURS'
             )
           }
@@ -550,11 +575,12 @@ export async function launchBrowser(
     })
   }
 
-  // Closes the browser over its switches, and returns the error to throw.
+  // Closes a refused browser, and returns the error to throw.
   async function refuse(refusal: Error): Promise<Error> {
-    await closeRefused(client, processExited, timeouts.closeMs, () => {
+    const killBrowser = (): void => {
       if (readCommandLine) killRefused(refusal, args, readCommandLine, killProcess)
-    })
+    }
+    await closeRefused(client, processExited, timeouts.closeMs, killBrowser, signal)
     return abandon(signal?.aborted ? cancelled() : refusal)
   }
 
@@ -572,27 +598,33 @@ export async function launchBrowser(
     }
     const browserProcess = browserProcessIn(processInfo)
     if (browserProcess === undefined || browserProcess.id !== child.pid) {
+      const unconfirmed = (reason: string, outcome: string, extra?: object): Error =>
+        codedError(
+          `${label} could not be confirmed on port ${port}: ${reason}, so Birdbrain ${outcome}.`,
+          'BROWSER_PORT_NOT_OURS',
+          extra
+        )
+      const reason = why
+        ? `the process check failed (${why})`
+        : browserProcess === undefined
+          ? 'the listener named no browser process'
+          : `the listener is process ${browserProcess.id}, not the browser Birdbrain started ` +
+            `(process ${child.pid})`
       // A launcher can stay as the browser's parent. A process that holds every argument of the
-      // spawn runs on this launch's profile and port, so it is this launch's to close.
-      const refusal = browserProcess && (await checkSwitches())
-      if (refusal && (refusal as { code?: unknown }).code === 'BROWSER_SWITCHES_ADDED') {
-        throw await refuse(refusal)
+      // spawn runs on this launch's profile and port, so it is this launch's to close. With no
+      // reader, a null from checkSwitches means unchecked, not clean.
+      if (browserProcess && readCommandLine) {
+        const refusal = await checkSwitches()
+        if (refusal === null) {
+          throw await refuse(unconfirmed(reason, 'closed it', { browserPid: browserProcess.id }))
+        }
+        if ((refusal as { code?: unknown }).code === 'BROWSER_SWITCHES_ADDED') {
+          throw await refuse(refusal)
+        }
       }
       // Closed from this side only: the browser behind the socket may be another program's.
       client.close()
-      throw await abandon(
-        codedError(
-          `${label} could not be confirmed on port ${port}: ` +
-            (why
-              ? `the process check failed (${why})`
-              : browserProcess === undefined
-                ? 'the listener named no browser process'
-                : `the listener is process ${browserProcess.id}, not the browser Birdbrain ` +
-                  `started (process ${child.pid})`) +
-            ', so Birdbrain closed it.',
-          'BROWSER_PORT_NOT_OURS'
-        )
-      )
+      throw await abandon(unconfirmed(reason, 'stopped the launch'))
     }
   }
 
@@ -634,14 +666,16 @@ export async function launchBrowser(
     return error instanceof Error ? error : new Error(String(error))
   }
 
-  function reportFailure(target: TargetInfo, error: unknown): void {
-    hooks.onTargetSetupFailed?.(target, errorOf(error))
+  // The browser reported the target gone, alone or with the browser, before it answered.
+  function hasGone(error: unknown): boolean {
+    const code = (error as { code?: unknown } | null)?.code
+    return code === 'CDP_SESSION_DETACHED' || code === 'CDP_DISCONNECTED'
   }
 
-  // A target that went, alone or with the browser, before it answered its resume did not fail.
-  function reportUnresumed(target: TargetInfo, error: unknown): void {
-    const code = (error as { code?: unknown } | null)?.code
-    if (code !== 'CDP_SESSION_DETACHED' && code !== 'CDP_DISCONNECTED') reportFailure(target, error)
+  // A target that went before it answered its setup or its resume did not fail: a page can remove
+  // a frame, or stop a worker, moments after making it.
+  function reportFailure(target: TargetInfo, error: unknown): void {
+    if (!hasGone(error)) hooks.onTargetSetupFailed?.(target, errorOf(error))
   }
 
   // The setup is pipelined with the resume, so a target whose Network.enable or auto-attach
@@ -650,9 +684,7 @@ export async function launchBrowser(
   async function reportUnwatched(target: TargetInfo, error: unknown): Promise<void> {
     reportFailure(target, error)
     const { onTargetUnwatched } = hooks
-    if (!onTargetUnwatched) return
-    const code = (error as { code?: unknown } | null)?.code
-    if (code === 'CDP_SESSION_DETACHED' || code === 'CDP_DISCONNECTED') return
+    if (!onTargetUnwatched || hasGone(error)) return
     try {
       const { targetInfos } = await client.send('Target.getTargets', {})
       if (!targetInfos.some(({ targetId }) => targetId === target.targetId)) return
@@ -733,7 +765,7 @@ export async function launchBrowser(
     const recorded = ownerTab !== null ? RECORDED_UNDER_TAB.has(type) : type === 'page'
     if (!recorded) {
       resume(session, targetInfo, waitingForDebugger, false).catch((error) =>
-        reportUnresumed(targetInfo, error)
+        reportFailure(targetInfo, error)
       )
       return
     }
@@ -864,7 +896,7 @@ export async function launchBrowser(
   for (const { session, target } of held.splice(0)) {
     session
       .send('Runtime.runIfWaitingForDebugger', {})
-      .catch((error) => reportUnresumed(target, error))
+      .catch((error) => reportFailure(target, error))
   }
 
   let refreshing = false

@@ -5,7 +5,7 @@ import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 // The preflight is a plain read of case state — how many captures carry RFC
-// 3161 trusted time, and the deleted Captures the Manifest holds entries for —
+// 3161 trusted time, and the deleted Captures its chains hold entries for —
 // rendered as notices above the export button, so it takes the cacheable-read
 // shape rather than a one-shot command.
 export const exportPreflightQueryOptions = (caseId: string, captureIds?: string[]) =>

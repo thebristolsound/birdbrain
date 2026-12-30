@@ -4,13 +4,15 @@ import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
 import sharp from 'sharp'
-import type { AnnotationShape, ExportOptions } from '@shared/types'
+import type { AnnotationShape, Exhibit, ExportOptions } from '@shared/types'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { readRow } from '@main/services/db/workingRowRepo'
 import { ensureCaseDir, getStorageRoot, initStorage } from '@main/services/storage'
 import { initManifest } from '@main/services/manifest'
+import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
+import { getExhibit } from '@main/services/db/exhibitRepo'
 import { createCaptureLifecycle, ingestMhtmlCapture } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { saveAnnotations, upsertPin } from '@main/services/annotations'
@@ -60,7 +62,7 @@ export async function annotatedCase() {
   await initDatabase(':memory:')
   resetInstallationId()
   initInstallationId(tempDir)
-  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
   initSettings(tempDir)
   updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
   let caseId = createCase({ name: 'Annotated' }).id
@@ -100,6 +102,44 @@ export async function annotatedCase() {
     return capture.id
   }
 
+  /** Uploads an image and commits it as an Exhibit, as the Data screen does. */
+  async function addImage(name: string, bytes: Buffer): Promise<Exhibit> {
+    const dir = mkdtempSync(join(tempDir, 'upload-'))
+    writeFileSync(join(dir, name), bytes)
+    const [row] = await uploadToStaging(caseId, [join(dir, name)])
+    const [outcome] = (await commitStagedFiles(caseId, [row.id])).outcomes
+    if (outcome.status !== 'committed') throw new Error(`not committed: ${outcome.status}`)
+    const exhibit = getExhibit(outcome.exhibitId)!
+    if (exhibit.kind !== 'image') throw new Error(`${name} was committed as ${exhibit.kind}`)
+    return exhibit
+  }
+
+  /**
+   * A layer on an image as sync or an archive leaves it: a member's, signed by them, or, for a null
+   * `author`, one with none.
+   */
+  function receiveOnImage(
+    exhibitId: string,
+    author: string | null,
+    shapes: readonly unknown[] | string,
+    drawnOn: { width: number; height: number } = { width: SIZE, height: SIZE }
+  ): void {
+    getDb()
+      .prepare(
+        `INSERT INTO exhibit_annotations (exhibit_id, schema_version, shapes_json, image_width,
+           image_height, updated_at, updated_by, author_installation_id)
+         VALUES (?, 1, ?, ?, ?, '2026-12-17T10:00:00.000Z', NULL, ?)`
+      )
+      .run(
+        exhibitId,
+        typeof shapes === 'string' ? shapes : JSON.stringify(shapes),
+        drawnOn.width,
+        drawnOn.height,
+        author
+      )
+    if (author !== null) signAs('exhibit_annotations', { exhibit_id: exhibitId }, author, 10)
+  }
+
   /** Puts these people on the Case roster: the first is the Owner, who added the rest in order. */
   function roster(all: ReadonlyArray<{ id: string; name: string }>): void {
     for (const [index, { id, name }] of all.entries()) {
@@ -126,7 +166,7 @@ export async function annotatedCase() {
 
   // Signs a row as `author` signs it on its own copy.
   function signAs(
-    table: 'annotations' | 'annotation_pins' | 'notes',
+    table: 'annotations' | 'annotation_pins' | 'exhibit_annotations' | 'notes',
     key: Record<string, string>,
     author: string,
     version: number
@@ -144,7 +184,8 @@ export async function annotatedCase() {
     const signature = createSign('sha256')
       .update(digest)
       .sign((keys.get(author) ?? newPair()).privateKey, 'base64')
-    const where = table === 'annotations' ? 'capture_id = @capture_id' : 'id = @id'
+    const [column] = Object.keys(key)
+    const where = `${column} = @${column}`
     getDb()
       .prepare(
         `UPDATE ${table} SET version = @version, row_signature = @signature
@@ -281,12 +322,11 @@ export async function annotatedCase() {
   }
 
   async function exportAs(options: Partial<ExportOptions> = {}): Promise<string> {
-    const format = options.format ?? 'html'
-    const outputPath = join(tempDir, `export-${++exported}.${format}`)
+    const outputPath = join(tempDir, `export-${++exported}.zip`)
     await generateReport(
       caseId,
       {
-        format,
+        format: 'zip',
         exportClass: 'evidence',
         include: {
           captures: true,
@@ -305,7 +345,7 @@ export async function annotatedCase() {
 
   /** Exports a zip, unpacks it, and has Package Verification read it. */
   async function exportZip(options: Partial<ExportOptions> = {}) {
-    const outputPath = await exportAs({ ...options, format: 'zip' })
+    const outputPath = await exportAs(options)
     const zip = readStoredZip(readFileSync(outputPath))
     const dir = `${outputPath}-unpacked`
     for (const [name, bytes] of zip) {
@@ -338,7 +378,7 @@ export async function annotatedCase() {
       resetSigningKey()
       if (as) writeFileSync(join(other, 'installation-id'), as)
       initInstallationId(other)
-      initSigningKey(other, { confirmUnprotectedKey: () => true })
+      await initSigningKey(other, { confirmUnprotectedKey: () => true })
     }
     if (alone) {
       closeDatabase()
@@ -363,6 +403,8 @@ export async function annotatedCase() {
     screenshot,
     screenshotHash: createHash('sha256').update(screenshot).digest('hex'),
     addCapture,
+    addImage,
+    receiveOnImage,
     deleteCapture: (captureId: string) => lifecycle.delete(captureId),
     share,
     roster,
@@ -377,7 +419,9 @@ export async function annotatedCase() {
     save,
     exportAs,
     exportHtml: async (options: Partial<ExportOptions> = {}) =>
-      readFileSync(await exportAs({ ...options, format: 'html' }), 'utf-8'),
+      readStoredZip(readFileSync(await exportAs(options)))
+        .get('report.html')!
+        .toString('utf-8'),
     exportZip,
     arrive,
     // Adds each Capture's anchored thumbnail, as the app does when it starts.

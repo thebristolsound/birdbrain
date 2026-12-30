@@ -276,7 +276,7 @@ describe('caseArchive export', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -717,7 +717,7 @@ describe('caseArchive inspect', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -946,7 +946,7 @@ describe('caseArchive import', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -1408,6 +1408,93 @@ describe('caseArchive import', () => {
     expect(getDb().prepare('SELECT id FROM deleted_captures').all()).toEqual([
       { id: mhtmlCaptureId }
     ])
+  })
+
+  // Settings > Database deletes a Capture's row and leaves its Exhibit, so the Capture's id is free
+  // among Captures and taken among Exhibits. An archive from before schema 6 names it as a Capture
+  // only, and carries no Exhibit whose own clash would rename it.
+  describe("an archive from before Exhibits, once a Capture's row was deleted", () => {
+    const withoutExhibitRows = (path: string, drop: Record<string, unknown> = {}): void => {
+      // JSON leaves an undefined value out, so the archive has no such list.
+      rewriteDataJson(path, (data) => ({ ...data, exhibits: undefined, ...drop }))
+      rewritePackageJson(path, (header) => ({ ...header, schemaVersion: 5 }))
+    }
+    const deleteFromDatabaseView = (): void => {
+      expect(deleteRow('captures', { id: mhtmlCaptureId })).toBe(true)
+      expect(getExhibit(mhtmlCaptureId)?.caseId).toBe(caseId)
+    }
+
+    it.each([
+      ['with', {}, 1],
+      ['without', { captureTags: [] }, 0]
+    ])(
+      'gives each Capture %s a tag an Exhibit of its own Case',
+      async (_tagged, drop, tagCount) => {
+        withoutExhibitRows(archivePath, drop)
+        deleteFromDatabaseView()
+
+        const { newCaseId } = await importCaseArchive(archivePath)
+
+        const captures = listCaptures(newCaseId)
+        expect(captures).toHaveLength(2)
+        const exhibits = listExhibits(newCaseId)
+        expect(exhibits.map((e) => e.id).sort()).toEqual(captures.map((c) => c.id).sort())
+        expect(exhibits.map((e) => e.exhibitNumber).sort()).toEqual([1, 2])
+        expect(getExhibit(mhtmlCaptureId)?.caseId).toBe(caseId)
+
+        const imported = captures.find((c) => c.url === taggedCaptureUrl)!
+        expect(imported.id).not.toBe(mhtmlCaptureId)
+        expect(getTagsForCapture(imported.id)).toHaveLength(tagCount)
+        expect(await verifyCapture(imported.id)).toMatchObject({ status: 'verified' })
+
+        // The rename is in the id map that the signed import entry names by digest.
+        const caseDir = join(getStorageRoot(), newCaseId)
+        const idMap = JSON.parse(readFileSync(join(caseDir, 'import-id-map.json'), 'utf-8'))
+        expect(idMap.remapped[mhtmlCaptureId]).toBe(imported.id)
+        const manifest = readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8')
+        expect(readEntries(manifest).at(-1)).toMatchObject({
+          type: 'import',
+          idMapSha256: createHash('sha256').update(canonicalStringify(idMap)).digest('hex')
+        })
+      }
+    )
+
+    it('names no Capture of the second import in the Notes of the first', async () => {
+      createNote({
+        caseId,
+        title: 'Anchored',
+        anchor: JSON.stringify({ kind: 'capture', captureId: mhtmlCaptureId })
+      })
+      withoutExhibitRows(archivePath, { captureTags: [] })
+      deleteFromDatabaseView()
+      const laterPath = join(tempDir, 'after-deletion.birdbrain')
+      await exportCaseArchive(caseId, laterPath)
+      closeDatabase()
+      await initDatabase(':memory:')
+
+      const first = await importCaseArchive(laterPath)
+      const second = await importCaseArchive(archivePath)
+
+      const titled = (title: string) => listNotes(first.newCaseId).find((n) => n.title === title)!
+      const { captureId } = titled('Anchored').anchor!
+      expect(captureId).toBe(mhtmlCaptureId)
+      expect(getCapture(mhtmlCaptureId)).toBeUndefined()
+      expect(getExhibit(mhtmlCaptureId)?.caseId).toBe(first.newCaseId)
+      expect(referencesForNote(titled('Mentions').id)[0]).toMatchObject({
+        targetType: 'capture',
+        targetId: mhtmlCaptureId,
+        resolved: false
+      })
+      expect(
+        listExhibits(second.newCaseId)
+          .map((e) => e.id)
+          .sort()
+      ).toEqual(
+        listCaptures(second.newCaseId)
+          .map((c) => c.id)
+          .sort()
+      )
+    })
   })
 
   // Acceptance audit on #1877: a release at schema v40 inserts a note's link under the key v41
@@ -2060,8 +2147,8 @@ describe('caseArchive import', () => {
     })
   })
 
-  // A Capture whose id another Case holds in `exhibits` gets no row there of its own, which a
-  // Capture moved between Cases in Settings > Database leads to.
+  // The Capture's id is free among Captures and taken among Exhibits, so the import gives the
+  // Capture a new one.
   it('restores the layer and pin of a Capture whose Exhibit row another Case holds', async () => {
     const exhibit = getDb().prepare('SELECT * FROM exhibits WHERE id = ?').get(mhtmlCaptureId)
     deleteCase(caseId)
@@ -2081,7 +2168,8 @@ describe('caseArchive import', () => {
     const { newCaseId } = await importCaseArchive(archivePath)
 
     const capture = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
-    expect(capture.id).toBe(mhtmlCaptureId)
+    expect(capture.id).not.toBe(mhtmlCaptureId)
+    expect(getExhibit(capture.id)?.caseId).toBe(newCaseId)
     expect(getAnnotations(capture.id)).toMatchObject({
       annotations: { imageWidth: 100 },
       pins: [{ body: 'Pin body' }]
@@ -2800,7 +2888,7 @@ describe('caseArchive Derived Files (#1813)', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -3628,7 +3716,7 @@ describe("an import's id map holds only its own renames", () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
   })
@@ -4479,7 +4567,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
   })

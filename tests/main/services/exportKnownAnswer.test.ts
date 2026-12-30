@@ -43,12 +43,10 @@ import { seedUnanchoredDerivedFile } from '../../helpers/mixedKindCase'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 
 // The known answers of `generateReport` (ADR-0004, ADR-0014): two fixed Cases, exported as
-// thirteen packages and one standalone HTML report, with every byte of every output pinned in
+// fifteen packages, with every byte of every output pinned in
 // tests/fixtures/export-known-answer/answers.json. A change that alters any member of any
 // package, the order of the members, or the Package Hash fails here and names the member.
-// The standalone report is pinned once, with Captures, screenshots, the audit trail and notes
-// on and annotations not burned. A standalone report with other options is not pinned; each
-// Evidence Package pins its own `report.html` member under the options it was exported with.
+// Each Evidence Package pins its own `report.html` member under the options it was exported with.
 // The Case Archive and the single-Capture PDF are other exports, written by other code, and
 // are not pinned here.
 //
@@ -56,9 +54,10 @@ import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 // zip, the Package Hash the `export` Manifest Entry signs, and what Package Verification
 // says of the unpacked zip: its outcome, and every check it ran with the status it ended in.
 //
-// One Case is written through the app's own writers and three shared test helpers. Eleven
-// answers export it, one of them with a Redaction on one Capture, and two more export the copy an
-// archive import makes of it, whose rows the import renamed. The other is a Shared Case whose two chains this file writes by hand,
+// One Case is written through the app's own writers and three shared test helpers. Twelve
+// answers export it, one of them with a Redaction on one Capture and two with a Redaction on an
+// image added to it, and two more export the copy an archive import makes of it, whose rows the
+// import renamed. The other is a Shared Case whose two chains this file writes by hand,
 // and one answer exports that. What the helpers write is part of each answer that encloses
 // or reports it: `seedEngineCapture` with the `ENGINE_FILES` and `ENGINE_CAPTURE_ID` of
 // tests/helpers/captureEnginePackage.ts, `seedUnanchoredDerivedFile` and
@@ -88,10 +87,11 @@ import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 //
 // Not covered: burned annotations and thumbnails made at export or ingest, because sharp's
 // encoded bytes differ between the system build some machines test with and the prebuilt
-// one CI uses (docs/agents/testing.md, "sharp under Electron on Linux"). Four answers pass
+// one CI uses (docs/agents/testing.md, "sharp under Electron on Linux"). Six answers pass
 // `annotations: 'burned'`, and nothing is burned in them. The three for the Export dialog's
 // selections export a Case that holds no annotation, and the one that holds a Redaction is exported
-// without screenshots.
+// without screenshots. Nor is anything burned in the two that hold an image with a Redaction: an
+// Evidence Package keeps the image, and the picture of the other is one no library can read.
 
 const ids = vi.hoisted(() => {
   let scope = 0
@@ -177,22 +177,15 @@ interface PackageAnswer {
   members: string[]
 }
 
-interface FileAnswer {
-  sha256: string
-  bytes: number
-}
-
-type Answer = PackageAnswer | FileAnswer
-
-const pinned: Record<string, Answer> = existsSync(ANSWERS_PATH)
-  ? (JSON.parse(readFileSync(ANSWERS_PATH, 'utf-8')) as Record<string, Answer>)
+const pinned: Record<string, PackageAnswer> = existsSync(ANSWERS_PATH)
+  ? (JSON.parse(readFileSync(ANSWERS_PATH, 'utf-8')) as Record<string, PackageAnswer>)
   : {}
-const produced: Record<string, Answer> = {}
+const produced: Record<string, PackageAnswer> = {}
 /** The index and the export entry of every Evidence Package this run exported. */
 const signedLists: Array<{ index: Buffer; entry: Buffer; packageHash: string }> = []
 
 /** Compares one output with its pinned answer, or records it when updating. */
-function expectKnownAnswer(name: string, answer: Answer): void {
+function expectKnownAnswer(name: string, answer: PackageAnswer): void {
   produced[name] = answer
   if (UPDATE) return
   // An answer the file does not hold is a failure, never a pass.
@@ -757,21 +750,6 @@ describe.skipIf(sep !== '/')('export known answers', () => {
     expectKnownAnswer('working-copy-minimal', answer)
   })
 
-  it('pins a standalone HTML report', async () => {
-    const { caseId } = await seedLocalCase()
-    ids.scope(0x7000)
-    at('2026-11-04T15:00:00.000Z')
-    const outputPath = join(tempDir, 'report.html')
-    await generateReport(
-      caseId,
-      { format: 'html', include: include(), exportClass: 'evidence', outputPath },
-      lifecycle
-    )
-
-    const bytes = readFileSync(outputPath)
-    expectKnownAnswer('report-html', { sha256: sha256(bytes), bytes: bytes.length })
-  })
-
   it('pins a Shared Case package with an exclude entry', async () => {
     const { caseId, peerDocument } = seedSharedCase()
     const { answer, zip } = await exportZip(caseId, {
@@ -940,6 +918,69 @@ describe.skipIf(sep !== '/')('export known answers', () => {
     expectKnownAnswer('working-copy-redacted-page', answer)
   })
 
+  // An image Exhibit whose Derived File has a name no version of the app gives one, and which
+  // starts as a BMP file and is none.
+  async function seedImage(redacted: boolean): Promise<{ caseId: string; image: Exhibit }> {
+    const { caseId } = await seedLocalCase()
+    ids.scope(0x5000)
+    at('2026-11-02T10:00:00.000Z')
+    const source = join(tempDir, 'uploads', 'street.bmp')
+    writeFileSync(source, 'BM known-answer image')
+    const [row] = await uploadToStaging(caseId, [source])
+    await commitStagedFiles(caseId, [row.id])
+    const image = listExhibits(caseId).find(({ kind }) => kind === 'image')!
+    anchorDerivedFile({
+      caseId,
+      parentExhibitId: image.id,
+      parentContentHash: image.contentHash,
+      derivation: 'known-answer',
+      outputPath: `${caseId}/images/${image.id}_known.json`,
+      timestamp: '2026-11-02T10:01:00.000Z'
+    })
+    if (redacted) {
+      getDb()
+        .prepare(
+          `INSERT INTO exhibit_annotations (exhibit_id, schema_version, shapes_json, image_width,
+             image_height, updated_at) VALUES (?, 1, ?, 100, 100, '2026-11-02T10:02:00.000Z')`
+        )
+        .run(
+          image.id,
+          JSON.stringify([{ kind: 'redact', id: 'r', x: 1, y: 1, w: 9, h: 9, mode: 'solid' }])
+        )
+    }
+    return { caseId, image }
+  }
+
+  // One answer for both: a Redaction on an image changes nothing in an Evidence Package (#1195).
+  it.each([
+    ['with no Redaction', false],
+    ['with a Redaction', true]
+  ])('pins an Evidence Package that holds an image %s', async (_, redacted) => {
+    const { caseId, image } = await seedImage(redacted)
+    const { answer, zip } = await exportZip(caseId, {
+      exportClass: 'evidence',
+      include: dialogInclude()
+    })
+
+    expect(zip.get(`images/${image.id}.bmp`)?.toString()).toBe('BM known-answer image')
+    expect(zip.has(`images/${image.id}_known.json`)).toBe(true)
+    expect(answer.verification.outcome).toBe('verified')
+    expectKnownAnswer('evidence-image', answer)
+  })
+
+  it('pins a Working Copy that leaves out an image whose Redaction cannot be drawn', async () => {
+    const { caseId, image } = await seedImage(true)
+    const { answer, zip } = await exportZip(caseId, {
+      exportClass: 'working-copy',
+      include: dialogInclude({ auditTrail: false }),
+      undrawnAccepted: [{ captureId: image.id, redaction: true }]
+    })
+
+    expect(names(zip, 'images')).toEqual([])
+    expect(answer.verification.outcome).toBe('not-verifiable')
+    expectKnownAnswer('working-copy-redacted-image', answer)
+  })
+
   // The jq recipe of verify.sh and VERIFY.md writes the bytes the Package Hash is taken over. A
   // test of its own, so that a machine without jq reports it as skipped and not as passed.
   it.skipIf(!HAS_JQ)('recomputes the Package Hash of every Evidence Package with jq', () => {
@@ -950,7 +991,9 @@ describe.skipIf(sep !== '/')('export known answers', () => {
         : []
     )
     expect(answered.length).toBeGreaterThan(0)
-    expect(signedLists.map(({ packageHash }) => packageHash).sort()).toEqual(answered.sort())
+    // Two exports share the answer for an image.
+    const hashes = new Set(signedLists.map(({ packageHash }) => packageHash))
+    expect([...hashes].sort()).toEqual(answered.sort())
     for (const { index, entry, packageHash } of signedLists) {
       writeFileSync(join(tempDir, PACKAGE_ROOT_FILES.evidenceIndex), index)
       writeFileSync(join(tempDir, PACKAGE_ROOT_FILES.exportEntry), entry)

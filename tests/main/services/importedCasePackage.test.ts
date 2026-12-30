@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
-import { createHash, createSign, generateKeyPairSync } from 'crypto'
+import { createHash, createSign, generateKeyPairSync, randomUUID } from 'crypto'
 import {
   cpSync,
   existsSync,
@@ -18,6 +18,7 @@ import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { listCaptures } from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
+import { deleteRow } from '@main/services/db/dbAdmin'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { createNote } from '@main/services/db/noteRepo'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
@@ -26,7 +27,9 @@ import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import {
   createCaptureLifecycle,
   ingestMhtmlCapture,
-  type CaptureLifecycle
+  type CaptureLifecycle,
+  type CompanionAdmissionRequest,
+  type LaunchedAdmissionRequest
 } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { generateReport, UnconfirmedSelection } from '@main/services/export'
@@ -49,7 +52,7 @@ import {
   DEMO_CASE_OPERATOR_NAME,
   IMPORT_ID_MAP_FILENAME
 } from '@shared/constants'
-import { WORKING_COPY_MARKER_FILENAME } from '@shared/schemas'
+import { CaptureInventorySchema, WORKING_COPY_MARKER_FILENAME } from '@shared/schemas'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
   PACKAGE_ROOT_FILES,
@@ -61,10 +64,15 @@ import {
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { HAS_JQ } from '../../helpers/jq'
 import { companionRequest } from '../../helpers/companionAdmission'
+import { LAUNCHED_INVENTORY } from '../../helpers/launchedBrowser'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
-import { downgradeToVersion10, downgradeToVersion11 } from '../../helpers/archiveDerivedFiles'
+import {
+  downgradeToVersion10,
+  downgradeToVersion11,
+  rewriteArchive
+} from '../../helpers/archiveDerivedFiles'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
 // sessions share the cores, and a timeout here turns a local preflight into a false fail.
@@ -95,6 +103,37 @@ vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
 })
 
 const RUNS = HAS_OPENSSL && HAS_JQ
+
+// What the launched browser's engine hands the Capture Lifecycle for one click, with every file. The
+// bytes are invented, because admission parses none of them.
+function launchedRequest(caseId: string): LaunchedAdmissionRequest {
+  return {
+    route: 'launched',
+    caseId,
+    url: 'https://example.com/launched',
+    title: 'Launched page',
+    timestamp: '2026-12-30T10:00:00.000Z',
+    captureId: randomUUID(),
+    mhtml: Buffer.from('MIME-Version: 1.0\r\n\r\nlaunched page'),
+    screenshot: Buffer.from('launched screenshot bytes'),
+    textContent: 'launched text',
+    httpStatus: 200,
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/159.0.0.0',
+    browser: {
+      product: 'Chrome',
+      version: '159.0.0.0',
+      family: 'chrome-for-testing',
+      connection: 'pipe'
+    },
+    inventory: CaptureInventorySchema.parse({
+      ...LAUNCHED_INVENTORY,
+      mhtml: { present: true, pinnedImages: 0, pinnedImagesNotLoaded: 0 }
+    }),
+    transactionRecord: Buffer.from('launched warc.gz bytes'),
+    boundTlsAbsent: 'not-reported',
+    pdf: Buffer.from('%PDF-1.7 launched bytes')
+  }
+}
 
 const FIXTURE = resolve(__dirname, '../../../resources', DEMO_CASE_ARCHIVE_FILENAME)
 
@@ -184,7 +223,7 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
     await initDatabase(':memory:')
     initStorage(join(dir, 'captures'))
     resetSigningKey()
-    initSigningKey(dir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(dir, { confirmUnprotectedKey: () => true })
     resetInstallationId()
     initInstallationId(dir)
     initSettings(dir)
@@ -754,6 +793,34 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
       expect(text.includes(remapped.rowExhibitId), path).toBe(false)
     }
   })
+
+  // Settings > Database leaves the Exhibit of the Capture it deletes, and an archive from before
+  // schema 6 carries no Exhibits, so the clash shows only among the Exhibits held here.
+  it.skipIf(!RUNS)(
+    'passes both verifiers when an archive with no Exhibits brings back a deleted Capture',
+    async () => {
+      const first = await importFromAnotherInstallation()
+      const [held] = listCaptures(first.caseId)
+      expect(deleteRow('captures', { id: held.id })).toBe(true)
+      const archive = join(tempDir, 'source.birdbrain')
+      rewriteArchive(archive, (entries, header) => {
+        const data = JSON.parse(entries.get('data.json')!.toString())
+        delete data.exhibits
+        entries.set('data.json', Buffer.from(JSON.stringify(data)))
+        header.schemaVersion = 5
+      })
+
+      const { newCaseId } = await importCaseArchive(archive)
+
+      const dir = await exportPackage(newCaseId, 'brought-back')
+      expectInAppPass(dir)
+      const run = runVerifyScript(dir)
+      expect(run.status, run.output).toBe(0)
+      expect(run.output).toContain('verify.sh: PASS')
+      // Known answer: the package names the Capture by the id its chain signed.
+      expect(packageFiles(dir).has(capturePagePath(held.id))).toBe(true)
+    }
+  )
 
   // #1472: report.html and certification.html read each renamed row's entry
   // signature under the id its chain carries, so the renamed Case's package
@@ -1332,44 +1399,81 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
     }
   )
 
-  // #2380: the import gives the Capture's row an id no signed entry carries, and a Duplicate made
-  // after it names its source by that row id.
-  it.skipIf(!RUNS)('words an imported companion Capture and a Duplicate of it', async () => {
-    const source = createCase({ name: 'Companion', description: 'imported onto itself' })
+  // A Case that holds one Capture, archived and imported beside itself, so the import gives the
+  // Capture's row an id no signed entry carries. A Duplicate made after it names its source by that
+  // row id.
+  async function importedDuplicate(
+    name: string,
+    requestFor: (caseId: string) => CompanionAdmissionRequest | LaunchedAdmissionRequest
+  ): Promise<{ caseId: string; sourceId: string }> {
+    const source = createCase({ name, description: 'imported onto itself' })
     ensureCaseDir(source.id)
     initManifest(join(getStorageRoot(), source.id))
-    const admitted = await lifecycle.admit(companionRequest(source.id))
+    const admitted = await lifecycle.admit(requestFor(source.id))
     if (!admitted.ok) throw new Error(JSON.stringify(admitted))
-    const archive = join(tempDir, 'companion.birdbrain')
+    const archive = join(tempDir, `${name}.birdbrain`)
     await exportCaseArchive(source.id, archive)
     const { newCaseId } = await importCaseArchive(archive)
     const [imported] = listCaptures(newCaseId)
     expect(imported.id).not.toBe(admitted.capture.id)
     expect((await lifecycle.duplicate(imported.id)).status).toBe('duplicated')
+    return { caseId: newCaseId, sourceId: imported.id }
+  }
 
-    const dir = await exportPackage(newCaseId, 'imported-companion')
-    const read = (from: string, name: string): string =>
-      readFileSync(join(from, name), 'utf-8').replace(/\s+/g, ' ')
+  // With the source deleted, no row of the Case leads from its row id to its entry.
+  async function deleteSource(caseId: string, sourceId: string): Promise<void> {
+    await lifecycle.delete(sourceId)
+    expect(listCaptures(caseId)).toHaveLength(1)
+  }
+
+  // A package document on one read of line-wrapped prose.
+  const readFolded = (dir: string, name: string): string =>
+    readFileSync(join(dir, name), 'utf-8').replace(/\s+/g, ' ')
+
+  const countInReport = (dir: string, texts: string[]): number[] =>
+    texts.map((text) => readFolded(dir, PACKAGE_ROOT_FILES.report).split(text).length - 1)
+
+  // #2380
+  it.skipIf(!RUNS)('words an imported companion Capture and a Duplicate of it', async () => {
+    const { caseId, sourceId } = await importedDuplicate('Companion', companionRequest)
+    const dir = await exportPackage(caseId, 'imported-companion')
     expectInAppPass(dir)
-    expect(read(dir, PACKAGE_ROOT_FILES.verifyRunbook)).toContain('has `method: "companion"`')
+    expect(readFolded(dir, PACKAGE_ROOT_FILES.verifyRunbook)).toContain('has `method: "companion"`')
     for (const name of [PACKAGE_ROOT_FILES.report, PACKAGE_ROOT_FILES.certification]) {
-      expect(read(dir, name)).toContain('The method companion names a capture taken through')
+      expect(readFolded(dir, name)).toContain('The method companion names a capture taken through')
     }
-    const wording = (from: string): number[] =>
-      [
-        'taken through the Companion, so no image was pinned',
-        'printed after the other files were taken',
-        'no network recording ran, because the page had loaded',
-        'offered as a set of sources and pinned',
-        'printed after network collection stopped',
-        'the network recording did not cover this page'
-      ].map((text) => read(from, PACKAGE_ROOT_FILES.report).split(text).length - 1)
-    expect(wording(dir)).toEqual([2, 2, 2, 0, 0, 0])
+    const texts = [
+      'taken through the Companion, so no image was pinned',
+      'printed after the other files were taken',
+      'no network recording ran, because the page had loaded',
+      'offered as a set of sources and pinned',
+      'printed after network collection stopped',
+      'the network recording did not cover this page'
+    ]
+    expect(countInReport(dir, texts)).toEqual([2, 2, 2, 0, 0, 0])
 
-    // With the source deleted, no row of the Case leads from its row id to its entry.
-    await lifecycle.delete(imported.id)
-    expect(listCaptures(newCaseId)).toHaveLength(1)
-    const alone = await exportPackage(newCaseId, 'companion-duplicate-alone')
-    expect(wording(alone)).toEqual([1, 1, 1, 0, 0, 0])
+    await deleteSource(caseId, sourceId)
+    const alone = await exportPackage(caseId, 'companion-duplicate-alone')
+    expect(countInReport(alone, texts)).toEqual([1, 1, 1, 0, 0, 0])
+  })
+
+  it.skipIf(!RUNS)('words an imported launched Capture and a Duplicate of it', async () => {
+    const { caseId, sourceId } = await importedDuplicate('Launched', launchedRequest)
+    const dir = await exportPackage(caseId, 'imported-launched')
+    expectInAppPass(dir)
+    const texts = [
+      'taken in a browser Birdbrain launched, so no image was pinned',
+      'every body the launched browser returned as text',
+      'printed after network collection stopped',
+      'offered as a set of sources and pinned',
+      'or had not arrived when the capture engine stopped waiting for it',
+      'the report does not say whether Image Source Pinning ran'
+    ]
+    expect(countInReport(dir, texts)).toEqual([2, 2, 2, 0, 0, 0])
+
+    await deleteSource(caseId, sourceId)
+    const alone = await exportPackage(caseId, 'launched-duplicate-alone')
+    expectInAppPass(alone)
+    expect(countInReport(alone, texts)).toEqual([1, 1, 1, 0, 0, 0])
   })
 })

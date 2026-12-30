@@ -29,6 +29,7 @@ import { initManifest } from '@main/services/manifest'
 import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { generateReport } from '@main/services/export'
+import { readStoredZip } from '@main/services/zipRead'
 import { initSettings, updateSettings } from '@main/services/settings'
 import {
   getInstallationId,
@@ -442,9 +443,9 @@ describe('shared case members (#1510)', () => {
       const captureLifecycle = {
         selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
       }
-      const outputPath = join(tempDir, 'report.html')
+      const outputPath = join(tempDir, 'package.zip')
       const options: ExportOptions = {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -457,7 +458,7 @@ describe('shared case members (#1510)', () => {
       }
       const { createCaptureLifecycle } = await import('@main/services/captureLifecycle')
       await generateReport(caseId, options, createCaptureLifecycle(captureLifecycle))
-      return readFileSync(outputPath, 'utf-8')
+      return readStoredZip(readFileSync(outputPath)).get('report.html')!.toString('utf-8')
     }
 
     beforeEach(async () => {

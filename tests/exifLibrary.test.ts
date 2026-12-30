@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { EXIF_READER_VERSION } from '../src/packages/image-exif/types'
 
 const REPO = join(__dirname, '..')
 const read = (path: string): string => readFileSync(join(REPO, path), 'utf8')
@@ -18,6 +19,14 @@ describe('the EXIF library', () => {
       /^ {6}exif-reader:\n {8}specifier: (\S+)\n {8}version: (\S+)/m
     )
     expect(importer?.slice(1)).toEqual(['2.0.3', '2.0.3'])
+  })
+
+  // A signed `derivation` entry says which version read the image.
+  it('is the version its package states in signed entries', () => {
+    const installed = JSON.parse(read('node_modules/exif-reader/package.json')) as {
+      version: string
+    }
+    expect(installed.version).toBe(EXIF_READER_VERSION)
   })
 
   it("is left out of Dependabot's grouped npm update", () => {

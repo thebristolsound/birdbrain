@@ -12,6 +12,7 @@ import {
   readPooledReport,
   uploadToStaging
 } from '@main/services/staging'
+import { recordExifDerivations } from '@main/services/exifReader/derivations'
 import type { ExifReader } from '@main/services/exifReader/processClient'
 import { readStoredExif } from '@main/services/exifReader/storedExif'
 import { recordPdfDerivations } from '@main/services/pdfReader/derivations'
@@ -108,7 +109,8 @@ export function exhibitHandlers({
       const { outcomes } = await commitStagedFiles(caseId, validateIds(stagingIds), {
         enqueueTimestamp: enqueueExhibitTimestamp
       })
-      return { outcomes: await recordPdfDerivations(caseId, outcomes, pdfReader) }
+      const withPdfs = await recordPdfDerivations(caseId, outcomes, pdfReader)
+      return { outcomes: await recordExifDerivations(caseId, withPdfs, exifReader) }
     },
     'staging:discard': (_, caseId, stagingIds) =>
       discardStagedFiles(caseId, validateIds(stagingIds)),

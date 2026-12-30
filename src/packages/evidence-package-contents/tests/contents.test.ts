@@ -126,9 +126,9 @@ const WORKING_COPY: ExportForm = {
   kind: 'working-copy',
   pageArchives: false,
   pagesHeldBack: new Set(),
-  operatorScreenshots: new Map()
+  operatorScreenshots: new Map(),
+  redactedImages: new Map()
 }
-const REPORT: ExportForm = { kind: 'report' }
 
 /**
  * The error an Evidence Package throws on a signed file it cannot read (#2225). An Error, not
@@ -537,7 +537,10 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: false,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['row-id', packageFileOf(Buffer.from('annotated pixels'))]])
+          operatorScreenshots: new Map([
+            ['row-id', packageFileOf(Buffer.from('annotated pixels'))]
+          ]),
+          redactedImages: new Map()
         },
         captures: [capture('row-id', 'page')],
         chainNames: new Map([['row-id', { id: 'chain-id', path: null }]]),
@@ -563,7 +566,8 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: false,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.alloc(0))]])
+          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.alloc(0))]]),
+          redactedImages: new Map()
         },
         captures: [page]
       })
@@ -582,6 +586,54 @@ describe("a Capture's own files in a Working Copy", () => {
     expect(source.asked).toEqual([])
   })
 
+  it('encloses the redacted copy of an image, and neither reads nor encloses its own files', () => {
+    const image = (id: string) => ({
+      ...document(id, 'photo', `${CASE}/images/${id}.jpg`),
+      kind: 'image'
+    })
+    const derived = (id: string) => derivedFile(`${id}-x`, id, `${CASE}/images/${id}_x.json`)
+    const source = memorySource({
+      [`${CASE}/images/img-1.jpg`]: 'photo',
+      [`${CASE}/images/img-1_x.json`]: 'where it was taken',
+      [`${CASE}/images/img-2.jpg`]: 'photo',
+      [`${CASE}/images/img-3.jpg`]: 'photo',
+      [`${CASE}/images/img-3_x.json`]: 'where it was taken'
+    })
+    const ids = ['img-1', 'img-2', 'img-3']
+    const over = {
+      fileExhibits: ids.map(image),
+      chainNames: new Map([['img-1', { id: 'chain-id', path: `${CASE}/images/chain-id.jpg` }]]),
+      derivedFiles: new Map(ids.map((id) => [id, [derived(id)]])),
+      derivedVerifications: new Map(ids.map((id) => [id, [verified(`${id}-x`)]]))
+    }
+    const contents = decidePackageContents(
+      input({
+        ...over,
+        form: {
+          ...WORKING_COPY,
+          redactedImages: new Map([
+            ['img-1', packageFileOf(Buffer.from('a box over it'))],
+            ['img-2', null]
+          ])
+        },
+        source
+      })
+    )
+
+    expect(contents.files).toEqual([
+      { path: 'images/chain-id-redacted.png', content: holding('a box over it') },
+      { path: 'images/img-3.jpg', content: holding('photo') },
+      { path: 'images/img-3_x.json', content: holding('where it was taken') }
+    ])
+    expect(contents.ofFileExhibit('img-1')).toEqual({
+      enclosed: contents.files[0],
+      timestampTokenPath: null,
+      derivedFiles: []
+    })
+    expect(contents.ofFileExhibit('img-2')).toMatchObject({ enclosed: null, derivedFiles: [] })
+    expect(source.asked).toEqual([`${CASE}/images/img-3.jpg`, `${CASE}/images/img-3_x.json`])
+  })
+
   it("writes each Capture's files and Derived Files together, then the other Exhibits", () => {
     const second = capture('cap-2', 'second page')
     const contents = decidePackageContents(
@@ -590,7 +642,8 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: true,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.from('pixels'))]])
+          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.from('pixels'))]]),
+          redactedImages: new Map()
         },
         captures: [page, second],
         fileExhibits: [document('doc-1', 'statement')],
@@ -715,15 +768,12 @@ describe('Timestamp Tokens', () => {
     expect(contents.ofCapture('row-id').timestampTokenPath).toBe('timestamps/chain-id.tst')
   })
 
-  it.each([
-    ['Working Copy', WORKING_COPY],
-    ['standalone report', REPORT]
-  ])('encloses no token in a %s', (_name, form) => {
+  it('encloses no token in a Working Copy', () => {
     const page = capture('cap-1', 'page')
     const statement = document('doc-1', 'statement')
     const contents = decidePackageContents(
       input({
-        form,
+        form: WORKING_COPY,
         captures: [page],
         fileExhibits: [statement],
         entries: [stamp(page.hash), stamp(statement.contentHash)]
@@ -965,38 +1015,6 @@ describe('Derived Files', () => {
     expect(decide([verified('thumb-1')], memorySource(files), WORKING_COPY)[0].enclosed).toEqual({
       path: 'pages/cap-1_thumb.jpg',
       content: holding('thumbnail')
-    })
-  })
-})
-
-describe('a standalone report', () => {
-  it('encloses nothing and reads nothing, and still says what the chain anchors', () => {
-    const source = memorySource({
-      'cap-1.mhtml': 'page',
-      'cap-1.png': 'pixels',
-      [`${CASE}/documents/doc-1.pdf`]: 'statement',
-      [`${CASE}/documents/doc-1_text.txt`]: 'text'
-    })
-    const contents = decidePackageContents(
-      input({
-        form: REPORT,
-        captures: [capture('cap-1', 'page')],
-        entries: [captureEntry('cap-1', { screenshotHash: sha256('pixels') })],
-        fileExhibits: [document('doc-1', 'statement')],
-        derivedFiles: new Map([
-          ['doc-1', [derivedFile('text-1', 'doc-1', `${CASE}/documents/doc-1_text.txt`)]]
-        ]),
-        derivedVerifications: new Map([['doc-1', [verified('text-1')]]]),
-        source
-      })
-    )
-
-    expect(source.asked).toEqual([])
-    expect(contents.files).toEqual([])
-    expect(contents.ofCapture('cap-1')).toMatchObject({ pageArchive: null, screenshot: null })
-    expect(contents.ofFileExhibit('doc-1')).toMatchObject({
-      enclosed: null,
-      derivedFiles: [{ anchoring: 'anchored', enclosed: null }]
     })
   })
 })

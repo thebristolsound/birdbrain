@@ -275,6 +275,9 @@ Clean Orphans leaves them. The rows for `src/main/services/pdfReader/**` and `op
 PDF's text and metadata are signed from this change on. Neither new file matched an entry before
 these rows.
 
+On the same day the rows for `src/packages/image-exif/**` and `src/main/services/exifReader/**`
+changed (#47): what an image states of the camera, date and location is signed from that change on.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -470,6 +473,7 @@ independent of the Operator who holds it.
 | `src/main/services/manifest.ts` | blocking | Hash-chained, signed audit manifest append/verify. The chain detects edits made without the installation-local signing key; it is not an Operator-independent guarantee |
 | `src/shared/manifestEntryRules.ts` | blocking | The schema version a reader needs for each Manifest Entry type and for each field a later schema added. `appendManifestEntry` stamps it on the entry and `ManifestEntrySchema` refuses an entry stamped lower, so a wrong value writes entries that an older verifier reports as a broken chain, or that it cannot read at all. The chain result's capture fields take their names from it too. Moved out of `src/main/services/manifest.ts` and `src/shared/schemas.ts`. Added 2026-11-16 |
 | `src/main/services/signingKey.ts` | blocking | Manifest signing keypair generation/storage/signing — the key the chain's assurance is bounded by |
+| `src/main/services/osKeyStore.ts` | blocking | Decides whether this machine can protect the signing key at rest, and encrypts and decrypts it. A wrong answer stores the key readable without the question that `signingKey.ts` asks, and reports it as protected. Added 2026-12-30 (#588) |
 | `src/main/services/timestamp.ts` | blocking | RFC 3161 `TimeStampReq` construction (message imprint = the capture's `contentHash`) and TSA round-trip. The token dates the content; it does not prove manifest-chain integrity |
 | `src/main/services/timestampWorker.ts` | blocking | Async timestamping worker writing manifest entries |
 | `src/main/services/staging.ts` | blocking | The Staging Pool (#1148): upload hashes bytes on arrival outside the chain, commit writes the `exhibit` entry and the row, discard removes both |
@@ -516,8 +520,8 @@ independent of the Operator who holds it.
 | `src/main/services/signedFiles.ts` | blocking | Says whether an `exhibit` or `derivation` entry of a Case names a file, for Clean Orphans, which deletes without a record (#1190). It answers that it cannot tell when the Manifest is missing, empty, cut short or does not verify, and Clean Orphans then keeps the file. A wrong `unsigned` lets it delete a file the Manifest still names. It does not cover the files of a `capture` entry, which gives an id and hashes and no path. Added 2026-12-30 |
 | `src/packages/pdf-document/**` | blocking | Reads a PDF's text by page and its metadata, names the pages and character maps its library reports a loss for, and says when it reports a damaged file or a property left out. Such a report dropped without a word is a wrong statement about what a document says, and so is a claim that the text is whole, since the library does not report every loss (#1190). Added 2026-12-29 |
 | `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read. At a commit it checks them against the signed `exhibit` entry instead, decides whether the text and metadata are whole enough to sign, and lays out both stored files (#1190). Added 2026-12-29 |
-| `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing (#47). Added 2026-12-30 |
-| `src/main/services/exifReader/**` | blocking | Finds a stored image by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has its EXIF data read in a process of its own; it states why a file was not read (#47). Added 2026-12-30 |
+| `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing. At a commit the fields it gives as the file writes them are signed (#47). Added 2026-12-30 |
+| `src/main/services/exifReader/**` | blocking | Finds a stored image by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has its EXIF data read in a process of its own; it states why a file was not read. At a commit it checks them against the signed `exhibit` entry instead, decides whether the reading is whole enough to sign, and lays out the stored file (#47). Added 2026-12-30 |
 | `src/main/services/reportFile.ts` | blocking | The one route from a stored tool report to its bytes: opens the file once, checks its size before it reads a byte, and stops one byte past the size allowed. A read that took another file's bytes, or part of a file, would hand the reader a report nobody stored (#2299). Added 2026-12-30 |
 | `src/main/services/toolReportReading.ts` | blocking | Reads a committed tool report for the preview on the Data screen. It finds the `exhibit` entry on the chain its author signed, and hands over bytes only when they match the size and Content Hash that entry signs, never the row's. A list shown for changed bytes is a wrong statement about what the Exhibit says (#2299). Added 2026-12-30 |
 
@@ -528,7 +532,7 @@ independent of the Operator who holds it.
 | `src/main/services/annotations.ts` | blocking | Persists annotation shapes incl. redaction rects burned into exports |
 | `src/main/services/burnAnnotations.ts` | blocking | Composites annotations/redactions onto exported pixels |
 | `src/main/services/renderAnnotationsSvg.ts` | blocking | Shape rendering for burn-in — a wrong redact rect leaks or destroys content |
-| `src/main/services/reportAnnotations.ts` | blocking | Decides which members' annotations and Redactions each report image carries, what its legend lists, and when an image is left out. Added 2026-12-18 |
+| `src/main/services/reportAnnotations.ts` | blocking | Decides which members' annotations and Redactions each report image carries, what its legend lists, when an image is left out, and what a Working Copy holds in place of an uploaded image with a Redaction. Added 2026-12-18 |
 | `src/shared/annotationCopies.ts` | blocking | Decides which annotations that two layers hold are drawn, and which author the report names for each. Added 2026-12-18 |
 | `src/shared/annotationGroups.ts` | blocking | Maps each kind of annotation to the export switch that leaves it out; a Redaction in another group would be left out by the wrong switch. Also decides whether an export includes pins, and so whether `notes.md` holds the notes on them. Added 2026-12-18 |
 | `src/main/services/noteAnchorResolver.ts` | blocking | Binds notes to hash-covered text |

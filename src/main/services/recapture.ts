@@ -341,6 +341,10 @@ function jobOf({
 const LOGIN_TITLE_RE = /\b(log ?in|sign ?in|sign ?up|authenticate|two-factor|verification)\b/i
 const LOGIN_PATH_RE = /(^|\/)(login|signin|sign-in|auth|sso|accounts?\/(login|signin))([/?#]|$)/i
 
+// A site often redirects between its bare host and its www form, which says nothing about
+// being signed in.
+const hostWithoutWww = (url: URL): string => url.hostname.replace(/^www\./, '')
+
 // Heuristic only — a clean-session recapture of a gated page usually lands on a
 // login wall. The capture is still stored (what the clean session saw is still
 // evidence); this only drives a warning on the completion event.
@@ -353,7 +357,7 @@ export function looksLikeLoginWall(input: {
   try {
     const requested = new URL(input.requestedUrl)
     const final = new URL(input.finalUrl)
-    if (requested.hostname !== final.hostname) return true
+    if (hostWithoutWww(requested) !== hostWithoutWww(final)) return true
     if (LOGIN_PATH_RE.test(final.pathname)) return true
   } catch {
     // Unparseable URL — no opinion.

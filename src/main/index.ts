@@ -103,6 +103,7 @@ import {
   windowBackgroundColor
 } from '@main/windowChrome'
 import { initInstallationId, getInstallationId } from '@main/services/installationId'
+import { createOsKeyStore } from '@main/services/osKeyStore'
 import { initSigningKey, SigningKeyUnacknowledgedError } from '@main/services/signingKey'
 import { initServerToken } from '@main/services/serverToken'
 import {
@@ -1022,8 +1023,17 @@ if (!gotSingleInstanceLock) {
       // not statically import it (see the note at the top of that file: it is
       // loaded by tests/setup/signing-key.ts for every unit test, before a
       // test file's own electron mock is established).
-      initSigningKey(userDataPath, {
-        logEvent: (code) => logger.warn('signingKey', code)
+      //
+      // Awaited: everything below that writes a Manifest Entry signs it.
+      const osKeyStore = createOsKeyStore(safeStorage, process.platform)
+      await initSigningKey(userDataPath, {
+        keyStore: osKeyStore,
+        logEvent: (code) => {
+          // Information only: the store can ask at every start, a warning shows a message in the
+          // window, and the operator has no action to take.
+          if (code === 'signingKey.re_encrypt_suggested') logger.info('signingKey', code)
+          else logger.warn('signingKey', code)
+        }
       })
       initServerToken(userDataPath)
 
@@ -1251,7 +1261,7 @@ if (!gotSingleInstanceLock) {
             ? () =>
                 startIrohTransport({
                   userDataDir: userDataPath,
-                  cipher: safeStorage,
+                  keyStore: osKeyStore,
                   relayUrl: getSettings().sharingRelayUrl
                 })
             : () =>

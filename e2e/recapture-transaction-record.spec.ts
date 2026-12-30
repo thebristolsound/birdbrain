@@ -539,10 +539,6 @@ test.describe('Transaction Record of a background capture', () => {
       cached: 1,
       cancelled: 1,
       failed: 2,
-      // The request left hanging.
-      inFlight: 1,
-      // The service worker's main script, which its session reported finished with no response.
-      finishedWithoutResponse: 1,
       webSockets: 0,
       recordedTargets: 5,
       unrecordedTargets: 0,
@@ -550,6 +546,39 @@ test.describe('Transaction Record of a background capture', () => {
       budget: { totalBytes: 50_000_000, resourceBytes: 10_000_000 }
     })
     const responses = ofType(records, 'response')
+    // What the browser reports for the service worker's main script varies from run to run: it
+    // finished with no response, it finished with one, or it had not finished when collection
+    // stopped.
+    const scriptUrl = `${pageServer.origin}/sw.js`
+    const script = responses.filter((r) => r.warc('WARC-Target-URI') === scriptUrl)
+    for (const r of script) expect(r.http?.payload).toEqual(Buffer.from(SERVICE_WORKER))
+    // An exchange that is not a response in the record is its request record alone, and these are
+    // the only ones. The writer puts each response record directly after its request record.
+    const requestOnly = records
+      .filter(
+        (record, i) =>
+          record.warc('WARC-Type') === 'request' && records[i + 1]?.warc('WARC-Type') !== 'response'
+      )
+      .map((record) => record.warc('WARC-Target-URI')!)
+      .filter(notFavicon)
+    expect(sorted(requestOnly)).toEqual(
+      sorted([
+        ...['/max-age.json', '/slow', '/mismatch', '/blocked-by-consent.js', '/hang'].map(
+          (path) => `${pageServer.origin}${path}`
+        ),
+        ...(script.length > 0 ? [] : [scriptUrl])
+      ])
+    )
+    // The request left hanging is in flight in every case, beside the script's own count.
+    const { finishedWithoutResponse, inFlight } = transactionRecord
+    expect(
+      script.length > 0
+        ? [{ finishedWithoutResponse: 0, inFlight: 1 }]
+        : [
+            { finishedWithoutResponse: 1, inFlight: 1 },
+            { finishedWithoutResponse: 0, inFlight: 2 }
+          ]
+    ).toContainEqual({ finishedWithoutResponse, inFlight })
     expect(transactionRecord.exchanges).toBe(responses.length)
     const truncated = responses.filter((r) => r.warc('WARC-Truncated') === 'unspecified')
     expect(transactionRecord.bodiesOmitted).toBe(truncated.length)

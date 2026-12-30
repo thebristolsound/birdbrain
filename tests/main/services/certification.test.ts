@@ -1346,7 +1346,9 @@ describe('certification from a literal input', () => {
         const added = / <span class="state-secondary">This Capture's Manifest Entry[^<]*<\/span>/
 
         expect(rows(LIMIT)).toMatch(added)
-        expect(rows(LIMIT).replace(added, '').replace(` ${NOTE}`, '')).toBe(rows())
+        expect(
+          rows(LIMIT).replace(added, '').replace(` ${NOTE}`, '').replace(' style="width:50%"', '')
+        ).toBe(rows())
       })
 
       it('prints nothing for a stamped Capture or one with no limit', () => {

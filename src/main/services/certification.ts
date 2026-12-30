@@ -578,6 +578,10 @@ function renderCertificationHtml(fields: CertificationFields): string {
     })
     .join('')
 
+  // A limit is a paragraph beside short titles and addresses, so its table also takes a column
+  // width, which keeps the first column from shrinking.
+  const statesLimits = unstamped.some((c) => c.timeLimit)
+
   // The shared axis vocabulary, not a paraphrase (#1169): this document, the
   // report and the PDF cover render the same capture from one set of strings, so
   // a package cannot call an exhibit 'Token pending' here while the other two say
@@ -746,9 +750,9 @@ function renderCertificationHtml(fields: CertificationFields): string {
   ${
     unstampedRows
       ? `<p class="micro-heading">Exhibits without trusted time</p>
-  <table class="index"><thead><tr><th>Title or file name, and URL or kind</th>
+  <table class="index"><thead><tr><th${statesLimits ? ' style="width:50%"' : ''}>Title or file name, and URL or kind</th>
   <th>Clock basis</th></tr></thead><tbody>${unstampedRows}</tbody></table>${
-    unstamped.some((c) => c.timeLimit) ? `\n  <p>${LIMITS_NOT_CHECKED}</p>` : ''
+    statesLimits ? `\n  <p>${LIMITS_NOT_CHECKED}</p>` : ''
   }`
       : ''
   }${duplicatesTable}

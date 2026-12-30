@@ -363,8 +363,9 @@ function startContentScript(tabId: number): Promise<void> {
   if (running) return running
   const target = { tabId }
   const start = (async () => {
-    // What an earlier copy of the script left in the page goes first: the new copy's own teardown
-    // does not know the earlier copy's style host. The selection stays, for the new copy to hold.
+    // The elements an earlier copy of the script added to the page go first: the new copy's own
+    // teardown does not know the earlier copy's style host. The selection stays, for the new copy to
+    // hold. A page element that a capture cut off by a reload left moved is not put back (#2895).
     await chrome.scripting.executeScript({ target, func: removeInjectedBirdbrainUi, args: [true] })
     // Tells the new copy that an earlier one can still be scrolling the page: see content.ts.
     await chrome.scripting.executeScript({

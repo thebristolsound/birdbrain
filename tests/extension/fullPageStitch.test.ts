@@ -27,7 +27,8 @@ let scrollY = 0
 const HEADER_H = 60
 let header: HTMLElement | null = null
 let pageHeight = PAGE_H
-// How far short of the place asked for a scroll past the top ends, as smooth scrolling can.
+// How far short of the place asked for a scroll past the top ends, as smooth scrolling can. An
+// instant scroll always arrives.
 let scrollShortBy = 0
 // Called before each frame with its number from 0; answering false fails the frame.
 let onFrame: (frame: number) => boolean = () => true
@@ -84,8 +85,9 @@ beforeAll(async () => {
   window.scrollTo = ((x: number | ScrollToOptions, atY?: number) => {
     const y = typeof x === 'object' ? x.top! : atY!
     scrollRequests.push(y)
+    const short = typeof x === 'object' && x.behavior === 'instant' ? 0 : scrollShortBy
     const end = document.documentElement.scrollHeight - VIEWPORT_H
-    scrollY = Math.max(0, Math.min(y - scrollShortBy, end))
+    scrollY = Math.max(0, Math.min(y - short, end))
   }) as typeof window.scrollTo
   window.scrollBy = () => {}
   await import('../../extension/src/content')
@@ -260,6 +262,8 @@ describe('a page that an earlier copy of the script still scrolls', () => {
 
     expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
     expect(places()).toEqual(WHOLE_PAGE)
+    // Both frames of a moved page were taken again.
+    expect(frames).toBe(5)
   })
 
   it('is stored whole when the page moves before a frame is taken', async () => {
@@ -296,6 +300,35 @@ describe('a page that an earlier copy of the script still scrolls', () => {
     })
   })
 
+  it('is stored whole on a page that scrolls smoothly', async () => {
+    scrollShortBy = 100
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+  })
+
+  it('is stored whole when the page holds still after 20 moved slices', async () => {
+    onFrame = (frame) => {
+      if (frame < 20) scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(places()).toEqual(WHOLE_PAGE)
+    expect(frames).toBe(23)
+  })
+
+  it('takes no slice again in a page where Chrome started the script', async () => {
+    delete world.birdbrainStartedLate
+    onFrame = () => {
+      scrollY += 1
+      return true
+    }
+
+    expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
+    expect(frames).toBe(3)
+  })
+
   it('gives up with an error when the page never holds still', async () => {
     onFrame = () => {
       scrollY += 1
@@ -305,6 +338,7 @@ describe('a page that an earlier copy of the script still scrolls', () => {
     expect(await dispatchAsync(FULL_PAGE)).toEqual({
       error: 'Error: The page kept moving during the capture'
     })
+    expect(frames).toBe(21)
     expect(canvasDims).toBeNull()
   })
 })

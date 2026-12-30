@@ -25,23 +25,23 @@ in a hidden window and feeds the same lifecycle ingest.
 
 ### Key components
 
-| Component | Location | Role |
-|-----------|----------|------|
-| Extension background worker | `extension/src/background.ts` | Capture orchestration, suppression boundary, connection state |
-| Content script | `extension/src/content.ts` | Text extraction, selector matching, full-page screenshot stitching |
-| Capture-UI suppression | `extension/src/captureSuppression.ts`, `captureHygiene.ts` | Keeps Birdbrain's injected UI out of evidence |
-| Toast system | `extension/src/toast.ts` | In-page feedback via Shadow DOM |
-| Extension HTTP client | `extension/src/utils/api.ts` | Typed client for the loopback server |
-| Companion relay | `extension/src/relay.ts`, `src/main/services/companionRelay.ts`, `src/shared/companionRelay.ts` | Drives a tab through `chrome.debugger`, one signed request for each turn. Takes no Capture yet; see the note under the middleware stack |
-| Companion capture engine | `src/main/services/companionCapture.ts` | Takes the artifacts of a Capture over a relay session. Only its tests call it; see the note under the middleware stack |
-| Capture server | `src/main/services/captureServer.ts` | Hono server: capture, selector, attach, self-test and relay routes |
-| Capture Lifecycle | `src/main/services/captureLifecycle.ts` | Ingest, verify, delete — the forensic-bearing path |
-| Capture Store | `src/main/services/captureStore.ts` | On-disk artifact layout, streaming hash-on-write |
-| Manifest service | `src/main/services/manifest.ts` | Hash-chained, signed `manifest.jsonl` with write-ahead rollback |
-| Exclusion policy | `src/main/services/exclusionPolicy.ts`, `src/shared/urlPatterns.ts` | Global and per-case ignored-URL matching |
-| IPC channels / preload | `src/shared/ipc.ts`, `src/preload/index.ts` | Typed events to the renderer |
-| Zustand store | `src/renderer/stores/appStore.ts` | Capture-event ring buffer and stats |
-| Capture log | `src/renderer/components/status/CaptureHealth.tsx` | Pipeline observability UI, opened from the top bar's status popover |
+| Component                   | Location                                                                                        | Role                                                                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Extension background worker | `extension/src/background.ts`                                                                   | Capture orchestration, suppression boundary, connection state                                                                           |
+| Content script              | `extension/src/content.ts`                                                                      | Text extraction, selector matching, full-page screenshot stitching                                                                      |
+| Capture-UI suppression      | `extension/src/captureSuppression.ts`, `captureHygiene.ts`                                      | Keeps Birdbrain's injected UI out of evidence                                                                                           |
+| Toast system                | `extension/src/toast.ts`                                                                        | In-page feedback via Shadow DOM                                                                                                         |
+| Extension HTTP client       | `extension/src/utils/api.ts`                                                                    | Typed client for the loopback server                                                                                                    |
+| Companion relay             | `extension/src/relay.ts`, `src/main/services/companionRelay.ts`, `src/shared/companionRelay.ts` | Drives a tab through `chrome.debugger`, one signed request for each turn. Takes no Capture yet; see the note under the middleware stack |
+| Companion capture engine    | `src/main/services/companionCapture.ts`                                                         | Takes the artifacts of a Capture over a relay session. Only its tests call it; see the note under the middleware stack                  |
+| Capture server              | `src/main/services/captureServer.ts`                                                            | Hono server: capture, selector, attach, self-test and relay routes                                                                      |
+| Capture Lifecycle           | `src/main/services/captureLifecycle.ts`                                                         | Ingest, verify, delete — the forensic-bearing path                                                                                      |
+| Capture Store               | `src/main/services/captureStore.ts`                                                             | On-disk artifact layout, streaming hash-on-write                                                                                        |
+| Manifest service            | `src/main/services/manifest.ts`                                                                 | Hash-chained, signed `manifest.jsonl` with write-ahead rollback                                                                         |
+| Exclusion policy            | `src/main/services/exclusionPolicy.ts`, `src/shared/urlPatterns.ts`                             | Global and per-case ignored-URL matching                                                                                                |
+| IPC channels / preload      | `src/shared/ipc.ts`, `src/preload/index.ts`                                                     | Typed events to the renderer                                                                                                            |
+| Zustand store               | `src/renderer/stores/appStore.ts`                                                               | Capture-event ring buffer and stats                                                                                                     |
+| Capture log                 | `src/renderer/components/status/CaptureHealth.tsx`                                              | Pipeline observability UI, opened from the top bar's status popover                                                                     |
 
 ## 2. Capture sources
 
@@ -71,7 +71,7 @@ Behavior:
 When enabled, auto capture fires on page-load completion during an active session (case inferred
 from the server's active case), and selector capture fires when page text matches a case's
 Selectors, in `auto` or `notify` mode. Both paths are currently commented out in the background
-worker. Selector *matching* still runs: matches highlight on the page, update the toolbar badge,
+worker. Selector _matching_ still runs: matches highlight on the page, update the toolbar badge,
 and are reported in the popup — they just do not trigger captures.
 
 The server-side validation for all three sources remains live, so re-enabling the paths is an
@@ -91,17 +91,17 @@ otherwise out of scope for this page.
 One multipart/form-data endpoint for all sources, validated by `CaptureUploadSchema`
 (`src/shared/schemas.ts`). Principal fields:
 
-| Field | Notes |
-|-------|-------|
-| `source` | `auto`, `manual`, or `selector` — the wire union; `recapture` never arrives here |
-| `caseId` | Required for `manual` and `selector`; inferred from the active case for `auto` |
-| `url`, `title`, `timestamp` | Page identity as the extension observed it |
-| `mhtml` | The MHTML file part — required |
-| `screenshot` | Optional PNG file part |
-| `textContent` | `document.body.innerText` at capture time |
-| `headers` | Main-frame response headers, when the cached set still matches the URL |
-| `httpStatus` | The status `webRequest` reported for that main-frame response; omitted when the extension observed none |
-| `browserVersion`, `userAgent`, `extensionVersion` | Provenance fields |
+| Field                                             | Notes                                                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `source`                                          | `auto`, `manual`, or `selector` — the wire union; `recapture` never arrives here                        |
+| `caseId`                                          | Required for `manual` and `selector`; inferred from the active case for `auto`                          |
+| `url`, `title`, `timestamp`                       | Page identity as the extension observed it                                                              |
+| `mhtml`                                           | The MHTML file part — required                                                                          |
+| `screenshot`                                      | Optional PNG file part                                                                                  |
+| `textContent`                                     | `document.body.innerText` at capture time                                                               |
+| `headers`                                         | Main-frame response headers, when the cached set still matches the URL                                  |
+| `httpStatus`                                      | The status `webRequest` reported for that main-frame response; omitted when the extension observed none |
+| `browserVersion`, `userAgent`, `extensionVersion` | Provenance fields                                                                                       |
 
 The record has no final-URL field. The extension reads `url` from the tab after the navigation has
 settled, so it is already the post-redirect URL and the extension holds no requested URL to
@@ -145,7 +145,7 @@ the popup asks for a reload.
    extension's earlier stop (section 2) does not replace this gate: an app that does not send
    `operatorNameSaved` gets the capture and decides here.
 2. **Case resolution.** For `auto`: an active session and active case must exist. For `manual`
-   and `selector`: the named case must exist and not be archived. Case resolution runs *before*
+   and `selector`: the named case must exist and not be archived. Case resolution runs _before_
    the exclusion check because exclusions are per-case — the case's policy cannot be known until
    the case is.
 3. **Exclusion check.** The URL is matched against the case's effective ignored-URL patterns
@@ -201,7 +201,8 @@ than the wrong page's headers. The cache is cleared on navigation start and tab 
 Chrome runs `content.js` when a page loads, so a page that was open before the extension was
 installed, updated or reloaded has none that the background can reach. The background starts it
 there with `chrome.scripting.executeScript` when a capture or a toast needs it, after it strips
-what an earlier copy left in the page. `content.js` listens only once in each page, because Chrome
+the elements an earlier copy added to the page. It does not put back a fixed page element that a
+capture cut off by a reload left moved (#2895). `content.js` listens only once in each page, because Chrome
 can run it in the same page as well. An earlier copy that a reload cut off in the middle of a capture
 can still be scrolling the page, so a copy the background started takes a slice again when the page
 moved under it, and gives up on the full page when that goes on. Where the script cannot run, how the capture ended shows on
@@ -247,13 +248,13 @@ state before or after the capture window.
 
 ### Toast feedback
 
-| Status | Message | Notes |
-|--------|---------|-------|
-| `capturing` | "Capturing page..." | Shown once frames are collected; held while any capture on the tab is still collecting |
-| `success` | "Page captured" | |
-| `degraded` | "Captured (screenshot too large)" | The capture stored; the oversized screenshot was dropped |
-| `degraded` | "Captured (partial screenshot: cut at the size limit, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at the byte budget before the end of the page. The upload does not record the cut |
-| `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "Not captured: the app refused the page. Check your ignore rules." (the notice never names the rule, because the visited page can read it), 404 -> "Case not found", 409 -> "Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.", 500 -> "Not captured: the app could not store the page.", network -> "Can't reach the Birdbrain app. Is it running?", suppression failure -> "Not captured: Birdbrain could not clear its own controls from the page." |
+| Status      | Message                                                                               | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capturing` | "Capturing page..."                                                                   | Shown once frames are collected; held while any capture on the tab is still collecting                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `success`   | "Page captured"                                                                       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `degraded`  | "Captured (screenshot too large)"                                                     | The capture stored; the oversized screenshot was dropped                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `degraded`  | "Captured (partial screenshot: cut at the size limit, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at the byte budget before the end of the page. The upload does not record the cut                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `error`     | Mapped from the failure                                                               | 400 -> "Capture rejected: (detail)", 403 -> "Not captured: the app refused the page. Check your ignore rules." (the notice never names the rule, because the visited page can read it), 404 -> "Case not found", 409 -> "Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.", 500 -> "Not captured: the app could not store the page.", network -> "Can't reach the Birdbrain app. Is it running?", suppression failure -> "Not captured: Birdbrain could not clear its own controls from the page." |
 
 Outcome toasts are held, not dropped, while another capture on the tab is collecting frames — how
 a capture ended is the operator's only signal that it succeeded.
@@ -266,7 +267,7 @@ a capture ended is the operator's only signal that it succeeded.
    single pass while feeding a SHA-256 hasher, enforcing the 200 MB cap (`MAX_MHTML_SIZE`) and
    unlinking partial files on overflow or error. The hash covers exactly the bytes on disk.
 2. **Content-address the sidecars.** The screenshot and extracted-text digests are computed
-   *before* the manifest entry is appended, so the same hex binds the signed manifest body and
+   _before_ the manifest entry is appended, so the same hex binds the signed manifest body and
    the database mirror. Absent artifacts are omitted (`undefined`, never `null` or empty) so
    legacy entry bodies stay byte-stable.
 3. **Anchor the transaction facts.** Captured response headers are embedded in the signed entry
@@ -279,7 +280,7 @@ a capture ended is the operator's only signal that it succeeded.
    equivalence — the extension sent a hard-coded `200` regardless of what the origin returned, so
    their reports print a status their manifest entry never anchored and the chain never attested.
 4. **TLS corroboration re-fetch.** For HTTPS URLs, the main process re-connects to the origin
-   after storage and records the certificate chain served *at that moment*. This is corroboration
+   after storage and records the certificate chain served _at that moment_. This is corroboration
    only — it binds nothing about the captured transaction (ADR-0002) — and it is fail-soft: a
    re-fetch problem can never fail the capture.
 5. **The write-ahead manifest seam.** `withCaptureEntry` appends the signed entry, then runs the
@@ -326,14 +327,14 @@ everything — ingest, verify, delete, extraction, thumbnailing, orphan scanning
    shorter, internally valid chain — so verification confirms this capture's content hash is
    anchored at its recorded manifest index before trusting the stored-hash comparison.
 4. **Sidecar binding.** Screenshot and text digests are recomputed against the hashes recorded in
-   the *signed manifest entry*, never against the database mirror, which is a cache an attacker
+   the _signed manifest entry_, never against the database mirror, which is a cache an attacker
    could edit alongside the file.
 5. Status is one of `verified`, `tampered`, `missing`, `chain-broken`, or `legacy` (pre-MHTML
    rows, which have no manifest entry and are grandfathered rather than judged).
 
 Trusted time is resolved separately and attached to every result: `rfc3161`, `pending`, or
 `none`. It is orthogonal to integrity — a byte-perfect capture is integrity-verified whether or
-not a timestamp token exists. The result is persisted so the UI shows the *last* verification
+not a timestamp token exists. The result is persisted so the UI shows the _last_ verification
 run; the displayed state is not a live check, and **Re-verify** produces a current one.
 
 ## 7. Deletion
@@ -433,21 +434,21 @@ interface CaptureEvent {
   source: CaptureSource
   url: string
   timestamp: string
-  error?: string             // 'failed'
-  skipReason?: string        // 'skipped'
-  durationMs?: number        // 'stored'
+  error?: string // 'failed'
+  skipReason?: string // 'skipped'
+  durationMs?: number // 'stored'
   screenshotWarning?: string // 'stored' with a dropped screenshot
-  warning?: string           // General warning for any event type
+  warning?: string // General warning for any event type
   supersedesCaptureId?: string // Capture being superseded by a recapture job
 }
 ```
 
-| Event | Emitted when |
-|-------|--------------|
-| `received` | The request passed validation and ingest is starting |
-| `stored` | The lifecycle completed: manifest entry, files, and row all landed |
-| `failed` | Any exception in the pipeline, or the operator-name gate refused |
-| `skipped` | An exclusion pattern matched, or manual dedup caught a duplicate |
+| Event      | Emitted when                                                       |
+| ---------- | ------------------------------------------------------------------ |
+| `received` | The request passed validation and ingest is starting               |
+| `stored`   | The lifecycle completed: manifest entry, files, and row all landed |
+| `failed`   | Any exception in the pipeline, or the operator-name gate refused   |
+| `skipped`  | An exclusion pattern matched, or manual dedup caught a duplicate   |
 
 Events flow over the `CAPTURE_ACTIVITY` IPC channel through the preload bridge into the Zustand
 store, which keeps a ring buffer of the 50 most recent events (aggregate success/fail/skip
@@ -537,12 +538,12 @@ the deletion path with the reason `pipeline-test`, so those chains hold a matchi
 
 ### Badge states
 
-| State | Badge |
-|-------|-------|
-| Disconnected | `!` on gray |
-| Connected, idle | empty |
-| Session active | capture count on red |
-| Selector matches on page | match count on blue |
+| State                    | Badge                |
+| ------------------------ | -------------------- |
+| Disconnected             | `!` on gray          |
+| Connected, idle          | empty                |
+| Session active           | capture count on red |
+| Selector matches on page | match count on blue  |
 
 ## 11. Extension attach routes
 
@@ -554,7 +555,7 @@ server's active case.
   comparison). A read carried as a POST on purpose: the token guard lets a GET through, and a GET
   would answer any local process without a token.
 - `POST /api/tags/apply` and `POST /api/notes` — apply a tag or create a note against the capture
-  of a URL, *auto-capturing first* when the case holds none (the request carries an MHTML payload
+  of a URL, _auto-capturing first_ when the case holds none (the request carries an MHTML payload
   for that path). The resolve-or-ingest step is serialised per case and URL so two concurrent
   attaches cannot each observe "no capture" and ingest duplicates. The attach runs strictly after
   a successful resolve, so a failed ingest attaches nothing.
@@ -569,8 +570,7 @@ the per-source validation rules one explicit decision tree, and cannot drift bet
 
 ### Dedup on both sides, for different reasons
 
-The server enforces a short manual-capture dedup window (5 seconds per case and URL, answering
-409) because double-clicks and repeated context-menu hits are operator slips the server should
+The server enforces a short manual-capture dedup window (5 seconds per case and URL, answering 409) because double-clicks and repeated context-menu hits are operator slips the server should
 absorb. The disabled auto-capture path carries its own client-side dedup map so that, when
 enabled, the extension avoids the HTTP round trip entirely for recently captured URLs.
 

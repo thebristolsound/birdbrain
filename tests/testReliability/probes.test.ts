@@ -404,10 +404,16 @@ describe('mutationProbe', () => {
       maxMutants: 10,
       budget: { remainingMs: () => left }
     })
+    const at = (line: number) => ({ line, from: line, to: line })
     expect(outcome.coverage).toEqual([
-      { path: 'src/lonely.ts', sites: 1, missedLines: [1] },
-      { path: 'src/a.ts', sites: 5, missedLines: [3, 4, 5] },
-      { path: 'src/text.ts', sites: 0, missedLines: [] }
+      { path: 'src/lonely.ts', sites: 1, missed: [at(1)] },
+      {
+        path: 'src/a.ts',
+        sites: 5,
+        missed: [at(3), at(4), at(5)]
+      },
+      { path: 'src/text.ts', sites: 0, missed: [] },
+      { path: 'src/cut.ts', sites: 0, missed: [] }
     ])
   })
 

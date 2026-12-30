@@ -139,7 +139,10 @@ const gapsSection = (gaps) => {
       '',
       '```bash',
       ...mutationCommands(missed),
-      '```'
+      '```',
+      '',
+      'Stryker cannot make every edit the probe makes: it does not empty a `return` or delete a ' +
+        'single call. A line with no mutant in its HTML report is still untested.'
     )
     if (missed.some(({ tests }) => tests.length === 0)) {
       lines.push(

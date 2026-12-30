@@ -201,12 +201,14 @@ export const mutationProbe = async ({
     selected: selected.length,
     results,
     files,
-    coverage: changes.sources
-      .filter(({ addedLines }) => addedLines.size > 0)
-      .map(({ path }) => {
-        const sites = candidates.filter((mutant) => mutant.path === path)
-        const missed = sites.filter((mutant) => !probed.has(mutant))
-        return { path, sites: sites.length, missedLines: missed.map(({ line }) => line) }
-      })
+    coverage: changes.sources.map(({ path }) => {
+      const sites = candidates.filter((mutant) => mutant.path === path)
+      const missed = sites.filter((mutant) => !probed.has(mutant))
+      return {
+        path,
+        sites: sites.length,
+        missed: missed.map(({ line, from, to }) => ({ line, from, to }))
+      }
+    })
   }
 }

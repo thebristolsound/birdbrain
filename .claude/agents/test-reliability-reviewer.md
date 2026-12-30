@@ -58,7 +58,12 @@ When the report opens with **Evidence-affecting files not fully probed**, run it
 your tree before section 3 and judge what they find as you judge a surviving mutant
 ("Mutation baseline" in `docs/agents/testing.md`). Spend at most ten minutes on them. When they
 name more than about 150 lines, cut the ranges to the lines that hash, sign, verify or decide
-what a record or a report says. List the ranges you left out as not checked.
+what a record or a report says. List the ranges you left out as not checked, and with them each
+line that has no mutant in Stryker's HTML report and each file the report says it has no edit
+for, unless you broke that line by hand.
+
+The CI report's line numbers are those of the merge commit it names. If `main` changed a listed
+file after the branch was cut, run the probe in your tree and use the commands it prints.
 
 The probe does not run end-to-end specs, and it samples at most 40 mutants. Both gaps are
 yours to cover in the next section.

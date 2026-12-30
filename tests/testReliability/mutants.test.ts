@@ -10,6 +10,8 @@ import {
 type Mutant = {
   path: string
   line: number
+  from: number
+  to: number
   column: number
   start: number
   end: number
@@ -41,6 +43,14 @@ describe('findMutants', () => {
     expect(variants('a - b')).toEqual(['a + b'])
     expect(variants('a * b')).toEqual(['a / b'])
     expect(variants('a / b')).toEqual(['a * b'])
+  })
+
+  it('gives the lines of the whole expression each edit changes', () => {
+    const spans = (text: string) =>
+      mutate(text).map(({ operator, line, from, to }) => [operator, line, from, to])
+    expect(spans('const ok =\n  a ===\n  b')).toEqual([['operator', 2, 2, 3]])
+    expect(spans('const ok =\n  a\n  === b')).toEqual([['operator', 3, 2, 3]])
+    expect(spans('save(\n  a\n)')).toEqual([['call', 1, 1, 3]])
   })
 
   it('leaves string concatenation and unlisted operators alone', () => {

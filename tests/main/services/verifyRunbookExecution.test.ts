@@ -39,7 +39,7 @@ import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
-import { canonicalStringify, packageHash } from '@shared/verify'
+import { canonicalStringify } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { followByHand } from '../../helpers/imprintByHand'
@@ -91,18 +91,16 @@ import {
   dropTimestamps,
   firstFormCapture,
   forgeUnsignedCapture,
+  hashOfIndex,
   makePreSigningPackage,
   readEntries,
   relinkExportEntry,
   resignExportEntry,
+  signFiles,
   writeManifest
 } from '../../helpers/unsignedChain'
 import { getPublicKeyPem } from '@main/services/signingKey'
-import {
-  CaptureInventorySchema,
-  EvidencePackageSchema,
-  ScrollToLoadRecordSchema
-} from '@shared/schemas'
+import { CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
 // sessions share the cores, and a timeout here turns a local preflight into a false fail.
@@ -144,13 +142,13 @@ const RUNS = HAS_OPENSSL && HAS_JQ
 
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
-// What verify.sh prints under every PASS of a package whose manifest holds entries.
-const PASS_LIMITS =
+// What verify.sh prints under every PASS of a package that holds no export entry.
+const PASS_LIMITS_NO_ENTRY =
   'The signatures show which key signed each signed entry, not who held the key.\n' +
   'No check here binds report.html, certification.html or any notes.md beyond\n' +
   'the unsigned index.\n'
 // What it prints there when step 5 matched the signed Package Hash instead.
-const PASS_LIMITS_NO_EVIDENCE =
+const PASS_LIMITS =
   'The signatures show which key signed each signed entry, not who held the key.\n' +
   'The Package Hash that export-entry.json signed binds the files that evidence.json lists.\n' +
   'The folder may hold a file that the index does not list.\n'
@@ -728,7 +726,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // #2599: what a PASS leaves the recipient to check, each stated once.
     expect(run.output.split(KEY_COMPARISON)).toHaveLength(2)
     expect(run.output.split(PASS_LIMITS)).toHaveLength(2)
-    expect(run.output).not.toContain('The Package Hash that')
+    expect(run.output).not.toContain('No check here binds')
     expect(entries.get(PACKAGE_ROOT_FILES.certification)!.toString('utf-8')).toContain(
       'Signing key (SHA-256 of signing-public-key.pem)'
     )
@@ -910,9 +908,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(indexPath, JSON.stringify(evidence, null, 2))
   }
 
+  /** The package as an export under a non-default authority writes it: with no root. */
   const removeAnchor = (dir: string): void => {
     rmSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot), { force: true })
     reindexFile(dir, PACKAGE_ROOT_FILES.tsaRoot)
+    signFiles(dir)
   }
 
   /** A package whose unstamped capture was given a refused token, then a binding one. */
@@ -1048,7 +1048,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     return dir
   }
 
-  /** #1922: a row for manifest line 1 respelled into text JSON.parse rejects. */
+  /**
+   * #1922: a row for manifest line 1 respelled into text JSON.parse rejects. Step 5 fails each
+   * too: the manifest is a file of the list whose Package Hash the export entry signed.
+   */
   const looseJsonRow = (
     name: string,
     respell: (line: string) => string,
@@ -1301,12 +1304,37 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     'export-entry.json signed, so this is not the package that entry was signed for\n'
   const HASH_MISMATCH_BLOCK =
     'PACKAGE HASH MISMATCH: the list of files in evidence.json is not the one export-entry.json signed\n'
+  /** What the block prints first of a chain that holds entries. */
+  const ENTRY_FOLLOWS = 'export entry follows the last line of manifest.jsonl\n'
+  /** What it prints next when the Package Hash matches. */
+  const FILES_SIGNED = 'export-entry.json signed the list of files in evidence.json\n'
   const editIndex = (dir: string, edit: (index: Record<string, unknown>) => void): void => {
     const path = join(dir, 'evidence.json')
     const index = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
     edit(index)
     writeFileSync(path, JSON.stringify(index, null, 2))
   }
+  /** Encloses a file under each of `names`, lists it in the index and signs the new list. */
+  const encloseSigned = (dir: string, names: string[]): void => {
+    const bytes = Buffer.from('an enclosed file')
+    for (const name of names) writeFileSync(join(dir, name), bytes)
+    editIndex(dir, (index) =>
+      (index.artifacts as unknown[]).push(
+        ...names.map((path) => ({ path, sha256: sha256(bytes), sizeBytes: bytes.length }))
+      )
+    )
+    signFiles(dir)
+  }
+  /** What every checker says of a list of files, beside entries, that the entry did not sign. */
+  const LIST_CHANGED = {
+    binary: 'fail',
+    script: 'fail',
+    steps: [5],
+    says: [HASH_MISMATCH],
+    binaryFails: { name: 'package hash', reason: 'does not match the packageHash', only: true },
+    block: 'fail',
+    blockSays: ENTRY_FOLLOWS + HASH_MISMATCH_BLOCK
+  } satisfies Partial<ConformanceRow>
   const indexedCase = (dir: string): string =>
     (JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as { case: { id: string } }).case
       .id
@@ -1413,6 +1441,42 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'pass',
       steps: [],
       says: ['verify.sh: PASS']
+    },
+    // Documents with no signed entry of their own. Each file matches its own row of the unsigned
+    // index, so only the Package Hash the export entry signed can fail these packages.
+    {
+      name: 'a report edited after the export, with its index row corrected',
+      build: () => {
+        const dir = corruptedCopy('edited-report')
+        const path = join(dir, 'report.html')
+        writeFileSync(path, readFileSync(path, 'utf-8').replaceAll('Evidence Page', 'Other Page'))
+        reindexFile(dir, 'report.html')
+        return dir
+      },
+      ...LIST_CHANGED
+    },
+    {
+      name: 'a certification removed after the export, with its index row',
+      build: () => {
+        const dir = corruptedCopy('no-certification')
+        rmSync(join(dir, 'certification.html'))
+        dropArtifacts(dir, (path) => path === 'certification.html')
+        return dir
+      },
+      ...LIST_CHANGED
+    },
+    {
+      name: 'the documents of an earlier export of the same Case',
+      build: async () => {
+        await ingestUnstamped()
+        const dir = await exportPackage('earlier-documents')
+        for (const file of ['report.html', 'certification.html']) {
+          cpSync(join(packageDir, file), join(dir, file))
+          reindexFile(dir, file)
+        }
+        return dir
+      },
+      ...LIST_CHANGED
     },
     {
       // Self-describing means self-checking: step 1 re-hashes the script along
@@ -1751,7 +1815,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       },
       binary: 'fail',
       script: 'fail',
-      steps: [4],
+      steps: [4, 5],
       says: ['entry at position 1: Invalid JSON, it holds a NUL byte'],
       saysNot: ['PASS'],
       binaryFails: { name: 'manifest chain', reason: 'Invalid JSON (at index 1)' }
@@ -1783,16 +1847,16 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // as 1 leaves the line's hash and signature verifying, and before the fix
     // verify.sh passed a package the binary failed.
     ...['01', '+1', '1.'].map((literal) =>
-      looseJsonRow(`the index 1 spelled ${literal}`, indexAs(literal), [4])
+      looseJsonRow(`the index 1 spelled ${literal}`, indexAs(literal), [4, 5])
     ),
     // These read as another value, so the recomputed entryHash no longer
     // matches either.
     ...['00', '-01', '01.5', '.5', '1.e5', 'NaN', '-nan', 'Infinity', 'infinity', '-Infinity'].map(
-      (literal) => looseJsonRow(`the index spelled ${literal}`, indexAs(literal), [3, 4])
+      (literal) => looseJsonRow(`the index spelled ${literal}`, indexAs(literal), [3, 4, 5])
     ),
-    looseJsonRow('the index spelled nan', indexAs('nan'), jqReadsNan ? [3, 4] : [2, 3, 4, 6]),
+    looseJsonRow('the index spelled nan', indexAs('nan'), jqReadsNan ? [3, 4, 5] : [2, 3, 4, 5, 6]),
     // Every field read of this line yields two values, so steps 2 and 3 fail too.
-    looseJsonRow('a second value after the first', (line) => `${line}{"b":2}`, [2, 3, 4]),
+    looseJsonRow('a second value after the first', (line) => `${line}{"b":2}`, [2, 3, 4, 5]),
     {
       // A line of JSON whitespace holds no value, so step 4 fails it on its
       // index and never names its spelling. Inserting it also changes the
@@ -1997,7 +2061,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       },
       binary: 'fail',
       script: 'fail',
-      steps: [6],
+      steps: [5, 6],
       says: ['no enclosed file holds those bytes'],
       saysNot: ['PASS']
     },
@@ -2038,7 +2102,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       },
       binary: 'fail',
       script: 'fail',
-      steps: [6],
+      steps: [5, 6],
       says: () => [`FAIL [step 6] capture ${captureId}`, 'no enclosed file holds those bytes'],
       saysNot: ['PASS']
     },
@@ -2109,22 +2173,26 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       name: 'no enclosed TSA anchor',
       build: () => {
         const dir = corruptedCopy('no-anchor')
-        rmSync(join(dir, 'tsa-root.pem'), { force: true })
-        dropArtifacts(dir, (path) => path === 'tsa-root.pem')
+        removeAnchor(dir)
         return dir
       },
-      binary: 'fail',
+      binary: 'pass',
       script: 'incomplete',
       steps: [6],
       says: ['verify.sh: INCOMPLETE'],
       saysNot: ['PASS', 'FAIL'],
-      binaryFails: {
-        name: 'package hash',
-        reason: 'does not match the packageHash in the signed export entry'
+      divergence: 'Package Verification checks no signature of an authority, so it needs no anchor'
+    },
+    {
+      name: 'a TSA anchor removed after the export, with its index row',
+      build: () => {
+        const dir = corruptedCopy('anchor-removed')
+        rmSync(join(dir, 'tsa-root.pem'))
+        dropArtifacts(dir, (path) => path === 'tsa-root.pem')
+        return dir
       },
-      divergence:
-        'removing the anchor from a sealed package also edits the index the signed export ' +
-        'entry hashes; Package Verification recomputes that packageHash and verify.sh does not'
+      ...LIST_CHANGED,
+      steps: [5, 6]
     },
     // #1517: both verifiers once took the first token naming an exhibit's hash,
     // where the packager encloses the first one that attests it.
@@ -2169,18 +2237,12 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         removeAnchor(dir)
         return dir
       },
-      binary: 'fail',
+      binary: 'pass',
       script: 'incomplete',
       steps: [6],
       says: ['verify.sh: INCOMPLETE'],
       saysNot: ['FAIL'],
-      binaryFails: {
-        name: 'package hash',
-        reason: 'does not match the packageHash in the signed export entry'
-      },
-      divergence:
-        'removing the anchor from a sealed package also edits the index the signed export ' +
-        'entry hashes; Package Verification recomputes that packageHash and verify.sh does not'
+      divergence: 'Package Verification checks no signature of an authority, so it needs no anchor'
     },
     {
       // A rule that picked the token whose bytes are enclosed would take the
@@ -2440,7 +2502,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: ['cannot tell which', PASS_LIMITS],
+      says: ['cannot tell which', PASS_LIMITS_NO_ENTRY],
       saysNot: ['FAIL', 'The Package Hash that']
     },
     {
@@ -2538,7 +2600,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: () => [scriptSays('no-evidence'), PASS_LIMITS_NO_EVIDENCE],
+      says: () => [scriptSays('no-evidence'), PASS_LIMITS],
       saysNot: ['FAIL', 'No check here binds'],
       block: 'pass'
     },
@@ -2548,7 +2610,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: () => [scriptSays('staging-only'), PASS_LIMITS_NO_EVIDENCE],
+      says: () => [scriptSays('staging-only'), PASS_LIMITS],
       saysNot: ['FAIL', 'No check here binds'],
       block: 'pass'
     },
@@ -2563,8 +2625,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: [PASS_LIMITS],
-      saysNot: ['FAIL', NO_EVIDENCE, 'The Package Hash that']
+      says: [`   ${FILES_SIGNED}`, PASS_LIMITS],
+      saysNot: ['FAIL', NO_EVIDENCE, 'No check here binds']
     },
     {
       name: 'an emptied manifest beside an export entry that is not the first',
@@ -2845,7 +2907,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       },
       binary: 'fail',
       script: 'fail',
-      steps: [4],
+      steps: [4, 5],
       says: ['FAIL [step 4] manifest.jsonl holds no entries'],
       saysNot: [NO_EVIDENCE],
       binaryFails: { name: 'package hash', reason: 'does not match the packageHash' }
@@ -3007,19 +3069,165 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
   })
 
+  // #1455: the same comparison beside a manifest that holds entries.
+  describe('the Package Hash beside a manifest that holds entries', () => {
+    const blockIn = (dir: string, shell: 'sh' | 'bash') =>
+      runPlain([exportEntryBlock()], dir, shell)
+    const passes = (dir: string): void => {
+      const { binary, script, scriptOutput } = checkConformance(dir)
+      expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
+      expect(scriptOutput).toContain(`   ${FILES_SIGNED}`)
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(blockIn(dir, shell)).toEqual({ status: 0, stdout: ENTRY_FOLLOWS + FILES_SIGNED })
+      }
+    }
+
+    // A committed file keeps its own extension, so a genuine path can hold any script.
+    it.skipIf(!RUNS)('passes an unedited package whose paths are not all ASCII', async () => {
+      const extensions = ['.\u0442\u0435\u0441\u0442', '.\u{1f600}', '.\uff21']
+      const files = extensions.map((extension) => join(tempDir, 'uploads', `file${extension}`))
+      for (const file of files) writeFileSync(file, `uploaded as ${file}`)
+      const staged = await uploadToStaging(caseId, files)
+      await commitStagedFiles(
+        caseId,
+        staged.map(({ id }) => id)
+      )
+      const dir = await exportPackage('other-scripts')
+      const { artifacts } = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+        artifacts: Array<{ path: string }>
+      }
+      for (const extension of extensions) {
+        expect(artifacts.filter(({ path }) => path.endsWith(extension))).toHaveLength(1)
+      }
+      passes(dir)
+    })
+
+    // The Package Hash sorts by UTF-16 unit, so U+1F600 comes before U+FF21, and jq sorts by
+    // code point, which puts it after.
+    it.skipIf(!RUNS)('sorts the paths as Birdbrain does', () => {
+      const dir = corruptedCopy('sorted-paths')
+      const names = [
+        'x.\uff21',
+        'x.\u{1f600}',
+        'x.\u{1f600}a',
+        'x.\u{1f601}',
+        'x.\u{20000}',
+        'x.\u{10ffff}',
+        'x.\ud7ff',
+        'x.\ue000',
+        'x.\u00e9',
+        'x.e',
+        'x',
+        'x.\u0085',
+        'x.\u2028'
+      ]
+      encloseSigned(dir, names)
+      const byUnit = [...names].sort()
+      const byCodePoint = [...names].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+      expect(byUnit).not.toEqual(byCodePoint)
+      passes(dir)
+    })
+
+    // jq does not write these as Birdbrain does, so the script makes no claim either way.
+    it.skipIf(!RUNS)('is incomplete on a path jq would not write as Birdbrain does', () => {
+      const reason =
+        'evidence.json lists a file whose path holds a control character, U+007F or U+FFFD'
+      for (const name of ['x.\u0001', 'x.\u001f', 'x.\u007f', 'x.\ufffd']) {
+        const dir = corruptedCopy(`unhashed-${name.codePointAt(2)}`)
+        encloseSigned(dir, [name])
+        const { binary, script, scriptSteps, scriptOutput } = checkConformance(dir)
+        expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+          binary: 'pass',
+          script: 'incomplete',
+          scriptSteps: [5]
+        })
+        expect(scriptOutput).toContain(
+          `INCOMPLETE [step 5] ${reason}, which this script cannot hash as Birdbrain does, so the ` +
+            'signed Package Hash was not compared. birdbrain-verify compares it\n'
+        )
+        expect(scriptOutput).not.toContain(FILES_SIGNED)
+        for (const shell of ['sh', 'bash'] as const) {
+          expect(blockIn(dir, shell)).toEqual({
+            status: 1,
+            stdout: `${ENTRY_FOLLOWS}PACKAGE HASH NOT COMPARED: ${reason}\n`
+          })
+        }
+        // Another row that Birdbrain never writes is a failure, whatever that path holds.
+        editIndex(dir, (index) => {
+          Object.assign((index.artifacts as object[])[0], { sha256: 'caf\u00e9' })
+        })
+        expect(runVerifyScript(dir).output).toContain(
+          'FAIL [step 5] evidence.json lists a file whose sha256 or sizeBytes Birdbrain does not write'
+        )
+      }
+    })
+
+    it.skipIf(!RUNS)('fails what is missing or malformed on either side', () => {
+      const dir = corruptedCopy('hash-missing')
+      const good = readFileSync(join(dir, 'evidence.json'), 'utf-8')
+      const fails = (reason: string): void => {
+        const { script, scriptOutput } = checkConformance(dir)
+        expect(script, scriptOutput).toBe('fail')
+        expect(scriptOutput).toContain(
+          `FAIL [step 5] ${reason}, so the signed Package Hash cannot be compared\n`
+        )
+        expect(blockIn(dir, 'sh')).toEqual({
+          status: 1,
+          stdout: `${ENTRY_FOLLOWS}PACKAGE HASH NOT COMPARED: ${reason}\n`
+        })
+      }
+      for (const artifacts of [undefined, {}, 'none']) {
+        editIndex(dir, (index) => Object.assign(index, { artifacts }))
+        fails('evidence.json holds no list of files')
+      }
+      writeFileSync(join(dir, 'evidence.json'), good)
+      editIndex(
+        dir,
+        (index) => delete (index.artifacts as Array<{ sizeBytes?: number }>)[0].sizeBytes
+      )
+      fails('evidence.json lists a file without its path, sha256 or sizeBytes')
+      writeFileSync(join(dir, 'evidence.json'), good)
+      resignExportEntry(dir, { packageHash: undefined })
+      fails('export-entry.json holds no packageHash')
+      resignExportEntry(dir, { packageHash: '' })
+      fails('the packageHash of export-entry.json is not 64 lower-case hexadecimal characters')
+
+      rmSync(join(dir, 'evidence.json'))
+      resignExportEntry(dir, { packageHash: 'f'.repeat(64) })
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(1)
+      expect(output).toContain(
+        'FAIL [step 5] the list of files in evidence.json could not be read, so the signed ' +
+          'Package Hash cannot be compared\n'
+      )
+      expect(blockIn(dir, 'sh')).toEqual({
+        status: 1,
+        stdout:
+          ENTRY_FOLLOWS +
+          'PACKAGE HASH NOT COMPARED: jq failed on export-entry.json or evidence.json\n'
+      })
+    })
+
+    // An entry that does not verify signs nothing, so there is no hash of its to compare.
+    it.skipIf(!RUNS)('compares nothing with an entry that does not verify', () => {
+      const dir = corruptedCopy('hash-unsigned')
+      const path = join(dir, 'export-entry.json')
+      const entry = JSON.parse(readFileSync(path, 'utf-8')) as object
+      writeFileSync(path, JSON.stringify({ ...entry, packageHash: 'f'.repeat(64) }))
+      const { output } = runVerifyScript(dir)
+      expect(output).toContain('FAIL [step 5] export-entry.json does not verify against')
+      expect(output).not.toContain('Package Hash')
+    })
+  })
+
   // The Package Hash of an empty manifest's list of files: what is missing or malformed on either
-  // side fails in its own words, and what Birdbrain never writes is refused, not hashed.
+  // side fails in its own words, and what jq would write in other bytes is refused, not hashed.
   describe('the Package Hash beside an empty manifest', () => {
     type Row = Record<string, unknown>
     const editRow = (dir: string, edit: (row: Row) => unknown): void =>
       editIndex(dir, (index) => {
         edit((index.artifacts as Row[]).find(({ path }) => path === 'report.html')!)
       })
-    /** What Package Verification hashes of the index: the fields it reads of each row. */
-    const hashOfIndex = (dir: string): string => {
-      const index: unknown = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8'))
-      return packageHash(EvidencePackageSchema.parse(index).artifacts)
-    }
     const bothFail = (dir: string, reason: string): void => {
       const { status, output } = runVerifyScript(dir)
       expect(status, output).toBe(1)
@@ -3095,51 +3303,44 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       }
     })
 
-    it.skipIf(!RUNS)('fails a list whose bytes jq would not write as Birdbrain does', async () => {
-      const unhashable =
-        'evidence.json lists a file whose path, sha256 or sizeBytes Birdbrain does not write'
-      // Each path is signed for, so only the refusal can fail it. Package Verification hashes it.
-      for (const name of ['caf\u00e9.txt', 'del\u007f.txt', '\ud83d\ude00.txt']) {
-        const dir = await newCasePackage(`hash-path-${name.codePointAt(0)}`)
-        writeFileSync(join(dir, name), 'an enclosed file')
-        editIndex(dir, (index) =>
-          (index.artifacts as Row[]).push({
-            path: name,
-            sha256: sha256(Buffer.from('an enclosed file')),
-            sizeBytes: 16
-          })
-        )
-        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
-        expect(checkConformance(dir).binary).toBe('pass')
-        bothFail(dir, unhashable)
-      }
-      const dir = await newCasePackage('hash-size')
-      for (const sizeBytes of [1.5, -1, 2 ** 53]) {
-        editRow(dir, (row) => (row.sizeBytes = sizeBytes))
-        bothFail(dir, unhashable)
-        expect(verifyEvidencePackage(dir).pass).toBe(false)
+    it.skipIf(!RUNS)('hashes a path outside ASCII as Birdbrain does', async () => {
+      const dir = await newCasePackage('hash-path')
+      encloseSigned(dir, ['caf\u00e9.txt', '\uff21.txt', '\u{1f600}.txt'])
+      expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
+      for (const shell of ['sh', 'bash'] as const) {
+        expect(runPlain([exportEntryBlock()], dir, shell).status).toBe(0)
       }
     })
 
-    it.skipIf(!RUNS)('fails a signed row whose characters Birdbrain does not write', async () => {
-      const reason =
-        'evidence.json lists a file whose path, sha256 or sizeBytes Birdbrain does not write'
-      const bytes = Buffer.from('an enclosed file')
-      for (const [name, row] of [
-        ['hash-row-sha256', { path: 'plain.txt', sha256: `${sha256(bytes).slice(1)}\u00e9` }],
-        ['hash-row-path', { path: 'control\u0001.txt', sha256: sha256(bytes) }]
-      ] as const) {
-        const dir = await newCasePackage(name)
-        writeFileSync(join(dir, row.path), bytes)
-        editIndex(dir, (index) =>
-          (index.artifacts as Row[]).push({ ...row, sizeBytes: bytes.length })
+    // The documents of an empty Case have no such path. Each list is signed, so only the refusal
+    // can fail it. Package Verification hashes it.
+    it.skipIf(!RUNS)('fails a list whose bytes jq would not write as Birdbrain does', async () => {
+      for (const name of ['del\u007f.txt', 'control\u0001.txt', 'lost\ufffd.txt']) {
+        const dir = await newCasePackage(`hash-path-${name.slice(0, 4)}`)
+        encloseSigned(dir, [name])
+        expect(checkConformance(dir).binary).toBe('pass')
+        bothFail(
+          dir,
+          'evidence.json lists a file whose path holds a control character, U+007F or U+FFFD'
         )
-        // Signed for, so the Package Hash matches and only the refusal can fail it in step 5.
-        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
-        const failed = verifyEvidencePackage(dir).checks.filter(({ status }) => status === 'fail')
-        expect(failed.map((check) => check.name)).not.toContain('package hash')
-        bothFail(dir, reason)
       }
+    })
+
+    it.skipIf(!RUNS)('fails a row whose sha256 or size Birdbrain does not write', async () => {
+      const unwritten =
+        'evidence.json lists a file whose sha256 or sizeBytes Birdbrain does not write'
+      const dir = await newCasePackage('hash-size')
+      for (const sizeBytes of [1.5, -1, 2 ** 53]) {
+        editRow(dir, (row) => (row.sizeBytes = sizeBytes))
+        bothFail(dir, unwritten)
+        expect(verifyEvidencePackage(dir).pass).toBe(false)
+      }
+      editRow(dir, (row) => Object.assign(row, { sizeBytes: 1, sha256: `${'f'.repeat(63)}\u00e9` }))
+      // Signed for, so the Package Hash matches and only the refusal can fail it in step 5.
+      signFiles(dir)
+      const failed = verifyEvidencePackage(dir).checks.filter(({ status }) => status === 'fail')
+      expect(failed.map((check) => check.name)).not.toContain('package hash')
+      bothFail(dir, unwritten)
     })
 
     // A jq that stops on the list has compared nothing, which is not a pass.
@@ -3192,7 +3393,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       for (const spelled of ['1000', '1000.0', '1.0e3']) {
         writeFileSync(path, text.replaceAll('"sizeBytes": 1000,', `"sizeBytes": ${spelled},`))
         expect(readFileSync(path, 'utf-8').split(`: ${spelled},`)).toHaveLength(4)
-        resignExportEntry(dir, { packageHash: hashOfIndex(dir) })
+        signFiles(dir)
         const { binary, script, scriptOutput } = checkConformance(dir)
         expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
         expect(runPlain([exportEntryBlock()], dir).status).toBe(0)
@@ -3570,7 +3771,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       it.skipIf(!RUNS)(`passes the good package under ${shell}`, () => {
         expect(checkExportEntry(packageDir, shell)).toEqual({
           status: 0,
-          stdout: 'export entry follows the last line of manifest.jsonl\n'
+          stdout: ENTRY_FOLLOWS + FILES_SIGNED
         })
       })
       for (const { name, build, says } of FAILING) {
@@ -3867,6 +4068,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         damage: (dir, id) => {
           rmSync(join(dir, 'timestamps', `${id}.tst`))
           reindexFile(dir, `timestamps/${id}.tst`)
+          signFiles(dir)
         },
         binary: 'fail',
         script: 'fail',
@@ -4654,8 +4856,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // The buffered detail must not swallow a non-zero verdict, and the header
     // above it must name the same outcome as the block below it.
     const dir = corruptedCopy('no-anchor-order')
-    rmSync(join(dir, 'tsa-root.pem'), { force: true })
-    dropArtifacts(dir, (path) => path === 'tsa-root.pem')
+    removeAnchor(dir)
     const lines = runVerifyScript(dir).output.split('\n')
     const verdict = lines.findIndex((line) => line.startsWith('verify.sh: INCOMPLETE'))
     const firstStep = lines.findIndex((line) => line.startsWith('== Step'))
@@ -4778,6 +4979,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     const text = readFileSync(path, 'utf-8')
     writeFileSync(path, text.replace(/^(#!.*\n)/, '$1undeclared-tool || :\n'))
     reindexFile(dir, PACKAGE_ROOT_FILES.verifyScript)
+    signFiles(dir)
     const undeclared = runWithTools(dir, DECLARED)
     expect(undeclared.status, undeclared.output).toBe(0)
     expect(undeclared.stderr).toMatch(/undeclared-tool.*not found/)

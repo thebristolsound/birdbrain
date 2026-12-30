@@ -73,7 +73,7 @@ import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
-import { chainText } from '../../helpers/unsignedChain'
+import { chainText, signFiles } from '../../helpers/unsignedChain'
 import { checkConformance } from '../../helpers/verifyConformance'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
@@ -1984,7 +1984,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
       return { exported, own, theirs, tokenPath: tokens[0] }
     }
 
-    /** Puts `bytes` at `path`, or removes the file, and makes the unsigned index agree. */
+    /** Puts `bytes` at `path`, or removes the file, and makes the index and its Package Hash agree. */
     function replaceFile(dir: string, path: string, bytes: Buffer | null): void {
       const indexPath = join(dir, 'evidence.json')
       const index = JSON.parse(readFileSync(indexPath, 'utf-8')) as {
@@ -1998,6 +1998,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
         index.artifacts.push({ path, sha256, sizeBytes: bytes.length })
       }
       writeFileSync(indexPath, JSON.stringify(index, null, 2))
+      signFiles(dir)
     }
 
     // The one place where the by-hand step is looser than both programs. A
@@ -2162,6 +2163,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
       }
       index.artifacts = index.artifacts.filter((a) => a.path !== 'tsa-root.pem')
       writeFileSync(path, JSON.stringify(index))
+      signFiles(dir)
     }
 
     const receiptBlocks = (zip: Map<string, Buffer>) =>
@@ -2578,8 +2580,8 @@ describe('Shared Case export, import and fork (#1511)', () => {
     const peerFingerprint = createHash('sha256').update(PEER_KEY.publicKey).digest('hex')
     const peerChain = memberChainPath(PEER_ID)
 
-    // Restates one file's hash in the unsigned index, so that only a check
-    // against a signed chain can catch the edit.
+    // Restates one file's hash in the unsigned index and signs the Package Hash
+    // of the new list, so that only a check against a signed chain can catch the edit.
     function reindex(dir: string, path: string): void {
       const indexPath = join(dir, 'evidence.json')
       const index = JSON.parse(readFileSync(indexPath, 'utf-8'))
@@ -2590,6 +2592,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
         a.path === path ? { ...a, sha256 } : a
       )
       writeFileSync(indexPath, JSON.stringify(index))
+      signFiles(dir)
     }
 
     const findings = (output: string, kind: 'FAIL' | 'INCOMPLETE'): string[] =>
@@ -3090,14 +3093,6 @@ describe('Shared Case export, import and fork (#1511)', () => {
       expect(sharedCaseFailures(dir)).toEqual([`entry-after-revocation: ${late}`])
     })
 
-    // The package verifier's verdict on a package whose evidence.json reindex
-    // rewrote: it recomputes the package hash over that file and the script
-    // does not, as its header states, so that is the one check it fails.
-    function expectOnlyPackageHash(dir: string): void {
-      expect(sharedCaseFailures(dir)).toEqual([])
-      expect(failures(dir).map((check) => check.name)).toEqual(['package hash'])
-    }
-
     // Every line the package verifier skips as blank, including the ones a
     // C-locale shell's [:space:] does not hold, and the one jq stops at.
     it('passes a member chain holding every kind of line the package verifier skips', async () => {
@@ -3115,7 +3110,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
       const run = runVerifyScript(dir)
       expect(run.status, run.output).toBe(0)
       expect(run.output).toContain(`${peerChain}: member RP (${PEER_ID}), 2 entr(ies) verified`)
-      expectOnlyPackageHash(dir)
+      expect(failures(dir)).toEqual([])
     })
 
     it("passes a member's package whose Owner chain holds a form-feed line", async () => {
@@ -3129,7 +3124,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
       const run = runVerifyScript(dir)
       expect(run.status, run.output).toBe(0)
-      expectOnlyPackageHash(dir)
+      expect(failures(dir)).toEqual([])
     })
 
     // Each read step 4a makes of a member chain after its check, pinned by an
@@ -3217,7 +3212,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
       const run = runVerifyScript(dir)
       expect(run.status, run.output).toBe(0)
-      expectOnlyPackageHash(dir)
+      expect(failures(dir)).toEqual([])
     })
 
     // jq skips a byte-order mark at the start of its input and stops at one
@@ -3414,13 +3409,15 @@ describe('Shared Case export, import and fork (#1511)', () => {
       ).toEqual(['Invalid JSON (at index 2)'])
     })
 
-    // Drops a chain's row from evidence.json, so step 1 does not report the
-    // file the test replaces and the findings are step 4a's alone.
+    // Drops a chain's row from evidence.json and signs the list that is left, so
+    // steps 1 and 5 do not report the file the test replaces and the findings are
+    // step 4a's alone.
     function unindex(dir: string, path: string): void {
       const indexPath = join(dir, 'evidence.json')
       const index = JSON.parse(readFileSync(indexPath, 'utf-8'))
       index.artifacts = index.artifacts.filter((a: { path: string }) => a.path !== path)
       writeFileSync(indexPath, JSON.stringify(index))
+      signFiles(dir)
     }
 
     // The package verifier lists every name the layout gives a chain and

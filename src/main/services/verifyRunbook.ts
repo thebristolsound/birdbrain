@@ -119,9 +119,9 @@ confirmed that authority's root by ${stepRef('6a')}. ${sentenceStart(stepRef(6))
 timestamped exhibit that is active and in scope, and of each timestamp over an
 entry of a chain. The checks do not show that a page was genuine, and they do not
 constrain the Operator, who holds this installation's signing key (see Trust
-model). No step here binds \`${ROOT.report}\`, \`${ROOT.certification}\` or
-\`${ROOT.notes}\` beyond the unsigned index, except in the package of a Case that
-held no evidence (see Trust model).
+model). \`${ROOT.report}\`, \`${ROOT.certification}\` and \`${ROOT.notes}\` have no
+signed entry of their own. Only the Package Hash that \`${ROOT.exportEntry}\` signed
+binds them, and a block under Trust model compares it.
 
 ## One command — \`${ROOT.verifyScript}\`
 
@@ -136,8 +136,10 @@ It prints its verdict, then a line per check, then the verdict in full, and exit
 non-zero naming the step that failed — 2 if it could not start, for example
 because a tool it needs or \`${ROOT.manifest}\` is missing, and 3 (\`INCOMPLETE\`) if a
 check could not be run at all, which this package can cause by enclosing no root
-of a timestamp authority, or, in a Shared Case package, by carrying a member chain
-with an entry from a newer schema than the script reads. A skipped check is never folded into its \`PASS\`.
+of a timestamp authority, by listing a file whose path the script cannot hash as
+Birdbrain does (see **The Package Hash** below), or, in a Shared Case package, by
+carrying a member chain with an entry from a newer schema than the script reads.
+A skipped check is never folded into its \`PASS\`.
 Exit 2 is not a pass: a package with no \`${ROOT.manifest}\` fails verification.
 It exits 4 (\`NO SIGNED ENTRY\`) when nothing failed and no entry is signed, which
 is not a plain \`PASS\` either (see Trust model). It is
@@ -231,9 +233,9 @@ verifier rejects that; a hand check should too.
 
 \`${ROOT.evidenceIndex}\` is an **unsigned convenience index**. Do not trust it on its
 own. ${sentenceStart(stepRef(5))} checks the exhibit files against hashes in the chain, not in this
-index, and no step here can re-derive the index's rows for \`${ROOT.report}\`,
-\`${ROOT.certification}\` or \`${ROOT.notes}\`. Only in the package of a Case that held no
-evidence does a step check those rows against a signed hash (see below).
+index. The index's rows for \`${ROOT.report}\`, \`${ROOT.certification}\` and
+\`${ROOT.notes}\` match no signed entry of their own. Only the Package Hash that
+\`${ROOT.exportEntry}\` signed covers them (see **The Package Hash** below).
 
 The signing key belongs to the installation that wrote this package, and
 \`${ROOT.signingPublicKey}\` is its public half. A signature shows that whoever held
@@ -281,10 +283,29 @@ means the operator deliberately exported a subset, and \`captureIds\` lists
 exactly the captures whose files are enclosed. The manifest still covers the
 whole case — the chain is never sliced.
 
-This block checks the \`type\`, \`exportClass\`, \`index\` and \`prevHash\`:
+This block checks the \`type\`, \`exportClass\`, \`index\` and \`prevHash\`, and
+compares the Package Hash:
 
 \`\`\`sh
 failed=0
+# Whether the files the index lists are the ones whose Package Hash the entry signed.
+package_hash_matches() {
+  if ! files=$(jq -cSrn --slurpfile index ${ROOT.evidenceIndex} --slurpfile entry ${ROOT.exportEntry} \\
+      '${VERIFY_RECIPES.packagedFilesFilter}'); then
+    echo "PACKAGE HASH NOT COMPARED: jq failed on ${ROOT.exportEntry} or ${ROOT.evidenceIndex}"; return 1
+  fi
+  case "$files" in
+    '['*) ;;
+    *) echo "PACKAGE HASH NOT COMPARED: $files"; return 1 ;;
+  esac
+  # A missing tool leaves this empty, which is no hash to compare.
+  if ! hashed=$(printf '%s' "$files" | sha256sum | cut -d' ' -f1) || [ -z "$hashed" ]; then
+    echo "PACKAGE HASH NOT COMPARED: sha256sum printed no hash"; return 1
+  fi
+  if [ "$hashed" != "$(jq -r '.packageHash' ${ROOT.exportEntry})" ]; then
+    echo "PACKAGE HASH MISMATCH: the list of files in ${ROOT.evidenceIndex} is not the one ${ROOT.exportEntry} signed"; return 1
+  fi
+}
 if [ ! -e ${ROOT.manifest} ]; then
   echo "CHAIN MISSING: ${ROOT.manifest}"; failed=1
 elif ! held=$(jq -n '[inputs | objects] | length' ${ROOT.manifest}); then
@@ -311,9 +332,14 @@ elif [ -n "$faults" ]; then
   echo "EXPORT ENTRY FAILS: $faults"; failed=1
 elif [ "$held" != 0 ]; then
   echo "export entry follows the last line of ${ROOT.manifest}"
+  if package_hash_matches; then
+    echo "${ROOT.exportEntry} signed the list of files in ${ROOT.evidenceIndex}"
+  else
+    failed=1
+  fi
 # The rest is for an empty manifest: no member chain, nothing but plain files under
 # ${LINEAGE_DIRECTORY}/, no exhibit and no file of one in the index, no signed scope, one Case
-# named in both files, and the list of files whose Package Hash the entry signed.
+# named in both files, and the Package Hash.
 elif ! others=$(find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}' \\
     -o -path './${LINEAGE_DIRECTORY}/*' ! -type f); then
   echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1
@@ -333,18 +359,10 @@ elif ! stated=$(jq -rn --slurpfile index ${ROOT.evidenceIndex} --slurpfile entry
 else
   case "$stated" in
     '${VERIFY_RECIPES.emptyCaseStated}'*)
-      if ! files=$(jq -cSrn --slurpfile index ${ROOT.evidenceIndex} --slurpfile entry ${ROOT.exportEntry} \\
-          '${VERIFY_RECIPES.packagedFilesFilter}'); then
-        echo "PACKAGE HASH NOT COMPARED: jq failed on ${ROOT.exportEntry} or ${ROOT.evidenceIndex}"; failed=1
-      elif [ "\${files#\\[}" = "$files" ]; then
-        echo "PACKAGE HASH NOT COMPARED: $files"; failed=1
-      # A missing tool leaves this empty, which is no hash to compare.
-      elif ! hashed=$(printf '%s' "$files" | sha256sum | cut -d' ' -f1) || [ -z "$hashed" ]; then
-        echo "PACKAGE HASH NOT COMPARED: sha256sum printed no hash"; failed=1
-      elif [ "$hashed" != "$(jq -r '.packageHash' ${ROOT.exportEntry})" ]; then
-        echo "PACKAGE HASH MISMATCH: the list of files in ${ROOT.evidenceIndex} is not the one ${ROOT.exportEntry} signed"; failed=1
-      else
+      if package_hash_matches; then
         echo "export entry is the first entry of the chain: the Case held no evidence at export. $stated"
+      else
+        failed=1
       fi ;;
     '${VERIFY_RECIPES.emptyCaseSelection}')
       echo "CHAIN EMPTY: ${ROOT.manifest}, but $stated"; failed=1 ;;
@@ -363,24 +381,38 @@ holds no JSON object. It does not check the \`signature\` or the
 \`entryHash\`: run the recipes of ${stepRef(2, 3)} for those. When \`${ROOT.exportEntry}\`
 is missing, the paragraphs on \`schemaVersion\` below say what its absence means.
 
+**The Package Hash.** The block above also recomputes the Package Hash: the
+SHA-256 of the \`artifacts\` list of \`${ROOT.evidenceIndex}\`, sorted by \`path\`
+and written as canonical JSON. The export entry holds the signed value as its
+\`packageHash\`. With ${stepRef(1)}, a match binds every file the index lists to the
+signed entry, and nothing else binds \`${ROOT.report}\`,
+\`${ROOT.certification}\` or \`${ROOT.notes}\`. It does not show that the folder
+holds no other file. Apart from a member chain, a lineage chain or a token file,
+no verifier reports a file that the index does not list.
+
+The block prints \`PACKAGE HASH MISMATCH\` when the two differ: the list changed
+after the export, or the entry was signed for another package. It prints
+\`PACKAGE HASH NOT COMPARED\` when the \`packageHash\` is missing or malformed,
+when the list is absent or a row of it is malformed, and when \`jq\` fails or
+\`sha256sum\` is missing or prints nothing. Beside an empty \`${ROOT.manifest}\`, a list
+that is absent or a row with no \`path\` prints \`INDEX UNREADABLE\` from an
+earlier check instead. None of these is a pass.
+
+A committed file keeps its own extension, so a path can hold any character.
+\`jq\` does not always write a control character, U+007F or U+FFFD as Birdbrain
+does, so the block does not hash a list with one in a path: it prints
+\`PACKAGE HASH NOT COMPARED\` with that reason. That alone does not show
+tampering. \`${ROOT.verifyScript}\` then prints \`INCOMPLETE\`, and
+\`birdbrain-verify\` compares the hash whatever a path holds. In the package of a
+Case that held no evidence, Birdbrain writes no such path, and
+\`${ROOT.verifyScript}\` fails it.
+
 **A Case that held no evidence.** Its package holds an empty \`${ROOT.manifest}\`,
 and its export entry is the first entry of the chain, with \`index\` 0 and an
 empty \`prevHash\`. The block above then prints that the Case held no evidence at
 export, with the \`caseId\` and the \`timestamp\` of the signed entry. Compare both
 with what you were told about the Case: \`${ROOT.evidenceIndex}\` is unsigned, and a
 genuine package of another Case, or an earlier one of this Case, passes too.
-
-For such a package only, the block also recomputes the Package Hash: the SHA-256
-of the \`artifacts\` list of \`${ROOT.evidenceIndex}\`, sorted by \`path\` and written as
-canonical JSON. It prints \`PACKAGE HASH MISMATCH\` when that is not the
-\`packageHash\` the entry signed, and \`PACKAGE HASH NOT COMPARED\` when the
-\`packageHash\` is missing or malformed, or a row of the list is malformed. A list
-that is absent, or a row with no \`path\`, prints \`INDEX UNREADABLE\` from an
-earlier check. When \`sha256sum\` is missing or prints nothing, the block prints
-\`PACKAGE HASH NOT COMPARED\` too. With ${stepRef(1)}, a match binds every file the index
-lists to the signed entry. It does not show that the folder holds no other file.
-Apart from a member chain, a lineage chain or a token file, no verifier reports a
-file that the index does not list.
 
 For such a package, run ${stepRef(1)}, the block above, and the recipes of
 ${stepRef(2, 3)} with \`line=$(cat ${ROOT.exportEntry})\`, and stop there. The later
@@ -471,7 +503,7 @@ internal consistency*, **not** timestamp authenticity — this runbook's
 | \`${TIMESTAMP_PACKAGE_DIRECTORY}/*.tst\` | RFC 3161 tokens, when present (see ${stepRef('6c')} on their encoding) |
 | \`${ROOT.evidenceIndex}\` | Unsigned index (reconcile, do not trust) |
 | \`${ROOT.exportEntry}\` | Signed export entry for this package — scope of the enclosed captures (absent only from packages whose \`${ROOT.evidenceIndex}\` states a \`schemaVersion\` below ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION}; see Trust model) |
-| \`${ROOT.report}\`, \`${ROOT.certification}\`, \`${ROOT.notes}\` (when present), \`${ROOT.verifyRunbook}\` | Documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks only those the unsigned index lists, and only against that index. Only the Package Hash in \`${ROOT.exportEntry}\` binds them, which Birdbrain's verifier checks. The steps here recompute it only for the package of a Case that held no evidence (see Trust model) |
+| \`${ROOT.report}\`, \`${ROOT.certification}\`, \`${ROOT.notes}\` (when present), \`${ROOT.verifyRunbook}\` | Documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks only those the unsigned index lists, and only against that index. Only the Package Hash in \`${ROOT.exportEntry}\` binds them (see Trust model) |
 | \`${memberChainPath('{installationId}')}\` | Another member's signed chain, present only in a Shared Case package (see Shared Case packages) |
 | \`${lineageChainPath('{sourceCaseId}', '{installationId}')}\` | A member chain of the Case this one was forked from, present only in a fork's package |
 

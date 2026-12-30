@@ -2528,7 +2528,7 @@ describe('caseArchive import', () => {
     it('refuses an unencrypted archive that arrives with a passphrase', async () => {
       await expect(
         importCaseArchive(archivePath, { passphrase: PASSPHRASE })
-      ).rejects.toMatchObject({ problem: 'passphrase-or-header' })
+      ).rejects.toMatchObject({ problem: 'unsupported-lock' })
     })
   })
 

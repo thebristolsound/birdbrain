@@ -70,6 +70,33 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
     })
   })
 
+  // The header is read before any key is derived, so an edited one stands for a file made that way.
+  it.each([
+    ['a work factor above 20', ' 18\n', ' 21\n'],
+    ["a recipient's key", '-> scrypt ', '-> X25519 ']
+  ])('says that no passphrase opens a file locked with %s', async (_, from, to) => {
+    const at = encrypted.indexOf(from)
+    const file = Buffer.concat([
+      encrypted.subarray(0, at),
+      Buffer.from(to),
+      encrypted.subarray(at + from.length)
+    ])
+    await expect(decryptArchive(file, PASSPHRASE)).rejects.toMatchObject({
+      message:
+        'This file is damaged, or it is not locked with a passphrase in a way that Birdbrain can open.',
+      problem: 'unsupported-lock'
+    })
+  })
+
+  it('says that a file encrypted twice is encrypted again inside', async () => {
+    const twice = await encryptArchive(encrypted, PASSPHRASE)
+    await expect(decryptArchive(twice, PASSPHRASE)).rejects.toMatchObject({
+      message:
+        'The passphrase is right, but the file inside is encrypted again. Birdbrain cannot import it.',
+      problem: 'encrypted-again'
+    })
+  })
+
   it.each([
     ['16 bytes after its header', () => encrypted.subarray(0, contentsStart + 16)],
     ['a byte changed in the middle', () => withByteChanged(encrypted, encrypted.length >> 1)],
@@ -89,6 +116,8 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
     expect(isEncryptedArchive(encrypted.subarray(0, 21))).toBe(false)
     expect(isEncryptedArchive(Buffer.concat([Buffer.from('\n'), encrypted]))).toBe(false)
     expect(isEncryptedArchive(Buffer.alloc(0))).toBe(false)
+    // The armored text form, which Birdbrain does not open.
+    expect(isEncryptedArchive(Buffer.from('-----BEGIN AGE ENCRYPTED FILE-----\n'))).toBe(false)
   })
 
   // `undefined` and `null` stand for a caller the compiler did not check.

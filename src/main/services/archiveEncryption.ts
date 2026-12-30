@@ -10,24 +10,38 @@ import { Decrypter, Encrypter } from 'age-encryption'
 //
 // Deriving the key takes one long blocking call and about 256 MB, whatever the archive's size.
 
-// The first line of every age file of this version, which is how one is known.
+// The first line of every binary age file of this version, which is how one is known. The armored
+// text form, which `age -a` writes, starts with another line and is not recognised.
 const AGE_FIRST_LINE = Buffer.from('age-encryption.org/v1\n')
+
+// The start of a file that a passphrase can open. The number is the work factor, and the package
+// refuses one above 20, whose key would need more than 1 GB to derive.
+const PASSPHRASE_HEADER = /^age-encryption\.org\/v1\n-> scrypt \S+ (?:[1-9]|1\d|20)\n/
 
 /** What stopped an encrypted archive from opening. */
 type ArchiveDecryptProblem =
   // Nobody gave a passphrase, so nothing about the contents was read.
   | 'not-opened'
   // The header did not open. A changed salt or wrapped key cannot be told from a wrong passphrase,
-  // so every failure this early is reported alike. That includes a file cut off within the 16
-  // bytes after the header, which the package reads before it answers.
+  // so both are reported alike. That includes a file cut off within the 16 bytes after the header,
+  // which the package reads before it answers.
   | 'passphrase-or-header'
+  // No passphrase can open the file here: its header names a recipient's key or a work factor above
+  // the package's limit, or damage makes it look so. The package never compared the passphrase.
+  | 'unsupported-lock'
   // The passphrase opened the header, and what follows it was changed, or cut off later than that.
   | 'contents'
+  // The passphrase opened the file, and what it held is an age file too.
+  | 'encrypted-again'
 
 const PROBLEM_MESSAGES: Record<ArchiveDecryptProblem, string> = {
   'not-opened': 'This Case Archive is encrypted. Enter its passphrase to open it.',
   'passphrase-or-header': 'The passphrase is wrong, or the file is damaged.',
-  contents: 'The passphrase is right, but the file is damaged.'
+  'unsupported-lock':
+    'This file is damaged, or it is not locked with a passphrase in a way that Birdbrain can open.',
+  contents: 'The passphrase is right, but the file is damaged.',
+  'encrypted-again':
+    'The passphrase is right, but the file inside is encrypted again. Birdbrain cannot import it.'
 }
 
 export class ArchiveDecryptError extends Error {
@@ -75,13 +89,20 @@ export async function decryptArchive(encrypted: Buffer, passphrase: string): Pro
   try {
     contents = await decrypter.decrypt(file)
   } catch (err) {
-    throw new ArchiveDecryptError('passphrase-or-header', err)
+    const takesPassphrase = PASSPHRASE_HEADER.test(encrypted.toString('latin1', 0, 128))
+    throw new ArchiveDecryptError(
+      takesPassphrase ? 'passphrase-or-header' : 'unsupported-lock',
+      err
+    )
   }
+  let archive: Buffer
   try {
-    return Buffer.from(await new Response(contents).arrayBuffer())
+    archive = Buffer.from(await new Response(contents).arrayBuffer())
   } catch (err) {
     throw new ArchiveDecryptError('contents', err)
   }
+  if (isEncryptedArchive(archive)) throw new ArchiveDecryptError('encrypted-again')
+  return archive
 }
 
 // The same memory seen as a Buffer, not a copy: an archive can be large.

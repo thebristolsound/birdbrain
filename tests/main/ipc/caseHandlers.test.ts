@@ -262,7 +262,7 @@ describe('caseHandlers', () => {
       )
     })
 
-    it.each(['passphrase-or-header', 'contents'] as const)(
+    it.each(['passphrase-or-header', 'unsupported-lock', 'contents', 'encrypted-again'] as const)(
       'refuses a file with the problem %s, and puts the passphrase in no log line or answer',
       async (problem) => {
         const levels = (['info', 'warn', 'error'] as const).map((level) =>

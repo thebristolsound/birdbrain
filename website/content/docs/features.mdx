@@ -327,6 +327,12 @@ prove and what they do not.
   teammates in a shared case who run this release or later, and travel in a case archive. The
   report in an export does not show images added this way yet. The notes on their pins are in
   `notes.md`, when the export includes both pins and notes.
+- A PDF among those files shows in the Data screen's PDF tab as text, page by page, beside the
+  properties the file states and the facts the reader works out. The tab reads the stored file
+  each time and adds nothing to the case or its evidence record. It gives a reason for a PDF it
+  cannot read, such as a password, damage, or a size over 100 MB, and says when the text is
+  incomplete. It does not recognize text in a scan. Search, selectors, and Extracted Data do not
+  cover this text yet.
 - The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
   each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a

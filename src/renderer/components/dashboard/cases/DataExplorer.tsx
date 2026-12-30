@@ -48,6 +48,8 @@ import {
 } from '@renderer/components/data/ImageTab'
 import { MhtmlPartsTab } from '@renderer/components/data/MhtmlPartsTab'
 import { PARTS_TAB_HINT } from '@renderer/components/data/mhtmlPartsModel'
+import { StoredPdfRead } from '@renderer/components/data/PdfTab'
+import { PDF_TAB_HINT } from '@renderer/components/data/pdfModel'
 import {
   ChainVerdict,
   ManifestLedgerTab,
@@ -659,6 +661,15 @@ export function DataExplorer() {
             }
           />
         )
+      })
+    }
+    // A pooled PDF too, for the same reason.
+    if (selectedRow.entity !== 'derived-file' && selectedRow.kind === 'document') {
+      tabs.push({
+        id: 'pdf',
+        label: 'PDF',
+        hint: PDF_TAB_HINT,
+        content: <StoredPdfRead key={selectedRow.id} caseId={caseId} id={selectedRow.id} />
       })
     }
     // A zero-byte sidecar is no text, not one empty line.

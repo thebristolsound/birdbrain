@@ -551,8 +551,8 @@ describe('DataExplorer (#1149)', () => {
     )
     fireEvent.click(await screen.findByTestId('artifact-row-staged-1'))
     expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('manual-upload / staging')
-    // A pooled row has nothing but Properties (#1150).
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Properties'])
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['PDF', 'Properties'])
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
     const props = within(await screen.findByTestId('properties-tab'))
     expect(text(props.getByText('Kind').nextSibling)).toBe('Document (not anchored)')
     expect(text(props.getByText('Origin').nextSibling)).toBe('manual-upload')
@@ -1575,11 +1575,10 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     expect(readToolReport).toHaveBeenCalledTimes(1)
   })
 
-  it('does not read a pooled PDF', async () => {
+  it('does not read a pooled PDF as a tool report', async () => {
     renderExplorer()
     await openPooled('staged-1')
-    await screen.findByTestId('properties-tab')
-    expect(tabNames()).toEqual(['Properties'])
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     expect(readToolReport).not.toHaveBeenCalled()
   })
 
@@ -1693,7 +1692,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
@@ -1780,9 +1779,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() =>
-      expect(within(screen.getByTestId('properties-tab')).queryByText('Tool report')).toBeNull()
-    )
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     expect(tabNames()).toEqual(['Properties'])
@@ -1805,7 +1802,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(line()).toBeNull())
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     expect(line()).toBeNull()
@@ -1850,7 +1847,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     ).toEqual([`${CODE}: ${reason}`])
 
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(await screen.findByTestId('tool-report-list')).toBeTruthy()

@@ -18,8 +18,11 @@ import {
   importedRowCheck,
   isCaptureExhibit,
   isSharedCaseId,
+  isSyncedTable,
+  isTableSyncedTable,
   readRow,
-  type RowKey
+  type RowKey,
+  type RowTable
 } from '@main/services/db/workingRowRepo'
 import { getInstallationIdIfSet } from '@main/services/installationId'
 import { logger } from '@main/services/logger'
@@ -244,33 +247,34 @@ interface AuthorRows {
   deleted: Array<{ id: string; number: number }>
 }
 
-const CAPTURE_HELD = 'EXISTS (SELECT 1 FROM captures WHERE id = @captureId)'
+const heldOn = ({ holder }: Surface): string => `EXISTS (SELECT 1 FROM ${holder} WHERE id = @id)`
 
-// One author's live layer, live pins and deleted pin numbers on a Capture it holds. '' is this
-// installation.
-function authorRows(captureId: string, author: string): AuthorRows {
+// One author's live layer, live pins and deleted pin numbers on a Capture or image Exhibit this
+// database holds. '' is this installation.
+function authorRows(surface: Surface, id: string, author: string): AuthorRows {
   const db = getDb()
-  const params = { captureId, author }
+  const { layers, pins: pinTable, column } = surface
+  const params = { id, author }
   const layer = db
     .prepare(
-      `SELECT * FROM annotations
-        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
-          AND deleted_at IS NULL AND ${CAPTURE_HELD}`
+      `SELECT * FROM ${layers}
+        WHERE ${column} = @id AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NULL AND ${heldOn(surface)}`
     )
     .get(params) as AnnotationRow | undefined
   const pins = db
     .prepare(
-      `SELECT * FROM annotation_pins
-        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
-          AND deleted_at IS NULL AND ${CAPTURE_HELD}
+      `SELECT * FROM ${pinTable}
+        WHERE ${column} = @id AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NULL AND ${heldOn(surface)}
         ORDER BY number ASC`
     )
     .all(params) as PinRow[]
   const deleted = db
     .prepare(
-      `SELECT id, number FROM annotation_pins
-        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
-          AND deleted_at IS NOT NULL AND ${CAPTURE_HELD}
+      `SELECT id, number FROM ${pinTable}
+        WHERE ${column} = @id AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NOT NULL AND ${heldOn(surface)}
         ORDER BY number ASC`
     )
     .all(params) as Array<{ id: string; number: number }>
@@ -281,10 +285,10 @@ function authorRows(captureId: string, author: string): AuthorRows {
 // Operator's own work back under this installation's id instead, and it is still theirs: its layer
 // opens to edit, as it did before every author was read (#2546), and the first save stores it with
 // no author. From then on that layer is the one read, with the notes of the pins it kept.
-function ownRows(captureId: string, self: string) {
-  const own = authorRows(captureId, '')
+function ownRows(surface: Surface, id: string, self: string) {
+  const own = authorRows(surface, id, '')
   if (self === '') return { ...own, restored: false, apart: null }
-  const restored = authorRows(captureId, self)
+  const restored = authorRows(surface, id, self)
   const layer = own.layer ?? restored.layer
   // Both are held when the colleague who exported the Case annotated the Capture too: theirs have
   // no author here, and read as this installation's. The Operator's own are then apart, whole.
@@ -308,7 +312,7 @@ function ownRows(captureId: string, self: string) {
 // a received row is checked before it is applied. A row with no signature, or an author with no
 // key here, does not.
 function verifiesAsMember(
-  table: 'annotations' | 'annotation_pins' | 'notes',
+  table: Surface['layers'] | PinTable | 'notes',
   key: RowKey,
   author: string,
   publicKeyPem: string | undefined
@@ -317,7 +321,10 @@ function verifiesAsMember(
   const row = readRow(table, key, author)
   if (!row) return false
   const [wire] = toWireRows([row], author)
-  return wire !== undefined && verifyWireRow(wire, publicKeyPem)
+  // The tables of image Exhibits sync by name (#2552), so the check has to be told to accept them.
+  const accepts = (name: string): name is RowTable =>
+    isSyncedTable(name) || isTableSyncedTable(name)
+  return wire !== undefined && verifyWireRow(wire, publicKeyPem, accepts)
 }
 
 // Another author's shapes as stored, or null when this version cannot read them. One member's
@@ -334,37 +341,39 @@ function memberLayer(captureId: string, row: AnnotationRow): CaptureAnnotations 
   }
 }
 
-// Every other author with a live layer or a pin on the Capture, by installation id, with their
-// rows and whether each of them verifies under the key the roster holds for their author.
-function otherAuthors(captureId: string, self: string) {
+// Every other author with a live layer or a pin on the Capture or image Exhibit, by installation
+// id, with their rows and whether each of them verifies under the key the roster holds for their
+// author.
+function otherAuthors(surface: Surface, id: string, self: string) {
+  const { layers, pins: pinTable, column, holder } = surface
   const authors = getDb()
     .prepare(
-      `SELECT author_installation_id FROM annotations
-        WHERE capture_id = @captureId AND author_installation_id IS NOT NULL
-          AND deleted_at IS NULL AND ${CAPTURE_HELD}
+      `SELECT author_installation_id FROM ${layers}
+        WHERE ${column} = @id AND author_installation_id IS NOT NULL
+          AND deleted_at IS NULL AND ${heldOn(surface)}
        UNION
-       SELECT author_installation_id FROM annotation_pins
-        WHERE capture_id = @captureId AND author_installation_id IS NOT NULL AND ${CAPTURE_HELD}
+       SELECT author_installation_id FROM ${pinTable}
+        WHERE ${column} = @id AND author_installation_id IS NOT NULL AND ${heldOn(surface)}
        ORDER BY 1`
     )
     .pluck()
-    .all({ captureId }) as string[]
-  const capture = getDb().prepare('SELECT case_id FROM captures WHERE id = ?').get(captureId) as
+    .all({ id }) as string[]
+  const held = getDb().prepare(`SELECT case_id FROM ${holder} WHERE id = ?`).get(id) as
     { case_id: string } | undefined
-  const members = capture ? listCaseMembers(capture.case_id) : []
+  const members = held ? listCaseMembers(held.case_id) : []
   const others = authors
     .filter((author) => author !== self)
     .map((author) => {
       const member = members.find((m) => m.installationId === author)
-      const { layer, pins, deleted } = authorRows(captureId, author)
+      const { layer, pins, deleted } = authorRows(surface, id, author)
       const key = member?.publicKeyPem
-      const shown = pins.map((pin) => rowToPin(captureId, pin))
+      const shown = pins.map((pin) => rowToPin(id, pin))
       // A pin's text is its Note's, live or deleted, when it has one (#2540).
       const noted = shown.filter((pin) => pin.noteState === 'note' || pin.noteState === 'deleted')
       const verified =
-        (!layer || verifiesAsMember('annotations', { capture_id: captureId }, author, key)) &&
+        (!layer || verifiesAsMember(layers, { [column]: id }, author, key)) &&
         [...pins, ...deleted].every((pin) =>
-          verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
+          verifiesAsMember(pinTable, { id: pin.id }, author, key)
         ) &&
         noted.every((pin) => verifiesAsMember('notes', { id: pin.id }, author, key))
       const hue = hueFor(members, self, author)
@@ -401,8 +410,8 @@ function apartAuthor(
 // no roster to check its members' rows against.
 export function getCaptureAnnotations(captureId: string, storageRoot: string): AnnotationsBundle {
   const self = getInstallationIdIfSet() ?? ''
-  const own = ownRows(captureId, self)
-  const { members, others } = otherAuthors(captureId, self)
+  const own = ownRows(CAPTURE, captureId, self)
+  const { members, others } = otherAuthors(CAPTURE, captureId, self)
   if (own.apart) others.unshift(apartAuthor(captureId, own.apart, members, self))
   return {
     annotations: own.layer ? rowToAnnotations(CAPTURE, captureId, own.layer) : null,
@@ -442,7 +451,21 @@ export function listAnnotatedCaptureIds(caseId: string): string[] {
     .all({ caseId }) as string[]
 }
 
-// One author's annotations on a Capture as the report reads them (#2549).
+/** The image Exhibits of a Case that any author holds a live layer on. */
+export function listAnnotatedImageIds(caseId: string): string[] {
+  return getDb()
+    .prepare(
+      `SELECT id FROM exhibits
+        WHERE case_id = @caseId
+          AND EXISTS (SELECT 1 FROM exhibit_annotations
+                       WHERE exhibit_id = exhibits.id AND deleted_at IS NULL)`
+    )
+    .pluck()
+    .all({ caseId }) as string[]
+}
+
+// One author's annotations on a Capture as the report reads them (#2549), or on an image Exhibit
+// as a Working Copy does (#1195).
 export interface AuthorAnnotations {
   // This installation's, which no signature is checked for: its own rows carry none, and those an
   // archive brought back under its id print as they arrived.
@@ -455,6 +478,8 @@ export interface AuthorAnnotations {
   // The shapes exactly as stored, so a malformed one is still there to be refused: it could be a
   // Redaction. Null when this version cannot read the layer, and empty when there is none.
   shapes: readonly unknown[] | null
+  // The size of the image the layer says it was drawn on, or null when there is no layer.
+  drawnOn: { width: number; height: number } | null
   // Their live pins, in number order.
   pins: Array<AnnotationPin & { received: boolean }>
   deletedPinIds: string[]
@@ -472,12 +497,24 @@ export interface AuthorAnnotations {
 // none of them shows who made it. A row under this installation's own id came back in an archive,
 // and its signature covers the Case it was made in, so it does not either.
 export function getAnnotationsByAuthor(captureId: string, arrived = false): AuthorAnnotations[] {
+  return annotationsByAuthor(CAPTURE, captureId, arrived)
+}
+
+// Every author's annotations on an image Exhibit, for the Redactions a Working Copy draws (#1195).
+// It names no author but in the reason a Redaction cannot be drawn, so it does not ask who made
+// this installation's.
+export function getImageAnnotationsByAuthor(exhibitId: string): AuthorAnnotations[] {
+  return annotationsByAuthor(EXHIBIT, exhibitId, false)
+}
+
+function annotationsByAuthor(surface: Surface, id: string, arrived: boolean): AuthorAnnotations[] {
   const self = getInstallationIdIfSet() ?? ''
-  const own = ownRows(captureId, self)
-  const { members, others } = otherAuthors(captureId, self)
+  const own = ownRows(surface, id, self)
+  const { members, others } = otherAuthors(surface, id, self)
   const isReceived = (row: PinRow | AnnotationRow) => arrived || row.author_installation_id !== null
   const read = ({ layer, deleted }: Pick<AuthorRows, 'layer' | 'deleted'>) => ({
     shapes: layer ? storedShapes(layer) : [],
+    drawnOn: layer ? { width: layer.image_width, height: layer.image_height } : null,
     deletedPinIds: deleted.map(({ id }) => id)
   })
   const mine = (rows: AuthorRows, hue: RosterHue): AuthorAnnotations => ({
@@ -487,7 +524,7 @@ export function getAnnotationsByAuthor(captureId: string, arrived = false): Auth
     verified: true,
     received: arrived || (rows.layer !== undefined && isReceived(rows.layer)),
     ...read(rows),
-    pins: rows.pins.map((pin) => ({ ...rowToPin(captureId, pin), received: isReceived(pin) }))
+    pins: rows.pins.map((pin) => ({ ...rowToPin(id, pin), received: isReceived(pin) }))
   })
   // Beside a layer of its own, a restored pin stays with the layer it came in, also where the
   // first draws a copy of it.
@@ -518,7 +555,7 @@ export function getAnnotationsByAuthor(captureId: string, arrived = false): Auth
 function replaceRestoredLayer(captureId: string, now: string): void {
   const self = getInstallationIdIfSet() ?? ''
   if (self === '') return
-  const { layer } = authorRows(captureId, self)
+  const { layer } = authorRows(CAPTURE, captureId, self)
   if (!layer) return
   assertDrawable(parseShapes(layer.shapes_json))
   getDb()
@@ -660,8 +697,9 @@ export function saveEditedLayer(params: SaveAnnotationsParams): CaptureAnnotatio
     // With nothing stored there is nothing to write, and so nothing else that refuses a Capture
     // deleted meanwhile.
     assertLiveReference('annotations', { capture_id: captureId }, 'An annotation layer')
-    if (ownRows(captureId, getInstallationIdIfSet() ?? '').restored) return saveAnnotations(params)
-    if (authorRows(captureId, '').layer) {
+    if (ownRows(CAPTURE, captureId, getInstallationIdIfSet() ?? '').restored)
+      return saveAnnotations(params)
+    if (authorRows(CAPTURE, captureId, '').layer) {
       saveAnnotations(params)
       deleteAnnotations(captureId)
     }
@@ -904,8 +942,9 @@ export function saveExhibitAnnotations(
   updatedBy: string | null = null
 ): CaptureAnnotations {
   assertImageExhibit(params.captureId)
-  // The report does not print an image Exhibit yet, so a Redaction there would hide nothing
-  // (#2526, answered question 6). The editor offers none; a layer that holds one is refused.
+  // The report does not print an image Exhibit yet, so the app draws no Redaction there (#2526,
+  // answered question 6). The editor offers none, and a layer that holds one is refused. One that
+  // arrives from a member or an archive is kept, and a Working Copy applies it (#1195).
   if (params.shapes.some((shape) => shape.kind === 'redact')) {
     throw new Error(
       `Exhibit ${params.captureId} is an image, which takes no Redaction until the report prints it`

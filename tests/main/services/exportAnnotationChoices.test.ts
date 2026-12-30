@@ -611,6 +611,9 @@ describe('the annotations an export draws', () => {
         groups: { boxes: 3, highlights: 1, labels: 1, strokes: 1, pins: 2, redactions: 3 },
         redactedCaptureCount: 2,
         pagesLeftOutCount: 2,
+        imageRedactions: 0,
+        redactedImageCount: 0,
+        originalImagesLeftOutCount: 0,
         unverifiedAuthors: []
       })
       expect(getExportPreflight(held.caseId, [second]).annotations).toEqual({
@@ -618,6 +621,9 @@ describe('the annotations an export draws', () => {
         groups: { boxes: 1, highlights: 0, labels: 0, strokes: 0, pins: 1, redactions: 2 },
         redactedCaptureCount: 1,
         pagesLeftOutCount: 1,
+        imageRedactions: 0,
+        redactedImageCount: 0,
+        originalImagesLeftOutCount: 0,
         unverifiedAuthors: []
       })
     })

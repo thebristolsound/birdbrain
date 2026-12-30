@@ -279,7 +279,7 @@ A numbered Annotation whose written explanation is a **Note** in the Case: the N
 _Avoid_: callout, marker.
 
 **Redaction**:
-An Annotation that obscures a region. Burned into the reproduced image in `report.html`, and into the screenshots a Working Copy copies, unless the Operator switches Redactions off for that export - the stored original and the content-addressed copy inside the Evidence Package stay unannotated. A Working Copy leaves out the saved page of a Capture that has one.
+An Annotation that obscures a region. Burned into the reproduced image in `report.html`, and into the screenshots a Working Copy copies, unless the Operator switches Redactions off for that export - the stored original and the content-addressed copy inside the Evidence Package stay unannotated. A Working Copy leaves out the saved page of a Capture that has one. For an image Exhibit that has one, it holds a PNG copy with the Redactions burned in, and neither the image nor a Derived File of it.
 _Avoid_: blackout, mask, censor.
 
 **Mention**:
@@ -329,7 +329,7 @@ The exported bundle: `manifest.jsonl`, the signed `export-entry.json`, `signing-
 _Avoid_: export, bundle, ZIP.
 
 **Working Copy**:
-A clearly labelled non-evidentiary export for the Operator's own use: the selected Exhibits, their screenshots, and Notes, without Certification. It leaves out the saved page of a Capture that has a Redaction, unless the Operator switches Redactions off for that export. Not an Evidence Package; an Evidence Package always includes its Certification and full Manifest.
+A clearly labelled non-evidentiary export for the Operator's own use: the selected Exhibits, their screenshots, and Notes, without Certification. It leaves out the saved page of a Capture that has a Redaction, and holds only a redacted copy of an image Exhibit that has one, unless the Operator switches Redactions off for that export. Not an Evidence Package; an Evidence Package always includes its Certification and full Manifest.
 _Avoid_: draft export, partial package.
 
 **Certification**:

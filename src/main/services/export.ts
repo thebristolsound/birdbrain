@@ -35,15 +35,21 @@ import {
 } from '@main/services/captureLifecycle'
 import {
   getAnnotationsByAuthor,
+  getImageAnnotationsByAuthor,
   listAnnotatedCaptureIds,
+  listAnnotatedImageIds,
   type AuthorAnnotations
 } from '@main/services/annotations'
 import {
   annotateScreenshot,
   covers,
+  imageMayHoldRedaction,
   mayHoldRedaction,
   planAnnotations,
-  summarizeAnnotations
+  redactImage,
+  summarizeAnnotations,
+  undrawnOnImage,
+  type RedactedImage
 } from '@main/services/reportAnnotations'
 import { THUMBNAIL_DERIVATION } from '@main/services/exhibitBackfill'
 import { getSettings } from '@main/services/settings'
@@ -558,7 +564,10 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     // A chain that could not be opened is still one the Case directory holds.
     carriesOtherManifests: chains === null || chains.length > 0,
     annotations: {
-      ...summarizeAnnotations(layers.map(({ authors }) => authors)),
+      ...summarizeAnnotations(
+        layers.map(({ authors }) => authors),
+        annotatedImages(caseId, scope.fileExhibits).map(({ authors }) => authors)
+      ),
       pagesLeftOutCount: pagesLeftOut(captures, partlyHidden(layers, new Set())).size
     },
     contents: {
@@ -609,16 +618,49 @@ function annotatedAmong(caseId: string, captures: Capture[]): Capture[] {
   return captures.filter(({ id }) => annotated.has(id))
 }
 
+/** Those of these Exhibits that are images with a stored layer, with every author's annotations. */
+function annotatedImages(
+  caseId: string,
+  fileExhibits: Exhibit[]
+): Array<{ exhibit: Exhibit; authors: AuthorAnnotations[] }> {
+  if (fileExhibits.length === 0) return []
+  const annotated = new Set(listAnnotatedImageIds(caseId))
+  return fileExhibits
+    .filter(({ id }) => annotated.has(id))
+    .map((exhibit) => ({ exhibit, authors: getImageAnnotationsByAuthor(exhibit.id) }))
+}
+
+/**
+ * The uploaded images whose own bytes this export may not hold (#1195). Only a Working Copy
+ * applies a Redaction to one, on the terms it applies one to a Capture, and with screenshots left
+ * out as well: the image ships whatever that choice is. An Evidence Package holds every original.
+ */
+function imagesToRedact(
+  caseId: string,
+  options: ExportOptions,
+  fileExhibits: Exhibit[]
+): Array<{ exhibit: Exhibit; authors: AuthorAnnotations[] }> {
+  const applies =
+    options.exportClass === 'working-copy' &&
+    options.include.annotations === 'burned' &&
+    !(options.withoutAnnotations ?? []).includes('redactions')
+  if (!applies) return []
+  return annotatedImages(caseId, fileExhibits).filter(({ authors }) =>
+    imageMayHoldRedaction(authors)
+  )
+}
+
 /**
  * Stops an export that would leave out annotations the Operator did not agree to leave out
- * (#2550). Nothing is written before every image is ready, so a stopped export leaves no file and
- * no Manifest Entry. The dialog asks about every Capture listed; the message names the first.
+ * (#2550), or an uploaded image whose Redaction it cannot draw (#1195). Nothing is written before
+ * every image is ready, so a stopped export leaves no file and no Manifest Entry. The dialog asks
+ * about every one listed; the message names the first.
  */
 export class UndrawnAnnotations extends IpcFailure {
   constructor(public readonly captures: [UndrawnCapture, ...UndrawnCapture[]]) {
-    const [{ title, citation, reason }] = captures
+    const [{ title, citation, reason, image }] = captures
     super(
-      `The export stopped at the Capture "${title}" (Exhibit ${citation}), ` +
+      `The export stopped at the ${image ? 'image' : 'Capture'} "${title}" (Exhibit ${citation}), ` +
         `and no file was written. ${reason}`
     )
   }
@@ -689,15 +731,24 @@ function undrawnCapture(
   }
 }
 
+function undrawnImage(
+  exhibit: Exhibit,
+  citation: string,
+  undrawn: UndrawnAnnotation
+): UndrawnCapture {
+  return { captureId: exhibit.id, image: true, citation, title: exhibit.name, ...undrawn }
+}
+
 /**
- * The Captures whose annotations this export could not draw, found from the stored annotations
- * alone, so the dialog can ask before the Operator chooses a file. generateReport makes the same
- * check and also meets the ones that fail only as they are drawn.
+ * The Captures whose annotations this export could not draw, and the uploaded images whose
+ * Redactions it could not, found from the stored annotations alone, so the dialog can ask before
+ * the Operator chooses a file. generateReport makes the same check and also meets the ones that
+ * fail only as they are drawn.
  */
 export function findUndrawnAnnotations(caseId: string, options: ExportOptions): UndrawnCapture[] {
-  if (!options.include.screenshots || options.include.annotations !== 'burned') return []
+  if (options.include.annotations !== 'burned') return []
   const exhibits = listExhibits(caseId)
-  const { captures } = resolveScopedExhibits(
+  const { captures, fileExhibits } = resolveScopedExhibits(
     captureRepo.listCaptures(caseId),
     exhibits,
     options.captureIds
@@ -705,14 +756,26 @@ export function findUndrawnAnnotations(caseId: string, options: ExportOptions): 
   const cite = exhibitCitationResolver(caseId, 'export')
   const without = new Set(options.withoutAnnotations)
   const agreed = agreementsIn(options)
-  return annotatedAmong(caseId, captures).flatMap((capture) => {
+  const source = caseDirectoryByteSource()
+  const drawnOn = options.include.screenshots ? annotatedAmong(caseId, captures) : []
+  const undrawnCaptures = drawnOn.flatMap((capture) => {
     const { undrawn } = planAnnotations(getAnnotationsByAuthor(capture.id), '', without)
     if (!undrawn || covers(agreed.get(capture.id), undrawn)) return []
     // A Capture whose screenshot is gone has no image to draw on or to leave out.
-    if (!caseDirectoryByteSource().captureFile(capture, 'png')) return []
+    if (!source.captureFile(capture, 'png')) return []
     const exhibit = exhibits.find(({ id }) => id === capture.id)
     return [undrawnCapture(capture, exhibit && cite(exhibit), undrawn)]
   })
+  const undrawnImages = imagesToRedact(caseId, options, fileExhibits).flatMap(
+    ({ exhibit, authors }) => {
+      const undrawn = undrawnOnImage(authors)
+      if (!undrawn || covers(agreed.get(exhibit.id), undrawn)) return []
+      // As above: an image whose file is gone is in no export.
+      if (!exhibit.path || !source.storedFile(exhibit.path)) return []
+      return [undrawnImage(exhibit, cite(exhibit), undrawn)]
+    }
+  )
+  return [...undrawnCaptures, ...undrawnImages]
 }
 
 const agreementsIn = ({ undrawnAccepted = [] }: ExportOptions): Map<string, UndrawnAgreement> =>
@@ -1344,7 +1407,9 @@ async function writeExport(
   // is created, and a Capture's entry before its annotations, so no later append changes the answer
   // for a Capture this export covers.
   const hasArrived = annotatedCaptures.length > 0 ? arrivedCaptures(caseId) : () => false
-  const undrawnCaptures: UndrawnCapture[] = []
+  const undrawnCaptures = new Map<string, UndrawnCapture>()
+  // Capture or image Exhibit id -> the annotations its last answer was made from.
+  const answered = new Map<string, string>()
   // A pin's note that mentions a Capture or file this selection leaves out is kept back, as in
   // notes.md, and the pin keeps its number (#2540).
   const withAllowedPinNotes = (author: AuthorAnnotations): AuthorAnnotations => ({
@@ -1356,6 +1421,32 @@ async function writeExport(
       return leftOut === null ? pin : { ...pin, body: leftOut }
     })
   })
+
+  const authorsOn = (cap: Capture) =>
+    getAnnotationsByAuthor(cap.id, hasArrived(cap.id)).map(withAllowedPinNotes)
+  const drawScreenshot = async (cap: Capture, screenshot: PackageFile): Promise<void> => {
+    const authors = authorsOn(cap)
+    answered.set(cap.id, JSON.stringify(authors))
+    const annotated = await annotateScreenshot(screenshot, authors, settings.operatorName, {
+      without: withoutGroups,
+      agreed: agreed.get(cap.id)
+    })
+    undrawnCaptures.delete(cap.id)
+    if ('undrawn' in annotated) {
+      const citation = data.exhibitCitationByCaptureId.get(cap.id)
+      undrawnCaptures.set(cap.id, undrawnCapture(cap, citation, annotated.undrawn))
+      return
+    }
+    // None when a Redaction could not be drawn: the stored screenshot never stands in for it, and
+    // neither does an earlier copy.
+    const shown =
+      annotated.image === 'stored'
+        ? screenshot
+        : annotated.image && drawnImages.keep(annotated.image)
+    if (shown) data.screenshots.set(cap.id, shown)
+    else data.screenshots.delete(cap.id)
+    data.annotations.set(cap.id, annotated.annotations)
+  }
 
   if (options.include.screenshots) {
     onProgress?.('Loading screenshots...', 60)
@@ -1370,33 +1461,57 @@ async function writeExport(
       const screenshot = source.captureFile(cap, 'png')
       if (!screenshot) continue
 
-      let shown: PackageFile | null = screenshot
-      if (options.include.annotations === 'burned') {
-        const annotated = await annotateScreenshot(
-          screenshot,
-          getAnnotationsByAuthor(cap.id, hasArrived(cap.id)).map(withAllowedPinNotes),
-          settings.operatorName,
-          { without: withoutGroups, agreed: agreed.get(cap.id) }
-        )
-        if ('undrawn' in annotated) {
-          const citation = data.exhibitCitationByCaptureId.get(cap.id)
-          undrawnCaptures.push(undrawnCapture(cap, citation, annotated.undrawn))
-          continue
-        }
-        // None when a Redaction could not be drawn: the stored screenshot never stands in for it.
-        if (annotated.image !== 'stored') {
-          shown = annotated.image && drawnImages.keep(annotated.image)
-        }
-        data.annotations.set(cap.id, annotated.annotations)
-      }
       // Digest the raw bytes, not the possibly-annotated copy: the package
       // content-addresses the unannotated original.
       screenshotDigests.set(cap.id, screenshot.sha256)
-      if (shown) data.screenshots.set(cap.id, shown)
+      if (options.include.annotations === 'burned') await drawScreenshot(cap, screenshot)
+      else data.screenshots.set(cap.id, screenshot)
     }
-    const [first, ...rest] = undrawnCaptures
-    if (first) throw new UndrawnAnnotations([first, ...rest])
   }
+  // Those drawn above whose annotations have changed since and may hold a Redaction.
+  const screenshotsToDraw = () =>
+    captures.filter((cap) => {
+      const read = answered.get(cap.id)
+      if (read === undefined) return false
+      const authors = authorsOn(cap)
+      return read !== JSON.stringify(authors) && mayHoldRedaction(authors, withoutGroups)
+    })
+  // Every image with a Redaction gets an entry here, so nothing below can enclose the image itself
+  // or a file made from it. A sync can bring a Redaction while an image or a screenshot is drawn, to
+  // that one or to another. So all are read again after each round, and one whose annotations are
+  // not those its copy was made from is drawn again, until a round finds none. Nothing is awaited
+  // after that. One that loses its last Redaction meanwhile keeps the copy that has it.
+  const redactedImages = new Map<string, RedactedImage>()
+  const imageCopies = new Map<string, PackageFile | null>()
+  const undrawnImages = new Map<string, UndrawnCapture>()
+  const imagesToDraw = () =>
+    imagesToRedact(caseId, options, scope.fileExhibits)
+      .map((image) => ({ ...image, read: JSON.stringify(image.authors) }))
+      .filter(({ exhibit, read }) => answered.get(exhibit.id) !== read)
+  for (;;) {
+    const staleScreenshots = screenshotsToDraw()
+    const images = imagesToDraw()
+    if (staleScreenshots.length === 0 && images.length === 0) break
+    for (const cap of staleScreenshots) {
+      const screenshot = source.captureFile(cap, 'png')
+      if (screenshot) await drawScreenshot(cap, screenshot)
+    }
+    for (const { exhibit, authors, read } of images) {
+      const stored = exhibit.path ? source.storedFile(exhibit.path) : null
+      const redacted = await redactImage(stored, authors, agreed.get(exhibit.id))
+      answered.set(exhibit.id, read)
+      undrawnImages.delete(exhibit.id)
+      if ('undrawn' in redacted) {
+        undrawnImages.set(exhibit.id, undrawnImage(exhibit, cite(exhibit), redacted.undrawn))
+        continue
+      }
+      imageCopies.set(exhibit.id, redacted.copy && drawnImages.keep(redacted.copy))
+      // The copy is in its file now, and is not held here as well.
+      redactedImages.set(exhibit.id, { ...redacted, copy: null })
+    }
+  }
+  const [firstUndrawn, ...otherUndrawn] = [...undrawnCaptures.values(), ...undrawnImages.values()]
+  if (firstUndrawn) throw new UndrawnAnnotations([firstUndrawn, ...otherUndrawn])
 
   // One manifest snapshot, taken after every awaited stage and shared by the
   // report and the package. Reading it twice would let the timestamp worker
@@ -1466,7 +1581,8 @@ async function writeExport(
           pagesHeldBack: hidden,
           // The copy the report would reproduce: annotation-burned when
           // the option says so.
-          operatorScreenshots: data.screenshots
+          operatorScreenshots: data.screenshots,
+          redactedImages: imageCopies
         }
       : { kind: 'evidence-package', screenshots: options.include.screenshots },
     entries: caseEntries,
@@ -1545,6 +1661,18 @@ async function writeExport(
     notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
     pinNotesLeftOut,
     pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
+    redactedImages: new Map(
+      [...redactedImages].map(([id, { redactions, leftOut }]) => [
+        chainIdOf(id),
+        {
+          // Of a file that is gone there is nothing to say but what was made from it.
+          copied: Boolean(imageCopies.get(id)),
+          redactions,
+          leftOut,
+          hadDerivedFiles: derivedByExhibitId.has(id)
+        }
+      ])
+    ),
     deletedCaptureIds: new Set(
       (notes ?? []).flatMap(({ captureId }) =>
         captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
@@ -1648,7 +1776,14 @@ interface PackageMeta {
   pinNotesLeftOut: number
   // The Captures whose saved page a Working Copy leaves out, by row id (#2615).
   pagesLeftOut: ReadonlySet<string>
+  // What a Working Copy says of each uploaded image with a Redaction, by its chain id (#1195).
+  redactedImages: ReadonlyMap<string, RedactedImageFacts>
   deletedCaptureIds: ReadonlySet<string>
+}
+
+interface RedactedImageFacts extends Pick<RedactedImage, 'redactions' | 'leftOut'> {
+  copied: boolean
+  hadDerivedFiles: boolean
 }
 
 /** The Exhibits one export covers, and what a selection leaves behind. */
@@ -2464,15 +2599,38 @@ const PAGE_LEFT_OUT =
   'The saved page is left out, because this Capture has a Redaction and the page would show ' +
   'what it hides.'
 
+// Not approved yet (#1195).
+const REDACTED_COPY =
+  'This file is a PNG copy that Birdbrain made for this export, with each Redaction drawn in ' +
+  'solid black. It is not the uploaded image, which is left out. It holds none of the data ' +
+  'stored in the image file, and only the first picture of an animation.'
+
+const DERIVED_FILES_LEFT_OUT =
+  'The files Birdbrain made from this image are left out, because the image has a Redaction and ' +
+  'they could show or describe what it hides.'
+
+/** What the index says of an uploaded image with a Redaction, and nothing of any other file. */
+function redactionRow(redacted: RedactedImageFacts | undefined) {
+  if (!redacted) return {}
+  const { copied, redactions, leftOut, hadDerivedFiles } = redacted
+  return {
+    ...(copied && { redactedCopy: { redactions, statement: REDACTED_COPY } }),
+    ...(leftOut !== null && { imageLeftOut: leftOut }),
+    ...(hadDerivedFiles && { derivedFilesLeftOut: DERIVED_FILES_LEFT_OUT })
+  }
+}
+
 /**
  * The Working Copy zip (#399, ADR-0010): page archives, the operator-facing
  * screenshots, operator notes, and the WORKING-COPY.json marker that names the
  * class — nothing else. Unlike the Evidence Package's, its page archives ship
  * only when include.captures is set (#844), and the page of a Capture that a
- * Redaction hides part of does not (#2615). No manifest.jsonl, no report, no
- * certification, no signing key, no evidence.json, no VERIFY.md and no TSA
- * material: every one of those is evidentiary-shaped, and shipping any of them
- * would blur the two classes back together.
+ * Redaction hides part of does not (#2615). An uploaded image with a Redaction
+ * ships as a redacted copy, without the files made from it (#1195). No
+ * manifest.jsonl, no report, no certification, no signing key, no
+ * evidence.json, no VERIFY.md and no TSA material: every one of those is
+ * evidentiary-shaped, and shipping any of them would blur the two classes back
+ * together.
  *
  * The marker doubles as the human-readable index (path + sha256 per file), is
  * unshifted like evidence.json — outside `artifacts` and outside packageHash —
@@ -2525,6 +2683,7 @@ function buildWorkingCopyZip(
     name: exhibit.name,
     committedAt: exhibit.committedAt,
     path: exhibit.packagedPath,
+    ...redactionRow(meta.redactedImages.get(exhibit.id)),
     derivedFiles: derivedFileRows(exhibit.derivedFiles)
   }))
 

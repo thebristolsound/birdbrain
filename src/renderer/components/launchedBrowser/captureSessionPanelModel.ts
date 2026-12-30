@@ -16,8 +16,8 @@ import { WAYBACK_PANEL_WIDTH_PX } from '@renderer/components/captures/waybackPan
 
 // What the Capture Session panel (S3: `1f`, `2a`, `2c`, `2d`) shows, and where it docks, with the
 // clicked-Capture step's capture target, Capture control and per-tab "from first request" chip
-// (#1832), each tab's "matches now" Selectors (#2423), and the passive rule and route changes
-// (#600).
+// (#1832), each tab's "matches now" Selectors (#2423) or "Not checked" (#2433), and the passive
+// rule and route changes (#600).
 
 export const PANEL_WIDTH_PX = 320
 
@@ -194,7 +194,8 @@ const MATCHES_NOW_TIP =
   "The Case's Selectors found in this page's text after it loaded. This list saves nothing: a " +
   "Capture's matches come from the text the Capture stores."
 
-// The row's "matches now" Selectors (#2423), or null when its page matched none.
+// The row's "matches now" Selectors (#2423), or null when its page matched none, when its check
+// has not ended, and when it ended with no answer, which `notChecked` tells apart.
 export function matchesNow(tab: LaunchedBrowserTab): MatchesNow | null {
   if (!tab.matchesNow?.length) return null
   return {
@@ -202,6 +203,26 @@ export function matchesNow(tab: LaunchedBrowserTab): MatchesNow | null {
     selectors: tab.matchesNow.map(({ id, label, pattern }) => ({ id, name: label || pattern })),
     tip: MATCHES_NOW_TIP
   }
+}
+
+export interface NotChecked {
+  label: string
+  tip: string
+}
+
+// Names no cause (ruling of 2026-12-27 on #2433), and does not say that a Selector may match: an
+// excluded page is marked even when the Case has no enabled Selector. The second sentence is
+// conditional because Birdbrain takes no Capture of an excluded page.
+const NOT_CHECKED: NotChecked = {
+  label: 'Not checked',
+  tip:
+    "Birdbrain did not check this page's text for the Case's Selectors. " +
+    'If the page is captured, the Capture still stores its matches.'
+}
+
+// The row's line for a page whose Selector check ended with no answer, or null.
+export function notChecked(tab: LaunchedBrowserTab): NotChecked | null {
+  return tab.notChecked ? NOT_CHECKED : null
 }
 
 // The badge beside the port mode badge. `every-page` has the words of ruling 23 of #2361, and

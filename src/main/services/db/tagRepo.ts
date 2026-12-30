@@ -63,11 +63,16 @@ export function createTag(params: CreateTagParams): Tag {
   return withTransaction(() => {
     if (findTagIdByNameExact(params.name)) throw new TagNameTakenError(params.name)
     // A tag this installation deleted in a Shared Case keeps its name on its
-    // tombstone, and the per-author name index would refuse a second row with
-    // it. Naming it again restores that tag, with the colour now asked for.
+    // tombstone. Naming it again restores that tag, with the colour now asked
+    // for: a member on a release from before migration 55 refuses a second row
+    // of one author with that name. An archive import can add a further
+    // tombstone with the name, so the one held longest is restored: the tag
+    // this installation deleted, not the copy an import brought after it.
     const tombstone = getDb()
       .prepare(
-        'SELECT id FROM tags WHERE author_installation_id IS NULL AND name = ? AND deleted_at IS NOT NULL'
+        `SELECT id FROM tags
+          WHERE author_installation_id IS NULL AND name = ? AND deleted_at IS NOT NULL
+          ORDER BY rowid LIMIT 1`
       )
       .get(params.name) as { id: string } | undefined
     if (tombstone) {
@@ -585,9 +590,10 @@ export function deleteUnusedTags(tagIds: string[]): number {
   return removed
 }
 
-// `author` is an installation id, or null for this installation. Each author's
-// names are unique on their own (migration 39), so a lookup reads one author's
-// live tags; the predicate is the one `idx_tags_author_name` indexes.
+// `author` is an installation id, or null for this installation. A lookup reads
+// one author's live tags. `idx_tags_author_name` keeps the exact name unique
+// among this installation's (migration 55); another member's copy here can hold
+// a name twice until the rename of one of the two arrives.
 export function findTagIdByNameExact(
   name: string,
   author: string | null = null

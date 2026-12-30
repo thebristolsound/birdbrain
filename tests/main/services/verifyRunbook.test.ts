@@ -331,6 +331,32 @@ describe('what the verification documents say a check proves', () => {
     )
   })
 
+  // #798: a chain anchor's token limits the entries after the anchor, as the trust model says.
+  it('says what a chain anchor shows of the entries after it, as step 6d does', () => {
+    expect(runbook).toContain(
+      'it does not show by when the entries after the one it names existed. An entry that ' +
+        'follows the chain anchor itself was signed no earlier than that time (see step 6d).'
+    )
+    expect(runbook).toContain(
+      'A token of either kind also sets a limit the other way: an entry that follows it in the ' +
+        'same chain was signed no earlier than the time in the token (see step 6d).'
+    )
+    expect(runbook).not.toContain('says nothing about the entries after')
+  })
+
+  it('says below the time-limit block that a token from another authority fails there too', () => {
+    expect(runbook).toContain(
+      'A token from another authority does not chain to the enclosed root here either: the block ' +
+        'prints `TIME LIMIT FAIL` for it, even when nobody altered the package. It prints the ' +
+        'same for every token when `tsa-root.pem` is absent.'
+    )
+    expect(runbook).toContain(
+      "obtain that authority's own root, check it as in step 6a, and run the block above again " +
+        'with that root as `-CAfile`. Until the token verifies to a root you checked, the ' +
+        'failure stands: a forged token gives the same result.'
+    )
+  })
+
   it('says in verify.sh what exit 0 means for a timestamp over a chain entry', () => {
     expect(prose(VERIFY_SCRIPT.replace(/\n# /g, ' '))).toContain(
       'exit 0 says nothing of its time. Exit 0 also means that every timestamp over a chain ' +

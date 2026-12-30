@@ -833,7 +833,9 @@ that is not a \`merge\`, which the binary reports as \`chain anchor <n>\`. Becau
 an Entry Hash covers the entry's \`prevHash\`, a chain anchor whose token verifies
 to a root you checked shows that the entry it names, and every entry before it in
 that chain, existed by the time in the token. It is not a trusted time for any
-Exhibit, and it says nothing about the entries after the one it names.
+Exhibit, and it does not show by when the entries after the one it names existed.
+An entry that follows the chain anchor itself was signed no earlier than that time
+(see ${stepRef('6d')}).
 
 The token of either sits only in the signed line, with no \`.tst\` file, so decode
 it from there and verify it over the named entry's \`entryHash\`. Each names an
@@ -1123,10 +1125,19 @@ rm -f "$chains" "$token"
 
 On \`TIME LIMIT OK\` the block also prints the time in the token: compare it with
 the time the document states. It exits non-zero on every other line it prints in
-capitals. A token from another authority does not chain to the enclosed root, so
-the block prints \`TIME LIMIT FAIL\` for it, as for a forged one: read the
-authority as ${stepRef('6c')} shows, obtain its root, check it as in ${stepRef('6a')}, and run the
-block again with that root in place of \`${ROOT.tsaRoot}\`.
+capitals.
+
+A token from another authority does not chain to the enclosed root here either:
+the block prints \`TIME LIMIT FAIL\` for it, even when nobody altered the package.
+It prints the same for every token when \`${ROOT.tsaRoot}\` is absent. To check such
+a token by hand, take it from its chain with
+\`jq -r 'select(.type == "timestamp" and .index == <entryIndex>) | .tsaToken' <chain>\`,
+where \`<entryIndex>\` and \`<chain>\` are the entry and the chain the printed line
+names. Decode it with \`openssl base64 -d -A\` into a file outside the package, and use
+that file as the token in ${stepRef('6c')}, which shows how to read the authority. Then
+obtain that authority's own root, check it as in ${stepRef('6a')}, and run the block above
+again with that root as \`-CAfile\`. Until the token verifies to a root you checked,
+the failure stands: a forged token gives the same result.
 
 A limit dates the entry, not the capture. It does not show when the page loaded,
 and it does not show how long after that time the entry was signed. The token can

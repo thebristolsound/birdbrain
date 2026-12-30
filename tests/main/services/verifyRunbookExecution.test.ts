@@ -644,6 +644,60 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         expect(report).toContain(`in the token of Manifest Entry #${stamp}.`)
       })
 
+      // The token of a deleted capture has no `.tst` file, so the words below the block take it
+      // from its line. They are run here as printed.
+      it.skipIf(!RUNS)(`checks a token of another authority under ${shell}`, async () => {
+        const otherTsa = createLocalTsa()
+        try {
+          const doomed = await ingestUnstamped('<html><body>deleted capture</body></html>')
+          const token = otherTsa.issueToken(doomed.hash).toString('base64')
+          const stamp = appendStamp(token, doomed.hash)
+          await captureLifecycle.delete(doomed.id)
+          const { id } = await ingestUnstamped()
+          const dir = await exportPackage('other-authority')
+          expect(stamp).toBeGreaterThan(stampIndex(dir))
+          expect(readdirSync(join(dir, 'timestamps'))).toHaveLength(1)
+
+          const [found] = block(dir, id, stamp)
+          const { status, stdout } = runPlain([found], dir, shell)
+          expect(status).toBe(1)
+          const named =
+            /^TIME LIMIT FAIL: the token in entry (\d+) of (\S+) does not verify\n$/.exec(stdout)
+          expect(named, stdout).not.toBeNull()
+
+          const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+          const recipe = /`(jq -r '[^`]*<entryIndex>[^`]*' <chain>)`/.exec(runbook)![1]
+          const decode = `${recipe} | openssl base64 -d -A`
+            .replace('<entryIndex>', named![1])
+            .replace('<chain>', named![2])
+          const taken = execFileSync(shell, ['-c', decode], { cwd: dir })
+          expect(taken.toString('base64')).toBe(token)
+          // Step 6c, over the decoded file, reads the certificates of its authority.
+          const decoded = join(tempDir, 'decoded.tst')
+          writeFileSync(decoded, taken)
+          const authority = extractRunbookBlocks(runbook).filter(({ code }) =>
+            code.startsWith('openssl pkcs7 ')
+          )
+          expect(authority).toHaveLength(1)
+          const read = authority.map((command) => ({
+            ...command,
+            code: command.code.replace('timestamps/<token>.tst', decoded)
+          }))
+          expect(read[0].code).not.toBe(authority[0].code)
+          expect(runPlain(read, dir, shell).stdout).toContain('Birdbrain Test')
+
+          const root = join(tempDir, 'other-root.pem')
+          writeFileSync(root, otherTsa.rootPem)
+          const code = found.code.replace('-CAfile tsa-root.pem', `-CAfile ${root}`)
+          expect(code).not.toBe(found.code)
+          const again = runPlain([{ ...found, code }], dir, shell)
+          expect(again.status, again.stdout).toBe(0)
+          expect(again.stdout).toContain('TIME LIMIT OK: ')
+        } finally {
+          otherTsa.dispose()
+        }
+      })
+
       for (const { name, run, says } of FAILURES) {
         it.skipIf(!RUNS)(`fails on ${name} under ${shell}`, async () => {
           const limit = await limited()

@@ -436,10 +436,20 @@ prove and what they do not.
   saved page of a capture that has a redaction box, because both would show what the box hides. The
   dialog says how many saved pages are left out before you export, and `WORKING-COPY.json` in the
   working copy names each capture. With the redaction switch off, they stay in.
-- When an annotation cannot be drawn, the dialog names the capture and asks before it writes a
-  file. If you continue, the report says what it left out. An image whose redaction box cannot be
+- You cannot draw a redaction box on an image added to the evidence record, but one can reach the
+  case from a teammate or a case archive. A working copy then holds a PNG copy of that image with the
+  box in solid black. It leaves out the image itself and every file Birdbrain made from it, whatever
+  the switch for screenshots says. The copy is turned the way the photo displays, holds none of the
+  photo's own data, such as its location, and keeps only the first picture of an animation. The
+  dialog says how many images this covers, and `WORKING-COPY.json` names each one. The file name of
+  the image stays in `WORKING-COPY.json`. With the redaction
+  switch off, the original image and its files stay in. The case, a case archive, and an evidence
+  package always keep them.
+- When an annotation cannot be drawn, the dialog names the capture or image and asks before it
+  writes a file. If you continue, the report says what it left out. An image whose redaction box cannot be
   drawn is left out of the report. A working copy leaves out the image, the thumbnail, and the saved
-  page of that capture.
+  page of that capture. It also leaves out an uploaded image whose redaction box cannot be drawn,
+  such as one on a BMP file, with every file made from that image.
 - Export a working copy for your own use. A working copy is not an evidence package: it has no
   certification, no signed manifest, no signing key and no verification material, and it cannot be
   verified.
@@ -557,7 +567,9 @@ you cannot afford to lose.
   append-only manifest and appear in exports that include the audit trail.
 - Redaction boxes hide text only in the report, and in the screenshots of a working copy. A working
   copy leaves out the full saved page of a capture that has a redaction box. An evidence package
-  still contains the original screenshot and the full saved page.
+  still contains the original screenshot and the full saved page. An uploaded image with a redaction
+  box is redacted in a working copy that this release or later makes. A teammate on an earlier
+  release exports the original image.
 - Capture details show the result of the last verification run, not the state of the file now.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the

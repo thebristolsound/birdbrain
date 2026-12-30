@@ -38,6 +38,8 @@ const SUMMARY: AnnotationSummary = {
   groups: { boxes: 4, highlights: 1, labels: 2, strokes: 0, pins: 5, redactions: 4 },
   redactedCaptureCount: 2,
   pagesLeftOutCount: 3,
+  imageRedactions: 0,
+  redactedImageCount: 0,
   unverifiedAuthors: []
 }
 const PREFLIGHT: ExportDialogPreflight = {
@@ -69,6 +71,14 @@ const REDACTED: UndrawnCapture = {
   citation: '7',
   title: 'Ferry log',
   reason: 'A shape has no size.',
+  redaction: true
+}
+const IMAGE: UndrawnCapture = {
+  captureId: 'img-a',
+  image: true,
+  citation: '9',
+  title: 'scan.bmp',
+  reason: 'Birdbrain could not draw on the image file.',
   redaction: true
 }
 const SWITCHES = [
@@ -213,10 +223,10 @@ describe('annotations in the report', () => {
     )
     fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
     expect(section().textContent).toContain(
-      'Solid black in the copied screenshots. The Case keeps every original.'
+      'Solid black in the copied screenshots and uploaded images. The Case, a Case Archive and ' +
+        'an Evidence Package keep every original.'
     )
     expect(section().textContent).not.toContain('in the report')
-    expect(section().textContent).not.toContain('The Evidence Package keeps every original.')
   })
 
   it('follows the same switches in a Working Copy', async () => {
@@ -385,6 +395,91 @@ describe('the saved pages a Working Copy leaves out', () => {
   })
 })
 
+// #1195
+describe('the uploaded images a Working Copy redacts', () => {
+  const line = () => screen.queryByTestId('export-redacted-images')?.textContent ?? null
+  const count = () => screen.getByTestId('export-annotations-redactions').textContent
+  const choose = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }))
+  const read = () => screen.findByText('Whole Case · 12 Captures')
+  const holding = (over: Partial<AnnotationSummary>) =>
+    preflight.mockResolvedValue({ ...PREFLIGHT, annotations: { ...SUMMARY, ...over } })
+  const ONE =
+    '1 uploaded image has a Redaction. The Working Copy holds a PNG copy of it with the ' +
+    'Redaction drawn in, and not the original or the files Birdbrain made from it.'
+
+  it.each([
+    [0, null],
+    [1, ONE],
+    [
+      2,
+      '2 uploaded images have a Redaction. The Working Copy holds a PNG copy of each with its ' +
+        'Redactions drawn in, and not the originals or the files Birdbrain made from them.'
+    ]
+  ])('says how many before the export: %i', async (redactedImageCount, expected) => {
+    holding({ redactedImageCount })
+    renderDialog()
+    await read()
+    expect(line()).toBeNull()
+    choose(/^Working Copy/)
+
+    expect(line()).toBe(expected)
+  })
+
+  it('says it with Screenshots off as well, and not with Redactions off', async () => {
+    holding({ redactedImageCount: 1 })
+    renderDialog()
+    await read()
+    choose(/^Working Copy/)
+    fireEvent.click(toggle('Redactions'))
+    expect(line()).toBeNull()
+    fireEvent.click(toggle('Redactions'))
+    fireEvent.click(screen.getByRole('button', { name: 'Customise contents' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Screenshots' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Captures (page archives)' }))
+
+    expect(line()).toBe(ONE)
+  })
+
+  it('says it without a number when the count could not be read', async () => {
+    preflight.mockRejectedValue(new Error('manifest unreadable'))
+    renderDialog()
+    choose(/^Working Copy/)
+
+    await waitFor(() =>
+      expect(line()).toBe(
+        'Each uploaded image with a Redaction is replaced by a PNG copy with its Redactions ' +
+          'drawn in, without the files Birdbrain made from it.'
+      )
+    )
+  })
+
+  it.each([
+    [{}, '4 on 2 Captures', '4 on 2 Captures'],
+    [
+      { imageRedactions: 3, redactedImageCount: 1 },
+      '4 on 2 Captures',
+      '4 on 2 Captures · 3 on 1 uploaded image'
+    ],
+    [
+      {
+        imageRedactions: 1,
+        redactedImageCount: 1,
+        redactedCaptureCount: 0,
+        groups: { ...SUMMARY.groups, redactions: 0 }
+      },
+      '0',
+      '1 on 1 uploaded image'
+    ]
+  ])('counts their Redactions for a Working Copy alone: %j', async (over, evidence, copy) => {
+    holding(over)
+    renderDialog()
+    await read()
+    expect(count()).toBe(evidence)
+    choose(/^Working Copy/)
+    expect(count()).toBe(copy)
+  })
+})
+
 describe('annotations that cannot be drawn', () => {
   const prompt = () => screen.findByTestId('export-undrawn')
 
@@ -456,6 +551,34 @@ describe('annotations that cannot be drawn', () => {
       expect(await askedOf([REDACTED, { ...REDACTED, captureId: 'cap-c' }])).toBe(
         '2 Captures have a Redaction that cannot be drawn. Their images and their saved pages ' +
           'would show what the Redactions hide, so they are left out of the Working Copy.'
+      )
+    })
+
+    it('names an uploaded image apart from a Capture, and what goes with it', async () => {
+      expect(await askedOf([REDACTED, IMAGE])).toBe(
+        '1 Capture has a Redaction that cannot be drawn. Its image and its saved page would ' +
+          'show what the Redaction hides, so both are left out of the Working Copy. ' +
+          '1 uploaded image has a Redaction that cannot be drawn. The image and the files ' +
+          'Birdbrain made from it are left out of the Working Copy.'
+      )
+      expect(screen.getByRole('heading').textContent).toBe(
+        "Couldn't draw annotations on 1 Capture and 1 uploaded image. Export without them?"
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+      await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(2))
+      expect(sent()[1]?.undrawnAccepted).toEqual([
+        { captureId: 'cap-b', redaction: true },
+        { captureId: 'img-a', redaction: true }
+      ])
+    })
+
+    it('asks about uploaded images alone', async () => {
+      expect(await askedOf([IMAGE, { ...IMAGE, captureId: 'img-b' }])).toBe(
+        '2 uploaded images have a Redaction that cannot be drawn. The images and the files ' +
+          'Birdbrain made from them are left out of the Working Copy.'
+      )
+      expect(screen.getByRole('heading').textContent).toBe(
+        "Couldn't draw annotations on 2 uploaded images. Export without them?"
       )
     })
 

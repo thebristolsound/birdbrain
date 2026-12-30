@@ -39,7 +39,11 @@ import {
   passphraseProblem,
   type ArchivePassphrase
 } from '@renderer/components/export/ArchiveEncryption'
-import { AnnotationChoices, PagesLeftOut } from '@renderer/components/export/AnnotationChoices'
+import {
+  AnnotationChoices,
+  PagesLeftOut,
+  RedactedImages
+} from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
 import { formatBytes } from '@renderer/components/data/dataTableModel'
 import { UndrawnPrompt, undrawnQuestion } from '@renderer/components/export/UndrawnPrompt'
@@ -422,9 +426,10 @@ export function ExportDialog({
       : typedPassphrase
 
   const workingCopy = selection.exportClass === 'working-copy'
-  // Read apart from the Screenshots choice, since the export leaves the pages out either way.
-  const leavesPagesOut =
-    workingCopy && selection.include.captures && !withoutAnnotations.has('redactions')
+  // Read apart from the Screenshots choice, since the export leaves the pages out and redacts the
+  // uploaded images either way.
+  const redacts = workingCopy && !withoutAnnotations.has('redactions')
+  const leavesPagesOut = redacts && selection.include.captures
   const activePreset = detectPreset(selection)
   const details = itemDetails(
     selection,
@@ -526,7 +531,7 @@ export function ExportDialog({
           } else {
             // Nobody is left to ask, so the export stays stopped, and the question is not.
             notify.error(
-              `Export stopped: no file was written. ${undrawnQuestion(stoppedAt.length)} Open Export to choose.`
+              `Export stopped: no file was written. ${undrawnQuestion(stoppedAt)} Open Export to choose.`
             )
           }
           return
@@ -922,6 +927,11 @@ export function ExportDialog({
                     {leavesPagesOut && !preflightPending && (
                       <PagesLeftOut
                         count={preflightFailed ? null : preflight.annotations.pagesLeftOutCount}
+                      />
+                    )}
+                    {redacts && !preflightPending && (
+                      <RedactedImages
+                        count={preflightFailed ? null : preflight.annotations.redactedImageCount}
                       />
                     )}
 

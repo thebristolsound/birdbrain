@@ -531,7 +531,7 @@ independent of the Operator who holds it.
 | `src/main/services/annotations.ts` | blocking | Persists annotation shapes incl. redaction rects burned into exports |
 | `src/main/services/burnAnnotations.ts` | blocking | Composites annotations/redactions onto exported pixels |
 | `src/main/services/renderAnnotationsSvg.ts` | blocking | Shape rendering for burn-in — a wrong redact rect leaks or destroys content |
-| `src/main/services/reportAnnotations.ts` | blocking | Decides which members' annotations and Redactions each report image carries, what its legend lists, and when an image is left out. Added 2026-12-18 |
+| `src/main/services/reportAnnotations.ts` | blocking | Decides which members' annotations and Redactions each report image carries, what its legend lists, when an image is left out, and what a Working Copy holds in place of an uploaded image with a Redaction. Added 2026-12-18 |
 | `src/shared/annotationCopies.ts` | blocking | Decides which annotations that two layers hold are drawn, and which author the report names for each. Added 2026-12-18 |
 | `src/shared/annotationGroups.ts` | blocking | Maps each kind of annotation to the export switch that leaves it out; a Redaction in another group would be left out by the wrong switch. Also decides whether an export includes pins, and so whether `notes.md` holds the notes on them. Added 2026-12-18 |
 | `src/main/services/noteAnchorResolver.ts` | blocking | Binds notes to hash-covered text |

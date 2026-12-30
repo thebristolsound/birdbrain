@@ -23,6 +23,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 import { StatusGroup } from '@renderer/components/status/StatusGroup'
+import { VpnWarningDialog } from '@renderer/components/status/VpnWarningDialog'
 
 const idleQueue: RecaptureQueueStatus = {
   pending: 0,
@@ -779,6 +780,35 @@ describe('StatusGroup held background captures', () => {
       expect(screen.getAllByRole('button', RESUME)[0].hasAttribute('aria-disabled')).toBe(false)
     )
     expect(checkVpnWarning).toHaveBeenCalledWith({ caseId: 'case-a' }, 'site')
+    expect(resume).not.toHaveBeenCalled()
+  })
+
+  // The warning lies outside the popover, so the focus it takes and a press on it would each close
+  // the popover, and the button that raised the warning would be gone when focus comes back.
+  it('stays open while the VPN warning has focus and is pressed, and takes focus back', async () => {
+    const { resume } = renderHeld(true)
+    render(<VpnWarningDialog />)
+    fireEvent.click(await screen.findByTestId('status-group'))
+    const button = (await screen.findAllByRole('button', RESUME))[0]
+    // Radix starts to listen for presses outside a moment after the popover opens.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    button.focus()
+    fireEvent.click(button)
+
+    const warning = await screen.findByTestId('vpn-warning-dialog')
+    await waitFor(() => expect(warning.contains(document.activeElement)).toBe(true))
+    await act(async () => {})
+    expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
+
+    fireEvent.pointerDown(warning)
+    fireEvent.click(warning)
+    await act(async () => {})
+    expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(false))
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
     expect(resume).not.toHaveBeenCalled()
   })
 

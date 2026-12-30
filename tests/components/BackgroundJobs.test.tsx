@@ -211,6 +211,58 @@ describe('BackgroundJobs', () => {
     await waitFor(async () => expect(actions(await rowOf('r1'))).toEqual(['Retry', 'Dismiss']))
   })
 
+  // Its row stays in place through the retry, so what the cancel left behind must not count again.
+  it('offers Cancel for a job that runs again after a cancel', async () => {
+    batches = [batch('b1', { running: 1 })]
+    jobs.b1 = [job('r1', 'running')]
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel ferrylog.example/r1' }))
+    await waitFor(async () => expect(actions(await rowOf('r1'))).toEqual(['Cancelling… (off)']))
+
+    const becomes = async (next: BackgroundJobView, expected: string[]) => {
+      jobs.b1 = [next]
+      act(() => push(next))
+      await waitFor(async () => expect(actions(await rowOf('r1'))).toEqual(expected))
+    }
+    await becomes(job('r1', 'cancelled'), ['Retry', 'Dismiss'])
+    await becomes(job('r1', 'running', { attempts: 2 }), ['Cancel'])
+  })
+
+  // Until then the button stands over a row that is out of date, and a second press would act on it.
+  it.each([
+    ['Cancel', { queued: 1 }, job('j1', 'queued'), 'Cancel ferrylog.example/j1', cancel],
+    ['Cancel all', { queued: 1 }, job('j1', 'queued'), /^Cancel all/, cancel],
+    ['Dismiss', { failed: 1 }, job('j1', 'failed'), 'Dismiss ferrylog.example/j1', dismiss],
+    ['Retry', { failed: 1 }, job('j1', 'failed'), 'Retry ferrylog.example/j1', retry],
+    ['Retry failed', { failed: 1 }, job('j1', 'failed'), /^Retry 1 failed/, retry],
+    ['Resume', { held: 1 }, job('j1', 'held'), /^Resume/, resume]
+  ])('keeps %s off until the queue is read again', async (_, counts, row, name, call) => {
+    batches = [batch('b1', counts, 'failed' in counts ? ENDED : {})]
+    jobs.b1 = [row]
+    show()
+    await rowOf('j1')
+    const button = screen.getByRole('button', { name })
+    let answer = () => {}
+    listJobs.mockImplementation(() => new Promise((resolve) => (answer = () => resolve(jobs.b1))))
+    const reads = listJobs.mock.calls.length
+
+    fireEvent.click(button)
+    await waitFor(() => expect(listJobs.mock.calls.length).toBeGreaterThan(reads))
+    // The call itself has answered. Give a button that waits only for it the time to come back.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    const others = within(await rowOf('j1')).queryAllByRole('button')
+    if (row.state === 'failed' && typeof name === 'string') {
+      expect(others.map((other) => other.getAttribute('aria-disabled'))).toEqual(['true', 'true'])
+    }
+    fireEvent.click(button)
+    await act(async () => {})
+    expect(call).toHaveBeenCalledTimes(1)
+
+    await act(async () => answer())
+    await waitFor(() => expect(button.hasAttribute('aria-disabled')).toBe(false))
+  })
+
   it('says that a cancel was refused, and leaves the row to end by itself', async () => {
     const warn = vi.spyOn(notify, 'warn').mockImplementation(() => {})
     cancel.mockResolvedValue({ cancelled: 0, refused: 1 })
@@ -240,7 +292,12 @@ describe('BackgroundJobs', () => {
     batches = [batch('b1', { failed: 2, cancelled: 1 }, { ...ENDED, kind: 'recapture' })]
     show()
     const ended = await group('Recapture · Ferry Line')
-    expect(ended.textContent).toMatch(/ended Dec 29.* \d\d:12/)
+    // Its rows are all in view, so no counts stand beside the end.
+    await waitFor(() =>
+      expect(ended.textContent).toMatch(
+        /^Recapture · Ferry Lineended Dec 29.* \d\d:12Retry 2 failed$/
+      )
+    )
     expect(within(ended).queryByRole('button', { name: /^Cancel all/ })).toBeNull()
     fireEvent.click(within(ended).getByRole('button', { name: /^Retry 2 failed/ }))
     await waitFor(() => expect(retry).toHaveBeenCalledWith({ batchId: 'b1', failedOnly: true }))

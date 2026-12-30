@@ -144,15 +144,24 @@ export function classifySelection(raw: string): ClassifiedSelection {
  * is a label the operator will filter and type by, not a quotation; a
  * selection that slugifies to nothing falls back to `tagged` rather than
  * creating a nameless tag — `tags.name` is NOT NULL.
+ *
+ * Letters and digits of every alphabet are kept, or every name outside a-z
+ * would land on the one `tagged` Tag. Characters that draw nothing (variation
+ * selectors, soft hyphens, direction marks) go first, so two names that look
+ * alike are alike, and a combining mark counts only after a letter or digit.
  */
 export function selectionToTagName(raw: string): string {
   const { value } = classifySelection(raw)
-  const slug = value
+  const words = value
+    .replace(/\p{Default_Ignorable_Code_Point}+/gu, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .normalize('NFC')
+    .match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
+  // Spread by code point, so the cut cannot leave half of a character.
+  const slug = [...(words ?? []).join('-')]
     .slice(0, TAG_NAME_MAX_LENGTH)
+    .join('')
     // A slice can land on the hyphen the slug was joined with.
-    .replace(/-+$/, '')
+    .replace(/-$/, '')
   return slug || 'tagged'
 }

@@ -73,6 +73,7 @@ export function PinNoteSearch({ caseId }: { caseId: string }) {
         <PinNoteSearchPanel
           key={opening}
           caseId={caseId}
+          opening={opening}
           initialQuery={search?.query ?? ''}
           inputRef={inputRef}
         />
@@ -83,11 +84,12 @@ export function PinNoteSearch({ caseId }: { caseId: string }) {
 
 interface PanelProps {
   caseId: string
+  opening: number
   initialQuery: string
   inputRef: React.RefObject<HTMLInputElement | null>
 }
 
-function PinNoteSearchPanel({ caseId, initialQuery, inputRef }: PanelProps) {
+function PinNoteSearchPanel({ caseId, opening, initialQuery, inputRef }: PanelProps) {
   const navigate = useNavigate()
   const close = useAppStore((s) => s.closePinSearch)
   const searchWholeCase = useAppStore((s) => s.searchWholeCase)
@@ -99,7 +101,9 @@ function PinNoteSearchPanel({ caseId, initialQuery, inputRef }: PanelProps) {
   const rowId = (index: number) => `${listId}-${index}`
 
   const text = query.trim()
-  const { data, isError, isPlaceholderData } = useQuery(pinNoteSearchQueryOptions(caseId, text))
+  const { data, isError, isPlaceholderData } = useQuery(
+    pinNoteSearchQueryOptions(caseId, text, opening)
+  )
   // With no text the query is off, and would still hand back the last results.
   const groups = text === '' || isError ? [] : groupByCapture(data ?? [])
   const rows = groups.flatMap((g) => g.rows)

@@ -22,6 +22,7 @@ import type {
   Case,
   CaseAutoCapturePolicy,
   CaseInventory,
+  ExhibitToolReportResult,
   ExhibitVerification,
   StagingCommitResult,
   StagingDiscardResult,
@@ -326,6 +327,8 @@ export const IPC_CHANNELS = {
   EXHIBITS_READ_PDF: 'exhibits:readPdf',
   // Read-only: the camera, date and location in an image Exhibit or a pooled image (#47).
   EXHIBITS_READ_EXIF: 'exhibits:readExif',
+  // Read-only: a committed attachment read as a tool report (#2299).
+  EXHIBITS_READ_TOOL_REPORT: 'exhibits:readToolReport',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -1806,6 +1809,10 @@ export interface IpcInvokeContract {
   'exhibits:saveCopy': { args: [caseId: string, exhibitId: string]; result: string | null }
   'exhibits:readPdf': { args: [caseId: string, id: string]; result: StoredPdfResult }
   'exhibits:readExif': { args: [caseId: string, id: string]; result: StoredExifResult }
+  'exhibits:readToolReport': {
+    args: [caseId: string, exhibitId: string]
+    result: ExhibitToolReportResult
+  }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }
 

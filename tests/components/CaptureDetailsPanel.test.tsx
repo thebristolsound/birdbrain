@@ -736,6 +736,16 @@ describe('CaptureDetailsPanel provenance line', () => {
     }
   })
 
+  // #2380: the label of the Companion design's D13.
+  it('names the Companion for a companion Capture', async () => {
+    renderPanel({ capture: { ...capture, method: 'companion' } })
+    expect(
+      (await screen.findByText(/MHTML Archive/)).textContent?.endsWith(
+        ' · MHTML Archive · Companion'
+      )
+    ).toBe(true)
+  })
+
   it('never calls a launched-passive Capture witnessed', async () => {
     renderPanel({
       capture: { ...capture, method: 'launched-passive', personaLabel: 'Harbor Desk' }

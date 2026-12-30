@@ -19,18 +19,27 @@ import type { ToolReportCapture } from '@renderer/components/data/useToolReportC
 import type { ToolReportSuccess } from '../../../packages/tool-report/index'
 
 // The Tool report tab for a pooled file (#2443), frames 1 to 5 of the drawing accepted on
-// #2299. Every field a report holds renders as React text: no address is a link, nothing is
-// fetched, and the one outbound action is Capture, through the queue's `enqueue`.
+// #2299, and the same preview of a committed one, whose list is not anchored either. Every field
+// a report holds renders as React text: no address is a link, nothing is fetched, and the one
+// outbound action is Capture, through the queue's `enqueue`.
 
 interface ToolReportTabProps {
   // Absent while the file is read.
   outcome: Exclude<ToolReportOutcome, { place: 'properties' }> | undefined
+  // The file is an Exhibit and not in the Staging Pool, which changes the notice alone.
+  committed: boolean
   captures: readonly Capture[]
   capture: ToolReportCapture
   onOpenCapture: (captureId: string) => void
 }
 
-export function ToolReportTab({ outcome, captures, capture, onOpenCapture }: ToolReportTabProps) {
+export function ToolReportTab({
+  outcome,
+  committed,
+  captures,
+  capture,
+  onOpenCapture
+}: ToolReportTabProps) {
   if (outcome === undefined) {
     return (
       <div className="flex flex-col gap-2.5 p-3.5" data-testid="tool-report-reading">
@@ -79,6 +88,7 @@ export function ToolReportTab({ outcome, captures, capture, onOpenCapture }: Too
   return (
     <RecordList
       report={report}
+      committed={committed}
       captures={captures}
       capture={capture}
       onOpenCapture={onOpenCapture}
@@ -103,11 +113,13 @@ const ROW_GRID =
 
 function RecordList({
   report,
+  committed,
   captures,
   capture: { sent, sending, send, waiting, retryWaiting },
   onOpenCapture
 }: {
   report: ToolReportSuccess
+  committed: boolean
   captures: readonly Capture[]
   capture: ToolReportCapture
   onOpenCapture: (captureId: string) => void
@@ -192,7 +204,9 @@ function RecordList({
           aria-hidden
           className="mt-1 h-2 w-2 shrink-0 rounded-full border-[1.5px] border-warning-mark"
         />
-        A Capture made from a preview carries no record of this report. Commit the file to keep one.
+        {committed
+          ? 'This preview is not stored. A Capture made from it carries no record of this report.'
+          : 'A Capture made from a preview carries no record of this report. Commit the file to keep one.'}
       </p>
       {retryWaiting && (
         <div

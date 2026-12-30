@@ -172,6 +172,14 @@ describe('CaptureViewer provenance chrome (#827)', () => {
     expect((await screen.findByTestId('method-badge')).textContent).toBe('Taken without a click')
   })
 
+  it('badges a companion capture', async () => {
+    const companion = { ...capture, method: 'companion' as const }
+    fakeBridge({ captures: { list: vi.fn(async () => [companion]), getContent } })
+    renderViewer()
+
+    expect((await screen.findByTestId('method-badge')).textContent).toBe('Companion')
+  })
+
   it('leaves an ordinary extension capture unbadged', async () => {
     renderViewer()
     await screen.findAllByRole('tab')

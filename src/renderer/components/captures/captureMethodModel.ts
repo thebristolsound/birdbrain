@@ -6,6 +6,7 @@ import type {
   CaptureMethodRead,
   CredentialHeaderName,
   PDF_ABSENCE_REASONS,
+  SCREENSHOT_ABSENCE_REASONS,
   ScrollToLoadOutcome,
   TRANSACTION_RECORD_ABSENCE_REASONS
 } from '@shared/types'
@@ -42,6 +43,13 @@ export const PDF_ABSENCE_TEXT: Record<(typeof PDF_ABSENCE_REASONS)[number], stri
   failed: 'the browser failed to render one',
   'not-taken-passive': 'a Capture taken without a click takes none'
 }
+
+// The second one names the check box in Settings (CapturePreferences.tsx).
+export const SCREENSHOT_ABSENCE_TEXT: Record<(typeof SCREENSHOT_ABSENCE_REASONS)[number], string> =
+  {
+    failed: 'Birdbrain tried to take one and stored none',
+    'turned-off': 'the Capture screenshots setting was off'
+  }
 
 export const BOUND_TLS_ABSENCE_TEXT: Record<BoundTlsAbsence, string> = {
   'not-recorded': 'the browser recorded no connection for the page',
@@ -93,11 +101,13 @@ export type CaptureMethodView =
   | { kind: 'facts'; summary: Summary; rows: FactRow[] }
 
 export function scrollToLoadText({
+  requested,
   ran,
   outcome,
   endHeight,
   scrollLockLifted
 }: ScrollToLoadRecord): string {
+  if (!requested) return 'Not requested'
   const lock = scrollLockLifted ? 'lifted a scroll lock' : 'no scroll lock lifted'
   if (!ran) return scrollLockLifted ? `Did not run · ${lock}` : 'Did not run'
   const height = endHeight === undefined ? undefined : `${count.format(endHeight)} px`
@@ -200,7 +210,7 @@ function inventoryRows(inventory: CaptureInventory | undefined): FactRow[] {
               screenshot.contentWidth
             )} × ${count.format(screenshot.contentHeight)} page`
           )
-        : recorded('Absent')
+        : recorded('Absent', SCREENSHOT_ABSENCE_TEXT[screenshot.reason])
     },
     {
       key: 'pdf',

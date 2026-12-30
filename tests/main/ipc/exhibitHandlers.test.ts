@@ -26,6 +26,7 @@ const readToolReport = vi.hoisted(() => vi.fn())
 const readStoredPdf = vi.hoisted(() => vi.fn())
 const recordPdfDerivations = vi.hoisted(() => vi.fn())
 const readStoredExif = vi.hoisted(() => vi.fn())
+const readCommittedReport = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/exhibits', () => exhibits)
@@ -34,6 +35,7 @@ vi.mock('@main/services/staging', () => staging)
 vi.mock('@main/services/pdfReader/storedPdf', () => ({ readStoredPdf }))
 vi.mock('@main/services/pdfReader/derivations', () => ({ recordPdfDerivations }))
 vi.mock('@main/services/exifReader/storedExif', () => ({ readStoredExif }))
+vi.mock('@main/services/toolReportReading', () => ({ readCommittedReport }))
 vi.mock('../../../src/packages/tool-report/index', () => ({ readToolReport }))
 
 const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
@@ -147,6 +149,31 @@ describe('exhibitHandlers', () => {
       status: 'report',
       report: { kind: 'parsed' }
     })
+  })
+
+  it('parses committed tool report bytes on exhibits:readToolReport (#2299)', async () => {
+    const read = setup().handlers['exhibits:readToolReport']
+
+    await expect(read(caller, 'case-1', 7 as never)).rejects.toMatchObject({
+      code: 'INVALID_EXHIBIT_ID'
+    })
+    expect(readCommittedReport).not.toHaveBeenCalled()
+
+    const refusal = { status: 'refused', reason: 'unverified' }
+    readCommittedReport.mockResolvedValueOnce(refusal)
+    await expect(read(caller, 'case-1', 'ex-1')).resolves.toBe(refusal)
+    expect(readCommittedReport).toHaveBeenCalledExactlyOnceWith('case-1', 'ex-1')
+    expect(readToolReport).not.toHaveBeenCalled()
+
+    const bytes = Buffer.from('{}')
+    readCommittedReport.mockResolvedValueOnce({ status: 'read', bytes })
+    readToolReport.mockReturnValueOnce({ kind: 'parsed' })
+    await expect(read(caller, 'case-1', 'ex-1')).resolves.toEqual({
+      status: 'report',
+      report: { kind: 'parsed' }
+    })
+    expect(readToolReport.mock.calls).toEqual([[bytes]])
+    expect(readToolReport.mock.calls[0][0]).toBe(bytes)
   })
 
   // #1194. The file work itself is tests/main/services/exhibitCopy.test.ts.

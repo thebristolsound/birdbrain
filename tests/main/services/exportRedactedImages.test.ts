@@ -17,6 +17,7 @@ import {
   annotatedCase,
   BLACK,
   pixelsOf,
+  reportImages,
   WHITE,
   type AnnotatedCase
 } from '../../helpers/annotatedCase'
@@ -332,6 +333,23 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
       expect(drawn).toEqual(['first', 'second'])
       await expectHidden(zip)
       expect((await pixelsOf(zip.get(`screenshots/${other}.png`)!))(35, 35)).toEqual(BLACK)
+    })
+
+    // The package holds the original either way: the report alone shows the box.
+    it('shows it in the report of an Evidence Package too', async () => {
+      const other = await held.addCapture('Second')
+      for (const id of [captureId, other]) held.receive(id, MEMBER, [RECT])
+      burn.during = () => {
+        burn.during = () => {
+          for (const id of [captureId, other]) held.receive(id, LATER_MEMBER, [BOX])
+        }
+      }
+      const { zip, verified } = await held.exportZip()
+      const shown = reportImages(zip.get('report.html')!.toString('utf-8'))
+      expect(shown).toHaveLength(2)
+      for (const png of shown) expect((await pixelsOf(png))(35, 35)).toEqual(BLACK)
+      expect(zip.get(`screenshots/${held.screenshotHash}.png`)).toEqual(held.screenshot)
+      expect(verified.pass).toBe(true)
     })
 
     it('asks about the Capture when it cannot be drawn', async () => {

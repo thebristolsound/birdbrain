@@ -25,7 +25,6 @@ import {
   authorChainOf,
   entryReachesMembers,
   getManifestHead,
-  readCaptureEntryAt,
   readCaseChains,
   readManifestSnapshot,
   readSharedCaseSnapshot,
@@ -2312,14 +2311,24 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         // Re-anchor from the SIGNED entry, never from the captures row: the row
         // mirrors these fields but Settings → Database can hand-edit it, and
         // re-signing an edited mirror would launder it onto the chain.
-        const entryRead =
-          source.manifestIndex !== undefined
-            ? readCaptureEntryAt(caseDir, source.manifestIndex)
-            : undefined
-        if (!entryRead) {
+        // It is read from the chain its author signed (#1511), as verifyCapture
+        // reads it: in a Shared Case another member's index counts along that
+        // member's chain. That chain is verified over the SAME snapshot the entry
+        // is read from, so the verify above cannot vouch for values a rewrite
+        // slipped in between the two reads.
+        const { manifestIndex } = source
+        const { chain, entries, imports } = authorChainOf(readCaseChains(caseDir), {
+          authorInstallationId: getExhibit(source.id)?.authorInstallationId ?? null,
+          manifestIndex: manifestIndex ?? null,
+          contentHash: source.hash
+        })
+        const entryRead = ManifestEntrySchema.safeParse(
+          entries.find(({ index }) => index === manifestIndex)
+        )
+        if (!chain.valid || !entryRead.success || entryRead.data.type !== 'capture') {
           return { status: 'rejected', reason: 'not_verified', detail: 'entry-unreadable' }
         }
-        const { entry: sourceEntry } = entryRead
+        const sourceEntry = entryRead.data
         // The row's manifestIndex is as hand-editable as the fields above, and
         // duplicates share content hashes by design — so an edited index can
         // land on a DIFFERENT capture's same-hash entry, whose url/timestamp/
@@ -2329,7 +2338,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           !entryDescribesRow(
             { caseId: sourceEntry.caseId, rowId: sourceEntry.captureId },
             source,
-            entryRead,
+            { entries, imports },
             caseDir
           )
         ) {

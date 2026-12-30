@@ -524,55 +524,9 @@ export function authorChainOf(
   })
 }
 
-// One signed capture entry, as recorded on the chain.
-export type ManifestCaptureEntry = Extract<ManifestEntry, { type: 'capture' }>
-
 // One signed genesis-of-custody entry, appended when a case arrives by archive
 // import.
 export type ManifestImportEntry = Extract<ManifestEntry, { type: 'import' }>
-
-export interface CaptureEntryAtIndex {
-  entry: ManifestCaptureEntry
-  // Every `import` entry in the SAME verified read. An imported case keeps the
-  // source installation's ids on the entries it brought with it, so a caller
-  // binding one of those entries to a local row needs the custody records to
-  // resolve them — and needs them authenticated by the same chain check, not by
-  // a second unverified read.
-  imports: ManifestImportEntry[]
-  // Every entry of that read, which say which ids are signed identities that
-  // no carried id map may rename a row onto (#1017).
-  entries: Record<string, unknown>[]
-}
-
-// Reads the capture entry recorded at `index` together with the case's custody
-// records, or undefined when the chain does not verify, the line at that
-// position is missing, unparseable, not a capture entry, or carries a different
-// index than the position it sits at.
-//
-// For callers that need a capture's ORIGINAL anchored facts (#827 duplication
-// re-anchors url/timestamp/headers/tls into a fresh entry): the `captures` row
-// mirrors those fields but is hand-editable through Settings → Database, and
-// re-signing an edited mirror would launder it into the chain. The chain is
-// verified over the SAME snapshot the entry is read from — one read, like
-// deletionReconciliation — so a caller's earlier verification of a separate
-// read cannot vouch for values a rewrite slipped in between the two reads.
-export function readCaptureEntryAt(
-  caseDir: string,
-  index: number
-): CaptureEntryAtIndex | undefined {
-  const snapshot = readManifestSnapshot(caseDir)
-  const raw = snapshot.entries[index]
-  if (raw === undefined) return undefined
-  const chain = verifyManifestChainText(snapshot.jsonl.toString('utf-8'), {
-    publicKeyPem: getPublicKeyPem()
-  })
-  if (!chain.valid) return undefined
-  const parsed = ManifestEntrySchema.safeParse(raw)
-  if (!parsed.success || parsed.data.type !== 'capture' || parsed.data.index !== index) {
-    return undefined
-  }
-  return { entry: parsed.data, imports: importEntriesOf(snapshot), entries: snapshot.entries }
-}
 
 // Every `import` entry in a manifest read. Only meaningful over a snapshot the
 // caller has just verified: the custody records must come from the same chain

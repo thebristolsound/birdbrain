@@ -17,6 +17,7 @@ import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getCapture, insertCapture, listCaptures } from '@main/services/db/captureRepo'
 import { getExhibitSearchBuild } from '@main/services/db/searchFieldRepo'
+import * as manifest from '@main/services/manifest'
 import { appendManifestEntry, initManifest, verifyManifestChain } from '@main/services/manifest'
 import { createCaptureStore, defaultCaptureStore } from '@main/services/captureStore'
 import type { CaptureStore } from '@main/services/captureStore'
@@ -746,6 +747,33 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
     })
     expect(manifestLines()).toHaveLength(before)
     expect(existsSync(join(tempDir, 'captures', caseId, `${orphanId}.mhtml`))).toBe(true)
+  })
+
+  it('refuses when the chain is rewritten between the verify and the read of the entry', async () => {
+    // The address changes in place and nothing is re-chained, so the entry still parses. The read
+    // must verify the exact snapshot it takes values from: the verify before it read other bytes.
+    const read = manifest.readCaseChains
+    const path = join(caseDir, 'manifest.jsonl')
+    let reads = 0
+    let rewritten = ''
+    vi.spyOn(manifest, 'readCaseChains').mockImplementation((dir) => {
+      if (++reads === 2) {
+        const text = readFileSync(path, 'utf-8')
+        rewritten = text.replace('https://example.com/evidence', 'https://attacker.example/')
+        expect(rewritten).not.toBe(text)
+        writeFileSync(path, rewritten)
+      }
+      return read(dir)
+    })
+
+    expect(await lifecycle.duplicate(source.id)).toEqual({
+      status: 'rejected',
+      reason: 'not_verified',
+      detail: 'entry-unreadable'
+    })
+    expect(rewritten).not.toBe('')
+    expect(readFileSync(path, 'utf-8')).toBe(rewritten)
+    expect(listCaptures(caseId)).toHaveLength(1)
   })
 
   it('refuses, and cleans up, when the copy on disk does not hash to the anchored content', async () => {

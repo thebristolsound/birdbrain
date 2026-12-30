@@ -59,13 +59,22 @@ export function deleteSelector(id: string): Promise<boolean> {
 
 // Writes a CSV outside the database and returns where it went; `exported:
 // false` means the operator cancelled the save dialog. Scoped to one selector
-// when `selectorId` is given (#400) — the Signals rail exports the selected
-// signal, the card header exports the whole case.
+// when `selectorId` is given (#400), and every selector of the case otherwise.
 export function exportSelectorMatches(
   caseId: string,
   selectorId?: string
 ): Promise<{ exported: boolean; path?: string }> {
   return birdbrain.selectors.exportMatches(caseId, selectorId)
+}
+
+// The same write as a mutation, so that a failure reaches the operator through the app-wide
+// notice when the export dialog that started it is closed (#830). It changes nothing a query reads.
+export function useSaveSelectorMatches() {
+  return useMutation({
+    mutationFn: ({ caseId, selectorId }: { caseId: string; selectorId?: string }) =>
+      exportSelectorMatches(caseId, selectorId),
+    meta: { action: 'save the selector matches' }
+  })
 }
 
 // The Captures a selector set matched, cached per set: the Data screen's

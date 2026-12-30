@@ -122,6 +122,7 @@ function setup(reads: Reads = {}) {
     cases: { exportArchive, inspectArchive, get: getCase },
     export: { preflight: vi.fn(async () => QUIET_PREFLIGHT) },
     settings: { get: vi.fn(async () => OPERATOR) },
+    selectors: { matchCounts: vi.fn(async () => ({})) },
     wayback: { listForCase: vi.fn(async () => []) },
     shell: { showItemInFolder },
     onArchiveProgress: vi.fn((cb: (event: ArchiveProgressEvent) => void) => {

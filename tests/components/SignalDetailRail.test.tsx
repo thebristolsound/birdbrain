@@ -16,9 +16,8 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate
 }))
 
-const notifyError = vi.hoisted(() => vi.fn())
 vi.mock('@renderer/lib/notify', () => ({
-  notify: { success: vi.fn(), error: notifyError, warn: vi.fn(), info: vi.fn() }
+  notify: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() }
 }))
 
 const captures: Capture[] = [
@@ -72,6 +71,7 @@ const tagSignal: Signal = {
 function renderRail(signal: Signal | null, overrides: Partial<Capture[]> = []) {
   const onToggleEnabled = vi.fn()
   const onMerge = vi.fn()
+  const onExport = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -84,12 +84,14 @@ function renderRail(signal: Signal | null, overrides: Partial<Capture[]> = []) {
       totalCaptures={4}
       onToggleEnabled={onToggleEnabled}
       onMerge={onMerge}
+      onExport={onExport}
     />
   )
   const view = render(rail(signal), { wrapper: Wrapper })
   return {
     onToggleEnabled,
     onMerge,
+    onExport,
     rerenderWith: (next: Signal | null) => view.rerender(rail(next))
   }
 }
@@ -105,7 +107,6 @@ function emitRematched(event: SelectorRematchedEvent): void {
 
 beforeEach(() => {
   navigate.mockClear()
-  notifyError.mockReset()
   useAppStore.getState().clearSelectorFilters()
   useAppStore.getState().clearTagFilters()
   rematched = []
@@ -114,7 +115,6 @@ beforeEach(() => {
     captures: { list: vi.fn(async () => captures), getContent: vi.fn(async () => null) },
     selectors: {
       matchingCaptures: vi.fn(async () => []),
-      exportMatches: vi.fn(async () => ({ exported: true })),
       rescan
     },
     tags: { update: vi.fn(async () => tagSignal) },
@@ -186,27 +186,22 @@ describe('SignalDetailRail branches', () => {
     expect(screen.getByText('Applied to 1 of 4 captures')).toBeTruthy()
   })
 
-  // #1549: the mock draws Filter in Captures and Export CSV for every signal.
-  // A tag's is drawn disabled and says why: the CSV path joins selector
-  // matches, so it has nothing to write for a tag. The title points at the
-  // tag menu's export, which #1542 added.
+  // #1549: the mock draws Filter in Captures and an export for every signal.
+  // A tag's is drawn disabled, and its title points at the tag menu's export,
+  // which #1542 added.
   it('draws the same two footer buttons for both kinds, export live for a selector only', () => {
     renderRail(selectorSignal)
     expect(screen.getByTestId('signal-filter-in-captures')).toBeTruthy()
-    expect(screen.getByTestId('signal-export-csv')).toHaveProperty('disabled', false)
-    expect(screen.getByTestId('signal-export-csv').textContent).toBe('Export CSV')
-    expect(
-      screen.getByTestId('signal-export-csv').querySelector(exportIconSelector())
-    ).not.toBeNull()
+    expect(screen.getByTestId('signal-export')).toHaveProperty('disabled', false)
+    expect(screen.getByTestId('signal-export').textContent).toBe('Export…')
+    expect(screen.getByTestId('signal-export').querySelector(exportIconSelector())).not.toBeNull()
 
     cleanup()
     renderRail(tagSignal)
     expect(screen.getByTestId('signal-filter-in-captures')).toBeTruthy()
-    const exportButton = screen.getByTestId('signal-export-csv')
+    const exportButton = screen.getByTestId('signal-export')
     expect(exportButton).toHaveProperty('disabled', true)
-    expect(exportButton.getAttribute('title')).toBe(
-      'CSV export is for selectors. Right-click the tag to export its captures.'
-    )
+    expect(exportButton.getAttribute('title')).toBe('Right-click the tag to export its captures.')
   })
 
   it('lists the captures the signal appears in, newest label and host', () => {
@@ -278,45 +273,19 @@ describe('SignalDetailRail actions', () => {
     expect(navigate).toHaveBeenCalledOnce()
   })
 
-  it('exports only the selected selector', async () => {
-    const exportMatches = vi.fn(async () => ({ exported: true }))
-    fakeBridge({
-      captures: { list: vi.fn(async () => captures), getContent: vi.fn(async () => null) },
-      selectors: { matchingCaptures: vi.fn(async () => []), exportMatches }
-    })
-    renderRail(selectorSignal)
+  // The screen owns the dialog, so this and the row menu open the same one.
+  it('hands the selected selector to the screen to export', () => {
+    const { onExport } = renderRail(selectorSignal)
 
-    fireEvent.click(screen.getByTestId('signal-export-csv'))
+    fireEvent.click(screen.getByTestId('signal-export'))
 
-    await waitFor(() => expect(exportMatches).toHaveBeenCalledWith('case-1', 's1'))
-    expect(notifyError).not.toHaveBeenCalled()
+    expect(onExport).toHaveBeenCalledExactlyOnceWith(selectorSignal)
   })
 
-  // #1100: the rail's button and the row menu's Export item are two routes into
-  // one action, so a failed write reports the same way from both.
-  it('tells the operator when the selector’s export fails', async () => {
-    const exportMatches = vi.fn(async () => {
-      throw new Error('no disk')
-    })
-    fakeBridge({
-      captures: { list: vi.fn(async () => captures), getContent: vi.fn(async () => null) },
-      selectors: { matchingCaptures: vi.fn(async () => []), exportMatches }
-    })
-    renderRail(selectorSignal)
-
-    fireEvent.click(screen.getByTestId('signal-export-csv'))
-
-    await waitFor(() => expect(notifyError).toHaveBeenCalled())
-    expect(String(notifyError.mock.calls[0][0])).toContain('export')
-    await waitFor(() =>
-      expect(screen.getByTestId('signal-export-csv')).toHaveProperty('disabled', false)
-    )
-  })
-
-  it('disables Export CSV when the selector has matched nothing', () => {
+  it('disables Export… when the selector has matched nothing', () => {
     renderRail({ ...selectorSignal, count: 0, captureIds: [] })
 
-    expect(screen.getByTestId('signal-export-csv')).toHaveProperty('disabled', true)
+    expect(screen.getByTestId('signal-export')).toHaveProperty('disabled', true)
   })
 
   it('toggles the selected selector from the rail switch', () => {
@@ -637,12 +606,12 @@ describe('SignalDetailRail colour picker (#472)', () => {
 })
 
 describe('SignalDetailRail merge (#828)', () => {
-  // Out of the footer slot the mock gives Export CSV, but still on the rail:
+  // Out of the footer slot the mock gives the export, but still on the rail:
   // the row menu is an accelerator and may not be the only route to merge.
   it('offers Merge into… for a tag and not for a selector, outside the footer', () => {
     renderRail(tagSignal)
     const merge = screen.getByTestId('signal-merge-tag')
-    expect(merge.parentElement).not.toBe(screen.getByTestId('signal-export-csv').parentElement)
+    expect(merge.parentElement).not.toBe(screen.getByTestId('signal-export').parentElement)
 
     cleanup()
     renderRail(selectorSignal)
@@ -681,6 +650,7 @@ describe('SignalDetailRail when a read failed (#683)', () => {
           totalCaptures={4}
           onToggleEnabled={vi.fn()}
           onMerge={vi.fn()}
+          onExport={vi.fn()}
           {...props}
         />
       </QueryClientProvider>
@@ -713,7 +683,7 @@ describe('SignalDetailRail when a read failed (#683)', () => {
 
     expect(screen.queryByTestId('signal-appears-empty')).toBeNull()
     expect(screen.getByTestId('read-failed').textContent).toContain('Failed to load matches')
-    expect(screen.getByTestId('signal-export-csv')).toHaveProperty('disabled', false)
+    expect(screen.getByTestId('signal-export')).toHaveProperty('disabled', false)
   })
 
   it('lists the captures that were read when only the count failed', () => {

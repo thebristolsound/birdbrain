@@ -2257,6 +2257,12 @@ export interface ExtractedDataSearchResult {
   sourceUrls: string[]
 }
 
+export interface ExtractedDataSearch {
+  results: ExtractedDataSearchResult[]
+  /** More values matched than `results` holds. */
+  truncated: boolean
+}
+
 // 'launched' = a clicked Capture in the browser Birdbrain launched (#1832); 'launched-passive' = a
 // page that browser's passive rule took or skipped (#600), apart from a click on every event.
 export type CaptureSource =

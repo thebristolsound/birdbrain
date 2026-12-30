@@ -36,7 +36,7 @@ import type {
   ExportDialogPreflight,
   ExtractedDataCategory,
   ExtractedDataItem,
-  ExtractedDataSearchResult,
+  ExtractedDataSearch,
   ExtractedDataSubcategory,
   FieldHitCheck,
   FieldSearchResult,
@@ -1750,7 +1750,7 @@ export interface IpcInvokeContract {
   'extractedData:count': { args: [caseId: string]; result: number }
   'extractedData:search': {
     args: [caseId: string, query: string]
-    result: ExtractedDataSearchResult[]
+    result: ExtractedDataSearch
   }
   'extractedData:reprocess': {
     args: [caseId: string]

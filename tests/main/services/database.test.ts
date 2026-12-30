@@ -2345,7 +2345,7 @@ describe('database', () => {
         { category: 'Tracking Code', subcategory: 'Google Analytics', value: 'gmail-ua-1' }
       ])
 
-      const results = searchExtractedData(caseId, 'gmail')
+      const { results } = searchExtractedData(caseId, 'gmail')
       const values = results.map((r) => r.value).sort()
       expect(values).toEqual(['foo@gmail.com', 'gmail-ua-1'])
       const email = results.find((r) => r.value === 'foo@gmail.com')!
@@ -2359,7 +2359,7 @@ describe('database', () => {
         { category: 'Infrastructure', subcategory: 'Email Address', value: 'foo@gmail.com' }
       ])
 
-      const results = searchExtractedData(caseId, 'tracker.example')
+      const { results } = searchExtractedData(caseId, 'tracker.example')
       expect(results.map((r) => r.value)).toContain('foo@gmail.com')
     })
 
@@ -2379,21 +2379,21 @@ describe('database', () => {
         { category: 'Infrastructure', subcategory: 'Email Address', value: 'shared@gmail.com' }
       ])
 
-      expect(searchExtractedData(caseId, 'gmail')).toHaveLength(1)
+      expect(searchExtractedData(caseId, 'gmail').results).toHaveLength(1)
     })
 
     it('falls back to LIKE for queries shorter than 3 characters', () => {
       insertExtractedData(captureId, caseId, 'https://example.com', [
         { category: 'Infrastructure', subcategory: 'Email Address', value: 'ab@x.com' }
       ])
-      expect(searchExtractedData(caseId, 'ab').map((r) => r.value)).toEqual(['ab@x.com'])
+      expect(searchExtractedData(caseId, 'ab').results.map((r) => r.value)).toEqual(['ab@x.com'])
     })
 
-    it('returns [] for an empty query', () => {
+    it('returns no results for an empty query', () => {
       insertExtractedData(captureId, caseId, 'https://example.com', [
         { category: 'Infrastructure', subcategory: 'Email Address', value: 'foo@gmail.com' }
       ])
-      expect(searchExtractedData(caseId, '   ')).toEqual([])
+      expect(searchExtractedData(caseId, '   ')).toEqual({ results: [], truncated: false })
     })
 
     it('aggregates page count and source urls across captures', () => {
@@ -2411,10 +2411,31 @@ describe('database', () => {
         { category: 'Infrastructure', subcategory: 'Email Address', value: 'dup@gmail.com' }
       ])
 
-      const [result] = searchExtractedData(caseId, 'dup@gmail')
+      const [result] = searchExtractedData(caseId, 'dup@gmail').results
       expect(result.pageCount).toBe(2)
       expect(result.sourceUrls).toEqual(['https://a.com', 'https://b.com'])
     })
+
+    // Three characters and more read the index; fewer fall back to LIKE.
+    it.each(['user', 'us'])(
+      'returns the first 500 values for "%s" and says it cut more',
+      (query) => {
+        const emails = Array.from({ length: 501 }, (_, i) => ({
+          category: 'Infrastructure',
+          subcategory: 'Email Address',
+          value: `user${String(i).padStart(4, '0')}@x.example`
+        }))
+        insertExtractedData(captureId, caseId, 'https://example.com', emails.slice(0, 500))
+        const full = searchExtractedData(caseId, query)
+        expect(full.results).toHaveLength(500)
+        expect(full.truncated).toBe(false)
+
+        insertExtractedData(captureId, caseId, 'https://example.com', emails.slice(500))
+        const cut = searchExtractedData(caseId, query)
+        expect(cut.results.map((r) => r.value)).toEqual(emails.slice(0, 500).map((e) => e.value))
+        expect(cut.truncated).toBe(true)
+      }
+    )
   })
 
   describe('extracted data reads that leave Captures out', () => {
@@ -2449,8 +2470,8 @@ describe('database', () => {
       expect(getExtractedItems(caseId, 'Contact', 'Email', except)).toEqual([only])
       // Three characters and more read the index; fewer fall back to LIKE.
       for (const query of ['x.example', 'x.']) {
-        expect(searchExtractedData(caseId, query)).toHaveLength(2)
-        expect(searchExtractedData(caseId, query, except)).toEqual([
+        expect(searchExtractedData(caseId, query).results).toHaveLength(2)
+        expect(searchExtractedData(caseId, query, except).results).toEqual([
           { ...only, category: 'Contact', subcategory: 'Email' }
         ])
       }

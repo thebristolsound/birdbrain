@@ -76,7 +76,11 @@ export function registerAnalysisTools(server: McpServer): void {
   server.registerTool(
     'search_extracted_data',
     {
-      description: `Search a Case's extracted indicators by value. ${WITHHELD_RULE}`,
+      description:
+        "Search a Case's extracted indicators by value or source URL. Returns at most " +
+        `${extractedDataRepo.EXTRACTED_SEARCH_LIMIT} values; truncated is true when more ` +
+        'matched. A longer query, or list_extracted_data for each subcategory, reaches the ' +
+        `rest. ${WITHHELD_RULE}`,
       inputSchema: z.object({ caseId: z.string(), query: z.string().min(1) }),
       annotations: READ_ONLY
     },

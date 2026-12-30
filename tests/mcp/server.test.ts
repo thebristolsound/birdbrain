@@ -458,7 +458,10 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
     expect(
       await data('list_extracted_data', { caseId, category: 'email', subcategory: 'address' })
     ).toEqual([expect.objectContaining({ value: 'lead@example.com' })])
-    expect(await data('search_extracted_data', { caseId, query: 'lead' })).toHaveLength(1)
+    expect(await data('search_extracted_data', { caseId, query: 'lead' })).toEqual({
+      results: [expect.objectContaining({ value: 'lead@example.com' })],
+      truncated: false
+    })
     expect(await data('list_wayback_refs', { caseId })).toHaveLength(1)
   })
 
@@ -857,10 +860,14 @@ describe('Birdbrain MCP server and Exhibits withheld from analysis (#1827)', () 
       sourceUrls: ['https://open.example.com/']
     }
     expect(await data('list_extracted_data', email)).toEqual([both])
-    expect(await data('search_extracted_data', { caseId, query: 'example.com' })).toEqual([
-      { ...both, category: 'email', subcategory: 'address' }
-    ])
-    expect(await data('search_extracted_data', { caseId, query: 'bc1only' })).toEqual([])
+    expect(await data('search_extracted_data', { caseId, query: 'example.com' })).toEqual({
+      results: [{ ...both, category: 'email', subcategory: 'address' }],
+      truncated: false
+    })
+    expect(await data('search_extracted_data', { caseId, query: 'bc1only' })).toEqual({
+      results: [],
+      truncated: false
+    })
     expect(await data('get_case', { caseId })).toMatchObject({
       captureCount: 5,
       tagsInUse: 1,

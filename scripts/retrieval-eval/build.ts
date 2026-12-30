@@ -218,13 +218,14 @@ function searchPaths(record: CaseRecord): SearchPath[] {
       // answers with values and the URLs they came from, in value order, not by rank.
       name: 'Data search',
       answer: (query) => {
-        const rows = extractedDataRepo.searchExtractedData(record.caseId, query)
+        const { results, truncated } = extractedDataRepo.searchExtractedData(record.caseId, query)
         return {
           ranked: rankedKeys(
-            rows.flatMap((row) => row.sourceUrls),
+            results.flatMap((row) => row.sourceUrls),
             record.targetUrls
           ),
-          returned: rows.length
+          returned: results.length,
+          truncated
         }
       }
     },

@@ -170,13 +170,14 @@ describe('noteHandlers', () => {
     extractedDataRepo.getExtractedSubcategories.mockReturnValueOnce(['personal'])
     extractedDataRepo.getExtractedItems.mockReturnValueOnce([])
     extractedDataRepo.getExtractedDataCountForCase.mockReturnValueOnce(3)
-    extractedDataRepo.searchExtractedData.mockReturnValueOnce([])
+    const found = { results: [], truncated: false }
+    extractedDataRepo.searchExtractedData.mockReturnValueOnce(found)
 
     expect(handlers['extractedData:categories'](caller, 'c1')).toEqual(['emails'])
     expect(handlers['extractedData:subcategories'](caller, 'c1', 'emails')).toEqual(['personal'])
     expect(handlers['extractedData:items'](caller, 'c1', 'emails', 'personal')).toEqual([])
     expect(handlers['extractedData:count'](caller, 'c1')).toBe(3)
-    expect(handlers['extractedData:search'](caller, 'c1', 'alice')).toEqual([])
+    expect(handlers['extractedData:search'](caller, 'c1', 'alice')).toEqual(found)
     await expect(handlers['extractedData:reprocess'](caller, 'c1')).resolves.toEqual({
       processed: 2,
       failed: [],

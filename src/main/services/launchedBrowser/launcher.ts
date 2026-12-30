@@ -664,14 +664,16 @@ export async function launchBrowser(
     return error instanceof Error ? error : new Error(String(error))
   }
 
-  function reportFailure(target: TargetInfo, error: unknown): void {
-    hooks.onTargetSetupFailed?.(target, errorOf(error))
+  // The browser reported the target gone, alone or with the browser, before it answered.
+  function hasGone(error: unknown): boolean {
+    const code = (error as { code?: unknown } | null)?.code
+    return code === 'CDP_SESSION_DETACHED' || code === 'CDP_DISCONNECTED'
   }
 
-  // A target that went, alone or with the browser, before it answered its resume did not fail.
-  function reportUnresumed(target: TargetInfo, error: unknown): void {
-    const code = (error as { code?: unknown } | null)?.code
-    if (code !== 'CDP_SESSION_DETACHED' && code !== 'CDP_DISCONNECTED') reportFailure(target, error)
+  // A target that went before it answered its setup or its resume did not fail: a page can remove
+  // a frame, or stop a worker, moments after making it.
+  function reportFailure(target: TargetInfo, error: unknown): void {
+    if (!hasGone(error)) hooks.onTargetSetupFailed?.(target, errorOf(error))
   }
 
   // The setup is pipelined with the resume, so a target whose Network.enable or auto-attach
@@ -680,9 +682,7 @@ export async function launchBrowser(
   async function reportUnwatched(target: TargetInfo, error: unknown): Promise<void> {
     reportFailure(target, error)
     const { onTargetUnwatched } = hooks
-    if (!onTargetUnwatched) return
-    const code = (error as { code?: unknown } | null)?.code
-    if (code === 'CDP_SESSION_DETACHED' || code === 'CDP_DISCONNECTED') return
+    if (!onTargetUnwatched || hasGone(error)) return
     try {
       const { targetInfos } = await client.send('Target.getTargets', {})
       if (!targetInfos.some(({ targetId }) => targetId === target.targetId)) return
@@ -763,7 +763,7 @@ export async function launchBrowser(
     const recorded = ownerTab !== null ? RECORDED_UNDER_TAB.has(type) : type === 'page'
     if (!recorded) {
       resume(session, targetInfo, waitingForDebugger, false).catch((error) =>
-        reportUnresumed(targetInfo, error)
+        reportFailure(targetInfo, error)
       )
       return
     }
@@ -894,7 +894,7 @@ export async function launchBrowser(
   for (const { session, target } of held.splice(0)) {
     session
       .send('Runtime.runIfWaitingForDebugger', {})
-      .catch((error) => reportUnresumed(target, error))
+      .catch((error) => reportFailure(target, error))
   }
 
   let refreshing = false

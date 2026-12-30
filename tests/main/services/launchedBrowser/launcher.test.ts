@@ -872,9 +872,47 @@ describe('launchBrowser: attaching', () => {
     await settle()
     browser.event('Target.detachedFromTarget', { sessionId: 'session-2', targetId: 'popup' })
     await settle()
-    expect(failures).toEqual(['popup'])
+    expect(failures).toEqual([])
     expect(unwatched).toEqual([])
     expect(browser.methods()).not.toContain('Target.getTargets')
+  })
+
+  // A page can remove a frame or stop a worker moments after making it.
+  const SETUP = 'Network.enable@session-2'
+  const RESUME = 'Runtime.runIfWaitingForDebugger@session-2'
+  it.each<[string, string, string[]]>([
+    ['frame', 'its setup', [SETUP]],
+    ['frame', 'its resume', [RESUME]],
+    ['frame', 'either', [SETUP, RESUME]],
+    ['worker', 'its setup', [SETUP]],
+    ['worker', 'its resume', [RESUME]],
+    ['worker', 'either', [SETUP, RESUME]]
+  ])('does not report a %s that detached before it answered %s', async (kind, _, silent) => {
+    const { browser, unwatched, failures } = await unwatchedAfter(({ method, sessionId }) =>
+      silent.includes(`${method}@${sessionId}`) ? 'silent' : undefined
+    )
+    const target = targetInfo('gone', kind === 'frame' ? 'iframe' : 'worker', 'https://a.test/')
+    browser.attach(target, { parentSessionId: 'session-1' })
+    await settle()
+    const detached = { sessionId: 'session-2', targetId: 'gone' }
+    browser.event('Target.detachedFromTarget', detached, 'session-1')
+    await settle()
+    expect(browser.methods()).toEqual(expect.arrayContaining([SETUP, RESUME]))
+    expect(failures).toEqual([])
+    expect(unwatched).toEqual([])
+    expect(browser.methods()).not.toContain('Target.getTargets')
+  })
+
+  it('does not report a tab that closed with the browser before it answered', async () => {
+    const { browser, unwatched, failures } = await unwatchedAfter(({ sessionId }) =>
+      sessionId === 'session-2' ? 'silent' : undefined
+    )
+    browser.attach(targetInfo('popup', 'page', ''))
+    await settle()
+    browser.exit(0)
+    await settle()
+    expect(failures).toEqual([])
+    expect(unwatched).toEqual([])
   })
 
   it('counts a tab as open when the target list cannot be read', async () => {

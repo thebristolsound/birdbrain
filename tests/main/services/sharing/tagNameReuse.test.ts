@@ -10,6 +10,7 @@ import {
   addTagToNote,
   createTag,
   deleteTag,
+  findOrCreateTagByName,
   getTag,
   getTagsForCapture,
   getTagsForNote,
@@ -73,25 +74,51 @@ describe('a tag name used again in a Shared Case', () => {
     return id
   }
 
-  describe('between two members', () => {
-    beforeEach(async () => {
-      for (const peer of [member, owner]) {
-        await activate(peer)
-        for (const caseId of [CASE_ID, OTHER_CASE_ID]) seedSharedCase(caseId, owner, [member])
-      }
-      for (const caseId of [CASE_ID, OTHER_CASE_ID]) {
-        appendOwnChainLine(caseId, memberAddBody(caseId, owner, 'owner', owner))
-        appendOwnChainLine(caseId, memberAddBody(caseId, member, 'member', owner))
-      }
-    })
-
-    // One sync of the member from the Owner, which leaves the member active.
-    async function sync(caseId: string) {
-      await activate(owner)
-      const source = recordSource(caseId, owner)
-      await activate(member)
-      return pull(caseId, source)
+  // Two Shared Cases the Owner and the member both hold, with the Owner left active.
+  async function shareBothCases(): Promise<void> {
+    for (const peer of [member, owner]) {
+      await activate(peer)
+      for (const caseId of [CASE_ID, OTHER_CASE_ID]) seedSharedCase(caseId, owner, [member])
     }
+    for (const caseId of [CASE_ID, OTHER_CASE_ID]) {
+      appendOwnChainLine(caseId, memberAddBody(caseId, owner, 'owner', owner))
+      appendOwnChainLine(caseId, memberAddBody(caseId, member, 'member', owner))
+    }
+  }
+
+  // One sync of the member from the Owner, which leaves the member active.
+  async function sync(caseId: string) {
+    await activate(owner)
+    const source = recordSource(caseId, owner)
+    await activate(member)
+    return pull(caseId, source)
+  }
+
+  // A Shared Case of the active installation, where a deleted tag keeps its row.
+  async function sharedCase(peer: Peer): Promise<string> {
+    const { id } = createCase({ name: 'Harbor' })
+    mkdirSync(caseDirOf(id), { recursive: true })
+    await shareCase(id, { nodeId: `node-${peer.name}` })
+    return id
+  }
+
+  // The Owner's Shared Case with one tagged note and one tagged Capture.
+  async function taggedCase(tagId: string): Promise<string> {
+    const caseId = await sharedCase(owner)
+    taggedNote(caseId, 'Tagged', tagId)
+    const { captureId } = await addCapture(caseId, owner, 1)
+    addTagToCapture({ captureId, tagId })
+    return caseId
+  }
+
+  async function exported(caseId: string): Promise<string> {
+    const path = join(root, 'case.birdbrain')
+    await exportCaseArchive(caseId, path)
+    return path
+  }
+
+  describe('between two members', () => {
+    beforeEach(shareBothCases)
 
     it('carries a rename, a new tag with the old name and a later edit of the renamed tag', async () => {
       const first = createTag({ name: 'Suspect', color: '#ff0000' })
@@ -185,29 +212,6 @@ describe('a tag name used again in a Shared Case', () => {
   })
 
   describe('through a Case Archive', () => {
-    // A Shared Case of the active installation, where a deleted tag keeps its row.
-    async function sharedCase(peer: Peer): Promise<string> {
-      const { id } = createCase({ name: 'Harbor' })
-      mkdirSync(caseDirOf(id), { recursive: true })
-      await shareCase(id, { nodeId: `node-${peer.name}` })
-      return id
-    }
-
-    // The Owner's Shared Case with one tagged note and one tagged Capture.
-    async function taggedCase(tagId: string): Promise<string> {
-      const caseId = await sharedCase(owner)
-      taggedNote(caseId, 'Tagged', tagId)
-      const { captureId } = await addCapture(caseId, owner, 1)
-      addTagToCapture({ captureId, tagId })
-      return caseId
-    }
-
-    async function exported(caseId: string): Promise<string> {
-      const path = join(root, 'case.birdbrain')
-      await exportCaseArchive(caseId, path)
-      return path
-    }
-
     // The live tags on the imported note and on the imported Capture.
     async function importedTags(path: string): Promise<{ note: string[]; capture: string[] }> {
       const { newCaseId } = await importCaseArchive(path)
@@ -287,6 +291,82 @@ describe('a tag name used again in a Shared Case', () => {
       const held = createTag({ name: 'EVIDENCE' })
       expect(await importedTags(archive)).toEqual({ note: ['EVIDENCE'], capture: ['EVIDENCE'] })
       expect(listTags().map(({ id }) => id)).toEqual([held.id])
+    })
+  })
+
+  describe('through a Case Archive and then a sync', () => {
+    beforeEach(shareBothCases)
+
+    // An imported copy under the author's own id would refuse the author's row at every sync.
+    it('carries a deleted tag from its author after an archive brought a copy of it', async () => {
+      const deleted = createTag({ name: 'evidence' })
+      const kept = createTag({ name: 'Evidence' })
+      taggedNote(CASE_ID, 'First', deleted.id)
+      const caseId = await taggedCase(deleted.id)
+      mergeTags({ sourceId: deleted.id, targetId: kept.id })
+      const archive = await exported(caseId)
+
+      await activate(member)
+      createTag({ name: 'Evidence' })
+      await importCaseArchive(archive)
+      expect((await sync(CASE_ID)).errors).toEqual([])
+
+      await activate(owner)
+      expect(createTag({ name: 'evidence' }).id).toBe(deleted.id)
+      const note = taggedNote(CASE_ID, 'Second', deleted.id)
+      expect((await sync(CASE_ID)).errors).toEqual([])
+      expect(getTagsForNote(note).map(({ id, name }) => [id, name])).toEqual([
+        [deleted.id, 'evidence']
+      ])
+    })
+
+    // Another member's tag keeps the id its author signed, so it verifies where it is passed on.
+    it('keeps the id and signature of a tag another member deleted', async () => {
+      const tag = createTag({ name: 'Evidence' })
+      taggedNote(CASE_ID, 'First', tag.id)
+      deleteTag(tag.id)
+      const rowOf = (): unknown =>
+        getDb()
+          .prepare('SELECT id, author_installation_id, row_signature FROM tags WHERE name = ?')
+          .all('Evidence')
+      expect((await sync(CASE_ID)).errors).toEqual([])
+      const received = rowOf()
+      const archive = await exported(CASE_ID)
+
+      await activate(await createPeer(root, 'carol', 'Carol Reader', 'CR'))
+      await importCaseArchive(archive)
+      expect(received).toEqual([
+        {
+          id: tag.id,
+          author_installation_id: owner.installationId,
+          row_signature: expect.any(String)
+        }
+      ])
+      expect(rowOf()).toEqual(received)
+    })
+
+    // The backup's tag cannot take its id back, so it gets a new one, and its signature covers it.
+    it.each([
+      ['deleted', (id: string) => deleteTag(id)],
+      ['renamed', (id: string) => updateTag({ id, name: 'Cleared' })]
+    ])('carries a tag from a backup made before it was %s', async (_change, change) => {
+      const tag = createTag({ name: 'Evidence', color: '#ff0000' })
+      taggedNote(CASE_ID, 'First', tag.id)
+      expect((await sync(CASE_ID)).errors).toEqual([])
+
+      await activate(owner)
+      const backup = await exported(await taggedCase(tag.id))
+      change(tag.id)
+      await importCaseArchive(backup)
+      const restored = findOrCreateTagByName('Evidence')
+      expect(restored).toMatchObject({ name: 'Evidence', color: '#ff0000' })
+      expect(restored.id).not.toBe(tag.id)
+      const note = taggedNote(CASE_ID, 'Second', restored.id)
+
+      expect((await sync(CASE_ID)).errors).toEqual([])
+      expect(getTagsForNote(note).map(({ id, name }) => [id, name])).toEqual([
+        [restored.id, 'Evidence']
+      ])
     })
   })
 })

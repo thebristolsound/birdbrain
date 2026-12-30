@@ -51,6 +51,7 @@ import { getSettings } from '@main/services/settings'
 import { getInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem } from '@main/services/signingKey'
 import { safeCasePath } from '@main/services/sharing/blobAcceptance'
+import { signLocalRow } from '@main/services/sharing/workingRows'
 import {
   appendManifestEntry,
   createArtifactAccumulator,
@@ -1415,9 +1416,12 @@ function insertImportedRows(
   // Only a tag of the same author merges, so two members' `Evidence` tags stay
   // two rows, as they were in the source Case. A deleted tag never merges: its
   // deleted applications would take the place of the live ones on the same note
-  // or Capture. It keeps a row of its own, as the source Case held it.
+  // or Capture. It keeps a row of its own. One with no author takes a new id even
+  // where the archived one is free, since it reads as this installation's row
+  // here: under that id it would refuse the exporter's row, should a sync bring it.
   const tagIdMap: Record<string, string> = {}
   const tagRowsToInsert: Record<string, unknown>[] = []
+  const ownTagsWithNewId: string[] = []
   const pendingByName = new Map<string, string>()
   for (const tag of data.tags) {
     const oldId = tag.id as string
@@ -1432,7 +1436,9 @@ function insertImportedRows(
       tagIdMap[oldId] = hit
       continue
     }
-    const newId = tagRepo.tagIdExists(oldId) ? randomUUID() : oldId
+    const needsNewId = (deleted && author === null) || tagRepo.tagIdExists(oldId)
+    const newId = needsNewId ? randomUUID() : oldId
+    if (needsNewId && author === null) ownTagsWithNewId.push(newId)
     tagRowsToInsert.push({ ...tag, id: newId })
     tagIdMap[oldId] = newId
     if (!deleted) pendingByName.set(normalized, newId)
@@ -1465,6 +1471,10 @@ function insertImportedRows(
 
   caseRepo.importCaseRow(data.case, ctx)
   tagRepo.importTagRows(tagRowsToInsert)
+  // The archived signature covers the old id, and a member refuses a tag whose signature does not
+  // match, with every row that came with it. No other installation holds the new id, so this one
+  // signs the tag as its own.
+  for (const id of ownTagsWithNewId) signLocalRow('tags', { id })
   // Exhibit rows travel verbatim from schema 6 so the source's numbers survive
   // (X18, X30). Before the Captures on purpose: `importCaptureRows` backfills a
   // row for any Capture still without one, which numbers an older archive's

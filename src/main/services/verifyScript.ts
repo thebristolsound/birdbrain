@@ -974,13 +974,18 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # imprint is its content hash. A missing file for that token is a FAILURE, not a
 # silence, and so is an exhibit whose signed tokens all attest something else. A
 # token passed over on the way is expected absent, and so is a deleted or
-# out-of-selection capture's token, exactly like its page and screenshot. What
-# exit 0 does NOT mean: beside a ${ROOT.manifest} that holds entries it does not
-# recompute the Package Hash the way the binary verifier does, so no check here
-# binds a document with no signed entry of its own
-# (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}) beyond the unsigned
-# index, and evidence.json, which that index does not list, is not hashed by
-# any step. Nor does it mean the
+# out-of-selection capture's token, exactly like its page and screenshot. In a
+# package that has its export entry, exit 0 also means that the files the index
+# lists are the ones whose Package Hash that entry signed, as the binary verifier
+# checks it. That binds the documents with no signed entry of their own
+# (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}). Beside a
+# ${ROOT.manifest} that holds entries, a path that holds a control character,
+# U+007F or U+FFFD leaves that check INCOMPLETE. A file name that holds U+007F, a
+# line feed or a carriage return can also fail ${stepRef(1, 3, 5)} in a package
+# nobody changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
+# package with no export entry no check here binds those documents beyond the
+# unsigned index, and evidence.json, which that index does not list, is not
+# hashed by any step. Nor does it mean the
 # enclosed TSA root is the authority's real root — ${stepRef('6a')} prints that root's
 # fingerprint so you can check it against a source outside this package. Until
 # you have, the trusted-time result is conditional on a file whoever built this
@@ -1386,6 +1391,37 @@ fi
 ${MEMBER_CHAINS_BLOCK}
 
 ${openStep(5)}
+# Whether the list of files the unsigned index states is the one whose Package
+# Hash the export entry signed. With ${stepRef(1)}, a match binds every file of that
+# list to the entry, documents with no signed entry of their own included. The
+# caller has verified $EXPORT_ENTRY_FILE. This is the one place the script
+# recomputes that hash. jq writes three kinds of character in a path in other
+# bytes than Birdbrain does. A genuine package can hold one in the extension of a
+# committed file, so beside entries that is a check not run, never a mismatch.
+# It is this check alone that such a path leaves INCOMPLETE: U+007F, a line feed
+# or a carriage return can still fail ${stepRef(1, 3)} or the content bind below.
+package_hash_matches() {
+  if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
+    '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then
+    fail "the list of files in $EVIDENCE_INDEX_FILE could not be read, so the signed Package Hash cannot be compared"
+    return 1
+  fi
+  case "$listed_files" in
+  '['*) ;;
+  *)
+    if [ "$entry_decides" -eq 0 ] && [ "$listed_files" = '${VERIFY_RECIPES.packagedFilesUnhashed}' ]; then
+      incomplete "$listed_files, which this script cannot hash as Birdbrain does, so the signed Package Hash was not compared. birdbrain-verify compares it"
+    else
+      fail "$listed_files, so the signed Package Hash cannot be compared"
+    fi
+    return 1
+    ;;
+  esac
+  [ "$(printf '%s' "$listed_files" | sha256_stdin)" = "$(field "$export_entry" '.packageHash')" ] && return 0
+  fail "the list of files in $EVIDENCE_INDEX_FILE does not match the Package Hash that $EXPORT_ENTRY_FILE signed, so this is not the package that entry was signed for"
+  return 1
+}
+
 selection=''
 have_selection=0
 # Named scope for the verdict header. Empty until a verified export-entry.json
@@ -1427,13 +1463,15 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
     scope_kind=whole
     note "$EXPORT_ENTRY_FILE verifies and declares a whole-case package"
   fi
+  if [ "$entry_decides" -eq 0 ] && [ -n "$scope_kind" ] && package_hash_matches; then
+    note "$EXPORT_ENTRY_FILE signed the list of files in $EVIDENCE_INDEX_FILE"
+  fi
   # An emptied package can hold the genuine first export entry of its Case, so
   # the index must list no Exhibit either, and no file in a subfolder, where the
   # export puts every file of an Exhibit. It can also hold the first export
   # entry of another Case, so both files must name the same one. An entry that
-  # declares a selection says that the Case held exhibits. The index is unsigned,
-  # so its list of files must also be the one whose Package Hash the entry signed.
-  # This is the one place the script recomputes that hash.
+  # declares a selection says that the Case held exhibits. The Package Hash is
+  # compared last, when the rest says that the Case held no evidence.
   if [ "$entry_decides" -eq 1 ] && [ -n "$scope_kind" ]; then
     if ! indexed=$(jq -rn '${VERIFY_RECIPES.indexedExhibitsFilter}' "$EVIDENCE_INDEX_FILE" 2>/dev/null); then
       fail "$MANIFEST_FILE holds no entries, and the exhibits $EVIDENCE_INDEX_FILE lists could not be read"
@@ -1449,14 +1487,7 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
     else
       case "$case_stated" in
       '${VERIFY_RECIPES.emptyCaseStated}'*)
-        if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
-          '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then
-          fail "the list of files in $EVIDENCE_INDEX_FILE could not be read, so the signed Package Hash cannot be compared"
-        elif [ "\${listed_files#\\[}" = "$listed_files" ]; then
-          fail "$listed_files, so the signed Package Hash cannot be compared"
-        elif [ "$(printf '%s' "$listed_files" | sha256_stdin)" != "$(field "$export_entry" '.packageHash')" ]; then
-          fail "the list of files in $EVIDENCE_INDEX_FILE does not match the Package Hash that $EXPORT_ENTRY_FILE signed, so this is not the package that entry was signed for"
-        else
+        if package_hash_matches; then
           note "$EXPORT_ENTRY_FILE is the first entry of the chain: the Case held no evidence at export. $case_stated. Compare both with what you were told about the Case: $EVIDENCE_INDEX_FILE is unsigned."
         fi
         ;;
@@ -2038,7 +2069,8 @@ if [ "$incomplete_count" -gt 0 ]; then
   printf '${ROOT.verifyScript}: INCOMPLETE - nothing failed, but %s check(s) could not be run, in step(s):%s\\n' \\
     "$incomplete_count" "$incomplete_steps"
   printf 'This is not a pass. Read the INCOMPLETE lines above and run those checks by hand\\n'
-  printf 'with the material they name; ${ROOT.verifyRunbook} gives the command for each step.\\n'
+  printf 'with the material they name; ${ROOT.verifyRunbook} gives the command for each step. Where a\\n'
+  printf 'line names birdbrain-verify, no command there can finish that check: run birdbrain-verify.\\n'
   exit 3
 fi
 
@@ -2072,7 +2104,7 @@ else
   printf 'RFC 3161 token, so this package makes no trusted-time claim for you to check.\\n'
 fi
 printf 'The signatures show which key signed each signed entry, not who held the key.\\n'
-if [ "$entry_decides" -eq 1 ]; then
+if [ -n "$scope_kind" ]; then
   # ${sentenceStart(stepRef(5))} matched the Package Hash, which covers every file of the index's list.
   printf 'The Package Hash that ${ROOT.exportEntry} signed binds the files that ${ROOT.evidenceIndex} lists.\\n'
   printf 'The folder may hold a file that the index does not list.\\n'

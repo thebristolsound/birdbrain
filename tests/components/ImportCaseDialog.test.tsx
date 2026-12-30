@@ -429,7 +429,7 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
     expect(openEncryptedSpy).toHaveBeenCalledExactlyOnceWith(LOCKED.archivePath, PASSPHRASE)
     expect(screen.getByText('Op Nightshade')).toBeDefined()
     expect(screen.queryByLabelText('Passphrase')).toBeNull()
-    expect(document.activeElement).toBe(screen.getByText('Cancel'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Cancel')))
     expect(importMutateSpy).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByText('Import case'))
@@ -512,7 +512,7 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
     expect(screen.queryByTestId('archive-encrypted')).toBeNull()
     expect(screen.queryByLabelText('Passphrase')).toBeNull()
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Close'])
-    expect(document.activeElement).toBe(screen.getByText('Close'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('Close')))
 
     fireEvent.click(screen.getByText('Close'))
     expect(onClose).toHaveBeenCalledOnce()

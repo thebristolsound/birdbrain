@@ -52,7 +52,7 @@ describe('bundled demo case archive', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Importing Operator' })
   })

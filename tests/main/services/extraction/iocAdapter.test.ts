@@ -161,8 +161,18 @@ describe('iocAdapter', () => {
         ['north-gate-ledger.example.net']
       ],
       ['a label that ends in a hyphen', 'north-.example.net', ['example.net']],
-      ['two hyphens in a row', 'north--gate.example.net', ['gate.example.net']],
-      ['two hyphens after the name', 'a-b.example.net --', ['b.example.net']],
+      ['two hyphens in a row', 'north--gate.example.net', ['north--gate.example.net']],
+      ['three hyphens in a row', 'north---gate.example.net', ['north---gate.example.net']],
+      [
+        'the host of a preview site',
+        'deploy-preview-12--heron.netlify.app',
+        ['deploy-preview-12--heron.netlify.app']
+      ],
+      ['two hyphens after the name', 'a-b.example.net --', ['a-b.example.net']],
+      ['a dash after the name', 'Visit north-gate.com -- our new site', ['north-gate.com']],
+      ['a dash before the name', 'Our new site -- north-gate.com', ['north-gate.com']],
+      // A dash with no spaces is read as part of the name: the text cannot tell the two apart.
+      ['two names joined by two hyphens', 'foo.com--bar.net', ['foo.com--bar.net']],
       ['an internationalized name', 'xn--e1afmkfd.xn--p1ai', ['xn--e1afmkfd.xn--p1ai']],
       ['a label of 63 characters', `${'a'.repeat(63)}.com`, [`${'a'.repeat(63)}.com`]],
       ['a label of 128 characters', `${'a'.repeat(128)}.com`, []],
@@ -175,11 +185,13 @@ describe('iocAdapter', () => {
     })
 
     // The app loads the CommonJS build and these tests the ES module one, so both are read.
-    // Before patches/ioc-extractor@8.2.1.patch, each word multiplied the time by about ten.
-    it.each([
+    const BUILDS: [string, typeof esm][] = [
       ['ES module', esm],
       ['CommonJS', createRequire(import.meta.url)('ioc-extractor') as typeof esm]
-    ])('reads 24 dotted words with no known ending in the %s build', (_, build) => {
+    ]
+
+    // Before patches/ioc-extractor@8.2.1.patch, each word multiplied the time by about ten.
+    it.each(BUILDS)('reads 24 dotted words with no known ending in the %s build', (_, build) => {
       const words = `${'northgate.'.repeat(24)}.com`
       const text = `${words} desk@${words} https://${words} then ledger.example.org`
       // `timeout` stops a pattern that is still running, where the test's own limit cannot.
@@ -189,6 +201,25 @@ describe('iocAdapter', () => {
         { timeout: 4_000 }
       ) as ReturnType<typeof esm.extractIOC>
       expect({ domains, emails }).toEqual({ domains: ['ledger.example.org'], emails: [] })
+    })
+
+    it.each(BUILDS)(
+      'keeps two hyphens in a name, and a name before a dash, in the %s build',
+      (_, build) => {
+        const text = 'https://north--gate.example.net or info@north-gate.example.org -- we answer'
+        const { domains, emails, urls } = build.extractIOC(text, { strict: true, refang: true })
+        expect({ domains, emails, urls }).toEqual({
+          domains: ['north--gate.example.net', 'north-gate.example.org'],
+          emails: ['info@north-gate.example.org'],
+          urls: ['https://north--gate.example.net']
+        })
+      }
+    )
+
+    it('reads an email address before a dash', () => {
+      expect(valuesOf('Mail info@north-gate.com -- we answer', 'Email Address')).toEqual([
+        'info@north-gate.com'
+      ])
     })
 
     it('reads the address up to the last known ending', () => {

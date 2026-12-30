@@ -18,6 +18,7 @@ import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
 import { identifyBrowser } from '@main/services/launchedBrowser/identify'
 import { buildLaunchArgs, type LaunchArgsInput } from '@main/services/launchedBrowser/launchArgs'
 import {
+  closePipe,
   closeRefused,
   defaultSpawn,
   isReadable,
@@ -187,7 +188,7 @@ export async function seedPersonaProfile(
         'BROWSER_SPAWN_FAILED'
       )
     }
-    const [, , , toBrowser, fromBrowser] = child.stdio
+    const [, , , toBrowser, fromBrowser] = child.stdio ?? []
     if (!isWritable(toBrowser) || !isReadable(fromBrowser)) {
       throw codedError(`${label} could not be started: no debugging pipe.`, 'BROWSER_SPAWN_FAILED')
     }
@@ -233,9 +234,8 @@ export async function seedPersonaProfile(
         readCommandLine
       })
       if (refusal) {
-        await closeRefused(client, exited, timeouts.closeMs, () =>
-          killRefused(refusal, args, readCommandLine, killProcess)
-        )
+        const killBrowser = (): void => killRefused(refusal, args, readCommandLine, killProcess)
+        await closeRefused(client, exited, timeouts.closeMs, killBrowser, signal)
         throw refusal
       }
     }
@@ -288,6 +288,7 @@ export async function seedPersonaProfile(
     return { accepted, rejected }
   } catch (error) {
     child.kill('SIGKILL')
+    closePipe(child)
     if (!(await within(exited, timeouts.killMs))) {
       throw codedError(`${label} did not exit after Birdbrain killed it.`, 'BROWSER_DID_NOT_EXIT')
     }

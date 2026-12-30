@@ -237,8 +237,15 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
   // The Share mark rings the Case name while it shows, since Share is in this menu.
   const marked = useAppStore((s) => s.shareMarkOpen)
   // The export dialog keeps the Case it was opened for. The palette can change the Case on
-  // screen while the dialog is up, and the form must not then export the other Case.
-  const [exportFor, setExportFor] = useState<{ id: string; name: string } | null>(null)
+  // screen while the dialog is up, and the form must not then export the other Case. Each opening
+  // has a number, because a closed dialog stays mounted while it fades: the next opening must not
+  // bring it back, and an export that ends during the fade must not close the next opening.
+  const [exportFor, setExportFor] = useState<{
+    id: string
+    name: string
+    opening: number
+  } | null>(null)
+  const openings = useRef(0)
   const noticeTipId = useId()
   const exporting = useCaseExport(caseId)
   const importing = useCaseArchiveImport()
@@ -376,7 +383,11 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
           <MenuItem
             data-testid="case-menu-export"
             disabled={!caseData || exporting.isExporting}
-            onSelect={() => caseData && setExportFor({ id: caseData.id, name: caseData.name })}
+            onSelect={() => {
+              if (!caseData) return
+              openings.current += 1
+              setExportFor({ id: caseData.id, name: caseData.name, opening: openings.current })
+            }}
           >
             <ExportIcon className={NAME_ITEM_ICON} strokeWidth={1.8} />
             Export…
@@ -446,9 +457,12 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
           <AnimatePresence>
             {exportFor && (
               <ExportDialog
+                key={exportFor.opening}
                 caseId={exportFor.id}
                 caseName={exportFor.name}
-                onClose={() => setExportFor(null)}
+                onClose={() =>
+                  setExportFor((now) => (now?.opening === exportFor.opening ? null : now))
+                }
               />
             )}
           </AnimatePresence>

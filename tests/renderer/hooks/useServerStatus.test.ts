@@ -69,7 +69,7 @@ function installBirdbrain(
     return unsubs[unsubKey]
   }
   fakeBridge({
-    session: { snapshot, activateCase: vi.fn() },
+    session: { snapshot, activateCase: vi.fn(), start: vi.fn() },
     diagnostics: { log: diagnosticsLog },
     recapture: { listBatches },
     onExtensionConnection: register('extension', 'extension'),
@@ -235,6 +235,7 @@ describe('useServerStatus', () => {
       await act(async () => {
         await result.current[mutation].mutateAsync('case-3').catch(() => {})
       })
+      return result
     }
 
     it('leaves an Operator who left on the dashboard when the push follows the reply', async () => {
@@ -273,6 +274,42 @@ describe('useServerStatus', () => {
       ['fails', () => Promise.reject(new Error('Case not found'))]
     ])('waits for no push after an activation that %s', async (_, reply) => {
       await activate('openCase', reply)
+      push()
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
+    })
+
+    // The capture menu opens the Case, then starts the session, and main pushes for each.
+    it('leaves an Operator who left during a Capture Session start, and follows the next', async () => {
+      const recording = { ...opened, sessionActive: true }
+      const mutations = await activate('openCase')
+      vi.mocked(window.birdbrain.session.start).mockResolvedValue(recording)
+      await act(async () => {
+        await mutations.current.start.mutateAsync('case-3')
+      })
+      push()
+      push(recording)
+      expect(navigate).not.toHaveBeenCalled()
+      expect(useAppStore.getState().sessionActive).toBe(true)
+      push(recording)
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
+    })
+
+    // Main pushes nothing for a start it refuses, and names another Case when that Case was opened
+    // before the start arrived. Neither leaves a push naming case-3 to wait for.
+    it.each([
+      ['fails', () => Promise.reject(new Error('No active case selected'))],
+      [
+        'records into another Case',
+        async () => ({ ...opened, sessionActive: true, activeCaseId: 'case-9' })
+      ]
+    ])('waits for no push after a start that %s', async (_, reply) => {
+      const mutations = await activate('openCase')
+      push()
+      vi.mocked(window.birdbrain.session.start).mockImplementation(reply)
+      await act(async () => {
+        await mutations.current.start.mutateAsync('case-3').catch(() => {})
+      })
+      expect(navigate).not.toHaveBeenCalled()
       push()
       expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
     })
@@ -399,6 +436,12 @@ describe('useServerStatus', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.captureMatchingSelectorsForCase('case-1')
     })
+    // An open Signals screen counts the new Capture among the matches, as it does in the total.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.selectorMatchCounts('case-1') })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.selectorCoverage('case-1') })
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.selectorCaptureMatrix('case-1')
+    })
   })
 
   // #683: one row is not the list. Cached as if it were, it cleared a failed read and showed a
@@ -461,9 +504,13 @@ describe('useServerStatus', () => {
     })
   })
 
-  // #812: the matches are one read for the Case, so a Capture stored after it began needs another.
-  it('reads the selector matches again when a first read was under way', async () => {
-    const key = queryKeys.captureMatchingSelectorsForCase('case-2')
+  // #812: each is one read for the Case, so a Capture stored after it began needs another.
+  it.each([
+    ['selector matches', queryKeys.captureMatchingSelectorsForCase('case-2')],
+    ['match counts', queryKeys.selectorMatchCounts('case-2')],
+    ['selector coverage', queryKeys.selectorCoverage('case-2')],
+    ['coverage strip', queryKeys.selectorCaptureMatrix('case-2')]
+  ])('reads the %s again when a first read was under way', async (_name, key) => {
     let answer: (matches: object) => void = () => {}
     const read = vi
       .fn<() => Promise<object>>()

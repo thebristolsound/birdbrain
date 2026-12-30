@@ -64,8 +64,9 @@ export function useServerStatus() {
       const { sessionActive: wasActive, setSessionActive, setActiveCaseId } = useAppStore.getState()
       setSessionActive(state.sessionActive)
       setActiveCaseId(state.activeCaseId ?? null)
-      // The Case screen's own activation comes back here too. An Operator who has left that Case
-      // by then, for the dashboard or another Case, stays where they went.
+      // The Case screen's own activation comes back here too, and so do the capture menu's
+      // activation and Capture Session start. An Operator who has left that Case by then, for the
+      // dashboard or another Case, stays where they went.
       if (state.activeCaseId && takeOpenedHere(state.activeCaseId)) return
       // A stop still names its Case. Following it would pull an Operator who stopped the
       // Capture Session from the dashboard or Settings into that Case.
@@ -98,6 +99,12 @@ export function useServerStatus() {
       addToCapturesRead(capture)
       // The new row's Selector chip comes from the one read of the Case's matches (#812).
       readAgain(queryKeys.captureMatchingSelectorsForCase(capture.caseId))
+      // An open Signals screen reads its counts through the first and its "Appears in" list through
+      // the second. Left old, they said that a new page which matches a Selector did not.
+      readAgain(queryKeys.selectorMatchCounts(capture.caseId))
+      readAgain(queryKeys.selectorCaptureMatrix(capture.caseId))
+      // No screen reads the coverage today. It is kept in step here as after a rematch.
+      readAgain(queryKeys.selectorCoverage(capture.caseId))
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
       // A capture arriving while the dashboard is open must land in its
       // cross-case feed (#403); nothing else remounts it.

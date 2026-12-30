@@ -179,7 +179,7 @@ export async function seedMcpUserData(tempDir: string): Promise<McpCase> {
   initSettings(tempDir)
   updateSettings({ operatorName: 'Test Operator' })
   resetSigningKey()
-  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
   const fixture = await seedMcpCase(tempDir)
   closeDatabase()
   resetSigningKey()
@@ -194,7 +194,7 @@ export async function seedCaseAwaitingRenumber(
   tempDir: string
 ): Promise<{ caseId: string; captureId: string }> {
   await initDatabase(join(tempDir, 'birdbrain.db'))
-  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
   const { id: caseId } = createCase({ name: 'Awaiting renumber' })
   const caseDir = ensureCaseDir(caseId)
   initManifest(caseDir)
@@ -300,7 +300,7 @@ export async function seedMarkedExhibits(
   { caseId, captureId: otherId }: McpCase
 ): Promise<MarkedExhibits> {
   await initDatabase(join(tempDir, 'birdbrain.db'))
-  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
   const title = `The ${MARKERS.title} page`
   const url = 'https://marked.example.com/a'
   const { capture } = await ingestPage({

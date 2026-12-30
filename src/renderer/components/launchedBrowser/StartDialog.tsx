@@ -889,7 +889,11 @@ function LaunchChecklist({
   cancelError: string
   onCancel: () => void
 }) {
-  const lines = launchSteps(egress, at ?? 'proxy')
+  // A refused launch gives up its status some seconds before it fails, while the browser's profile
+  // is being removed. The list then stays at the step the launch reached.
+  const [reached, setReached] = useState(at)
+  if (at !== undefined && at !== reached) setReached(at)
+  const lines = launchSteps(egress, at ?? reached ?? 'proxy')
   return (
     <div className="mt-3 flex flex-col gap-1.5">
       <div className="font-semibold text-text-primary">Launching {browser.label}…</div>

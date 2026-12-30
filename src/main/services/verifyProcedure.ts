@@ -91,6 +91,9 @@ export function sentenceStart(citation: string): string {
   return citation.charAt(0).toUpperCase() + citation.slice(1)
 }
 
+// What packagedFilesFilter prints of a path jq writes in other bytes than Birdbrain does.
+const UNHASHED_PATH = `${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose path holds a control character, U+007F or U+FFFD`
+
 /** The jq recipes verify.sh runs and VERIFY.md prints, spelled once. */
 export const VERIFY_RECIPES = {
   indexCheckFilter: String.raw`.artifacts[] | "\(.sha256)  \(.path)"`,
@@ -161,12 +164,18 @@ export const VERIFY_RECIPES = {
   // index states as canonicalStringify writes it in packageHash(), or, in words,
   // why it cannot, which never begins with `[`. The SHA-256 of the list is the
   // Package Hash. A row is cut to the three fields the package verifier reads.
-  // canonicalJson.ts says what makes `jq -cS` write the same bytes. A path is not
-  // held to it: jq escapes U+007F and replaces a lone surrogate, and it sorts by
-  // code point, not by UTF-16 unit. Nor is a size that is no whole number. The
-  // documents of an empty Case have neither, so both are refused, not hashed.
+  // canonicalJson.ts says what makes `jq -cS` write the same bytes. A committed
+  // file keeps its own extension, so a path can hold any character. packageHash()
+  // sorts paths by UTF-16 unit and jq by code point, so the sort key splits a
+  // character above U+FFFF in its two units. Three kinds of character are not
+  // hashed: controls, U+007F, which jq escapes, and U+FFFD, which jq puts in place
+  // of a lone surrogate. A path that holds one prints packagedFilesUnhashed. Nor is
+  // a size that is no whole number, which Birdbrain never writes.
   // `+ 0` prints 1.0e3 as 1000, which jq 1.7 keeps as it is spelled.
   packagedFilesFilter: String.raw`def plain: all(explode[]; . > 31 and . < 127);
+    def hashed: all(explode[]; . > 31 and . != 127 and . != 65533);
+    def units: [explode[] | if . < 65536 then .
+      else . - 65536 | (55296 + (. / 1024 | floor)), (56320 + . % 1024) end];
     if ($index | length) != 1 or ($entry | length) != 1 then error("not one JSON value")
     else $entry[0].packageHash as $signed | $index[0].artifacts as $files
       | if $signed == null then "${PACKAGE_ROOT_FILES.exportEntry} holds no packageHash"
@@ -178,11 +187,14 @@ export const VERIFY_RECIPES = {
           or (.sha256 | type) != "string" or (.sizeBytes | type) != "number") then
           "${PACKAGE_ROOT_FILES.evidenceIndex} lists a file without its path, sha256 or sizeBytes"
         else [$files[] | {path, sha256, sizeBytes: (.sizeBytes + 0)}]
-          | if all(.[]; (.path | plain) and (.sha256 | plain)
-              and (.sizeBytes | . >= 0 and . <= 9007199254740991 and . == floor)) then sort_by(.path)
-            else "${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose path, sha256 or sizeBytes Birdbrain does not write" end
+          | if any(.[]; (.sha256 | plain | not)
+              or (.sizeBytes | . < 0 or . > 9007199254740991 or . != floor)) then
+              "${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose sha256 or sizeBytes Birdbrain does not write"
+            elif all(.[]; .path | hashed) then sort_by(.path | units)
+            else "${UNHASHED_PATH}" end
         end
     end`,
+  packagedFilesUnhashed: UNHASHED_PATH,
   // Prints the message imprint of the token file $1, in lower case, with $2 as
   // scratch, and fails on a file that yields none (#1517). The first OCTET
   // STRING of a token is its TSTInfo, and the first one of that is the imprint.

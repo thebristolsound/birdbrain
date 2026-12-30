@@ -5438,7 +5438,7 @@ describe('export', () => {
               '<code>VERIFY.md</code>') +
             ' are documents with no signed entry of their own. Step 1 checks them only against ' +
             'the index, which is not signed. Only the package hash in the signed export entry ' +
-            "binds them, which Birdbrain's own verifier checks and no step above recomputes."
+            'binds them, through the further check above.'
         ])
         const exportEntryParagraph = paragraphs.findIndex((html) =>
           html.startsWith('Where a package carries a signed export entry')
@@ -5456,61 +5456,28 @@ describe('export', () => {
       }
     })
 
-    describe('who makes the check of the package hash', () => {
-      const ONLY_BIRDBRAIN =
-        "<p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further\n" +
-        '  check that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs: it hashes the\n' +
-        '  canonical, path-sorted artifact list in <code>evidence.json</code> and compares it to the\n' +
-        '  package hash in that entry. A package built before export entries existed has none, and its\n' +
-        '  index is bound to no signed statement.</p>'
-      const ALL_THREE =
-        "<p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further " +
-        'check: it hashes the canonical, path-sorted artifact list in <code>evidence.json</code> and ' +
-        'compares it to the package hash in that entry. This package is of a Case that held no ' +
-        'evidence, so <code>VERIFY.md</code> and <code>verify.sh</code> make this check too. A ' +
-        'package built before export entries existed has none, and its index is bound to no signed ' +
-        'statement.</p>'
-      const caseDir = (): string => join(tempDir, 'captures', caseId)
-      const reportOf = async (): Promise<string> => {
-        const outputPath = join(tempDir, 'package-hash.zip')
-        await generateReport(
-          caseId,
-          { format: 'zip', include: EVIDENCE_INCLUDE, exportClass: 'evidence', outputPath },
-          captureLifecycle
-        )
-        return packagedReport(outputPath)
-      }
-
-      it('names all three in the package of a Case that held no evidence', async () => {
-        const report = await reportOf()
-        expect(report.replace(/\s+/g, ' ')).toContain(ALL_THREE)
-        expect(report).not.toContain('that neither <code>VERIFY.md</code>')
-      })
-
-      // The script and the written block compare the hash for that one package.
-      it.each<[string, () => unknown]>([
-        [
-          'the package of a Case with a Capture',
-          () => ingest(caseId, '<html><body>Content</body></html>')
-        ],
-        ['the second package of a Case that held no evidence', () => reportOf()],
-        [
-          'the package of a Case whose Capture no manifest records',
-          async () => {
-            await ingest(caseId, '<html><body>Content</body></html>')
-            writeFileSync(join(caseDir(), 'manifest.jsonl'), '')
-          }
-        ],
-        [
-          "the package of a Shared Case with nothing in the exporter's own chain",
-          () => writeFileSync(join(caseDir(), memberChainPath('other-installation')), '')
-        ]
-      ])('names only the Birdbrain verifier in %s', async (_, arrange) => {
-        await arrange()
-        const report = await reportOf()
-        expect(report).toContain(ONLY_BIRDBRAIN)
-        expect(report).not.toContain('make this check too')
-      })
+    // #1455: VERIFY.md and verify.sh compare the hash whatever the package holds.
+    it.each<[string, () => unknown]>([
+      ['a Case with a Capture', () => ingest(caseId, '<html><body>Content</body></html>')],
+      ['a Case that held no evidence', () => undefined]
+    ])('says that all three check the package hash in the package of %s', async (_, arrange) => {
+      await arrange()
+      const outputPath = join(tempDir, 'package-hash.zip')
+      await generateReport(
+        caseId,
+        { format: 'zip', include: EVIDENCE_INCLUDE, exportClass: 'evidence', outputPath },
+        captureLifecycle
+      )
+      expect(packagedReport(outputPath).replace(/\s+/g, ' ')).toContain(
+        '<p>Where a package carries a signed export entry, <code>VERIFY.md</code>, ' +
+          "<code>verify.sh</code> and Birdbrain's own verifier each make one further check: they " +
+          'hash the canonical, path-sorted artifact list in <code>evidence.json</code> and compare ' +
+          'it to the package hash in that entry. <code>VERIFY.md</code> and <code>verify.sh</code> ' +
+          'can stop before this check in a package that they have already failed, and they cannot ' +
+          'make it where the path of a file holds a control character, U+007F or U+FFFD. Neither ' +
+          'then reports a pass. A package built before export entries existed has none, and its ' +
+          'index is bound to no signed statement.</p>'
+      )
     })
 
     it('writes notes.md even when the case has no notes, so exclusion stays distinguishable', async () => {

@@ -22,7 +22,8 @@ const ctl = vi.hoisted(() => ({
   // Every `session.fromPartition` call, with the options it was given.
   opened: [] as Array<{ partition: string; options: unknown }>,
   rejectNames: new Set<string>(),
-  encryptionAvailable: true,
+  // What safeStorage puts before a result; null when it refuses to encrypt.
+  encryptionPrefix: 'v11' as string | null,
   // When set, every `cookies.set` waits on it, holding an import mid-flight.
   gate: null as Promise<void> | null,
   flushes: [] as Array<{ partition: string; storedCookies: number }>,
@@ -58,7 +59,11 @@ vi.mock('electron', () => ({
     }
   },
   safeStorage: {
-    isEncryptionAvailable: () => ctl.encryptionAvailable
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (plain: string) => {
+      if (ctl.encryptionPrefix === null) throw new Error('keychain locked')
+      return Buffer.from(ctl.encryptionPrefix + plain)
+    }
   }
 }))
 
@@ -94,7 +99,7 @@ beforeEach(async () => {
   ctl.cleared.length = 0
   ctl.opened.length = 0
   ctl.rejectNames.clear()
-  ctl.encryptionAvailable = true
+  ctl.encryptionPrefix = 'v11'
   ctl.gate = null
   ctl.flushes.length = 0
   ctl.onFlush = null
@@ -768,9 +773,24 @@ describe('stopJobsOfMissingPersonas', () => {
 })
 
 describe('getPersonaStorageState', () => {
-  it('reports what safeStorage says', () => {
-    expect(getPersonaStorageState()).toEqual({ encryptionAvailable: true })
-    ctl.encryptionAvailable = false
-    expect(getPersonaStorageState()).toEqual({ encryptionAvailable: false })
+  const onPlatform = async (platform: NodeJS.Platform, prefix: string | null) => {
+    const real = process.platform
+    Object.defineProperty(process, 'platform', { value: platform })
+    ctl.encryptionPrefix = prefix
+    try {
+      return (await getPersonaStorageState()).encryptionAvailable
+    } finally {
+      Object.defineProperty(process, 'platform', { value: real })
+    }
+  }
+
+  it('reports a key only when safeStorage encrypts with one of the operating system', async () => {
+    expect(await onPlatform('linux', 'v11')).toBe(true)
+    expect(await onPlatform('linux', null)).toBe(false)
+    expect(await onPlatform('win32', 'v10')).toBe(true)
+  })
+
+  it('reports no key on Linux when safeStorage uses the one fixed in Chromium (#588)', async () => {
+    expect(await onPlatform('linux', 'v10')).toBe(false)
   })
 })

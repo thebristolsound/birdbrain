@@ -279,7 +279,7 @@ A numbered Annotation whose written explanation is a **Note** in the Case: the N
 _Avoid_: callout, marker.
 
 **Redaction**:
-An Annotation that obscures a region. Burned into the reproduced image in `report.html`, and into the screenshots a Working Copy copies, unless the Operator switches Redactions off for that export - the stored original and the content-addressed copy inside the Evidence Package stay unannotated. A Working Copy leaves out the saved page of a Capture that has one.
+An Annotation that obscures a region. Burned into the reproduced image in `report.html`, and into the screenshots a Working Copy copies, unless the Operator switches Redactions off for that export - the stored original and the content-addressed copy inside the Evidence Package stay unannotated. A Working Copy leaves out the saved page of a Capture that has one. For an image Exhibit that has one, it holds a PNG copy with the Redactions burned in, and neither the image nor a Derived File of it.
 _Avoid_: blackout, mask, censor.
 
 **Mention**:
@@ -329,7 +329,7 @@ The exported bundle: `manifest.jsonl`, the signed `export-entry.json`, `signing-
 _Avoid_: export, bundle, ZIP.
 
 **Working Copy**:
-A clearly labelled non-evidentiary export for the Operator's own use: the selected Exhibits, their screenshots, and Notes, without Certification. It leaves out the saved page of a Capture that has a Redaction, unless the Operator switches Redactions off for that export. Not an Evidence Package; an Evidence Package always includes its Certification and full Manifest.
+A clearly labelled non-evidentiary export for the Operator's own use: the selected Exhibits, their screenshots, and Notes, without Certification. It leaves out the saved page of a Capture that has a Redaction, and holds only a redacted copy of an image Exhibit that has one, unless the Operator switches Redactions off for that export. Not an Evidence Package; an Evidence Package always includes its Certification and full Manifest.
 _Avoid_: draft export, partial package.
 
 **Certification**:
@@ -435,7 +435,7 @@ _Avoid_: risky change, core change, forensic change.
 
 - "service" was used loosely for everything in `src/main/services/` - resolved: prefer **Capture Lifecycle** / **Selector Lifecycle** when referring to the orchestrating modules; keep "service" only for thin wrappers around external systems (for example the TSA or the Wayback Machine).
 
-- "timestamp" conflates two incompatible claims: `Capture.timestamp` is the observation time asserted by the capturing machine's clock, while a **Timestamp Token** is a third party's attestation. Say "capture time" for the former and "trusted timestamp" or "stamped at" for the latter. Treating them as interchangeable is the most damaging slip available in this domain.
+- "timestamp" conflates two incompatible claims: `Capture.timestamp` is the observation time asserted by the capturing machine's clock, while a **Timestamp Token** is a third party's attestation. Say "capture time" for the former and "trusted timestamp" or "stamped at" for the latter. Treating them as interchangeable is the most damaging slip available in this domain. For a page the extension uploads, the capture time is the moment the Birdbrain app had received the whole request, read once from the app's own clock. The app does not store, sign or show the time the extension sends. Captures from builds before #931, and any Duplicate of one, keep the time their extension sent.
 
 - "verify" means four operations that establish four different things: verifying a **Capture** (bytes plus chain position), verifying the **Manifest** chain, **Package Verification** of an export, and the runbook's `openssl ts -verify` of a **Timestamp Token**. Never write "verified" unqualified in user-facing text or a commit message - name which one.
 

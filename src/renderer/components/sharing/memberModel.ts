@@ -197,8 +197,7 @@ export const COPY = {
   changeRelay: 'Change relay',
   unavailableTitle: 'Sharing is not available on this computer',
   unavailableBody:
-    'Birdbrain’s peer-to-peer library did not load here. It has no build for Intel Macs yet. ' +
-    'Everything else in this Case works.',
+    'Birdbrain’s peer-to-peer library did not load here. Everything else in this Case works.',
   unavailableNote: 'A Case Archive is a one-time copy, not a sync.',
   exportArchive: 'Export Case Archive…',
   inviteExplainer:

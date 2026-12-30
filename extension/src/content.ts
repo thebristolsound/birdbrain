@@ -18,68 +18,22 @@ import type { SelectorMatchInfo } from '@shared/schemas'
 import type { ActiveCaseSelectors } from '@shared/types'
 import { MAX_SCREENSHOT_BITMAP_BYTES } from '@shared/constants'
 
-const HIGHLIGHT_CLASS = 'birdbrain-selector-highlight'
-// Randomize style container ID to prevent fingerprinting
-const STYLE_CONTAINER_ID = `birdbrain-styles-${Math.random().toString(36).slice(2, 11)}`
+// The name the matches are registered under in the page's `CSS.highlights`. removeInjectedBirdbrainUi
+// in captureHygiene.ts deletes it, and the app's count of Birdbrain nodes in companionCapture.ts
+// looks for it, each by its own copy of this text.
+const HIGHLIGHT_NAME = 'birdbrain-selector-highlight'
 
+// A highlight takes no padding, border or radius. The text is black because the browser's own style
+// for <mark>, which the matches were wrapped in before, made it so.
 const HIGHLIGHT_STYLES = `
-  .${HIGHLIGHT_CLASS} {
-    background: rgba(251, 191, 36, 0.35) !important;
-    border-bottom: 2px solid #f59e0b !important;
-    padding: 1px 2px !important;
-    border-radius: 2px !important;
+  ::highlight(${HIGHLIGHT_NAME}) {
+    background-color: rgba(251, 191, 36, 0.35);
+    color: MarkText;
+    text-decoration: underline 2px #f59e0b;
+    text-decoration-skip-ink: none;
+    text-underline-offset: 0.2em;
   }
 `
-
-let shadowRoot: ShadowRoot | null = null
-let stylesInjected = false
-
-function injectHighlightStyles(): void {
-  if (stylesInjected) return
-
-  // Create shadow host if not exists
-  let host = document.getElementById(STYLE_CONTAINER_ID) as HTMLElement | null
-  if (!host) {
-    host = document.createElement('div')
-    host.id = STYLE_CONTAINER_ID
-    host.style.display = 'none'
-    shadowRoot = host.attachShadow({ mode: 'closed' })
-    document.body.appendChild(host)
-  }
-
-  if (!shadowRoot) {
-    shadowRoot = host.shadowRoot
-  }
-
-  // Inject styles into shadow DOM
-  if (shadowRoot) {
-    const style = document.createElement('style')
-    style.textContent = HIGHLIGHT_STYLES
-    shadowRoot.appendChild(style)
-  }
-
-  // Also inject into main document for highlighting (mark elements)
-  // but without the fingerprintable ID
-  const mainStyle = document.createElement('style')
-  mainStyle.textContent = HIGHLIGHT_STYLES
-  mainStyle.dataset.birdbrainHighlight = 'true'
-  document.head.appendChild(mainStyle)
-
-  stylesInjected = true
-}
-
-function removeHighlightStyles(): void {
-  // Remove shadow host
-  const host = document.getElementById(STYLE_CONTAINER_ID)
-  if (host) host.remove()
-  shadowRoot = null
-
-  // Remove main document styles
-  const styles = document.querySelectorAll('style[data-birdbrain-highlight="true"]')
-  styles.forEach((s) => s.remove())
-
-  stylesInjected = false
-}
 
 function extractContext(text: string, index: number, matchLength: number): string {
   const contextRadius = 50
@@ -107,6 +61,12 @@ function matchSelectors(
           const re = new RegExp(selector.pattern, 'gi')
           let match: RegExpExecArray | null
           while ((match = re.exec(text)) !== null) {
+            // An empty match names nothing on the page. exec does not move past
+            // one by itself, so step over it.
+            if (match[0].length === 0) {
+              re.lastIndex++
+              continue
+            }
             results.push({
               selectorId: selector.id,
               caseId: group.caseId,
@@ -116,8 +76,6 @@ function matchSelectors(
               context: extractContext(text, match.index, match[0].length),
               index: match.index
             })
-            // Prevent infinite loops on zero-length matches
-            if (match[0].length === 0) re.lastIndex++
           }
         } else {
           const lowerText = text.toLowerCase()
@@ -149,27 +107,20 @@ function matchSelectors(
 function highlightMatches(matches: SelectorMatchInfo[]): void {
   if (matches.length === 0) return
 
-  injectHighlightStyles()
+  const matchStrings = new Set(matches.map((m) => m.matchText.toLowerCase()))
+  // A plain Selector can match past the end of a text that is longer in lower case, which leaves its
+  // match text empty. The search below would never end on that.
+  matchStrings.delete('')
 
-  // Collect unique match strings with their metadata
-  const matchStrings = new Map<string, SelectorMatchInfo[]>()
-  for (const m of matches) {
-    const key = m.matchText.toLowerCase()
-    if (!matchStrings.has(key)) matchStrings.set(key, [])
-    matchStrings.get(key)!.push(m)
-  }
-
-  // Walk text nodes and wrap matches
+  // Walk text nodes and mark matches. The marks are ranges over the page's own text nodes: a script
+  // of the page may hold those nodes and write to them later, so they are never replaced or split.
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      // Skip script/style/our own elements
+      // Skip script/style
       const parent = node.parentElement
       if (!parent) return NodeFilter.FILTER_REJECT
       const tag = parent.tagName
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') {
-        return NodeFilter.FILTER_REJECT
-      }
-      if (parent.classList.contains(HIGHLIGHT_CLASS)) {
         return NodeFilter.FILTER_REJECT
       }
       return NodeFilter.FILTER_ACCEPT
@@ -182,35 +133,22 @@ function highlightMatches(matches: SelectorMatchInfo[]): void {
     textNodes.push(node as Text)
   }
 
+  const highlight = new Highlight()
   for (const textNode of textNodes) {
     const text = textNode.textContent || ''
     if (!text.trim()) continue
 
     const lowerText = text.toLowerCase()
-    let hasMatch = false
-    for (const key of matchStrings.keys()) {
-      if (lowerText.includes(key)) {
-        hasMatch = true
-        break
-      }
-    }
-    if (!hasMatch) continue
 
     // Build list of match ranges in this text node
-    const ranges: Array<{ start: number; end: number; matchIndex: number }> = []
-    for (const [key, matchList] of matchStrings) {
+    const ranges: Array<{ start: number; end: number }> = []
+    for (const key of matchStrings) {
       let pos = 0
       while ((pos = lowerText.indexOf(key, pos)) !== -1) {
-        ranges.push({
-          start: pos,
-          end: pos + key.length,
-          matchIndex: matchList[0].index
-        })
+        ranges.push({ start: pos, end: pos + key.length })
         pos += key.length
       }
     }
-
-    if (ranges.length === 0) continue
 
     // Sort ranges and handle overlaps (keep first)
     ranges.sort((a, b) => a.start - b.start)
@@ -221,43 +159,27 @@ function highlightMatches(matches: SelectorMatchInfo[]): void {
       }
     }
 
-    // Replace text node with highlighted fragments
-    const fragment = document.createDocumentFragment()
-    let lastEnd = 0
-
     for (const r of merged) {
-      if (r.start > lastEnd) {
-        fragment.appendChild(document.createTextNode(text.slice(lastEnd, r.start)))
-      }
-      const mark = document.createElement('mark')
-      mark.className = HIGHLIGHT_CLASS
-      mark.dataset.matchIndex = String(r.matchIndex)
-      mark.textContent = text.slice(r.start, r.end)
-      mark.style.cursor = 'pointer'
-      mark.addEventListener('click', () => {})
-      fragment.appendChild(mark)
-      lastEnd = r.end
+      // Lower case can be longer than the text itself, and a range past the end throws.
+      const range = document.createRange()
+      range.setStart(textNode, Math.min(r.start, text.length))
+      range.setEnd(textNode, Math.min(r.end, text.length))
+      highlight.add(range)
     }
-
-    if (lastEnd < text.length) {
-      fragment.appendChild(document.createTextNode(text.slice(lastEnd)))
-    }
-
-    textNode.parentNode?.replaceChild(fragment, textNode)
   }
+
+  const style = document.createElement('style')
+  style.textContent = HIGHLIGHT_STYLES
+  style.dataset.birdbrainHighlight = 'true'
+  document.head.appendChild(style)
+  CSS.highlights.set(HIGHLIGHT_NAME, highlight)
 }
 
 function removeHighlights(): void {
-  const marks = document.querySelectorAll(`mark.${HIGHLIGHT_CLASS}`)
-  marks.forEach((mark) => {
-    const parent = mark.parentNode
-    if (parent) {
-      const text = document.createTextNode(mark.textContent || '')
-      parent.replaceChild(text, mark)
-      parent.normalize()
-    }
-  })
-  removeHighlightStyles()
+  CSS.highlights.delete(HIGHLIGHT_NAME)
+  document
+    .querySelectorAll('style[data-birdbrain-highlight="true"]')
+    .forEach((style) => style.remove())
 }
 
 // Selector highlights are in-page UI: they tear down on the capture-suppression
@@ -315,6 +237,13 @@ const SCROLL_TIMEOUT_MS = 120 * 1000 // 120 seconds for scroll phase
 const SCROLL_PAUSE_MS = 500 // pause between scrolls for lazy-load
 const SCROLL_STALL_THRESHOLD = 3 // stop if scrollHeight unchanged this many times
 
+// Every scroll of a capture is instant. Without the option, a page whose CSS sets
+// `scroll-behavior: smooth` is still moving when its position is read, and the frame taken after
+// that shows another place than the one it is stitched at.
+function scrollToInstantly(left: number, top: number): void {
+  window.scrollTo({ left, top, behavior: 'instant' })
+}
+
 // The worker sets birdbrainStartedLate in a page before it starts this script there (#2890). An
 // earlier copy that an extension reload cut off in the middle of a capture can then still be
 // scrolling the page, and nothing can stop it. Both flags are compared to true because an element
@@ -326,9 +255,19 @@ const world = globalThis as {
 const startedLate = (): boolean => world.birdbrainStartedLate === true
 const MAX_MOVED_SLICES = 20
 
+// Chrome refuses a frame above two a second for the whole extension. In Chromium 159 it began to
+// about five seconds after the click that started the capture, so a very tall page and a long scroll
+// phase both run into it. A refused frame is asked for again. The tries at one slice span about four
+// seconds: enough for several of Chrome's, and for a tab that was left for a moment.
+const MAX_FRAME_TRIES = 10
+const FRAME_RETRY_PAUSE_MS = 250
+// Chrome's words when the extension may not photograph this tab. Asking again does not change that.
+// Where another tab was in front, the background answers with that instead.
+const NOT_ALLOWED = 'permission is required'
+
 interface PageScreenshot {
   screenshot: string
-  /** Present only when the size limit ended the screenshot before the end of the page. */
+  /** Present only when the screenshot ended before the end of the page. */
   cut?: ScreenshotCut
 }
 
@@ -378,18 +317,21 @@ async function captureFullPage(
     if (movedSlices > MAX_MOVED_SLICES) throw new Error('The page kept moving during the capture')
     return true
   }
+  // The page height is read when the screenshot stops rather than at the start:
+  // a page can grow during the capture, or get shorter and already have ended
+  // at the last slice.
+  const cutAfterLastSlice = (): ScreenshotCut | undefined => {
+    const reachedHeight = Math.round(slices[slices.length - 1].yOffset + viewportHeight)
+    const pageHeight = document.documentElement.scrollHeight - addedHeight
+    return reachedHeight < pageHeight ? { reachedHeight, pageHeight } : undefined
+  }
+  let frameTries = 0
 
   try {
     for (let i = 0; i < maxSlices; i++) {
       // Check byte budget before capturing this slice
       if (accumulatedBytes + bytesPerSlice > maxBytes && slices.length > 0) {
-        // Measured from the last slice kept, since a slice whose frame failed
-        // is skipped. The page height is read now rather than at the start: a
-        // page can grow during the capture, or get shorter and already have
-        // ended at that slice.
-        const reachedHeight = Math.round(slices[slices.length - 1].yOffset + viewportHeight)
-        const pageHeight = document.documentElement.scrollHeight - addedHeight
-        if (reachedHeight < pageHeight) cut = { reachedHeight, pageHeight }
+        cut = cutAfterLastSlice()
         break
       }
 
@@ -403,10 +345,7 @@ async function captureFullPage(
         addedHeight += document.documentElement.scrollHeight - heightBefore
       }
 
-      // Not smoothly, which would look like a page that something else moves.
-      if (startedLate()) {
-        window.scrollTo({ top: i * viewportHeight, left: 0, behavior: 'instant' })
-      } else window.scrollTo(0, i * viewportHeight)
+      scrollToInstantly(0, i * viewportHeight)
       const landed = window.scrollY
       await new Promise((r) => setTimeout(r, 150))
       if (movedFrom(landed)) {
@@ -430,24 +369,40 @@ async function captureFullPage(
       // proven clean (#386).
       suppressCaptureUiOrThrow()
 
+      let dataUrl: string | undefined
+      let notAllowed = false
       try {
         const response = await chrome.runtime.sendMessage({ type: 'REQUEST_VIEWPORT_CAPTURE' })
-        if (response?.dataUrl) {
-          slices.push({ dataUrl: response.dataUrl, yOffset })
-          accumulatedBytes += bytesPerSlice
-        } else {
-          console.warn('[Birdbrain] Viewport capture returned no data for slice', i)
+        dataUrl = response?.dataUrl
+        if (!dataUrl) {
+          console.warn('[Birdbrain] No frame for slice', i, response?.error ?? 'no data')
+          notAllowed = String(response?.error).includes(NOT_ALLOWED)
         }
       } catch (err) {
         console.warn('[Birdbrain] Viewport capture failed for slice', i, err)
       }
-      if (movedFrom(yOffset)) {
-        if (slices.at(-1) !== prev) {
-          slices.pop()
-          accumulatedBytes -= bytesPerSlice
+      if (!dataUrl) {
+        frameTries += 1
+        if (notAllowed || frameTries === MAX_FRAME_TRIES) {
+          // The screenshot ends here. Going on would leave a blank band in the
+          // image, which reads as a part of the page that was blank (#2896).
+          const failedCut = slices.length > 0 ? cutAfterLastSlice() : undefined
+          if (failedCut) cut = { ...failedCut, frameFailed: true }
+          break
         }
+        // The whole slice again, not the frame alone: the page can scroll
+        // during the pause, and its place is read just before the frame.
+        await new Promise((r) => setTimeout(r, FRAME_RETRY_PAUSE_MS))
         i--
+        continue
       }
+      if (movedFrom(yOffset)) {
+        i--
+        continue
+      }
+      frameTries = 0
+      slices.push({ dataUrl, yOffset })
+      accumulatedBytes += bytesPerSlice
     }
 
     // With no frame the canvas below would be blank, and a blank image reads as a screenshot
@@ -491,7 +446,7 @@ async function captureFullPage(
   } finally {
     captureInProgress = false
     restoreStickyElements(stickyElements)
-    window.scrollTo(savedScrollX, savedScrollY)
+    scrollToInstantly(savedScrollX, savedScrollY)
   }
 }
 
@@ -537,7 +492,7 @@ async function captureFullPageScrolling(
     let lastScrollHeight = document.documentElement.scrollHeight
 
     while (Date.now() - startTime < scrollTimeoutMs) {
-      window.scrollBy(0, viewportHeight)
+      window.scrollBy({ left: 0, top: viewportHeight, behavior: 'instant' })
       await new Promise((r) => setTimeout(r, SCROLL_PAUSE_MS))
 
       const currentScrollHeight = document.documentElement.scrollHeight
@@ -553,7 +508,7 @@ async function captureFullPageScrolling(
     }
 
     // Phase 2: Scroll back to top and capture with byte budget
-    window.scrollTo(0, 0)
+    scrollToInstantly(0, 0)
     await new Promise((r) => setTimeout(r, 150))
 
     // Release the captureInProgress lock so captureFullPage can acquire it
@@ -561,11 +516,11 @@ async function captureFullPageScrolling(
     try {
       return await captureFullPage(maxBytes)
     } finally {
-      window.scrollTo(savedScrollX, savedScrollY)
+      scrollToInstantly(savedScrollX, savedScrollY)
     }
   } catch (err) {
     captureInProgress = false
-    window.scrollTo(savedScrollX, savedScrollY)
+    scrollToInstantly(savedScrollX, savedScrollY)
     throw err
   }
 }
@@ -621,7 +576,7 @@ const onMessage: MessageListener = (message, _sender, sendResponse) => {
   }
 
   // Capture hygiene (#379, #386): strip every injected Birdbrain node — toast
-  // host, highlight <mark> wrappers, highlight <style> elements — before the
+  // host, highlight <style> elements — and the highlights before the
   // background takes any frame. This removes what is injected at this moment;
   // keeping the page clean while frames are collected is the background's job
   // (it gates re-highlighting and toasts per tab). Any future in-page UI is

@@ -1,8 +1,8 @@
 import { createHash } from 'crypto'
 import { open } from 'fs/promises'
 import type { StoredPdfRefusal } from '@shared/ipc'
-import { readPdf } from '../../../packages/pdf-document/index'
-import type { PdfResult } from '../../../packages/pdf-document/types'
+import { readPdf, readPdfFiles, readPdfVersions } from '../../../packages/pdf-document/index'
+import type { PdfFilesResult, PdfResult, PdfVersions } from '../../../packages/pdf-document/types'
 
 // What the PDF process does with its one message (#1190), kept out of its entry file so unit
 // tests, which run without `utilityProcess`, can call it directly.
@@ -15,15 +15,35 @@ export interface PdfFileRequest {
   maxFileBytes: number
 }
 
-export type PdfFileResult =
-  PdfResult | Extract<StoredPdfRefusal, { status: 'changed' | 'too-large' }>
+/** What one process can read of a PDF: its text and metadata, or one part of its history (#1191). */
+export interface PdfReadings {
+  text: PdfResult
+  versions: PdfVersions
+  files: PdfFilesResult
+}
+
+export type PdfPart = keyof PdfReadings
+
+/** The message to the process. */
+export interface PdfPartRequest extends PdfFileRequest {
+  part: PdfPart
+}
+
+export type PdfFileResult<Part extends PdfPart = 'text'> =
+  PdfReadings[Part] | Extract<StoredPdfRefusal, { status: 'changed' | 'too-large' }>
 
 export type PdfFileReply =
-  | { ok: true; result: PdfFileResult }
+  | { ok: true; result: PdfFileResult<PdfPart> }
   | { ok: false; error: { name: string; code: string | null; message: string } }
 
-async function readPdfFile(request: PdfFileRequest): Promise<PdfFileResult> {
-  const { absolutePath, contentHash, maxFileBytes: limit } = request
+const READERS: Record<PdfPart, (bytes: Uint8Array) => Promise<PdfReadings[PdfPart]>> = {
+  text: (bytes) => readPdf(bytes),
+  versions: (bytes) => readPdfVersions(bytes),
+  files: (bytes) => readPdfFiles(bytes)
+}
+
+async function readPdfFile(request: PdfPartRequest): Promise<PdfFileResult<PdfPart>> {
+  const { absolutePath, contentHash, maxFileBytes: limit, part } = request
   const handle = await open(absolutePath, 'r')
   try {
     const { size } = await handle.stat()
@@ -41,14 +61,14 @@ async function readPdfFile(request: PdfFileRequest): Promise<PdfFileResult> {
     if (createHash('sha256').update(bytes).digest('hex') !== contentHash) {
       return { status: 'changed' }
     }
-    return await readPdf(bytes)
+    return await READERS[part](bytes)
   } finally {
     await handle.close()
   }
 }
 
 // Never rejects: a file that cannot be read is an `ok: false` answer.
-export async function handlePdfMessage(request: PdfFileRequest): Promise<PdfFileReply> {
+export async function handlePdfMessage(request: PdfPartRequest): Promise<PdfFileReply> {
   try {
     return { ok: true, result: await readPdfFile(request) }
   } catch (err) {

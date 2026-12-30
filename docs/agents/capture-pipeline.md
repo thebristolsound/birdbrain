@@ -95,7 +95,8 @@ One multipart/form-data endpoint for all sources, validated by `CaptureUploadSch
 |-------|-------|
 | `source` | `auto`, `manual`, or `selector` — the wire union; `recapture` never arrives here |
 | `caseId` | Required for `manual` and `selector`; inferred from the active case for `auto` |
-| `url`, `title`, `timestamp` | Page identity as the extension observed it |
+| `url`, `title` | Page identity as the extension observed it |
+| `timestamp` | Dropped. The schema does not name it, and no value of it refuses a capture |
 | `mhtml` | The MHTML file part — required |
 | `screenshot` | Optional PNG file part |
 | `textContent` | `document.body.innerText` at capture time |
@@ -108,6 +109,14 @@ settled, so it is already the post-redirect URL and the extension holds no reque
 compare it against. Sending one would restate `url` under a name that claims a redirect was
 observed, so the field stays absent on this path and is written only by the background renderer,
 which knows both URLs.
+
+The capture time is the app's own (#931): the moment the Capture Server had received the whole
+request, the page included. The server reads its clock once and passes it to admission as
+`receivedAt`; the signed entry and the database row both carry that value. The page uploads of
+`POST /api/tags/apply` and `POST /api/notes` follow the same rule, and a request that waits for
+another on the same page keeps the time it arrived. A Capture from a build before #931, and any
+Duplicate of one, keeps the time its extension sent, which nothing checked. A Capture that arrives
+from another installation or in an imported archive keeps the time it came with.
 
 ### Middleware stack, in order
 
@@ -191,6 +200,12 @@ parallel:
   scrolls to trigger lazy-loaded content (with a 120-second budget); each falls back to the next
   simpler path, ending at a single viewport shot. A hard byte budget bounds the bitmap. A page that
   runs past it keeps the slices already taken, and the outcome card calls the screenshot partial.
+  Some seconds after the click that started the capture, Chrome refuses frames above two a second
+  for the whole extension, so the content script asks for a refused frame again, ten tries in all.
+  When it still has none, the screenshot ends there and the card calls it partial, because a blank
+  band in the image would read as a blank part of the page. Chrome photographs whatever tab is in
+  front, so the background also refuses a frame when another tab came to the front while it was
+  taken. When the extension has no permission to photograph the captured tab, it asks only once.
 
 **Response headers** are cached per tab from `chrome.webRequest.onHeadersReceived` (main frame
 only) and attached only when the cached URL still matches the captured URL — no headers rather
@@ -254,6 +269,7 @@ state before or after the capture window.
 | `success` | "Page captured" | |
 | `degraded` | "Captured (screenshot too large)" | The capture stored; the oversized screenshot was dropped |
 | `degraded` | "Captured (partial screenshot: cut at the size limit, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at the byte budget before the end of the page. The upload does not record the cut |
+| `degraded` | "Captured (partial screenshot: cut where a picture failed, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at a frame that failed ten times. The upload does not record the cut |
 | `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "Not captured: the app refused the page. Check your ignore rules." (the notice never names the rule, because the visited page can read it), 404 -> "Case not found", 409 -> "Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.", 500 -> "Not captured: the app could not store the page.", network -> "Can't reach the Birdbrain app. Is it running?", suppression failure -> "Not captured: Birdbrain could not clear its own controls from the page." |
 
 Outcome toasts are held, not dropped, while another capture on the tab is collecting frames — how

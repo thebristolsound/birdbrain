@@ -140,8 +140,9 @@ prove and what they do not.
   inside an added value that starts with `--` looks like a switch, and the message names it as one.
   The check runs once the browser has started, so an added extension may run for a moment first.
   With **Use a loopback port for this Capture Session** on, Birdbrain also refuses a browser that
-  a launcher started and kept running under it, but that browser can stay open when the launcher
-  added nothing or Birdbrain cannot check the command line. The check does not cover extensions,
+  a launcher started and kept running under it, and closes that browser when it can check the
+  command line. When it cannot, as on Windows, that browser can stay open, and the message says
+  that Birdbrain stopped the launch. The check does not cover extensions,
   policies, or settings already in a browser profile or on the computer. On Windows, Birdbrain does not check for added switches.
 - In a browser you start with **Launch browser**, capture a tab with **Capture** in
   the Capture Session panel, which names the tab's title and address before you click, or with
@@ -205,9 +206,12 @@ prove and what they do not.
   such as an HTML page or a script, is left out of this record and counted with the bodies it
   omitted.
 - If a new page loads in the tab while Birdbrain is capturing it, Birdbrain abandons the capture,
-  stores nothing, and says so in the panel and in the capture activity feed. A tab in a private
-  window, or at an address that is not `http` or `https`, cannot be captured, and the panel says
-  why.
+  stores nothing, and says so in the panel and in the capture activity feed. It does the same when
+  the page's address changes while Birdbrain is taking the files, as when a chat app opens another
+  conversation. For a capture taken without a click, an address change counts only until Birdbrain
+  has read the page's text, and an abandoned capture shows only in the capture activity feed. A tab
+  in a private window, or at an address that is not `http` or `https`, cannot be captured, and the
+  panel says why.
 - Recapture one page or a selection. The new capture links to the earlier one, which stays in
   the case.
 - Exclude URLs by substring, wildcard, or regular expression. Exclusions apply to all cases or
@@ -354,6 +358,19 @@ prove and what they do not.
   which letters it shows, can remove or change text without a warning. The tab leaves out
   annotations and text outside a page's visible area, and does not recognize text in a scan.
   Search, selectors, and Extracted Data do not cover this text yet.
+- The PDF tab also lists the earlier versions a PDF still holds. Some programs save a PDF by adding
+  the changes to its end, so the file keeps what it held before. Signing a PDF or filling in a form
+  usually adds a version. Pick one to read its text. When the tab finds none, that does not show that
+  the PDF never changed, because a program that rewrites the whole file leaves no earlier version in
+  it. An earlier version can hold text that someone removed later.
+- The same tab lists the files Birdbrain finds inside a PDF, each with its name, size, and SHA-256. It
+  looks in the PDF's list of attachments and in the file comments on its pages. A PDF can hold files
+  elsewhere, so the list can be short. A PDF can also list two files under the same key. The tab then
+  shows one of them, and its size and SHA-256 can be those of the other file. Damage in the PDF can
+  change a size or hash too. Either can happen without a warning.
+- The tab stores and signs neither list, and opens none of the files. It reads the text of the latest
+  20 earlier versions, lists the first 1,000 files, and stops unpacking after 250 MB. It says when it
+  reaches one of these limits. It does not look for scripts or actions in a PDF.
 - When you commit a PDF, Birdbrain also stores its text and its metadata as two files beside it, and
   signs a manifest entry for each. For a JPEG, PNG, WebP, or TIFF image that states a camera, a date
   taken, or a location in its EXIF data, it stores one more file and signs an entry for that. An
@@ -448,10 +465,20 @@ prove and what they do not.
   saved page of a capture that has a redaction box, because both would show what the box hides. The
   dialog says how many saved pages are left out before you export, and `WORKING-COPY.json` in the
   working copy names each capture. With the redaction switch off, they stay in.
-- When an annotation cannot be drawn, the dialog names the capture and asks before it writes a
-  file. If you continue, the report says what it left out. An image whose redaction box cannot be
+- You cannot draw a redaction box on an image added to the evidence record, but one can reach the
+  case from a teammate or a case archive. A working copy then holds a PNG copy of that image with the
+  box in solid black. It leaves out the image itself and every file Birdbrain made from it, whatever
+  the switch for screenshots says. The copy is turned the way the photo displays, holds none of the
+  photo's own data, such as its location, and keeps only the first picture of an animation. The
+  dialog says how many images this covers, and `WORKING-COPY.json` names each one. The file name of
+  the image stays in `WORKING-COPY.json`. With the redaction
+  switch off, the original image and its files stay in. The case, a case archive, and an evidence
+  package always keep them.
+- When an annotation cannot be drawn, the dialog names the capture or image and asks before it
+  writes a file. If you continue, the report says what it left out. An image whose redaction box cannot be
   drawn is left out of the report. A working copy leaves out the image, the thumbnail, and the saved
-  page of that capture.
+  page of that capture. It also leaves out an uploaded image whose redaction box cannot be drawn,
+  such as one on a BMP file, with every file made from that image.
 - Export a working copy for your own use. A working copy is not an evidence package: it has no
   certification, no signed manifest, no signing key and no verification material, and it cannot be
   verified.
@@ -556,7 +583,7 @@ you cannot afford to lose.
   each keeping its own copy, and is shared whole, not capture by capture. Captures from an imported
   case archive and legacy HTML captures are the exception: they stay on the Owner's machine. Only
   its Owner invites and revokes members, and sync runs only while Birdbrain is open on both
-  machines. Sharing is not available on Intel Macs. Sync's connections are under
+  machines. Sync's connections are under
   [Network use](#network-use). You can also move a case to another machine as an archive file, which
   makes a one-time copy.
 - Birdbrain does not encrypt the database or capture files at rest. Confidentiality of the
@@ -569,7 +596,9 @@ you cannot afford to lose.
   append-only manifest and appear in exports that include the audit trail.
 - Redaction boxes hide text only in the report, and in the screenshots of a working copy. A working
   copy leaves out the full saved page of a capture that has a redaction box. An evidence package
-  still contains the original screenshot and the full saved page.
+  still contains the original screenshot and the full saved page. An uploaded image with a redaction
+  box is redacted in a working copy that this release or later makes. A teammate on an earlier
+  release exports the original image.
 - Capture details show the result of the last verification run, not the state of the file now.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the

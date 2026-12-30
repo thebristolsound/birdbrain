@@ -781,7 +781,7 @@ test.describe('Annotations', () => {
       await page.keyboard.press('e')
       await expect(search).toHaveValue('e')
       await expect(bar).toHaveCount(0)
-      // The results list stays open over the Annotate button while the field holds text.
+      // The results list covers the Annotate button until it closes.
       await search.fill('')
       await search.blur()
 

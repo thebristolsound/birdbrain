@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { FieldHit, FieldSearchResult } from '@shared/types'
@@ -8,9 +8,12 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const navigate = vi.hoisted(() => vi.fn())
+const routerState = vi.hoisted(() => ({ location: { pathname: '/cases/case1/overview' } }))
 
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => navigate
+  useNavigate: () => navigate,
+  useRouterState: ({ select }: { select: (s: typeof routerState) => unknown }) =>
+    select(routerState)
 }))
 
 import { SearchBar } from '@renderer/components/search/SearchBar'
@@ -66,8 +69,27 @@ function renderBar() {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return render(<SearchBar caseId="case1" />, { wrapper: Wrapper })
+  const bar = () => (
+    <>
+      <SearchBar caseId="case1" />
+      <button>Elsewhere</button>
+      <div role="dialog">
+        <button>In a dialog</button>
+      </div>
+    </>
+  )
+  const view = render(bar(), { wrapper: Wrapper })
+  return {
+    ...view,
+    goTo: (pathname: string) => {
+      routerState.location.pathname = pathname
+      view.rerender(bar())
+    }
+  }
 }
+
+const field = () => screen.getByTestId('global-search-input') as HTMLInputElement
+const panel = () => screen.queryByTestId('global-search-results')
 
 function type(value: string) {
   fireEvent.change(screen.getByTestId('global-search-input'), { target: { value } })
@@ -79,8 +101,16 @@ beforeEach(() => {
   fieldResult = { hits: [], unavailable: [], truncated: false }
   captureSearchFails = false
   noteSearchFails = false
-  navigate.mockClear()
-  useAppStore.setState({ viewerHit: null, activeViewerTab: 'screenshot', selectedCaptureId: null })
+  navigate.mockReset()
+  routerState.location.pathname = '/cases/case1/overview'
+  useAppStore.setState({
+    viewerHit: null,
+    activeViewerTab: 'screenshot',
+    selectedCaptureId: null,
+    selectedNoteId: null,
+    searchQuery: '',
+    caseSearchRequest: null
+  })
   fakeBridge({
     search: vi.fn(() => (captureSearchFails ? failedSearch() : Promise.resolve(captureHits))),
     notes: {
@@ -299,6 +329,140 @@ describe('the top-bar search', () => {
     // React reports two rows with one key here.
     expect(errors).not.toHaveBeenCalled()
     errors.mockRestore()
+  })
+
+  // Notes reads the chosen note as it opens, so the note is chosen before the screen changes.
+  it.each([
+    ['an ordinary note', 'Harbor log', 'n1'],
+    ["a pin's own copy", 'Pin 2 · Sailing times', 'copy:n1']
+  ])('opens the note that was clicked: %s', async (_kind, label, key) => {
+    const pin = { number: 2, captureTitle: 'Sailing times', copy: true as const }
+    noteHits = [
+      { id: 'n1', caseId: 'case1', title: 'Harbor log', body: 'sailing' },
+      { id: 'n1', caseId: 'case1', title: '', body: 'sailing', pin }
+    ]
+    let chosen: string | null = null
+    navigate.mockImplementation(() => {
+      chosen = useAppStore.getState().selectedNoteId
+    })
+    renderBar()
+    type('sailing')
+
+    fireEvent.click(await screen.findByText(label))
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/cases/$caseId/notes',
+      params: { caseId: 'case1' }
+    })
+    expect(chosen).toBe(key)
+    expect(panel()).toBeNull()
+  })
+
+  it('closes on a press outside, keeps the text, and opens again from the field', () => {
+    renderBar()
+    act(() => field().focus())
+    type('kestrel')
+    fireEvent.pointerDown(panel()!)
+    expect(panel()).toBeTruthy()
+
+    fireEvent.pointerDown(screen.getByText('Elsewhere'))
+    expect(panel()).toBeNull()
+    expect(field().value).toBe('kestrel')
+
+    // The press left the caret in the field, so there is no focus event to open it.
+    fireEvent.click(field())
+    expect(panel()).toBeTruthy()
+
+    act(() => screen.getByText('Elsewhere').focus())
+    expect(panel()).toBeNull()
+    act(() => field().focus())
+    expect(panel()).toBeTruthy()
+  })
+
+  // Electron gives the host window no pointerdown for a press in a <webview>, and a blur of the
+  // window with the <webview> as its active element.
+  it('closes on a press in a stored page, and not when the window loses focus', () => {
+    renderBar()
+    act(() => field().focus())
+    type('kestrel')
+    fireEvent.blur(window)
+    expect(panel()).toBeTruthy()
+
+    const active = vi
+      .spyOn(document, 'activeElement', 'get')
+      .mockReturnValue(document.createElement('webview'))
+    fireEvent.blur(window)
+    active.mockRestore()
+    expect(panel()).toBeNull()
+    expect(field().value).toBe('kestrel')
+  })
+
+  it('stays closed when a dialog hands focus back, or the window regains it', () => {
+    renderBar()
+    act(() => field().focus())
+    type('kestrel')
+    act(() => screen.getByText('In a dialog').focus())
+    expect(panel()).toBeNull()
+
+    act(() => field().focus())
+    expect(document.activeElement).toBe(field())
+    expect(panel()).toBeNull()
+
+    act(() => field().blur())
+    act(() => field().focus())
+    expect(panel()).toBeNull()
+  })
+
+  it('opens again on Ctrl+F when the caret never left the field', () => {
+    renderBar()
+    act(() => field().focus())
+    type('kestrel')
+    fireEvent.pointerDown(screen.getByText('Elsewhere'))
+    expect(panel()).toBeNull()
+
+    fireEvent.keyDown(field(), { key: 'f', ctrlKey: true })
+    expect(panel()).toBeTruthy()
+  })
+
+  it('closes when the keyboard leaves it, and not on the way to a result', async () => {
+    noteHits = [{ id: 'n1', caseId: 'case1', title: 'Kestrel note', body: 'seen twice' }]
+    renderBar()
+    act(() => field().focus())
+    type('kestrel')
+    const result = (await screen.findByText('Kestrel note')).closest('button')!
+
+    act(() => result.focus())
+    expect(panel()).toBeTruthy()
+    act(() => screen.getByText('Elsewhere').focus())
+    expect(panel()).toBeNull()
+    expect(field().value).toBe('kestrel')
+  })
+
+  it('closes when the screen changes and stays closed on the way back', () => {
+    const { goTo } = renderBar()
+    type('kestrel')
+    goTo('/cases/case1/notes')
+    expect(panel()).toBeNull()
+    expect(field().value).toBe('kestrel')
+    goTo('/cases/case1/overview')
+    expect(panel()).toBeNull()
+
+    type('kestrels')
+    expect(panel()).toBeTruthy()
+  })
+
+  it('opens on a text handed over by the pin note search', () => {
+    renderBar()
+    act(() => useAppStore.getState().searchWholeCase('tern refit'))
+    expect(field().value).toBe('tern refit')
+    expect(panel()).toBeTruthy()
+  })
+
+  it('leaves no query in the store when the Case is left', () => {
+    const { unmount } = renderBar()
+    type('kestrel')
+    expect(useAppStore.getState().searchQuery).toBe('kestrel')
+    unmount()
+    expect(useAppStore.getState().searchQuery).toBe('')
   })
 
   it('closes and drops the pending search when cleared', async () => {

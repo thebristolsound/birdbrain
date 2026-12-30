@@ -827,10 +827,10 @@ export interface KeptSignIn {
   lastUsedAt: string | null
 }
 
-// Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
-// does not protect the partition's cookie store, which the build writes
-// unencrypted either way (ADR-0030). False means the import UI requires
-// acknowledgement before loading anything.
+// Whether `safeStorage` encrypts with a key of the operating system (#414,
+// osKeyStore.ts). That key does not protect the partition's cookie store, which
+// the build writes unencrypted either way (ADR-0030). False means the import UI
+// requires acknowledgement before loading anything.
 export interface PersonaStorageState {
   encryptionAvailable: boolean
 }
@@ -1317,6 +1317,10 @@ export const LOG_CODES = [
   // chain alone, and the launch's mirror rebuild carries on over the other
   // Cases. Logged once per Case until a walk of it succeeds again.
   'trustedTime.shared_case_walk_failed',
+  // A Case's own `manifest.jsonl` exists but could not be read. The status rebuild at start and
+  // the retry loop's lists of uploaded Exhibits and sync receipts pass over that Case, whose
+  // stored trusted-time status stays as it was. Logged once per Case until it reads again.
+  'trustedTime.local_chain_unreadable',
   // A <webview> was refused at attach because its partition or its src fell
   // outside the policy (#401). Both guests the app mounts are inside it, so this
   // entry means a bug or an attempt, and either is worth having in the log.
@@ -1403,6 +1407,9 @@ export const LOG_CODES = [
   // carries the same signal the Settings/Diagnostics indicator shows live.
   'signingKey.unprotected_key_acknowledged',
   'signingKey.generation_declined',
+  // The OS credential store has a newer key than the one that wraps the signing key (#588).
+  // The key loaded, and its file is left as it was.
+  'signingKey.re_encrypt_suggested',
   // A settings.json that exists and will not read or parse at all (#1169).
   // Distinct from settings.schema_invalid, which fires when the JSON parsed and
   // the schema rejected it: there the stored timestamping preference is still
@@ -1770,8 +1777,10 @@ export interface ExportOptions {
   undrawnAccepted?: UndrawnAgreement[]
 }
 
-// The Operator's agreement to export one Capture without the annotations that cannot be drawn.
+// The Operator's agreement to export one Capture without the annotations that cannot be drawn, or
+// without an uploaded image whose Redaction cannot be (#1195).
 export interface UndrawnAgreement {
+  // The Capture's or the image Exhibit's id: one id space (X35).
   captureId: string
   // They were told that a Redaction was among them. An agreement given without that does not cover
   // an export that meets one, which asks again.
@@ -1785,9 +1794,11 @@ export interface UndrawnAnnotation {
   redaction: boolean
 }
 
-// One Capture whose annotations an export cannot draw as asked.
+// One Capture whose annotations an export cannot draw as asked, or, with `image`, one uploaded
+// image whose Redactions a Working Copy cannot (#1195).
 export interface UndrawnCapture extends UndrawnAnnotation {
   captureId: string
+  image?: true
   citation: string
   title: string
 }
@@ -1804,6 +1815,14 @@ export interface AnnotationSummary {
   // redactedCaptureCount, it counts a Capture with an annotation of an unknown kind or a layer that
   // cannot be read, which could be a Redaction, and not one that has no page archive.
   pagesLeftOutCount: number
+  // The Redactions stored on the uploaded images the export would cover, and the images that hold
+  // them (#1195). The counts above are of Captures.
+  imageRedactions: number
+  redactedImageCount: number
+  // The uploaded images whose original a Working Copy leaves out while Redactions are on, for a
+  // redacted copy or for nothing. As pagesLeftOutCount does, it counts one whose annotations could
+  // be a Redaction.
+  originalImagesLeftOutCount: number
   // The authors left out because their signatures do not verify.
   unverifiedAuthors: string[]
 }

@@ -51,8 +51,7 @@ export function useCaseExport(caseId: string) {
     }))
     // The export listens for its Case's steps for as long as it runs, whether or not anything
     // that shows them is on screen, so coming back shows how far it has got. Steps of another
-    // Case's export are not its to keep. An export of this same Case started elsewhere, as the
-    // Members tab can, reports under the same Case, so its steps land here too.
+    // Case's export are not its to keep.
     const stopListening = window.birdbrain.onArchiveProgress(({ caseId: from, step, percent }) => {
       if (from !== id) return
       useCaseExports.setState((s) =>

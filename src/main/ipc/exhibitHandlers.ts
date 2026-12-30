@@ -16,8 +16,12 @@ import { recordExifDerivations } from '@main/services/exifReader/derivations'
 import type { ExifReader } from '@main/services/exifReader/processClient'
 import { readStoredExif } from '@main/services/exifReader/storedExif'
 import { recordPdfDerivations } from '@main/services/pdfReader/derivations'
-import type { PdfReader } from '@main/services/pdfReader/processClient'
-import { readStoredPdf } from '@main/services/pdfReader/storedPdf'
+import type { PdfHistoryReader, PdfReader } from '@main/services/pdfReader/processClient'
+import {
+  readStoredPdf,
+  readStoredPdfFiles,
+  readStoredPdfVersions
+} from '@main/services/pdfReader/storedPdf'
 import { readExhibitReport } from '@main/services/toolReportReading'
 import { recordCommittedReports, recordToolReports } from '@main/services/toolReportRecording'
 import { readToolReport } from '../../packages/tool-report/index'
@@ -33,6 +37,9 @@ export interface ExhibitPorts {
   enqueueExhibitTimestamp?: (exhibitId: string) => void
   // Reads a PDF outside the main process (#1190).
   pdfReader?: PdfReader
+  // Reads its earlier versions and packed files (#1191), apart from the reader of the text, whose
+  // queue a commit waits in.
+  pdfHistoryReader?: PdfHistoryReader
   // Reads an image's EXIF data outside the main process (#47).
   exifReader?: ExifReader
 }
@@ -43,6 +50,8 @@ type ExhibitChannel =
   | 'exhibits:readImage'
   | 'exhibits:saveCopy'
   | 'exhibits:readPdf'
+  | 'exhibits:readPdfVersions'
+  | 'exhibits:readPdfFiles'
   | 'exhibits:readExif'
   | 'exhibits:readToolReport'
   | 'exhibits:recordToolReport'
@@ -57,6 +66,7 @@ export function exhibitHandlers({
   rememberRevealOnly,
   enqueueExhibitTimestamp,
   pdfReader,
+  pdfHistoryReader,
   exifReader
 }: ExhibitPorts): IpcHandlers<ExhibitChannel> {
   return {
@@ -82,6 +92,14 @@ export function exhibitHandlers({
     'exhibits:readPdf': async (_, caseId, id) => {
       if (!pdfReader) throw new Error('No PDF reader is registered')
       return readStoredPdf(caseId, id, pdfReader)
+    },
+    'exhibits:readPdfVersions': async (_, caseId, id) => {
+      if (!pdfHistoryReader) throw new Error('No PDF history reader is registered')
+      return readStoredPdfVersions(caseId, id, pdfHistoryReader)
+    },
+    'exhibits:readPdfFiles': async (_, caseId, id) => {
+      if (!pdfHistoryReader) throw new Error('No PDF history reader is registered')
+      return readStoredPdfFiles(caseId, id, pdfHistoryReader)
     },
     'exhibits:readExif': async (_, caseId, id) => {
       if (!exifReader) throw new Error('No EXIF reader is registered')

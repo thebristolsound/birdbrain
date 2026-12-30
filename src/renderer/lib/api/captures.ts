@@ -1,6 +1,13 @@
-import { queryOptions, useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  queryOptions,
+  useIsMutating,
+  useMutation,
+  useQueryClient,
+  type QueryClient
+} from '@tanstack/react-query'
 import type { Capture, FieldHitCheck } from '@shared/types'
 import type { BatchCountResult, BatchDeleteResult, DuplicateCaptureResult } from '@shared/ipc'
+import { invalidateExtractedData } from '@renderer/lib/api/extractedData'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { invalidateNotesOfDeletedCaptures } from '@renderer/lib/api/notes'
 import { birdbrain } from '@renderer/lib/birdbrain'
@@ -155,14 +162,31 @@ export function checkFieldHit(fieldId: number): Promise<FieldHitCheck> {
   return birdbrain.cases.checkFieldHit(fieldId)
 }
 
+// A delete or a copy here changed what a Case holds, so these reads of its Captures and their
+// contents are old. Main sends no event for either, so nothing else refreshes them (#998, #1014).
+function invalidateAfterCapturesChanged(client: QueryClient, caseId: string): void {
+  client.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
+  client.invalidateQueries({ queryKey: queryKeys.captureCounts })
+  client.invalidateQueries({ queryKey: queryKeys.recentActivityAll })
+  // A delete signs an entry too, so the manifest grows as the inventory shrinks.
+  client.invalidateQueries({ queryKey: queryKeys.exhibitInventory(caseId) })
+  client.invalidateQueries({ queryKey: queryKeys.manifestSnapshot(caseId) })
+  client.invalidateQueries({ queryKey: queryKeys.selectorMatchCounts(caseId) })
+  client.invalidateQueries({ queryKey: queryKeys.selectorCoverage(caseId) })
+  client.invalidateQueries({ queryKey: queryKeys.selectorCaptureMatrix(caseId) })
+  client.invalidateQueries({ queryKey: queryKeys.selectorMatchingCapturesAll(caseId) })
+  client.invalidateQueries({ queryKey: queryKeys.searchAll(caseId) })
+  // The field search too. A copy's own data is extracted after this, and no event marks its end.
+  invalidateExtractedData(client, caseId)
+}
+
 export function useCapturesMutations(caseId: string) {
   const queryClient = useQueryClient()
 
   const remove = useMutation({
     mutationFn: (id: string) => birdbrain.captures.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
-      queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
+      invalidateAfterCapturesChanged(queryClient, caseId)
       invalidateNotesOfDeletedCaptures(queryClient, caseId)
     },
     meta: { action: 'delete capture' }
@@ -189,8 +213,7 @@ export function useCapturesMutations(caseId: string) {
         (o) => o.status === 'rejected' && o.reason === 'not_found'
       )
       if (result.deletedIds.length === 0 && !sawStale) return
-      queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
-      queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
+      invalidateAfterCapturesChanged(queryClient, caseId)
       queryClient.invalidateQueries({ queryKey: queryKeys.captureFavorites(caseId) })
       invalidateNotesOfDeletedCaptures(queryClient, caseId)
     },
@@ -204,8 +227,7 @@ export function useCapturesMutations(caseId: string) {
     mutationFn: (captureId) => birdbrain.captures.duplicate(captureId),
     onSuccess: (result) => {
       if (result.status !== 'duplicated') return
-      queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
-      queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
+      invalidateAfterCapturesChanged(queryClient, caseId)
       // A copy sends no new-Capture event, so nothing else reads its matches.
       queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
     },

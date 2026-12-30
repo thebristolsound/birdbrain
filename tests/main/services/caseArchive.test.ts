@@ -63,7 +63,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem, initSigningKey, resetSigningKey } from '@main/services/signingKey'
 import { readStoredZip } from '@main/services/zipRead'
-import { createStoredZip } from '@main/services/zip'
+import { createStoredZip, storedZipSize } from '@main/services/zip'
 import {
   collectCaseData,
   exportCaseArchive,
@@ -112,6 +112,16 @@ const artifactPath = (caseId: string, captureId: string, type: 'mhtml' | 'html' 
 vi.mock('@main/services/archiveEncryption', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/archiveEncryption')>()
   return { ...actual, decryptArchive: vi.fn(actual.decryptArchive) }
+})
+
+// The real functions, unless a test makes storedZipSize answer for a Case too large to build here.
+vi.mock('@main/services/zip', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@main/services/zip')>()
+  return {
+    ...actual,
+    createStoredZip: vi.fn(actual.createStoredZip),
+    storedZipSize: vi.fn(actual.storedZipSize)
+  }
 })
 
 // Reads the archive, mutates one entry's bytes, and rewrites the zip WITHOUT
@@ -276,7 +286,7 @@ describe('caseArchive export', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -537,6 +547,40 @@ describe('caseArchive export', () => {
     }
   })
 
+  it.each([
+    ['without a passphrase', undefined],
+    ['with a passphrase', 'brass anchor']
+  ])('refuses a Case over 2 GB before it builds the archive, %s', async (_, passphrase) => {
+    const manifestPath = join(getStorageRoot(), caseId, 'manifest.jsonl')
+    const before = readFileSync(manifestPath)
+    const out = join(tempDir, 'large.birdbrain')
+    writeFileSync(out, 'an earlier archive')
+    vi.mocked(createStoredZip).mockClear()
+    vi.mocked(storedZipSize).mockReturnValueOnce(2 ** 31 - 2 ** 22 + 1)
+
+    await expect(exportCaseArchive(caseId, out, undefined, passphrase)).rejects.toThrow(
+      new Error(
+        'This Case is too large for a Case Archive, which can hold up to 2 GB. ' +
+          'Select the captures you need and export them as an Evidence Package instead.'
+      )
+    )
+    expect(createStoredZip).not.toHaveBeenCalled()
+    expect(readFileSync(out, 'utf-8')).toBe('an earlier archive')
+    expect(readFileSync(manifestPath).equals(before)).toBe(true)
+  })
+
+  it('exports a Case at the size limit, measured with everything the archive holds', async () => {
+    const out = join(tempDir, 'at-limit.birdbrain')
+    vi.mocked(storedZipSize)
+      .mockClear()
+      .mockReturnValueOnce(2 ** 31 - 2 ** 22)
+
+    await exportCaseArchive(caseId, out)
+
+    const [[measured]] = vi.mocked(storedZipSize).mock.calls
+    expect(storedZipSize(measured)).toBe(readFileSync(out).length)
+  })
+
   it('does not leave a partial archive on disk when the manifest append fails', async () => {
     const out = join(tempDir, 'orphan.birdbrain')
     // Corrupt the manifest file so appendManifestEntry's read of the head throws.
@@ -717,7 +761,7 @@ describe('caseArchive inspect', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -946,7 +990,7 @@ describe('caseArchive import', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -1408,6 +1452,93 @@ describe('caseArchive import', () => {
     expect(getDb().prepare('SELECT id FROM deleted_captures').all()).toEqual([
       { id: mhtmlCaptureId }
     ])
+  })
+
+  // Settings > Database deletes a Capture's row and leaves its Exhibit, so the Capture's id is free
+  // among Captures and taken among Exhibits. An archive from before schema 6 names it as a Capture
+  // only, and carries no Exhibit whose own clash would rename it.
+  describe("an archive from before Exhibits, once a Capture's row was deleted", () => {
+    const withoutExhibitRows = (path: string, drop: Record<string, unknown> = {}): void => {
+      // JSON leaves an undefined value out, so the archive has no such list.
+      rewriteDataJson(path, (data) => ({ ...data, exhibits: undefined, ...drop }))
+      rewritePackageJson(path, (header) => ({ ...header, schemaVersion: 5 }))
+    }
+    const deleteFromDatabaseView = (): void => {
+      expect(deleteRow('captures', { id: mhtmlCaptureId })).toBe(true)
+      expect(getExhibit(mhtmlCaptureId)?.caseId).toBe(caseId)
+    }
+
+    it.each([
+      ['with', {}, 1],
+      ['without', { captureTags: [] }, 0]
+    ])(
+      'gives each Capture %s a tag an Exhibit of its own Case',
+      async (_tagged, drop, tagCount) => {
+        withoutExhibitRows(archivePath, drop)
+        deleteFromDatabaseView()
+
+        const { newCaseId } = await importCaseArchive(archivePath)
+
+        const captures = listCaptures(newCaseId)
+        expect(captures).toHaveLength(2)
+        const exhibits = listExhibits(newCaseId)
+        expect(exhibits.map((e) => e.id).sort()).toEqual(captures.map((c) => c.id).sort())
+        expect(exhibits.map((e) => e.exhibitNumber).sort()).toEqual([1, 2])
+        expect(getExhibit(mhtmlCaptureId)?.caseId).toBe(caseId)
+
+        const imported = captures.find((c) => c.url === taggedCaptureUrl)!
+        expect(imported.id).not.toBe(mhtmlCaptureId)
+        expect(getTagsForCapture(imported.id)).toHaveLength(tagCount)
+        expect(await verifyCapture(imported.id)).toMatchObject({ status: 'verified' })
+
+        // The rename is in the id map that the signed import entry names by digest.
+        const caseDir = join(getStorageRoot(), newCaseId)
+        const idMap = JSON.parse(readFileSync(join(caseDir, 'import-id-map.json'), 'utf-8'))
+        expect(idMap.remapped[mhtmlCaptureId]).toBe(imported.id)
+        const manifest = readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8')
+        expect(readEntries(manifest).at(-1)).toMatchObject({
+          type: 'import',
+          idMapSha256: createHash('sha256').update(canonicalStringify(idMap)).digest('hex')
+        })
+      }
+    )
+
+    it('names no Capture of the second import in the Notes of the first', async () => {
+      createNote({
+        caseId,
+        title: 'Anchored',
+        anchor: JSON.stringify({ kind: 'capture', captureId: mhtmlCaptureId })
+      })
+      withoutExhibitRows(archivePath, { captureTags: [] })
+      deleteFromDatabaseView()
+      const laterPath = join(tempDir, 'after-deletion.birdbrain')
+      await exportCaseArchive(caseId, laterPath)
+      closeDatabase()
+      await initDatabase(':memory:')
+
+      const first = await importCaseArchive(laterPath)
+      const second = await importCaseArchive(archivePath)
+
+      const titled = (title: string) => listNotes(first.newCaseId).find((n) => n.title === title)!
+      const { captureId } = titled('Anchored').anchor!
+      expect(captureId).toBe(mhtmlCaptureId)
+      expect(getCapture(mhtmlCaptureId)).toBeUndefined()
+      expect(getExhibit(mhtmlCaptureId)?.caseId).toBe(first.newCaseId)
+      expect(referencesForNote(titled('Mentions').id)[0]).toMatchObject({
+        targetType: 'capture',
+        targetId: mhtmlCaptureId,
+        resolved: false
+      })
+      expect(
+        listExhibits(second.newCaseId)
+          .map((e) => e.id)
+          .sort()
+      ).toEqual(
+        listCaptures(second.newCaseId)
+          .map((c) => c.id)
+          .sort()
+      )
+    })
   })
 
   // Acceptance audit on #1877: a release at schema v40 inserts a note's link under the key v41
@@ -2060,8 +2191,8 @@ describe('caseArchive import', () => {
     })
   })
 
-  // A Capture whose id another Case holds in `exhibits` gets no row there of its own, which a
-  // Capture moved between Cases in Settings > Database leads to.
+  // The Capture's id is free among Captures and taken among Exhibits, so the import gives the
+  // Capture a new one.
   it('restores the layer and pin of a Capture whose Exhibit row another Case holds', async () => {
     const exhibit = getDb().prepare('SELECT * FROM exhibits WHERE id = ?').get(mhtmlCaptureId)
     deleteCase(caseId)
@@ -2081,7 +2212,8 @@ describe('caseArchive import', () => {
     const { newCaseId } = await importCaseArchive(archivePath)
 
     const capture = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
-    expect(capture.id).toBe(mhtmlCaptureId)
+    expect(capture.id).not.toBe(mhtmlCaptureId)
+    expect(getExhibit(capture.id)?.caseId).toBe(newCaseId)
     expect(getAnnotations(capture.id)).toMatchObject({
       annotations: { imageWidth: 100 },
       pins: [{ body: 'Pin body' }]
@@ -2381,17 +2513,27 @@ describe('caseArchive import', () => {
     expect(last.verificationResult.overallValid).toBe(false)
   })
 
-  // Most of these derive a key two or three times, at about ten seconds each under coverage.
+  // A key derivation takes ten to twenty seconds on a CI runner under coverage. The tests share what
+  // `lock` made, so that none of them derives a key more than twice.
   describe('an archive encrypted with a passphrase (#418)', { timeout: 60_000 }, () => {
     const PASSPHRASE = '  brass anchor  tidal maple '
     const HEADER_PROBLEM = 'The passphrase is wrong, or the file is damaged.'
     const CONTENTS_PROBLEM = 'The passphrase is right, but the file is damaged.'
     let lockedPath: string
+    const made: Partial<Record<'whole' | 'tampered', { plain: Buffer; locked: Buffer }>> = {}
 
-    // Named as an ordinary archive on purpose: only the first bytes say what a file is.
-    const lock = async (): Promise<void> => {
+    // Writes a locked archive, and the archive inside it at `archivePath`. Each kind is locked once,
+    // for the first test that asks. Named as an ordinary archive on purpose: only the first bytes
+    // say what a file is.
+    const lock = async (kind: 'whole' | 'tampered' = 'whole'): Promise<void> => {
+      if (!made[kind]) {
+        if (kind === 'tampered') tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
+        const plain = readFileSync(archivePath)
+        made[kind] = { plain, locked: await encryptArchive(plain, PASSPHRASE) }
+      }
       lockedPath = join(tempDir, 'locked.birdbrain')
-      writeFileSync(lockedPath, await encryptArchive(readFileSync(archivePath), PASSPHRASE))
+      writeFileSync(lockedPath, made[kind].locked)
+      writeFileSync(archivePath, made[kind].plain)
     }
     const flipLastByte = (path: string): void => {
       const bytes = readFileSync(path)
@@ -2430,26 +2572,25 @@ describe('caseArchive import', () => {
       })
     })
 
-    it.each([
+    describe.each([
       ['a wrong passphrase', PASSPHRASE.trim(), false, 'passphrase-or-header', HEADER_PROBLEM],
       ['its last byte changed', PASSPHRASE, true, 'contents', CONTENTS_PROBLEM]
-    ])(
-      'imports nothing with %s, tamper override or not',
-      async (_, passphrase, damaged, problem, message) => {
+    ])('with %s', (_, passphrase, damaged, problem, message) => {
+      it.each([
+        ['inspects nothing', () => inspectEncryptedCaseArchive(lockedPath, passphrase)],
+        [
+          'imports nothing, even with the tamper override',
+          () => importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
+        ]
+      ])('%s', async (_what, attempt) => {
         await lock()
         if (damaged) flipLastByte(lockedPath)
         const before = { dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }
 
-        await expect(inspectEncryptedCaseArchive(lockedPath, passphrase)).rejects.toMatchObject({
-          problem,
-          message
-        })
-        await expect(
-          importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
-        ).rejects.toMatchObject({ problem, message })
+        await expect(attempt()).rejects.toMatchObject({ problem, message })
         expect({ dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }).toEqual(before)
-      }
-    )
+      })
+    })
 
     it('imports from one read and one decryption, and writes no decrypted copy', async () => {
       await lock()
@@ -2505,12 +2646,15 @@ describe('caseArchive import', () => {
       expect(steps.join()).not.toContain(PASSPHRASE.trim())
     })
 
-    it('blocks a tampered archive inside it unless overridden, and records the override', async () => {
-      tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
-      await lock()
+    it('blocks a tampered archive inside it', async () => {
+      await lock('tampered')
       await expect(importCaseArchive(lockedPath, { passphrase: PASSPHRASE })).rejects.toThrow(
         /failed verification/i
       )
+    })
+
+    it('imports a tampered archive inside it when overridden, and records the override', async () => {
+      await lock('tampered')
       const { newCaseId } = await importCaseArchive(lockedPath, {
         passphrase: PASSPHRASE,
         overrideTamper: true
@@ -2800,7 +2944,7 @@ describe('caseArchive Derived Files (#1813)', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
 
@@ -3628,7 +3772,7 @@ describe("an import's id map holds only its own renames", () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
   })
@@ -4479,7 +4623,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
   })

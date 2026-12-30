@@ -103,6 +103,7 @@ import {
   windowBackgroundColor
 } from '@main/windowChrome'
 import { initInstallationId, getInstallationId } from '@main/services/installationId'
+import { createOsKeyStore } from '@main/services/osKeyStore'
 import { initSigningKey, SigningKeyUnacknowledgedError } from '@main/services/signingKey'
 import { initServerToken } from '@main/services/serverToken'
 import {
@@ -195,6 +196,9 @@ const extractionProcess = createExtractionProcess({ entryPath: join(__dirname, '
 const mhtmlPartsProcess = createMhtmlPartsProcess({ entryPath: join(__dirname, 'mhtmlParts.js') })
 // The PDF tab's reads (#1190), each in a process of its own; those running stop on quit.
 const pdfReader = createPdfReader({ entryPath: join(__dirname, 'pdfReader.js') })
+// The same for its earlier versions and packed files (#1191), in a queue of their own: a slow one
+// holds up neither the text of the next PDF nor a commit, which waits for the reading above.
+const pdfHistoryReader = createPdfReader({ entryPath: join(__dirname, 'pdfReader.js') })
 // The EXIF reads of the Properties tab (#47), each in a process of its own; those running stop on
 // quit.
 const exifReader = createExifReader({ entryPath: join(__dirname, 'exifReader.js') })
@@ -1022,8 +1026,17 @@ if (!gotSingleInstanceLock) {
       // not statically import it (see the note at the top of that file: it is
       // loaded by tests/setup/signing-key.ts for every unit test, before a
       // test file's own electron mock is established).
-      initSigningKey(userDataPath, {
-        logEvent: (code) => logger.warn('signingKey', code)
+      //
+      // Awaited: everything below that writes a Manifest Entry signs it.
+      const osKeyStore = createOsKeyStore(safeStorage, process.platform)
+      await initSigningKey(userDataPath, {
+        keyStore: osKeyStore,
+        logEvent: (code) => {
+          // Information only: the store can ask at every start, a warning shows a message in the
+          // window, and the operator has no action to take.
+          if (code === 'signingKey.re_encrypt_suggested') logger.info('signingKey', code)
+          else logger.warn('signingKey', code)
+        }
       })
       initServerToken(userDataPath)
 
@@ -1251,7 +1264,7 @@ if (!gotSingleInstanceLock) {
             ? () =>
                 startIrohTransport({
                   userDataDir: userDataPath,
-                  cipher: safeStorage,
+                  keyStore: osKeyStore,
                   relayUrl: getSettings().sharingRelayUrl
                 })
             : () =>
@@ -1287,6 +1300,7 @@ if (!gotSingleInstanceLock) {
         sharingService,
         mhtmlParts: mhtmlPartsProcess,
         pdfReader,
+        pdfHistoryReader,
         exifReader,
         enqueueExhibitTimestamp: (exhibitId) => timestampWorker.enqueueExhibit(exhibitId),
         onOperatorNameSet: () =>
@@ -1451,6 +1465,7 @@ if (!gotSingleInstanceLock) {
     extractionProcess.dispose()
     mhtmlPartsProcess.dispose()
     pdfReader.dispose()
+    pdfHistoryReader.dispose()
     exifReader.dispose()
     // Started, not awaited: the transport's close is native work Electron
     // would not wait for, and the steps below must still run.

@@ -1688,6 +1688,38 @@ describe('StartDialog (S2)', () => {
     await waitFor(() => expect(useAppStore.getState().startDialogCaseId).toBeNull())
   })
 
+  // Main reports no launch while a refused browser's profile is still being removed.
+  it('stays at the step a refused launch reached until the launch fails', async () => {
+    let fail: (error: unknown) => void = () => {}
+    const { client } = mount({
+      launch: () =>
+        new Promise((_, reject) => {
+          fail = reject
+        })
+    })
+    open()
+    const body = await dialog()
+    await within(body).findByRole('option', { name: 'Brave' })
+    fireEvent.click(launchButton('Launch'))
+    const checks = await within(body).findByRole('list', { name: 'Launch checks' })
+    const report = (status: LaunchedBrowserStatus): Promise<void> =>
+      act(async () => {
+        client.setQueryData(queryKeys.launchedBrowserStatus, status)
+        // The query notifies its readers on a later tick.
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+    await report({ state: 'starting', browser: SUMMARY, step: 'browser' })
+    const reached = checks.textContent
+    expect(reached).toContain('✓Proxy · Harbor relay is reachable')
+    await report({ state: 'none' })
+    expect(checks.textContent).toBe(reached)
+
+    act(() => fail(new Error('Google Chrome could not start.')))
+    await waitFor(() =>
+      expect(within(body).queryByRole('list', { name: 'Launch checks' })).toBeNull()
+    )
+  })
+
   it('cancels the launch, and closes once main reports it cancelled', async () => {
     let fail: (error: unknown) => void = () => {}
     const { cancelLaunch } = mount({

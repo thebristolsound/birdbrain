@@ -2974,6 +2974,26 @@ describe('ipcHandlers — a saved copy of an Exhibit (#1194)', () => {
   })
 })
 
+describe('ipcHandlers — a saved CSV of Selector matches', () => {
+  it('can be revealed and never opened', async () => {
+    const target = join(userDataPath, 'matches.csv')
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+    expect(expectOk(await invoke(IPC_CHANNELS.SELECTORS_EXPORT_MATCHES, caseId))).toEqual({
+      exported: true,
+      path: target
+    })
+
+    expectOk(await invoke(IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER, target))
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(target)
+    expect(await invoke(IPC_CHANNELS.SHELL_OPEN_PATH, target)).toEqual({
+      ok: false,
+      error: 'Path not permitted',
+      code: 'FORBIDDEN_PATH'
+    })
+    expect(openPath).not.toHaveBeenCalled()
+  })
+})
+
 describe('ipcHandlers — case archive', () => {
   it('writes a file on the export happy path and reports canceled on dialog dismissal', async () => {
     const canceled = expectOk<{ canceled: boolean; filePath?: string }>(

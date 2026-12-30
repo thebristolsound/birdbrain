@@ -74,7 +74,7 @@ import {
   encryptArchive,
   isEncryptedArchive
 } from '@main/services/archiveEncryption'
-import { createStoredZip } from '@main/services/zip'
+import { createStoredZip, storedZipSize } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import {
   canonicalStringify,
@@ -353,6 +353,12 @@ const DERIVED_FILES_PREFIX = 'files/derived/'
 // (#1017), outside `files/`, which an older import would stage as a Capture.
 const ID_MAPS_PREFIX = `${IMPORT_ID_MAPS_DIRECTORY}/`
 
+// A Case Archive is written, read back and encrypted as one Buffer, so it stops far below the 4 GiB
+// a zip can hold. Node writes and reads at most 2^31 - 1 bytes at once, and Electron refuses the
+// Buffer an encryption or a decryption returns above 2^31 - 2^21. Encrypting adds about half a
+// mebibyte at this size, so an archive within this limit fits both ways, with a passphrase or not.
+const MAX_ARCHIVE_BYTES = 2 ** 31 - 2 ** 22
+
 function fileExt(path: string): string {
   return splitArtifactFilename(path.split('/').pop() ?? path).ext
 }
@@ -498,6 +504,13 @@ export async function exportCaseArchive(
   }
 
   entries.unshift({ name: 'package.json', data: JSON.stringify(header, null, 2) })
+
+  if (storedZipSize(entries) > MAX_ARCHIVE_BYTES) {
+    throw new Error(
+      'This Case is too large for a Case Archive, which can hold up to 2 GB. ' +
+        'Select the captures you need and export them as an Evidence Package instead.'
+    )
+  }
 
   let encrypted: Buffer | undefined
   if (passphrase !== undefined) {
@@ -1202,8 +1215,14 @@ export async function importCaseArchive(
   // the pins, where hasRowWithId reads both pin tables: an earlier archive can carry a pin whose id
   // is free among pins and taken in `notes`, by the Note that outlived the pin in another Case. The
   // one map then moves the pin and its Note together.
-  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] =>
-    table === 'notes' || isPinTable(table) ? ['notes', 'annotation_pins'] : [table]
+  // A Capture and its Exhibit keep one id too. An archive from before schema 6 carries no Exhibits,
+  // so a Capture's id is looked for among the Exhibits here as well: Settings > Database deletes a
+  // Capture's row and leaves its Exhibit. A Capture that kept such an id would have no Exhibit in
+  // its own Case, because another Case holds the one of that id.
+  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] => {
+    if (table === 'notes' || isPinTable(table)) return ['notes', 'annotation_pins']
+    return table === 'captures' ? ['captures', 'exhibits'] : [table]
+  }
   for (const table of ID_PROBE_TABLES) {
     for (const row of tableRows[table]) {
       const oldId = row.id as string | undefined

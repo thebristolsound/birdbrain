@@ -128,7 +128,7 @@ export function TopBar() {
       {/* The z-index lifts the results dropdown above sticky headers in the page below. */}
       {activeCaseId && (
         <div className="relative z-50 flex min-w-32 flex-[0_1_400px]">
-          <SearchBar caseId={activeCaseId} />
+          <SearchBar key={activeCaseId} caseId={activeCaseId} />
         </div>
       )}
       {activeCaseId && <PinNoteSearch key={activeCaseId} caseId={activeCaseId} />}

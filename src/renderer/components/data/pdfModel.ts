@@ -1,8 +1,15 @@
 import type { StoredPdfResult } from '@shared/ipc'
 import { countText } from '@renderer/components/data/mhtmlPartsModel'
-import type { PdfReading } from '../../../packages/pdf-document/types'
+import type {
+  PdfFiles,
+  PdfReading,
+  PdfText,
+  PdfUnopened,
+  PdfVersion,
+  PdfVersions
+} from '../../../packages/pdf-document/types'
 
-// The words of the Data screen's PDF tab (#1190). The text and metadata are read from the stored
+// The words of the Data screen's PDF tab (#1190, #1191). The text and metadata are read from the stored
 // file for this showing, so nothing here says that either is stored, signed or verified.
 
 export const PDF_TAB_HINT = 'read when shown'
@@ -32,7 +39,7 @@ export function refusalSentence(refusal: Exclude<StoredPdfResult, PdfReading>): 
   }
 }
 
-function pageLimit({ pageCount, pages, lastPageCut }: PdfReading): string | null {
+function pageLimit({ pageCount, pages, lastPageCut }: PdfText): string | null {
   const read = countText(pages.length)
   const total = countText(pageCount)
   if (lastPageCut) {
@@ -55,9 +62,9 @@ export const TEXT_SCOPE =
   'included. Damage in the file, or a font that does not say correctly which letters it shows, ' +
   'can remove or change text without a notice here.'
 
-/** What the reading leaves out, a few sentences for each cause. */
-export function readingNotices(reading: PdfReading): string[] {
-  const { missingCharacterMaps, repaired, incompletePages, pages, metadata } = reading
+/** What a text leaves out, a few sentences for each cause. */
+export function textNotices(reading: PdfText): string[] {
+  const { missingCharacterMaps, repaired, incompletePages, pages } = reading
   const notices: string[] = []
   if (repaired) {
     notices.push(
@@ -87,6 +94,13 @@ export function readingNotices(reading: PdfReading): string[] {
   }
   const limit = pageLimit(reading)
   if (limit) notices.push(limit)
+  return notices
+}
+
+/** What the text and the metadata of a reading leave out. */
+export function readingNotices(reading: PdfReading): string[] {
+  const { metadata } = reading
+  const notices = textNotices(reading)
   if (metadata?.cut) {
     notices.push('The metadata is longer than this tab reads. The rest is left out.')
   }
@@ -106,7 +120,7 @@ export function readingNotices(reading: PdfReading): string[] {
 }
 
 /** Whether every page was read, with no loss reported, and none holds text, as in a scan. */
-export function hasNoText(reading: PdfReading): boolean {
+export function hasNoText(reading: PdfText): boolean {
   const { pageCount, pages, missingCharacterMaps, repaired, incompletePages } = reading
   return (
     missingCharacterMaps.length === 0 &&
@@ -117,9 +131,15 @@ export function hasNoText(reading: PdfReading): boolean {
   )
 }
 
+// Said of every PDF that was read, since without it a reader could take it that none is there.
+const NOT_LOOKED_FOR: [label: string, value: string] = [
+  'Scripts and actions',
+  'Birdbrain did not look for any.'
+]
+
 /** The facts the reader worked out, with a row for a feature only when the file has it. */
 export function factRows({ facts, pageCount }: PdfReading): [label: string, value: string][] {
-  if (facts === null) return []
+  if (facts === null) return [NOT_LOOKED_FOR]
   const { pdfVersion, encryption, linearized, form, xfa, portfolio, signatures } = facts
   const rows: [string, string | null | false][] = [
     ['PDF version', pdfVersion ?? 'Not stated'],
@@ -127,9 +147,128 @@ export function factRows({ facts, pageCount }: PdfReading): [label: string, valu
     ['Encryption', encryption === null ? 'None' : `${encryption}. It opened without a password.`],
     ['Form fields', form && 'Yes. Values filled in are not in the text.'],
     ['XFA form', xfa && 'Yes. Its contents are not read.'],
-    ['Portfolio', portfolio && 'Yes. The files inside it are not read.'],
+    ['Portfolio', portfolio && 'Yes. See "Files inside" for what was found.'],
     ['Signatures', signatures && 'The file is marked as signed. Birdbrain checks none here.'],
-    ['Linearized', linearized && 'Yes']
+    ['Linearized', linearized && 'Yes'],
+    NOT_LOOKED_FOR
   ]
   return rows.filter((row): row is [string, string] => Boolean(row[1]))
 }
+
+const versionCount = (count: number): string =>
+  `${countText(count)} earlier saved ${count === 1 ? 'version' : 'versions'}`
+
+/** What was found of a PDF's earlier versions. It says neither that a PDF is unchanged nor why one changed. */
+export function versionsSummary({ found, record }: PdfVersions): string {
+  if (found > 0) {
+    return (
+      `This file still holds ${versionCount(found)}. Signing a PDF or filling in a form usually ` +
+      'adds one. An earlier version can hold text that was removed later.'
+    )
+  }
+  if (record === 'broken') {
+    return (
+      "A part of the file's own record of its saves is missing or damaged, so Birdbrain cannot say " +
+      'whether the file holds another version.'
+    )
+  }
+  return (
+    'No earlier version was found in this file. That does not show that the PDF never changed: ' +
+    'a program that rewrites the whole file leaves no earlier version in it.'
+  )
+}
+
+/** Why there may be more versions than are listed. */
+export function versionsNotices({ found, versions, stopped, record }: PdfVersions): string[] {
+  const notices: string[] = []
+  if (found > 0 && record === 'broken') {
+    notices.push(
+      "A part of the file's own record of its saves is missing or damaged, so there may be " +
+        'versions that are not counted here.'
+    )
+  }
+  if (record === 'limit') {
+    notices.push(
+      'The file records more saves than this tab follows, so there may be earlier versions that ' +
+        'are not counted here.'
+    )
+  }
+  if (stopped !== null) {
+    const why = {
+      count: 'This tab reads no more versions than are listed',
+      text: 'The text of the versions is longer than this tab reads',
+      time: 'Reading the versions took too long'
+    }[stopped]
+    const listed =
+      versions.length === 0
+        ? 'none is listed'
+        : `only the latest ${countText(versions.length)} of ${countText(found)} earlier versions ` +
+          `${versions.length === 1 ? 'is' : 'are'} listed`
+    notices.push(`${why}, so ${listed}.`)
+  }
+  return notices
+}
+
+/** A version's place among those found, the file as it is now being the last. */
+export function versionName(number: number, { found }: PdfVersions): string {
+  return `Version ${countText(number)} of ${countText(found + 1)}`
+}
+
+export const versionSpan = ({ size }: PdfVersion): string =>
+  `The first ${countText(size)} bytes of the file`
+
+/** Said over the text of an earlier version. */
+export function versionScope(version: PdfVersion, versions: PdfVersions): string {
+  return (
+    `${versionName(version.number, versions)}, an earlier one: ` +
+    `the first ${countText(version.size)} bytes of this file, read as a PDF of their own. ` +
+    'The properties and facts beside it are those of the latest version.'
+  )
+}
+
+export function unopenedVersion({ status }: PdfUnopened): string {
+  return status === 'password'
+    ? 'This version opens only with a password, so its text was not read.'
+    : 'Birdbrain could not open this version as a PDF, so its text was not read.'
+}
+
+/** Where Birdbrain looked for files. */
+export const FILES_SCOPE =
+  "Birdbrain looks in the PDF's list of attachments and in the file comments on its pages, as last " +
+  'saved. A PDF can hold files elsewhere, or list two files under the same key, which show here as ' +
+  'one. So this list can be short.'
+
+/** Said over the files found: what their sizes and hashes are, and what was not done. */
+export const FILES_MEASURED =
+  'Each size and SHA-256 is of an unpacked file, computed now. When the PDF lists two files under ' +
+  'the same key, they can be those of the one whose name is not shown. Damage in the PDF can change ' +
+  'them too. Either can happen without a notice. Birdbrain stores and opens none of the files.'
+
+/** Why the list of files may lack one, or a file its size and hash. */
+export function filesNotices({ files, cut, pagesLeftOut, damaged, stopped }: PdfFiles): string[] {
+  const notices: string[] = []
+  if (damaged) {
+    notices.push('The reader met damage while it looked for files, so one may be missing here.')
+  }
+  if (cut) notices.push(`Only the first ${countText(files.length)} files are listed.`)
+  else if (pagesLeftOut) {
+    notices.push('Not every page was looked at for file comments, so a file may be missing here.')
+  }
+  if (stopped === 'size') {
+    notices.push(
+      'The files unpacked come to more bytes than this tab unpacks, so the rest were not unpacked.'
+    )
+  }
+  if (stopped === 'time') {
+    notices.push('Unpacking the files took too long, so the rest were not unpacked.')
+  }
+  return notices
+}
+
+export const FILE_WITHOUT_CONTENT = {
+  unreadable: 'Its content could not be read. It may be missing, damaged, or too large to unpack.',
+  'not-reached': 'Not unpacked, so its size and SHA-256 are not known.'
+} as const
+
+export const FILE_DAMAGED =
+  'The reader met damage when it unpacked this file, so its size and SHA-256 may be wrong.'

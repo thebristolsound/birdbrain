@@ -1222,6 +1222,18 @@ describe("report.html on a launched Capture's Persona", () => {
       expect(html).not.toContain('launched browser')
     })
 
+    it('prints the same row in a report exported on its own', () => {
+      const facts = resolveCaptureEngineFacts(
+        signedEntries([engineCaptureEntry(engineFields(BACKGROUND), 7)]),
+        true
+      )
+      const html = buildHtmlReport(
+        reportData([capture({ method: 'background' })], { captureEngineByCaptureId: facts }),
+        { ...OPTIONS, format: 'html' }
+      )
+      expect(html).toContain(`${row('Method', 'background')}${BACKGROUND_ROW}`)
+    })
+
     it('escapes the label', () => {
       const fields = engineFields({ ...BACKGROUND, personaLabel: 'Desk <b>&"' })
       expect(reportOf([engineCaptureEntry(fields, 7)])).toContain(

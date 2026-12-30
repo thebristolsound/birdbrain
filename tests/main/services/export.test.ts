@@ -3809,7 +3809,10 @@ describe('export', () => {
         expect.objectContaining({ id: second.capture.id, trustedTime: 'rfc3161' }),
         expect.objectContaining({ id: third.capture.id, trustedTime: 'pending' })
       ])
-      expect(JSON.stringify(evidence)).not.toMatch(/limit/i)
+      // Checked by key and by sentence: a certificate the index lists can name a "Limited" company.
+      const index = JSON.stringify(evidence)
+      expect(index.match(/"[^"]*limit[^"]*":/gi)).toBeNull()
+      expect(index).not.toContain('was signed no earlier than')
     })
 
     it('counts the token of a Capture deleted since, and of one left out of the export', async () => {

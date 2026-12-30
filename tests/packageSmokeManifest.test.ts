@@ -145,6 +145,26 @@ describe('unpacking the Evidence Package for the verifier', () => {
     expect(unpack(zip)).toThrow(`the zip directory of ${zipPath()} lacks entry 3 of 3`)
   })
 
+  it('fails when the directory lists more files than it states', () => {
+    const zip = twoFiles()
+    zip.writeUInt16LE(1, zip.length - DIRECTORY_END_SIZE + 10)
+    expect(unpack(zip)).toThrow(
+      `the zip directory of ${zipPath()} holds more than the 1 files it states`
+    )
+  })
+
+  it.each([
+    ['checksum', 14],
+    ['size', 18],
+    ['name', 30]
+  ])('fails when the %s in front of a file is not the one in the directory', (_field, at) => {
+    const zip = twoFiles()
+    zip.writeUInt8(zip.readUInt8(at) ^ 1, at)
+    expect(unpack(zip)).toThrow(
+      `manifest.jsonl in ${zipPath()} does not match its entry in the zip directory`
+    )
+  })
+
   it('fails when a file the directory lists is not where it says', () => {
     const zip = twoFiles()
     const LOCAL_HEADER_OFFSET = 42

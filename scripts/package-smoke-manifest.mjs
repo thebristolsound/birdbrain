@@ -92,20 +92,36 @@ export function unpackPackage(zipPath, dir) {
       throw new Error(`the zip directory of ${zipPath} lacks entry ${file} of ${count}`)
     }
     const nameEnd = at + 46 + zip.readUInt16LE(at + 28)
-    const name = zip.toString('utf8', at + 46, nameEnd)
-    if (zip.readUInt16LE(at + 10) !== 0) throw new Error(`${name} in ${zipPath} is compressed`)
+    const nameBytes = zip.subarray(at + 46, nameEnd)
+    const name = nameBytes.toString('utf8')
+    const size = zip.readUInt32LE(at + 20)
+    if (zip.readUInt16LE(at + 10) !== 0 || zip.readUInt32LE(at + 24) !== size) {
+      throw new Error(`${name} in ${zipPath} is compressed`)
+    }
     const header = zip.readUInt32LE(at + 42)
     if (!holds(LOCAL_FILE_HEADER, header, 30)) {
       throw new Error(`${name} is in the directory of ${zipPath} but not in the zip`)
     }
-    const start = header + 30 + zip.readUInt16LE(header + 26) + zip.readUInt16LE(header + 28)
-    const bytes = zip.subarray(start, start + zip.readUInt32LE(at + 20))
+    // Both records hold the same 26 bytes, from the version needed to the length of the extra
+    // field, and the name. unzip tools compare them too.
+    const start = header + 30 + nameBytes.length
+    if (
+      !zip.subarray(header + 4, header + 30).equals(zip.subarray(at + 6, at + 32)) ||
+      !zip.subarray(header + 30, start).equals(nameBytes)
+    ) {
+      throw new Error(`${name} in ${zipPath} does not match its entry in the zip directory`)
+    }
+    const extra = zip.readUInt16LE(at + 30)
+    const bytes = zip.subarray(start + extra, start + extra + size)
     if (crc32(bytes) !== zip.readUInt32LE(at + 16)) {
       throw new Error(`${name} in ${zipPath} does not match its checksum`)
     }
     const path = join(dir, name)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, bytes)
-    at = nameEnd + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32)
+    at = nameEnd + extra + zip.readUInt16LE(at + 32)
+  }
+  if (at !== end) {
+    throw new Error(`the zip directory of ${zipPath} holds more than the ${count} files it states`)
   }
 }

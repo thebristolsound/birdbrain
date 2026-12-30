@@ -1348,7 +1348,6 @@ describe('caseArchive import', () => {
     expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
   })
 
-  // #1069. Back-dated, so a match the import stamped with its own time would show.
   // The record stays on this computer (#1136): an archive holds no key or value for it.
   it('carries nothing about a rescan the Operator started', async () => {
     const [selector] = listSelectors(caseId)
@@ -1372,6 +1371,7 @@ describe('caseArchive import', () => {
     expect(getLatestSelectorRescan(listSelectors(newCaseId)[0].id)).toBeNull()
   })
 
+  // #1069. Back-dated, so a match the import stamped with its own time would show.
   describe('selector match provenance', () => {
     const FOUND_AT = '2026-04-06T09:30:00.000Z'
     let withMatch: string

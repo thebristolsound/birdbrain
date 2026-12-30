@@ -7,6 +7,7 @@ import type { Capture, SelectorOrigin, SelectorRescan } from '@shared/types'
 import type { SelectorRematchedEvent } from '@shared/ipc'
 import { SignalDetailRail } from '@renderer/components/signals/SignalDetailRail'
 import type { Signal } from '@renderer/components/signals/signalsModel'
+import { formatCaptureTimestampFull } from '@renderer/lib/formatRelativeTime'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { exportIconSelector } from './exportIcon'
@@ -544,6 +545,7 @@ describe('SignalDetailRail record of the last rescan (#1136)', () => {
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
   const line = () => screen.queryByTestId('signal-last-rescan')?.textContent
   const shows = (text: string) => waitFor(() => expect(line()).toBe(text))
+  const lineTitle = () => screen.getByTestId('signal-last-rescan').title
 
   const finished = (
     counts: [checked: number, skipped: number, found: number],
@@ -565,9 +567,11 @@ describe('SignalDetailRail record of the last rescan (#1136)', () => {
     [[1, 0, 1], 'Last rescan 5 minutes ago: 1 capture checked, 1 new match.'],
     [[0, 0, 0], 'Last rescan 5 minutes ago: 0 captures checked, none new.']
   ])('says what a finished rescan checked and found: %j', async (counts, text) => {
-    latestRescan.mockResolvedValue(finished(counts))
+    const endedAt = minutesAgo(5)
+    latestRescan.mockResolvedValue(finished(counts, endedAt))
     renderRail(selectorSignal)
     await shows(text)
+    expect(lineTitle()).toBe(formatCaptureTimestampFull(endedAt))
     expect(latestRescan).toHaveBeenCalledWith('s1')
   })
 
@@ -575,6 +579,7 @@ describe('SignalDetailRail record of the last rescan (#1136)', () => {
     latestRescan.mockResolvedValue(unfinished)
     renderRail(selectorSignal)
     await shows('Last rescan started 9 minutes ago, not finished.')
+    expect(lineTitle()).toBe(formatCaptureTimestampFull(unfinished.startedAt))
   })
 
   it('shows no line for a selector never rescanned', async () => {
@@ -636,7 +641,7 @@ describe('SignalDetailRail record of the last rescan (#1136)', () => {
     await shows('Last rescan started 9 minutes ago, not finished.')
   })
 
-  it('does not carry one selector’s record to another, or to an edited pattern', async () => {
+  it('does not carry one selector’s record to another, or to an edited pattern or mode', async () => {
     latestRescan.mockImplementation(async (id) => (id === 's1' ? finished([12, 0, 0]) : null))
     const { rerenderWith } = renderRail(selectorSignal)
     await shows('Last rescan 5 minutes ago: 12 captures checked, none new.')
@@ -648,6 +653,11 @@ describe('SignalDetailRail record of the last rescan (#1136)', () => {
     rerenderWith({ ...selectorSignal, sub: 'acme ltd' })
     expect(line()).toBeUndefined()
     await waitFor(() => expect(latestRescan).toHaveBeenCalledTimes(3))
+    expect(line()).toBeUndefined()
+
+    rerenderWith({ ...selectorSignal, isRegex: true })
+    expect(line()).toBeUndefined()
+    await waitFor(() => expect(latestRescan).toHaveBeenCalledTimes(4))
     expect(line()).toBeUndefined()
   })
 })

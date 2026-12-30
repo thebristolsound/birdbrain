@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { Search, StickyNote } from 'lucide-react'
 import type { FieldHit } from '@shared/types'
 import { fieldLabel } from '@shared/searchFields'
@@ -44,9 +44,12 @@ function groupByField(hits: FieldHit[]): Array<[string, FieldHit[]]> {
 }
 
 // Permanently expanded case-wide search, centered in the top bar. Ctrl+F
-// focuses it; Ctrl+K stays on the command palette (case switcher).
+// focuses it; Ctrl+K stays on the command palette (case switcher). TopBar keys it by
+// Case, so a query does not follow the Operator to another one.
 export function SearchBar({ caseId }: SearchBarProps) {
   const [query, setQuery] = useState('')
+  // Apart from the query, so the results can close and leave the text to come back to.
+  const [open, setOpen] = useState(false)
   // True between a keystroke and the debounced search it schedules, so the
   // empty state never flashes for a query that has not been sent yet.
   const [pending, setPending] = useState(false)
@@ -56,13 +59,31 @@ export function SearchBar({ caseId }: SearchBarProps) {
   const selectCapture = useAppStore((s) => s.selectCapture)
   const setViewerHit = useAppStore((s) => s.setViewerHit)
   const setActiveViewerTab = useAppStore((s) => s.setActiveViewerTab)
+  const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const [shownAt, setShownAt] = useState(pathname)
+  if (pathname !== shownAt) {
+    setShownAt(pathname)
+    setOpen(false)
+  }
 
   useEffect(() => {
     return () => {
       if (timeoutRef.current) clearTimeout(timeoutRef.current)
+      setSearchQuery('')
     }
+  }, [setSearchQuery])
+
+  // On the way down, so a control that keeps its presses to itself closes the results too.
+  useEffect(() => {
+    const onPress = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+    }
+    window.addEventListener('pointerdown', onPress, true)
+    return () => window.removeEventListener('pointerdown', onPress, true)
   }, [])
 
   useEffect(() => {
@@ -74,6 +95,8 @@ export function SearchBar({ caseId }: SearchBarProps) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         inputRef.current?.focus()
+        // The field may have the caret already, and then no focus event opens the results.
+        setOpen(true)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -81,6 +104,7 @@ export function SearchBar({ caseId }: SearchBarProps) {
   }, [])
 
   const handleChange = (value: string) => {
+    setOpen(true)
     setQuery(value)
     setSearchQuery(value)
     setPending(true)
@@ -98,6 +122,7 @@ export function SearchBar({ caseId }: SearchBarProps) {
     if (!request) return
     useAppStore.getState().takeCaseSearchRequest()
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    setOpen(true)
     setQuery(request.query)
     setSearchQuery(request.query)
     setPending(false)
@@ -108,6 +133,7 @@ export function SearchBar({ caseId }: SearchBarProps) {
   const handleClose = () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     setPending(false)
+    setOpen(false)
     setQuery('')
     setSearchQuery('')
     clear()
@@ -129,7 +155,15 @@ export function SearchBar({ caseId }: SearchBarProps) {
   }
 
   return (
-    <div data-testid="global-search" className="@container/search relative w-full">
+    <div
+      ref={rootRef}
+      data-testid="global-search"
+      // Focus that goes to no other element, such as when the window loses it, keeps them open.
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false)
+      }}
+      className="@container/search relative w-full"
+    >
       <div className="flex items-center gap-2 rounded-lg border border-input bg-card px-2.5 py-1 focus-within:border-accent/40 focus-within:ring-2 focus-within:ring-accent/25">
         <Search className="h-3.5 w-3.5 shrink-0 text-text-muted" />
         <input
@@ -139,6 +173,8 @@ export function SearchBar({ caseId }: SearchBarProps) {
           aria-label="Search case captures"
           value={query}
           onChange={(e) => handleChange(e.target.value)}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
           onKeyDown={(e) => e.key === 'Escape' && handleClose()}
           className="min-w-0 flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-faint outline-none"
           placeholder="Search this case…"
@@ -159,7 +195,7 @@ export function SearchBar({ caseId }: SearchBarProps) {
       </div>
 
       {/* Results dropdown */}
-      {query.trim() && (
+      {open && query.trim() && (
         <div
           data-testid="global-search-results"
           className="absolute left-0 right-0 top-full z-50 mt-1 min-w-[400px] max-h-64 overflow-y-auto rounded border border-border-strong bg-elevated shadow-lg"

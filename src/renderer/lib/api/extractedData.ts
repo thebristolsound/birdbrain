@@ -1,4 +1,4 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
@@ -41,21 +41,23 @@ export const extractedDataSearchQueryOptions = (caseId: string, query: string) =
     enabled: !!caseId && query.trim().length > 0
   })
 
+// Every read of a Case's Extracted Data and of the fields extracted with it. The kind stands before
+// the Case in these keys, so no one prefix covers them.
+export function invalidateExtractedData(client: QueryClient, caseId: string): void {
+  client.invalidateQueries({ queryKey: ['extractedData', 'categories', caseId] })
+  client.invalidateQueries({ queryKey: ['extractedData', 'count', caseId] })
+  client.invalidateQueries({ queryKey: ['extractedData', 'subcategories', caseId] })
+  client.invalidateQueries({ queryKey: ['extractedData', 'items', caseId] })
+  client.invalidateQueries({ queryKey: ['extractedData', 'search', caseId] })
+  client.invalidateQueries({ queryKey: queryKeys.fieldSearchAll(caseId) })
+}
+
 export function useExtractedDataMutations(caseId: string) {
   const queryClient = useQueryClient()
 
-  const invalidateExtractedData = () => {
-    queryClient.invalidateQueries({ queryKey: ['extractedData', 'categories', caseId] })
-    queryClient.invalidateQueries({ queryKey: ['extractedData', 'count', caseId] })
-    queryClient.invalidateQueries({ queryKey: ['extractedData', 'subcategories', caseId] })
-    queryClient.invalidateQueries({ queryKey: ['extractedData', 'items', caseId] })
-    queryClient.invalidateQueries({ queryKey: ['extractedData', 'search', caseId] })
-    queryClient.invalidateQueries({ queryKey: ['search', 'fields', caseId] })
-  }
-
   const reprocess = useMutation({
     mutationFn: () => birdbrain.extractedData.reprocess(caseId),
-    onSuccess: invalidateExtractedData,
+    onSuccess: () => invalidateExtractedData(queryClient, caseId),
     meta: { action: 'reprocess extracted data' }
   })
 

@@ -448,6 +448,74 @@ describe('useCapturesMutations.duplicate', () => {
   })
 })
 
+// The database is right as soon as a delete or a copy returns, so a screen that still holds an older
+// read has to read again (#998, #1014).
+describe('the reads a delete or a copy of a Capture makes old', () => {
+  const readsOf = (caseId: string) => ({
+    captures: queryKeys.captures(caseId),
+    inventory: queryKeys.exhibitInventory(caseId),
+    manifest: queryKeys.manifestSnapshot(caseId),
+    matchCounts: queryKeys.selectorMatchCounts(caseId),
+    coverage: queryKeys.selectorCoverage(caseId),
+    captureMatrix: queryKeys.selectorCaptureMatrix(caseId),
+    matchingCaptures: queryKeys.selectorMatchingCaptures(caseId, ['s1']),
+    extractedCategories: queryKeys.extractedDataCategories(caseId),
+    extractedSubcategories: queryKeys.extractedDataSubcategories(caseId, 'links'),
+    extractedItems: queryKeys.extractedDataItems(caseId, 'links', 'internal'),
+    extractedCount: queryKeys.extractedDataCount(caseId),
+    extractedSearch: queryKeys.extractedDataSearch(caseId, 'ferry'),
+    search: queryKeys.search(caseId, 'ferry'),
+    fieldSearch: queryKeys.fieldSearch(caseId, 'ferry')
+  })
+  const everyRead = Object.keys(readsOf('c1'))
+
+  function setupSeeded() {
+    const client = new QueryClient()
+    for (const caseId of ['c1', 'c2'])
+      for (const key of Object.values(readsOf(caseId))) client.setQueryData<unknown>(key, 'seeded')
+    client.setQueryData<unknown>(queryKeys.recentActivity(10), 'seeded')
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children)
+    const { result } = renderHook(() => useCapturesMutations('c1'), { wrapper })
+    const old = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
+    const oldReads = (caseId: string) =>
+      Object.entries(readsOf(caseId))
+        .filter(([, key]) => old(key))
+        .map(([name]) => name)
+    return { result, oldReads, activityIsOld: () => old(queryKeys.recentActivity(10)) }
+  }
+
+  it.each(['remove', 'removeMany', 'duplicate'] as const)(
+    "%s marks every one of the Case's reads old, and no other Case's",
+    async (mutation) => {
+      api.captures.duplicate.mockResolvedValue({ status: 'duplicated' })
+      const { result, oldReads, activityIsOld } = setupSeeded()
+      expect(oldReads('c1')).toEqual([])
+
+      await act(async () => {
+        if (mutation === 'removeMany') await result.current.removeMany.mutateAsync(['cap1'])
+        else await result.current[mutation].mutateAsync('cap1')
+      })
+
+      expect(oldReads('c1')).toEqual(everyRead)
+      expect(oldReads('c2')).toEqual([])
+      expect(activityIsOld()).toBe(true)
+    }
+  )
+
+  it('a refused copy marks none of them old', async () => {
+    api.captures.duplicate.mockResolvedValue({ status: 'rejected', reason: 'not_found' })
+    const { result, oldReads, activityIsOld } = setupSeeded()
+
+    await act(async () => {
+      await result.current.duplicate.mutateAsync('cap1')
+    })
+
+    expect(oldReads('c1')).toEqual([])
+    expect(activityIsOld()).toBe(false)
+  })
+})
+
 describe('useCapturesMutations batch hooks (#394)', () => {
   it('removeMany invalidates captures, counts and favorites when something was deleted', async () => {
     const { invalidate, wrapper } = setup()

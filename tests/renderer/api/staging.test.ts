@@ -111,15 +111,68 @@ describe('useStagingMutations', () => {
     expect(notifyWarn.mock.calls).toEqual([['No Operator name. Set one in Settings → Operator.']])
   })
 
-  it('says nothing about a commit no operator check refused', async () => {
-    const commit = vi.fn(async () => ({
-      outcomes: [{ stagingId: 's1', status: 'refused', reason: 'changed' }]
-    }))
-    fakeBridge({ staging: { commit } })
-    const { result } = setup()
-    result.current.commit.mutate(['s1'])
-    await waitFor(() => expect(result.current.commit.isSuccess).toBe(true))
-    expect(notifyWarn).not.toHaveBeenCalled()
+  describe('names the files a commit refused', () => {
+    const refused = (stagingId: string, reason: string) => ({
+      stagingId,
+      status: 'refused',
+      reason
+    })
+    const CHANGED =
+      'The stored file changed after it was uploaded, so its SHA-256 no longer matches.'
+    const MISSING = 'The stored file is missing from the Case folder.'
+    const GONE =
+      'The file is no longer in the Staging Pool; it may have been committed or discarded already.'
+
+    async function commit(outcomes: { stagingId: string }[], named = outcomes) {
+      fakeBridge({ staging: { commit: vi.fn(async () => ({ outcomes })) } })
+      const client = new QueryClient()
+      const rows = named.map(({ stagingId }) => ({ id: stagingId, name: `${stagingId}.txt` }))
+      client.setQueryData(queryKeys.exhibitInventory('case1'), { caseId: 'case1', rows })
+      const { result } = setup(client)
+      result.current.commit.mutate(outcomes.map(({ stagingId }) => stagingId))
+      await waitFor(() => expect(result.current.commit.isSuccess).toBe(true))
+      return notifyWarn.mock.calls
+    }
+
+    it.each([
+      ['changed', CHANGED],
+      ['missing', MISSING],
+      ['not_found', GONE]
+    ])('with the reason, when it is %s', async (reason, description) => {
+      expect(await commit([refused('leaflet', reason)])).toEqual([
+        ['Not committed: leaflet.txt', { description, code: 'staging.commit_failed' }]
+      ])
+    })
+
+    it('without the name, when the inventory does not hold the row', async () => {
+      expect(await commit([refused('leaflet', 'changed')], [])).toMatchObject([
+        ['Not committed: a pooled file', { description: CHANGED }]
+      ])
+    })
+
+    it('in one notice for a batch, under each reason, and leaves out a committed file', async () => {
+      const outcomes = [
+        refused('a', 'changed'),
+        refused('b', 'missing'),
+        { stagingId: 'c', status: 'committed', exhibitId: 'e', exhibitNumber: 1 },
+        refused('d', 'changed')
+      ]
+      expect(await commit(outcomes)).toEqual([
+        [
+          'Not committed: 3 files',
+          {
+            description: `a.txt, d.txt: ${CHANGED} b.txt: ${MISSING}`,
+            code: 'staging.commit_failed'
+          }
+        ]
+      ])
+    })
+
+    // Main logs a commit that failed, and the log bridge shows it as a notice.
+    it('and says nothing of a commit that failed', async () => {
+      const failed = { stagingId: 'a', status: 'failed', error: 'Error' }
+      expect(await commit([failed])).toEqual([])
+    })
   })
 
   it('discard refreshes the inventory', async () => {
@@ -421,7 +474,7 @@ describe('what a commit says of tool reports', () => {
     expect((await commit([file('a', READ.unread(kind)), committed('b')])).notices).toEqual([])
   })
 
-  it('counts a batch in one notice', async () => {
+  it('counts the committed files of a batch in one notice, after the one for a refusal', async () => {
     const files = [
       file('a', READ.recorded(412)),
       file('b', READ.recorded(57)),
@@ -431,6 +484,11 @@ describe('what a commit says of tool reports', () => {
       { stagingId: 'f', status: 'refused', reason: 'not_found' }
     ]
     expect((await commit(files)).notices).toEqual([
+      [
+        'warn',
+        'Not committed: f.json',
+        'The file is no longer in the Staging Pool; it may have been committed or discarded already.'
+      ],
       [
         'info',
         'Committed 5 files',

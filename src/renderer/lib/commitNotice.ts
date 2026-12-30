@@ -13,6 +13,7 @@ export interface CommitNotice {
 
 type NameOf = Parameters<typeof derivationNotice>[1]
 type Committed = Extract<StagingCommitOutcome, { status: 'committed' }>
+type Refused = Extract<StagingCommitOutcome, { status: 'refused' }>
 
 const recordsOf = (count: number): string =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'record' : 'records'}`
@@ -149,5 +150,39 @@ export function commitNotice(
     level: lacksReport ? 'warn' : allRecorded ? 'success' : 'info',
     title: `Committed ${committed.length} files`,
     description: reports
+  }
+}
+
+// A commit refused for want of an Operator name has a notice of its own.
+const REFUSED: Record<Exclude<Refused['reason'], 'operator_name_required'>, string> = {
+  changed: 'The stored file changed after it was uploaded, so its SHA-256 no longer matches.',
+  missing: 'The stored file is missing from the Case folder.',
+  // A second Commit of a row that the first one took out of the pool ends here too.
+  not_found:
+    'The file is no longer in the Staging Pool; it may have been committed or discarded already.'
+}
+
+/**
+ * One notice for the files a commit refused and why, or null when it refused none. A commit that
+ * failed is left out: main logs it, and `mainLogBridge.ts` shows that.
+ */
+export function refusalNotice(
+  outcomes: StagingCommitOutcome[],
+  nameOf: (ids: { stagingId: string }) => string | undefined
+): Pick<CommitNotice, 'title' | 'description'> | null {
+  const byReason = new Map<string, string[]>()
+  for (const outcome of outcomes) {
+    if (outcome.status !== 'refused' || outcome.reason === 'operator_name_required') continue
+    const why = REFUSED[outcome.reason]
+    byReason.set(why, [...(byReason.get(why) ?? []), nameOf(outcome) ?? 'a pooled file'])
+  }
+  const names = [...byReason.values()].flat()
+  if (names.length === 0) return null
+  if (names.length === 1) {
+    return { title: `Not committed: ${names[0]}`, description: [...byReason.keys()][0] }
+  }
+  return {
+    title: `Not committed: ${names.length} files`,
+    description: [...byReason].map(([why, files]) => `${nameList(files)}: ${why}`).join(' ')
   }
 }

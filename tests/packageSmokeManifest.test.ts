@@ -105,6 +105,17 @@ describe('unpacking the Evidence Package for the verifier', () => {
     expect(readFileSync(join(target(), 'captures/one/page.mhtml'), 'utf8')).toBe(ARCHIVE)
   })
 
+  it('fails on a package with a compressed file in it, and names the file', () => {
+    const zip = createStoredZip([{ name: 'manifest.jsonl', data: '{}\n' }])
+    const METHOD_OFFSET = 8
+    const DEFLATE = 8
+    zip.writeUInt16LE(DEFLATE, METHOD_OFFSET)
+    writeFileSync(zipPath(), zip)
+    expect(() => unpackPackage(zipPath(), target())).toThrow(
+      `manifest.jsonl in ${zipPath()} is compressed`
+    )
+  })
+
   it('fails on a file with no zip entry in it, and writes nothing', () => {
     writeFileSync(zipPath(), 'not a zip')
     expect(() => unpackPackage(zipPath(), target())).toThrow(/^no files in the package at /)

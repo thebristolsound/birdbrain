@@ -1184,8 +1184,8 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     await discard()
     await seed()
     const { quoteTitled } = marked
-    await writeUserData(tempDir, () => {
-      initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await writeUserData(tempDir, async () => {
+      await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
       updateNote({ id: quoteTitled, title: 'Quote - (1) A later title of the page' })
       resetSigningKey()
     })
@@ -1210,7 +1210,7 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
       await seed()
       await writeUserData(tempDir, async () => {
         initInstallationId(tempDir)
-        initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+        await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
         for (const id of [marked.titled, marked.quoteTitled]) updateNote({ id, title: 'My title' })
         expect(remove(marked.captureId)).toBe(true)
         if (read === 'an imported Case') await readImportedCopy()
@@ -1258,7 +1258,7 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
     await writeUserData(tempDir, async () => {
       const { caseId, image, document } = fixture
       initInstallationId(tempDir)
-      initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+      await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
       withhold(caseId, image.id)
       const pin = upsertPinOf({ captureId: image.id, body: 'A sign' }).id
       const bodyDoc = paragraph(

@@ -67,19 +67,26 @@ app:
 - Rewriting the chain so that no entry is signed, in the form Birdbrain wrote
   before per-entry signing.
 
-Such a chain can still verify after the app adds more entries. The standalone
-verifier and `verify.sh` report a chain with no signed entry as a result of its
-own, not as a pass, unless the package holds a signed export entry that verifies.
-Every evidence package the app exports holds one, so a chain rewritten that way
-before the export can pass both. Unless the package is from a Shared Case, a chain
-cut short with its signatures kept can also pass both, if the export entry was
-removed and the schema version in `evidence.json` was set to 1. Both then say that
-entries may have been removed from the end of the chain.
+Such a chain can still verify after the app adds more entries. It can also pass the
+standalone verifier and `verify.sh`, in a Shared Case too. **A pass from either does
+not show that a chain is complete, that every member's chain is there, or that an
+entry with no signature is the original.**
+
+Every evidence package the app exports holds a signed export entry, which covers the
+chain only as it stood at the export. A chain cut short or rewritten before the
+export can pass both, and neither then says that entries are missing. An edit made
+after the export can pass too.
+
+Both report a chain with no signed entry as a result of its own, not as a pass,
+unless the package holds a signed export entry that verifies. When they pass a
+package that has no export entry, both say that entries may have been removed from
+the end of the chain. Entries can be missing without that message.
 
 Anyone who rewrites a whole package can also enclose a key of their own. Compare
-the SHA-256 of `signing-public-key.pem` and the number of entries with values you
-got from the operator another way. The key fingerprint that the app shows is
-computed differently and does not match that SHA-256.
+the SHA-256 of `signing-public-key.pem` and the number of entries in each chain with
+values you got from the operator another way. The number can show a cut only if the
+operator noted it before the cut. The key fingerprint that the app shows is computed
+differently and does not match that SHA-256.
 
 It does **not** defend against a determined operator running Birdbrain's own code
 as themselves. Where an OS credential store is available (DPAPI on Windows,
@@ -161,8 +168,9 @@ verifier or the `verify.sh` script the package ships, shows three things:
 
 It does not show four others:
 
-- That another member's chain is complete. Entries removed from its end, after the
-  last one that a `merge` entry names, can go undetected.
+- That any chain is complete, or that every member's chain is there. Entries removed
+  from the end of a chain can go undetected, unless a `merge` entry left in another
+  chain names one of them.
 - Who sat at a member's machine.
 - That any member's TSA is honest.
 - That a revoked member deleted its copy of the Case. Revoking stops sync between
@@ -439,7 +447,7 @@ too much. A newer version does not change a package that was already exported.
 | Report: "Nothing in this report needs to be taken on trust" | Who the operator is, when a page was captured, and how the signing key was used still rest on the operator. |
 | Report: "Verified" | When the report was written, the stored page or file matched the hash recorded for it. For a capture with no manifest entry, only the case record held that hash. |
 | `VERIFY.md`: a refusal of the token by a strict parser is "not tampering" | The refusal alone does not show whether the file was changed. Compare the file with the token in its signed entry, and run `openssl ts -verify`. |
-| `verify.sh`: `PASS` | It can print this for a chain whose signatures were removed, and for another member's chain replaced with unsigned entries. It can also print this for a chain cut short, either with one of its own entries put in place of the export entry, or with the export entry removed and the schema version in `evidence.json` set to 1. Check the package again with a standalone verifier built from the source of a release after v1.0.1-beta.27. That verifier can still pass a chain cut short in the second way, but then says that entries may have been removed from the end of the chain. Compare the number of entries with the operator's too, as [the signature section](#what-the-manifest-signature-defends-against-and-what-it-does-not) says. |
+| `verify.sh`: `PASS` | This does not show that a chain is complete or that nobody removed its signatures. It can print this for a chain cut short, for a chain whose signatures were removed, and for another member's chain cut short or replaced with unsigned entries. Check the package again with a standalone verifier built from the source of a release after v1.0.1-beta.27, which catches more of these edits. It can still pass some of them, so a pass from it does not show that a chain is complete either. Compare the key and the number of entries with the operator's too, as [the signature section](#what-the-manifest-signature-defends-against-and-what-it-does-not) says. |
 
 ### Packages from v1.0.1-beta.22 to v1.0.1-beta.27
 

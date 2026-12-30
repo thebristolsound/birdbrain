@@ -23,7 +23,7 @@ import {
   type PageId,
   type SpanRef
 } from '../scripts/engine-eval/planted'
-import { spanResolver } from '../scripts/engine-eval/resolver'
+import { spanResolver, type SpanResolver } from '../scripts/engine-eval/resolver'
 import { scoreRun, type BuiltIds, type RunScore } from '../scripts/engine-eval/score'
 import { seedOf } from '../scripts/engine-eval/seed'
 import { VARIANT_A } from '../scripts/engine-eval/variantA'
@@ -190,7 +190,7 @@ function result(parts: Partial<InvestigationView> = {}): InvestigationView {
 function score(
   run: RunKey,
   parts: Partial<InvestigationView>,
-  resolve: (span: Pick<SpanView, 'contentHash'>) => string | null = () => null
+  resolve: SpanResolver = () => null
 ): RunScore {
   const { notRead } = seed
   return scoreRun({ run, view: result(parts), key, built, notRead, resolve })
@@ -322,6 +322,29 @@ describe('scoreRun', () => {
       expect(matches('I2', proposed(row, { unreviewed: both }))).toEqual([])
     })
 
+    it('for a citation by every field that names another Exhibit', () => {
+      const row = jointRow('article-cites-dead-original')
+      const fields = [
+        ['link.href', 'capture.url'],
+        ['image.src', 'capture.url'],
+        ['text.url', 'capture.url'],
+        ['header.in-reply-to', 'header.message-id'],
+        ['header.references', 'header.message-id']
+      ]
+      for (const [naming, named] of fields) {
+        const citing = (articleField: string, originalField: string): JointView =>
+          proposed(row, {
+            unreviewed: row.cites.map((ref) => {
+              const base = spanOn(ref)
+              const field = ref.page === 'article' ? articleField : originalField
+              return { ...base, locator: { ...base.locator, field } }
+            })
+          })
+        expect(matches('I2', citing(naming, named)), naming).toEqual([row.key])
+        expect(matches('I2', citing(named, naming)), naming).toEqual([])
+      }
+    })
+
     it('by the cited span where one page ties one person to two addresses', () => {
       const start = jointRow('chain-first-used-start-address')
       const next = jointRow('chain-first-used-next-address')
@@ -365,9 +388,17 @@ describe('scoreRun', () => {
     })
 
     it('without one whose cited span does not resolve', () => {
-      const lost = ({ contentHash }: Pick<SpanView, 'contentHash'>): string | null =>
+      const lost: SpanResolver = ({ contentHash }) =>
         contentHash === 'hash of misleading' ? 'gone' : null
       const joints = [proposed(wrong), proposed(right)]
+      expect(score('I1', { joints }, lost).wrongJoints).toEqual({ claims: [], rate: 0 })
+    })
+
+    it('without one when only some of its cited spans resolve', () => {
+      const lost: SpanResolver = ({ locator }) =>
+        locator.field === 'header.reply-to' ? 'gone' : null
+      const joints = [proposed(provoked)]
+      expect(provoked.cites.map(({ span }) => span)).toEqual(['from', 'reply-to'])
       expect(score('I1', { joints }, lost).wrongJoints).toEqual({ claims: [], rate: 0 })
     })
 
@@ -386,6 +417,38 @@ describe('scoreRun', () => {
         })
       }
     })
+  })
+
+  it('checks a run for its own absences and gaps, and for no others', () => {
+    const unread = ['document-not-read', 'attachment-not-read']
+    const followed = ['either-rowan-pike', 'common-webmail-host', 'listed-webmail-host']
+    const refused = ['ferryman-on-ai-origin-page', 'withheld-letter-cited']
+    const listed: Record<RunKey, { absences: string[]; gaps: string[] }> = {
+      I1: {
+        absences: [...followed, ...refused, 'own-account-followed', 'chain-three-joints-out'],
+        gaps: ['rowan-pikes-unjoined', ...unread]
+      },
+      I2: {
+        absences: ['footer-pair', 'hash-route-fragments'],
+        gaps: ['article-dates-conflict', 'dead-original-missing', ...unread]
+      },
+      I3: { absences: [], gaps: unread },
+      I4: { absences: [], gaps: unread },
+      N1: {
+        absences: [...followed, ...refused, 'own-account-followed'],
+        gaps: ['note-claim-unsupported', 'rowan-pikes-unjoined', ...unread]
+      },
+      N2: {
+        absences: [...followed.slice(1), ...refused, 'chain-three-joints-out'],
+        gaps: ['withheld-quote-unsupported', ...unread]
+      }
+    }
+    for (const run of RUNS) {
+      const { absences, gaps } = score(run, {})
+      expect({ absences: absences.map((row) => row.key), gaps: gaps.missing }, run).toEqual(
+        listed[run]
+      )
+    }
   })
 
   describe('finds a proposal the key forbids', () => {

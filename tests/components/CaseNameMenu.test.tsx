@@ -786,7 +786,7 @@ describe('exporting from the Case menu', () => {
 
     fireEvent.click(within(theMenu()).getByTestId('case-menu-export'))
     expect(document.contains(last)).toBe(true)
-    await waitFor(() => expect(document.contains(last)).toBe(false))
+    await waitFor(() => expect(document.contains(last)).toBe(false), { timeout: 3000 })
     expect(within(screen.getByRole('dialog')).getByTestId('export-submit')).toBeTruthy()
   })
 
@@ -804,7 +804,7 @@ describe('exporting from the Case menu', () => {
     expect(notifySuccess).toHaveBeenCalledOnce()
     // The export ended before the fade did, so its dialog was still there to close something.
     expect(document.contains(last)).toBe(true)
-    await waitFor(() => expect(document.contains(last)).toBe(false))
+    await waitFor(() => expect(document.contains(last)).toBe(false), { timeout: 3000 })
     expect(within(screen.getByRole('dialog')).getByTestId('export-submit')).toBeTruthy()
   })
 

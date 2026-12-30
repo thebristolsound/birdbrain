@@ -32,7 +32,8 @@ export function CoverageStrip({ captures, captureIds, fill, label }: CoverageStr
 
   return (
     <div
-      className="flex shrink-0 gap-[3px]"
+      // Once the name is at its smallest, the cells narrow so the count stays in the row.
+      className="flex min-w-0 gap-[3px]"
       role="img"
       aria-label={`${label}: ${captureIds.length} of ${captures.length} recent captures`}
       data-testid="coverage-strip"

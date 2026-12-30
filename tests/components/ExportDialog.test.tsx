@@ -2095,11 +2095,14 @@ describe('ExportDialog', () => {
       expect(screen.queryByRole('region', region)).toBeNull()
       expect(exportEnabled()).toBe(true)
 
-      // Files first, since a Working Copy stays selected behind it.
-      fireEvent.click(screen.getByRole('radio', { name: FILES }))
-      expectNone()
-      fireEvent.click(screen.getByRole('radio', { name: WORKING }))
-      expectNone()
+      // Each from the Evidence Package with the sentence in view: a statement that mounts again
+      // reads the settings again, and shows nothing until that read fails too.
+      for (const name of [WORKING, FILES]) {
+        fireEvent.click(screen.getByRole('radio', { name }))
+        expectNone()
+        fireEvent.click(screen.getByRole('radio', { name: EVIDENCE }))
+        await screen.findByTestId('export-statement-unread')
+      }
     })
 
     // The export refuses to start without a name, and says so itself.

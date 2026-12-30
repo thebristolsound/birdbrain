@@ -347,7 +347,7 @@ prove and what they do not.
   and the tag under the box says so. On a BMP file, the tag says that a working copy leaves the
   image out. The Image tab shows one person's annotations: yours, once you have annotated the image.
   A working copy applies every member's redaction boxes. These annotations reach
-  teammates in a shared case who run this release or later, and travel in a case archive. The
+  teammates in a shared case who run v1.0.1-beta.28 or later, and travel in a case archive. The
   report in an export does not show images added this way yet. The notes on their pins are in
   `notes.md`, when the export includes both pins and notes.
 - A PDF among those files shows in the Data screen's PDF tab as text, page by page, beside the
@@ -573,8 +573,9 @@ you cannot afford to lose.
   still contains the original screenshot and the full saved page. An uploaded image with a redaction
   box is redacted in a working copy that this release or later makes. The case, a case archive, and
   an evidence package keep the original image. A teammate on an earlier release exports the original
-  image. In v1.0.1-beta.28 the teammate sees the box, marked **Hidden in report**, and cannot save
-  annotations on an image that has one. A release before that does not show the box.
+  image, and may not see the box. v1.0.1-beta.28 shows it, marked **Hidden in report**, only when
+  the Image tab shows the annotations that hold it. A teammate who has annotated the image sees
+  their own annotations instead. A release before that never shows the box.
 - Capture details show the result of the last verification run, not the state of the file now.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the

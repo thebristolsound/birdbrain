@@ -45,32 +45,35 @@ export interface SignedExhibit {
 }
 
 /**
- * The verified `exhibit` entry this installation signed for the Exhibit, or null when there is
- * none: the Case's Manifest does not verify, or the Exhibit is another member's or came with an
- * archive. Nothing here is taken from the database row but the place to look.
+ * The verified `exhibit` entry this installation signed for each of these Exhibits, by id. One that
+ * has none is left out: the Case's Manifest does not verify, or the Exhibit is another member's or
+ * came with an archive. Nothing here is taken from the database row but the place to look. The
+ * chain is verified once, which takes longer the more entries it holds.
  */
-export function signedExhibit(
+export function signedExhibits(
   caseId: string,
-  exhibitId: string,
+  exhibitIds: string[],
   store: CaptureStore = defaultCaptureStore
-): SignedExhibit | null {
-  const row = getExhibit(exhibitId)
-  if (row?.caseId !== caseId || row.authorInstallationId !== null || row.manifestSeq === null) {
-    return null
-  }
+): Map<string, SignedExhibit> {
+  const signed = new Map<string, SignedExhibit>()
   const { entries, chain } = readCaseChains(store.caseDir(caseId)).own
-  if (!chain.valid) return null
-  const parsed = ManifestEntrySchema.safeParse(entries[row.manifestSeq])
-  if (!parsed.success || parsed.data.type !== 'exhibit') return null
-  const entry = parsed.data
-  if (
-    entry.exhibitId !== exhibitId ||
-    entry.caseId !== caseId ||
-    entry.operatorId !== getInstallationId()
-  ) {
-    return null
+  if (!chain.valid) return signed
+  for (const exhibitId of exhibitIds) {
+    const row = getExhibit(exhibitId)
+    if (!row || row.authorInstallationId !== null || row.manifestSeq === null) continue
+    const parsed = ManifestEntrySchema.safeParse(entries[row.manifestSeq])
+    if (!parsed.success || parsed.data.type !== 'exhibit') continue
+    const entry = parsed.data
+    if (
+      entry.exhibitId !== exhibitId ||
+      entry.caseId !== caseId ||
+      entry.operatorId !== getInstallationId()
+    ) {
+      continue
+    }
+    signed.set(exhibitId, { contentHash: entry.contentHash, path: entry.path })
   }
-  return { contentHash: entry.contentHash, path: entry.path }
+  return signed
 }
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
@@ -202,7 +205,7 @@ export async function recordDerivations(
     return await withManifestSlot(store.caseDir(caseId), async () => {
       const operatorName = trimmedOperatorName()
       if (!operatorName) return refuseAll('operator_name_required')
-      const exhibit = signedExhibit(caseId, exhibitId, store)
+      const exhibit = signedExhibits(caseId, [exhibitId], store).get(exhibitId)
       if (exhibit?.contentHash !== contentHash) return refuseAll('exhibit-unconfirmed')
       const recording = { caseId, exhibitId, exhibit, operatorName, store }
       const outcomes: DerivationOutcome[] = []

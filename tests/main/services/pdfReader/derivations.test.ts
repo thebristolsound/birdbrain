@@ -5,9 +5,10 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
-import { createCase } from '@main/services/db/caseRepo'
+import { createCase, deleteCase } from '@main/services/db/caseRepo'
+import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
-import { getExhibit } from '@main/services/db/exhibitRepo'
+import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
@@ -18,6 +19,7 @@ import {
   initInstallationId,
   resetInstallationId
 } from '@main/services/installationId'
+import { logger } from '@main/services/logger'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { createPdfReader, type PdfReader } from '@main/services/pdfReader/processClient'
@@ -203,6 +205,8 @@ describe('recordPdfDerivations (#1190)', () => {
       derivationParameters: {
         unpdfVersion: '3.1.1',
         completeness: 'not-established',
+        leavesOut:
+          'form values, annotations, text in images, text outside the visible area of a page',
         encoding: 'UTF-8',
         pageSeparator: 'U+000C',
         pageCount: 3
@@ -366,6 +370,35 @@ describe('recordPdfDerivations (#1190)', () => {
     expect(json).toContain('"repairedXmp": "x\\ud800"')
   })
 
+  // The reader reports none of this as missing, so the entry has to.
+  it('leaves form values out of the text, and the signed entry says so', async () => {
+    const field =
+      '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (typed value) /Rect [72 600 300 620] >>'
+    const outcomes = await commit(
+      makePdf({
+        pages: [textPage('Name:')],
+        catalog: `/AcroForm << /Fields [${field}] >>`,
+        page: `/Annots [${field}]`
+      })
+    )
+    expect(await derivationsOf(outcomes)).toEqual(RECORDED)
+    const [text] = entries('derivation')
+    expect(readFileSync(stored(text.outputPath as string), 'utf-8')).toBe('Name:')
+    expect(text.derivationParameters).toMatchObject({
+      leavesOut: expect.stringMatching(/^form values, annotations, /)
+    })
+  })
+
+  it('gives the reader the signed hash and path, and the 100 MB limit', async () => {
+    const outcomes = await commit()
+    const { path } = getExhibit(idOf(outcomes))!
+    const read = vi.fn<PdfReader['read']>(async () => ({ status: 'crashed' }))
+    await derivationsOf(outcomes, { read })
+    expect(read.mock.calls).toEqual([
+      [{ absolutePath: stored(path!), contentHash: sha256(PDF), maxFileBytes: 100 * 1024 * 1024 }]
+    ])
+  })
+
   it.each<[Awaited<ReturnType<PdfReader['read']>>]>([
     [{ status: 'password' }],
     [{ status: 'damaged' }],
@@ -382,8 +415,11 @@ describe('recordPdfDerivations (#1190)', () => {
 
   it('leaves the PDF committed when the read rejects, and when there is no reader', async () => {
     const outcomes = await commit()
+    const logged = vi.spyOn(logger, 'error').mockReturnValue('')
     const rejecting: PdfReader = { read: () => Promise.reject(new Error('stopped')) }
     expect(await derivationsOf(outcomes, rejecting)).toEqual(refused('failed'))
+    expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_failed'])
+    logged.mockRestore()
     expect(await recordPdfDerivations(caseId, outcomes, undefined)).toMatchObject([
       { status: 'committed', derivations: refused('failed') }
     ])
@@ -392,7 +428,7 @@ describe('recordPdfDerivations (#1190)', () => {
     expect(await derivationsOf(outcomes)).toEqual(refused('missing'))
   })
 
-  it("signs nothing for a PDF that another member or an archive's source committed", async () => {
+  it('signs nothing for a PDF that another member committed', async () => {
     const outcomes = await commit()
     const id = idOf(outcomes)
     const read = vi.fn<PdfReader['read']>()
@@ -400,6 +436,31 @@ describe('recordPdfDerivations (#1190)', () => {
     expect(await derivationsOf(outcomes, { read })).toEqual(refused('exhibit-unconfirmed'))
     expect(read).not.toHaveBeenCalled()
     expectOnlyThePdf(id)
+  })
+
+  // An ordinary import keeps no author on the row, so only the signed entry tells whose it is.
+  it('signs nothing for a PDF that a Case Archive brought from another installation', async () => {
+    const id = idOf(await commit())
+    const archive = join(tempDir, 'case.birdbrain')
+    await exportCaseArchive(caseId, archive)
+    deleteCase(caseId)
+    resetInstallationId()
+    initInstallationId(mkdtempSync(join(tempDir, 'importer-')))
+    caseId = (await importCaseArchive(archive)).newCaseId
+    const [row] = listExhibits(caseId)
+    expect(row).toMatchObject({ kind: 'document', authorInstallationId: null })
+    const entry = entries('exhibit')[0]
+    expect(entry).toMatchObject({ exhibitId: id, operatorId: expect.any(String) })
+    expect(entry.operatorId).not.toBe(getInstallationId())
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
+
+    const read = vi.fn<PdfReader['read']>()
+    const committed: StagingCommitOutcome[] = [
+      { stagingId: 's', status: 'committed', exhibitId: row.id, exhibitNumber: 1 }
+    ]
+    expect(await derivationsOf(committed, { read })).toEqual(refused('exhibit-unconfirmed'))
+    expect(read).not.toHaveBeenCalled()
+    expect(entries('derivation')).toEqual([])
   })
 
   it('signs nothing on a Manifest that does not verify', async () => {
@@ -417,6 +478,14 @@ describe('recordPdfDerivations (#1190)', () => {
     const read = vi.fn<PdfReader['read']>()
     expect(await recordPdfDerivations(caseId, [refusal, zip], { read })).toEqual([refusal, zip])
     expect(read).not.toHaveBeenCalled()
+  })
+
+  it('leaves the PDF committed when its Manifest cannot be read', async () => {
+    const outcomes = await commit()
+    rmSync(join(caseDir(), 'manifest.jsonl'))
+    mkdirSync(join(caseDir(), 'manifest.jsonl'))
+    expect(await derivationsOf(outcomes)).toEqual(refused('failed'))
+    expect(getExhibit(idOf(outcomes))).toBeDefined()
   })
 
   it('records several PDFs of one commit, each under its own Exhibit', async () => {

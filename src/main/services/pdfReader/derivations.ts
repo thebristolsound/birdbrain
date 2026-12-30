@@ -5,8 +5,9 @@ import { defaultCaptureStore, type CaptureStore } from '@main/services/captureSt
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import {
   recordDerivations,
-  signedExhibit,
-  type DerivedOutput
+  signedExhibits,
+  type DerivedOutput,
+  type SignedExhibit
 } from '@main/services/derivationRecorder'
 import { storedFile } from '@main/services/exhibits'
 import { logger } from '@main/services/logger'
@@ -15,9 +16,10 @@ import type { PdfReader } from '@main/services/pdfReader/processClient'
 import { MAX_VIEWED_PDF_BYTES } from '@main/services/pdfReader/storedPdf'
 import { UNPDF_VERSION, type PdfReading } from '../../../packages/pdf-document/types'
 
-// The text and metadata of a committed PDF as signed Derived Files (#1190). The reader can lose
-// text without a report of it, so each signed entry says that completeness is not established, and
-// a reading that is known to lack something is not signed at all.
+// The text and metadata of a committed PDF as signed Derived Files (#1190). A reading that the
+// reader reports a gap in is not signed. The reader can also lose text without a report of it, so
+// each signed entry says that completeness is not established. What the text never holds, whatever
+// the file, is no gap in a reading, and the entry for the text names it.
 
 const PAGE_SEPARATOR = '\f'
 
@@ -34,6 +36,10 @@ const readerParameters: DerivationParameters = {
   unpdfVersion: UNPDF_VERSION,
   completeness: 'not-established'
 }
+
+// What `readPdf` leaves out of every page's text, in the words the signed entry carries.
+const TEXT_LEAVES_OUT =
+  'form values, annotations, text in images, text outside the visible area of a page'
 
 function textOutput(exhibitId: string, reading: PdfReading): Made {
   const { pageCount, lastPageCut, missingCharacterMaps, repaired, incompletePages } = reading
@@ -53,7 +59,13 @@ function textOutput(exhibitId: string, reading: PdfReading): Made {
     derivation: 'text',
     fileName: `${exhibitId}_text.txt`,
     bytes: Buffer.from(pages.join(PAGE_SEPARATOR), 'utf-8'),
-    parameters: { ...readerParameters, encoding: 'UTF-8', pageSeparator: 'U+000C', pageCount }
+    parameters: {
+      ...readerParameters,
+      leavesOut: TEXT_LEAVES_OUT,
+      encoding: 'UTF-8',
+      pageSeparator: 'U+000C',
+      pageCount
+    }
   }
 }
 
@@ -84,8 +96,13 @@ const OUTPUTS: Record<string, Output> = { text: textOutput, 'pdf-metadata': meta
 const refuseAll = (reason: DerivationRefusal): DerivationOutcome[] =>
   Object.keys(OUTPUTS).map((derivation) => ({ derivation, status: 'not-recorded', reason }))
 
+function failed(exhibitId: string, err: unknown): DerivationOutcome[] {
+  logger.error('exhibits', 'exhibits.derivation_failed', { exhibitId: ident(exhibitId) }, err)
+  return refuseAll('failed')
+}
+
 async function readSigned(
-  file: { path: string; contentHash: string },
+  file: SignedExhibit,
   reader: PdfReader,
   store: CaptureStore
 ): Promise<StoredPdfResult> {
@@ -104,12 +121,12 @@ async function readSigned(
 async function recordPdf(
   caseId: string,
   exhibitId: string,
+  exhibit: SignedExhibit | undefined,
   reader: PdfReader | undefined,
   store: CaptureStore
 ): Promise<DerivationOutcome[]> {
   try {
     if (!reader) throw new Error('No PDF reader')
-    const exhibit = signedExhibit(caseId, exhibitId, store)
     if (!exhibit) return refuseAll('exhibit-unconfirmed')
     // The reader hashes the bytes it parses and compares them with the signed entry's hash. It
     // runs outside the Case's manifest slot, as it can take a minute.
@@ -132,8 +149,7 @@ async function recordPdf(
         : recorded.filter((outcome) => outcome.derivation === derivation)
     )
   } catch (err) {
-    logger.error('exhibits', 'exhibits.derivation_failed', { exhibitId: ident(exhibitId) }, err)
-    return refuseAll('failed')
+    return failed(exhibitId, err)
   }
 }
 
@@ -141,19 +157,29 @@ async function recordPdf(
  * Records the text and metadata of each PDF these outcomes committed, and adds to its outcome what
  * was recorded and what was not. Never rejects, and never undoes a commit.
  */
-export function recordPdfDerivations(
+export async function recordPdfDerivations(
   caseId: string,
   outcomes: StagingCommitOutcome[],
   reader: PdfReader | undefined,
   store: CaptureStore = defaultCaptureStore
 ): Promise<StagingCommitOutcome[]> {
-  return Promise.all(
-    outcomes.map(async (outcome) => {
-      if (outcome.status !== 'committed') return outcome
-      // The Staging Pool gives this kind to a file that starts as a PDF does, and to no other.
-      if (getExhibit(outcome.exhibitId)?.kind !== 'document') return outcome
-      const derivations = await recordPdf(caseId, outcome.exhibitId, reader, store)
-      return { ...outcome, derivations }
-    })
+  // The Staging Pool gives this kind to a file that starts as a PDF does, and to no other.
+  const pdfIds = outcomes.flatMap((outcome) =>
+    outcome.status === 'committed' && getExhibit(outcome.exhibitId)?.kind === 'document'
+      ? [outcome.exhibitId]
+      : []
   )
+  if (pdfIds.length === 0) return outcomes
+  let recordings: Promise<DerivationOutcome[]>[]
+  try {
+    const signed = signedExhibits(caseId, pdfIds, store)
+    recordings = pdfIds.map((id) => recordPdf(caseId, id, signed.get(id), reader, store))
+  } catch (err) {
+    recordings = pdfIds.map(async (id) => failed(id, err))
+  }
+  const recorded = new Map((await Promise.all(recordings)).map((made, i) => [pdfIds[i], made]))
+  return outcomes.map((outcome) => {
+    const derivations = outcome.status === 'committed' && recorded.get(outcome.exhibitId)
+    return derivations ? { ...outcome, derivations } : outcome
+  })
 }

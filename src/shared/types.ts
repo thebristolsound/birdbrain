@@ -1442,8 +1442,9 @@ export const LOG_CODES = [
   // the entry would name it by (ADR-0059).
   'exhibits.renumber_unconfirmed_id',
   'exhibits.thumbnail_unconfirmed_id',
-  // Storing or signing what was computed from an Exhibit at its commit threw (#1190). The Exhibit
-  // stays committed, without that Derived File.
+  // An Exhibit stays committed without a Derived File its commit should have made (#1190). Written
+  // when reading the file, or storing or signing the output, threw, and when the Operator is told
+  // that text or metadata was not recorded for any reason but a PDF without text.
   'exhibits.derivation_failed',
   // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
   // startup for one Case (#2538). The note stays until the next launch tries again; the first

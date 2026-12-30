@@ -17,21 +17,32 @@ import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import {
   recordDerivations,
-  signedExhibit,
+  signedExhibits,
   type DerivedOutput
 } from '@main/services/derivationRecorder'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import {
+  appendManifestEntry,
   initManifest,
   readManifestSnapshot,
   verifyManifestChain,
   withManifestSlot
 } from '@main/services/manifest'
-import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import {
+  getInstallationId,
+  initInstallationId,
+  resetInstallationId
+} from '@main/services/installationId'
+import { logger } from '@main/services/logger'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { sha256 } from '../../helpers/makePdf'
 
-const disk = vi.hoisted(() => ({ truncateFails: false }))
+const disk = vi.hoisted(() => ({
+  truncateFails: false,
+  synced: [] as string[],
+  // Runs once the output is on disk and before it is signed.
+  afterSync: undefined as undefined | ((path: string) => void)
+}))
 
 vi.mock('fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('fs')>()
@@ -40,6 +51,21 @@ vi.mock('fs', async (importOriginal) => {
     fs.truncateSync(...args)
   }
   return { ...fs, truncateSync }
+})
+
+vi.mock('fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('fs/promises')>()
+  const open: typeof fs.open = async (...args) => {
+    const handle = await fs.open(...args)
+    const sync = handle.sync.bind(handle)
+    handle.sync = async () => {
+      await sync()
+      disk.synced.push(String(args[0]))
+      disk.afterSync?.(String(args[0]))
+    }
+    return handle
+  }
+  return { ...fs, open }
 })
 
 const FILE = Buffer.from('any file')
@@ -101,6 +127,8 @@ describe('recordDerivations (#1190)', () => {
 
   afterEach(() => {
     disk.truncateFails = false
+    disk.synced = []
+    disk.afterSync = undefined
     closeDatabase()
     resetInstallationId()
     rmSync(tempDir, { recursive: true, force: true })
@@ -124,6 +152,35 @@ describe('recordDerivations (#1190)', () => {
     )
     expect(readFileSync(join(folder, 'one.txt'), 'utf-8')).toBe('one bytes')
     expect(verifyManifestChain(caseDir()).valid).toBe(true)
+  })
+
+  it('has the output kept through a power loss before it signs the entry', async () => {
+    disk.synced = []
+    const signed: number[] = []
+    disk.afterSync = () => signed.push(readManifestSnapshot(caseDir()).entries.length)
+    await record([output('one')])
+    const expected = [join(folder, 'one.txt'), ...(process.platform === 'win32' ? [] : [folder])]
+    expect(disk.synced).toEqual(expected)
+    expect(signed).toEqual(expected.map(() => 1))
+  })
+
+  // An orphan cleanup, or a delete of the Case, does not wait for this Case's turn.
+  it.each<[string, (file: string) => unknown]>([
+    ['the output changes', (file) => writeFileSync(file, 'other bytes')],
+    ['the output is deleted', (file) => rmSync(file)],
+    ['the Exhibit is deleted', () => getDb().prepare('DELETE FROM exhibits').run()]
+  ])('signs nothing when %s before the entry is written', async (_name, change) => {
+    const before = manifest()
+    const logged = vi.spyOn(logger, 'error').mockReturnValue('')
+    disk.afterSync = (path) => path.endsWith('one.txt') && change(path)
+    // An entry that was written could not be taken back.
+    disk.truncateFails = true
+    expect(await record([output('one')])).toEqual([
+      { derivation: 'one', status: 'not-recorded', reason: 'failed' }
+    ])
+    expectUntouched(before)
+    expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_failed'])
+    logged.mockRestore()
   })
 
   it('refuses a second record of a derivation, and one without a row too', async () => {
@@ -208,21 +265,55 @@ describe('recordDerivations (#1190)', () => {
     expect(readFileSync(join(folder, 'one.txt'), 'utf-8')).toBe('one bytes')
   })
 
-  describe('signedExhibit', () => {
+  describe('signedExhibits', () => {
+    const signedExhibit = () => signedExhibits(caseId, [exhibitId]).get(exhibitId)
+
     it('gives the hash and path of the signed entry, not those of the row', () => {
       const { path } = getExhibit(exhibitId)!
       getDb().prepare("UPDATE exhibits SET content_hash = 'x', path = 'y'").run()
-      expect(signedExhibit(caseId, exhibitId)).toEqual({ contentHash: sha256(FILE), path })
+      expect(signedExhibit()).toEqual({ contentHash: sha256(FILE), path })
     })
 
     it.each([
       ['an unknown Exhibit', "UPDATE exhibits SET id = 'other'"],
       ['another member', "UPDATE exhibits SET author_installation_id = 'peer'"],
       ['a row that names no entry', 'UPDATE exhibits SET manifest_seq = NULL'],
-      ['a row that names another entry', 'UPDATE exhibits SET manifest_seq = 7']
+      ['a row that names no line', 'UPDATE exhibits SET manifest_seq = 7']
     ])('gives nothing for %s', (_name, change) => {
       getDb().prepare(change).run()
-      expect(signedExhibit(caseId, exhibitId)).toBeNull()
+      expect(signedExhibit()).toBeUndefined()
+    })
+
+    // Each entry verifies, and the row points at it.
+    it.each<[string, Partial<{ exhibitId: string; caseId: string; operatorId: string }>]>([
+      ['of another Exhibit', { exhibitId: 'other' }],
+      ['of another Case', { caseId: 'other' }],
+      ['another installation signed', { operatorId: 'other' }]
+    ])('gives nothing for an entry %s', (_name, change) => {
+      const append = (entry: object): number =>
+        appendManifestEntry(caseDir(), {
+          type: 'exhibit',
+          exhibitId,
+          caseId,
+          kind: 'attachment',
+          origin: 'manual-upload',
+          name: 'a.bin',
+          exhibitNumber: 1,
+          path: getExhibit(exhibitId)!.path!,
+          contentHash: sha256(FILE),
+          sizeBytes: FILE.length,
+          timestamp: '2026-04-05T12:00:00.000Z',
+          operatorId: getInstallationId(),
+          operatorName: 'Test Operator',
+          toolVersion: '0.1.0',
+          ...entry
+        }).index
+      const pointAt = (index: number): unknown =>
+        getDb().prepare('UPDATE exhibits SET manifest_seq = ?').run(index)
+      pointAt(append({}))
+      expect(signedExhibit()).toBeDefined()
+      pointAt(append(change))
+      expect(signedExhibit()).toBeUndefined()
     })
 
     it('gives nothing on a chain that does not verify', () => {
@@ -230,7 +321,7 @@ describe('recordDerivations (#1190)', () => {
         join(caseDir(), 'manifest.jsonl'),
         manifest().replace('Test Operator', 'Someone')
       )
-      expect(signedExhibit(caseId, exhibitId)).toBeNull()
+      expect(signedExhibit()).toBeUndefined()
     })
   })
 })

@@ -1,16 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useIsPresent } from 'motion/react'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ChevronDown, CircleAlert, Clock, X } from 'lucide-react'
+import { Archive, ChevronDown, Circle, CircleAlert, Clock, X } from 'lucide-react'
 import type {
   CaseWaybackRef,
   ExportClass,
   ExportContentsSummary,
+  ExportDialogPreflight,
   ExportOptions,
   UndrawnAgreement,
   UndrawnCapture
 } from '@shared/types'
 import { ANNOTATION_GROUPS, pinsIncluded, type AnnotationGroup } from '@shared/annotationGroups'
+import {
+  OPERATOR_STATEMENT_TITLE,
+  operatorAttribution,
+  operatorStatement
+} from '@shared/operatorStatement'
 import { safeFilename } from '@shared/safeFilename'
 import { presets } from '@renderer/lib/motion'
 import { cn } from '@renderer/lib/utils'
@@ -41,6 +47,7 @@ import {
   selectorMatchCountsQueryOptions,
   useSaveSelectorMatches
 } from '@renderer/lib/api/selectors'
+import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import { waybackCasePinsQueryOptions, useWaybackMutations } from '@renderer/lib/api/wayback'
 import { formatSnapshotDelta } from '@shared/wayback'
@@ -917,8 +924,9 @@ export function ExportDialog({
                   </>
                 )}
 
-                {/* The last notice above the footer, so it is the last thing read before Export. It
-                    says what the Manifest or a Working Copy does, so Files has none. */}
+                {/* The last notice in the scrolling form. It says what the Manifest or a Working Copy
+                    does, so Files has none. For an Evidence Package the Operator statement follows
+                    it, in the footer. */}
                 {!filesChosen && (
                   <DeletedCapturesNotice
                     state={deletedCaptures}
@@ -929,6 +937,13 @@ export function ExportDialog({
               </div>
 
               <div className="shrink-0 border-t border-border px-6 py-4">
+                {packageChosen && !workingCopy && (
+                  <OperatorStatement
+                    preflight={preflight}
+                    preflightFailed={preflightFailed}
+                    verifies={selection.include.auditTrail}
+                  />
+                )}
                 {/* Beside the button that retries it, so a failure is never scrolled out of view. */}
                 {exportError && (
                   <p data-testid="export-error" className="mb-3 flex gap-2 text-sm text-danger-fg">
@@ -960,6 +975,64 @@ export function ExportDialog({
         </AnimatePresence>
       </motion.div>
     </motion.div>
+  )
+}
+
+interface OperatorStatementProps {
+  preflight: ExportDialogPreflight | undefined
+  preflightFailed: boolean
+  // The Integrity verification choice.
+  verifies: boolean
+}
+
+/**
+ * What the report of an Evidence Package will state in the Operator's name (#2594), from the
+ * module the report prints it from. In the footer, so that it is in view beside Export.
+ */
+function OperatorStatement({ preflight, preflightFailed, verifies }: OperatorStatementProps) {
+  const titleId = useId()
+  const { data: settings, isError: settingsFailed } = useQuery(settingsQueryOptions)
+
+  // The export refuses to start without a name, so no report would make the statement.
+  if (settings && !settings.operatorName.trim()) return null
+  if (settingsFailed || preflightFailed) {
+    return (
+      <p
+        data-testid="export-statement-unread"
+        className="mb-3 flex gap-2 text-xs text-text-secondary"
+      >
+        <Circle className="mt-0.5 h-3 w-3 shrink-0 text-warning-fg" strokeWidth={2.5} />
+        <span>
+          Birdbrain could not show the Operator statement. The report still makes it in your name.
+        </span>
+      </p>
+    )
+  }
+  // Which form the report prints is not known yet, so neither is shown.
+  if (!settings || !preflight) return null
+
+  const pieces = operatorStatement({
+    verificationRan: verifies && preflight.holdsExhibits,
+    packaged: true
+  })
+  return (
+    <section aria-labelledby={titleId} className="mb-3 space-y-1 text-xs text-text-secondary">
+      <h3 id={titleId} className="font-semibold text-text-primary">
+        {OPERATOR_STATEMENT_TITLE}
+      </h3>
+      <p>
+        {pieces.map(({ text, strong }) =>
+          strong ? (
+            <strong key={text} className="font-semibold text-text-primary">
+              {text}
+            </strong>
+          ) : (
+            text
+          )
+        )}
+      </p>
+      <p className="break-words">{operatorAttribution(settings)}</p>
+    </section>
   )
 }
 

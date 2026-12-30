@@ -69,6 +69,11 @@ import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
 import { legendRows } from '../../helpers/annotatedCase'
 import {
+  STATEMENT_UNVERIFIED,
+  STATEMENT_VERIFIED,
+  folded
+} from '../../helpers/operatorStatementText'
+import {
   seedMixedKindCase,
   seedUnanchoredDerivedFile,
   type MixedKindCase
@@ -3488,6 +3493,92 @@ describe('export', () => {
         'capture rather than values recomputed from the stored bytes at the time of export, and ' +
         'I make no statement about whether the stored bytes still match them.'
     )
+  })
+
+  // The Export dialog shows this statement before the package is written (#2594). It learns from
+  // the preflight whether a run has anything to verify, so each form is checked beside that answer.
+  describe('the statement the Export dialog shows', () => {
+    const statementOf = async (
+      ofCase: string,
+      auditTrail: boolean,
+      captureIds?: string[]
+    ): Promise<{ statement: string; operator: string }> => {
+      const outputPath = join(tempDir, 'dialog-statement.zip')
+      await generateReport(
+        ofCase,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...(captureIds ? { captureIds } : {})
+        },
+        captureLifecycle
+      )
+      const [, section] = readStoredZipEntries(outputPath)
+        .get('report.html')!
+        .toString('utf-8')
+        .match(/<h2>Operator statement<\/h2>([\s\S]*?)<\/section>/)!
+      const [statement, operator, ...rest] = [...section.matchAll(/<p>([\s\S]*?)<\/p>/g)].map(
+        ([, paragraph]) => folded(paragraph.replace(/<\/?strong>/g, ''))
+      )
+      expect(rest).toEqual([])
+      return { statement, operator }
+    }
+
+    it('takes the form of the verification choice when the Case holds a Capture', async () => {
+      await ingest(caseId, '<html>statement</html>')
+
+      expect(getExportPreflight(caseId).holdsExhibits).toBe(true)
+      expect((await statementOf(caseId, true)).statement).toBe(STATEMENT_VERIFIED)
+      expect((await statementOf(caseId, false)).statement).toBe(STATEMENT_UNVERIFIED)
+    })
+
+    it('says no verification ran for a Case that holds nothing, even with it on', async () => {
+      const { id } = createCase({ name: 'Nothing held' })
+
+      expect(getExportPreflight(id).holdsExhibits).toBe(false)
+      expect((await statementOf(id, true)).statement).toBe(STATEMENT_UNVERIFIED)
+    })
+
+    it('refers to the run for a Case that holds only a committed file', async () => {
+      await commitStagedFiles(caseId, await pooledFile(caseId, tempDir))
+
+      expect(getExportPreflight(caseId)).toMatchObject({ captureCount: 0, holdsExhibits: true })
+      expect((await statementOf(caseId, true)).statement).toBe(STATEMENT_VERIFIED)
+    })
+
+    it('asks of a selection only what the selection covers', async () => {
+      const { capture } = await ingest(caseId, '<html>selected</html>')
+      await commitStagedFiles(caseId, await pooledFile(caseId, tempDir))
+      const file = listExhibits(caseId).find(({ kind }) => kind !== 'capture')!
+
+      for (const id of [capture.id, file.id]) {
+        expect(getExportPreflight(caseId, [id]).holdsExhibits).toBe(true)
+        expect((await statementOf(caseId, true, [id])).statement).toBe(STATEMENT_VERIFIED)
+      }
+      // The export refuses these two, and the preflight does not throw over them.
+      expect(getExportPreflight(caseId, []).holdsExhibits).toBe(false)
+      expect(getExportPreflight(caseId, ['not-in-the-case']).holdsExhibits).toBe(false)
+    })
+
+    it('names the Operator with the role and organisation', async () => {
+      updateSettings({
+        operatorName: 'Riley Quinn',
+        operatorRole: 'Analyst',
+        operatorOrganization: 'Harbour Watch'
+      })
+
+      expect((await statementOf(caseId, true)).operator).toBe(
+        'Operator: Riley Quinn — Analyst, Harbour Watch.'
+      )
+    })
   })
 
   it('says why it names no head when the last line of the Manifest cannot be read', async () => {

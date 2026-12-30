@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ArchiveExportResult, ArchiveProgressEvent } from '@shared/ipc'
 import type {
   ArchiveInspectReport,
+  BirdbrainSettings,
   Case,
   ExportDialogPreflight,
   SharingMembers,
@@ -95,8 +96,15 @@ const QUIET_PREFLIGHT: ExportDialogPreflight = {
   noneCaptureCount: 0,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
   annotations: NO_ANNOTATIONS,
-  contents: NO_CONTENTS
+  contents: NO_CONTENTS,
+  holdsExhibits: true
 }
+
+const OPERATOR = {
+  operatorName: 'Riley Quinn',
+  operatorRole: '',
+  operatorOrganization: ''
+} as BirdbrainSettings
 
 function setup(reads: Reads = {}) {
   const { available = true, roster = LOCAL, syncState = NO_PEERS, counts = { 'case-1': 3 } } = reads
@@ -113,6 +121,7 @@ function setup(reads: Reads = {}) {
     captures: { countsByCase: vi.fn(async () => counts) },
     cases: { exportArchive, inspectArchive, get: getCase },
     export: { preflight: vi.fn(async () => QUIET_PREFLIGHT) },
+    settings: { get: vi.fn(async () => OPERATOR) },
     selectors: { matchCounts: vi.fn(async () => ({})) },
     wayback: { listForCase: vi.fn(async () => []) },
     shell: { showItemInFolder },

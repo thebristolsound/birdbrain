@@ -1843,6 +1843,9 @@ export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
   annotations: AnnotationSummary
   contents: ExportContentsSummary
+  // Whether the scope holds any Exhibit, a Capture or a committed file. An export with none has
+  // nothing to verify, so its report says that no verification ran (#2594).
+  holdsExhibits: boolean
 }
 
 export interface HashVerification {

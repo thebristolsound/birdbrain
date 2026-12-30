@@ -498,7 +498,8 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     contents: {
       ...tallyCaptureFiles(captures),
       noteCount: { withPins: countNotes(true), withoutPins: countNotes(false) }
-    }
+    },
+    holdsExhibits: captures.length > 0 || scope.fileExhibits.length > 0
   }
 }
 

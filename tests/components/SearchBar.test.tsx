@@ -79,8 +79,13 @@ beforeEach(() => {
   fieldResult = { hits: [], unavailable: [], truncated: false }
   captureSearchFails = false
   noteSearchFails = false
-  navigate.mockClear()
-  useAppStore.setState({ viewerHit: null, activeViewerTab: 'screenshot', selectedCaptureId: null })
+  navigate.mockReset()
+  useAppStore.setState({
+    viewerHit: null,
+    activeViewerTab: 'screenshot',
+    selectedCaptureId: null,
+    selectedNoteId: null
+  })
   fakeBridge({
     search: vi.fn(() => (captureSearchFails ? failedSearch() : Promise.resolve(captureHits))),
     notes: {
@@ -299,6 +304,32 @@ describe('the top-bar search', () => {
     // React reports two rows with one key here.
     expect(errors).not.toHaveBeenCalled()
     errors.mockRestore()
+  })
+
+  // Notes reads the chosen note as it opens, so the note is chosen before the screen changes.
+  it.each([
+    ['an ordinary note', 'Harbor log', 'n1'],
+    ["a pin's own copy", 'Pin 2 · Sailing times', 'copy:n1']
+  ])('opens the note that was clicked: %s', async (_kind, label, key) => {
+    const pin = { number: 2, captureTitle: 'Sailing times', copy: true as const }
+    noteHits = [
+      { id: 'n1', caseId: 'case1', title: 'Harbor log', body: 'sailing' },
+      { id: 'n1', caseId: 'case1', title: '', body: 'sailing', pin }
+    ]
+    let chosen: string | null = null
+    navigate.mockImplementation(() => {
+      chosen = useAppStore.getState().selectedNoteId
+    })
+    renderBar()
+    type('sailing')
+
+    fireEvent.click(await screen.findByText(label))
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/cases/$caseId/notes',
+      params: { caseId: 'case1' }
+    })
+    expect(chosen).toBe(key)
+    expect(screen.queryByTestId('global-search-results')).toBeNull()
   })
 
   it('closes and drops the pending search when cleared', async () => {

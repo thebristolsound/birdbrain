@@ -243,6 +243,8 @@ export function SearchBar({ caseId }: SearchBarProps) {
             <button
               key={rowKey(note)}
               onClick={() => {
+                // Notes opens on the chosen note, and on the newest with none chosen.
+                useAppStore.getState().setSelectedNoteId(rowKey(note))
                 navigate({
                   to: '/cases/$caseId/notes',
                   params: { caseId: note.caseId }

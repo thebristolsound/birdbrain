@@ -55,12 +55,25 @@ describe('node key (#1809)', () => {
   it('gives the same node id across restarts and a different one in a fresh directory', async () => {
     const binding = irohBinding()
     if (binding === null) return
-    const idOf = (key: Uint8Array): string =>
-      binding.SecretKey.fromBytes(Array.from(key)).public().toString()
+    const idOf = (key: Uint8Array): string => binding.SecretKey.fromBytes(key).public().toString()
     dir = fresh('a')
     const id = idOf(await loadOrCreateNodeKey(dir, null))
     expect(idOf(await loadOrCreateNodeKey(dir, null))).toBe(id)
     expect(idOf(await loadOrCreateNodeKey(fresh('b'), null))).not.toBe(id)
+  })
+
+  // Rosters record the node id, so a stored key must keep the id it had under
+  // the binding that shipped before. 1.2.0 gave these ids for these keys.
+  it.each([
+    [0x11, 'd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737'],
+    [0x22, 'a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0']
+  ])('gives a stored key the node id version 1.2.0 of the binding gave it', async (fill, id) => {
+    const binding = irohBinding()
+    if (binding === null) throw new Error('the real binding did not load')
+    dir = fresh('a')
+    writeFileSync(join(dir, NODE_KEY_FILENAME), Buffer.alloc(32, fill).toString('base64'))
+    const key = await loadOrCreateNodeKey(dir, null)
+    expect(binding.SecretKey.fromBytes(key).public().toString()).toBe(id)
   })
 
   it('wraps the key with the credential store when one is available', async () => {

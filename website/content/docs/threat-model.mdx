@@ -9,8 +9,9 @@ authority is DigiCert. It is the reference a brief or an expert declaration can
 cite. Scope: the on-disk audit manifest (hash chain + signatures, #115/#117),
 RFC 3161 trusted timestamping (#120), Shared Cases, where each member's
 installation keeps its own manifest (#1508), Personas, the browser
-identities a capture can load under (#1499, #1833), and the Egress, the network
-path that Birdbrain's traffic takes (#1695).
+identities a capture can load under (#1499, #1833), the Egress, the network
+path that Birdbrain's traffic takes (#1695), and case archives encrypted with a
+passphrase (#418).
 
 ## The two independent axes
 
@@ -370,6 +371,57 @@ An entry that names no proxy or Tor does not show that the site saw your own
 address. A Direct capture can leave through a VPN on the computer or its
 network, which the entry does not mention. An extension capture's entry never
 names a proxy or Tor, whatever connection your browser used.
+
+## Encrypted case archives
+
+A case archive holds a whole case, and anyone who gets the file can read it.
+You can encrypt it with a passphrase when you export it. The result is a file in
+the public [age format](https://age-encryption.org/v1), and the archive inside
+it is an ordinary one. Birdbrain never uses the key that signs a case to encrypt
+an archive.
+
+Birdbrain cannot recover a lost passphrase. Without it, nobody can open the
+file.
+
+### Open one with or without Birdbrain
+
+Birdbrain asks for the passphrase when you import the file. To open the file
+without Birdbrain, install the free
+[age tool](https://github.com/FiloSottile/age) and run:
+
+```sh
+age -d -o case.birdbrain case.birdbrain.age
+```
+
+The tool asks for the passphrase and writes an ordinary `.birdbrain` archive,
+which is a ZIP file. If the tool prints an error, delete the file it wrote: it
+can hold the part of the archive that came before the damage.
+
+`verify.sh` and the standalone verifier check evidence packages, not case
+archives. To use them, import the archive and export an evidence package from
+the new case.
+
+### What encryption shows, and what it does not
+
+Encryption hides the contents from people who have the file and not the
+passphrase. That protection has limits:
+
+- **A passphrase that can be guessed protects nothing.** Anyone who has the file
+  can try guesses on their own computer. Use four or more random words, and do
+  not send the passphrase together with the file.
+- **The name and the size of the file stay visible**, and so does the fact that
+  a passphrase locks it. The name that Birdbrain suggests is the name of the
+  case, so change it if that name is sensitive.
+- **Only the file is encrypted.** The case on your computer stays as it was.
+
+Encryption is not evidence of anything. It does not show:
+
+- who made the file, or when. Anyone who has the passphrase can make another file
+  with it.
+- that the evidence inside is true or complete. Importing the archive runs the
+  same checks as for an archive that was not encrypted.
+
+The signed entry for the export does not record that the file was encrypted.
 
 ## Canonical verification path
 

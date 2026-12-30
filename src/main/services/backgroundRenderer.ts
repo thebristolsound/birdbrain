@@ -87,7 +87,7 @@ const FINAL_ARTIFACT_RESERVE_MS =
   ARTIFACT_PHASE_MS + BODY_COLLECT_RESERVE_MS + RECORD_WRITE_TIMEOUT_MS + PRINT_TIMEOUT_MS
 // Chromium's max texture dimension; captures beyond it fail or OOM.
 const MAX_CAPTURE_DIMENSION_PX = 16_384
-const MAX_CAPTURE_PIXELS = 32_000_000
+export const MAX_CAPTURE_PIXELS = 32_000_000
 // Infinite-scroll feeds grow without bound (the render kicks in the scroll
 // loop make their IntersectionObservers fire for real), so scroll discovery
 // stops once the page reaches the height the screenshot budget can render at
@@ -269,6 +269,8 @@ const SCROLL_UNLOCK_SCRIPT = `(() => {
 // One scroll step: advance the root by one viewport (re-picked each step so a
 // layout change mid-phase can't strand the loop) and report position/height
 // for the main-process stall detector. null = nothing scrollable.
+// The Companion relay admits this script and `scrollResetScript(null)` by the hash of their text, so
+// an edit to either, or to SCROLL_HELPERS, has to change RELAY_SCRIPTS in @shared/companionRelay.
 export const SCROLL_STEP_SCRIPT = `(() => {
   ${SCROLL_HELPERS}
   const root = pickRoot(true)
@@ -279,7 +281,7 @@ export const SCROLL_STEP_SCRIPT = `(() => {
   return { y: root.scrollTop, height: root.scrollHeight, viewportHeight }
 })()`
 
-function scrollResetScript(priorOverflow: string[] | null): string {
+export function scrollResetScript(priorOverflow: string[] | null): string {
   return `(() => {
     ${SCROLL_HELPERS}
     const root = pickRoot()
@@ -327,11 +329,14 @@ export async function scrollToLoadLazyContent(
 // The same loop for any way of running a script in the page. A launched browser runs the scripts
 // over CDP in an isolated world and passes `unlock: false`: the overflow unlock is a style edit the
 // page can observe, and the Operator is present to dismiss a consent wall (spec, "The Capture
-// sequence", step 2).
+// sequence", step 2). `maxContentHeight` is for a window that is not VIEWPORT.width wide.
 export async function scrollToLoadWith(
   evaluate: (script: string) => Promise<unknown>,
   timeoutMs: number,
-  { unlock }: { unlock: boolean }
+  {
+    unlock,
+    maxContentHeight = MAX_SCROLL_CONTENT_HEIGHT_PX
+  }: { unlock: boolean; maxContentHeight?: number }
 ): Promise<ScrollToLoadRecord> {
   if (timeoutMs <= 0) return { requested: true, ran: false, scrollLockLifted: false }
   const deadlineAt = Date.now() + timeoutMs
@@ -357,7 +362,7 @@ export async function scrollToLoadWith(
         break
       }
       endHeight = recordableHeight(state.height)
-      if (state.height >= MAX_SCROLL_CONTENT_HEIGHT_PX) {
+      if (state.height >= maxContentHeight) {
         outcome = 'height-cap'
         break
       }

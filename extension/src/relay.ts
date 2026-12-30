@@ -5,6 +5,8 @@ import {
   proveRelay,
   RELAY_CLOSE_REASONS,
   RELAY_COMMANDS_MS,
+  RELAY_OPTIONAL_COMMANDS,
+  RELAY_OPTIONAL_MS,
   RELAY_PROOF_HEADER,
   RELAY_ROUTES,
   RELAY_WAIT_MS,
@@ -146,7 +148,13 @@ function watchTab(tabId: number) {
     if (!attached) throw left ?? new RelayEnded('failed', 'The tab is no longer attached')
     sent.push(method)
     try {
-      const result = await chrome.debugger.sendCommand({ tabId }, method, params)
+      const answer = chrome.debugger.sendCommand({ tabId }, method, params)
+      const result = await (RELAY_OPTIONAL_COMMANDS.includes(method)
+        ? within(RELAY_OPTIONAL_MS, answer)
+        : answer)
+      if (result === 'time up') {
+        return { id, error: `The browser took over ${RELAY_OPTIONAL_MS} ms for ${method}` }
+      }
       guard.answered(method, result)
       return { id, result }
     } catch (err) {

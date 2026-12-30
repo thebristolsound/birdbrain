@@ -203,6 +203,11 @@ entry. The capture step of the
 through them, and what the list allows and what ends a session are decided here, in the step
 before. None of the three matched an entry before these rows.
 
+On 2026-12-29 `src/main/services/companionCapture.ts` was added to Acquisition at blocking tier with
+#2380, in the change that creates it. It drives a tab over that relay and returns the artifacts and
+the inventory that a `companion` Capture will sign. Nothing but its tests calls it yet. The file
+matched no entry before its row.
+
 On 2026-12-29 `src/shared/trustedTimeDisclosure.ts` was added to Export, reporting, archive at
 blocking tier with ticket W3.4 of #2361. It holds the labels and the fallback phrases for trusted
 time that `report.html`, `certification.html` and the PDF cover print, and the phrase for
@@ -391,6 +396,7 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/shared/companionRelay.ts` | blocking | The fixed list of commands, parameters and scripts that may cross the Companion relay, the check both ends apply, and the proof on each message. Added 2026-12-28 (#2379) |
 | `src/main/services/companionRelay.ts` | blocking | The app's end of the relay: decides what is sent to a tab of the Operator's browser and accepts what comes back. Added 2026-12-28 (#2379) |
 | `extension/src/relay.ts` | blocking | The Companion's end: holds each command to the list whatever the app asks for, and ends the session when the tab leaves its page or the Operator stops it. Added 2026-12-28 (#2379) |
+| `src/main/services/companionCapture.ts` | blocking | The capture engine over the relay: decides when a page is captured, takes the screenshot, MHTML, page text and PDF, states what is absent, and abandons a Capture whose page changed or held Birdbrain's own interface. Added 2026-12-29 (#2380) |
 | `src/main/services/session.ts` | blocking | Active-case state deciding which case a capture is filed under |
 | `src/main/services/recapture.ts` | blocking | Recapture queue re-acquiring URLs as new evidence |
 | `src/main/services/backgroundJobPool.ts` | blocking | The rules `recapture.ts` applies to decide how many background renders run at once, which jobs share a site and so are not started side by side, and when free memory holds a second render (#2132). Added 2026-11-09 |

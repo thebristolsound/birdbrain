@@ -236,8 +236,9 @@ client-side omission does not remove the server-side control.
 The extension also holds Chrome's `debugger` permission. The application will use it to take
 Captures from the everyday browser itself. Today it only lets the application read a tab's back and
 forward history over a signed relay and keep the current page's address and title. Nothing in
-either interface starts that relay. The extension runs no command outside a short fixed list, and none
-on that list returns a cookie.
+either interface starts that relay. The extension runs no command outside a short fixed list. The list
+already covers what those Captures will need: a screenshot, the saved page, a printed copy, the page's
+text and scrolling. No command on it returns a cookie, navigates, types or clicks.
 
 #### Capture Server
 

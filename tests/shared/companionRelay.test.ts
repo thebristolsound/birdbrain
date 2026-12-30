@@ -1,6 +1,14 @@
 // What may cross the relay, and its proofs (#2379). The proofs were computed apart from this code,
 // with Python's hmac and hashlib.
 import { describe, expect, it } from 'vitest'
+import { SCROLL_STEP_SCRIPT, scrollResetScript } from '@main/services/backgroundRenderer'
+import {
+  BIRDBRAIN_NODES_SCRIPT,
+  CONTENT_TYPE_SCRIPT,
+  FINISHED_LOADS_SCRIPT,
+  PAGE_TEXT_SCRIPT,
+  PIXEL_RATIO_SCRIPT
+} from '@main/services/companionCapture'
 import { importPairingSecret } from '@shared/companionPairing'
 import {
   checkRelay,
@@ -25,17 +33,32 @@ describe('the fixed list', () => {
       'Page.getFrameTree': [],
       'Page.createIsolatedWorld': ['frameId', 'worldName'],
       'Runtime.evaluate': ['contextId', 'expression', 'returnByValue'],
-      'Page.getNavigationHistory': []
+      'Page.getNavigationHistory': [],
+      'Page.getLayoutMetrics': [],
+      'Page.captureScreenshot': ['format', 'fromSurface', 'captureBeyondViewport', 'clip'],
+      'Page.captureSnapshot': ['format'],
+      'Page.printToPDF': []
     })
   })
 
-  it('files each script under the hash of its text', async () => {
-    expect([...RELAY_SCRIPTS.values()]).toEqual(['devicePixelRatio'])
-    for (const [hash, script] of RELAY_SCRIPTS) expect(await sha256Hex(script)).toBe(hash)
+  // A change to a script's text has to change its hash on the list too, or the Companion refuses it.
+  it('files each script the engine runs under the hash of its text', async () => {
+    const scripts: [string, string][] = [
+      ['device pixel ratio', PIXEL_RATIO_SCRIPT],
+      ['content type', CONTENT_TYPE_SCRIPT],
+      ['finished loads', FINISHED_LOADS_SCRIPT],
+      ['Birdbrain nodes', BIRDBRAIN_NODES_SCRIPT],
+      ['page text', PAGE_TEXT_SCRIPT],
+      ['scroll step', SCROLL_STEP_SCRIPT],
+      ['scroll reset', scrollResetScript(null)]
+    ]
+    const hashed = scripts.map(async ([name, text]) => [await sha256Hex(text), name])
+    expect([...RELAY_SCRIPTS]).toEqual(await Promise.all(hashed))
   })
 
   it('lets a script run only in an isolated world the browser made in this session', () => {
-    const [[hash, expression]] = RELAY_SCRIPTS
+    const [[hash]] = RELAY_SCRIPTS
+    const expression = PIXEL_RATIO_SCRIPT
     const guard = createRelayGuard()
     const refusal = () => guard.refusal('Runtime.evaluate', { expression, contextId: 3 }, hash)
     expect(refusal()).toContain('isolated world')

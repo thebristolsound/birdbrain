@@ -181,6 +181,8 @@ export interface CdpCommandMap {
     result: {
       cssContentSize?: { x: number; y: number; width: number; height: number }
       cssLayoutViewport?: { clientWidth: number; clientHeight: number }
+      // `zoom` is the browser's own zoom of the page, 1 at 100%.
+      cssVisualViewport?: { zoom?: number }
     }
   }
   'Page.captureScreenshot': {

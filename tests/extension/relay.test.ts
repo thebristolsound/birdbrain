@@ -6,6 +6,7 @@ import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
 import { PAIRING_ROUTES } from '@shared/companionPairing'
 import {
   RELAY_COMMANDS_MS,
+  RELAY_OPTIONAL_MS,
   RELAY_PROOF_HEADER,
   RELAY_ROUTES,
   type RelayCommand,
@@ -336,6 +337,27 @@ describe('a tab that goes away', () => {
     expect((await runRelay(TAB)).ended).toBe('canceled_by_user')
     expect(chromeDebugger.sendCommand).toHaveBeenCalledOnce()
   })
+
+  // The session goes on, so the Capture keeps everything but that artifact (#2380).
+  it.each([
+    ['screenshot', 'Page.captureScreenshot'],
+    ['PDF', 'Page.printToPDF']
+  ])(
+    'answers a %s that is late with an error, and runs the rest of the turn',
+    async (_, method) => {
+      const app = script([{ id: 2, method, params: {} }, navigationHistory])
+      answers[method] = () => new Promise(() => {})
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const session = runRelay(TAB)
+      await vi.waitFor(() => expect(chromeDebugger.sendCommand).toHaveBeenCalledOnce())
+      vi.advanceTimersByTime(RELAY_OPTIONAL_MS)
+      expect((await session).ended).toBe('finished')
+      expect(app.received[1].body.results).toEqual([
+        { id: 2, error: `The browser took over ${RELAY_OPTIONAL_MS} ms for ${method}` },
+        { id: 1, result: HISTORY }
+      ])
+    }
+  )
 
   it('gives up on a tab that does not answer, and sends it nothing more', async () => {
     const app = script([navigationHistory, navigationHistory])

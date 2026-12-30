@@ -193,6 +193,21 @@ describe('cancel and retry of background jobs', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.recaptureQueue })
   })
 
+  it("asks one warning to retry a Batch's failed jobs, and hands the target on whole", async () => {
+    const checkVpnWarning = vi.fn(async () => ({ caseId: 'case-a', warn: false, canMute: false }))
+    const retry = vi.fn(async () => ({ retried: 3 }))
+    fakeBridge({ recapture: { retry }, egress: { checkVpnWarning } })
+    const { wrapper } = withClient()
+    const { result } = renderHook(() => useRetryBackgroundJobs(), { wrapper })
+
+    const target = { batchId: 'batch-1', failedOnly: true }
+    await act(async () => {
+      await result.current.mutateAsync({ caseId: 'case-a', target })
+    })
+    expect(checkVpnWarning).toHaveBeenCalledTimes(1)
+    expect(retry.mock.calls).toEqual([[target]])
+  })
+
   it('shows the reason when the queue refuses a retry, and nothing when it accepts one', async () => {
     const warn = vi.spyOn(notify, 'warn').mockImplementation(() => {})
     const checkVpnWarning = vi.fn(async () => ({ caseId: 'case-a', warn: false, canMute: false }))

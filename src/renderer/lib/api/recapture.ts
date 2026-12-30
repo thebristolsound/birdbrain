@@ -4,7 +4,8 @@ import type {
   EnqueueResult,
   HeldBatch,
   LinkedFrom,
-  RecaptureJobTarget
+  RecaptureJobTarget,
+  RecaptureRetryTarget
 } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
@@ -203,7 +204,7 @@ export function useCancelBackgroundJobs() {
 export function useRetryBackgroundJobs() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ caseId, target }: { caseId: string; target: RecaptureJobTarget }) => {
+    mutationFn: async ({ caseId, target }: { caseId: string; target: RecaptureRetryTarget }) => {
       await requireContact({ caseId }, 'site')
       return birdbrain.recapture.retry(target)
     },

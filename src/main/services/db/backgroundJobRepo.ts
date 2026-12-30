@@ -1,11 +1,14 @@
 import { getDb, isDatabaseOpen } from '@main/services/db/core'
 import type {
+  BackgroundBatch,
+  BackgroundBatchKind,
   BackgroundJobPhase,
   BackgroundJobState,
   BackgroundJobView,
   HeldBatch,
   RecaptureJobTarget,
-  RecaptureListJobsQuery
+  RecaptureListJobsQuery,
+  RecaptureRetryTarget
 } from '@shared/ipc'
 
 // The background job queue's rows (docs/specs/2026-11-09-batch-capture-throughput-design.md,
@@ -82,7 +85,8 @@ function toView(row: JobRow): BackgroundJobView {
     caseId: row.case_id,
     url: row.url,
     state: row.state,
-    ...(row.state === 'running' && row.phase !== null && { phase: row.phase }),
+    ...((row.state === 'running' || row.failure_kind === 'timeout') &&
+      row.phase !== null && { phase: row.phase }),
     attempts: row.attempts,
     queuedAt: row.queued_at,
     ...(row.started_at !== null && { startedAt: row.started_at }),
@@ -183,17 +187,20 @@ export function setJobPhase(id: string, phase: BackgroundJobPhase): BackgroundJo
 }
 
 // Ends a `running` row. A row that is no longer `running`, or is gone, is left as it is: its
-// Case was deleted, or the queue settled it when its loop stopped.
+// Case was deleted, or the queue settled it when its loop stopped. A timeout keeps the phase the
+// render had reached, which is what the Operator reads about it; every other end clears it.
 export function finishJob(id: string, end: JobEnd): BackgroundJobView | undefined {
   const row = getDb()
     .prepare(
       `UPDATE background_jobs
-          SET state = ?, phase = NULL, failure_kind = ?, error = ?, warning = ?, finished_at = ?
+          SET state = ?, phase = CASE WHEN ? THEN phase END, failure_kind = ?, error = ?,
+              warning = ?, finished_at = ?
         WHERE id = ? AND state = 'running'
         RETURNING *`
     )
     .get(
       end.state,
+      end.state === 'failed' && end.failureKind === 'timeout' ? 1 : 0,
       end.failureKind ?? null,
       end.error ?? null,
       end.warning ?? null,
@@ -210,6 +217,13 @@ export function listJobs(query: RecaptureListJobsQuery): BackgroundJobView[] {
     .prepare(`SELECT * FROM background_jobs WHERE ${column} = ? ${QUEUE_ORDER}`)
     .all(value) as JobRow[]
   return rows.map(toView)
+}
+
+// Every `queued` row's address, in the order the claim looks at them.
+export function listQueuedAddresses(): Array<{ jobId: string; url: string }> {
+  return getDb()
+    .prepare(`SELECT id AS jobId, url FROM background_jobs WHERE state = 'queued' ${CLAIM_ORDER}`)
+    .all() as Array<{ jobId: string; url: string }>
 }
 
 // The jobs this session has queued or is running: after the startup pass, every such row is one.
@@ -257,19 +271,24 @@ export function cancelWaitingJobs(
   return rows.map(toView)
 }
 
-// Queues the target's `failed` and `cancelled` rows again, clearing what the last attempt
-// recorded. `attempts` and `capture_id` change when the worker claims the row, as for any
-// attempt. A `skipped` row is not retried: the rule that refused it would refuse it again. Nor is
-// a row whose attempt's Capture is in its Case: a retry would store a second one.
-export function retryJobs(target: RecaptureJobTarget, retriedAt: string): BackgroundJobView[] {
+// Queues the target's `failed` and `cancelled` rows again, or with `failedOnly` its `failed` rows
+// alone, clearing what the last attempt recorded. `attempts` and `capture_id` change when the worker
+// claims the row, as for any attempt. A `skipped` row is not retried: the rule that refused it would
+// refuse it again. Nor is a row whose attempt's Capture is in its Case: a retry would store a second
+// one.
+export function retryJobs(target: RecaptureRetryTarget, retriedAt: string): BackgroundJobView[] {
   const [column, value] = targetColumn(target)
+  const states =
+    'batchId' in target && target.failedOnly
+      ? "state = 'failed'"
+      : "state IN ('failed', 'cancelled')"
   const rows = getDb()
     .prepare(
       `UPDATE background_jobs
           SET state = 'queued', resumed_at = ?, phase = NULL, started_at = NULL,
               finished_at = NULL, capture_id = NULL, failure_kind = NULL, error = NULL,
               warning = NULL
-        WHERE ${column} = ? AND state IN ('failed', 'cancelled')
+        WHERE ${column} = ? AND ${states}
           AND NOT EXISTS (
             SELECT 1 FROM captures c
              WHERE c.id = background_jobs.capture_id AND c.case_id = background_jobs.case_id
@@ -302,6 +321,52 @@ export function listHeldBatches(): HeldBatch[] {
         ORDER BY MIN(j.queued_at), MIN(j.rowid)`
     )
     .all() as HeldBatch[]
+}
+
+interface BatchRow {
+  batchId: string
+  caseId: string
+  caseName: string
+  kind: BackgroundBatchKind
+  queued: number
+  held: number
+  running: number
+  stored: number
+  skipped: number
+  failed: number
+  cancelled: number
+  lastFinishedAt: string | null
+}
+
+// Every Batch that has rows, oldest first. One call queues one kind of job, so any row that
+// carries a link source or a superseded Capture names the kind of its whole Batch.
+export function listBatches(): Array<Omit<BackgroundBatch, 'heldSince'>> {
+  const rows = getDb()
+    .prepare(
+      `SELECT j.batch_id AS batchId, j.case_id AS caseId, c.name AS caseName,
+              CASE WHEN COUNT(j.linked_from_capture_id) > 0 THEN 'link'
+                   WHEN COUNT(j.supersedes_capture_id) > 0 THEN 'recapture'
+                   ELSE 'pasted' END AS kind,
+              SUM(j.state = 'queued') AS queued, SUM(j.state = 'held') AS held,
+              SUM(j.state = 'running') AS running, SUM(j.state = 'stored') AS stored,
+              SUM(j.state = 'skipped') AS skipped, SUM(j.state = 'failed') AS failed,
+              SUM(j.state = 'cancelled') AS cancelled, MAX(j.finished_at) AS lastFinishedAt
+         FROM background_jobs j JOIN cases c ON c.id = j.case_id
+        GROUP BY j.batch_id, j.case_id
+        ORDER BY MIN(j.queued_at), MIN(j.rowid)`
+    )
+    .all() as BatchRow[]
+  return rows.map(({ batchId, caseId, caseName, kind, lastFinishedAt, ...counts }) => {
+    const ended = counts.queued + counts.held + counts.running === 0
+    return {
+      batchId,
+      caseId,
+      caseName,
+      kind,
+      counts,
+      ...(ended && lastFinishedAt !== null && { endedAt: lastFinishedAt })
+    }
+  })
 }
 
 // A job this process is running when a restore re-opens the database: its row as the claim read

@@ -246,6 +246,67 @@ describe('the background job pool', () => {
     expect(Object.fromEntries(peak)).toEqual({ 'example.com': 1, 'example.org': 1 })
   })
 
+  it('gives each queued job its place: behind its busy site, or in line', async () => {
+    const { renderPage, rendering, finish } = heldRenders()
+    const svc = makeService(renderPage)
+    const earlier = svc.enqueue([
+      { url: 'https://example.com/1', caseId },
+      { url: 'https://example.org/1', caseId },
+      { url: 'https://www.example.com/2', caseId }
+    ])
+    const { batchId } = svc.enqueue([
+      { url: 'https://example.net/1', caseId },
+      { url: 'https://shop.example.com/3', caseId },
+      { url: 'https://example.net/2', caseId },
+      { url: 'https://example.org/2', caseId }
+    ])
+    await vi.waitFor(() => expect(rendering).toHaveLength(2))
+    const places = (id = batchId) => svc.listJobs({ batchId: id }).map(({ place }) => place)
+
+    // The running job of a site is ahead of its queued ones, those of another Batch included.
+    expect(places(earlier.batchId)).toEqual([
+      undefined,
+      undefined,
+      { site: 'example.com', ahead: 1 }
+    ])
+    expect(places()).toEqual([
+      { inLine: 2 },
+      { site: 'example.com', ahead: 2 },
+      { inLine: 4 },
+      { site: 'example.org', ahead: 1 }
+    ])
+    // Only a read of one Batch works the places out.
+    expect(svc.listJobs({ caseId }).every((job) => !('place' in job))).toBe(true)
+
+    finish('https://example.org/1')
+    await vi.waitFor(() => expect(rendering).toContain('https://example.net/1'))
+    expect(places()).toEqual([
+      undefined,
+      { site: 'example.com', ahead: 2 },
+      { site: 'example.net', ahead: 1 },
+      { inLine: 4 }
+    ])
+
+    svc.cancel({ batchId })
+    svc.cancel({ batchId: earlier.batchId })
+    for (const url of [...rendering]) finish(url)
+    await svc.idle()
+    expect(places()).toEqual([undefined, undefined, undefined, undefined])
+  })
+
+  it('gives a held job no place', () => {
+    const { renderPage } = heldRenders()
+    const id = randomUUID()
+    backgroundJobRepo.insertQueuedJobs([
+      { id, batchId: 'b', caseId, url: 'https://example.com/', queuedAt: '2026-11-09T10:00:00Z' }
+    ])
+    const svc = makeService(renderPage)
+    svc.recoverStoredJobs()
+    expect(svc.listJobs({ batchId: 'b' })).toEqual([
+      expect.not.objectContaining({ place: expect.anything() })
+    ])
+  })
+
   it('treats each IP address as its own site', async () => {
     const { renderPage, rendering, finish } = heldRenders()
     const svc = makeService(renderPage)

@@ -5,7 +5,8 @@ import { finished } from 'stream/promises'
 import {
   MEMORY_GATE_RETRY_MS,
   MIN_FREE_MEMORY_BYTES,
-  jobSite
+  jobSite,
+  queuePlaces
 } from '@main/services/backgroundJobPool'
 import * as backgroundJobRepo from '@main/services/db/backgroundJobRepo'
 import type { JobEnd, RunningAttempt, SettledJobs } from '@main/services/db/backgroundJobRepo'
@@ -43,6 +44,7 @@ import { ManifestEntrySchema } from '@shared/schemas'
 import type { ScrollToLoadRecord } from '@shared/schemas'
 import type { CaptureEvent, ConsentSuppression, HashVerification } from '@shared/types'
 import type {
+  BackgroundBatch,
   BackgroundJobPhase,
   BackgroundJobView,
   EnqueueResult,
@@ -51,7 +53,8 @@ import type {
   RecaptureJobTarget,
   RecaptureEnqueuePayload,
   RecaptureListJobsQuery,
-  RecaptureQueueStatus
+  RecaptureQueueStatus,
+  RecaptureRetryTarget
 } from '@shared/ipc'
 
 // Re-exported for two test files, one type each: tests/main/services/recapture.test.ts imports
@@ -248,7 +251,10 @@ export interface RecaptureService {
   // Starts the queue loop again. The restore handlers call it after a restore that failed and
   // left the session's own database open: the close may have stopped the loop with jobs queued.
   restartQueue: () => void
+  // A read of one Batch gives each queued job its place; a read of a Case gives none.
   listJobs: (query: RecaptureListJobsQuery) => BackgroundJobView[]
+  // Every Batch that has rows, across Cases, oldest first.
+  listBatches: () => BackgroundBatch[]
   // Sets the Batch's `held` jobs `queued`, behind the jobs already queued at the resume. Refused,
   // with the reason enqueue gives, while no operator name is set; the jobs stay held.
   resume: (batchId: string) => { resumed: number; reason?: string }
@@ -257,9 +263,10 @@ export interface RecaptureService {
   // that job is past the cut-off: its render has returned its page, and the job ends as the ingest
   // does, or something else has already ended its render. `refused` counts such jobs.
   cancel: (target: RecaptureJobTarget) => RecaptureCancelResult
-  // Queues the target's failed and cancelled jobs again, behind the jobs already queued. Refused,
-  // with the reason enqueue gives, while no operator name is set; the rows stay as they ended.
-  retry: (target: RecaptureJobTarget) => { retried: number; reason?: string }
+  // Queues the target's failed and cancelled jobs again, or a Batch's failed ones alone, behind the
+  // jobs already queued. Refused, with the reason enqueue gives, while no operator name is set; the
+  // rows stay as they ended.
+  retry: (target: RecaptureRetryTarget) => { retried: number; reason?: string }
   // Runs `clear`, which deletes the Persona or, after a restore that dropped its row, does
   // nothing, once nothing of the queue uses its session: no job under it starts from the call
   // until `clear` settles, each of its running jobs is stopped as cancel stops one, and every one
@@ -468,6 +475,9 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   const stopping = new Map<string, number>()
   // The Personas whose session a render could not reset. Kept until the app closes.
   const unusableSessions = new Set<string>()
+  // The Batches a restore in this process held a queued job of. Every other held one has waited
+  // since the app last closed.
+  const heldByRestore = new Set<string>()
   let memoryRetry: NodeJS.Timeout | undefined
   let memoryHeld = false
 
@@ -576,6 +586,8 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       interruptedError: INTERRUPTED_JOB_ERROR,
       running
     })
+    // Only a restore passes `running`, empty when no job runs.
+    if (running) for (const { batchId } of restored.held) heldByRestore.add(batchId)
     for (const job of restored.running) emitJob(job)
     reportSettled(restored)
     for (const job of restored.held) emitJob(job)
@@ -1270,7 +1282,26 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         emitJob({ ...view, state: 'failed', error: RESTORE_REMOVED_JOB_ERROR, finishedAt })
       }
     },
-    listJobs: (query) => backgroundJobRepo.listJobs(query),
+    listJobs(query) {
+      const views = backgroundJobRepo.listJobs(query)
+      if ('caseId' in query || !views.some(({ state }) => state === 'queued')) return views
+      const places = queuePlaces(
+        backgroundJobRepo.listQueuedAddresses(),
+        [...runs.values()].map(({ job }) => job.url)
+      )
+      return views.map((view) => {
+        const place = places.get(view.jobId)
+        return place ? { ...view, place } : view
+      })
+    },
+    listBatches: () =>
+      backgroundJobRepo
+        .listBatches()
+        .map((batch) =>
+          batch.counts.held > 0
+            ? { ...batch, heldSince: heldByRestore.has(batch.batchId) ? 'restore' : 'close' }
+            : batch
+        ),
     resume(batchId) {
       // The operator gate (X47), as at enqueue: a held job that cannot be signed is not rendered.
       if (!trimmedOperatorName()) {

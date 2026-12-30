@@ -155,6 +155,7 @@ export const IPC_CHANNELS = {
   RECAPTURE_QUEUE_STATUS: 'recapture:queueStatus',
   RECAPTURE_ENQUEUE_CAPTURES: 'recapture:enqueueCaptures',
   RECAPTURE_LIST_JOBS: 'recapture:listJobs',
+  RECAPTURE_LIST_BATCHES: 'recapture:listBatches',
   RECAPTURE_RESUME: 'recapture:resume',
   RECAPTURE_DISMISS: 'recapture:dismiss',
   RECAPTURE_CANCEL: 'recapture:cancel',
@@ -1296,14 +1297,22 @@ export type BackgroundJobState =
 export type BackgroundJobPhase =
   'loading' | 'scrolling' | 'settling' | 'artifacts' | 'transaction-record' | 'pdf' | 'ingesting'
 
+// Where a `queued` job waits. While a job of its site runs, `ahead` counts that job and the queued
+// ones of the site before it. Otherwise `inLine` is its place, from 1, among all queued jobs in
+// the order the queue looks at them. A job behind a busy site is passed over, so a later one can
+// start first.
+export type BackgroundJobPlace = { site: string; ahead: number } | { inLine: number }
+
 export interface BackgroundJobView {
   jobId: string
   batchId: string
   caseId: string
   url: string
   state: BackgroundJobState
-  // Only while `running`.
+  // While `running`, and the phase reached on a job that `failed` with the kind `timeout`.
   phase?: BackgroundJobPhase
+  // Only on a `queued` job, and only in a `recapture:listJobs` answer for one Batch.
+  place?: BackgroundJobPlace
   attempts: number
   queuedAt: string
   startedAt?: string
@@ -1319,11 +1328,33 @@ export interface BackgroundJobView {
   personaId?: string
 }
 
+// What queued a Batch: pasted addresses, a Recapture of one or more Captures, or Capture link.
+export type BackgroundBatchKind = 'pasted' | 'recapture' | 'link'
+
+// One Batch that has rows, in any state. The counts cover the rows it still has: a dismissed job,
+// or a stored one past its retention, is in none of them.
+export interface BackgroundBatch {
+  batchId: string
+  caseId: string
+  caseName: string
+  kind: BackgroundBatchKind
+  counts: Record<BackgroundJobState, number>
+  // Only while a job of the Batch is `held`: whether a restore in this run of the app held one, or
+  // the app's last close did.
+  heldSince?: 'close' | 'restore'
+  // When its last job ended, once none is queued, held or running.
+  endedAt?: string
+}
+
 export type RecaptureListJobsQuery = { caseId: string } | { batchId: string }
 
 // One job or one Batch. `recapture:dismiss` deletes only the target's `failed`, `skipped` and
-// `cancelled` rows, and `recapture:retry` queues only its `failed` and `cancelled` ones.
+// `cancelled` rows.
 export type RecaptureJobTarget = { jobId: string } | { batchId: string }
+
+// `recapture:retry` queues only the target's `failed` and `cancelled` rows, and with `failedOnly`
+// only the Batch's `failed` ones.
+export type RecaptureRetryTarget = { jobId: string } | { batchId: string; failedOnly?: boolean }
 
 // `cancelled` counts the jobs cancel ended or is ending; `refused` counts the running jobs it named
 // but could not stop, because each one's render had already returned its page or been ended.
@@ -1483,6 +1514,7 @@ export interface IpcInvokeContract {
     result: EnqueueResult
   }
   'recapture:listJobs': { args: [query: RecaptureListJobsQuery]; result: BackgroundJobView[] }
+  'recapture:listBatches': { args: []; result: BackgroundBatch[] }
   'recapture:resume': {
     args: [payload: { batchId: string }]
     result: { resumed: number; reason?: string }
@@ -1490,7 +1522,7 @@ export interface IpcInvokeContract {
   'recapture:dismiss': { args: [target: RecaptureJobTarget]; result: { dismissed: number } }
   'recapture:cancel': { args: [target: RecaptureJobTarget]; result: RecaptureCancelResult }
   'recapture:retry': {
-    args: [target: RecaptureJobTarget]
+    args: [target: RecaptureRetryTarget]
     result: { retried: number; reason?: string }
   }
 

@@ -715,6 +715,42 @@ describe('stored background jobs', () => {
       expect([running, queued].map(stateOf)).toEqual(['failed', 'held'])
     })
 
+    it('lists a Batch held at startup as held since the last close, until it resumes', async () => {
+      const [id] = earlierSession(['https://held.example.com/1'])
+      const { batchId } = backgroundJobRepo.getJob(id)!
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      expect(svc.listBatches()).toEqual([
+        {
+          batchId,
+          caseId,
+          caseName: 'Stored jobs',
+          kind: 'pasted',
+          counts: {
+            queued: 0,
+            held: 1,
+            running: 0,
+            stored: 0,
+            skipped: 0,
+            failed: 0,
+            cancelled: 0
+          },
+          heldSince: 'close'
+        }
+      ])
+
+      svc.resume(batchId)
+      expect(svc.listBatches()[0]).not.toHaveProperty('heldSince')
+      await svc.idle()
+      expect(svc.listBatches()).toEqual([
+        expect.objectContaining({
+          batchId,
+          counts: expect.objectContaining({ held: 0, stored: 1 }),
+          endedAt: backgroundJobRepo.getJob(id)!.finishedAt
+        })
+      ])
+    })
+
     it('runs a resumed Batch after the jobs already queued, and before a Batch queued later', async () => {
       const tick = () => new Promise((resolve) => setTimeout(resolve, 5))
       const heldIds = earlierSession(['https://held.example.com/1', 'https://held.example.com/2'])
@@ -772,6 +808,22 @@ describe('stored background jobs', () => {
       await initDatabase(dbPath)
       svc.finishRestore(before)
     }
+
+    it('tells a Batch the restore held from one held since the last close', async () => {
+      const batchOf = (id: string) => backgroundJobRepo.getJob(id)!.batchId
+      const [closed] = earlierSession(['https://example.com/closed'])
+      const svc = makeService()
+      svc.recoverStoredJobs()
+      const [queued] = earlierSession(['https://example.com/queued'])
+      const batches = [batchOf(closed), batchOf(queued)]
+      takeBackup()
+      await restore(svc)
+
+      expect(svc.listBatches().map(({ batchId, heldSince }) => [batchId, heldSince])).toEqual([
+        [batches[0], 'close'],
+        [batches[1], 'restore']
+      ])
+    })
 
     it('lets the job still running end stored when the restored copy holds its row as running', async () => {
       const { renderPage, gate } = gatedRender()
@@ -1286,6 +1338,21 @@ describe('stored background jobs', () => {
       expect(getDb().prepare('SELECT phase FROM background_jobs').all()).toEqual([{ phase: null }])
     })
 
+    it('keeps the phase a timed-out job reached, on its row and its last view', async () => {
+      const svc = makeService(async (_url, { onStep }) => {
+        onStep?.('setup')
+        onStep?.('scroll')
+        throw new RecaptureTimeout(45_000)
+      })
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: 'https://example.com/a', caseId }])
+      await svc.idle()
+      const ended = { state: 'failed', failureKind: 'timeout', phase: 'scrolling' }
+      expect(jobs.at(-1)).toMatchObject(ended)
+      expect(backgroundJobRepo.getJob(id)).toMatchObject(ended)
+    })
+
     it('clears the phase of a job whose render fails', async () => {
       const svc = makeService(async (_url, { onStep }) => {
         onStep?.('setup')
@@ -1761,6 +1828,27 @@ describe('stored background jobs', () => {
         [cancel, 'stored', 1]
       ])
       expect(backgroundJobRepo.getJob(ok)!.captureId).toBe(storedCapture)
+    })
+
+    it("leaves a Batch's cancelled jobs as they ended when the target names its failed ones only", async () => {
+      const failing = new Set(['https://example.com/fail'])
+      const rendered: string[] = []
+      const svc = makeService(steeredRender(failing, rendered))
+      const {
+        batchId,
+        jobIds: [fail, cancel]
+      } = svc.enqueue(
+        ['fail', 'cancel'].map((name) => ({ url: `https://example.com/${name}`, caseId }))
+      )
+      svc.cancel({ jobId: cancel })
+      await svc.idle()
+      failing.clear()
+      rendered.length = 0
+
+      expect(svc.retry({ batchId, failedOnly: true })).toEqual({ retried: 1 })
+      await svc.idle()
+      expect(rendered).toEqual(['https://example.com/fail'])
+      expect([fail, cancel].map(stateOf)).toEqual(['stored', 'cancelled'])
     })
 
     it('queues a retried job behind the jobs already queued, and ahead of later ones', async () => {

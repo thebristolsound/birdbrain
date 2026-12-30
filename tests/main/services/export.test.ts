@@ -936,6 +936,17 @@ describe('export', () => {
       })
     })
 
+    it("takes the site from the Manifest when a member's chain names another", () => {
+      own(captured('a', 'own.example'), deleted('a'))
+      write(member, captured('a', 'peer.example'))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'own.example', count: 1 }]
+      })
+    })
+
     // A copied Case holds the Captures it brought, whose entries name the earlier Case.
     it.each([
       ["this installation's chain", 'manifest.jsonl'],

@@ -780,8 +780,8 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                   </>
                 )}
 
-                {/* The last notice above the footer, for every choice, so it is the last thing
-                    read before Export. */}
+                {/* The last notice in the scrolling form, for every choice. For an Evidence Package
+                    the Operator statement follows it, in the footer. */}
                 <DeletedCapturesNotice
                   state={deletedCaptures}
                   carriesManifest={archiveChosen || !workingCopy}

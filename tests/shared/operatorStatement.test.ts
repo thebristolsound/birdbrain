@@ -6,8 +6,8 @@ import {
   operatorStatement
 } from '@shared/operatorStatement'
 
-// What report.html prints, tags included, with the line breaks and indents its bytes hold. No
-// known answer covers a report on its own, so its two forms are pinned here.
+// What report.html prints, tags included, with the line breaks and indents its bytes hold. The
+// known answers cover a report on its own only with verification on, so every form is pinned here.
 const asPrinted = (options: Parameters<typeof operatorStatement>[0]): string =>
   operatorStatement(options)
     .map(({ text, strong }) => (strong ? `<strong>${text}</strong>` : text))

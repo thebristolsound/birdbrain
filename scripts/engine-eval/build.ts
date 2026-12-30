@@ -7,7 +7,8 @@
  * through their repositories. The build then finds every planted span in the stored files and
  * writes where each one is, with the six runs' requests, to `out/engine-eval/case.json`. It fails
  * when a span is missing, so a finished build holds all that an answer key can cite. Every page,
- * person and host is invented; see `variantA.ts`.
+ * person and host is invented (see `variantA.ts`), except the host in the Wayback Ref's snapshot
+ * URL, which is the archive's own: no page names it and the build does not request it.
  *
  * Run it with `pnpm eval:engine --eval-phase=build`, which bundles this file and hands it to
  * Electron. `--eval-captures=<n>` sets the Case size, planted pages included. The profile stays

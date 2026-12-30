@@ -24,6 +24,7 @@
     "dev:extension": "node scripts/dev-extension.mjs",
     "build:verifier": "node scripts/build-verifier.mjs",
     "build:demo-fixture": "node scripts/build-demo-fixture.mjs",
+    "eval:engine": "node scripts/run-engine-eval.mjs",
     "eval:retrieval": "node scripts/run-retrieval-eval.mjs",
     "build:notices": "node scripts/third-party-notices/notices.mjs",
     "design-system": "node design-system/build.mjs",

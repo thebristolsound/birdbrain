@@ -1,7 +1,8 @@
 /**
  * #1590: a search for a domain, an email address or a web address used to be
- * an FTS5 syntax error. These pin the preparing function's rules and the two
- * searches that use it.
+ * an FTS5 syntax error, and so was one for a phone number with its country code,
+ * a host and port, a time or C++. These pin the preparing function's rules and
+ * the two searches that use it.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
@@ -56,7 +57,21 @@ describe('toFtsMatchQuery', () => {
       'foo AND',
       'acme -fraud',
       'acme - fraud',
-      'c++',
+      'title:acme-url:beta',
+      'foo*-title:acme',
+      'foo*title:acme',
+      'foo +bar-title:acme',
+      'acme-title:foo+ bar',
+      'acme-title:10:30',
+      'foo+"bar"',
+      '"foo"+bar',
+      '"foo"+bar+"baz"',
+      'title:foo+"bar"',
+      '^foo+ bar',
+      'title: acme',
+      '+',
+      '++',
+      ':',
       '   '
     ]) {
       expect(prepare(query)).toBe(query)
@@ -76,6 +91,33 @@ describe('toFtsMatchQuery', () => {
     expect(prepare('2026-10-11')).toBe('"2026-10-11"')
     expect(prepare('acme-title')).toBe('"acme-title"')
     expect(prepare('-title:well-known')).toBe('-title:"well-known"')
+  })
+
+  it('searches a word whose colon follows no column name as a phrase', () => {
+    expect(prepare('10:30')).toBe('"10:30"')
+    expect(prepare('localhost:3000')).toBe('"localhost:3000"')
+    expect(prepare('2001:db8::1')).toBe('"2001:db8::1"')
+    expect(prepare('re: kestrel')).toBe('"re:" kestrel')
+    expect(prepare('re:"kestrel"')).toBe('"re:" "kestrel"')
+    expect(prepare('subtitle:acme')).toBe('"subtitle:acme"')
+    expect(prepare('10:3*')).toBe('"10:3"*')
+    expect(prepare('url:localhost:3000')).toBe('url:"localhost:3000"')
+    expect(prepare('{title url}:localhost:3000')).toBe('{title url}:"localhost:3000"')
+    expect(prepare('body:acme')).toBe('"body:acme"')
+    expect(toFtsMatchQuery('body:acme', ['title', 'body'])).toBe('body:acme')
+  })
+
+  it('searches a word with a plus sign at its start or end, or two together, as a phrase', () => {
+    expect(prepare('+442071234567')).toBe('"+442071234567"')
+    expect(prepare('+44 20')).toBe('"+44" 20')
+    expect(prepare('kestrel +442071234567')).toBe('kestrel "+442071234567"')
+    expect(prepare('foo +bar')).toBe('foo "+bar"')
+    expect(prepare('C++')).toBe('"C++"')
+    expect(prepare('C++17')).toBe('"C++17"')
+    expect(prepare('C++ OR rust')).toBe('"C++" OR rust')
+    expect(prepare('C++"note"')).toBe('"C++" "note"')
+    expect(prepare('content:+442071234567')).toBe('content:"+442071234567"')
+    expect(prepare('{title url}:+44')).toBe('{title url}:"+44"')
   })
 
   it('quotes only the punctuated word inside surrounding syntax', () => {
@@ -103,8 +145,14 @@ describe('toFtsMatchQuery', () => {
       '-example.com*',
       'title:-example.com',
       '^example.com',
+      'kestrel -10:30',
+      'kestrel -localhost:3000',
+      '-+442071234567',
+      '^10:30',
+      '^+44',
       'acme AND &',
       'fraud AND .',
+      'acme AND ++',
       'acme /'
     ]) {
       expect(prepare(query)).toBe(query)
@@ -206,8 +254,41 @@ describe('searches through toFtsMatchQuery', () => {
     expect(ids('beta')).toEqual([beta])
   })
 
-  // The rewrite only touches queries FTS5 refuses outright, so no search that
-  // ran before returns anything different.
+  it('finds a Capture by a phone number, a host and port, a time and C++', () => {
+    const id = capture('call +442071234567 or localhost:3000 kestrel C++ note, re: 10:30')
+    capture('kestrel only, at 10 or 30')
+
+    for (const query of [
+      '+442071234567',
+      'localhost:3000',
+      'C++',
+      '10:30',
+      're: kestrel',
+      'content:localhost:3000'
+    ]) {
+      expect(searchCaptures(query, caseId).map((c) => c.id)).toEqual([id])
+    }
+  })
+
+  // FTS5 reads `foo +bar` as the phrase "foo bar", so this one ran before and
+  // found nothing, though the Capture holds both.
+  it('finds a Capture by a word and a phone number that stand apart in it', () => {
+    const id = capture('call +442071234567 about the kestrel')
+    capture('kestrel only')
+    expect(searchCaptures('kestrel +442071234567', caseId).map((c) => c.id)).toEqual([id])
+  })
+
+  it('keeps a plus sign that touches a quoted phrase as a phrase join', () => {
+    const joined = capture('foo bar')
+    capture('bar and foo')
+    for (const query of ['foo+"bar"', '"foo"+bar', 'foo+bar', 'foo + bar']) {
+      expect(searchCaptures(query, caseId).map((c) => c.id)).toEqual([joined])
+    }
+  })
+
+  // Apart from a plus sign at one end of a word (`foo +bar`), the rewrite only
+  // touches queries FTS5 refuses outright, so no other search that ran before
+  // returns anything different.
   it('rewrites only queries that FTS5 rejects as written', () => {
     capture('anything')
     const raw = getDb().prepare('SELECT rowid FROM captures_fts WHERE captures_fts MATCH ?')
@@ -222,7 +303,14 @@ describe('searches through toFtsMatchQuery', () => {
       'url:https://example.com',
       'example.com*',
       '"foo bar',
-      'example.com"x"'
+      'example.com"x"',
+      '10:30',
+      're: kestrel',
+      'url:localhost:3000',
+      '+442071234567',
+      'content:+442071234567',
+      'C++',
+      'C++17'
     ]) {
       expect(toFtsMatchQuery(query, ['title', 'url', 'content'])).not.toBe(query)
       expect(() => raw.all(query)).toThrow()
@@ -255,8 +343,14 @@ describe('searches through toFtsMatchQuery', () => {
       '-example.com*',
       'title:-example.com',
       '^example.com',
+      'kestrel -10:30',
+      'kestrel -localhost:3000',
+      '-+442071234567',
+      '^10:30',
+      '^+44',
       'acme AND &',
       'fraud AND .',
+      'acme AND ++',
       'acme /'
     ]) {
       expect(() => searchCaptures(query, caseId)).toThrow()
@@ -279,6 +373,15 @@ describe('searches through toFtsMatchQuery', () => {
     createNote({ caseId, title: 'Other', body: 'unrelated' })
 
     expect(searchNotes(caseId, 'example.com').map((n) => n.id)).toEqual([note.id])
+  })
+
+  it('finds a note containing a phone number and a host and port', () => {
+    const note = createNote({ caseId, title: 'Lead', body: 'Ring +442071234567, localhost:3000' })
+    createNote({ caseId, title: 'Other', body: 'unrelated' })
+
+    for (const query of ['+442071234567', 'localhost:3000', 'lead +442071234567']) {
+      expect(searchNotes(caseId, query).map((n) => n.id)).toEqual([note.id])
+    }
   })
 
   it('keeps a column filter on the notes search', () => {

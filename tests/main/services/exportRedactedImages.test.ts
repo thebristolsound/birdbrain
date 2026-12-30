@@ -223,6 +223,27 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
     expect(at(50, 80)[2]).toBeGreaterThan(240)
   })
 
+  it.each([3, 6])('leaves a WebP with rotation flag %i as the app shows it', async (flag) => {
+    // Chromium turns a JPEG or a PNG by its flag and never a WebP, so the box was drawn on the
+    // stored pixels. Turned by 180 degrees the copy would have the same size and the box would
+    // cover the wrong corner.
+    const webp = await picture()
+      .webp({ lossless: true })
+      .withMetadata({ orientation: flag })
+      .toBuffer()
+    expect(await sharp(webp).metadata()).toMatchObject({ format: 'webp', orientation: flag })
+    const exhibit = await held.addImage('photo.webp', webp)
+    held.receiveOnImage(exhibit.id, null, [box(18, 18, 34, 34)], { width: 100, height: 100 })
+    const { zip } = await workingCopy()
+
+    const copy = zip.get(copyPath(exhibit))!
+    expect(await sharp(copy).metadata()).not.toHaveProperty('orientation')
+    const at = await pixelsOf(copy)
+    const all = Array.from({ length: 100 * 100 }, (_, i) => at(i % 100, Math.floor(i / 100)))
+    expect(all.filter(isRed)).toEqual([])
+    expect(at(35, 35)).toEqual(BLACK)
+  })
+
   it('carries none of the text a PNG holds', async () => {
     const text = Buffer.from('tEXtComment\0SECRETNOTE', 'latin1')
     const length = Buffer.alloc(4)

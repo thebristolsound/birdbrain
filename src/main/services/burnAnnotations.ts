@@ -75,14 +75,17 @@ export async function burnAnnotations(png: Buffer, ...layers: DrawnLayer[]): Pro
 }
 
 /**
- * An uploaded image as a PNG, the way up it displays, at that size: the pixels a layer on it is
- * drawn over. A photo's rotation flag is applied to the pixels and dropped, and so is every other
- * record in the file, such as its EXIF data. Of an animation it is the first picture. Throws for a
- * file the drawing library cannot read.
+ * An uploaded image as a PNG, the way up the app displays it, at that size: the pixels a layer on
+ * it is drawn over. A photo's rotation flag is applied to the pixels and dropped, and so is every
+ * other record in the file, such as its EXIF data. The flag of a WebP is only dropped: Chromium
+ * does not apply it, so the layer was drawn on the stored pixels. Of an animation it is the first
+ * picture. Throws for a file the drawing library cannot read.
  */
 export async function uprightPng(
   image: Buffer
 ): Promise<{ png: Buffer; width: number; height: number }> {
-  const { data, info } = await sharp(image).autoOrient().png().toBuffer({ resolveWithObject: true })
+  const { format } = await sharp(image).metadata()
+  const upright = format === 'webp' ? sharp(image) : sharp(image).autoOrient()
+  const { data, info } = await upright.png().toBuffer({ resolveWithObject: true })
   return { png: data, width: info.width, height: info.height }
 }

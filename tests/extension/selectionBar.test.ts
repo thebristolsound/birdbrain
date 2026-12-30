@@ -679,7 +679,10 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
       await clickAction('selector')
       const step = confirmStep()
       expect(noticeBox().top).toBeGreaterThan(buttons.bottom)
-      expect(cover()!.place).toEqual(buttons)
+      // As JSON: toEqual takes any two of jsdom's DOMRects for equal.
+      expect(cover()!.place.toJSON()).toEqual(buttons.toJSON())
+      // Or a page rule that hides the overflow of every div would clip the cover away.
+      expect(bar()!.style.overflow).toBe('visible')
 
       expect(await clickCover()).toEqual({ selectionKept: true })
       expect(step).not.toBeNull()
@@ -697,7 +700,7 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
       const step = noticeBox()
       await clickAction('create')
       expect(barMessage()).toBe('Selector created')
-      expect(cover()!.place).toEqual(step)
+      expect(cover()!.place.toJSON()).toEqual(step.toJSON())
 
       await clickCover()
       expect(barMessage()).toBe('Selector created')
@@ -706,6 +709,49 @@ describe('a result wider than the buttons stays in the window (#2508)', () => {
       await doubleClickOver()
       expect(cover()).toBeNull()
       expect(barMessage()).toBe('Selector created')
+    })
+
+    describe('for 600 ms', () => {
+      beforeEach(async () => {
+        await raiseAt({ left: 100, top: 60 })
+        vi.useFakeTimers()
+      })
+
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      function clickNow(action: string): void {
+        operatorClick(barRoot()!.querySelector(`[data-action="${action}"]`)!)
+      }
+
+      it('and no longer', async () => {
+        clickNow('selector')
+
+        await vi.advanceTimersByTimeAsync(599)
+        expect(cover()).not.toBeNull()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(cover()).toBeNull()
+      })
+
+      it('and not again when the answer comes later', async () => {
+        clickNow('selector')
+        await vi.advanceTimersByTimeAsync(600)
+        let answer: (value: unknown) => void = () => {}
+        actionResponse = new Promise((resolve) => {
+          answer = resolve
+        })
+        clickNow('create')
+        const covered = [cover() !== null]
+        await vi.advanceTimersByTimeAsync(600)
+        covered.push(cover() !== null)
+        // Answered before anything can fail: a bar left busy would fail the tests after this one.
+        answer({ ok: true, detail: 'Selector created', captured: false })
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(barMessage()).toBe('Selector created')
+        expect([...covered, cover() !== null]).toEqual([true, false, false])
+      })
     })
   })
 })

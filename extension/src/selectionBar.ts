@@ -400,7 +400,8 @@ function render(): void {
     document.body.appendChild(created)
   }
   const { host, root: shadow } = bar
-  host.style.cssText = `position:absolute;left:${state.x}px;top:${state.y}px;z-index:2147483647;`
+  // Overflow, because a page rule for every div would clip the cover, which lies outside the host.
+  host.style.cssText = `position:absolute;left:${state.x}px;top:${state.y}px;z-index:2147483647;overflow:visible;`
 
   shadow.innerHTML = `<style>${BAR_STYLES}</style>${barMarkup(state)}`
 

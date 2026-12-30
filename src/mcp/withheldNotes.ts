@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core'
 import { getCapture } from '@main/services/db/captureRepo'
+import { exhibitCitationResolver } from '@main/services/db/caseMemberRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import { getNote, listNotes } from '@main/services/db/noteRepo'
 import type { NoteAnchor } from '@shared/noteAnchor'
@@ -12,7 +13,8 @@ import { WITHHELD_MARK, withheldIn } from './withheld'
 // content beside that text, though: the passage or value an anchor holds, and the page title it
 // copies into a Mention's label, a pin's name and the title of a Note made on a Capture. For a
 // Capture Withheld from analysis those are left out, or give way to its citation or address
-// (#1827). Stored text does not change.
+// (#1827). The name of a withheld file, which a Mention's label and a pin's name hold, gives way to
+// its citation too. Stored text does not change.
 //
 // Once such a Capture is deleted, a page title copied into the title of a Note is no longer compared
 // with anything, and is returned as if it were the Operator's words.
@@ -60,25 +62,33 @@ export type ReadNote = Omit<Note, 'anchor'> & { anchor?: Partial<NoteAnchor> }
 // How the Notes of one Case read to an AI client. Built once per tool call.
 export function noteReader(caseId: string) {
   const withheld = withheldIn(caseId)
+  // Whether a text in this Case can hold the title or name of a withheld Exhibit, one since deleted
+  // included.
+  const guarded = withheld.size > 0
   const captures = new Map<string, Capture>()
+  // How each withheld Exhibit is cited, by id. Settings > Database deletes a Capture's row and
+  // leaves its Exhibit, and such a Capture has no citation here.
+  const citations = new Map<string, string>()
+  const cite = exhibitCitationResolver(caseId, 'app')
   for (const id of withheld) {
     const capture = getCapture(id)
-    if (capture) captures.set(id, capture)
+    const exhibit = getExhibit(id)
+    if (capture) {
+      captures.set(id, capture)
+      citations.set(id, `Exhibit ${capture.exhibitCitation ?? id}`)
+    } else if (exhibit && exhibit.kind !== 'capture') {
+      citations.set(id, `Exhibit ${cite(exhibit)}`)
+    }
   }
-  // Settings > Database deletes a Capture's row and leaves its Exhibit, so look for the Capture.
-  const deleted = [...withheld].some(
-    (id) => !captures.has(id) && (getExhibit(id)?.kind ?? 'capture') === 'capture'
-  )
-  // Whether a text in this Case can hold the title of a withheld Capture.
-  const guarded = captures.size > 0 || deleted
 
   function title(note: Note): string {
     const capture = captures.get(note.captureId ?? '') ?? captures.get(note.anchor?.captureId ?? '')
     return capture ? withAddress(note.title, capture) : note.title
   }
 
-  // What each Note of a guarded Case is called now, by id, with no withheld page title Birdbrain
-  // can recognise. A pin's Note is named after its pin and Capture.
+  // What each Note of a guarded Case is called now, by id, with no withheld file name and no
+  // withheld page title Birdbrain can recognise. A pin's Note is named after its pin and the Capture
+  // or image the pin is on.
   let names: Map<string, string> | undefined
   function name(noteId: string): string | undefined {
     if (!guarded) return undefined
@@ -86,23 +96,26 @@ export function noteReader(caseId: string) {
       listNotes(caseId).map((note): [string, string] => {
         if (!note.pin) return [note.id, title(note)]
         const pinned = captures.get(note.pin.captureId)
-        const { number, captureTitle } = note.pin
-        const pin = { number, captureTitle: pinned ? null : captureTitle }
+        const { number, captureId, onImage, captureTitle } = note.pin
+        const file = onImage ? citations.get(captureId) : undefined
+        const pin = { number, captureTitle: pinned ? null : (file ?? captureTitle) }
         return [note.id, pinNoteLabel({ pin, sourceUrl: pinned?.url ?? note.sourceUrl })]
       })
     )
     return names.get(noteId)
   }
 
+  // A Mention of a file has the type `exhibit`, and one of a Capture `capture`.
+  const namesWithheld = (targetType: unknown, id: string): boolean =>
+    (targetType === 'capture' || targetType === 'exhibit') && withheld.has(id)
+
   // A Mention keeps the label of the day it was written, which can hold the page title long after
   // the Note it names was renamed or deleted, so it takes the Note's present name instead. With no
-  // label it reads `@note` or `@capture`.
+  // label it reads `@note`, `@capture` or `@exhibit`.
   function mentionLabel({ targetType, targetId, label }: Record<string, unknown>): unknown {
     const id = String(targetId)
     if (targetType === 'note') return name(id) ?? ''
-    if (targetType !== 'capture' || !withheld.has(id)) return label
-    const capture = captures.get(id)
-    return capture ? `Exhibit ${capture.exhibitCitation ?? id}` : ''
+    return namesWithheld(targetType, id) ? (citations.get(id) ?? '') : label
   }
 
   // A text derived from a Note's document, and the document, with the Mentions relabelled.
@@ -146,7 +159,7 @@ export function noteReader(caseId: string) {
       }
     },
     reference(row: NoteReference) {
-      if (row.targetType === 'capture' && withheld.has(row.targetId)) {
+      if (namesWithheld(row.targetType, row.targetId)) {
         return { ...row, label: null, ...WITHHELD_MARK }
       }
       // A pin's Note has no title, and keeps the empty label.

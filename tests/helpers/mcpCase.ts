@@ -286,9 +286,9 @@ export interface MarkedExhibits {
   mentioning: string
 }
 
-const paragraph = (...content: object[]): string =>
+export const paragraph = (...content: object[]): string =>
   JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content }] })
-const mention = (targetType: string, targetId: string, label: string) => ({
+export const mention = (targetType: string, targetId: string, label: string) => ({
   type: 'mention',
   attrs: { targetType, targetId, label }
 })

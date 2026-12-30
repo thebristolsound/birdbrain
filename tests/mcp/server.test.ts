@@ -21,10 +21,11 @@ import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
 import { deleteRow } from '@main/services/db/dbAdmin'
-import { getExhibit } from '@main/services/db/exhibitRepo'
+import { deleteExhibit, getExhibit } from '@main/services/db/exhibitRepo'
 import { listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { insertExtractedData } from '@main/services/db/extractedDataRepo'
-import { getNote, updateNote } from '@main/services/db/noteRepo'
+import { createNote, getNote, updateNote } from '@main/services/db/noteRepo'
+import { upsertPinOf } from '@main/services/annotations'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSigningKey, resetSigningKey } from '@main/services/signingKey'
@@ -43,6 +44,8 @@ import {
   MCP_PAGE_TEXT,
   MCP_TEXT_FILE,
   clearWithheld,
+  mention,
+  paragraph,
   seedCaseAwaitingRenumber,
   seedMarkedExhibits,
   seedMcpUserData,
@@ -1240,4 +1243,72 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
       })
     }
   )
+
+  // A Mention of a file holds its name, and so does the name of a pin on an image. A file is missing
+  // from a Shared Case while a Note and a flag that name it arrive before it.
+  it.each([
+    ['held', 'the source Case'],
+    ['held', 'an imported Case'],
+    ['missing', 'the source Case'],
+    ['missing', 'an imported Case']
+  ])('gives no name of a withheld file that is %s in the Notes of %s', async (state, read) => {
+    await discard()
+    await seed()
+    const { fileId } = marked
+    await writeUserData(tempDir, async () => {
+      const { caseId, image, document } = fixture
+      initInstallationId(tempDir)
+      initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+      withhold(caseId, image.id)
+      const pin = upsertPinOf({ captureId: image.id, body: 'A sign' }).id
+      const bodyDoc = paragraph(
+        { type: 'text', text: 'Files ' },
+        mention('exhibit', fileId, 'marked.txt'),
+        { type: 'text', text: ', ' },
+        mention('note', pin, 'Pin 1 \u00b7 photo.png'),
+        { type: 'text', text: ' and ' },
+        mention('exhibit', document.id, 'statement.pdf')
+      )
+      createNote({ caseId, title: 'On files', bodyDoc })
+      if (state === 'missing') expect(deleteExhibit(fileId)).toBe(true)
+      if (read === 'an imported Case') await readImportedCopy()
+      resetSigningKey()
+    })
+    const { caseId } = fixture
+    const { rows } = await data<{ rows: Row[] }>('list_exhibits', { caseId })
+    const cited = (name: string) =>
+      `Exhibit ${String(rows.find((row) => row.name === name)?.citation)}`
+    const pinName = `Pin 1 \u00b7 ${cited('photo.png')}`
+    const file = state === 'held' ? cited('marked.txt') : 'exhibit'
+    const body = `Files @${file}, @${pinName} and @statement.pdf`
+
+    const notes = await data<Array<Row & { id: string }>>('list_notes', { caseId })
+    const { id: noteId, body: listed } = notes.find((note) => note.title === 'On files')!
+    expect(listed).toBe(body)
+    const { references, ...note } = await data<{ references: Row[] }>('get_note', { noteId })
+    expect(note).toMatchObject({ body })
+    const [toFile, toPin, toDocument] = references
+    expect(toFile).toMatchObject({
+      targetType: 'exhibit',
+      label: null,
+      resolved: state === 'held',
+      withheldFromAnalysis: true
+    })
+    expect(toFile.targetId === fileId).toBe(read === 'the source Case')
+    expect(toPin).toMatchObject({ label: '', resolved: true })
+    expect(toDocument).toMatchObject({ label: 'statement.pdf', resolved: true })
+    expect(toDocument).not.toHaveProperty('withheldFromAnalysis')
+    expect(await data('search_notes', { caseId, query: 'Files' })).toMatchObject([{ body }])
+    const target = { caseId, targetType: 'exhibit', targetId: toFile.targetId }
+    expect(await data('note_backlinks', target)).toMatchObject([{ noteId, snippet: body }])
+    const events = await data<Row[]>('recent_activity', { limit: 200 })
+    expect(events.find((event) => event.noteId === toPin.targetId)?.title).toBe(pinName)
+
+    await writeUserData(tempDir, () => {
+      for (const flag of listWithheldFlags(caseId)) clearWithheld(flag)
+    })
+    expect(await data('get_note', { noteId })).toMatchObject({
+      body: 'Files @marked.txt, @Pin 1 \u00b7 photo.png and @statement.pdf'
+    })
+  })
 })

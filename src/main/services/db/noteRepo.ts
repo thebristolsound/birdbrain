@@ -618,7 +618,9 @@ export function importNoteRows(
   const mapTarget = (type: ArchivedTargetType, archivedId: string): string => {
     // An empty id names nothing: it stays empty, so that validation refuses it.
     if (archivedId === '' || ctx.carries(type, archivedId)) return ctx.mapId(archivedId)
-    const key = `${type}:${archivedId}`
+    // A Capture and a file are both Exhibits, and a withheld flag names its Exhibit without the
+    // kind, so the two types share the id of a missing one (#1827).
+    const key = `${type === 'exhibit' ? 'capture' : type}:${archivedId}`
     const id = missing.get(key) ?? uuid()
     missing.set(key, id)
     return id

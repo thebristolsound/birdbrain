@@ -14,8 +14,8 @@ export const WITHHELD_RULE =
 
 export const WITHHELD_MARK = { withheldFromAnalysis: true } as const
 
-// `withheldExhibitIds` names only Exhibits the Case still holds. A flag outlives a deleted Capture,
-// and so do the Notes that hold its content, so by the same rule its id is in the set too.
+// `withheldExhibitIds` names only Exhibits the Case still holds. A flag outlives a deleted Exhibit,
+// and so do the Notes that hold its content or name, so by the same rule its id is in the set too.
 export function withheldIn(caseId: string): ReadonlySet<string> {
   const live = listWithheldFlags(caseId).filter((flag) => flag.deletedAt === null)
   const replaced = new Set(live.flatMap((flag) => flag.replaces))

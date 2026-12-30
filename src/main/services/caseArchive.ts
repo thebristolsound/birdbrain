@@ -1429,12 +1429,12 @@ function insertImportedRows(
   decisionRepo.importSpanDecisionRows(data.spanDecisions ?? [], ctx, src)
   markRepo.importSourceClassMarkRows(data.sourceClassMarks ?? [], ctx, src)
   markRepo.importCopyMarkRows(data.copyMarks ?? [], ctx, src)
-  // A flag outlives its Capture, and so do the Notes that hold the Capture's content. The MCP server
-  // finds those Notes by the flag's id, so both take the one new id of a Capture the archive lacks
-  // (#1827). The import below leaves an id given here as it is.
+  // A flag outlives its Exhibit, and so do the Notes that hold the Exhibit's content or name. The
+  // MCP server finds those Notes by the flag's id, so both take the one new id of an Exhibit the
+  // archive lacks (#1827). The import below leaves an id given here as it is.
   const withheldFlags = (data.withheldFlags ?? []).map((flag) =>
     typeof flag.exhibit_id === 'string'
-      ? { ...flag, exhibit_id: mapNoteTarget('capture', flag.exhibit_id) }
+      ? { ...flag, exhibit_id: mapNoteTarget('exhibit', flag.exhibit_id) }
       : flag
   )
   markRepo.importWithheldFlagRows(withheldFlags, ctx, src)

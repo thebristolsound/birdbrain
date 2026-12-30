@@ -1468,6 +1468,45 @@ describe('caseArchive import', () => {
     }
   )
 
+  // A flag names its Exhibit without the kind, and a note mentions a file by a type of its own.
+  it.each([
+    ['holds', true],
+    ['lacks', false]
+  ])('gives the flag and Mention of a file the archive %s one id', async (_state, held) => {
+    const pdf = join(tempDir, 'withheld.pdf')
+    writeFileSync(pdf, '%PDF-1.7\n% withheld\n%%EOF\n')
+    const [staged] = await uploadToStaging(caseId, [pdf])
+    const {
+      outcomes: [outcome]
+    } = await commitStagedFiles(caseId, [staged.id])
+    if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+    const { exhibitId } = outcome
+    const attrs = { targetType: 'exhibit', targetId: exhibitId, label: 'withheld.pdf' }
+    const content = [{ type: 'paragraph', content: [{ type: 'mention', attrs }] }]
+    createNote({ caseId, title: 'File', bodyDoc: JSON.stringify({ type: 'doc', content }) })
+    insertWithheldFlag({
+      caseId,
+      exhibitId,
+      action: 'set',
+      actedAt: '2026-12-01T00:00:00.000Z',
+      operatorId: 'op',
+      operatorName: 'Operator'
+    })
+    if (!held) expect(deleteExhibit(exhibitId)).toBe(true)
+    const path = join(tempDir, 'withheld-file.birdbrain')
+    await exportCaseArchive(caseId, path)
+
+    const { newCaseId } = await importCaseArchive(path)
+
+    const [flag] = listWithheldFlags(newCaseId)
+    const note = listNotes(newCaseId).find((n) => n.title === 'File')!
+    expect(referencesForNote(note.id)).toMatchObject([
+      { targetType: 'exhibit', targetId: flag.exhibitId, resolved: held }
+    ])
+    expect(flag.exhibitId).not.toBe(exhibitId)
+    expect(getExhibit(flag.exhibitId)?.caseId).toBe(held ? newCaseId : undefined)
+  })
+
   it.each([null, ''])('gives no new id to a flag that names no Exhibit (%j)', async (id) => {
     insertWithheldFlag({
       caseId,

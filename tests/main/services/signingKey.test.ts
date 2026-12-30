@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'fs'
+import { createRequire, Module } from 'module'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { execFileSync } from 'child_process'
@@ -146,6 +147,83 @@ describe('signingKey: unprotected-key acknowledgement gate (#414)', () => {
     expect(existsSync(join(dir, 'signing-key.pem'))).toBe(false)
     expect(existsSync(join(dir, 'signing-public-key.pem'))).toBe(false)
   })
+})
+
+// signingKey.ts reaches Electron through a plain require, which vi.doMock does not intercept. These
+// tests put a fake in Node's require cache and import a fresh copy of the module that picks it up.
+// Every assertion is on that copy: the instance imported at the top of this file never sees the fake.
+describe('signingKey: the answer to the unprotected-key box', () => {
+  const nodeRequire = createRequire(import.meta.url)
+  const electronId = nodeRequire.resolve('electron')
+  const showMessageBoxSync = vi.fn<(options: unknown) => number>()
+  let dir: string
+  let realElectron: NodeJS.Module | undefined
+  let fresh: typeof import('@main/services/signingKey')
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'birdbrain-signkey-'))
+    showMessageBoxSync.mockReset()
+    realElectron = nodeRequire.cache[electronId]
+    const fakeElectron = new Module(electronId)
+    fakeElectron.loaded = true
+    fakeElectron.exports = {
+      dialog: { showMessageBoxSync },
+      safeStorage: { isEncryptionAvailable: () => false }
+    }
+    nodeRequire.cache[electronId] = fakeElectron
+    vi.resetModules()
+    fresh = await import('@main/services/signingKey')
+  })
+
+  afterEach(() => {
+    if (realElectron) nodeRequire.cache[electronId] = realElectron
+    else delete nodeRequire.cache[electronId]
+    vi.resetModules()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('writes the unencrypted key when the answer is Continue unprotected', () => {
+    showMessageBoxSync.mockReturnValue(0)
+
+    fresh.initSigningKey(dir)
+
+    expect(showMessageBoxSync).toHaveBeenCalledTimes(1)
+    const [options] = showMessageBoxSync.mock.calls[0]
+    expect(options).toEqual(fresh.unprotectedKeyDialogOptions(dir))
+    expect(options).toHaveProperty(['buttons', 0], 'Continue unprotected')
+    expect(existsSync(join(dir, 'signing-public-key.pem'))).toBe(true)
+    expect(readFileSync(join(dir, 'signing-key.pem'), 'utf-8')).toMatch(
+      /^-----BEGIN PRIVATE KEY-----/
+    )
+    expect(fresh.getPublicKeyPem()).toContain('-----BEGIN PUBLIC KEY-----')
+    expect(fresh.isSigningKeyProtected()).toBe('plaintext')
+  })
+
+  it('refuses and writes no key when the answer is Quit Birdbrain, the default', () => {
+    showMessageBoxSync.mockReturnValue(1)
+
+    expect(() => fresh.initSigningKey(dir)).toThrow(fresh.SigningKeyUnacknowledgedError)
+
+    expect(showMessageBoxSync).toHaveBeenCalledTimes(1)
+    const [options] = showMessageBoxSync.mock.calls[0]
+    expect(options).toHaveProperty(['buttons', 1], 'Quit Birdbrain')
+    expect(options).toMatchObject({ defaultId: 1, cancelId: 1 })
+    expect(existsSync(join(dir, 'signing-key.pem'))).toBe(false)
+    expect(existsSync(join(dir, 'signing-public-key.pem'))).toBe(false)
+  })
+
+  it.each([2, -1])(
+    'refuses and writes no key when the answer is %i, which is no button',
+    (answer) => {
+      showMessageBoxSync.mockReturnValue(answer)
+
+      expect(() => fresh.initSigningKey(dir)).toThrow(fresh.SigningKeyUnacknowledgedError)
+
+      expect(showMessageBoxSync).toHaveBeenCalledTimes(1)
+      expect(existsSync(join(dir, 'signing-key.pem'))).toBe(false)
+      expect(existsSync(join(dir, 'signing-public-key.pem'))).toBe(false)
+    }
+  )
 })
 
 describe('signingKey: sign / verify', () => {

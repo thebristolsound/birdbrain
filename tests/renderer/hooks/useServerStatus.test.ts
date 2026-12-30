@@ -69,7 +69,7 @@ function installBirdbrain(
     return unsubs[unsubKey]
   }
   fakeBridge({
-    session: { snapshot, activateCase: vi.fn() },
+    session: { snapshot, activateCase: vi.fn(), start: vi.fn() },
     diagnostics: { log: diagnosticsLog },
     recapture: { listBatches },
     onExtensionConnection: register('extension', 'extension'),
@@ -235,6 +235,7 @@ describe('useServerStatus', () => {
       await act(async () => {
         await result.current[mutation].mutateAsync('case-3').catch(() => {})
       })
+      return result
     }
 
     it('leaves an Operator who left on the dashboard when the push follows the reply', async () => {
@@ -273,6 +274,42 @@ describe('useServerStatus', () => {
       ['fails', () => Promise.reject(new Error('Case not found'))]
     ])('waits for no push after an activation that %s', async (_, reply) => {
       await activate('openCase', reply)
+      push()
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
+    })
+
+    // The capture menu opens the Case, then starts the session, and main pushes for each.
+    it('leaves an Operator who left during a Capture Session start, and follows the next', async () => {
+      const recording = { ...opened, sessionActive: true }
+      const mutations = await activate('openCase')
+      vi.mocked(window.birdbrain.session.start).mockResolvedValue(recording)
+      await act(async () => {
+        await mutations.current.start.mutateAsync('case-3')
+      })
+      push()
+      push(recording)
+      expect(navigate).not.toHaveBeenCalled()
+      expect(useAppStore.getState().sessionActive).toBe(true)
+      push(recording)
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
+    })
+
+    // Main pushes nothing for a start it refuses, and names another Case when that Case was opened
+    // before the start arrived. Neither leaves a push naming case-3 to wait for.
+    it.each([
+      ['fails', () => Promise.reject(new Error('No active case selected'))],
+      [
+        'records into another Case',
+        async () => ({ ...opened, sessionActive: true, activeCaseId: 'case-9' })
+      ]
+    ])('waits for no push after a start that %s', async (_, reply) => {
+      const mutations = await activate('openCase')
+      push()
+      vi.mocked(window.birdbrain.session.start).mockImplementation(reply)
+      await act(async () => {
+        await mutations.current.start.mutateAsync('case-3').catch(() => {})
+      })
+      expect(navigate).not.toHaveBeenCalled()
       push()
       expect(navigate).toHaveBeenCalledExactlyOnceWith(intoCase('case-3'))
     })

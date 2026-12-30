@@ -64,8 +64,9 @@ export function useServerStatus() {
       const { sessionActive: wasActive, setSessionActive, setActiveCaseId } = useAppStore.getState()
       setSessionActive(state.sessionActive)
       setActiveCaseId(state.activeCaseId ?? null)
-      // The Case screen's own activation comes back here too. An Operator who has left that Case
-      // by then, for the dashboard or another Case, stays where they went.
+      // The Case screen's own activation comes back here too, and so do the capture menu's
+      // activation and Capture Session start. An Operator who has left that Case by then, for the
+      // dashboard or another Case, stays where they went.
       if (state.activeCaseId && takeOpenedHere(state.activeCaseId)) return
       // A stop still names its Case. Following it would pull an Operator who stopped the
       // Capture Session from the dashboard or Settings into that Case.

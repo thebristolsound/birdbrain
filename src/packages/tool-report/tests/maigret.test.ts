@@ -188,6 +188,50 @@ describe('the Maigret adapter: refusals', () => {
     )
   })
 
+  // Maigret names the type of an identifier that is not a username, and nothing otherwise. The
+  // stored list says every identifier of this adapter is a handle.
+  it('refuses a report on an identifier that is not a username', () => {
+    expect(readToolReport(withLine(2, (line) => (line.site.type = 'gaia_id')))).toEqual(
+      refused('invalid-record', /"site.type" is not "username"/, 2)
+    )
+    expect(readToolReport(withLine(2, (line) => (line.site.type = 'username')))).toEqual(success)
+  })
+
+  // JSON.parse keeps the last of two members with one name, so the list would give one value of a
+  // line that states two.
+  it.each([
+    ['sitename', '"sitename": "Other"'],
+    ['username', '"username" : "other"'],
+    ['url_user', '"\\u0075rl_user": "https://other.example/"'],
+    ['status', '"status": {"status": "Claimed"}'],
+    ['status.status', '"status": {"status": "Available", "status": "Claimed"}'],
+    ['site.type', '"site": {"type": "gaia_id", "type": "username"}']
+  ])('refuses a line that states %s twice', (field, member) => {
+    const [first, second, third] = maigretLines()
+    const [owner] = field.split('.')
+    const line = field.includes('.') ? { ...second, [owner]: undefined } : second
+    const text = JSON.stringify(line).replace(/^\{/, () => `{${member}, `)
+    const bytes = utf8([JSON.stringify(first), text, JSON.stringify(third)].join('\n'))
+    expect(readToolReport(bytes)).toEqual(
+      refused('invalid-record', new RegExp(`states "${field}" more than once`), 2)
+    )
+  })
+
+  it('reads a line where a name is repeated in a part it does not use', () => {
+    const bytes = utf8(
+      maigretLines()
+        .map((line) =>
+          JSON.stringify(line).replace(
+            /^\{/,
+            () =>
+              '{"ids": {"username": "a", "username": "b"}, "status.status": 1, "more": [{"sitename": 1, "sitename": 2}], "text": "\\"username\\": \\"c\\"", '
+          )
+        )
+        .join('\n')
+    )
+    expect(readToolReport(bytes)).toEqual(success)
+  })
+
   it('refuses the report at the line whose bytes are not UTF-8', () => {
     const bytes = ndjson(maigretLines())
     const secondLine = bytes.indexOf(0x0a) + 1

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import type { ExifReader } from '@main/services/exifReader/processClient'
-import type { PdfReader } from '@main/services/pdfReader/processClient'
+import type { PdfHistoryReader, PdfReader } from '@main/services/pdfReader/processClient'
 
 const caseRepo = vi.hoisted(() => ({ getCase: vi.fn() }))
 const exhibits = vi.hoisted(() => ({
@@ -24,6 +24,8 @@ const exhibitCopy = vi.hoisted(() => ({
 }))
 const readToolReport = vi.hoisted(() => vi.fn())
 const readStoredPdf = vi.hoisted(() => vi.fn())
+const readStoredPdfVersions = vi.hoisted(() => vi.fn())
+const readStoredPdfFiles = vi.hoisted(() => vi.fn())
 const recordPdfDerivations = vi.hoisted(() => vi.fn())
 const readStoredExif = vi.hoisted(() => vi.fn())
 const recordExifDerivations = vi.hoisted(() => vi.fn())
@@ -33,7 +35,11 @@ vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/exhibits', () => exhibits)
 vi.mock('@main/services/exhibitCopy', () => exhibitCopy)
 vi.mock('@main/services/staging', () => staging)
-vi.mock('@main/services/pdfReader/storedPdf', () => ({ readStoredPdf }))
+vi.mock('@main/services/pdfReader/storedPdf', () => ({
+  readStoredPdf,
+  readStoredPdfVersions,
+  readStoredPdfFiles
+}))
 vi.mock('@main/services/pdfReader/derivations', () => ({ recordPdfDerivations }))
 vi.mock('@main/services/exifReader/storedExif', () => ({ readStoredExif }))
 vi.mock('@main/services/exifReader/derivations', () => ({ recordExifDerivations }))
@@ -45,7 +51,11 @@ const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
 const caller: IpcCaller = { send: vi.fn() }
 
 describe('exhibitHandlers', () => {
-  function setup(pdfReader?: PdfReader, exifReader?: ExifReader) {
+  function setup(
+    pdfReader?: PdfReader,
+    exifReader?: ExifReader,
+    pdfHistoryReader?: PdfHistoryReader
+  ) {
     const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
     const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: '' }))
     const enqueueExhibitTimestamp = vi.fn()
@@ -55,7 +65,8 @@ describe('exhibitHandlers', () => {
       rememberRevealOnly,
       enqueueExhibitTimestamp,
       pdfReader,
-      exifReader
+      exifReader,
+      pdfHistoryReader
     })
     return {
       showOpenDialog,
@@ -247,6 +258,23 @@ describe('exhibitHandlers', () => {
 
     const without = setup().handlers['exhibits:readPdf']
     await expect(without(caller, 'case-1', 'doc-1')).rejects.toThrow('No PDF reader')
+  })
+
+  it('reads the history of a PDF through its own reader, and fails with none (#1191)', async () => {
+    const history = { readVersions: vi.fn(), readFiles: vi.fn() }
+    const reads = [
+      ['exhibits:readPdfVersions', readStoredPdfVersions],
+      ['exhibits:readPdfFiles', readStoredPdfFiles]
+    ] as const
+    for (const [channel, readStored] of reads) {
+      readStored.mockResolvedValueOnce({ status: 'crashed' })
+      const read = setup(undefined, undefined, history).handlers[channel]
+      await expect(read(caller, 'case-1', 'doc-1')).resolves.toEqual({ status: 'crashed' })
+      expect(readStored).toHaveBeenCalledExactlyOnceWith('case-1', 'doc-1', history)
+
+      const without = setup({ read: vi.fn() }).handlers[channel]
+      await expect(without(caller, 'case-1', 'doc-1')).rejects.toThrow('No PDF history reader')
+    }
   })
 
   it('reads EXIF data through the reader it was given, and fails with none (#47)', async () => {

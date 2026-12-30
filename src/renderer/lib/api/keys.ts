@@ -93,6 +93,9 @@ export const queryKeys = {
     ['exhibits', 'verification', caseId, exhibitId] as const,
   storedImage: (caseId: string, id: string) => ['exhibits', 'image', caseId, id] as const,
   storedPdf: (caseId: string, id: string) => ['exhibits', 'pdf', caseId, id] as const,
+  storedPdfVersions: (caseId: string, id: string) =>
+    ['exhibits', 'pdf-versions', caseId, id] as const,
+  storedPdfFiles: (caseId: string, id: string) => ['exhibits', 'pdf-files', caseId, id] as const,
   storedExif: (caseId: string, id: string) => ['exhibits', 'exif', caseId, id] as const,
   // A committed attachment read as a tool report (#2299), as `stagingToolReport` is below.
   exhibitToolReport: (caseId: string, exhibitId: string) =>

@@ -2,21 +2,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { handlePdfMessage, type PdfFileRequest } from '@main/services/pdfReader/handler'
+import { handlePdfMessage, type PdfPartRequest } from '@main/services/pdfReader/handler'
 import { createPdfReader, MAX_PDF_PROCESSES } from '@main/services/pdfReader/processClient'
 import { fakePdfFork, FakePdfChild } from '../../../helpers/inProcessPdfReader'
-import { makePdf, sha256, textPage } from '../../../helpers/makePdf'
+import {
+  attachmentList,
+  FIRST_CONTENT,
+  makePdf,
+  pdfStream,
+  savedAgain,
+  sha256,
+  textPage
+} from '../../../helpers/makePdf'
 
 const PDF = makePdf({ pages: [textPage('First'), textPage('Second')] })
 
 let dir: string
-let request: PdfFileRequest
+let request: PdfPartRequest
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'birdbrain-pdf-reader-'))
   const absolutePath = join(dir, 'file.pdf')
   writeFileSync(absolutePath, PDF)
-  request = { absolutePath, contentHash: sha256(PDF), maxFileBytes: 1_000_000 }
+  request = { absolutePath, contentHash: sha256(PDF), maxFileBytes: 1_000_000, part: 'text' }
 })
 
 afterEach(() => {
@@ -134,6 +142,62 @@ describe('createPdfReader', () => {
       await expect(pending, name).rejects.toMatchObject({ code: 'PDF_READER_BAD_REPLY' })
       expect(child.kills, name).toBe(1)
     }
+  })
+
+  // A PDF without versions or files is what such an answer would show as.
+  it('rejects an answer that is no list of versions or files', async () => {
+    const read = { status: 'read' }
+    const wrong = {
+      readVersions: [read, { ...read, found: 0, versions: [{}] }, { ...read, versions: [] }],
+      readFiles: [read, { ...read, files: 2 }, {}]
+    }
+    for (const method of ['readVersions', 'readFiles'] as const) {
+      for (const result of wrong[method]) {
+        const { child, client } = scripted()
+        const pending = client[method](request)
+        child.emit('message', { ok: true, result })
+        await expect(pending).rejects.toMatchObject({ code: 'PDF_READER_BAD_REPLY' })
+      }
+    }
+  })
+
+  it('reads the versions and the files in a process each, with the same limits (#1191)', async () => {
+    const first = makePdf({
+      pages: [textPage('Before')],
+      catalog: attachmentList(['note.txt', 6]),
+      objects: [pdfStream('a note')]
+    })
+    const saved = savedAgain(first, { [FIRST_CONTENT]: pdfStream(textPage('After')) })
+    writeFileSync(request.absolutePath, saved)
+    const asked = { ...request, contentHash: sha256(saved) }
+
+    const { fork, children } = fakePdfFork()
+    const client = createPdfReader({ entryPath: 'x', fork })
+    expect(await client.readVersions(asked)).toMatchObject({
+      found: 1,
+      versions: [{ number: 1, size: first.length, text: { pages: ['Before'] } }]
+    })
+    expect(await client.readFiles(asked)).toMatchObject({
+      files: [{ name: 'note.txt', content: { size: 6, sha256: sha256(Buffer.from('a note')) } }]
+    })
+    expect(children.map(({ received }) => received.map(({ part }) => part))).toEqual([
+      ['versions'],
+      ['files']
+    ])
+    expect(children.map(({ kills }) => kills)).toEqual([1, 1])
+
+    // The hash and the size are checked before either is looked for.
+    expect(await client.readVersions(request)).toEqual({ status: 'changed' })
+    expect(await client.readFiles({ ...asked, maxFileBytes: 9 })).toMatchObject({
+      status: 'too-large'
+    })
+  })
+
+  it('says a read of the versions or the files crashed or ran out of time', async () => {
+    const { fork } = fakePdfFork(['exit', 'hang'])
+    const client = createPdfReader({ entryPath: 'x', fork, timeoutMs: 20 })
+    expect(await client.readFiles(request)).toEqual({ status: 'crashed' })
+    expect(await client.readVersions(request)).toEqual({ status: 'timeout', seconds: 0.02 })
   })
 
   it('rejects when the fork throws, and forks again for the next read', async () => {

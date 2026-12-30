@@ -2,12 +2,22 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { StoredPdfRefusal, StoredPdfResult } from '@shared/ipc'
+import type {
+  StoredPdfFilesResult,
+  StoredPdfRefusal,
+  StoredPdfResult,
+  StoredPdfVersionsResult
+} from '@shared/ipc'
 import type { InventoryExhibitRow } from '@shared/types'
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURE_A, CAPTURES, STAGED_PDF } from '../renderer/dataFixtures'
-import type { PdfReading } from '../../src/packages/pdf-document/types'
+import type {
+  PdfFiles,
+  PdfReading,
+  PdfText,
+  PdfVersions
+} from '../../src/packages/pdf-document/types'
 
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ caseId: 'case1' }),
@@ -58,6 +68,23 @@ const READING: PdfReading = {
   }
 }
 
+const NO_VERSIONS: PdfVersions = {
+  status: 'read',
+  found: 0,
+  versions: [],
+  stopped: null,
+  record: 'whole'
+}
+
+const NO_FILES: PdfFiles = {
+  status: 'read',
+  files: [],
+  cut: false,
+  pagesLeftOut: false,
+  damaged: false,
+  stopped: null
+}
+
 function answer(result: StoredPdfResult) {
   const readPdf = vi.fn(async () => result)
   window.birdbrain.exhibits.readPdf = readPdf
@@ -92,7 +119,9 @@ const notices = () => screen.queryAllByTestId('pdf-notice').map((notice) => noti
 beforeEach(() => {
   fakeBridge({
     exhibits: {
-      inventory: vi.fn(async () => ({ caseId: 'case1', rows: [CAPTURE_A, DOCUMENT, STAGED_PDF] }))
+      inventory: vi.fn(async () => ({ caseId: 'case1', rows: [CAPTURE_A, DOCUMENT, STAGED_PDF] })),
+      readPdfVersions: vi.fn(async () => NO_VERSIONS),
+      readPdfFiles: vi.fn(async () => NO_FILES)
     },
     captures: { list: vi.fn(async () => CAPTURES), getContent: vi.fn(async () => null) },
     selectors: {
@@ -167,6 +196,10 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect(facts.queryByText('Title')).toBeNull()
     expect(facts.queryByText(/language/i)).toBeNull()
     expect(facts.queryByText('Form fields')).toBeNull()
+    // Said of every PDF, since a missing warning would read as none being there.
+    expect(facts.getByText('Scripts and actions').nextSibling?.textContent).toBe(
+      'Birdbrain did not look for any.'
+    )
   })
 
   it('says which parts of a file it does not read', async () => {
@@ -186,7 +219,7 @@ describe('DataExplorer, a PDF (#1190)', () => {
     expect(facts.getByText('Encryption').nextSibling?.textContent).toContain('Standard')
     expect(facts.getByText('Form fields').nextSibling?.textContent).toContain('not in the text')
     expect(facts.getByText('XFA form').nextSibling?.textContent).toContain('not read')
-    expect(facts.getByText('Portfolio').nextSibling?.textContent).toContain('not read')
+    expect(facts.getByText('Portfolio').nextSibling?.textContent).toContain('none was opened')
     expect(facts.getByText('Signatures').nextSibling?.textContent).toContain('checks none')
     expect(facts.getByText('Linearized').nextSibling?.textContent).toBe('Yes')
   })
@@ -318,5 +351,205 @@ describe('DataExplorer, a PDF (#1190)', () => {
     ).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await pages()).toHaveLength(2)
+  })
+})
+
+describe('DataExplorer, the history of a PDF (#1191)', () => {
+  const text = (...lines: string[]): PdfText => ({
+    pageCount: lines.length,
+    pages: lines,
+    lastPageCut: false,
+    missingCharacterMaps: [],
+    repaired: false,
+    incompletePages: []
+  })
+
+  const TWO: PdfVersions = {
+    ...NO_VERSIONS,
+    found: 2,
+    versions: [
+      { number: 2, size: 2_400, text: { status: 'read', ...text('Amount 900') } },
+      { number: 1, size: 1_200, text: { status: 'read', ...text('Amount 100') } }
+    ]
+  }
+
+  async function openWith(versions: StoredPdfVersionsResult, files: StoredPdfFilesResult) {
+    const readPdfVersions = vi.fn(async () => versions)
+    const readPdfFiles = vi.fn(async () => files)
+    Object.assign(window.birdbrain.exhibits, { readPdfVersions, readPdfFiles })
+    await open(READING)
+    await pages()
+    // Both sections wait for their answer.
+    await vi.waitFor(() => expect(screen.queryByText(/^Looking for/)).toBeNull())
+    return { readPdfVersions, readPdfFiles }
+  }
+
+  const section = (id: 'pdf-versions' | 'pdf-files') => screen.getByTestId(id)
+  const notes = (id: 'pdf-versions-notice' | 'pdf-files-notice') =>
+    screen.queryAllByTestId(id).map((notice) => notice.textContent)
+
+  it('says that no earlier version was found, and not that the PDF never changed', async () => {
+    const { readPdfVersions, readPdfFiles } = await openWith(NO_VERSIONS, NO_FILES)
+    expect(section('pdf-versions').textContent).toContain('No earlier version was found')
+    expect(section('pdf-versions').textContent).toContain(
+      'does not show that the PDF never changed'
+    )
+    expect(within(section('pdf-versions')).queryAllByRole('button')).toEqual([])
+    expect(section('pdf-files').textContent).toContain('No files were found.')
+    expect(section('pdf-files').textContent).toContain('this list can be short')
+    expect(section('pdf-files').textContent).not.toContain('SHA-256')
+    expect([...notes('pdf-versions-notice'), ...notes('pdf-files-notice')]).toEqual([])
+    expect(readPdfVersions).toHaveBeenCalledExactlyOnceWith('case1', 'doc-a')
+    expect(readPdfFiles).toHaveBeenCalledExactlyOnceWith('case1', 'doc-a')
+  })
+
+  it('shows the text of the version picked, says which it is, and goes back to the latest', async () => {
+    await openWith(TWO, NO_FILES)
+    const buttons = within(section('pdf-versions')).getAllByRole('button')
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      'Version 3 of 3, the latestThe whole file',
+      'Version 2 of 3The first 2,400 bytes of the file',
+      'Version 1 of 3The first 1,200 bytes of the file'
+    ])
+    const pressed = () => buttons.map((button) => button.getAttribute('aria-pressed'))
+    expect(pressed()).toEqual(['true', 'false', 'false'])
+    expect(section('pdf-versions').textContent).toContain('still holds 2 earlier saved versions')
+    expect(screen.queryByTestId('pdf-version-scope')).toBeNull()
+
+    fireEvent.click(buttons[2])
+    expect(await pages()).toEqual(['Page 1 of 1Amount 100'])
+    expect(pressed()).toEqual(['false', 'false', 'true'])
+    const scope = screen.getByTestId('pdf-version-scope').textContent
+    expect(scope).toContain('Version 1 of 3, an earlier one: the first 1,200 bytes')
+    expect(scope).toContain('beside it are those of the latest version')
+
+    fireEvent.click(buttons[0])
+    expect(await pages()).toHaveLength(2)
+    expect(screen.queryByTestId('pdf-version-scope')).toBeNull()
+  })
+
+  it('says what is missing from the text of a version, or why it has none', async () => {
+    const { versions } = TWO
+    await openWith(
+      {
+        ...TWO,
+        found: 3,
+        versions: [
+          { ...versions[0], text: { status: 'read', ...text('a'), incompletePages: [1] } },
+          { ...versions[1], text: { status: 'password' } },
+          { number: 3, size: 9, text: { status: 'damaged' } }
+        ]
+      },
+      NO_FILES
+    )
+    const buttons = within(section('pdf-versions')).getAllByRole('button')
+    fireEvent.click(buttons[1])
+    expect(notices()[0]).toContain('on page 1.')
+    fireEvent.click(buttons[2])
+    expect(screen.getByTestId('pdf-version-refused').textContent).toContain('only with a password')
+    fireEvent.click(buttons[3])
+    expect(screen.getByTestId('pdf-version-refused').textContent).toContain('could not open')
+    expect(screen.queryAllByTestId(/^pdf-page-/)).toEqual([])
+  })
+
+  it.each<[string, Partial<PdfVersions>, string, number]>([
+    [
+      'the record breaks off with none found',
+      { found: 0, versions: [], record: 'broken' },
+      'it cannot say whether the file holds an earlier version',
+      0
+    ],
+    ['the record breaks off', { record: 'broken' }, 'could not be followed to its start', 1],
+    ['the record is too long', { record: 'limit' }, 'more saves than this tab follows', 1],
+    [
+      'the count limit was reached',
+      { found: 3_000, stopped: 'count' },
+      'so only the latest 2 of 3,000 earlier versions are listed.',
+      1
+    ],
+    [
+      'the text limit was reached',
+      { versions: TWO.versions.slice(0, 1), stopped: 'text' },
+      'longer than this tab reads, so only the latest 1 of 2 earlier versions is listed.',
+      1
+    ],
+    [
+      'the time was up',
+      { versions: [], stopped: 'time' },
+      'Reading the versions took too long, so none is listed.',
+      1
+    ]
+  ])('says so when %s', async (_name, change, sentence, count) => {
+    await openWith({ ...TWO, ...change }, NO_FILES)
+    expect(section('pdf-versions').textContent).toContain(sentence)
+    expect(notes('pdf-versions-notice')).toHaveLength(count)
+  })
+
+  it('lists each file with its size and hash, or says why it has none', async () => {
+    const sha256 = 'ab'.repeat(32)
+    const content = { status: 'read', size: 1_234, sha256, damaged: false } as const
+    await openWith(NO_VERSIONS, {
+      ...NO_FILES,
+      files: [
+        { name: 'ledger.csv', page: null, content },
+        { name: '', page: 7, content: { ...content, damaged: true } },
+        { name: 'gone.txt', page: null, content: { status: 'unreadable' } },
+        { name: 'late.txt', page: null, content: { status: 'not-reached' } }
+      ]
+    })
+    const listed = screen.getAllByTestId('pdf-file').map((file) => file.textContent)
+    expect(section('pdf-files').textContent).toContain('stores and opens none of the files')
+    expect(listed[0]).toBe(`ledger.csv1,234 bytesSHA-256 ${sha256}`)
+    expect(listed[1]).toContain('(no name)In a comment on page 7')
+    expect(listed[1]).toContain('size and SHA-256 may be wrong')
+    expect(listed[2]).toContain('could not be read')
+    expect(listed[3]).toContain('Not unpacked')
+    expect(screen.queryByText('No files were found.')).toBeNull()
+  })
+
+  it.each<[string, Partial<PdfFiles>, string]>([
+    ['damage was met', { damaged: true }, 'one may be missing'],
+    ['the count limit was reached', { cut: true, pagesLeftOut: true }, 'Only the first 0 files'],
+    ['pages were left out', { pagesLeftOut: true }, 'Not every page was looked at'],
+    ['the size limit was reached', { stopped: 'size' }, 'more bytes than this tab unpacks'],
+    ['the time was up', { stopped: 'time' }, 'took too long']
+  ])('says so for the files when %s', async (_name, change, sentence) => {
+    await openWith(NO_VERSIONS, { ...NO_FILES, ...change })
+    expect(notes('pdf-files-notice')).toHaveLength(1)
+    expect(notes('pdf-files-notice')[0]).toContain(sentence)
+  })
+
+  it('keeps the text and the other section when a read is refused or fails', async () => {
+    await openWith({ status: 'timeout', seconds: 60 }, { status: 'crashed' })
+    expect(section('pdf-versions').textContent).toContain('did not finish in 60 seconds')
+    expect(section('pdf-files').textContent).toContain('stopped before it had read')
+    expect(await pages()).toHaveLength(2)
+    cleanup()
+
+    const readPdfVersions = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('EACCES'))
+      .mockResolvedValue(TWO)
+    Object.assign(window.birdbrain.exhibits, { readPdfVersions })
+    await open(READING)
+    expect(await screen.findByText('Failed to load earlier versions: EACCES')).toBeTruthy()
+    expect(await pages()).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Version 1 of 3')).toBeTruthy()
+  })
+
+  it('asks for neither when the PDF itself was not read', async () => {
+    const readPdfVersions = vi.fn(async () => NO_VERSIONS)
+    window.birdbrain.exhibits.readPdfVersions = readPdfVersions
+    await open({ status: 'password' })
+    await screen.findByRole('alert')
+    expect(readPdfVersions).not.toHaveBeenCalled()
+  })
+
+  // A claim about who changed a PDF, or that it is whole, is more than was looked at.
+  it('claims no more than was found', async () => {
+    await openWith(TWO, NO_FILES)
+    const said = `${section('pdf-versions').textContent} ${section('pdf-files').textContent}`
+    expect(said).not.toMatch(/original|tamper|forg|all files|verified/i)
   })
 })

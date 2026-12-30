@@ -98,6 +98,11 @@ export function useServerStatus() {
       addToCapturesRead(capture)
       // The new row's Selector chip comes from the one read of the Case's matches (#812).
       readAgain(queryKeys.captureMatchingSelectorsForCase(capture.caseId))
+      // An open Signals screen reads its counts and its "Appears in" list through these. Left old,
+      // they said that a new page which matches a Selector did not.
+      readAgain(queryKeys.selectorMatchCounts(capture.caseId))
+      readAgain(queryKeys.selectorCoverage(capture.caseId))
+      readAgain(queryKeys.selectorCaptureMatrix(capture.caseId))
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
       // A capture arriving while the dashboard is open must land in its
       // cross-case feed (#403); nothing else remounts it.

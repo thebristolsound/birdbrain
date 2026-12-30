@@ -399,6 +399,12 @@ describe('useServerStatus', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.captureMatchingSelectorsForCase('case-1')
     })
+    // An open Signals screen counts the new Capture among the matches, as it does in the total.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.selectorMatchCounts('case-1') })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.selectorCoverage('case-1') })
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.selectorCaptureMatrix('case-1')
+    })
   })
 
   // #683: one row is not the list. Cached as if it were, it cleared a failed read and showed a
@@ -461,9 +467,13 @@ describe('useServerStatus', () => {
     })
   })
 
-  // #812: the matches are one read for the Case, so a Capture stored after it began needs another.
-  it('reads the selector matches again when a first read was under way', async () => {
-    const key = queryKeys.captureMatchingSelectorsForCase('case-2')
+  // #812: each is one read for the Case, so a Capture stored after it began needs another.
+  it.each([
+    ['selector matches', queryKeys.captureMatchingSelectorsForCase('case-2')],
+    ['match counts', queryKeys.selectorMatchCounts('case-2')],
+    ['selector coverage', queryKeys.selectorCoverage('case-2')],
+    ['coverage strip', queryKeys.selectorCaptureMatrix('case-2')]
+  ])('reads the %s again when a first read was under way', async (_name, key) => {
     let answer: (matches: object) => void = () => {}
     const read = vi
       .fn<() => Promise<object>>()

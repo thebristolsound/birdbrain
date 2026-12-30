@@ -54,6 +54,11 @@ let scrollingResponse: Record<string, unknown> | 'throw' = { screenshot: SCROLLI
 // How many archives come back unreadable, from the next one on
 let archivesGone = 0
 let viewportFails = false
+// Called while Chrome takes the visible-area frame.
+let duringFrame: () => void = () => {}
+// What chrome.tabs.get answers
+let tabNow = TAB
+const activatedListeners = new Set<(active: { tabId: number; windowId: number }) => void>()
 let prepareResponse: Record<string, unknown> | 'throw' = { ok: true }
 let executeScriptFails = false
 // What chrome.runtime.getManifest() answers: an unstamped manifest by default,
@@ -153,16 +158,21 @@ beforeAll(async () => {
     tabs: {
       onRemoved: { addListener: () => {} },
       onUpdated: { addListener: () => {} },
+      onActivated: {
+        addListener: (fn: () => void) => activatedListeners.add(fn),
+        removeListener: (fn: () => void) => activatedListeners.delete(fn)
+      },
       query: (_query: unknown, callback: (tabs: unknown[]) => void) => callback([]),
       get: (tabId: number, callback?: (tab: typeof TAB) => void) => {
         if (callback) {
-          callback(TAB)
+          callback(tabNow)
           return undefined
         }
-        return Promise.resolve(TAB)
+        return Promise.resolve(tabNow)
       },
       captureVisibleTab: () => {
         events.push('captureVisibleTab')
+        duringFrame()
         if (viewportFails) return Promise.reject(new Error('Tab is not visible'))
         return Promise.resolve(VIEWPORT_FRAME)
       },
@@ -249,6 +259,8 @@ beforeEach(() => {
   fullPageResponse = { screenshot: FULL_PAGE_FRAME }
   scrollingResponse = { screenshot: SCROLLING_FRAME }
   viewportFails = false
+  duringFrame = () => {}
+  tabNow = TAB
   archivesGone = 0
   prepareResponse = { ok: true }
   executeScriptFails = false
@@ -680,5 +692,75 @@ describe('the extension version a capture records (#726)', () => {
     await captureFullPage()
 
     expect(vi.mocked(sendMhtmlCapture).mock.calls.at(-1)?.[0].extensionVersion).toBe('0.0.0-test')
+  })
+})
+
+// Chrome takes a picture of whatever tab is in front, so one taken while the operator switches tabs
+// can be of another page.
+describe('a frame of another tab is refused', () => {
+  const OTHER_TAB = 2
+  const bringToFront = (tabId: number, windowId = TAB.windowId): void => {
+    if (windowId === TAB.windowId) tabNow = { ...TAB, active: tabId === TAB.id }
+    for (const listener of activatedListeners) listener({ tabId, windowId })
+  }
+  const switchAway = (): void => bringToFront(OTHER_TAB)
+  const switchAwayAndBack = (): void => {
+    bringToFront(OTHER_TAB)
+    bringToFront(TAB.id)
+  }
+  // Chrome reported the switch before this frame was asked for.
+  const switchedJustBefore = (): void => {
+    tabNow = { ...TAB, active: false }
+  }
+  const moveToAnotherWindow = (): void => {
+    tabNow = { ...TAB, windowId: 7 }
+  }
+
+  const requestFrame = (): Promise<{ dataUrl?: string; error?: string }> =>
+    new Promise((resolve) => {
+      for (const listener of runtimeListeners) {
+        listener(
+          { type: 'REQUEST_VIEWPORT_CAPTURE' },
+          { id: EXTENSION_ID, tab: TAB },
+          resolve as SendResponse
+        )
+      }
+    })
+
+  it.each([
+    ['the operator switched to another tab', switchAway],
+    ['the operator switched to another tab and back', switchAwayAndBack],
+    ['the operator had just switched to another tab', switchedJustBefore],
+    ['the tab moved to another window', moveToAnotherWindow]
+  ])('gives the page script no frame when %s', async (_what, change) => {
+    duringFrame = change
+
+    expect(await requestFrame()).toEqual({
+      error: 'Error: Another tab came to the front; the picture may be of that tab'
+    })
+    expect(activatedListeners.size).toBe(0)
+  })
+
+  it('gives the frame when only another window switched tabs', async () => {
+    duringFrame = () => bringToFront(OTHER_TAB, 7)
+
+    expect(await requestFrame()).toEqual({ dataUrl: VIEWPORT_FRAME })
+    expect(activatedListeners.size).toBe(0)
+  })
+
+  it('stores no visible-area screenshot of it either', async () => {
+    fullPageResponse = { error: 'OffscreenCanvas is not available in this context' }
+    duringFrame = switchAwayAndBack
+
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
+    await flush()
+
+    expect(events).toContain('captureVisibleTab')
+    expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(1)
+    expect(uploadedScreenshot()).toBeUndefined()
+    expect(toasts.at(-1)).toEqual({
+      status: 'degraded',
+      message: 'Captured (full-page screenshot failed; no screenshot taken)'
+    })
   })
 })

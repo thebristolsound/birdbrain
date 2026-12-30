@@ -192,9 +192,11 @@ parallel:
   simpler path, ending at a single viewport shot. A hard byte budget bounds the bitmap. A page that
   runs past it keeps the slices already taken, and the outcome card calls the screenshot partial.
   Some seconds after the click that started the capture, Chrome refuses frames above two a second
-  for the whole extension, so the content script asks for a refused frame again, up to ten times. When it still has none, the
-  screenshot ends there and the card calls it partial, because a blank band in the image would read
-  as a blank part of the page.
+  for the whole extension, so the content script asks for a refused frame again, ten tries in all.
+  When it still has none, the screenshot ends there and the card calls it partial, because a blank
+  band in the image would read as a blank part of the page. Chrome photographs whatever tab is in
+  front, so the background also refuses a frame when another tab came to the front while it was
+  taken. A frame the extension has no permission to take is not asked for again.
 
 **Response headers** are cached per tab from `chrome.webRequest.onHeadersReceived` (main frame
 only) and attached only when the cached URL still matches the captured URL — no headers rather

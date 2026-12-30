@@ -33,6 +33,7 @@ let scrollShortBy = 0
 // Called before each frame with its number from 0; answering false fails the frame.
 let onFrame: (frame: number) => boolean = () => true
 let frames = 0
+let frameError = 'Frame failed'
 
 function dispatchAsync(message: unknown): Promise<unknown> {
   return new Promise((resolve) => {
@@ -68,7 +69,7 @@ beforeAll(async () => {
         if (message.type !== 'REQUEST_VIEWPORT_CAPTURE') return {}
         return onFrame(frames++)
           ? { dataUrl: `data:image/png;base64,${scrollY}` }
-          : { error: 'Frame failed' }
+          : { error: frameError }
       })
     }
   })
@@ -124,6 +125,7 @@ beforeEach(() => {
   header = null
   onFrame = () => true
   frames = 0
+  frameError = 'Frame failed'
 })
 
 describe('full-page stitching geometry', () => {
@@ -383,6 +385,17 @@ describe.each([
     expect(frames).toBe(10)
     expect(canvasDims).toBeNull()
     expect(drawCalls).toEqual([])
+  })
+
+  // As for a Tag or a Quote from the selection bar, which gives the extension no such permission.
+  it('asks only once when the extension may not photograph the tab', async () => {
+    onFrame = () => false
+    frameError = "Error: Either the '<all_urls>' or 'activeTab' permission is required."
+
+    expect(await dispatchWithoutPauses(request)).toEqual({
+      error: 'Error: No frame of the full-page screenshot could be taken'
+    })
+    expect(frames).toBe(1)
   })
 })
 

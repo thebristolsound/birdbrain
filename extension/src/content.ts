@@ -332,6 +332,8 @@ const MAX_MOVED_SLICES = 20
 // seconds: enough for several of Chrome's, and for a tab that was left for a moment.
 const MAX_FRAME_TRIES = 10
 const FRAME_RETRY_PAUSE_MS = 250
+// Chrome's words when the extension may not photograph the tab. Asking again does not change that.
+const NOT_ALLOWED = 'permission is required'
 
 interface PageScreenshot {
   screenshot: string
@@ -441,18 +443,20 @@ async function captureFullPage(
       suppressCaptureUiOrThrow()
 
       let dataUrl: string | undefined
+      let notAllowed = false
       try {
         const response = await chrome.runtime.sendMessage({ type: 'REQUEST_VIEWPORT_CAPTURE' })
         dataUrl = response?.dataUrl
         if (!dataUrl) {
           console.warn('[Birdbrain] No frame for slice', i, response?.error ?? 'no data')
+          notAllowed = String(response?.error).includes(NOT_ALLOWED)
         }
       } catch (err) {
         console.warn('[Birdbrain] Viewport capture failed for slice', i, err)
       }
       if (!dataUrl) {
         frameTries += 1
-        if (frameTries === MAX_FRAME_TRIES) {
+        if (notAllowed || frameTries === MAX_FRAME_TRIES) {
           // The screenshot ends here. Going on would leave a blank band in the
           // image, which reads as a part of the page that was blank (#2896).
           const failedCut = slices.length > 0 ? cutAfterLastSlice() : undefined

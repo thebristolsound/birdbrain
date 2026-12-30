@@ -101,6 +101,29 @@ function pageNotCleanError(detail: unknown): CaptureUiSuppressionError {
   return new CaptureUiSuppressionError([detail ?? 'teardown failed'])
 }
 
+/**
+ * A picture of the visible part of this tab. `captureVisibleTab` takes whatever tab is in front in
+ * the window at that moment, so when the operator switches tabs the picture can be of another page.
+ * It is refused when another tab came to the front while it was taken, even if this one is back.
+ */
+async function takeFrameOfTab(tabId: number, windowId: number): Promise<string> {
+  let switched = false
+  const onActivated = (active: { windowId: number }): void => {
+    if (active.windowId === windowId) switched = true
+  }
+  chrome.tabs.onActivated.addListener(onActivated)
+  try {
+    const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    const tab = await chrome.tabs.get(tabId)
+    if (switched || !tab.active || tab.windowId !== windowId) {
+      throw new Error('Another tab came to the front; the picture may be of that tab')
+    }
+    return dataUrl
+  } finally {
+    chrome.tabs.onActivated.removeListener(onActivated)
+  }
+}
+
 async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   let windowId: number
   try {
@@ -119,7 +142,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   // because the MHTML collected alongside it carries the same injected nodes.
   await prepareTabForCapture(tabId)
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    const dataUrl = await takeFrameOfTab(tabId, windowId)
     const res = await fetch(dataUrl)
     return await res.blob()
   } catch (err) {
@@ -1625,8 +1648,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ error: 'Tab is not the active tab; cannot capture visible tab' })
       return true
     }
-    chrome.tabs
-      .captureVisibleTab(tab.windowId, { format: 'png' })
+    takeFrameOfTab(tab.id, tab.windowId)
       .then((dataUrl) => sendResponse({ dataUrl }))
       .catch((err) => sendResponse({ error: String(err) }))
     return true // keep channel open for async

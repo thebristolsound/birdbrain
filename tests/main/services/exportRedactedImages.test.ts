@@ -292,6 +292,57 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
     expect(imagesIn(zip).sort()).toEqual([copyPath(image), copyPath(other)].sort())
   })
 
+  describe('when a Capture gets a Redaction after its screenshot was read', () => {
+    const LATER_MEMBER = 'C-member'
+    let captureId: string
+    const screenshotPath = () => `screenshots/${captureId}.png`
+
+    beforeEach(async () => {
+      held.share({ id: MEMBER, name: 'J. Lind' }, { id: LATER_MEMBER, name: 'K. Moe' })
+      captureId = await held.addCapture('First')
+    })
+
+    const expectHidden = async (zip: Map<string, Buffer>) => {
+      const at = await pixelsOf(zip.get(screenshotPath())!)
+      expect([at(35, 35), at(70, 70)]).toEqual([BLACK, WHITE])
+      expect(holds(zip, held.screenshot)).toBe(false)
+      expect([...zip.keys()].filter((name) => name.endsWith('.mhtml'))).toEqual([])
+    }
+
+    it('ships the screenshot with it when it comes while an image is drawn', async () => {
+      held.receiveOnImage(image.id, null, [BOX])
+      burn.during = () => held.receive(captureId, MEMBER, [BOX])
+      const { zip } = await workingCopy()
+      expect(burn.during).toBeUndefined()
+      await expectHidden(zip)
+      expect(imagesIn(zip)).toEqual([copyPath(image)])
+    })
+
+    it('ships the screenshot with it when it comes while another screenshot is drawn', async () => {
+      const other = await held.addCapture('Second')
+      for (const id of [captureId, other]) held.receive(id, MEMBER, [RECT])
+      const drawn: string[] = []
+      burn.during = () => {
+        drawn.push('first')
+        // One of the two is drawn already, whichever comes first.
+        burn.during = () => {
+          drawn.push('second')
+          for (const id of [captureId, other]) held.receive(id, LATER_MEMBER, [BOX])
+        }
+      }
+      const { zip } = await workingCopy()
+      expect(drawn).toEqual(['first', 'second'])
+      await expectHidden(zip)
+      expect((await pixelsOf(zip.get(`screenshots/${other}.png`)!))(35, 35)).toEqual(BLACK)
+    })
+
+    it('asks about the Capture when it cannot be drawn', async () => {
+      held.receiveOnImage(image.id, null, [BOX])
+      burn.during = () => held.receive(captureId, MEMBER, '{}')
+      await expect(workingCopy()).rejects.toMatchObject({ captures: [{ captureId }] })
+    })
+  })
+
   describe('when a second Redaction arrives after its own copy was begun', () => {
     // A square in the corner, which the first box leaves white.
     const LATER = box(80, 80, 15, 15, 'later')

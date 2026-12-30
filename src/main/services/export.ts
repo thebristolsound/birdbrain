@@ -1407,7 +1407,9 @@ async function writeExport(
   // is created, and a Capture's entry before its annotations, so no later append changes the answer
   // for a Capture this export covers.
   const hasArrived = annotatedCaptures.length > 0 ? arrivedCaptures(caseId) : () => false
-  const undrawnCaptures: UndrawnCapture[] = []
+  const undrawnCaptures = new Map<string, UndrawnCapture>()
+  // Capture or image Exhibit id -> the annotations its last answer was made from.
+  const answered = new Map<string, string>()
   // A pin's note that mentions a Capture or file this selection leaves out is kept back, as in
   // notes.md, and the pin keeps its number (#2540).
   const withAllowedPinNotes = (author: AuthorAnnotations): AuthorAnnotations => ({
@@ -1419,6 +1421,32 @@ async function writeExport(
       return leftOut === null ? pin : { ...pin, body: leftOut }
     })
   })
+
+  const authorsOn = (cap: Capture) =>
+    getAnnotationsByAuthor(cap.id, hasArrived(cap.id)).map(withAllowedPinNotes)
+  const drawScreenshot = async (cap: Capture, screenshot: PackageFile): Promise<void> => {
+    const authors = authorsOn(cap)
+    answered.set(cap.id, JSON.stringify(authors))
+    const annotated = await annotateScreenshot(screenshot, authors, settings.operatorName, {
+      without: withoutGroups,
+      agreed: agreed.get(cap.id)
+    })
+    undrawnCaptures.delete(cap.id)
+    if ('undrawn' in annotated) {
+      const citation = data.exhibitCitationByCaptureId.get(cap.id)
+      undrawnCaptures.set(cap.id, undrawnCapture(cap, citation, annotated.undrawn))
+      return
+    }
+    // None when a Redaction could not be drawn: the stored screenshot never stands in for it, and
+    // neither does an earlier copy.
+    const shown =
+      annotated.image === 'stored'
+        ? screenshot
+        : annotated.image && drawnImages.keep(annotated.image)
+    if (shown) data.screenshots.set(cap.id, shown)
+    else data.screenshots.delete(cap.id)
+    data.annotations.set(cap.id, annotated.annotations)
+  }
 
   if (options.include.screenshots) {
     onProgress?.('Loading screenshots...', 60)
@@ -1433,47 +1461,42 @@ async function writeExport(
       const screenshot = source.captureFile(cap, 'png')
       if (!screenshot) continue
 
-      let shown: PackageFile | null = screenshot
-      if (options.include.annotations === 'burned') {
-        const annotated = await annotateScreenshot(
-          screenshot,
-          getAnnotationsByAuthor(cap.id, hasArrived(cap.id)).map(withAllowedPinNotes),
-          settings.operatorName,
-          { without: withoutGroups, agreed: agreed.get(cap.id) }
-        )
-        if ('undrawn' in annotated) {
-          const citation = data.exhibitCitationByCaptureId.get(cap.id)
-          undrawnCaptures.push(undrawnCapture(cap, citation, annotated.undrawn))
-          continue
-        }
-        // None when a Redaction could not be drawn: the stored screenshot never stands in for it.
-        if (annotated.image !== 'stored') {
-          shown = annotated.image && drawnImages.keep(annotated.image)
-        }
-        data.annotations.set(cap.id, annotated.annotations)
-      }
       // Digest the raw bytes, not the possibly-annotated copy: the package
       // content-addresses the unannotated original.
       screenshotDigests.set(cap.id, screenshot.sha256)
-      if (shown) data.screenshots.set(cap.id, shown)
+      if (options.include.annotations === 'burned') await drawScreenshot(cap, screenshot)
+      else data.screenshots.set(cap.id, screenshot)
     }
   }
+  // Those drawn above whose annotations have changed since and may hold a Redaction.
+  const screenshotsToDraw = () =>
+    captures.filter((cap) => {
+      const read = answered.get(cap.id)
+      if (read === undefined) return false
+      const authors = authorsOn(cap)
+      return read !== JSON.stringify(authors) && mayHoldRedaction(authors, withoutGroups)
+    })
   // Every image with a Redaction gets an entry here, so nothing below can enclose the image itself
-  // or a file made from it. A sync can bring a Redaction while an image is drawn, to that image or
-  // to another. So all are read again after each round, and one whose annotations are not those its
-  // copy was made from is drawn again, until a round finds none. Nothing is awaited after that. An
-  // image that loses its last Redaction meanwhile keeps the copy that has it.
+  // or a file made from it. A sync can bring a Redaction while an image or a screenshot is drawn, to
+  // that one or to another. So all are read again after each round, and one whose annotations are
+  // not those its copy was made from is drawn again, until a round finds none. Nothing is awaited
+  // after that. One that loses its last Redaction meanwhile keeps the copy that has it.
   const redactedImages = new Map<string, RedactedImage>()
   const imageCopies = new Map<string, PackageFile | null>()
   const undrawnImages = new Map<string, UndrawnCapture>()
-  // Image Exhibit id -> the annotations its last answer was made from.
-  const answered = new Map<string, string>()
   const imagesToDraw = () =>
     imagesToRedact(caseId, options, scope.fileExhibits)
       .map((image) => ({ ...image, read: JSON.stringify(image.authors) }))
       .filter(({ exhibit, read }) => answered.get(exhibit.id) !== read)
-  for (let round = imagesToDraw(); round.length > 0; round = imagesToDraw()) {
-    for (const { exhibit, authors, read } of round) {
+  for (;;) {
+    const staleScreenshots = screenshotsToDraw()
+    const images = imagesToDraw()
+    if (staleScreenshots.length === 0 && images.length === 0) break
+    for (const cap of staleScreenshots) {
+      const screenshot = source.captureFile(cap, 'png')
+      if (screenshot) await drawScreenshot(cap, screenshot)
+    }
+    for (const { exhibit, authors, read } of images) {
       const stored = exhibit.path ? source.storedFile(exhibit.path) : null
       const redacted = await redactImage(stored, authors, agreed.get(exhibit.id))
       answered.set(exhibit.id, read)
@@ -1487,7 +1510,7 @@ async function writeExport(
       redactedImages.set(exhibit.id, { ...redacted, copy: null })
     }
   }
-  const [firstUndrawn, ...otherUndrawn] = [...undrawnCaptures, ...undrawnImages.values()]
+  const [firstUndrawn, ...otherUndrawn] = [...undrawnCaptures.values(), ...undrawnImages.values()]
   if (firstUndrawn) throw new UndrawnAnnotations([firstUndrawn, ...otherUndrawn])
 
   // One manifest snapshot, taken after every awaited stage and shared by the

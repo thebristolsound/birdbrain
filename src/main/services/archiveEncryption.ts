@@ -10,8 +10,13 @@ import { Decrypter, Encrypter } from 'age-encryption'
 //
 // Deriving the key takes one long blocking call and about 256 MB, whatever the archive's size.
 
+// The first line of every age file of this version, which is how one is known.
+const AGE_FIRST_LINE = Buffer.from('age-encryption.org/v1\n')
+
 /** What stopped an encrypted archive from opening. */
 type ArchiveDecryptProblem =
+  // Nobody gave a passphrase, so nothing about the contents was read.
+  | 'not-opened'
   // The header did not open. A changed salt or wrapped key cannot be told from a wrong passphrase,
   // so every failure this early is reported alike. That includes a file cut off within the 16
   // bytes after the header, which the package reads before it answers.
@@ -20,14 +25,15 @@ type ArchiveDecryptProblem =
   | 'contents'
 
 const PROBLEM_MESSAGES: Record<ArchiveDecryptProblem, string> = {
+  'not-opened': 'This Case Archive is encrypted. Enter its passphrase to open it.',
   'passphrase-or-header': 'The passphrase is wrong, or the file is damaged.',
   contents: 'The passphrase is right, but the file is damaged.'
 }
 
-class ArchiveDecryptError extends Error {
+export class ArchiveDecryptError extends Error {
   constructor(
     readonly problem: ArchiveDecryptProblem,
-    cause: unknown
+    cause?: unknown
   ) {
     super(PROBLEM_MESSAGES[problem], { cause })
     this.name = 'ArchiveDecryptError'
@@ -37,6 +43,11 @@ class ArchiveDecryptError extends Error {
 /** The compiler does not check what a window sends, so this takes any value (ADR-0070). */
 export function isUsablePassphrase(value: unknown): value is string {
   return typeof value === 'string' && value !== ''
+}
+
+/** Reads the file's first bytes and never its name, which anyone can change. */
+export function isEncryptedArchive(file: Buffer): boolean {
+  return file.subarray(0, AGE_FIRST_LINE.length).equals(AGE_FIRST_LINE)
 }
 
 export async function encryptArchive(archive: Buffer, passphrase: string): Promise<Buffer> {

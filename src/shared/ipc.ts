@@ -7,6 +7,7 @@ import type {
   AnnotationShape,
   AnnotationsBundle,
   ArchiveInspectReport,
+  EncryptedArchive,
   CaseWaybackRef,
   WaybackRef,
   BirdbrainSettings,
@@ -115,6 +116,7 @@ export const IPC_CHANNELS = {
   CASES_DELETE_DEMO: 'cases:deleteDemo',
   CASES_EXPORT_ARCHIVE: 'cases:exportArchive',
   CASES_INSPECT_ARCHIVE: 'cases:inspectArchive',
+  CASES_OPEN_ENCRYPTED_ARCHIVE: 'cases:openEncryptedArchive',
   CASES_IMPORT_ARCHIVE: 'cases:importArchive',
   CASES_RECENT_ACTIVITY: 'cases:recentActivity',
   CASES_GET_AUTO_CAPTURE_POLICY: 'cases:getAutoCapturePolicy',
@@ -1446,9 +1448,18 @@ export interface IpcInvokeContract {
     args: [caseId: string, passphrase?: string]
     result: ArchiveExportResult
   }
-  'cases:inspectArchive': { args: []; result: ArchiveInspectReport | null }
+  // Null when the file picker was cancelled. An encrypted archive is answered as that and nothing
+  // more, and `cases:openEncryptedArchive` then gives its report.
+  'cases:inspectArchive': { args: []; result: ArchiveInspectReport | EncryptedArchive | null }
+  // Refused with code `passphrase-or-header` or `contents` when the file does not decrypt.
+  'cases:openEncryptedArchive': {
+    args: [archivePath: string, passphrase: string]
+    result: ArchiveInspectReport
+  }
+  // The passphrase is for an encrypted archive only. It decrypts the file again, so it is refused
+  // as `cases:openEncryptedArchive` is when the file no longer opens.
   'cases:importArchive': {
-    args: [archivePath: string, overrideTamper: boolean]
+    args: [archivePath: string, overrideTamper: boolean, passphrase?: string]
     result: { newCaseId: string }
   }
   'cases:recentActivity': { args: [limit?: number]; result: RecentActivityEvent[] }

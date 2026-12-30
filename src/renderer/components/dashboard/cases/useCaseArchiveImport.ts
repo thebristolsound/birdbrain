@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState } from 'react'
-import type { ArchiveInspectReport } from '@shared/types'
+import type { ArchiveInspectReport, EncryptedArchive } from '@shared/types'
 import { inspectCaseArchive } from '@renderer/lib/api/cases'
 
 // Picks a Case Archive and inspects it; the caller renders ImportCaseDialog
-// with the report. Shared by the dashboard, the New Case start step and the Case menu.
+// with the report, or with the answer that the archive is encrypted. Shared by
+// the dashboard, the New Case start step and the Case menu.
 export function useCaseArchiveImport() {
-  const [report, setReport] = useState<ArchiveInspectReport | null>(null)
+  const [report, setReport] = useState<ArchiveInspectReport | EncryptedArchive | null>(null)
   const [error, setError] = useState('')
 
   // The item that starts this stays enabled while the file picker is up, and each call opens a

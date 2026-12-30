@@ -1,7 +1,11 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { decryptArchive, encryptArchive } from '@main/services/archiveEncryption'
+import {
+  decryptArchive,
+  encryptArchive,
+  isEncryptedArchive
+} from '@main/services/archiveEncryption'
 
 // Leading, trailing and doubled spaces, so a passphrase that is trimmed or collapsed opens nothing.
 const PASSPHRASE = '  brass anchor  tidal maple '
@@ -77,6 +81,14 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
       message: CONTENTS_PROBLEM,
       problem: 'contents'
     })
+  })
+
+  it('knows an encrypted archive by its first bytes', () => {
+    expect(isEncryptedArchive(encrypted)).toBe(true)
+    expect(isEncryptedArchive(PLAINTEXT)).toBe(false)
+    expect(isEncryptedArchive(encrypted.subarray(0, 21))).toBe(false)
+    expect(isEncryptedArchive(Buffer.concat([Buffer.from('\n'), encrypted]))).toBe(false)
+    expect(isEncryptedArchive(Buffer.alloc(0))).toBe(false)
   })
 
   // `undefined` and `null` stand for a caller the compiler did not check.

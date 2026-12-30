@@ -2337,6 +2337,13 @@ export interface ArchiveInspectReport {
   verifierTooOld?: { reason: string }
 }
 
+// What inspecting a Case Archive gives when the file is encrypted with a passphrase (ADR-0071).
+// Nobody has opened it yet, so this claims nothing about its contents.
+export interface EncryptedArchive {
+  archivePath: string
+  encrypted: true
+}
+
 // --- Exhibit model (ADR-0023, ADR-0024) -----------------------------------
 
 // There is deliberately no enumeration of Exhibit kinds or origins here. The DB

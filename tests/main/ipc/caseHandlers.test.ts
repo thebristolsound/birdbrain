@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import { logger } from '@main/services/logger'
+import { ArchiveDecryptError } from '@main/services/archiveEncryption'
 import type { IpcCaller } from '@main/ipc/handlers'
 
 // Case handlers called from their table with fakes: the ones that use a port (a
@@ -17,6 +18,7 @@ const listRecentActivity = vi.hoisted(() => vi.fn())
 const archive = vi.hoisted(() => ({
   exportCaseArchive: vi.fn(),
   inspectCaseArchive: vi.fn(),
+  inspectEncryptedCaseArchive: vi.fn(),
   importCaseArchive: vi.fn()
 }))
 const deleteDemoCase = vi.hoisted(() => vi.fn())
@@ -205,6 +207,85 @@ describe('caseHandlers', () => {
       await expect(handlers['cases:inspectArchive'](caller)).resolves.toBeNull()
       expect(archive.inspectCaseArchive).not.toHaveBeenCalled()
     })
+
+    it('offers encrypted archives too, and says only that one is encrypted (#418)', async () => {
+      const { showOpenDialog, caller, handlers } = setup()
+      archive.inspectCaseArchive.mockImplementation(() => {
+        throw new ArchiveDecryptError('not-opened')
+      })
+
+      await expect(handlers['cases:inspectArchive'](caller)).resolves.toEqual({
+        archivePath: '/in/harbor.birdbrain',
+        encrypted: true
+      })
+      expect(showOpenDialog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filters: [{ name: 'Birdbrain Case Archive', extensions: ['birdbrain', 'age'] }]
+        })
+      )
+    })
+
+    it('does not answer that a file is encrypted when it could not be read', async () => {
+      const { caller, handlers } = setup()
+      archive.inspectCaseArchive.mockImplementation(() => {
+        throw new Error('Not a valid Birdbrain archive')
+      })
+      await expect(handlers['cases:inspectArchive'](caller)).rejects.toThrow(
+        'Not a valid Birdbrain archive'
+      )
+    })
+  })
+
+  describe('an encrypted Case Archive (#418)', () => {
+    const PASSPHRASE = '  brass anchor  tidal maple '
+    const PATH = '/in/harbor.birdbrain.age'
+
+    it('opens it with the passphrase as it was typed', async () => {
+      const { caller, handlers } = setup()
+      archive.inspectEncryptedCaseArchive.mockResolvedValue({ caseName: 'Harbor' })
+
+      await expect(
+        handlers['cases:openEncryptedArchive'](caller, PATH, PASSPHRASE)
+      ).resolves.toEqual({ caseName: 'Harbor' })
+      expect(archive.inspectEncryptedCaseArchive).toHaveBeenCalledWith(PATH, PASSPHRASE)
+    })
+
+    it('imports it with the passphrase as it was typed', async () => {
+      const { caller, handlers } = setup()
+      archive.importCaseArchive.mockResolvedValue({ newCaseId: 'case-2' })
+
+      await handlers['cases:importArchive'](caller, PATH, false, PASSPHRASE)
+      expect(archive.importCaseArchive).toHaveBeenCalledWith(
+        PATH,
+        { overrideTamper: false, passphrase: PASSPHRASE },
+        expect.any(Function)
+      )
+    })
+
+    it.each(['passphrase-or-header', 'contents'] as const)(
+      'refuses a file with the problem %s, and puts the passphrase in no log line or answer',
+      async (problem) => {
+        const levels = (['info', 'warn', 'error'] as const).map((level) =>
+          vi.spyOn(logger, level).mockReturnValue('')
+        )
+        const { send, caller, handlers } = setup()
+        const failure = new ArchiveDecryptError(problem)
+        archive.inspectEncryptedCaseArchive.mockRejectedValue(failure)
+        archive.importCaseArchive.mockRejectedValue(failure)
+
+        for (const call of [
+          () => handlers['cases:openEncryptedArchive'](caller, PATH, PASSPHRASE),
+          () => handlers['cases:importArchive'](caller, PATH, false, PASSPHRASE)
+        ]) {
+          const refusal = await Promise.resolve(call()).catch((err: unknown) => err)
+          expect(refusal).toBeInstanceOf(IpcFailure)
+          expect(refusal).toMatchObject({ code: problem, message: failure.message })
+          expect(String((refusal as Error).stack)).not.toContain(PASSPHRASE.trim())
+        }
+        const said = [...levels, send].flatMap((spy) => spy.mock.calls)
+        expect(JSON.stringify(said)).not.toContain(PASSPHRASE.trim())
+      }
+    )
   })
 
   describe('cases:importArchive', () => {

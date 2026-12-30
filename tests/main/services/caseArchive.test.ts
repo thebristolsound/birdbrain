@@ -68,10 +68,11 @@ import {
   collectCaseData,
   exportCaseArchive,
   inspectCaseArchive,
+  inspectEncryptedCaseArchive,
   importCaseArchive,
   CASE_ARCHIVE_SCHEMA_VERSION
 } from '@main/services/caseArchive'
-import { decryptArchive } from '@main/services/archiveEncryption'
+import { decryptArchive, encryptArchive } from '@main/services/archiveEncryption'
 import { UNDATED_TAG_CREATED_AT } from '@main/services/db/migrations'
 import { canonicalStringify } from '@shared/verify'
 import type { AnnotationShape } from '@shared/types'
@@ -106,6 +107,12 @@ import {
 
 const artifactPath = (caseId: string, captureId: string, type: 'mhtml' | 'html' | 'png' | 'txt') =>
   defaultCaptureStore.artifactPaths(caseId, captureId, type).abs
+
+// The real functions, with the calls to decryptArchive counted.
+vi.mock('@main/services/archiveEncryption', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@main/services/archiveEncryption')>()
+  return { ...actual, decryptArchive: vi.fn(actual.decryptArchive) }
+})
 
 // Reads the archive, mutates one entry's bytes, and rewrites the zip WITHOUT
 // touching package.json — this is what makes it tampered: the recorded
@@ -2372,6 +2379,157 @@ describe('caseArchive import', () => {
     const last = JSON.parse(lines.at(-1)!)
     expect(last.type).toBe('import')
     expect(last.verificationResult.overallValid).toBe(false)
+  })
+
+  // Most of these derive a key two or three times, at about ten seconds each under coverage.
+  describe('an archive encrypted with a passphrase (#418)', { timeout: 60_000 }, () => {
+    const PASSPHRASE = '  brass anchor  tidal maple '
+    const HEADER_PROBLEM = 'The passphrase is wrong, or the file is damaged.'
+    const CONTENTS_PROBLEM = 'The passphrase is right, but the file is damaged.'
+    let lockedPath: string
+
+    // Named as an ordinary archive on purpose: only the first bytes say what a file is.
+    const lock = async (): Promise<void> => {
+      lockedPath = join(tempDir, 'locked.birdbrain')
+      writeFileSync(lockedPath, await encryptArchive(readFileSync(archivePath), PASSPHRASE))
+    }
+    const flipLastByte = (path: string): void => {
+      const bytes = readFileSync(path)
+      bytes[bytes.length - 1] ^= 0x01
+      writeFileSync(path, bytes)
+    }
+    const caseCount = (): unknown =>
+      getDb().prepare('SELECT COUNT(*) AS n FROM cases').pluck().get()
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      syncBuiltinESMExports()
+    })
+
+    it('is not opened without its passphrase, whatever the file is called', async () => {
+      await lock()
+      const notOpened = {
+        problem: 'not-opened',
+        message: 'This Case Archive is encrypted. Enter its passphrase to open it.'
+      }
+      expect(() => inspectCaseArchive(lockedPath)).toThrow(expect.objectContaining(notOpened))
+      await expect(importCaseArchive(lockedPath, { overrideTamper: true })).rejects.toMatchObject(
+        notOpened
+      )
+
+      const plainNamedAge = join(tempDir, 'plain.birdbrain.age')
+      copyFileSync(archivePath, plainNamedAge)
+      expect(inspectCaseArchive(plainNamedAge).caseName).toBe('Import Source Case')
+    })
+
+    it('gives the same report once opened as the archive inside it', async () => {
+      await lock()
+      expect(await inspectEncryptedCaseArchive(lockedPath, PASSPHRASE)).toEqual({
+        ...inspectCaseArchive(archivePath),
+        archivePath: lockedPath
+      })
+    })
+
+    it.each([
+      ['a wrong passphrase', PASSPHRASE.trim(), false, 'passphrase-or-header', HEADER_PROBLEM],
+      ['its last byte changed', PASSPHRASE, true, 'contents', CONTENTS_PROBLEM]
+    ])(
+      'imports nothing with %s, tamper override or not',
+      async (_, passphrase, damaged, problem, message) => {
+        await lock()
+        if (damaged) flipLastByte(lockedPath)
+        const before = { dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }
+
+        await expect(inspectEncryptedCaseArchive(lockedPath, passphrase)).rejects.toMatchObject({
+          problem,
+          message
+        })
+        await expect(
+          importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
+        ).rejects.toMatchObject({ problem, message })
+        expect({ dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }).toEqual(before)
+      }
+    )
+
+    it('imports from one read and one decryption, and writes no decrypted copy', async () => {
+      await lock()
+      const plain = readFileSync(archivePath)
+      rmSync(archivePath)
+      vi.mocked(decryptArchive).mockClear()
+      const writes: Buffer[] = []
+      const realWrite = fs.writeFileSync
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+        writes.push(Buffer.from(data as Buffer))
+        realWrite(file, data, options)
+      })
+      // Gone after the first read, so a second one could not find other bytes to import.
+      const realRead = fs.readFileSync
+      vi.spyOn(fs, 'readFileSync').mockImplementation(((path: string, options: BufferEncoding) => {
+        const bytes = realRead(path, options)
+        if (path === lockedPath) rmSync(lockedPath)
+        return bytes
+      }) as typeof fs.readFileSync)
+      syncBuiltinESMExports()
+
+      const steps: string[] = []
+      const { newCaseId, report } = await importCaseArchive(
+        lockedPath,
+        { passphrase: PASSPHRASE },
+        (step) => steps.push(step)
+      )
+
+      expect(vi.mocked(decryptArchive)).toHaveBeenCalledTimes(1)
+      expect(report.verification.overallValid).toBe(true)
+      expect(listCaptures(newCaseId)).toHaveLength(2)
+      const chain = readEntries(
+        realRead(join(getStorageRoot(), newCaseId, 'manifest.jsonl'), 'utf-8')
+      )
+      const header = JSON.parse(readStoredZip(plain).get('package.json')!.toString('utf-8'))
+      expect(chain.at(-1)).toMatchObject({
+        type: 'import',
+        packageHash: header.packageHash,
+        verificationResult: { overallValid: true }
+      })
+
+      // The decrypted archive is a zip that names package.json. No imported file does.
+      const onDisk = readdirSync(tempDir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => realRead(join(entry.parentPath, entry.name)))
+      expect(writes.length).toBeGreaterThan(0)
+      for (const bytes of [...writes, ...onDisk]) {
+        expect(bytes.includes('package.json')).toBe(false)
+        expect(bytes.includes(PASSPHRASE.trim())).toBe(false)
+      }
+      expect(getDb().serialize().includes(PASSPHRASE.trim())).toBe(false)
+      expect(steps[0]).toBe('Decrypting archive...')
+      expect(steps.join()).not.toContain(PASSPHRASE.trim())
+    })
+
+    it('blocks a tampered archive inside it unless overridden, and records the override', async () => {
+      tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
+      await lock()
+      await expect(importCaseArchive(lockedPath, { passphrase: PASSPHRASE })).rejects.toThrow(
+        /failed verification/i
+      )
+      const { newCaseId } = await importCaseArchive(lockedPath, {
+        passphrase: PASSPHRASE,
+        overrideTamper: true
+      })
+      const chain = readEntries(
+        readFileSync(join(getStorageRoot(), newCaseId, 'manifest.jsonl'), 'utf-8')
+      )
+      expect(chain.at(-1)).toMatchObject({
+        type: 'import',
+        verificationResult: { overallValid: false }
+      })
+    })
+
+    // The file at that path can be replaced after the Operator opened it in the dialog.
+    it('refuses an unencrypted archive that arrives with a passphrase', async () => {
+      await expect(
+        importCaseArchive(archivePath, { passphrase: PASSPHRASE })
+      ).rejects.toMatchObject({ problem: 'passphrase-or-header' })
+    })
   })
 
   it('requires an operator name', async () => {

@@ -68,7 +68,12 @@ import type {
   ChainVerifyResult,
   PackagedArtifact
 } from '@main/services/manifest'
-import { encryptArchive } from '@main/services/archiveEncryption'
+import {
+  ArchiveDecryptError,
+  decryptArchive,
+  encryptArchive,
+  isEncryptedArchive
+} from '@main/services/archiveEncryption'
 import { createStoredZip } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import {
@@ -804,9 +809,26 @@ function anchoredDerivedFiles(
 // manifest chain (against the archive's OWN bundled signing key, since this
 // is the source instance's signature, not this machine's), and per-capture
 // content hashes — without writing anything to disk or touching the DB.
+//
+// An encrypted archive is not inspected: this throws an ArchiveDecryptError
+// with the problem `not-opened`, and says nothing about the contents.
 export function inspectCaseArchive(archivePath: string): ArchiveInspectReport {
-  const zipData = readFileSync(archivePath)
-  const entries = readStoredZip(zipData)
+  return inspectArchiveBytes(archivePath, readFileSync(archivePath))
+}
+
+// The same inspection of an encrypted archive, once its passphrase has opened
+// it (ADR-0071). The decrypted bytes stay in memory.
+export async function inspectEncryptedCaseArchive(
+  archivePath: string,
+  passphrase: string
+): Promise<ArchiveInspectReport> {
+  const archive = await decryptArchive(readFileSync(archivePath), passphrase)
+  return inspectArchiveBytes(archivePath, archive)
+}
+
+function inspectArchiveBytes(archivePath: string, archive: Buffer): ArchiveInspectReport {
+  if (isEncryptedArchive(archive)) throw new ArchiveDecryptError('not-opened')
+  const entries = readStoredZip(archive)
 
   const packageEntry = entries.get('package.json')
   if (!packageEntry) throw new Error('Not a valid Birdbrain archive: missing package.json')
@@ -1089,9 +1111,13 @@ function attributeForkedExhibits(
 // row is written, so a failure never leaves a half-imported case or an unsigned
 // manifest. On any failure the staging dir (pre-move) or the moved case dir
 // (post-move) is removed and the error rethrown.
+//
+// The file is read once, and with `opts.passphrase` decrypted once, in memory
+// (ADR-0071). What is verified is therefore what is imported, and
+// `overrideTamper` cannot let in a file that did not decrypt.
 export async function importCaseArchive(
   archivePath: string,
-  opts?: { overrideTamper?: boolean; operatorName?: string },
+  opts?: { overrideTamper?: boolean; operatorName?: string; passphrase?: string },
   onProgress?: (step: string, percent: number) => void
 ): Promise<{ newCaseId: string; report: ArchiveInspectReport }> {
   // Step 1: operator gate. `opts.operatorName` is an explicit synthetic
@@ -1108,9 +1134,14 @@ export async function importCaseArchive(
     )
   }
 
-  // Step 2: verify. A tamper failure blocks unless explicitly overridden.
+  // Step 2: read, decrypt and verify. A tamper failure blocks unless explicitly overridden.
+  let archive: Buffer = readFileSync(archivePath)
+  if (opts?.passphrase !== undefined) {
+    onProgress?.('Decrypting archive...', 2)
+    archive = await decryptArchive(archive, opts.passphrase)
+  }
   onProgress?.('Verifying archive...', 5)
-  const report = inspectCaseArchive(archivePath)
+  const report = inspectArchiveBytes(archivePath, archive)
   if (!report.verification.overallValid && !opts?.overrideTamper) {
     throw new Error(
       'Archive failed verification. Import blocked — re-run with override to import anyway; the tamper result will be permanently recorded in the case manifest.'
@@ -1119,11 +1150,11 @@ export async function importCaseArchive(
 
   // Step 3: parse data.json + package.json, allocate the new case id, and build
   // the id-collision remap for every standalone-PK table.
-  const entries = readStoredZip(readFileSync(archivePath))
+  const entries = readStoredZip(archive)
   const header = JSON.parse(entries.get('package.json')!.toString('utf-8')) as CaseArchiveHeader
   const data = JSON.parse(entries.get('data.json')!.toString('utf-8')) as CaseArchiveData
 
-  // Restoration is decided from this read, the one the bytes come from.
+  // Restoration is decided from the same bytes the report above describes.
   const archiveChains = verifyArchiveChains(entries, header.signingPublicKeyPem)
   const plan = planImportChains(entries, header, archiveChains)
   const manifestText = (entries.get(MANIFEST_FILENAME) ?? Buffer.alloc(0)).toString('utf-8')

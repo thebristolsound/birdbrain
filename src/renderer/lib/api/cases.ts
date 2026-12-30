@@ -5,6 +5,7 @@ import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 import { notify } from '@renderer/lib/notify'
+import { dropCaseFailures } from '@renderer/stores/statusStore'
 
 // Opens a file dialog and verifies the chosen archive without importing it;
 // null means the operator cancelled. Nothing is written, so there is nothing
@@ -95,10 +96,13 @@ export function useEnsureCaseSearchFieldsMutation() {
   })
 }
 
+// The Case itself is gone after this failure.
+const leftFiles = (err: unknown): err is Error =>
+  err instanceof Error && 'code' in err && err.code === 'CASE_FILES_LEFT'
+
 // Main names the folder a delete left behind. Any other failure keeps the general sentence.
 function deleteFailure(err: unknown): string {
-  const named = err instanceof Error && 'code' in err && err.code === 'CASE_FILES_LEFT'
-  return named ? err.message : "Couldn't delete case."
+  return leftFiles(err) ? err.message : "Couldn't delete case."
 }
 
 export function useCasesMutations() {
@@ -124,11 +128,13 @@ export function useCasesMutations() {
     // The queue too: the Case's held background jobs go with it, and the status control reads
     // the held count only on a capture event or while something is pending. On failure as well,
     // since a delete that left files behind still removed the Case.
-    onSettled: () =>
-      Promise.all([
+    onSettled: (_data, err, id) => {
+      if (!err || leftFiles(err)) dropCaseFailures(id)
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.cases }),
         queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
-      ]),
+      ])
+    },
     onError: (err) => notify.error(deleteFailure(err), { code: 'mutation.failed', cause: err }),
     meta: { toast: false }
   })
@@ -150,12 +156,14 @@ export function useCasesMutations() {
     // tag rows, and tags are global, so a picker still holding the cached list
     // would offer one whose row is gone and fail its foreign-key write. The queue
     // as for the ordinary delete: the Case's held background jobs go with it.
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: (_data, id) => {
+      dropCaseFailures(id)
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.cases }),
         queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
         queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
-      ]),
+      ])
+    },
     meta: { action: 'delete demo case' }
   })
 

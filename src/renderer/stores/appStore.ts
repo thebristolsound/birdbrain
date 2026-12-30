@@ -216,20 +216,22 @@ function selectedCaptureState(
 
 const MAX_CAPTURE_EVENTS = 50
 
-// The feed keeps the newest 50 rows, but a running background job's 'received' row goes last: the
-// Recapture controls read it as the job still running, and a large batch's 'queued' rows would
-// otherwise push it out. Those rows go too, oldest first, only when nothing else is left to
-// drop. The event just added, at index 0, always stays.
+// The feed keeps the newest 50 rows, but not all rows are dropped alike. A background job's 'queued'
+// rows go first: the capture log does not show them, and those of a large batch would push out the
+// rows it does. A running job's 'received' row goes last, as the Recapture controls read it as the
+// job still running. The event just added, at index 0, always stays.
 function capCaptureEvents(events: CaptureEvent[]): CaptureEvent[] {
-  let excess = events.length - MAX_CAPTURE_EVENTS
-  if (excess <= 0) return events
   const kept = [...events]
-  for (let i = kept.length - 1; i > 0 && excess > 0; i--) {
-    const { type, source, jobId } = kept[i]
-    if (type === 'received' && source === 'recapture' && jobId !== undefined) continue
-    kept.splice(i, 1)
-    excess--
+  const dropOldest = (droppable: (event: CaptureEvent) => boolean) => {
+    for (let i = kept.length - 1; i > 0 && kept.length > MAX_CAPTURE_EVENTS; i--) {
+      if (droppable(kept[i])) kept.splice(i, 1)
+    }
   }
+  dropOldest(({ type, jobId }) => type === 'queued' && jobId !== undefined)
+  dropOldest(
+    ({ type, source, jobId }) =>
+      type !== 'received' || source !== 'recapture' || jobId === undefined
+  )
   return kept.slice(0, MAX_CAPTURE_EVENTS)
 }
 

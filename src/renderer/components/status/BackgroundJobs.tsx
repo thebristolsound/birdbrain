@@ -46,7 +46,7 @@ const FOLDED_ROWS = 4
  */
 export const ROWS_AT_ONCE = 500
 
-export function BackgroundJobs({ className }: { className?: string }) {
+export function BackgroundJobs({ id, className }: { id?: string; className?: string }) {
   const queryClient = useQueryClient()
   useEffect(() => followBackgroundJobs(queryClient), [queryClient])
   const { data: batches, isError, error, refetch } = useQuery(backgroundBatchesQueryOptions)
@@ -58,10 +58,15 @@ export function BackgroundJobs({ className }: { className?: string }) {
   return (
     <section
       ref={root}
+      id={id}
       tabIndex={-1}
       aria-label="Background Jobs"
       data-testid="background-jobs"
-      className={cn('overflow-y-auto border-t border-border outline-none', className)}
+      className={cn(
+        'overflow-y-auto border-t border-border',
+        'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        className
+      )}
     >
       <div className="flex items-baseline justify-between gap-2 px-2.5 py-2">
         <h3 className="whitespace-nowrap font-display text-[10px] font-semibold uppercase tracking-wider text-text-faint">
@@ -243,7 +248,8 @@ function ActionButton({
   )
 }
 
-const LINK =
+/** A button that reads as a link, here and where the popover links to this list. */
+export const LINK =
   'rounded-sm text-accent underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 function JobRow({

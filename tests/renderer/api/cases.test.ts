@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from 'react'
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fakeBridge } from '../fakeBridge'
@@ -9,6 +9,8 @@ import {
   recentActivityQueryOptions,
   useCasesMutations
 } from '@renderer/lib/api/cases'
+import { notify } from '@renderer/lib/notify'
+import { useStatusStore } from '@renderer/stores/statusStore'
 import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 
 describe('inspectCaseArchive', () => {
@@ -86,5 +88,48 @@ describe('recentActivityQueryOptions', () => {
 
     await options.queryFn?.({} as never)
     expect(recentActivity).toHaveBeenCalledWith(RECENT_ACTIVITY_LIMIT)
+  })
+})
+
+// #2124: the status control counts the failures of ended Batches until its popover is opened.
+describe('the failures of a deleted Case', () => {
+  const kept = { b: { caseId: 'case-b', count: 1 } }
+  const both = { a: { caseId: 'case-a', count: 3 }, ...kept }
+  const failures = () => useStatusStore.getState().newFailures
+
+  function mutations(cases: Record<string, unknown>) {
+    fakeBridge({ cases })
+    const client = new QueryClient()
+    return renderHook(() => useCasesMutations(), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children)
+    }).result.current
+  }
+
+  beforeEach(() => useStatusStore.setState({ newFailures: both }))
+
+  it('leave the count with the Case, also when its files could not be removed', async () => {
+    vi.spyOn(notify, 'error').mockImplementation(() => {})
+    const deleting = mutations({ delete: vi.fn(async () => {}) })
+    await act(() => deleting.remove.mutateAsync('case-a'))
+    expect(failures()).toEqual(kept)
+
+    useStatusStore.setState({ newFailures: both })
+    const left = Object.assign(new Error('files left'), { code: 'CASE_FILES_LEFT' })
+    const failing = mutations({ delete: vi.fn(async () => Promise.reject(left)) })
+    await act(() => failing.remove.mutateAsync('case-a').catch(() => {}))
+    expect(failures()).toEqual(kept)
+
+    useStatusStore.setState({ newFailures: both })
+    const demo = mutations({ deleteDemo: vi.fn(async () => true) })
+    await act(() => demo.removeDemo.mutateAsync('case-a'))
+    expect(failures()).toEqual(kept)
+  })
+
+  it('stay when the delete was refused', async () => {
+    vi.spyOn(notify, 'error').mockImplementation(() => {})
+    const refused = mutations({ delete: vi.fn(async () => Promise.reject(new Error('busy'))) })
+    await act(() => refused.remove.mutateAsync('case-a').catch(() => {}))
+    expect(failures()).toEqual(both)
   })
 })

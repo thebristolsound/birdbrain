@@ -12,7 +12,8 @@ import {
   followLaunchedBrowserPopOut,
   followLaunchedBrowserStatus
 } from '@renderer/lib/api/launchedBrowser'
-import { followWaitingJobs } from '@renderer/lib/api/recapture'
+import { followBatchEnds, followWaitingJobs } from '@renderer/lib/api/recapture'
+import { announceBatchEnd } from '@renderer/components/status/announceBatchEnd'
 import { router } from '@renderer/router'
 import { followDeepLink } from '@renderer/lib/deepLink'
 import type { Capture } from '@shared/types'
@@ -87,6 +88,7 @@ export function useServerStatus() {
     const unsubPopOut = followLaunchedBrowserPopOut(queryClient)
     const unsubPairing = followPairing(queryClient)
     const unsubWaitingJobs = followWaitingJobs(queryClient)
+    const unsubBatchEnds = followBatchEnds(queryClient, announceBatchEnd)
 
     const unsubCapture = window.birdbrain.onCaptureActivity((event) => {
       useAppStore.getState().addCaptureEvent(event)
@@ -179,6 +181,7 @@ export function useServerStatus() {
       unsubPopOut()
       unsubPairing()
       unsubWaitingJobs()
+      unsubBatchEnds()
       unsubCapture()
       unsubNewCapture()
       unsubExtensionAttach()

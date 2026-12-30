@@ -16,6 +16,7 @@ import {
   batchJobsQueryOptions,
   enqueueEventRecapture,
   followBackgroundJobs,
+  followBatchEnds,
   followWaitingJobs,
   recaptureQueueQueryOptions,
   testCaptureHttp,
@@ -578,5 +579,194 @@ describe('the Batches and their rows', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(unsubscribe).toHaveBeenCalledTimes(1)
     expect(reads()).toEqual(['runs'])
+  })
+})
+
+describe('the end of a Batch (#2124)', () => {
+  const NONE = { queued: 0, held: 0, running: 0, stored: 0, skipped: 0, failed: 0, cancelled: 0 }
+  const ENDED = '2026-12-28T09:05:00.000Z'
+  const batch = (
+    batchId: string,
+    counts: Partial<Record<BackgroundJobState, number>>,
+    endedAt?: string
+  ): BackgroundBatch => ({
+    batchId,
+    caseId: 'case-a',
+    caseName: 'Ferry Line',
+    kind: 'pasted',
+    counts: { ...NONE, ...counts },
+    ...(endedAt && { endedAt })
+  })
+
+  let client: QueryClient
+  let push: (batchId: string, state: BackgroundJobState) => void
+  let stop: () => void
+  const unsubscribe = vi.fn()
+  const listBatches = vi.fn<() => Promise<BackgroundBatch[]>>()
+  const cancel = vi.fn()
+  const onEnd = vi.fn<(batch: BackgroundBatch) => void>()
+  const settle = () => vi.advanceTimersByTimeAsync(50)
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    for (const mock of [unsubscribe, listBatches, cancel, onEnd]) mock.mockReset()
+    fakeBridge({
+      recapture: { listBatches, cancel },
+      onRecaptureJob: (callback: (job: BackgroundJobView) => void) => {
+        push = (batchId, state) =>
+          callback({
+            jobId: 'job',
+            batchId,
+            caseId: 'case-a',
+            url: 'https://ferrylog.example/',
+            state,
+            attempts: 1,
+            queuedAt: '2026-12-28T09:00:00.000Z'
+          })
+        return unsubscribe
+      }
+    })
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    stop = followBatchEnds(client, onEnd)
+  })
+
+  afterEach(() => {
+    stop()
+    client.clear()
+    vi.useRealTimers()
+  })
+
+  const cancelAll = async (batchId: string, answer: { cancelled: number; refused: number }) => {
+    cancel.mockResolvedValueOnce(answer)
+    const { result } = renderHook(() => useCancelBackgroundJobs(), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children)
+    })
+    await act(() => result.current.mutateAsync({ batchId }))
+  }
+
+  it('tells of a Batch once, when its last job has ended and some failed', async () => {
+    listBatches.mockResolvedValue([batch('b1', { failed: 1, running: 1 })])
+    push('b1', 'failed')
+    await settle()
+    expect(onEnd).not.toHaveBeenCalled()
+
+    const ended = batch('b1', { failed: 1, stored: 1 }, ENDED)
+    listBatches.mockResolvedValue([ended, batch('other', { failed: 2 }, ENDED)])
+    push('b1', 'stored')
+    await settle()
+    // The Batch that no event named ended before, and is not told again.
+    expect(onEnd.mock.calls).toEqual([[ended]])
+  })
+
+  it('reads nothing for a job that only starts or waits', async () => {
+    for (const state of ['queued', 'held', 'running'] as const) push('b2', state)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(listBatches).not.toHaveBeenCalled()
+  })
+
+  it('says nothing of a Batch with no failure', async () => {
+    listBatches.mockResolvedValue([batch('b3', { stored: 2, skipped: 1, cancelled: 1 }, ENDED)])
+    push('b3', 'stored')
+    await settle()
+    expect(listBatches).toHaveBeenCalledTimes(1)
+    expect(onEnd).not.toHaveBeenCalled()
+  })
+
+  // The last event can arrive while a read is under way, whose answer holds the end already.
+  it('tells an end once when an event overtakes the read, and reads again for it', async () => {
+    let answer: (batches: BackgroundBatch[]) => void = () => {}
+    listBatches.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    const ended = [batch('b4', { failed: 2 }, ENDED)]
+    listBatches.mockResolvedValue(ended)
+    push('b4', 'failed')
+    await settle()
+    push('b4', 'failed')
+    await settle()
+    expect(listBatches).toHaveBeenCalledTimes(1)
+    answer(ended)
+    await settle()
+    expect(listBatches).toHaveBeenCalledTimes(2)
+    expect(onEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells of the Batch again when a retry ends with failures', async () => {
+    listBatches.mockResolvedValue([batch('b5', { failed: 1 }, ENDED)])
+    push('b5', 'failed')
+    await settle()
+    push('b5', 'queued')
+    push('b5', 'running')
+    listBatches.mockResolvedValue([batch('b5', { failed: 1 }, '2026-12-28T09:09:00.000Z')])
+    push('b5', 'failed')
+    await settle()
+    expect(onEnd).toHaveBeenCalledTimes(2)
+  })
+
+  it('says nothing of a Batch the Operator cancelled, though some had failed before', async () => {
+    listBatches.mockResolvedValue([batch('b6', { failed: 2, running: 1 })])
+    push('b6', 'failed')
+    await settle()
+    await cancelAll('b6', { cancelled: 1, refused: 0 })
+    listBatches.mockResolvedValue([batch('b6', { failed: 2, cancelled: 1 }, ENDED)])
+    push('b6', 'cancelled')
+    await settle()
+    expect(onEnd).not.toHaveBeenCalled()
+  })
+
+  it('tells of a cancelled Batch when a job fails after the cancel, or is retried', async () => {
+    listBatches.mockResolvedValue([batch('b7', { failed: 1, cancelled: 3 }, ENDED)])
+    await cancelAll('b7', { cancelled: 3, refused: 1 })
+    push('b7', 'cancelled')
+    push('b7', 'failed')
+    await settle()
+    expect(onEnd).toHaveBeenCalledTimes(1)
+
+    await cancelAll('b7', { cancelled: 1, refused: 0 })
+    push('b7', 'cancelled')
+    push('b7', 'queued')
+    listBatches.mockResolvedValue([batch('b7', { failed: 1, stored: 3 }, '2026-12-28T09:09:00Z')])
+    push('b7', 'stored')
+    await settle()
+    expect(onEnd).toHaveBeenCalledTimes(2)
+  })
+
+  // Each page the cancel named was past stopping, so the Batch ends as it would have.
+  it('tells of a Batch whose cancel stopped nothing', async () => {
+    await cancelAll('b8', { cancelled: 0, refused: 1 })
+    listBatches.mockResolvedValue([batch('b8', { failed: 1, stored: 1 }, ENDED)])
+    push('b8', 'stored')
+    await settle()
+    expect(onEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('tries a failed read again, and with the next event once it has given up', async () => {
+    listBatches.mockRejectedValue(new Error('database closed'))
+    push('b9', 'failed')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(listBatches).toHaveBeenCalledTimes(4)
+    listBatches.mockResolvedValue([batch('b9', { failed: 1 }, ENDED)])
+    push('b10', 'stored')
+    await settle()
+    expect(onEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('unsubscribes, and says nothing after', async () => {
+    push('b11', 'failed')
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(listBatches).not.toHaveBeenCalled()
+
+    // A read already under way says nothing either.
+    let answer: (batches: BackgroundBatch[]) => void = () => {}
+    listBatches.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    stop = followBatchEnds(client, onEnd)
+    push('b11', 'failed')
+    await settle()
+    stop()
+    answer([batch('b11', { failed: 1 }, ENDED)])
+    await settle()
+    expect(listBatches).toHaveBeenCalledTimes(1)
+    expect(onEnd).not.toHaveBeenCalled()
   })
 })

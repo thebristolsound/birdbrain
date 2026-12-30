@@ -312,6 +312,8 @@ export const IPC_CHANNELS = {
   EXHIBITS_VERIFY: 'exhibits:verify',
   // Read-only: an image Exhibit's or pooled image's stored file, for the Data screen (#2551).
   EXHIBITS_READ_IMAGE: 'exhibits:readImage',
+  // Copies an Exhibit's stored file to a path picked in the save dialog (#1194).
+  EXHIBITS_SAVE_COPY: 'exhibits:saveCopy',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -1697,6 +1699,8 @@ export interface IpcInvokeContract {
   'exhibits:verify': { args: [caseId: string, exhibitId: string]; result: ExhibitVerification }
   // `id` is an Exhibit's or a pooled file's. Main resolves the path from that row.
   'exhibits:readImage': { args: [caseId: string, id: string]; result: StoredImageResult }
+  // The path written, or null when the dialog was canceled.
+  'exhibits:saveCopy': { args: [caseId: string, exhibitId: string]; result: string | null }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }
 

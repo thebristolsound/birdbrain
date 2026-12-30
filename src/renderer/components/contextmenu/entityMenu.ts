@@ -1,5 +1,6 @@
 import {
   Crosshair,
+  Download,
   ExternalLink,
   Eye,
   Hash,
@@ -227,9 +228,10 @@ export interface EventMenuTarget {
 // --- The Data screen's four kinds (#1151, X38) ------------------------------
 //
 // Backed items only: every one accelerates a control the screen already has.
-// Reveal in folder and Copy absolute path are absent on purpose — the
-// `shell:showItemInFolder` allowlist is not widened for evidence files, which
-// is #1194's ruling to make, not this menu's. Rename, Delete, Re-extract, Run
+// Reveal in folder and Copy absolute path are absent on purpose: the original
+// of a stored evidence file is never revealed (the maintainer's ruling on
+// #1194). Save a copy is the way to the bytes, and only the copy is revealed.
+// Rename, Delete, Re-extract, Run
 // selectors, Verify chain from here, Show signature detail and Export are
 // absent because the app has no route for them.
 
@@ -244,10 +246,13 @@ export interface ExhibitMenuTarget {
   canOpen: boolean
   // A legacy Capture may record no stored path; there is nothing to copy.
   hasPath: boolean
+  // Only an Exhibit with a stored file (`canSaveCopy` in dataTableModel.ts).
+  canSaveCopy: boolean
   actions: {
     open: () => void
     copyHash: () => void
     copyPath: () => void
+    saveCopy: () => void
     verify: () => void
   }
 }
@@ -738,13 +743,13 @@ export function tagMenuEntries(target: TagMenuTarget): MenuEntry[] {
  * Exhibit and Derived File rows on the Data screen (#1151, X38).
  *
  * Open in viewer accelerates Enter on the focused row (and a double-click);
- * the two copies accelerate the copy buttons on the Properties tab; Verify
+ * the two copies and Save a copy accelerate buttons on the Properties tab; Verify
  * accelerates the strip's Verify button. A Derived File opens its parent,
  * because it has no viewer of its own; a non-Capture Exhibit opens nothing
  * yet and the item says so rather than vanishing.
  */
 export function exhibitMenuEntries(target: ExhibitMenuTarget): MenuEntry[] {
-  const { actions, entity, canOpen, hasPath } = target
+  const { actions, entity, canOpen, hasPath, canSaveCopy } = target
   return [
     {
       id: 'exhibit-open',
@@ -767,6 +772,13 @@ export function exhibitMenuEntries(target: ExhibitMenuTarget): MenuEntry[] {
       icon: Clipboard,
       disabled: !hasPath,
       run: actions.copyPath
+    },
+    {
+      id: 'exhibit-save-copy',
+      label: 'Save a copy…',
+      icon: Download,
+      disabled: !canSaveCopy,
+      run: actions.saveCopy
     },
     {
       id: 'exhibit-verify',

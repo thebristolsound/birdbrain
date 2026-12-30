@@ -5,6 +5,7 @@ import {
   readStoredImage,
   verifyExhibit
 } from '@main/services/exhibits'
+import { copyableExhibit, saveExhibitCopy, suggestedCopyName } from '@main/services/exhibitCopy'
 import {
   commitStagedFiles,
   discardStagedFiles,
@@ -15,10 +16,12 @@ import { readToolReport } from '../../packages/tool-report/index'
 import { IpcFailure } from '@main/ipcWrap'
 import { validateIds } from '@main/ipc/batchPayload'
 import type { IpcHandlers } from '@main/ipc/handlers'
-import type { OpenDialog } from '@main/ipc/ports'
+import type { OpenDialog, SaveDialog } from '@main/ipc/ports'
 
 export interface ExhibitPorts {
-  dialog: OpenDialog
+  dialog: OpenDialog & SaveDialog
+  // Permits reveal, and never open, for a copy this process has just written (#1194).
+  rememberRevealOnly(filePath: string): void
   enqueueExhibitTimestamp?: (exhibitId: string) => void
 }
 
@@ -26,6 +29,7 @@ type ExhibitChannel =
   | 'exhibits:inventory'
   | 'exhibits:verify'
   | 'exhibits:readImage'
+  | 'exhibits:saveCopy'
   | 'manifest:snapshot'
   | 'staging:upload'
   | 'staging:commit'
@@ -34,6 +38,7 @@ type ExhibitChannel =
 
 export function exhibitHandlers({
   dialog,
+  rememberRevealOnly,
   enqueueExhibitTimestamp
 }: ExhibitPorts): IpcHandlers<ExhibitChannel> {
   return {
@@ -43,6 +48,19 @@ export function exhibitHandlers({
     'exhibits:inventory': (_, caseId) => getCaseInventory(caseId),
     'exhibits:verify': (_, caseId, exhibitId) => verifyExhibit(caseId, exhibitId),
     'exhibits:readImage': (_, caseId, id) => readStoredImage(caseId, id),
+    // The renderer names a row and gets back the path the Operator picked; it never names a
+    // source. A copy is no custody event, as a Capture download is none, so nothing is recorded.
+    'exhibits:saveCopy': async (_, caseId, exhibitId) => {
+      const exhibit = copyableExhibit(caseId, exhibitId)
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: 'Save a copy',
+        defaultPath: suggestedCopyName(exhibit)
+      })
+      if (canceled || !filePath) return null
+      await saveExhibitCopy(exhibit, filePath)
+      rememberRevealOnly(filePath)
+      return filePath
+    },
     'manifest:snapshot': (_, caseId) => getManifestSnapshot(caseId),
 
     // Staging Pool (ADR-0024, #1148). The file dialog lives here, as the archive

@@ -97,6 +97,12 @@ function exhibitInstant(
     : { capturedAt: row.committedAt, capturedClock: 'committed' }
 }
 
+// Whether "Save a copy…" has a file to copy (#1194): an Exhibit's stored one. A Derived File is
+// computed from an Exhibit, so it is not offered as one, and a pooled file is not evidence yet.
+export function canSaveCopy(row: InventoryRow): boolean {
+  return row.entity === 'exhibit' && row.path !== null
+}
+
 export function toArtifactRow(
   row: InventoryRow,
   rows: InventoryRow[],

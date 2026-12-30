@@ -309,10 +309,8 @@ describe('signingKey: the answer to the unprotected-key box', () => {
     realElectron = nodeRequire.cache[electronId]
     const fakeElectron = new Module(electronId)
     fakeElectron.loaded = true
-    fakeElectron.exports = {
-      dialog: { showMessageBoxSync },
-      safeStorage: { isEncryptionAvailable: () => false }
-    }
+    // No key store reaches initSigningKey below, so nothing here can protect the key.
+    fakeElectron.exports = { dialog: { showMessageBoxSync } }
     nodeRequire.cache[electronId] = fakeElectron
     vi.resetModules()
     fresh = await import('@main/services/signingKey')
@@ -325,10 +323,10 @@ describe('signingKey: the answer to the unprotected-key box', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('writes the unencrypted key when the answer is Continue unprotected', () => {
+  it('writes the unencrypted key when the answer is Continue unprotected', async () => {
     showMessageBoxSync.mockReturnValue(0)
 
-    fresh.initSigningKey(dir)
+    await fresh.initSigningKey(dir)
 
     expect(showMessageBoxSync).toHaveBeenCalledTimes(1)
     const [options] = showMessageBoxSync.mock.calls[0]
@@ -343,10 +341,10 @@ describe('signingKey: the answer to the unprotected-key box', () => {
     expect(fresh.isSigningKeyProtected()).toBe('plaintext')
   })
 
-  it('refuses and writes no key when the answer is Quit Birdbrain, the default', () => {
+  it('refuses and writes no key when the answer is Quit Birdbrain, the default', async () => {
     showMessageBoxSync.mockReturnValue(1)
 
-    expect(() => fresh.initSigningKey(dir)).toThrow(fresh.SigningKeyUnacknowledgedError)
+    await expect(fresh.initSigningKey(dir)).rejects.toThrow(fresh.SigningKeyUnacknowledgedError)
 
     expect(showMessageBoxSync).toHaveBeenCalledTimes(1)
     const [options] = showMessageBoxSync.mock.calls[0]
@@ -358,10 +356,10 @@ describe('signingKey: the answer to the unprotected-key box', () => {
 
   it.each([2, -1])(
     'refuses and writes no key when the answer is %i, which is no button',
-    (answer) => {
+    async (answer) => {
       showMessageBoxSync.mockReturnValue(answer)
 
-      expect(() => fresh.initSigningKey(dir)).toThrow(fresh.SigningKeyUnacknowledgedError)
+      await expect(fresh.initSigningKey(dir)).rejects.toThrow(fresh.SigningKeyUnacknowledgedError)
 
       expect(showMessageBoxSync).toHaveBeenCalledTimes(1)
       expect(existsSync(join(dir, 'signing-key.pem'))).toBe(false)

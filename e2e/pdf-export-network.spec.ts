@@ -9,6 +9,7 @@ import { pathToFileURL } from 'url'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { createStoredZip } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
+import { readPdf } from '../src/packages/pdf-document/index'
 
 // Making a PDF of a stored Capture reaches no network (#2340). The unit tests show what the
 // request filter decides; only a real window shows that nothing else in Chromium goes round it.
@@ -124,15 +125,9 @@ async function exportPdf(
     captureId
   )
   expect(saved).toBe(filePath)
-  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const document = await getDocument({ data: new Uint8Array(await readFile(filePath)) }).promise
-  const texts: string[] = []
-  for (let n = 1; n <= document.numPages; n++) {
-    const { items } = await (await document.getPage(n)).getTextContent()
-    texts.push(...items.map((item) => ('str' in item ? item.str : '')))
-  }
-  await document.destroy()
-  return texts.join(' ')
+  const reading = await readPdf(new Uint8Array(await readFile(filePath)))
+  if (reading.status !== 'read') throw new Error(`the PDF is ${reading.status}`)
+  return reading.pages.join(' ')
 }
 
 // The hinted hosts Chromium looked up. Its log covers every session in the app, so the page

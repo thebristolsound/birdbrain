@@ -15,6 +15,7 @@ import { readStoredZip } from '@main/services/zipRead'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import { readWarc, type WarcRecord } from '../src/packages/transaction-record/warcReader'
 import { pdfPath } from '../src/packages/evidence-package-layout/index'
+import { readPdf } from '../src/packages/pdf-document/index'
 
 // Step 9 of https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md: a background capture records
 // the Transaction Record, its inventory part, and Bound TLS Details, against fixture servers on
@@ -715,7 +716,7 @@ test.describe('Transaction Record of a background capture', () => {
       printOnly
     )
 
-    // The stored file is the one the entry signs, and pdf.js reads it as one page of the
+    // The stored file is the one the entry signs, and the PDF reader finds one page of the
     // fixture's text.
     expect(entry.inventory).toMatchObject({ pdf: { present: true, afterCollection: true } })
     const storagePath = await page.evaluate(async () => {
@@ -726,15 +727,16 @@ test.describe('Transaction Record of a background capture', () => {
     })
     const pdf = readFileSync(join(storagePath, caseId, `${captureId}.pdf`))
     expect(createHash('sha256').update(pdf).digest('hex')).toBe(entry.pdfHash)
-    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-    const document = await getDocument({ data: new Uint8Array(pdf) }).promise
-    expect(document.numPages).toBe(1)
-    const printed = await document.getPage(1)
-    const { items } = await printed.getTextContent()
-    expect(items.map((item) => ('str' in item ? item.str : '')).join(' ')).toContain(PRINT_TEXT)
+    const printed = await readPdf(new Uint8Array(pdf))
+    expect(printed).toMatchObject({
+      status: 'read',
+      pageCount: 1,
+      pages: [expect.stringContaining(PRINT_TEXT)]
+    })
     // A Letter page, 612 by 792 points.
-    expect(printed.view).toEqual([0, 0, 612, 792])
-    await document.destroy()
+    expect(pdf.toString('latin1').match(/\/MediaBox ?\[[^\]]*\]/g)).toEqual([
+      '/MediaBox [0 0 612 792]'
+    ])
     expect(await verified(page, captureId)).toBe('verified')
 
     // A package exported from the Capture verifies, and a changed PDF byte fails.

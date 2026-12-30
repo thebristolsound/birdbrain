@@ -71,13 +71,15 @@ function chainOf(key: string, author: string): boolean {
 // that member's chain's; then those of any chain that records the hash in its
 // own Capture or Exhibit entry; then the rest; walk order within each group.
 // So when the row names an author whose chain holds a valid stamp, only a
-// local stamp is shown ahead of it. A Duplicate observed nothing, so its entry
-// does not make its bytes this installation's own Content: a copy of another
-// member's Capture leaves that Capture's stamp in place and reads the same one,
-// while a copy of this installation's Capture has the source's entry beside it
-// on the local chain. When the row names no other member, or the
+// local stamp is shown ahead of it. When the row names no other member, or the
 // author's chain holds no valid stamp, walk order picks among the other
 // chains, and one that records the hash can still supply a forged token.
+// A Duplicate observed nothing, so its entry does not make its bytes this
+// installation's own Content: a copy of another member's Capture does not hide
+// that Capture's stamp. The copy's own row names no other member, so the copy
+// is not matched to the source's author: where a further member also stamped
+// those bytes, it can show that member's stamp. A copy of this installation's
+// Capture has the source's entry beside it on the local chain.
 // `contentHash` narrows the read to one hash, skipping the walk for own Content.
 function trustedTimeEntries(
   caseDir: string,

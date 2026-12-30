@@ -167,6 +167,11 @@ describe('the Capture Session panel while the browser is open', () => {
     expect(await screen.findByText('Direct')).toBeTruthy()
   })
 
+  it('names an Egress with no label by its kind alone', async () => {
+    mount({ egress: { ...PROXY, label: '' } as EgressSetting })
+    expect(await screen.findByText('Proxy')).toBeTruthy()
+  })
+
   it('lists the tabs with title and URL, naming an untitled tab by its URL', async () => {
     mount()
     const list = await screen.findByRole('list', { name: 'Tabs' })

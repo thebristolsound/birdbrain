@@ -221,7 +221,8 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
     )
     expect(description('recent_activity')).toBe(
       'The most recent Captures and Note edits across the Cases that are not archived, ' +
-        'newest first.'
+        'newest first. A Capture carries selectorMatchCount, the number of Selectors that ' +
+        'matched it.'
     )
     expect(description('get_capture')).toBe(
       "One Capture's acquisition record (headers, TLS chain, operator, tool versions, " +

@@ -21,6 +21,7 @@ vi.mock('@renderer/lib/notify', () => ({
 
 import { ExportDialog } from '@renderer/components/export/ExportDialog'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { NO_CONTENTS } from '../renderer/exportContents'
 import { stubMatchMedia } from './matchMediaStub'
 
 const CASE: Case = {
@@ -45,7 +46,8 @@ const PREFLIGHT: ExportDialogPreflight = {
   pendingCaptureCount: 0,
   noneCaptureCount: 0,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
-  annotations: SUMMARY
+  annotations: SUMMARY,
+  contents: NO_CONTENTS
 }
 const WRITTEN: ExportResult = { canceled: false, filePath: 'Case_One_evidence.zip' }
 const BOX: UndrawnCapture = {

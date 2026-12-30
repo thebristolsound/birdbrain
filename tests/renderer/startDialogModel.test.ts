@@ -44,6 +44,12 @@ describe('egressName', () => {
     )
     expect(egressName(DIRECT)).toBe('Direct')
   })
+
+  // The label can be saved empty (`src/shared/schemas.ts`).
+  it('names an Egress with no label by its kind alone', () => {
+    expect(egressName({ ...PROXY, label: '' })).toBe('Proxy')
+    expect(egressName({ kind: 'tor', proxyUrl: 'socks5://127.0.0.1:9050', label: '' })).toBe('Tor')
+  })
 })
 
 // States 1 to 4 (`1j`), with the message main sent where it names what was reported.
@@ -70,6 +76,13 @@ describe('refusalFor', () => {
       })
     }
   )
+
+  it('names an unreachable Egress with no label by its kind alone', () => {
+    const error = coded('The proxy did not answer.', 'EGRESS_PROXY_UNREACHABLE')
+    expect(refusalFor(error, 'Google Chrome', { ...PROXY, label: '' }).title).toBe(
+      "Can't reach Proxy"
+    )
+  })
 
   it('says only one launched browser can be open', () => {
     const error = coded(
@@ -99,7 +112,8 @@ describe('refusalFor', () => {
     expect(refusalFor(coded(message, 'BROWSER_NOT_FOUND'), 'Brave', DIRECT)).toEqual({
       state: 1,
       title: 'Browser not found',
-      detail: message
+      detail: message,
+      settings: 'capture'
     })
   })
 
@@ -159,7 +173,8 @@ describe('the refusals shown before a launch', () => {
     expect(NO_BROWSER_REFUSAL).toEqual({
       state: 1,
       title: 'No supported browser found',
-      detail: 'Choose one in Settings → Capture.'
+      detail: 'Choose one in Settings → Capture.',
+      settings: 'capture'
     })
   })
 
@@ -204,6 +219,12 @@ describe('launchSteps', () => {
       'Browser started',
       'Checking the connection on the first tab'
     ])
+  })
+
+  it('names an Egress with no label by its kind alone', () => {
+    const tor = { kind: 'tor' as const, proxyUrl: 'socks5://127.0.0.1:9050', label: '' }
+    expect(launchSteps(tor, 'proxy')[0].text).toBe('Reaching Tor')
+    expect(launchSteps(tor, 'browser')[0].text).toBe('Tor is reachable')
   })
 
   it('marks every step done once the browser is open', () => {

@@ -22,6 +22,10 @@ function eventLabel(event: RecentActivityEvent): string {
   return `Captured ${event.title ?? event.url}`
 }
 
+function matchCountLabel(count: number): string {
+  return `${count} selector match${count === 1 ? '' : 'es'}`
+}
+
 interface ActivityRowProps {
   event: RecentActivityEvent
   now: number
@@ -44,6 +48,11 @@ function ActivityRow({ event, now, onOpen }: ActivityRowProps) {
     >
       <Icon className="h-[13px] w-[13px] shrink-0 text-text-faint" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate text-xs text-text-primary">{eventLabel(event)}</span>
+      {event.kind === 'capture' && event.selectorMatchCount > 0 && (
+        <span className="shrink-0 text-[10px] text-text-muted">
+          {matchCountLabel(event.selectorMatchCount)}
+        </span>
+      )}
       <span
         className={`shrink-0 rounded-full border px-2 py-px text-[10px] font-medium ${chipClass}`}
       >

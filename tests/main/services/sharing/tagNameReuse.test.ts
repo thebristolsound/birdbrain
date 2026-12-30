@@ -121,6 +121,34 @@ describe('a tag name used again in a Shared Case', () => {
       ).toEqual(['First', 'Later', 'Second'])
     })
 
+    // The rows a member refused are asked for again, since no cursor passed them.
+    it('brings a member stopped by the earlier index up to date once it is replaced', async () => {
+      const first = createTag({ name: 'Suspect' })
+      taggedNote(CASE_ID, 'First', first.id)
+      expect((await sync(CASE_ID)).errors).toEqual([])
+      await activate(owner)
+      updateTag({ id: first.id, name: 'Cleared' })
+      const second = createTag({ name: 'Suspect' })
+      const secondNote = taggedNote(CASE_ID, 'Second', second.id)
+      updateTag({ id: first.id, color: '#00ff00' })
+      const source = recordSource(CASE_ID, owner)
+
+      await activate(member)
+      getDb().exec(`
+        DROP INDEX idx_tags_author_name;
+        CREATE UNIQUE INDEX idx_tags_author_name
+          ON tags(COALESCE(author_installation_id, ''), name);
+      `)
+      expect((await pull(CASE_ID, source)).errors).toEqual([
+        { kind: 'peer', detail: expect.stringContaining('idx_tags_author_name') }
+      ])
+      getDb().pragma('user_version = 54')
+      await activate(member)
+      expect((await pull(CASE_ID, source)).errors).toEqual([])
+      expect(names(getTagsForNote(secondNote))).toEqual(['Suspect'])
+      expect(getTag(first.id)?.name).toBe('Cleared')
+    })
+
     it('carries the reused name into one Case before the rename arrives through another', async () => {
       const first = createTag({ name: 'Suspect' })
       const firstNote = taggedNote(OTHER_CASE_ID, 'First', first.id)

@@ -3,6 +3,7 @@ import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_LABELS,
   TRUSTED_TIME_UNNAMED_TSA,
+  timeLimitStatement,
   trustedTimeAttestingParty,
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
@@ -76,6 +77,27 @@ describe('trusted-time disclosure vocabulary (#519)', () => {
   it('states what the manifest holds, never that a token is on its way', () => {
     for (const axis of AXES) {
       expect(TRUSTED_TIME_LABELS[axis]).not.toMatch(/pending|awaiting|requested|in progress/i)
+    }
+  })
+})
+
+// #798. A reader of an export sees these words, so they are pinned whole.
+describe('timeLimitStatement', () => {
+  const TIME = '2026-04-05T12:01:00Z'
+
+  it('states the time, the company, the entry that holds the token, and what it dates', () => {
+    expect(timeLimitStatement({ tsaName: 'tsa.example.com', stampIndex: 4 }, TIME)).toBe(
+      "This Capture's Manifest Entry was signed no earlier than 2026-04-05T12:01:00Z, the time " +
+        'tsa.example.com states in the token of Manifest Entry #4. This dates the entry, not the ' +
+        'moment the page loaded.'
+    )
+  })
+
+  it('says the company is not recorded when the token names none', () => {
+    for (const tsaName of [undefined, '']) {
+      expect(timeLimitStatement({ tsaName, stampIndex: 0 }, TIME)).toContain(
+        `the time ${TRUSTED_TIME_UNNAMED_TSA} states in the token of Manifest Entry #0`
+      )
     }
   })
 })

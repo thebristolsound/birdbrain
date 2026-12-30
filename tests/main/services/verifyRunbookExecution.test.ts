@@ -185,6 +185,7 @@ function unpack(entries: Map<string, Buffer>, dir: string): void {
 
 interface ManifestLine {
   type: string
+  captureId?: string
   captureContentHash?: string
   tsaToken?: string
   screenshotHash?: string
@@ -195,6 +196,10 @@ const manifestLines = (dir: string): ManifestLine[] =>
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as ManifestLine)
+
+/** The index of the first entry that holds a token. */
+const stampIndex = (dir: string): number =>
+  manifestLines(dir).findIndex(({ type }) => type === 'timestamp')
 
 /**
  * Binds the runbook's angle-bracket placeholders from the package itself: one
@@ -459,18 +464,25 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(path, JSON.stringify(evidence, null, 2))
   }
 
-  it.skipIf(!RUNS)('executes every shell block of the generated runbook', () => {
+  it.skipIf(!RUNS)('executes every shell block of the generated runbook', async () => {
+    // A capture with no token, after the stamped one, for the time-limit block of step 6 (#798).
+    const { id } = await ingestUnstamped()
+    const dir = await exportPackage('every-block')
     // The VERIFY.md this package ships, so the blocks run are the bytes it encloses.
     const blocks = extractRunbookBlocks(
-      entries.get(PACKAGE_ROOT_FILES.verifyRunbook)!.toString('utf-8')
+      readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
     )
     // A runbook that stopped carrying executable steps would otherwise pass by
     // having nothing to run, which is the failure this file exists to close.
     expect(blocks.length).toBeGreaterThanOrEqual(8)
 
     const result = runRunbookBlocks(blocks, {
-      cwd: packageDir,
-      bindings: bindingsFor(packageDir, entries)
+      cwd: dir,
+      bindings: bindingsFor(dir, entries).map((binding) => ({
+        ...binding,
+        '<captureId>': id,
+        '<entryIndex>': String(stampIndex(dir))
+      }))
     })
 
     expect(
@@ -481,6 +493,164 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // The canonical TSA proof is the one step a binary PASS never covers, so
     // assert it ran rather than trusting the aggregate exit code.
     expect(result.stdout).toContain('Verification: OK')
+    expect(result.stdout).toContain('TIME LIMIT OK: ')
+  })
+
+  // #798: the block that checks the token a time limit rests on.
+  describe("the runbook's time-limit block", () => {
+    interface Limited {
+      dir: string
+      /** The capture with no token, and the index of its entry. */
+      id: string
+      at: number
+      stamp: number
+    }
+
+    async function limited(): Promise<Limited> {
+      const { id } = await ingestUnstamped()
+      const dir = await exportPackage('limited')
+      const at = manifestLines(dir).findIndex(
+        (line) => line.type === 'capture' && line.captureId === id
+      )
+      return { dir, id, at, stamp: stampIndex(dir) }
+    }
+
+    /** The one block, over the capture and the entry a reader would give it. */
+    function block(dir: string, capture: string, stamp: number | string): RunbookBlock[] {
+      const blocks = extractRunbookBlocks(
+        readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      ).filter(({ code }) => code.includes('TIME LIMIT OK'))
+      expect(blocks).toHaveLength(1)
+      expect(blocks[0].placeholders).toEqual(['<captureId>', '<entryIndex>'])
+      return blocks.map((found) => ({
+        ...found,
+        code: found.code.replace('<captureId>', capture).replace('<entryIndex>', String(stamp))
+      }))
+    }
+
+    function editManifest(dir: string, edit: (lines: string[]) => string[]): void {
+      const path = join(dir, 'manifest.jsonl')
+      const lines = readFileSync(path, 'utf-8').trimEnd().split('\n')
+      writeFileSync(path, edit(lines).join('\n') + '\n')
+    }
+
+    const FAILURES: Array<{
+      name: string
+      run: (limit: Limited, shell: 'sh' | 'bash') => { status: number; stdout: string }
+      says: (limit: Limited) => string
+    }> = [
+      {
+        name: 'a token over another hash',
+        run: ({ dir, id, stamp }, shell) => {
+          editManifest(dir, (lines) =>
+            lines.map((line, index) =>
+              index === stamp
+                ? JSON.stringify({
+                    ...JSON.parse(line),
+                    tsaToken: tsa!.issueToken('f'.repeat(64)).toString('base64')
+                  })
+                : line
+            )
+          )
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ stamp }) =>
+          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+      },
+      {
+        name: 'a package with no root',
+        run: ({ dir, id, stamp }, shell) => {
+          rmSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ stamp }) =>
+          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+      },
+      {
+        name: 'a token that follows the capture',
+        run: ({ dir, stamp }, shell) => runPlain(block(dir, captureId, stamp), dir, shell),
+        says: ({ stamp }) =>
+          `NO TOKEN BEFORE THE CAPTURE: entry ${stamp} of manifest.jsonl holds no token, or does ` +
+          'not come before entry 0\n'
+      },
+      {
+        name: 'an entry that holds no token',
+        run: ({ dir, id }, shell) => runPlain(block(dir, id, 0), dir, shell),
+        says: ({ at }) =>
+          'NO TOKEN BEFORE THE CAPTURE: entry 0 of manifest.jsonl holds no token, or does not ' +
+          `come before entry ${at}\n`
+      },
+      {
+        name: 'a capture no chain holds',
+        run: ({ dir, stamp }, shell) => runPlain(block(dir, 'no-such-capture', stamp), dir, shell),
+        says: () => 'NO CHAIN HOLDS CAPTURE: no-such-capture\n'
+      },
+      {
+        name: 'a chain it cannot read',
+        run: ({ dir, id, stamp }, shell) => {
+          editManifest(dir, (lines) => [...lines, 'not json'])
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ id }) => `CHAIN UNREADABLE: manifest.jsonl\nNO CHAIN HOLDS CAPTURE: ${id}\n`
+      },
+      {
+        name: 'an empty chain',
+        run: ({ dir, id, stamp }, shell) => {
+          writeFileSync(join(dir, 'manifest.jsonl'), '')
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ id }) => `NO CHAIN HOLDS CAPTURE: ${id}\n`
+      },
+      {
+        name: 'a package with no manifest',
+        run: ({ dir, id, stamp }, shell) => {
+          rmSync(join(dir, 'manifest.jsonl'))
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ id }) => `CHAIN MISSING: manifest.jsonl\nNO CHAIN HOLDS CAPTURE: ${id}\n`
+      },
+      {
+        name: 'a folder it cannot list',
+        run: ({ dir, id, stamp }, shell) => {
+          const [found] = block(dir, id, stamp)
+          const code = `find() { return 1; }\nopenssl() { return 1; }\n${found.code}`
+          return runPlain([{ ...found, code }], dir, shell)
+        },
+        says: ({ stamp }) =>
+          'CHAINS NOT LISTED: the list of chains is incomplete\n' +
+          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+      }
+    ]
+
+    for (const shell of ['sh', 'bash'] as const) {
+      it.skipIf(!RUNS)(`passes under ${shell} and prints the time in the token`, async () => {
+        const { dir, id, at, stamp } = await limited()
+        expect(stamp).toBeGreaterThan(0)
+        const { status, stdout } = runPlain(block(dir, id, stamp), dir, shell)
+
+        expect(status, stdout).toBe(0)
+        const [ok, time, ...rest] = stdout.split('\n')
+        expect(ok).toBe(
+          `TIME LIMIT OK: entry ${at} of manifest.jsonl, for the capture, follows the token in ` +
+            `entry ${stamp}`
+        )
+        expect(rest).toEqual([''])
+        // The time the report states, which the reader compares with this one.
+        const printed = new Date(time.replace('Time stamp: ', ''))
+        const report = readFileSync(join(dir, PACKAGE_ROOT_FILES.report), 'utf-8')
+        expect(report).toContain(
+          `signed no earlier than ${printed.toISOString().replace('.000Z', 'Z')}, the time `
+        )
+        expect(report).toContain(`in the token of Manifest Entry #${stamp}.`)
+      })
+
+      for (const { name, run, says } of FAILURES) {
+        it.skipIf(!RUNS)(`fails on ${name} under ${shell}`, async () => {
+          const limit = await limited()
+          expect(run(limit, shell)).toEqual({ status: 1, stdout: says(limit) })
+        })
+      }
+    }
   })
 
   it.skipIf(!RUNS)('ships verify.sh and passes it on a good package', () => {

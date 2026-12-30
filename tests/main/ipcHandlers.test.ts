@@ -297,6 +297,7 @@ import {
 } from '@main/services/captureServer'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import { buildPdfMetadataRows } from '@main/services/pdfExport'
+import type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import { buildSyntheticToken } from '../helpers/timestampFixtures'
 import * as personaRepo from '@main/services/db/personaRepo'
@@ -838,14 +839,14 @@ describe('ipcHandlers — captures', () => {
 
       expectOk(await invoke(IPC_CHANNELS.CAPTURES_DOWNLOAD_PDF, cap.id))
 
-      const [capture, , trustedTime, personaLabel] = renderCapturePdf.mock.calls.at(-1) as [
-        Capture,
-        string,
-        TrustedTimeResult,
-        string | null
-      ]
+      const [capture, , trustedTime, personaLabel, timeLimit] = renderCapturePdf.mock.calls.at(
+        -1
+      ) as [Capture, string, TrustedTimeResult, string | null, EntryTimeLimit | null]
       expect(capture.trustedTimeStatus).toBe(mirror)
-      return { id: cap.id, rows: buildPdfMetadataRows(capture, trustedTime, personaLabel) }
+      return {
+        id: cap.id,
+        rows: buildPdfMetadataRows(capture, trustedTime, personaLabel, timeLimit)
+      }
     }
 
     // Appends a timestamp entry for CONTENT_HASH, so the manifest answers

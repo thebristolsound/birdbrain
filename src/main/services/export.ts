@@ -65,11 +65,12 @@ import { documentChunks, documentFile, readPackageFile } from '@main/services/pa
 import { getTsaTrustBundle } from '@main/services/tsaTrust'
 import {
   buildTrustedTimeIndexFromEntries,
+  entryTimeLimitsFromEntries,
   extractTimestampTokenCertificatesPem,
   SHARED_CASE_SCHEMA_VERSION,
   verifyManifestChainText
 } from '@shared/verify'
-import type { SharedCaseMember } from '@shared/verify'
+import type { EntryTimeLimit, SharedCaseMember } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 import {
   decidePackageContents,
@@ -326,6 +327,54 @@ export function resolveExportTrustedTime(
 }
 
 /**
+ * The time each exported Capture with no token of its own had its Manifest
+ * Entry signed no earlier than (#798), keyed by row id. Each chain is read on
+ * its own: the limit comes from the chain that holds the Capture's entry, and a
+ * token in another member's chain gives none. The local chain is verified over
+ * this same snapshot, and the rest are the chains the Shared Case walk
+ * verified; one that did not verify gives no limit. A Duplicate is left out,
+ * and so is an id more than one `capture` entry carries, because nothing here
+ * says which of them is the Capture's own.
+ */
+export function resolveExportTimeLimits(
+  captures: Capture[],
+  trustedTime: Map<string, TrustedTimeResult>,
+  manifest: ManifestSnapshot,
+  sharedCase: SharedCaseSnapshot,
+  chainIdOf: (id: string) => string
+): Map<string, EntryTimeLimit> {
+  const unstamped = captures.filter(
+    ({ id, method }) => method !== 'duplicate' && trustedTime.get(id)?.trustedTime !== 'rfc3161'
+  )
+  if (unstamped.length === 0) return new Map()
+  const localVerified = verifyManifestChainText(manifest.jsonl.toString('utf-8'), {
+    publicKeyPem: getPublicKeyPem()
+  }).valid
+  const { verification } = sharedCase
+  const chains = [
+    { entries: manifest.entries, verified: localVerified },
+    ...[...(verification?.entries ?? [])]
+      .filter(([id]) => id !== verification?.localInstallationId)
+      .map(([, entries]) => ({ entries, verified: true }))
+  ]
+  const byChainId = new Map<string, Array<EntryTimeLimit | undefined>>()
+  for (const { entries, verified } of chains) {
+    const limits = verified ? entryTimeLimitsFromEntries<Record<string, unknown>>(entries) : null
+    for (const entry of entries) {
+      if (entry.type !== 'capture' || typeof entry.captureId !== 'string') continue
+      const named = byChainId.get(entry.captureId) ?? []
+      byChainId.set(entry.captureId, [...named, limits?.get(entry)])
+    }
+  }
+  return new Map(
+    unstamped.flatMap(({ id }): Array<[string, EntryTimeLimit]> => {
+      const [limit, ...others] = byChainId.get(chainIdOf(id)) ?? []
+      return limit && others.length === 0 ? [[id, limit]] : []
+    })
+  )
+}
+
+/**
  * Pairs each capture with its trusted-time resolution for certification.html,
  * which accepts no capture without one (#1110). resolveExportTrustedTime sets an
  * entry for every capture it is given, and generateReport gives it the list it
@@ -334,14 +383,15 @@ export function resolveExportTrustedTime(
  */
 export function pairCapturesWithTrustedTime(
   captures: Capture[],
-  byCaptureId: Map<string, TrustedTimeResult>
+  byCaptureId: Map<string, TrustedTimeResult>,
+  timeLimits: Map<string, EntryTimeLimit>
 ): CertificationCaptureInput[] {
   return captures.map((capture) => {
     const trustedTime = byCaptureId.get(capture.id)
     if (trustedTime === undefined) {
       throw new Error(`certification: no trusted time resolved for capture ${capture.id}`)
     }
-    return { capture, trustedTime }
+    return { capture, trustedTime, timeLimit: timeLimits.get(capture.id) }
   })
 }
 
@@ -1093,6 +1143,7 @@ async function writeExport(
     chainIdByCaptureId: new Map(),
     entriesUnderCarriedKeys: false,
     trustedTimeByCaptureId: new Map(),
+    timeLimitByCaptureId: new Map(),
     entrySignatureByCaptureId: new Map(),
     captureEngineByCaptureId: new Map(),
     linkSourceByCaptureId: new Map(),
@@ -1339,6 +1390,13 @@ async function writeExport(
   const trustedTime = resolveExportTrustedTime(captures, trustedTimeByHash)
   data.preflight = trustedTime.preflight
   data.trustedTimeByCaptureId = trustedTime.byCaptureId
+  data.timeLimitByCaptureId = resolveExportTimeLimits(
+    captures,
+    trustedTime.byCaptureId,
+    manifest,
+    sharedCase,
+    chainIdOf
+  )
   data.entrySignatureByCaptureId = resolveEntrySignatures(captures, caseEntries, chainIdOf)
   data.captureEngineByCaptureId = resolveExportCaptureEngine(manifest, sharedCase)
   data.linkSourceByCaptureId = resolveExportLinkSources(manifest, sharedCase)
@@ -2012,7 +2070,11 @@ function buildEvidenceZip(
         operatorOrganization: data.operatorOrganization,
         tsaUrl: data.tsaUrl,
         tsaEnabled: data.tsaEnabled,
-        captures: pairCapturesWithTrustedTime(data.captures, data.trustedTimeByCaptureId),
+        captures: pairCapturesWithTrustedTime(
+          data.captures,
+          data.trustedTimeByCaptureId,
+          data.timeLimitByCaptureId
+        ),
         entrySignatureByCaptureId: data.entrySignatureByCaptureId,
         // Numbered Captures only, the rule report.html cites by.
         exhibitCitationByCaptureId: new Map(

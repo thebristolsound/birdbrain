@@ -233,7 +233,9 @@ authority saw an exhibit's Content Hash no later than the time in the token. It
 dates that hash only, not the Manifest Entry or the chain around it. A
 \`timestamp\` entry whose \`subject\` is \`entry\` dates an Entry Hash instead, and
 with it the chain up to that entry: a receipt stamp dates a \`merge\` entry, in a
-Shared Case, and a chain anchor dates any other entry.
+Shared Case, and a chain anchor dates any other entry. A token of either kind also
+sets a limit the other way: an entry that follows it in the same chain was signed
+no earlier than the time in the token (see ${stepRef('6d')}).
 
 **Not every signed entry is signed by the enclosed key.** A case imported from a case
 archive continues a chain the archive holds, and its \`import\` entry carries,
@@ -1057,6 +1059,80 @@ Central Bank of Costa Rica, do not, so an authority of the latter kind is not
 expected to produce it. That measurement covers \`SET\` ordering and length form
 only, so a token it finds clean is not thereby guaranteed to satisfy every DER
 rule.
+
+**6d. Check a time limit on a capture with no token of its own.** For such a
+capture, \`${ROOT.report}\`, \`${ROOT.certification}\` and \`birdbrain-verify\` can state
+that its Manifest Entry was signed no earlier than a time, and name the Manifest
+Entry whose token states that time. An \`entryHash\` covers the \`prevHash\` of its
+entry, and so every entry before it, tokens included. The limit holds once three
+things are true: the chain passes ${stepRange(2, 4)} (another member's chain with that
+member's key, as "Shared Case packages" below states), the token verifies to a
+root you checked in ${stepRef('6a')}, and the entry that holds the token comes before
+the capture's own in the same chain. This block checks the last two. Give it the
+capture's \`captureId\`, which \`${ROOT.report}\` prints as the Capture identifier, and the
+number of the entry named, without the \`#\`:
+
+\`\`\`sh
+capture=<captureId>
+stamp=<entryIndex>
+chains=$(mktemp)
+token=$(mktemp)
+failed=0
+held=0
+# find lists the chains, because some shells stop at a file pattern that matches nothing.
+{ echo ${ROOT.manifest} &&
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: the list of chains is incomplete"; failed=1; }
+while IFS= read -r chain; do
+  chain=\${chain#./}
+  if [ ! -e "$chain" ]; then
+    echo "CHAIN MISSING: $chain"; failed=1; continue
+  fi
+  # The capture's first entry in this chain, and the named entry when it comes before that one.
+  if ! found=$(jq -cn --arg id "$capture" --argjson stamp "$stamp" '[inputs | objects] as $all
+      | ([$all[] | select(.type == "capture" and .captureId == $id) | .index] | min) as $at
+      | select($at != null)
+      | {at: $at, stamp: ([$all[] | select(.type == "timestamp" and .index == $stamp
+          and .index < $at and (.tsaToken | type) == "string")] | first)}' "$chain"); then
+    echo "CHAIN UNREADABLE: $chain"; failed=1; continue
+  fi
+  [ -n "$found" ] || continue
+  held=1
+  at=$(printf '%s' "$found" | jq -r '.at')
+  hash=$(printf '%s' "$found" | jq -r '.stamp.captureContentHash // empty')
+  if [ -z "$hash" ]; then
+    echo "NO TOKEN BEFORE THE CAPTURE: entry $stamp of $chain holds no token, or does not come before entry $at"
+    failed=1; continue
+  fi
+  printf '%s' "$found" | jq -r '.stamp.tsaToken' | openssl base64 -d -A >"$token"
+  if openssl ts -verify -digest "$hash" -in "$token" -token_in \\
+    -CAfile ${ROOT.tsaRoot} -untrusted ${ROOT.tsaIntermediates} >/dev/null 2>&1; then
+    echo "TIME LIMIT OK: entry $at of $chain, for the capture, follows the token in entry $stamp"
+    openssl ts -reply -in "$token" -token_in -text 2>/dev/null | grep 'Time stamp:' ||
+      { echo "TIME NOT READ: entry $stamp of $chain"; failed=1; }
+  else
+    echo "TIME LIMIT FAIL: the token in entry $stamp of $chain does not verify"; failed=1
+  fi
+done <"$chains"
+if [ "$held" = 0 ]; then
+  echo "NO CHAIN HOLDS CAPTURE: $capture"; failed=1
+fi
+rm -f "$chains" "$token"
+[ "$failed" = 0 ]
+\`\`\`
+
+On \`TIME LIMIT OK\` the block also prints the time in the token: compare it with
+the time the document states. It exits non-zero on every other line it prints in
+capitals. A token from another authority does not chain to the enclosed root, so
+the block prints \`TIME LIMIT FAIL\` for it, as for a forged one: read the
+authority as ${stepRef('6c')} shows, obtain its root, check it as in ${stepRef('6a')}, and run the
+block again with that root in place of \`${ROOT.tsaRoot}\`.
+
+A limit dates the entry, not the capture. It does not show when the page loaded,
+and it does not show how long after that time the entry was signed. The token can
+belong to an exhibit that was deleted, or that this package leaves out: its signed
+line still holds it. \`${ROOT.verifyScript}\` states no limits, and it does not check
+the token of such an exhibit, so this block is the only check of it.
 
 ## Shared Case packages (manifest schema ${SHARED_CASE_SCHEMA_VERSION})
 

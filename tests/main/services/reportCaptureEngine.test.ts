@@ -105,6 +105,7 @@ function reportData(captures: Capture[], extra: Partial<ReportData> = {}): Repor
     chainIdByCaptureId: new Map(captures.map(({ id }) => [id, id])),
     entriesUnderCarriedKeys: false,
     trustedTimeByCaptureId: new Map(),
+    timeLimitByCaptureId: new Map(),
     entrySignatureByCaptureId: new Map(captures.map(({ id }) => [id, 'signed'])),
     captureEngineByCaptureId: new Map(),
     linkSourceByCaptureId: new Map(),

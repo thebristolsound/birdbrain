@@ -11,10 +11,11 @@ import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_LABELS,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
+  timeLimitStatement,
   trustedTimeAttestingParty
 } from '@shared/trustedTimeDisclosure'
 import type { Capture, CaptureMethod, TrustedTime } from '@shared/types'
-import type { TrustedTimeResult } from '@shared/verify'
+import type { EntryTimeLimit, TrustedTimeResult } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 
 // Minimal shape of the export-time data the certification needs. Kept structural
@@ -184,6 +185,8 @@ export interface SigningKeyRange {
 export interface CertificationCaptureInput {
   capture: Capture
   trustedTime: TrustedTimeResult
+  /** The time its entry was signed no earlier than (#798); absent when nothing states one. */
+  timeLimit?: EntryTimeLimit
 }
 
 /** One committed non-Capture Exhibit, as the certifier states it. */
@@ -211,6 +214,8 @@ export interface CertificationExhibitRow {
   trustedTime: TrustedTime
   tsaName?: string
   stampedAt?: string
+  /** Read only for a row with no token of its own. */
+  timeLimit?: EntryTimeLimit
   entrySignature: EntrySignatureStatus
   /** A Capture's method; absent for every other kind. */
   method?: CaptureMethod
@@ -269,6 +274,11 @@ const TOKENS_NOT_CHECKED =
   "This document does not check the tokens' signatures; " +
   `${PACKAGE_ROOT_FILES.verifyRunbook} ${stepRef(6)} does.`
 
+// Printed once, under the table whose rows state a limit (#798).
+const LIMITS_NOT_CHECKED =
+  "This document has not checked the authority's signature on the token a time limit above " +
+  `rests on; ${PACKAGE_ROOT_FILES.verifyRunbook} ${stepRef('6d')} gives that check.`
+
 // Printed only for a package holding a Duplicate (#1015), so a package without
 // one renders byte for byte as before.
 const DUPLICATE_SENTENCE =
@@ -300,37 +310,40 @@ export function buildCertificationFields(
   data: CertificationInput,
   toolVersion: string
 ): CertificationFields {
-  const captures: CertificationExhibitRow[] = data.captures.map(({ capture, trustedTime }) => {
-    const entrySignature = data.entrySignatureByCaptureId.get(capture.id)
-    // No default: the map is total over data.captures, so an absent key is a
-    // broken invariant rather than a capture without an entry — which the map
-    // already spells 'no-entry'. Refuse to certify instead of printing a count
-    // that quietly understates how much of the package is unsigned.
-    if (entrySignature === undefined) {
-      throw new Error(`certification: no entry signature resolved for capture ${capture.id}`)
+  const captures: CertificationExhibitRow[] = data.captures.map(
+    ({ capture, trustedTime, timeLimit }) => {
+      const entrySignature = data.entrySignatureByCaptureId.get(capture.id)
+      // No default: the map is total over data.captures, so an absent key is a
+      // broken invariant rather than a capture without an entry — which the map
+      // already spells 'no-entry'. Refuse to certify instead of printing a count
+      // that quietly understates how much of the package is unsigned.
+      if (entrySignature === undefined) {
+        throw new Error(`certification: no entry signature resolved for capture ${capture.id}`)
+      }
+      const { method, duplicateOfCaptureId } = capture
+      return {
+        id: capture.id,
+        kind: 'capture',
+        title: capture.title,
+        url: capture.url,
+        trustedTime: trustedTime.trustedTime,
+        tsaName: trustedTime.tsaName,
+        stampedAt: trustedTime.stampedAt,
+        timeLimit,
+        entrySignature,
+        method,
+        ...(method === 'duplicate'
+          ? {
+              duplicateOfCaptureId,
+              duplicateOfCitation:
+                duplicateOfCaptureId === undefined
+                  ? undefined
+                  : data.exhibitCitationByCaptureId.get(duplicateOfCaptureId)
+            }
+          : {})
+      }
     }
-    const { method, duplicateOfCaptureId } = capture
-    return {
-      id: capture.id,
-      kind: 'capture',
-      title: capture.title,
-      url: capture.url,
-      trustedTime: trustedTime.trustedTime,
-      tsaName: trustedTime.tsaName,
-      stampedAt: trustedTime.stampedAt,
-      entrySignature,
-      method,
-      ...(method === 'duplicate'
-        ? {
-            duplicateOfCaptureId,
-            duplicateOfCitation:
-              duplicateOfCaptureId === undefined
-                ? undefined
-                : data.exhibitCitationByCaptureId.get(duplicateOfCaptureId)
-          }
-        : {})
-    }
-  })
+  )
 
   // Captures first, then every other kind in the order the export resolved
   // them (Exhibit Number). One list, because every count below is a claim about
@@ -578,7 +591,14 @@ function renderCertificationHtml(fields: CertificationFields): string {
       (c) => `<tr>
         <td><span class="ex-title">${esc(c.title)}</span>
         <span class="ex-url mono">${esc(c.url || c.kind)}</span></td>
-        <td><span class="state-primary">${esc(TRUSTED_TIME_LABELS[c.trustedTime])}</span></td>
+        <td><span class="state-primary">${esc(TRUSTED_TIME_LABELS[c.trustedTime])}</span>${
+          c.timeLimit
+            ? `
+        <span class="state-secondary">${esc(
+          timeLimitStatement(c.timeLimit, isoUtc(c.timeLimit.stampedAt))
+        )}</span>`
+            : ''
+        }</td>
       </tr>`
     )
     .join('')
@@ -727,7 +747,9 @@ function renderCertificationHtml(fields: CertificationFields): string {
     unstampedRows
       ? `<p class="micro-heading">Exhibits without trusted time</p>
   <table class="index"><thead><tr><th>Title or file name, and URL or kind</th>
-  <th>Clock basis</th></tr></thead><tbody>${unstampedRows}</tbody></table>`
+  <th>Clock basis</th></tr></thead><tbody>${unstampedRows}</tbody></table>${
+    unstamped.some((c) => c.timeLimit) ? `\n  <p>${LIMITS_NOT_CHECKED}</p>` : ''
+  }`
       : ''
   }${duplicatesTable}
 

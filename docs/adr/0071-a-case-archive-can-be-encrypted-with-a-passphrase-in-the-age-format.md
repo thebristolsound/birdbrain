@@ -48,7 +48,9 @@ encrypted archive.
   name are not hidden, nor is the fact that it is an age file locked by a passphrase. A passphrase
   that can be guessed protects nothing, because anyone with the file can try guesses at their own
   speed.
-- A changed or shortened file fails to decrypt, rather than opening to other bytes.
+- A changed or shortened file fails to decrypt, rather than opening to other bytes. Birdbrain's own
+  decryption then returns nothing. The age tool prints an error and exits with a failure, but it can
+  leave the part before the damage at the output path. The recipient must delete that file.
 - It does not show who made the file or when. Anyone who has the passphrase can make another file
   with it.
 - It does not show that the evidence inside is true or complete. The checks on the archive inside
@@ -75,10 +77,14 @@ The ruling gives no reasons. These are this record's own.
 - The package derives the key in JavaScript, in one call that blocks the main process and takes
   about 256 MB. The app does not respond during it. For a Case with nothing in it, the pause was 0.7
   to 0.9 seconds in the built app on a 4-core Linux machine. A large archive takes longer.
-- Encryption waits partway through an export, which an unencrypted export never does. A Case
-  deleted in that gap ends the export with nothing written. Other work on the Case can land in it
-  too, so the `archive-export` entry can follow an entry that the archive does not hold.
+- The export awaits the encryption, but `age-encryption` 0.4.0 runs all of it without returning to
+  the event loop, so no other request is served meanwhile. The export still checks afterwards that
+  the Case exists, and writes nothing if it does not. That guards against a later version, or a move
+  off the main process, that lets a delete in. Such a change would also let other work on the Case
+  in, and the `archive-export` entry could then follow an entry that the archive does not hold.
 - The signed `archive-export` entry does not say that the file was encrypted. Recording that needs a
   change to the manifest schema.
-- A wrong passphrase and a changed header look the same, so Birdbrain cannot tell the reader which
-  it was. A change after the header is reported as damage.
+- Some changes to the header, to its salt or its wrapped key, cannot be told from a wrong
+  passphrase. Birdbrain therefore reports every failure to open the header the same way: the
+  passphrase is wrong, or the file is damaged. A file cut off within the 16 bytes after the header
+  is reported that way too. Any other change after the header is reported as damage.

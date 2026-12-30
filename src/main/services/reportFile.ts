@@ -1,8 +1,9 @@
 import { open } from 'fs/promises'
 import { MAX_REPORT_BYTES, type ToolReportRefusal } from '../../packages/tool-report/index'
 
-// The one route from a stored tool report to its bytes (#2419). It opens the file once, checks
-// the opened handle's size before any byte is read, and reads at most one byte past the limit.
+// The one route from a stored tool report to its bytes, for a pooled file (`staging.ts`, #2419)
+// and a committed one (`toolReportReading.ts`, #2299). Each opens the file once, checks the
+// opened handle's size before any byte is read, and reads at most one byte past the size allowed.
 
 // The parts of a `fs/promises` FileHandle the bounded read uses.
 export interface ReportFileHandle {
@@ -25,6 +26,11 @@ export type BoundedReadResult =
   | { status: 'missing' }
 
 export type BoundedRead = (path: string, limit: number) => Promise<BoundedReadResult>
+
+// `resized`: the opened file's size is not the one asked for, and no byte was read.
+export type ExactReadResult = BoundedReadResult | { status: 'resized' }
+
+export type ExactRead = (path: string, size: number) => Promise<ExactReadResult>
 
 export const openReportFile: OpenReportFile = (path) => open(path, 'r')
 
@@ -77,5 +83,17 @@ export function readBoundedFile(
 ): Promise<BoundedReadResult> {
   return withOpenFile(path, openFile, async (handle) =>
     (await handle.stat()).size > limit ? { status: 'over-limit' } : readUpTo(handle, limit)
+  )
+}
+
+// The same read for a file whose size is known from its signed entry: any other size answers
+// without a byte read.
+export function readExactFile(
+  path: string,
+  size: number,
+  openFile: OpenReportFile
+): Promise<ExactReadResult> {
+  return withOpenFile(path, openFile, async (handle) =>
+    (await handle.stat()).size === size ? readUpTo(handle, size) : { status: 'resized' }
   )
 }

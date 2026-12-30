@@ -12,6 +12,7 @@ import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
 import type { EnqueueResult } from '@shared/ipc'
 import type {
   Capture,
+  ExhibitToolReportResult,
   InventoryExhibitRow,
   InventoryStagedRow,
   MhtmlPartsListing,
@@ -1961,6 +1962,125 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 })
 
 // From a Mention of the file in a note (#1192).
+// The same tab over a committed attachment (#2299), read through the Exhibit's own channel.
+describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
+  const REPORT: InventoryExhibitRow = {
+    ...LEDGER_PDF,
+    id: 'report-a',
+    kind: 'attachment',
+    name: 'sherlock.csv',
+    path: 'case1/attachments/report-a.csv',
+    // The row's size is not the signed one, and the screen draws no conclusion from it.
+    sizeBytes: 40_000_000
+  }
+  const READING: ExhibitToolReportResult = {
+    status: 'report',
+    report: {
+      ok: true,
+      adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+      records: [
+        { site: 'ExampleCode', address: 'https://code.example/h', identifier: 'h', line: 2 }
+      ]
+    }
+  }
+  let readToolReport: Mock<() => Promise<ExhibitToolReportResult>>
+  let readPooled: Mock<() => Promise<StagingToolReportResult>>
+
+  beforeEach(() => {
+    readToolReport = vi.fn(async () => READING)
+    readPooled = vi.fn(async () => ({ status: 'refused', reason: 'not_found' }) as const)
+    Object.assign(window.birdbrain.exhibits, { readToolReport })
+    Object.assign(window.birdbrain.staging, { readToolReport: readPooled })
+    Object.assign(window.birdbrain.recapture, { listJobs: vi.fn(async () => []) })
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, LEDGER_PDF, REPORT]
+    })
+  })
+
+  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+  const openRow = async (id: string) =>
+    fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
+  const openTab = async () =>
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+  const properties = async () => within(await screen.findByTestId('properties-tab'))
+
+  it('reads a committed attachment once, and lists its records with Capture', async () => {
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(readToolReport.mock.calls).toEqual([['case1', 'report-a']])
+    expect(readPooled).not.toHaveBeenCalled()
+    expect(text(screen.getByTestId('tool-report-not-anchored'))).toBe('not anchored')
+    expect(text(screen.getByTestId('tool-report-notice'))).toBe(
+      'This preview is not stored. A Capture made from it carries no record of this report.'
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select ExampleCode' }))
+    expect((screen.getByTestId('tool-report-capture') as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByText(/Read as tool report/)).toBeNull()
+  })
+
+  it('reads no committed PDF and no Capture', async () => {
+    renderExplorer()
+    await openRow('file-a')
+    await waitFor(() => expect(tabNames()).toContain('PDF'))
+    await openRow('cap-a')
+    await waitFor(() => expect(tabNames()).not.toContain('PDF'))
+    expect(tabNames()).not.toContain('Tool report')
+    expect(readToolReport).not.toHaveBeenCalled()
+  })
+
+  it('says in Properties that a file no adapter recognized was not read, with no tab', async () => {
+    readToolReport.mockResolvedValue({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    })
+    renderExplorer()
+    await openRow('report-a')
+    expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. ' +
+        "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
+    )
+    expect(tabNames()).not.toContain('Tool report')
+  })
+
+  it('says in Properties that the Manifest does not confirm a file, with no tab', async () => {
+    readToolReport.mockResolvedValue({ status: 'refused', reason: 'unverified' })
+    renderExplorer()
+    await openRow('report-a')
+    expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. The Manifest does not confirm this file.'
+    )
+    expect(tabNames()).not.toContain('Tool report')
+  })
+
+  it('takes the list away when a Verify finds the file changed', async () => {
+    Object.assign(window.birdbrain.exhibits, {
+      verify: vi.fn(async () => ({
+        exhibitId: 'report-a',
+        caseId: 'case1',
+        kind: 'attachment',
+        status: 'tampered'
+      }))
+    })
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+
+    readToolReport.mockResolvedValue({ status: 'refused', reason: 'changed' })
+    fireEvent.click(screen.getByTestId('row-verify'))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
+      'Not read as a tool report. The stored file does not match its recorded hash. ' +
+        'No records are shown.'
+    )
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    expect(readToolReport).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('a file asked for from a Mention', () => {
   const PIER: InventoryExhibitRow = { ...LEDGER_PDF, id: 'file-b', kind: 'image', name: 'pier.jpg' }
 

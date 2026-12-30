@@ -1449,99 +1449,96 @@ async function writeExport(
     manifest.entries
   )
 
-  {
-    const packageMeta: PackageMeta = {
-      caseNumber: caseData.caseNumber,
-      isDemo: caseData.isDemo,
-      purposeOrAuthority: options.purposeOrAuthority,
-      notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
-      pinNotesLeftOut,
-      pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
-      deletedCaptureIds: new Set(
-        (notes ?? []).flatMap(({ captureId }) =>
-          captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
-        )
+  const packageMeta: PackageMeta = {
+    caseNumber: caseData.caseNumber,
+    isDemo: caseData.isDemo,
+    purposeOrAuthority: options.purposeOrAuthority,
+    notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
+    pinNotesLeftOut,
+    pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
+    deletedCaptureIds: new Set(
+      (notes ?? []).flatMap(({ captureId }) =>
+        captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
       )
-    }
-    let zip: EvidenceZipResult
-    if (workingCopy) {
-      // No report, no certification: the Working Copy deliberately carries no
-      // evidentiary documents at all (#399, ADR-0010).
-      onProgress?.('Packaging working copy...', 90)
-      zip = buildWorkingCopyZip(caseId, data, packageMeta, contents)
-    } else {
-      onProgress?.('Generating report...', 80)
-      const report = documentFile(buildReportParts(data, options))
-      onProgress?.('Packaging evidence...', 90)
-      zip = buildEvidenceZip(caseId, data, report, manifest, sharedCase, packageMeta, contents)
-    }
-    const { entries, packageHash, verificationResult } = zip
+    )
+  }
+  let zip: EvidenceZipResult
+  if (workingCopy) {
+    // No report, no certification: the Working Copy deliberately carries no
+    // evidentiary documents at all (#399, ADR-0010).
+    onProgress?.('Packaging working copy...', 90)
+    zip = buildWorkingCopyZip(caseId, data, packageMeta, contents)
+  } else {
+    onProgress?.('Generating report...', 80)
+    const report = documentFile(buildReportParts(data, options))
+    onProgress?.('Packaging evidence...', 90)
+    zip = buildEvidenceZip(caseId, data, report, manifest, sharedCase, packageMeta, contents)
+  }
+  const { entries, packageHash, verificationResult } = zip
 
-    // Record the export as a signed, hash-chained audit entry (#124) — for
-    // BOTH classes: a Working Copy extraction must not go silent on the audit
-    // trail, it is recorded and marked as one (#399). Ordering is deliberate:
-    // the entries (and thus packageHash) are built from the manifest tail
-    // BEFORE this append, so packageHash does not — and must not — cover this
-    // entry. The bundled manifest.jsonl copy therefore lags the live case
-    // manifest by exactly this one entry; the entry itself ships beside it as
-    // export-entry.json, so a reviewer can still reconcile the two files.
+  // Record the export as a signed, hash-chained audit entry (#124) — for
+  // BOTH classes: a Working Copy extraction must not go silent on the audit
+  // trail, it is recorded and marked as one (#399). Ordering is deliberate:
+  // the entries (and thus packageHash) are built from the manifest tail
+  // BEFORE this append, so packageHash does not — and must not — cover this
+  // entry. The bundled manifest.jsonl copy therefore lags the live case
+  // manifest by exactly this one entry; the entry itself ships beside it as
+  // export-entry.json, so a reviewer can still reconcile the two files.
+  //
+  // Write-ahead + rollback (#398): the entry is appended BEFORE the zip is
+  // written so its signed line can be packaged. If the append throws, nothing
+  // has been written; if the zip write then fails, the manifest is truncated
+  // back to its anchor so it never records an export that produced no
+  // package. Everything between the snapshot read above and this append is
+  // synchronous, so the entry's prevHash is the bundled chain head — the link
+  // the verifier checks before trusting the entry's scope.
+  const caseDir = join(getStorageRoot(), caseId)
+  // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
+  // One that has a record and no directory has lost it: the export fails, rather than sign a new
+  // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
+  if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
+  initManifest(caseDir)
+  const appended = appendManifestEntry(caseDir, {
+    type: 'export',
+    caseId,
+    timestamp: data.exportTimestamp,
+    operatorId: data.installationId,
+    operatorName: data.operatorName,
+    toolVersion: resolveToolVersion(),
+    packageHash,
+    verificationResult,
+    // Omitted — never ''/[]/null — on case-scoped exports so their entries
+    // stay byte-identical to pre-scope ones (#398, ADR-0009).
     //
-    // Write-ahead + rollback (#398): the entry is appended BEFORE the zip is
-    // written so its signed line can be packaged. If the append throws, nothing
-    // has been written; if the zip write then fails, the manifest is truncated
-    // back to its anchor so it never records an export that produced no
-    // package. Everything between the snapshot read above and this append is
-    // synchronous, so the entry's prevHash is the bundled chain head — the link
-    // the verifier checks before trusting the entry's scope.
-    const caseDir = join(getStorageRoot(), caseId)
-    // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
-    // One that has a record and no directory has lost it: the export fails, rather than sign a new
-    // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
-    if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
-    initManifest(caseDir)
-    const appended = appendManifestEntry(caseDir, {
-      type: 'export',
-      caseId,
-      timestamp: data.exportTimestamp,
-      operatorId: data.installationId,
-      operatorName: data.operatorName,
-      toolVersion: resolveToolVersion(),
-      packageHash,
-      verificationResult,
-      // Omitted — never ''/[]/null — on case-scoped exports so their entries
-      // stay byte-identical to pre-scope ones (#398, ADR-0009).
-      //
-      // The list carries the Exhibit ids in scope, of every kind (#1156, D3):
-      // a Capture's Exhibit id IS its capture id, so the field's name, shape
-      // and meaning are unchanged and a capture-only selection produces the
-      // same entry it always did. It is the package's only signed statement of
-      // what it encloses, so an Exhibit left out has to be accounted for here
-      // or the verifier has nothing to read its absence from. Each id is the
-      // one the Exhibit's own entry carries, which is the id the verifier
-      // matches it against (#1657), and a confirmed one (ADR-0059).
-      ...(signedSelection ? { scope: 'selection' as const, captureIds: signedSelection } : {}),
-      // Omitted — never 'evidence'/null — on evidence exports, the same
-      // omit-when-absent discipline as `scope` (#399, ADR-0010).
-      ...(workingCopy ? { exportClass: 'working-copy' as const } : {})
-    })
-    try {
-      // The signed line itself, unshifted exactly like evidence.json: outside
-      // `artifacts` and outside packageHash, which was computed before the
-      // entry existed — covering it would be circular. This is the package's
-      // trusted statement of its own scope: the verifier checks its signature,
-      // its prevHash against the bundled chain head, and its recomputed
-      // entryHash before trusting captureIds (#398).
-      //
-      // Not shipped in a Working Copy: with no bundled manifest or signing key
-      // the line proves nothing there, and shipping evidence-shaped material
-      // in a non-evidentiary export is exactly what the class split forbids.
-      if (!workingCopy)
-        entries.unshift({ name: PACKAGE_ROOT_FILES.exportEntry, data: appended.line })
-      writeStoredZip(options.outputPath, entries)
-    } catch (err) {
-      rollbackManifestEntry(caseDir, appended.anchorBytes)
-      throw err
-    }
+    // The list carries the Exhibit ids in scope, of every kind (#1156, D3):
+    // a Capture's Exhibit id IS its capture id, so the field's name, shape
+    // and meaning are unchanged and a capture-only selection produces the
+    // same entry it always did. It is the package's only signed statement of
+    // what it encloses, so an Exhibit left out has to be accounted for here
+    // or the verifier has nothing to read its absence from. Each id is the
+    // one the Exhibit's own entry carries, which is the id the verifier
+    // matches it against (#1657), and a confirmed one (ADR-0059).
+    ...(signedSelection ? { scope: 'selection' as const, captureIds: signedSelection } : {}),
+    // Omitted — never 'evidence'/null — on evidence exports, the same
+    // omit-when-absent discipline as `scope` (#399, ADR-0010).
+    ...(workingCopy ? { exportClass: 'working-copy' as const } : {})
+  })
+  try {
+    // The signed line itself, unshifted exactly like evidence.json: outside
+    // `artifacts` and outside packageHash, which was computed before the
+    // entry existed — covering it would be circular. This is the package's
+    // trusted statement of its own scope: the verifier checks its signature,
+    // its prevHash against the bundled chain head, and its recomputed
+    // entryHash before trusting captureIds (#398).
+    //
+    // Not shipped in a Working Copy: with no bundled manifest or signing key
+    // the line proves nothing there, and shipping evidence-shaped material
+    // in a non-evidentiary export is exactly what the class split forbids.
+    if (!workingCopy) entries.unshift({ name: PACKAGE_ROOT_FILES.exportEntry, data: appended.line })
+    writeStoredZip(options.outputPath, entries)
+  } catch (err) {
+    rollbackManifestEntry(caseDir, appended.anchorBytes)
+    throw err
   }
   onProgress?.('Complete', 100)
 }

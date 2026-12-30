@@ -77,7 +77,8 @@ export function readCaptureMethodFacts(
 
 // The label of the Persona whose session Birdbrain rendered a `background` Capture through (#543),
 // for the single-Capture PDF. Null for every other method, a Duplicate's copy of the label
-// included, and wherever `readSignedEntry` finds no entry to quote.
+// included, and wherever `readSignedEntry` finds no entry to quote. A chain file that cannot be
+// read throws, so the caller never takes an unread record for a Capture with no Persona.
 export function readBackgroundPersonaLabel(
   capture: Capture,
   store: CaptureStore = defaultCaptureStore

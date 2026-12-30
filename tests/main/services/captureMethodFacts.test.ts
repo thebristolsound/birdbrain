@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createHash, createSign, generateKeyPairSync } from 'crypto'
@@ -409,6 +409,21 @@ describe('readBackgroundPersonaLabel', () => {
     await seedWithPersona()
     sql('UPDATE captures SET manifest_index = 40 WHERE id = ?', ENGINE_ID)
     expect(label()).toBeNull()
+  })
+
+  // A teammate's row sends the read to every member's chain, so one that cannot be read, here a
+  // directory at an unrelated member's chain path, stops it.
+  it('gives none when no chain answers for a teammate, and throws when a chain cannot be read', async () => {
+    await seedWithPersona()
+    sql(
+      'UPDATE exhibits SET author_installation_id = ? WHERE id = ?',
+      'installation-peer-0001',
+      ENGINE_ID
+    )
+    expect(label()).toBeNull()
+
+    mkdirSync(join(caseDir, memberChainPath('installation-broken-0001')), { recursive: true })
+    expect(() => label()).toThrow('EISDIR')
   })
 
   it('gives none for a Duplicate of the Capture, which carries its Persona', async () => {

@@ -204,7 +204,18 @@ export function captureHandlers({
         exhibitRepo.getExhibit(capture.id)?.authorInstallationId
       )
       // The Persona of a background render, from the signed entry and never from the row (#543).
-      const personaLabel = readBackgroundPersonaLabel(capture)
+      // A chain file that cannot be read stops the export: a PDF with no Persona row would read as
+      // a Capture taken with none. resolveTrustedTime logs the cause of a failed Shared Case walk.
+      let personaLabel: string | null
+      try {
+        personaLabel = readBackgroundPersonaLabel(capture)
+      } catch {
+        throw new IpcFailure(
+          "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
+            'tell whether this Capture was taken under a Persona.',
+          'PDF_PERSONA_UNREADABLE'
+        )
+      }
       const pdf = await renderCapturePdf(capture, artifact.abs, trustedTime, personaLabel)
       writeFileSync(filePath, pdf)
       return filePath

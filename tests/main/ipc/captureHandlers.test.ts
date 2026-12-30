@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -253,6 +253,32 @@ describe('captureHandlers', () => {
       'Harbor Desk'
     )
     expect(readFileSync(saved!, 'utf-8')).toBe('%PDF-1.7')
+  })
+
+  it('writes no PDF and says why on captures:downloadPdf when the signed records cannot be read', async () => {
+    const { handlers } = setup()
+    const mhtmlPath = join(outDir, 'cap-1.mhtml')
+    writeFileSync(mhtmlPath, 'mhtml-bytes')
+    captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+    defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
+    readBackgroundPersonaLabel.mockImplementation(() => {
+      throw Object.assign(new Error('EISDIR: illegal operation on a directory, read'), {
+        code: 'EISDIR'
+      })
+    })
+
+    const failure = await Promise.resolve(handlers['captures:downloadPdf'](caller, 'cap-1')).catch(
+      (err: unknown) => err
+    )
+    expect(failure).toBeInstanceOf(IpcFailure)
+    expect(failure).toMatchObject({
+      code: 'PDF_PERSONA_UNREADABLE',
+      message:
+        "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
+        'tell whether this Capture was taken under a Persona.'
+    })
+    expect(renderCapturePdf).not.toHaveBeenCalled()
+    expect(existsSync(join(outDir, 'saved.out'))).toBe(false)
   })
 
   it('resolves trusted time from the manifest with the recorded author on captures:trustedTime', () => {

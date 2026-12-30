@@ -9,12 +9,15 @@ function messageOf(err: unknown): string {
 
 type Progress = { step: string; percent: number }
 
+/** Why an export failed, and whether it was to be encrypted. Never the passphrase itself. */
+type Failure = { message: string; encrypted: boolean }
+
 /** How a Case Archive export ended. A cancelled save dialog writes nothing and is no failure. */
 export type ArchiveExportOutcome = 'written' | 'canceled' | 'failed'
 
 interface CaseExports {
   pending: Record<string, Progress>
-  failed: Record<string, string>
+  failed: Record<string, Failure>
 }
 
 // A Case Archive export belongs to its Case, not to the dialog that started it or the menu that
@@ -35,10 +38,11 @@ function without<T>(map: Record<string, T>, key: string): Record<string, T> {
 export function useCaseExport(caseId: string) {
   const { exportArchive } = useCasesMutations()
   const progress = useCaseExports((s) => s.pending[caseId])
-  const archiveError = useCaseExports((s) => s.failed[caseId] ?? '')
+  const lastFailure = useCaseExports((s) => s.failed[caseId])
 
   // The passphrase encrypts the archive. It is not kept here with the Case, so only the dialog that
-  // asked for it can try again with it.
+  // asked for it can try again with it. A failure keeps that there was one, so that a dialog opened
+  // later asks for it again.
   async function startArchive(passphrase?: string): Promise<ArchiveExportOutcome> {
     const id = caseId
     useCaseExports.setState((s) => ({
@@ -56,11 +60,11 @@ export function useCaseExport(caseId: string) {
       )
     })
     let written: ArchiveExportResult | null = null
-    let failure: string | null = null
+    let failure: Failure | null = null
     try {
       written = await exportArchive.mutateAsync({ caseId: id, passphrase })
     } catch (err) {
-      failure = messageOf(err)
+      failure = { message: messageOf(err), encrypted: passphrase !== undefined }
     }
     // The notice is app-wide and names its path, so it is raised even when the
     // operator has since switched cases: that is when it is most needed.
@@ -82,7 +86,8 @@ export function useCaseExport(caseId: string) {
     isExporting: progress !== undefined,
     progress,
     progressLabel: progress ? `${progress.step} — ${Math.round(progress.percent)}%` : null,
-    archiveError,
+    archiveError: lastFailure?.message ?? '',
+    failedEncrypted: lastFailure?.encrypted ?? false,
     dismissArchiveError: () =>
       useCaseExports.setState((s) => ({ failed: without(s.failed, caseId) }))
   }

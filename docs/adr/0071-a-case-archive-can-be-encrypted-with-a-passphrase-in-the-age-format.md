@@ -49,6 +49,10 @@ optional passphrase in the main process, then import, then the export dialog and
 - **The dialog keeps the passphrase in memory** for another try, until the switch goes off or the
   dialog closes. The request that carries it is dropped within about a second of the export's end or
   of the dialog closing, whichever is later.
+- **A failed export that was to be encrypted is remembered as one**, without its passphrase, until
+  the failure is dismissed, another export starts or the app closes. If its dialog has closed, the
+  next one opens with the switch on and the fields empty, so that trying again asks for the
+  passphrase and does not write a readable file.
 - **The Members tab exports without a passphrase.** Where sharing is not available on the computer,
   that tab has a button that exports a Case Archive with no dialog, so it has nowhere to ask for one.
 

@@ -320,10 +320,11 @@ export function ExportDialog({
   // Those agreed to before, kept for an export that stops again at others.
   const [accepted, setAccepted] = useState<UndrawnAgreement[]>([])
   const [archiveRun, setArchiveRun] = useState(false)
-  // The passphrase to encrypt a Case Archive with, or null for one that is not encrypted. It is
-  // kept here for another try, and goes when it is switched off or the dialog closes.
-  const [passphrase, setPassphrase] = useState<ArchivePassphrase | null>(null)
-  // What is wrong with it is said from the first press of Export on, and not while it is typed.
+  // The passphrase to encrypt a Case Archive with, null once it is switched off, and undefined
+  // until the Operator uses the switch or a field. It is kept here for another try, and goes when
+  // it is switched off or the dialog closes.
+  const [typedPassphrase, setTypedPassphrase] = useState<ArchivePassphrase | null | undefined>()
+  // What is wrong with it is said when Export is pressed, until it is next changed.
   const [passphraseChecked, setPassphraseChecked] = useState(false)
   const passphraseProblemId = useId()
   const passphraseFields = {
@@ -411,6 +412,15 @@ export function ExportDialog({
   const saveMatches = useSaveSelectorMatches()
   // A Case Archive export is kept by its Case, outside this dialog, so it outlives a Close.
   const archive = useCaseExport(caseId)
+  // Null for an archive that is not to be encrypted. The switch is off at first, unless the Case's
+  // last export was to be encrypted and failed, and its dialog has closed: Try again must then ask
+  // for the passphrase, and not write a file that anyone can read.
+  const passphrase =
+    typedPassphrase === undefined
+      ? archive.failedEncrypted
+        ? { first: '', second: '' }
+        : null
+      : typedPassphrase
 
   const workingCopy = selection.exportClass === 'working-copy'
   // Read apart from the Screenshots choice, since the export leaves the pages out either way.
@@ -763,8 +773,8 @@ export function ExportDialog({
                         <ArchiveEncryption
                           passphrase={passphrase}
                           onChange={(next) => {
-                            setPassphrase(next)
-                            if (!next) setPassphraseChecked(false)
+                            setTypedPassphrase(next)
+                            setPassphraseChecked(false)
                           }}
                           problem={
                             shownPassphraseProblem && {
@@ -984,8 +994,9 @@ export function ExportDialog({
                   />
                 )}
                 {/* A failure and a passphrase to correct are said beside the button that tries
-                    again, so neither is ever scrolled out of view. */}
-                {exportError && (
+                    again, so neither is ever scrolled out of view. A press that a passphrase
+                    stopped started no export, so the last failure does not show beside it. */}
+                {exportError && !shownPassphraseProblem && (
                   <p data-testid="export-error" className="mb-3 flex gap-2 text-sm text-danger-fg">
                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
                     <span className="min-w-0 break-words">{exportError}</span>

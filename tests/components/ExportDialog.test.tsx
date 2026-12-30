@@ -1034,7 +1034,9 @@ describe('ExportDialog', () => {
       expect(onClose).not.toHaveBeenCalled()
       expect(notifySuccess).not.toHaveBeenCalled()
       // Kept outside the dialog, where the Case menu shows it until it is dismissed.
-      expect(useCaseExports.getState().failed).toEqual({ 'case-1': 'disk full' })
+      expect(useCaseExports.getState().failed).toEqual({
+        'case-1': { message: 'disk full', encrypted: false }
+      })
       // It is the archive's failure, so it does not show against another choice.
       fireEvent.click(screen.getByLabelText(EVIDENCE))
       expect(screen.queryByTestId('export-error')).toBeNull()
@@ -1090,7 +1092,9 @@ describe('ExportDialog', () => {
       await act(async () => gate.reject(new Error('disk full')))
 
       await waitFor(() =>
-        expect(useCaseExports.getState().failed).toEqual({ 'case-1': 'disk full' })
+        expect(useCaseExports.getState().failed).toEqual({
+          'case-1': { message: 'disk full', encrypted: false }
+        })
       )
       expect(useCaseExports.getState().pending).toEqual({})
     })
@@ -1266,6 +1270,98 @@ describe('ExportDialog', () => {
 
         await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
         expect(exportArchive).toHaveBeenLastCalledWith('case-1', PASSPHRASE)
+      })
+
+      // An encrypted export whose dialog closed while it ran, and which then failed.
+      async function failAfterClosing() {
+        const gate = deferred<ArchiveExportResult>()
+        exportArchive.mockReturnValueOnce(gate.promise)
+        const { unmount } = renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        submit()
+        await screen.findByTestId('export-close-note')
+        unmount()
+        await act(async () => gate.reject(new Error('disk full')))
+        await waitFor(() => expect(useCaseExports.getState().failed['case-1']).toBeDefined())
+      }
+
+      it('asks for the passphrase again after a failure that came once the dialog had closed', async () => {
+        await failAfterClosing()
+        expect(useCaseExports.getState().failed).toEqual({
+          'case-1': { message: 'disk full', encrypted: true }
+        })
+
+        renderDialog()
+        chooseArchive()
+
+        expect(screen.getByTestId('export-error').textContent).toBe('Error: disk full')
+        expect(encryption().getAttribute('aria-checked')).toBe('true')
+        expect(first().value).toBe('')
+        expect(second().value).toBe('')
+        expect(screen.getByText('.birdbrain.age')).toBeDefined()
+
+        expect(screen.getByTestId('export-submit').textContent).toBe('Try again')
+        submit()
+        expect(exportArchive).toHaveBeenCalledOnce()
+        expect(screen.getByRole('alert').textContent).toBe('Enter a passphrase.')
+
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        submit()
+        await waitFor(() => expect(exportArchive).toHaveBeenCalledTimes(2))
+        expect(exportArchive).toHaveBeenLastCalledWith('case-1', PASSPHRASE)
+      })
+
+      it('lets that switch be turned off, which exports without a passphrase', async () => {
+        await failAfterClosing()
+        renderDialog()
+        chooseArchive()
+
+        fireEvent.click(encryption())
+
+        expect(encryption().getAttribute('aria-checked')).toBe('false')
+        submit()
+        await waitFor(() => expect(exportArchive).toHaveBeenCalledTimes(2))
+        expect(exportArchive).toHaveBeenLastCalledWith('case-1', undefined)
+      })
+
+      it('does not show the last failure beside a passphrase to correct', async () => {
+        exportArchive.mockRejectedValueOnce(new Error('disk full'))
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        enter(first(), PASSPHRASE)
+        enter(second(), PASSPHRASE)
+        submit()
+        expect((await screen.findByTestId('export-error')).textContent).toBe('Error: disk full')
+
+        enter(second(), 'brass anchor tidal elm')
+        submit()
+
+        expect(screen.getByRole('alert').textContent).toBe('The two passphrases do not match.')
+        expect(screen.queryByTestId('export-error')).toBeNull()
+        expect(exportArchive).toHaveBeenCalledOnce()
+      })
+
+      it('says nothing of the passphrase while it is typed, until the next press', () => {
+        renderDialog()
+        chooseArchive()
+        fireEvent.click(encryption())
+        submit()
+        expect(screen.getByRole('alert').textContent).toBe('Enter a passphrase.')
+
+        enter(first(), 'b')
+        expect(screen.queryByRole('alert')).toBeNull()
+        expect(second().getAttribute('aria-invalid')).toBeNull()
+
+        submit()
+        expect(screen.getByRole('alert').textContent).toBe('The two passphrases do not match.')
+        enter(second(), 'x')
+        expect(screen.queryByRole('alert')).toBeNull()
+        expect(exportArchive).not.toHaveBeenCalled()
       })
 
       it('leaves no passphrase in the other exports', async () => {

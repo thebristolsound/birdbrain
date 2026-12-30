@@ -140,8 +140,9 @@ prove and what they do not.
   inside an added value that starts with `--` looks like a switch, and the message names it as one.
   The check runs once the browser has started, so an added extension may run for a moment first.
   With **Use a loopback port for this Capture Session** on, Birdbrain also refuses a browser that
-  a launcher started and kept running under it, but that browser can stay open when the launcher
-  added nothing or Birdbrain cannot check the command line. The check does not cover extensions,
+  a launcher started and kept running under it, and closes that browser when it can check the
+  command line. When it cannot, as on Windows, that browser can stay open, and the message says
+  that Birdbrain stopped the launch. The check does not cover extensions,
   policies, or settings already in a browser profile or on the computer. On Windows, Birdbrain does not check for added switches.
 - In a browser you start with **Launch browser**, capture a tab with **Capture** in
   the Capture Session panel, which names the tab's title and address before you click, or with

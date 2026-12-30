@@ -354,10 +354,12 @@ be told: the message names only the words that start with `--`, so such a word i
 named as if it were a switch. A command line that cannot be read, or that lacks one of the list's
 own arguments, refuses the launch too. In port mode, when a launcher stayed as the browser's parent,
 only an added argument gives this refusal. Otherwise the launch is refused as
-`BROWSER_PORT_NOT_OURS`, as before, and that browser is not told to close, so it may stay open. A
-seeding launch runs the same check before its first cookie. The check runs after the start, so an
-added extension may run briefly, on a Persona's profile too. On Windows nothing is checked until a
-run there has measured how to read the command line, so a launcher's switches go unnoticed there.
+`BROWSER_PORT_NOT_OURS`, as before. Since 2026-12-30 the engine closes that browser when its command
+line holds the list and nothing else. When the command line cannot be read, or lacks one of the
+list's own arguments, the browser is not told to close, so it may stay open. A seeding launch runs
+the same check before its first cookie. The check runs after the start, so an added extension may
+run briefly, on a Persona's profile too. On Windows nothing is checked until a run there has measured
+how to read the command line, so a launcher's switches go unnoticed there.
 
 **Excluded switches.**
 

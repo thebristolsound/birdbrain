@@ -4,17 +4,19 @@ description: 'Birdbrain is a local-first desktop app for capturing, organizing, 
 ---
 
 Birdbrain is an open-source desktop app with a companion Chromium extension for capturing,
-organizing, and verifying web evidence. Captures include MHTML, a full-page screenshot, and
-extracted page text, sent to the desktop app over `127.0.0.1` and stored locally in per-case
-archives. Birdbrain has no cloud account and no telemetry; captures stay on your machine unless you
-export them.
+organizing, and verifying web evidence. Captures include MHTML, extracted page text and, when one
+could be stored, a screenshot of the full page or part of it, sent to the desktop app over
+`127.0.0.1` and stored locally in per-case archives. Birdbrain has no cloud account and no
+telemetry; captures stay on your machine unless you export them, share their case, or connect an [AI
+agent](/docs/mcp) to them.
 
-Birdbrain hashes each capture's stored bytes with SHA-256 and appends a signed entry to a
-per-case, hash-chained manifest. It also requests an RFC 3161 timestamp token for the content
-hash; a capture holds `pending` trusted time until the timestamp authority answers, including
-while you are offline. You can check the manifest chain in the app, or export an evidence
-package whose `VERIFY.md` runbook reproduces the whole check with `sha256sum`, `openssl`, and
-`jq` — no Birdbrain install required.
+Birdbrain hashes each capture's stored bytes with SHA-256 and appends a signed entry to a per-case,
+hash-chained manifest. While timestamping is on, as it is by default, it also requests an RFC 3161
+timestamp token for the content hash. A capture's trusted time stays `pending` until a token is
+recorded, including while you are offline or timestamping is off. You can check the manifest chain
+in the app, or export an evidence package whose `VERIFY.md` runbook checks the captured files, the
+chain, the signatures and the timestamps with `sha256sum`, `openssl`, and `jq` — no Birdbrain
+install required.
 
 Birdbrain is beta software and no court has tested the evidence workflow. The
 [threat model](/docs/threat-model) states what the integrity controls defend against and what
@@ -25,7 +27,7 @@ they deliberately do not; read it before relying on the evidence claims.
 - **New to Birdbrain?** [Download Birdbrain](/docs/download) has the builds, the platform notes, and
   what the beta wants reported. [Install and first capture](/docs/tester-guide) walks through
   installing the app and the extension and taking your first capture. The
-  [screenshot tour](/docs/screenshots) shows every screen.
+  [screenshot tour](/docs/screenshots) shows the main screens.
 - **Reviewing the security posture?** Start with the
   [architecture page](/docs/architecture) for trust boundaries and the
   limits of the evidence claims, then the [threat model](/docs/threat-model) for what the

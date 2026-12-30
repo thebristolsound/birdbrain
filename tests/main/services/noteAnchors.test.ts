@@ -15,10 +15,14 @@ import {
   getNote,
   listNotes,
   importNoteRows,
-  AnchorCaseMismatchError
+  AnchorCaseMismatchError,
+  type NoteImportCtx
 } from '@main/services/db/noteRepo'
-import { insertCapture, deleteCapture } from '@main/services/db/captureRepo'
+import { insertCapture, deleteCapture, getCapture } from '@main/services/db/captureRepo'
 import { createSelector } from '@main/services/db/selectorRepo'
+
+// The archive holds every target the notes name.
+const carriesAll: NoteImportCtx['carries'] = () => true
 
 const TEXT_ANCHOR = {
   kind: 'text',
@@ -206,7 +210,8 @@ describe('anchored notes', () => {
     function importRow(row: Record<string, unknown>): void {
       importNoteRows([{ created_at: 'x', updated_at: 'x', ...row }], {
         newCaseId: caseId,
-        mapId: (id: string) => id
+        mapId: (id: string) => id,
+        carries: carriesAll
       } as Parameters<typeof importNoteRows>[1])
     }
 
@@ -260,7 +265,8 @@ describe('anchored notes', () => {
     function importRemapped(row: Record<string, unknown>): void {
       importNoteRows([{ created_at: 'x', updated_at: 'x', ...row }], {
         newCaseId: caseId,
-        mapId: (id: string) => (id === 'cap-1' ? 'cap-1-remapped' : id)
+        mapId: (id: string) => (id === 'cap-1' ? 'cap-1-remapped' : id),
+        carries: carriesAll
       } as Parameters<typeof importNoteRows>[1])
     }
 
@@ -297,7 +303,8 @@ describe('anchored notes', () => {
         ],
         {
           newCaseId: caseId,
-          mapId: (id: string) => `${id}-remapped`
+          mapId: (id: string) => `${id}-remapped`,
+          carries: carriesAll
         } as Parameters<typeof importNoteRows>[1]
       )
 
@@ -474,7 +481,8 @@ describe('anchored notes', () => {
           ],
           {
             newCaseId: caseId,
-            mapId: (id: string) => (id === 'source-cap-id' ? capture.id : id)
+            mapId: (id: string) => (id === 'source-cap-id' ? capture.id : id),
+            carries: carriesAll
           } as Parameters<typeof importNoteRows>[1]
         )
 
@@ -499,11 +507,69 @@ describe('anchored notes', () => {
             ],
             {
               newCaseId: caseId,
-              mapId: (id: string) => (id === 'source-cap-id' ? capture.id : id)
+              mapId: (id: string) => (id === 'source-cap-id' ? capture.id : id),
+              carries: carriesAll
             } as Parameters<typeof importNoteRows>[1]
           )
         ).toThrow(AnchorCaseMismatchError)
         expect(listNotes(caseId).map((n) => n.id)).not.toContain('imported-bad')
+      })
+
+      // #690: a target the archive does not carry. Its archived id could name a row another Case
+      // holds, now or after a later import, so the anchor gets an id that names none.
+      function importAnchor(anchor: Record<string, unknown>, carried: string[]) {
+        importNoteRows(
+          [
+            {
+              id: 'imported-missing',
+              title: 'Anchored',
+              body: 'x',
+              created_at: 'x',
+              updated_at: 'x',
+              anchor_json: JSON.stringify(anchor)
+            }
+          ],
+          {
+            newCaseId: caseId,
+            mapId: (id: string) => id,
+            carries: (type: string, id: string) => carried.includes(`${type}:${id}`)
+          } as Parameters<typeof importNoteRows>[1]
+        )
+        return getNote('imported-missing')!.anchor!
+      }
+
+      it('gives a missing Capture that another Case holds a new id', () => {
+        const held = captureInCase(createCase({ name: 'Other', description: '' }).id)
+
+        const anchor = importAnchor({ ...TEXT_ANCHOR, captureId: held.id }, [])
+
+        expect(anchor).toEqual({ ...TEXT_ANCHOR, captureId: expect.any(String) })
+        expect(anchor.captureId).not.toBe(held.id)
+        expect(getCapture(anchor.captureId)).toBeUndefined()
+      })
+
+      it('gives a missing Selector that another Case holds a new id, and keeps the Capture', () => {
+        const capture = captureInCase(caseId)
+        const otherCaseId = createCase({ name: 'Other', description: '' }).id
+        const held = createSelector({ caseId: otherCaseId, pattern: 'x' })
+        const archived = {
+          kind: 'finding',
+          finding: 'selectorMatch',
+          captureId: capture.id,
+          selectorId: held.id
+        }
+
+        const anchor = importAnchor(archived, [`capture:${capture.id}`])
+
+        expect(anchor).toEqual({ ...archived, selectorId: expect.any(String) })
+        expect(anchor).not.toMatchObject({ selectorId: held.id })
+      })
+
+      it('gives a missing Capture that nothing here holds a new id too', () => {
+        const anchor = importAnchor(TEXT_ANCHOR, [])
+
+        expect(anchor).toEqual({ ...TEXT_ANCHOR, captureId: expect.any(String) })
+        expect(anchor.captureId).not.toBe('cap-1')
       })
     })
   })

@@ -161,7 +161,7 @@ _Avoid_: scratch area, inbox, drafts, uploads folder.
 ### Provenance and integrity
 
 **Manifest**:
-The hash-chained, operator-attributed audit log written to each Case directory. It records every ingestion, duplication, deletion, and timestamping of a Capture, and every export, Case Archive export, and import of the Case. Existence and chain integrity are part of the forensic value of an export.
+The hash-chained, operator-attributed audit log written to each Case directory. It records every ingestion, duplication, and timestamping of a Capture, every export, Case Archive export, and import of the Case, and each deletion of a Capture from its Case other than those below. Deleting a whole Case, Purge Archived Cases, Clean Orphans, deleting a legacy HTML Capture, deleting a Capture's row or changing its Case in the database settings (Settings -> Database -> Tables), restoring a database that lacks the Capture, and downloading a single Capture write no entry. Existence and chain integrity are part of the forensic value of an export.
 _Avoid_: audit log, journal, ledger.
 
 **Manifest Entry**:
@@ -241,7 +241,7 @@ _Avoid_: archive link, saved snapshot.
 ### Analysis
 
 **Selector**:
-A user-defined text or regular-expression pattern that the Operator wants to find across a Case's Captures. Records where it came from (the extension, a Capture, a Note, or by hand) once, at creation.
+A user-defined text or regular-expression pattern that the Operator wants to find across a Case's Captures. It matches page text only, never a Capture's web address. Records where it came from (the extension, a Capture, a Note, or by hand) once, at creation.
 _Avoid_: pattern, rule, keyword, signal.
 
 **Selector Lifecycle**:

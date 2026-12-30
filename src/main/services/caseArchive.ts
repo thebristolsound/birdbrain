@@ -11,13 +11,7 @@ import {
 import { unlink } from 'fs/promises'
 import { createHash, randomUUID } from 'crypto'
 import { dirname, join } from 'path'
-import {
-  withTransaction,
-  hasRowWithId,
-  isPinTable,
-  ID_PROBE_TABLES,
-  type ImportCtx
-} from '@main/services/db/core'
+import { withTransaction, hasRowWithId, isPinTable, ID_PROBE_TABLES } from '@main/services/db/core'
 import * as caseRepo from '@main/services/db/caseRepo'
 import { collectCaseMembersForCase } from '@main/services/db/caseMemberRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
@@ -1364,9 +1358,19 @@ function insertImportedRows(
   }
   const mapTag = (id: string): string => tagIdMap[id] ?? id
 
-  const ctx: ImportCtx = {
+  const idsOf = (...tables: Record<string, unknown>[][]): Set<unknown> =>
+    new Set(tables.flatMap((rows) => rows.map((row) => row.id)))
+  const carriedIds = {
+    capture: idsOf(data.captures),
+    selector: idsOf(data.selectors),
+    // A pin's Note has the pin's id, and writeImportedPinNotes writes the ones the archive lacks.
+    note: idsOf(data.notes, data.annotationPins, data.exhibitAnnotationPins ?? [])
+  }
+
+  const ctx: noteRepo.NoteImportCtx = {
     newCaseId,
     mapId,
+    carries: (type, archivedId) => carriedIds[type].has(archivedId),
     mapTag,
     getText: (_oldId, newId) =>
       defaultCaptureStore.readArtifact(newCaseId, newId, 'txt')?.toString('utf-8') ?? ''

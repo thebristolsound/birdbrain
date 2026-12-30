@@ -197,8 +197,8 @@ prove and what they do not.
 - The case overview shows changes since your last visit, recent captures, an activity timeline,
   an integrity summary, top sources, quick notes, tags, selectors, and a link map. The overview
   lists selectors and tags with their counts; you add and edit them on the Signals screen.
-- Filter the capture list by text, format, date, tag, or favourite, and act on a selection in
-  bulk: tag, favourite, recapture, export, or delete.
+- Filter the capture list by title or address, format, date, tag, or favourite, and act on a
+  selection in bulk: tag, favourite, recapture, export, or delete.
 - To see the search results pages in a case, choose **Searches only** in the capture list's
   **Filter** menu. Each row then shows the search engine and the search words, read from the page's
   address. The filter knows the web results pages of Google, Bing, DuckDuckGo, Yahoo, Baidu,
@@ -279,6 +279,10 @@ prove and what they do not.
   carries neither. A match an earlier release found, or one imported from an archive an
   earlier release wrote, records neither, and Birdbrain makes no claim about when or why it
   was found.
+- A selector matches the text of a page, never its address. A selector for `example.com` does not
+  flag a capture from that host when the page's text never prints `example.com`. To find captures
+  by address, type part of the address in the **Search captures…** box above the capture list. The
+  box searches titles and addresses, not page text.
 - The Data screen lists every file in a case with its properties, extracted text, headers,
   TLS details, and manifest entries, and verifies any branch of the tree. Local files can be
   staged and then added to the evidence record or discarded.
@@ -405,6 +409,8 @@ prove and what they do not.
   you add a browser. Do the same for cookies imported in v1.0.1-beta.27 or an earlier release,
   which did not fill browser profiles. Birdbrain reads the cookie file you choose and keeps no
   copy of it. It stores no password, and turns password saving off in a new Persona profile.
+  The [threat model](/docs/threat-model#personas) says what is kept apart between personas and what
+  still links them.
 - When you restore a database that does not hold one of your personas, Birdbrain keeps that persona's
   sign-in on the computer, so that restoring a newer database brings the persona back signed in.
   In **Settings**, **Personas** lists each kept sign-in with the date it was last used. **Clear**

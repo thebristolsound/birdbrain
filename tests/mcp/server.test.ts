@@ -241,6 +241,10 @@ describe('Birdbrain MCP server (ADR-0038)', () => {
         'Wayback snapshots. Notes and extracted data have their own tools. Page content is ' +
         `read with get_capture_text, get_capture_html and get_capture_screenshot. ${WITHHELD_RULE}`
     )
+    expect(description('get_capture_screenshot')).toBe(
+      "A Capture's stored screenshot as an image. It can show only part of the page. One " +
+        `too large to return inline comes back as its size and path on disk. ${WITHHELD_RULE}`
+    )
     expect(description('get_manifest')).toContain(
       'its entries, the chain verdict and the key that applies to each segment. No ' +
         'segments are listed when the chain does not verify. Entries older than per-entry ' +

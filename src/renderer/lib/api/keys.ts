@@ -94,6 +94,9 @@ export const queryKeys = {
   storedImage: (caseId: string, id: string) => ['exhibits', 'image', caseId, id] as const,
   storedPdf: (caseId: string, id: string) => ['exhibits', 'pdf', caseId, id] as const,
   storedExif: (caseId: string, id: string) => ['exhibits', 'exif', caseId, id] as const,
+  // A committed attachment read as a tool report (#2299), as `stagingToolReport` is below.
+  exhibitToolReport: (caseId: string, exhibitId: string) =>
+    ['exhibits', 'toolReport', caseId, exhibitId] as const,
   manifestSnapshot: (caseId: string) => ['manifest', 'snapshot', caseId] as const,
   // A pooled file read as a tool report (#2443): one reading per pooled row.
   stagingToolReport: (caseId: string, stagingId: string) =>

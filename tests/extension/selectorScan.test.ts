@@ -174,8 +174,11 @@ describe('CHECK_SELECTORS and the page the marks are on', () => {
     expect(document.documentElement.outerHTML).toBe(baseline)
   })
 
-  it('still answers for text that is longer in lower case', () => {
-    document.body.innerHTML = '<p>\u0130\u0130\u0130 alice</p>'
+  // Six of these letters are twelve in lower case, which puts `alice` past the end of the text.
+  const LONGER_IN_LOWER_CASE = `<p>${'\u0130'.repeat(6)} alice</p>`
+
+  it('still answers a regex Selector for text that is longer in lower case', () => {
+    document.body.innerHTML = LONGER_IN_LOWER_CASE
 
     expect(scan('alice').map((match) => match.matchText)).toEqual(['alice'])
   })

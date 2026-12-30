@@ -178,3 +178,22 @@ export function computeDisplayedCaptures(
     sortBy
   )
 }
+
+/**
+ * The Capture to select once `deletedIds` are gone and the selected one is among them: the first
+ * row left below it, else the first left above. Null when no row is left, or when `shownIds` did
+ * not hold it, since it then has no neighbour. `shownIds` is the list as it stood before the
+ * delete.
+ */
+export function selectionAfterDelete(
+  shownIds: string[],
+  selectedId: string,
+  deletedIds: string[]
+): string | null {
+  const from = shownIds.indexOf(selectedId)
+  if (from === -1) return null
+  const deleted = new Set(deletedIds)
+  const isLeft = (id: string) => !deleted.has(id)
+  const below = shownIds.slice(from + 1).find(isLeft)
+  return below ?? shownIds.slice(0, from).filter(isLeft).at(-1) ?? null
+}

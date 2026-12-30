@@ -219,11 +219,40 @@ describe('sanitizeHtml', () => {
     expect(text.split(' ')[0]).toBe('1.2.3.4')
   })
 
+  // One element to a case, so a name dropped from the list fails its own.
+  it.each(
+    [
+      'address article aside blockquote center dd details dialog dir div dl dt fieldset figcaption',
+      'figure footer form h1 h2 h3 h4 h5 h6 header hgroup legend li listing main menu nav ol p pre',
+      'search section summary ul xmp',
+      'button marquee meter optgroup option progress select textarea'
+    ].flatMap((names) => names.split(' '))
+  )('puts a space on each side of <%s>', (name) => {
+    expect(sanitizeHtml(`1.2.3.4<${name}>5</${name}>6`).text).toBe('1.2.3.4 5 6')
+  })
+
+  // An element that holds the rest of the page, a table, and what only a table may hold
+  it.each([
+    ['plaintext', '1.2.3.4<plaintext>5'],
+    ['table', '1.2.3.4<table></table>5'],
+    ['caption', '<table><caption>1.2.3.4</caption><caption>5</caption></table>'],
+    ['td', '<table><tr><td>1.2.3.4</td><td>5</td></tr></table>'],
+    ['th', '<table><tr><th>1.2.3.4</th><th>5</th></tr></table>'],
+    ['a row', '<table><tr><td>1.2.3.4</td></tr><tr><td>5</td></tr></table>'],
+    [
+      'a row group',
+      '<table><thead><tr><td>1.2.3.4</td></tr></thead><tbody><tr><td>5</td></tr></tbody></table>'
+    ]
+  ])('puts one space between two values parted by %s', (_, html) => {
+    expect(sanitizeHtml(html).text).toBe('1.2.3.4 5')
+  })
+
   it.each([
     ['185.220.<b>101.5</b>', '185.220.101.5'],
     ['<a>wren</a><span>@desk</span>.exam<wbr>ple.net', 'wren@desk.example.net'],
-    ['<p>one <i>t</i>wo</p>', 'one two']
-  ])('keeps whole the text that inline elements split in %s', (html, text) => {
+    ['<p>one <i>t</i>wo</p>', 'one two'],
+    ['185.220.<input type="HIDDEN" value="x">101.5', '185.220.101.5']
+  ])('keeps whole the text that the page shows whole in %s', (html, text) => {
     expect(sanitizeHtml(html).text).toBe(text)
   })
 })

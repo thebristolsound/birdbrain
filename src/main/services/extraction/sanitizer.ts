@@ -25,17 +25,25 @@ function filterScheme(url: string): string | null {
   return BLOCKED_SCHEMES.test(trimmed) ? null : trimmed
 }
 
-// The elements a browser gives a line, a cell or a box of their own unless the page's style
-// sheets say otherwise. `<wbr>` is left out: it marks where one word may wrap.
+// The elements a browser gives a line or a cell of their own unless the page's style sheets say
+// otherwise, and its form controls. Rows and row groups are not named: the parser lets them hold
+// text only in a cell. Left out are `<wbr>`, which marks where one word may wrap, and what a
+// browser sets inside the line: an image, an icon, a player or an embedded frame.
 const SEPARATE_ON_SCREEN = new Set(
   [
     'address article aside blockquote br center dd details dialog dir div dl dt fieldset',
     'figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li listing main menu',
     'nav ol p plaintext pre search section summary ul xmp',
-    'caption table tbody td tfoot th thead tr',
+    'caption table td th',
     'button input marquee meter optgroup option progress select textarea'
   ].flatMap((names) => names.split(' '))
 )
+
+function standsApart(node: Htmlparser2TreeAdapterMap['node']): boolean {
+  if (!adapter.isElementNode(node) || !SEPARATE_ON_SCREEN.has(node.tagName)) return false
+  // A browser shows nothing for a hidden input.
+  return node.tagName !== 'input' || node.attribs.type?.toLowerCase() !== 'hidden'
+}
 
 /**
  * The text under a node, with a space on each side of an element that stands apart on screen.
@@ -52,7 +60,7 @@ function separatedText(root: Htmlparser2TreeAdapterMap['node']): string {
     } else if (adapter.isTextNode(next)) {
       text += next.data
     } else if ('children' in next) {
-      if (adapter.isElementNode(next) && SEPARATE_ON_SCREEN.has(next.tagName)) {
+      if (standsApart(next)) {
         text += ' '
         pending.push(' ')
       }

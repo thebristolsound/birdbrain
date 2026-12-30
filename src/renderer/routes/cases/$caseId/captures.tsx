@@ -211,8 +211,13 @@ function BatchDeleteSummary({
   )
 }
 
+// Keyed on the Case, as Notes is: a dialog left open here would act on the Case it was opened for.
 export function CapturesRoute() {
   const { caseId } = useParams({ from: '/cases/$caseId/captures' })
+  return <CapturesScreen key={caseId} caseId={caseId} />
+}
+
+function CapturesScreen({ caseId }: { caseId: string }) {
   const selectedCaptureId = useAppStore((s) => s.selectedCaptureId)
   const setSelectedCaptureId = useAppStore((s) => s.setSelectedCaptureId)
   const selectCapture = useAppStore((s) => s.selectCapture)

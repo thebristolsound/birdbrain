@@ -1693,7 +1693,8 @@ async function writeExport(
     notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
     pinNotesLeftOut,
     pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
-    lostDerivedFileCount: lost.length,
+    // A redacted image leaves out every file made from it, so none of its files is missing.
+    lostDerivedFileCount: lost.filter(({ exhibitId }) => !redactedImages.has(exhibitId)).length,
     redactedImages: new Map(
       [...redactedImages].map(([id, { redactions, leftOut }]) => [
         chainIdOf(id),
@@ -1702,7 +1703,8 @@ async function writeExport(
           copied: Boolean(imageCopies.get(id)),
           redactions,
           leftOut,
-          hadDerivedFiles: derivedByExhibitId.has(id)
+          hadDerivedFiles:
+            derivedByExhibitId.has(id) || lost.some(({ exhibitId }) => exhibitId === id)
         }
       ])
     ),

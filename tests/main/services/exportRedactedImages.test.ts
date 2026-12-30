@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'fs'
-import { join } from 'path'
+import { readFileSync, rmSync } from 'fs'
+import { dirname, join } from 'path'
 import { crc32 } from 'zlib'
 import sharp from 'sharp'
 import type { AnnotationShape, Exhibit, ExportOptions } from '@shared/types'
@@ -196,6 +196,23 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
     ).toEqual(['a-name-of-a-later-version', 'thumbnail'])
     expect(row(other.id)).not.toHaveProperty('derivedFilesLeftOut')
     expect(zip.has(originalPath(other))).toBe(true)
+  })
+
+  // The entry of the file stands, and its row and its bytes are gone (#2299).
+  it('says the same of a Derived File that is lost, and counts it as missing only without a Redaction', async () => {
+    await derive(image, 'exif', 'the camera')
+    getDb().prepare('DELETE FROM derived_files').run()
+    rmSync(join(getStorageRoot(), dirname(image.path!), `${image.id}_exif.json`))
+    const plain = await workingCopy()
+    expect(plain.marker.contents.missingDerivedFileCount).toBe(1)
+
+    held.receiveOnImage(image.id, null, [BOX])
+    const { marker, row } = await workingCopy()
+    expect(marker.contents.missingDerivedFileCount).toBe(0)
+    expect(row(image.id)).toMatchObject({
+      derivedFiles: [],
+      derivedFilesLeftOut: expect.stringContaining('left out')
+    })
   })
 
   it('turns a photo with a rotation flag first, and carries none of its own data', async () => {

@@ -191,7 +191,9 @@ describe('CaptureSessionDock', () => {
     ).toBeTruthy()
     report(FITS)
     const rail = await screen.findByTestId('capture-session-rail')
-    expect(within(rail).getByRole('status').textContent).toContain('The Capture Session ended.')
+    expect(within(rail).getByRole('status').textContent).toContain(
+      'The Capture Session ended; earlier Captures are kept.'
+    )
   })
 
   it('names a closed browser on the strip with no tab count', async () => {

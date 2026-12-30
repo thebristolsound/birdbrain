@@ -545,7 +545,7 @@ describe('the Capture Session button', () => {
     await screen.findByRole('button', { name: /^Launch browser…\. 1 notice: / })
     fireEvent.click(screen.getByRole('button', { name: 'More ways to capture' }))
     expect(screen.getByTestId('launch-control-notice').textContent).toContain(
-      'The Capture Session ended.'
+      'The Capture Session ended; earlier Captures are kept.'
     )
     expect(screen.queryByTestId('topbar-capture-session')).toBeNull()
     expect(screen.queryByTestId('topbar-rec')).toBeNull()

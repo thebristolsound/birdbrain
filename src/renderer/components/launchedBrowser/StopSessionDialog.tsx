@@ -82,7 +82,9 @@ export function StopSessionDialog() {
               }
             />
           </div>
-          <DialogDescription className="mt-0.5 text-xs">{name} will close.</DialogDescription>
+          <DialogDescription className="mt-0.5 text-xs">
+            {name} will close, and the Captures taken are kept.
+          </DialogDescription>
           {error && (
             <p role="alert" className="mt-1.5 text-[11px] text-danger-fg">
               {error}

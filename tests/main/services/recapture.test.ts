@@ -1441,6 +1441,38 @@ describe('looksLikeLoginWall', () => {
     ).toBe(true)
   })
 
+  it.each([
+    ['https://example.com/a', 'https://www.example.com/a'],
+    ['https://www.example.com/a', 'https://example.com/a'],
+    ['http://bbc.co.uk/news', 'https://www.bbc.co.uk/news']
+  ])('passes a redirect between a site and its www form, %s to %s', (requestedUrl, finalUrl) => {
+    expect(looksLikeLoginWall({ requestedUrl, finalUrl, title: 'Quarterly report' })).toBe(false)
+  })
+
+  it.each([
+    ['a login path', 'https://www.example.com/login', 'Quarterly report'],
+    ['a login title', 'https://www.example.com/a', 'Sign in']
+  ])('flags a www redirect to %s', (_, finalUrl, title) => {
+    expect(looksLikeLoginWall({ requestedUrl: 'https://example.com/a', finalUrl, title })).toBe(
+      true
+    )
+  })
+
+  it.each([
+    'https://m.example.com/a',
+    'https://www2.example.com/a',
+    'https://wwwexample.com/a',
+    'https://www.other.example/a'
+  ])('flags a redirect from example.com to another host, %s', (finalUrl) => {
+    expect(
+      looksLikeLoginWall({
+        requestedUrl: 'https://example.com/a',
+        finalUrl,
+        title: 'Quarterly report'
+      })
+    ).toBe(true)
+  })
+
   it('passes normal pages', () => {
     expect(
       looksLikeLoginWall({

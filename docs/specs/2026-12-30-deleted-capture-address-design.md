@@ -409,7 +409,13 @@ field in the first table:
 
 It keeps the full strength of anchors, because the line itself stays. It also removes the address
 from the Operator's own computer. It does nothing for any Capture taken before it ships, it makes
-every new Capture need the newest verifier, and it needs a database change.
+every new Capture need the newest verifier, and it probably needs a database change.
+
+| Fallback slice | Size | Order |
+| --- | --- | --- |
+| 1. Verifiers read the scrambled form. Nothing writes it | L | After approval |
+| 2. Case Archives and Shared Cases carry the value and the fields beside the Manifest | L | After slice 1 |
+| 3. New Captures use the form, and a deletion erases the address | L | Only after a release that contains slices 1 and 2 |
 
 ### The issue's acceptance criteria
 

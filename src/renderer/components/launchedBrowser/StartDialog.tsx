@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { useMatchRoute, useNavigate } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
 import type {
   KnownEgress,
@@ -17,15 +17,19 @@ import { vpnStatusQueryOptions } from '@renderer/lib/api/egress'
 import { birdbrain } from '@renderer/lib/birdbrain'
 import { VPN_SESSION_CAVEAT } from '@renderer/components/status/VpnWarningDialog'
 import { PERSONA_LAUNCHED_LIMITS } from '@renderer/components/settings/PersonasSection'
+import type { SettingsSection } from '@renderer/components/settings/SettingsView'
 import {
   cancelBrowserLaunch,
   launchBrowser,
   launchedBrowserStatusQueryOptions,
-  launchedBrowsersQueryOptions
+  launchedBrowsersQueryOptions,
+  watchLaunchLog,
+  type LaunchLogWatch
 } from '@renderer/lib/api/launchedBrowser'
 import { useAppStore } from '@renderer/stores/appStore'
 import { cn } from '@renderer/lib/utils'
 import { InfoTip } from '@renderer/components/launchedBrowser/InfoTip'
+import { LeftoverBrowserNotice } from '@renderer/components/launchedBrowser/LeftoverBrowserNotice'
 import {
   AUTOMATION_TIP,
   LAST_VERSION_LABEL,
@@ -89,8 +93,10 @@ export function StartDialog() {
   const picking = useAppStore((s) => s.startDialogPicking)
   const close = useAppStore((s) => s.closeStartDialog)
   const sessionActive = useAppStore((s) => s.sessionActive)
+  const openDialogs = useAppStore((s) => s.openDialogCount)
   const setPanelHidden = useAppStore((s) => s.setCaptureSessionPanelHidden)
   const navigate = useNavigate()
+  const matchRoute = useMatchRoute()
   const open = namedCaseId !== null || picking
 
   const {
@@ -140,6 +146,10 @@ export function StartDialog() {
     egress: KnownEgress
   } | null>(null)
   const [refusal, setRefusal] = useState<LaunchRefusal | null>(null)
+  // The entry main logged for the launch that ended in `refusal`, which its card's Report this
+  // cites.
+  const [logEntryId, setLogEntryId] = useState<string | null>(null)
+  const launchLog = useRef<LaunchLogWatch | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState('')
   const cancelled = useRef(false)
@@ -153,10 +163,20 @@ export function StartDialog() {
   // Counts the questions put to main, so an answer that arrives after a later question is dropped.
   const lastAsk = useRef(0)
 
+  // Which opening of the dialog this is, for the check that runs on each one.
+  const [opening, setOpening] = useState(0)
+
+  function clearRefusal() {
+    launchLog.current?.stop()
+    launchLog.current = null
+    setLogEntryId(null)
+    setRefusal(null)
+  }
+
   // Every way out of the dialog comes here, so the next opening starts clean.
   function dismiss() {
     setLaunching(null)
-    setRefusal(null)
+    clearRefusal()
     setCancelling(false)
     setCancelError('')
     setPickedCaseId('')
@@ -166,6 +186,7 @@ export function StartDialog() {
     setWarning(null)
     setPortChosen(false)
     setPassiveChosen('none')
+    setOpening((count) => count + 1)
     lastAsk.current += 1
     cancelled.current = false
     close()
@@ -213,6 +234,7 @@ export function StartDialog() {
     (browsers?.length === 0 ? NO_BROWSER_REFUSAL : null) ??
     (egress?.kind === 'unavailable' ? UNREADABLE_EGRESS_REFUSAL : null)
   const shownRefusal = launching ? null : (blocked ?? refusal)
+  const busy = shownRefusal?.state === 4
   const canLaunch =
     !launching &&
     !blocked &&
@@ -285,7 +307,7 @@ export function StartDialog() {
   async function launch() {
     if (!caseId || !browser || !knownEgress) return
     cancelled.current = false
-    setRefusal(null)
+    clearRefusal()
     setLaunching({ browser, egress: knownEgress })
     const connection = portMode.checked ? 'port' : 'pipe'
     // Built before the try: the React Compiler skips a component with optional chaining or a
@@ -329,6 +351,7 @@ export function StartDialog() {
         return
       }
       launchSent = true
+      launchLog.current = watchLaunchLog()
       await launchBrowser(browser.executablePath, options)
       dismiss()
     } catch (error) {
@@ -342,6 +365,7 @@ export function StartDialog() {
         return
       }
       setRefusal(refusalFor(error, browser.label, knownEgress))
+      launchLog.current?.cite(error, setLogEntryId)
       setLaunching(null)
       setCancelling(false)
     }
@@ -367,6 +391,19 @@ export function StartDialog() {
     void navigate({ to: '/settings', search: { section: 'egress' } })
   }
 
+  // The section a refusal card names. A bare /settings would keep the tab an open Settings is on.
+  // From Settings this replaces the entry, so "Return to Birdbrain" still leaves.
+  function openSettings(section: SettingsSection) {
+    const replace = Boolean(matchRoute({ to: '/settings' }))
+    dismiss()
+    void navigate({ to: '/settings', search: { section }, replace })
+  }
+
+  // The root opens the report over this dialog, as it does for a toast's Report this.
+  function report(correlationId: string) {
+    window.dispatchEvent(new CustomEvent('birdbrain:report', { detail: { correlationId } }))
+  }
+
   // State 4's Show panel: the panel sits on the Case screens of the browser's Case.
   const browserCaseId = status && status.state !== 'none' ? status.browser.caseId : null
   function showPanel() {
@@ -377,8 +414,13 @@ export function StartDialog() {
     void navigate({ to: '/cases/$caseId/captures', params: { caseId: browserCaseId } })
   }
 
+  // Every open dialog hears Escape. One over this, such as the report its card opens, closes alone.
+  function closeOnEscape() {
+    if (!launching && openDialogs <= 1) dismiss()
+  }
+
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && !launching && dismiss()}>
+    <Dialog open={open} onOpenChange={(next) => !next && closeOnEscape()}>
       {open && (
         <DialogContent
           onClose={() => !launching && dismiss()}
@@ -605,10 +647,18 @@ export function StartDialog() {
                 disabled={portMode.joined}
                 onChange={setPortChosen}
               />
+              {/* It refuses nothing, so a refusal sits under it, nearer the buttons. */}
+              <LeftoverBrowserNotice opening={opening} />
               {shownRefusal && (
                 <RefusalCard
                   refusal={shownRefusal}
-                  onShowPanel={shownRefusal.state === 4 && browserCaseId ? showPanel : undefined}
+                  onShowPanel={busy && browserCaseId ? showPanel : undefined}
+                  onOpenSettings={openSettings}
+                  onReport={
+                    shownRefusal === refusal && logEntryId !== null
+                      ? () => report(logEntryId)
+                      : undefined
+                  }
                 />
               )}
               <div className="mt-3 flex items-center justify-end gap-2 border-t border-border pt-2.5">
@@ -623,14 +673,21 @@ export function StartDialog() {
                 <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={dismiss}>
                   Cancel
                 </Button>
-                <Button
-                  ref={launchButton}
-                  className="shrink-0 whitespace-nowrap font-semibold text-accent-foreground"
-                  disabled={!canLaunch}
-                  onClick={() => void launch()}
-                >
-                  {dueWarning ? 'Launch without VPN' : sessionActive ? 'Launch and join' : 'Launch'}
-                </Button>
+                {/* State 4 has nothing to launch until that browser closes. */}
+                {!busy && (
+                  <Button
+                    ref={launchButton}
+                    className="shrink-0 whitespace-nowrap font-semibold text-accent-foreground"
+                    disabled={!canLaunch}
+                    onClick={() => void launch()}
+                  >
+                    {dueWarning
+                      ? 'Launch without VPN'
+                      : sessionActive
+                        ? 'Launch and join'
+                        : 'Launch'}
+                  </Button>
+                )}
               </div>
             </>
           )}
@@ -759,11 +816,15 @@ function PassiveOption({
 // nothing that went wrong, so it is drawn without the rule. The canvas's state numbers label its
 // catalogue and are not shown.
 function RefusalCard({
-  refusal: { state, title, detail },
-  onShowPanel
+  refusal: { state, title, detail, settings },
+  onShowPanel,
+  onOpenSettings,
+  onReport
 }: {
   refusal: LaunchRefusal
   onShowPanel?: () => void
+  onOpenSettings: (section: SettingsSection) => void
+  onReport?: () => void
 }) {
   return (
     <div
@@ -774,9 +835,29 @@ function RefusalCard({
       )}
     >
       <div className="min-w-0 flex-1">
-        <div className="font-semibold text-text-primary">{title}</div>
+        <div className="flex items-baseline gap-2">
+          <span className="min-w-0 flex-1 font-semibold text-text-primary">{title}</span>
+          {onReport && (
+            <Button
+              variant="link"
+              className="h-auto shrink-0 whitespace-nowrap px-0 text-[11px] underline"
+              onClick={onReport}
+            >
+              Report this
+            </Button>
+          )}
+        </div>
         {detail && <div className="text-text-muted">{detail}</div>}
       </div>
+      {settings && (
+        <Button
+          variant="outline"
+          className="shrink-0 whitespace-nowrap"
+          onClick={() => onOpenSettings(settings)}
+        >
+          Open Settings
+        </Button>
+      )}
       {onShowPanel && (
         <Button variant="outline" onClick={onShowPanel}>
           Show panel

@@ -8,7 +8,8 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => vi.fn()
+  useNavigate: () => vi.fn(),
+  useMatchRoute: () => () => false
 }))
 
 import { OperatorConfig } from '@renderer/components/settings/OperatorConfig'

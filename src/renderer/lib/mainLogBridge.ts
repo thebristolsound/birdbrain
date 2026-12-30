@@ -35,7 +35,9 @@ const SEEN_LIMIT = 200
 // `failed` event when a window is open, and a job whose progress could not be
 // recorded or shown goes on and ends as it would have. A failed Staging Pool
 // upload already shows through its mutation, which names the file and the reason. A window
-// that stopped responding is recorded for a bug report and leaves the operator no action.
+// that stopped responding is recorded for a bug report and leaves the operator no action. A failed
+// launch already shows as a card in the start dialog, with Report this on it, and the Personas
+// section names each browser profile a cookie import could not fill, with the reason.
 const LOG_ONLY: ReadonlySet<LogCode> = new Set<LogCode>([
   'app.window_unresponsive',
   'app.window_call_stack',
@@ -49,7 +51,8 @@ const LOG_ONLY: ReadonlySet<LogCode> = new Set<LogCode>([
   'exhibits.thumbnail_unconfirmed_id',
   'backgroundRenderer.job_failed',
   'backgroundRenderer.job_phase_failed',
-  'backgroundRenderer.job_view_failed'
+  'backgroundRenderer.job_view_failed',
+  'launchedBrowser.launch_failed'
 ])
 
 export function subscribeToMainLog(): () => void {

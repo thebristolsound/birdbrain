@@ -100,6 +100,12 @@ afterEach(() => {
 })
 
 describe('extension options page', () => {
+  it('shows the shipped Birdbrain icon, as the popup does', async () => {
+    await renderPage()
+
+    expect(document.querySelector('img')?.getAttribute('src')).toBe('/icons/icon-48.png')
+  })
+
   it('asks the server to skip the case list it never shows', async () => {
     await renderPage()
 

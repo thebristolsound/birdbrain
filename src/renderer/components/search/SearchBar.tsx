@@ -82,8 +82,17 @@ export function SearchBar({ caseId }: SearchBarProps) {
     const onPress = (e: PointerEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
     }
+    // A press in a stored page sends no pointerdown here. The window loses focus to its <webview>,
+    // and when it loses focus to another app the results stay.
+    const onWindowBlur = () => {
+      if (document.activeElement?.tagName === 'WEBVIEW') setOpen(false)
+    }
     window.addEventListener('pointerdown', onPress, true)
-    return () => window.removeEventListener('pointerdown', onPress, true)
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      window.removeEventListener('pointerdown', onPress, true)
+      window.removeEventListener('blur', onWindowBlur)
+    }
   }, [])
 
   useEffect(() => {
@@ -158,7 +167,8 @@ export function SearchBar({ caseId }: SearchBarProps) {
     <div
       ref={rootRef}
       data-testid="global-search"
-      // Focus that goes to no other element, such as when the window loses it, keeps them open.
+      // Focus that goes to no element in this document is not a move away: a press on a heading in
+      // the results, or the window losing focus (see onWindowBlur).
       onBlur={(e) => {
         if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false)
       }}

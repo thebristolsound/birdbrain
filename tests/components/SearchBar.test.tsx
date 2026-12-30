@@ -375,6 +375,24 @@ describe('the top-bar search', () => {
     expect(panel()).toBeTruthy()
   })
 
+  // Electron gives the host window no pointerdown for a press in a <webview>, and a blur of the
+  // window with the <webview> as its active element.
+  it('closes on a press in a stored page, and not when the window loses focus', () => {
+    renderBar()
+    act(() => field().focus())
+    type('kestrel')
+    fireEvent.blur(window)
+    expect(panel()).toBeTruthy()
+
+    const active = vi
+      .spyOn(document, 'activeElement', 'get')
+      .mockReturnValue(document.createElement('webview'))
+    fireEvent.blur(window)
+    active.mockRestore()
+    expect(panel()).toBeNull()
+    expect(field().value).toBe('kestrel')
+  })
+
   it('opens again on Ctrl+F when the caret never left the field', () => {
     renderBar()
     act(() => field().focus())

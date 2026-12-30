@@ -87,8 +87,17 @@ describe('recordDerivations (#1190)', () => {
   const caseDir = (): string => join(storageRoot, caseId)
   const manifest = (): string => readFileSync(join(caseDir(), 'manifest.jsonl'), 'utf-8')
   const inFolder = (): string[] => readdirSync(folder).sort()
-  const record = (outputs: DerivedOutput[], contentHash = sha256(FILE)) =>
-    recordDerivations(caseId, { exhibitId, contentHash }, outputs)
+  const record = async (outputs: DerivedOutput[], contentHash = sha256(FILE)) =>
+    (await recordDerivations(caseId, [{ exhibitId, contentHash, outputs }]))[0]
+
+  async function commit(): Promise<string> {
+    const source = join(tempDir, 'a.bin')
+    writeFileSync(source, FILE)
+    const [pooled] = await uploadToStaging(caseId, [source])
+    const { outcomes } = await commitStagedFiles(caseId, [pooled.id])
+    if (outcomes[0].status !== 'committed') throw new Error('not committed')
+    return outcomes[0].exhibitId
+  }
 
   const refuseRow = (): unknown =>
     getDb().exec(
@@ -116,12 +125,7 @@ describe('recordDerivations (#1190)', () => {
     caseId = createCase({ name: 'Files' }).id
     ensureCaseDir(caseId)
     initManifest(caseDir())
-    const source = join(tempDir, 'a.bin')
-    writeFileSync(source, FILE)
-    const [pooled] = await uploadToStaging(caseId, [source])
-    const { outcomes } = await commitStagedFiles(caseId, [pooled.id])
-    if (outcomes[0].status !== 'committed') throw new Error('not committed')
-    exhibitId = outcomes[0].exhibitId
+    exhibitId = await commit()
     folder = dirname(join(storageRoot, getExhibit(exhibitId)!.path!))
   })
 
@@ -203,6 +207,30 @@ describe('recordDerivations (#1190)', () => {
       { derivation: 'one', status: 'not-recorded', reason: 'exhibit-unconfirmed' }
     ])
     expectUntouched(before)
+  })
+
+  it('answers for each of several Exhibits, and one refused does not stop the rest', async () => {
+    const [second, third] = [await commit(), await commit()]
+    const from = (id: string, contentHash = sha256(FILE)) => ({
+      exhibitId: id,
+      contentHash,
+      outputs: [output('one', `${id}_one.txt`)]
+    })
+    const recorded = [{ derivation: 'one', status: 'recorded' }]
+    expect(
+      await recordDerivations(caseId, [
+        from(exhibitId),
+        from(second, sha256(Buffer.from('other'))),
+        from(third)
+      ])
+    ).toEqual([
+      recorded,
+      [{ derivation: 'one', status: 'not-recorded', reason: 'exhibit-unconfirmed' }],
+      recorded
+    ])
+    const signed = readManifestSnapshot(caseDir()).entries.filter((e) => e.type === 'derivation')
+    expect(signed.map((e) => e.parentExhibitId)).toEqual([exhibitId, third])
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
   })
 
   it('records nothing without an operator name', async () => {

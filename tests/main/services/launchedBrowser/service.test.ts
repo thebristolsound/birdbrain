@@ -100,6 +100,8 @@ interface HarnessOptions {
   operatorName?: string
   browser?: FakeBrowserOptions
   launcher?: Omit<LauncherDeps, 'spawn'>
+  // Called when a launch fails, just before the service learns of it.
+  onLaunchFailed?: () => void
   egressChecks?: EgressCheckDeps
   saveVersion?: (executablePath: string, version: string) => void
   now?: () => number
@@ -135,11 +137,13 @@ function harness(options: HarnessOptions = {}) {
     launch: (request) => {
       const fake = fakeBrowser(browserOptions)
       fakes.push(fake)
-      return launchBrowser(request, {
+      const launching = launchBrowser(request, {
         spawn: fake.spawn,
         readCommandLine: fake.readCommandLine,
         ...launcher
       })
+      launching.catch(() => options.onLaunchFailed?.())
+      return launching
     },
     prepareEgress: (setting, label) =>
       prepareEgressChecks(setting, label, { connect: async () => {}, ...egressChecks }),
@@ -919,6 +923,24 @@ describe('the throwaway profiles of a Capture Session', () => {
     expect(sessionFolders()).toEqual([])
   })
 
+  it('removes the profile when the Capture Session ends while a relaunch on it fails', async () => {
+    const belowFloor = reportsVersion('Chrome/148.0.7778.97')
+    const h = harness({
+      browser: {
+        respond: (command) => (h.fakes.length === 2 ? belowFloor?.(command) : undefined)
+      },
+      // The first turn after the service has learned of the failure.
+      onLaunchFailed: () => queueMicrotask(() => h.session.stop())
+    })
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME)
+    await closeByHand(h)
+    const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_BELOW_FLOOR')
+    expect(profileOf(h, 1)).toBe(profileOf(h, 0))
+    expect(sessionFolders()).toEqual([])
+  })
+
   it('removes at once the profile a failed first launch made in a running Capture Session', async () => {
     const h = harness({ browser: { respond: reportsVersion('Chrome/148.0.7778.97') } })
     h.session.activateCase('case-1')
@@ -1553,6 +1575,22 @@ describe('quitting and a browser that will not close', () => {
       expect(sessionFolders()).toEqual([])
       expect(removeFailures(h)).toEqual([])
       expect(h.service.status()).toEqual({ state: 'none' })
+    })
+
+    it('does not hold the Active Case while the profile of a refused launch waits', async () => {
+      const h = harness({
+        ...lingers(),
+        browser: { respond: reportsVersion('Chrome/148.0.7778.97') },
+        profileRemoval: { pauseMs: 20 }
+      })
+      h.session.activateCase('case-1')
+      const launch = h.service.launch(CHROME).catch((err: unknown) => err)
+      await until(() => h.service.status().state === 'none')
+      expect(sessionFolders()).toHaveLength(1)
+      expect(h.session.activateCase('case-2')).toBe(true)
+      expect(codeOf(await launch)).toBe('BROWSER_BELOW_FLOOR')
+      expect(sessionFolders()).toEqual([])
+      expect(h.session.snapshot().activeCaseId).toBe('case-2')
     })
 
     it('goes after the Capture Session has ended', async () => {

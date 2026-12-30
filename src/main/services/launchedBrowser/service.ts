@@ -666,9 +666,12 @@ export function createLaunchedBrowserService(
         hooks: { ...guard.hooks, ...hooks, ...firstTab }
       })
     } catch (error) {
+      // The slot and the pin go first. The Operator does not wait for them, and a Capture Session
+      // that ends during the wait finds no launch on a kept profile, so it removes that profile.
+      const failure = failed(attempt, error)
       // Before the launch fails, so that a refused browser leaves no profile behind it.
       await discardUnkept(attempt)
-      throw failed(attempt, error)
+      throw failure
     }
     attempt.browser = launched
     running.add(attempt)

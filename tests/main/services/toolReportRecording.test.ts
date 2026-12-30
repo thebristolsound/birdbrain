@@ -20,7 +20,7 @@ import { cleanOrphans, findOrphans } from '@main/services/db/dbAdmin'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import { recordDerivations } from '@main/services/derivationRecorder'
-import { restoreDerivedFiles } from '@main/services/derivedFileRecovery'
+import { derivationsOf, restoreDerivedFiles } from '@main/services/derivedFileRecovery'
 import * as exhibitService from '@main/services/exhibits'
 import { generateReport } from '@main/services/export'
 import {
@@ -532,6 +532,14 @@ describe('recording a committed tool report (#2299)', () => {
       expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_unrecovered'])
       signReading(id)
       expect(restoreDerivedFiles(caseId, [row]).restored).toEqual(['attachments/list.json'])
+    })
+
+    it('passes over an entry that is malformed, and keeps the one beside it', async () => {
+      const id = await commit()
+      signReading(id)
+      const [entry] = entries('derivation')
+      const malformed = { ...entry, outputHash: undefined }
+      expect(derivationsOf([malformed, entry], id)).toEqual([entry])
     })
 
     it('puts back one row for two entries of one file, from the newest', async () => {

@@ -149,24 +149,26 @@ export interface IngestParams {
   // parse described below, which refuses an empty id or label.
   persona?: Pick<Persona, 'id' | 'label'>
   // The capture engine's inventory and Scroll-to-load record (schema 6), passed
-  // only by a background Recapture. The entry signs them as given and the row
-  // mirrors them. When any capture engine field is given, ingest parses the whole
-  // entry with the strict schema before signing it (strictCaptureEntry), so a
-  // shape the verifier would refuse, such as an `inventory` without a
-  // `screenshot`, fails the ingest and nothing is written.
+  // by the routes whose files a capture engine took: `background`, `launched`,
+  // `launched-passive` (which never scrolls, so it passes no record) and
+  // `companion`. The entry signs them as given and the row mirrors them. When any
+  // capture engine field is given, ingest parses the whole entry with the strict
+  // schema before signing it (strictCaptureEntry), so a shape the verifier would
+  // refuse, such as an `inventory` that marks the screenshot present when no
+  // `screenshot` is given, fails the ingest and nothing is written.
   inventory?: CaptureInventory
   scrollToLoad?: ScrollToLoadRecord
   // The Transaction Record's `.warc.gz` bytes and Bound TLS Details or why they
-  // are absent (schema 6), passed only by a background Recapture. The entry signs
-  // the record's hash and the row mirrors all three; the strict parse above
-  // refuses a hash the inventory does not mark present, and `boundTls` beside
-  // `boundTlsAbsent`.
+  // are absent (schema 6), passed by the same routes, except that `companion`
+  // passes only `boundTlsAbsent`. The entry signs the record's hash and the row
+  // mirrors all three; the strict parse above refuses a hash the inventory does
+  // not mark present, and `boundTls` beside `boundTlsAbsent`.
   transactionRecord?: Buffer
   boundTls?: BoundTls
   boundTlsAbsent?: BoundTlsAbsence
-  // The PDF's bytes (schema 6), passed only by a background Recapture. The entry
-  // signs its hash and the row mirrors it; the strict parse above refuses a hash
-  // the inventory does not mark present.
+  // The PDF's bytes (schema 6), passed by the same routes but `launched-passive`,
+  // which takes no PDF. The entry signs its hash and the row mirrors it; the strict
+  // parse above refuses a hash the inventory does not mark present.
   pdf?: Buffer
   // The id to store the Capture under, when the acquiring path already named it:
   // the Transaction Record's `warcinfo` carries the id. Otherwise ingest picks one.
@@ -413,9 +415,10 @@ export interface CaptureLifecycle {
   ) => Promise<AdmissionOutcome>
   // The companion route's checks before the Companion attaches to the tab (#2380; Companion
   // design, D5), so a refused Capture never shows the browser's debugging bar: the operator gate,
-  // the Case and the exclusion policy, with the event `admit` would emit, then for a click the
-  // manual dedup window. Passing a click starts the window, so ask once for each Capture. `admit`
-  // does not read the window. Null when the page may be attached to.
+  // the Case and the exclusion policy, then for a click the manual dedup window. A refusal emits
+  // its activity event, except one for the Case: that emits none, here or in `admit`, so the
+  // caller has to report it. Passing a click starts the window, so ask once for each Capture.
+  // `admit` does not read the window. Null when the page may be attached to.
   screenCompanion: (
     trigger: CompanionTrigger,
     caseId: string,

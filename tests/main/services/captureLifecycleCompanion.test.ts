@@ -130,7 +130,7 @@ describe('Capture Lifecycle: the companion route', () => {
     )
 
     it.each(['manual', 'attach'] as const)(
-      'refuses the %s route when the Case is not named, unknown or archived',
+      'refuses the %s route when the Case is not named, unknown or archived, with no event',
       (route) => {
         const archived = createCase({ name: 'Archived' })
         updateCase({ id: archived.id, archived: true })
@@ -143,6 +143,8 @@ describe('Capture Lifecycle: the companion route', () => {
           { kind: 'case_not_found' },
           { kind: 'case_archived' }
         ])
+        expect(events).toEqual([])
+        expectNothingStored()
       }
     )
 

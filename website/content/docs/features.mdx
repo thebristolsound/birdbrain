@@ -446,8 +446,9 @@ prove and what they do not.
   or was cancelled, and dismiss one that left no capture. A batch that was still waiting when
   Birdbrain closed is held, and sends nothing until you press **Resume**.
 - When a batch ends with failures, Birdbrain says so once, with **Show** to open the list. A ring and
-  the number of failures stay on the status control until you open it. A batch you cancelled whole,
-  or one with no failure, ends without a notice.
+  the number of failures stay on the status control until you open it. A batch with no
+  failure ends without a notice. So does a batch you cancelled whole, unless one of its pages fails
+  or is retried after the cancel.
 - The menu beside **Launch browser** holds **Paste URLs to capture…** and
   **Start Capture Session in Chrome**, which needs the extension connected and a case open.
 - While a Capture Session runs, a recording mark takes the place of **Launch browser**. For a

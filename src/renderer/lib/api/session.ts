@@ -12,12 +12,13 @@ export const sessionQueryOptions = () =>
     queryFn: () => birdbrain.session.snapshot()
   })
 
-// The Cases the Case screen opened whose push from main is still to come. Main pushes the session
-// state once for each activation, and a busy window can handle that push well after the reply, so
-// the reply does not end the wait.
+// The Case of each call made from its own screen whose push from main is still to come: the Case
+// screen's activation, and the capture menu's activation and Capture Session start. Main pushes the
+// session state once for each, and a busy window can handle that push well after the reply, so the
+// reply does not end the wait.
 const openedHere: string[] = []
 
-/** Whether a push naming this Case answers the Case screen opening it here. Takes one opening. */
+/** Whether a push naming this Case answers a call made from its own screen. Takes one call. */
 export function takeOpenedHere(caseId: string): boolean {
   const index = openedHere.indexOf(caseId)
   if (index === -1) return false
@@ -25,12 +26,15 @@ export function takeOpenedHere(caseId: string): boolean {
   return true
 }
 
-// Main pushes nothing for an activation it refuses. It answers one that a launched browser's pin
-// holds off with the Case it kept.
-async function openCaseHere(caseId: string): Promise<SessionStateEvent> {
+// Main pushes nothing for a call it refuses. It answers an activation that a launched browser's
+// pin holds off with the Case it kept, and a start with the Case that session records into.
+async function fromHere(
+  caseId: string,
+  call: () => Promise<SessionStateEvent>
+): Promise<SessionStateEvent> {
   openedHere.push(caseId)
   try {
-    const snapshot = await birdbrain.session.activateCase(caseId)
+    const snapshot = await call()
     if (snapshot.activeCaseId !== caseId) takeOpenedHere(caseId)
     return snapshot
   } catch (error) {
@@ -50,14 +54,15 @@ export function useSessionMutations() {
     onSuccess: write
   })
 
-  // The Case screen's own activation. `activateCase` is for a launch, whose push opens the Case.
+  // For a Case already on screen. `activateCase` is for a launch, whose push opens the Case.
   const openCase = useMutation({
-    mutationFn: openCaseHere,
+    mutationFn: (caseId: string) => fromHere(caseId, () => birdbrain.session.activateCase(caseId)),
     onSuccess: write
   })
 
+  // Main starts the session in its Active Case, so `caseId` is the one activated just before.
   const start = useMutation({
-    mutationFn: () => birdbrain.session.start(),
+    mutationFn: (caseId: string) => fromHere(caseId, () => birdbrain.session.start()),
     onSuccess: write
   })
 

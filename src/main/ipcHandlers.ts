@@ -118,7 +118,14 @@ export function registerIpcHandlers(deps: {
   registerHandlers(
     tagHandlers({ dialog, launchedBrowser, recaptureService, sessionDataPath, getUserDataPath })
   )
-  registerHandlers(selectorHandlers({ dialog, selectorLifecycle, sessionService }))
+  registerHandlers(
+    selectorHandlers({
+      dialog,
+      rememberRevealOnly: revealFiles.rememberRevealOnly,
+      selectorLifecycle,
+      sessionService
+    })
+  )
   registerHandlers(noteHandlers({ captureLifecycle }))
   registerHandlers(waybackHandlers())
   registerHandlers(recaptureHandlers({ recaptureService }))

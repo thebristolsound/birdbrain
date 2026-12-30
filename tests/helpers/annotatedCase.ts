@@ -62,7 +62,7 @@ export async function annotatedCase() {
   await initDatabase(':memory:')
   resetInstallationId()
   initInstallationId(tempDir)
-  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
   initSettings(tempDir)
   updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
   let caseId = createCase({ name: 'Annotated' }).id
@@ -378,7 +378,7 @@ export async function annotatedCase() {
       resetSigningKey()
       if (as) writeFileSync(join(other, 'installation-id'), as)
       initInstallationId(other)
-      initSigningKey(other, { confirmUnprotectedKey: () => true })
+      await initSigningKey(other, { confirmUnprotectedKey: () => true })
     }
     if (alone) {
       closeDatabase()

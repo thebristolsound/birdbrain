@@ -280,6 +280,42 @@ function assertChainInstallationId(installationId: string): string {
   return installationId
 }
 
+// Appends `text` to a chain file and fsyncs it, or cuts the file back to its
+// old size and throws. A disk that fills takes the part of a write that fits
+// and reports only its byte count, so the count is checked and the rest
+// written: half a line left in a chain breaks its verification and stops every
+// later append.
+function appendWholeOrNothing(path: string, text: string): void {
+  const bytes = Buffer.from(text, 'utf-8')
+  const fd = openSync(path, 'a')
+  let sizeBefore: number | undefined
+  try {
+    try {
+      sizeBefore = fstatSync(fd).size
+      let done = 0
+      while (done < bytes.length) {
+        const written = writeSync(fd, bytes, done)
+        if (written === 0) throw new Error('chain append: no bytes written')
+        done += written
+      }
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+  } catch (err) {
+    // By path, once the file is closed: Windows can refuse to shorten a file
+    // through a descriptor opened for appending.
+    if (sizeBefore !== undefined) {
+      try {
+        truncateSync(path, sizeBefore)
+      } catch {
+        // The write's own error is the one to report.
+      }
+    }
+    throw err
+  }
+}
+
 // Appends received lines to another member's chain file, byte-for-byte as
 // received and fsynced, the way `appendManifestEntry` appends to the local
 // chain. The caller (entryAcceptance.ts) has verified that the lines continue
@@ -290,16 +326,10 @@ export function appendMemberChainLines(
   lines: string[]
 ): void {
   if (lines.length === 0) return
-  const fd = openSync(
+  appendWholeOrNothing(
     join(caseDir, memberChainPath(assertChainInstallationId(installationId))),
-    'a'
+    lines.map((line) => line + '\n').join('')
   )
-  try {
-    writeSync(fd, lines.map((line) => line + '\n').join(''))
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
 }
 
 // Creates another member's chain file, empty, when none exists (#1810). A
@@ -1063,13 +1093,7 @@ export function appendManifestEntry(
   const fullEntry = { ...body, entryHash, signature }
   const line = JSON.stringify(fullEntry) + '\n'
 
-  const fd = openSync(path, 'a')
-  try {
-    writeSync(fd, line)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
+  appendWholeOrNothing(path, line)
 
   return { index: nextIndex, prevHash, entryHash, anchorBytes, line }
 }

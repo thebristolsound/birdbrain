@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -48,12 +48,14 @@ describe('selectorHandlers', () => {
         extensionLastSeen: 0
       }))
     }
+    const rememberRevealOnly = vi.fn()
     const handlers = selectorHandlers({
       dialog: { showSaveDialog },
+      rememberRevealOnly,
       selectorLifecycle,
       sessionService
     })
-    return { showSaveDialog, selectorLifecycle, sessionService, handlers }
+    return { showSaveDialog, rememberRevealOnly, selectorLifecycle, sessionService, handlers }
   }
 
   beforeEach(() => {
@@ -136,5 +138,44 @@ describe('selectorHandlers', () => {
       filters: [{ name: 'CSV', extensions: ['csv'] }]
     })
     expect(readFileSync(join(outDir, 'matches.csv'), 'utf-8')).toContain('Vessel ID')
+  })
+
+  describe('the permission to show a saved CSV in its folder', () => {
+    beforeEach(() => {
+      caseRepo.getCase.mockReturnValueOnce({ id: 'c1', name: 'Harbor Case' })
+      selectorRepo.getSelectorMatchesForExport.mockReturnValueOnce([])
+    })
+
+    it('is given to the chosen path, once the file is written', async () => {
+      const { rememberRevealOnly, handlers } = setup()
+      rememberRevealOnly.mockImplementationOnce((path: string) => {
+        expect(existsSync(path)).toBe(true)
+      })
+
+      await handlers['selectors:exportMatches'](caller, 'c1')
+
+      expect(rememberRevealOnly).toHaveBeenCalledExactlyOnceWith(join(outDir, 'matches.csv'))
+    })
+
+    it('is not given when the dialog is canceled', async () => {
+      const { showSaveDialog, rememberRevealOnly, handlers } = setup()
+      showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: join(outDir, 'no.csv') })
+
+      expect(await handlers['selectors:exportMatches'](caller, 'c1')).toEqual({ exported: false })
+
+      expect(rememberRevealOnly).not.toHaveBeenCalled()
+    })
+
+    it('is not given when the file cannot be written', async () => {
+      const { showSaveDialog, rememberRevealOnly, handlers } = setup()
+      showSaveDialog.mockResolvedValueOnce({
+        canceled: false,
+        filePath: join(outDir, 'no-such-folder', 'matches.csv')
+      })
+
+      await expect(handlers['selectors:exportMatches'](caller, 'c1')).rejects.toThrow('ENOENT')
+
+      expect(rememberRevealOnly).not.toHaveBeenCalled()
+    })
   })
 })

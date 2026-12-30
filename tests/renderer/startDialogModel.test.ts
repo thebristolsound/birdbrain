@@ -309,10 +309,12 @@ describe('the port mode tooltip', () => {
 })
 
 describe('refusalFor, the browser started', () => {
-  it("names the browser it closed when the port's listener was not that browser", () => {
-    const message = 'Google Chrome could not be confirmed on port 9333: the listener is process 7.'
+  it("does not say it closed the browser when the port's listener was not that browser", () => {
+    const message =
+      'Google Chrome could not be confirmed on port 9333: the listener named no browser process, ' +
+      'so Birdbrain stopped the launch.'
     expect(refusalFor(coded(message, 'BROWSER_PORT_NOT_OURS'), 'Google Chrome', DIRECT)).toEqual({
-      title: 'Birdbrain closed Google Chrome',
+      title: 'The launch failed',
       detail: message
     })
   })

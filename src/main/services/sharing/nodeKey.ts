@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto'
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'fs'
 import { join } from 'path'
+import type { OsKeyStore } from '@main/services/osKeyStore'
 
 // The transport's node key (#1809, the collaborative cases design's open
 // question 1). The node id a peer dials is the public half of this key, and
@@ -13,14 +14,6 @@ import { join } from 'path'
 export const NODE_KEY_FILENAME = 'sharing-node-key'
 export const NODE_KEY_BYTES = 32
 
-// Electron's safeStorage, or the part of it this module uses. Passed in, not
-// required here, so a test can stand in for the credential store.
-export interface KeyCipher {
-  isEncryptionAvailable(): boolean
-  encryptString(plain: string): Buffer
-  decryptString(encrypted: Buffer): string
-}
-
 // A key file that is present but cannot be turned back into a key. Never
 // replaced by a fresh key: that would change the node id behind every roster.
 export class NodeKeyUnreadableError extends Error {
@@ -30,16 +23,12 @@ export class NodeKeyUnreadableError extends Error {
   }
 }
 
-// Wrapped when the credential store takes it. A store that refuses leaves the
-// key unwrapped, as signingKey.ts does, and the next start tries again.
-function wrap(key: Buffer, cipher: KeyCipher | null): string {
+// Wrapped when the credential store can protect it. Otherwise the key is left
+// unwrapped, as signingKey.ts does, and the next start tries again.
+async function wrap(key: Buffer, keyStore: OsKeyStore | null): Promise<string> {
   const plain = key.toString('base64')
-  if (!cipher?.isEncryptionAvailable()) return plain
-  try {
-    return 'enc:' + cipher.encryptString(plain).toString('base64')
-  } catch {
-    return plain
-  }
+  const encrypted = (await keyStore?.encrypt(plain)) ?? null
+  return encrypted === null ? plain : 'enc:' + encrypted.toString('base64')
 }
 
 // Written whole under a temporary name, fsynced and renamed, so a crash
@@ -56,14 +45,14 @@ function writeKeyFile(path: string, text: string): void {
   renameSync(partial, path)
 }
 
-function unwrap(stored: string, cipher: KeyCipher | null, path: string): Buffer {
+async function unwrap(stored: string, keyStore: OsKeyStore | null, path: string): Promise<Buffer> {
   let plain = stored.trim()
   if (plain.startsWith('enc:')) {
-    if (!cipher?.isEncryptionAvailable()) {
+    if (keyStore === null) {
       throw new NodeKeyUnreadableError(path, 'the credential store that wrapped it is unavailable')
     }
     try {
-      plain = cipher.decryptString(Buffer.from(plain.slice(4), 'base64'))
+      plain = (await keyStore.decrypt(Buffer.from(plain.slice(4), 'base64'))).result
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
       throw new NodeKeyUnreadableError(path, `the credential store refused it (${reason})`)
@@ -79,18 +68,21 @@ function unwrap(stored: string, cipher: KeyCipher | null, path: string): Buffer 
 // The stored key, or a new one written first. Any 32 random bytes are an
 // ed25519 secret key, so the key is made here and not by the binding. A key
 // stored unwrapped is wrapped once a credential store is available.
-export function loadOrCreateNodeKey(userDataDir: string, cipher: KeyCipher | null): Uint8Array {
+export async function loadOrCreateNodeKey(
+  userDataDir: string,
+  keyStore: OsKeyStore | null
+): Promise<Uint8Array> {
   const path = join(userDataDir, NODE_KEY_FILENAME)
   if (existsSync(path)) {
     const stored = readFileSync(path, 'utf-8')
-    const key = unwrap(stored, cipher, path)
+    const key = await unwrap(stored, keyStore, path)
     if (!stored.startsWith('enc:')) {
-      const wrapped = wrap(key, cipher)
+      const wrapped = await wrap(key, keyStore)
       if (wrapped !== stored) writeKeyFile(path, wrapped)
     }
     return key
   }
   const key = randomBytes(NODE_KEY_BYTES)
-  writeKeyFile(path, wrap(key, cipher))
+  writeKeyFile(path, await wrap(key, keyStore))
   return key
 }

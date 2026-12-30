@@ -75,7 +75,7 @@ describe("another member's annotation rows beside this installation's", () => {
     await initDatabase(':memory:')
     resetInstallationId()
     initInstallationId(tempDir)
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
     caseId = createCase({ name: 'Member layers' }).id

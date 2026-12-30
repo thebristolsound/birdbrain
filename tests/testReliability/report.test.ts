@@ -42,14 +42,15 @@ describe('renderMarkdown', () => {
       },
       mutation: {
         candidates: 9,
-        selected: 6,
+        selected: 7,
         results: [
           mutant('survived'),
           mutant('killed'),
           mutant('timeout'),
           mutant('not-run'),
           mutant('skipped'),
-          mutant('no-tests')
+          mutant('no-tests'),
+          mutant('no-report')
         ],
         files: [
           { path: 'src/a.ts', outcome: 'probed', tests: [] },
@@ -67,7 +68,7 @@ describe('renderMarkdown', () => {
     expect(markdown).toContain('1 touched test(s) fail at HEAD and were not judged.')
     expect(markdown).toContain('| Test | Location |\n| --- | --- |\n| a \\| b works |')
     expect(markdown).toContain(
-      'Probed 6 of 9 mutation site(s) on the changed source lines: 1 survived, 2 caught, ' +
+      'Probed 7 of 9 mutation site(s) on the changed source lines: 1 survived, 2 caught, ' +
         '1 not run for time, 2 skipped.'
     )
     expect(markdown).toContain(
@@ -79,6 +80,10 @@ describe('renderMarkdown', () => {
       'Not probed, because their tests fail before any mutation: `src/c.ts`.'
     )
     expect(markdown).toContain('The time budget ran out before every selected mutant ran.')
+    expect(markdown).toContain('| no result, the test run ended without a report |')
+    expect(markdown).toContain(
+      '1 test run(s) ended without a report, so those mutants have no result.'
+    )
   })
 
   it('says when a probe was skipped, turned off, or found nothing to mutate', () => {
@@ -160,6 +165,62 @@ describe('renderMarkdown', () => {
 
   it('has no end-to-end section when no spec changed', () => {
     expect(renderMarkdown({ ...header, revert: null, mutation: null })).not.toContain('End-to-end')
+  })
+})
+
+describe('renderMarkdown for evidence-affecting files', () => {
+  const report = (gaps: unknown[]) =>
+    renderMarkdown({ ...header, revert: null, mutation: null, gaps })
+  const missed = {
+    path: 'src/a.ts',
+    sites: 28,
+    probed: 6,
+    ranges: [
+      [12, 20],
+      [88, 88]
+    ],
+    tests: ['tests/a.test.ts', 'tests/b.test.ts']
+  }
+
+  it('leads with the files, how much was probed, and a command for the rest', () => {
+    const markdown = report([missed])
+    expect(markdown.indexOf('not fully probed')).toBeLessThan(markdown.indexOf('### Revert probe'))
+    expect(markdown).toContain('| `src/a.ts` | 28 | 6 |')
+    expect(markdown).toContain(
+      '```bash\npnpm test:mutation --mutate ' +
+        "'src/a.ts:12-20,src/a.ts:88-88' --tests tests/a.test.ts,tests/b.test.ts\n```"
+    )
+    expect(markdown).not.toContain('TEST_FILES')
+    expect(markdown).not.toContain('has no edit')
+  })
+
+  it('prints one command for the files that share a set of tests', () => {
+    const markdown = report([
+      missed,
+      { ...missed, path: 'src/b.ts', ranges: [[5, 9]] },
+      { ...missed, path: 'src/c.ts', ranges: [[1, 2]], tests: ['tests/c.test.ts'] }
+    ])
+    expect(markdown.split('\n').filter((line: string) => line.startsWith('pnpm'))).toEqual([
+      "pnpm test:mutation --mutate 'src/a.ts:12-20,src/a.ts:88-88,src/b.ts:5-9' " +
+        '--tests tests/a.test.ts,tests/b.test.ts',
+      "pnpm test:mutation --mutate 'src/c.ts:1-2' --tests tests/c.test.ts"
+    ])
+  })
+
+  it('leaves a placeholder, and says so, when the branch touches no test of the file', () => {
+    const markdown = report([{ ...missed, tests: [] }])
+    expect(markdown).toContain('--tests TEST_FILES\n')
+    expect(markdown).toContain('Replace `TEST_FILES` with the tests that pin the file')
+  })
+
+  it('names a file no edit fits, without a command', () => {
+    const markdown = report([{ path: 'src/b.ts', sites: 0, probed: 0, ranges: [], tests: [] }])
+    expect(markdown).toContain('The probe has no edit for any changed line of: `src/b.ts`.')
+    expect(markdown).not.toContain('pnpm test:mutation')
+  })
+
+  it('says nothing when there is no gap', () => {
+    expect(report([])).not.toContain('Evidence-affecting')
   })
 })
 

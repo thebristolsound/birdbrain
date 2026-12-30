@@ -14,7 +14,9 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { loadIncludeList } from '../jev-lens/backstop.mjs'
 import { collectChanges, isClean } from './lib/changes.mjs'
+import { evidenceGaps } from './lib/gaps.mjs'
 import { createBudget, mutationProbe, revertProbe } from './lib/probes.mjs'
 import { renderAnnotations, renderJson, renderMarkdown } from './lib/report.mjs'
 import { createRunner } from './lib/vitest.mjs'
@@ -101,6 +103,7 @@ export const main = async (argv, deps = {}) => {
     runner = createRunner({ root, reportDir: join(root, '.cache/test-reliability/reports') }),
     onSignals = guardSignals,
     append = appendFileSync,
+    includeList = () => loadIncludeList(root),
     now = Date.now,
     stdout = console.log,
     stderr = console.error
@@ -114,6 +117,8 @@ export const main = async (argv, deps = {}) => {
     if (!isClean(git)) {
       throw new Error('the working tree has uncommitted changes; commit or set them aside first')
     }
+    // Read before the experiments, so a list that cannot be read stops the run at once.
+    const entries = options.mutate ? includeList() : []
     const changes = collectChanges({ git, base: options.base })
     const readBase = (path) => git(['show', `${changes.base}:${path}`])
     onSignals({ workspace, runner })
@@ -128,6 +133,9 @@ export const main = async (argv, deps = {}) => {
         ? await mutationProbe({ ...shared, maxMutants: options.maxMutants })
         : null
     }
+    result.gaps = result.mutation
+      ? evidenceGaps({ changes, mutation: result.mutation, entries })
+      : null
   } catch (error) {
     stderr(`test-reliability: ${error.message}`)
     return 2

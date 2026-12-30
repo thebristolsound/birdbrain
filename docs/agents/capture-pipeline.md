@@ -440,7 +440,8 @@ interface CaptureEvent {
 
 Events flow over the `CAPTURE_ACTIVITY` IPC channel through the preload bridge into the Zustand
 store, which keeps a ring buffer of the 50 most recent events (aggregate success/fail/skip
-counters accumulate independently). The top bar's status control (`StatusGroup`) reads the
+counters accumulate independently). A full buffer drops the rows of waiting background jobs first,
+so a large batch does not push out the rows the log shows. The top bar's status control (`StatusGroup`) reads the
 counters and the connection state, and its popover's **Capture log** button opens the
 `CaptureLog` component from `CaptureHealth.tsx`: the counters, connection and session state, the
 last error, the activity list, and the two self-test buttons. The list leaves out a background job

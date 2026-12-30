@@ -788,6 +788,21 @@ describe('appStore', () => {
         )
       })
 
+      // The capture log shows no waiting job, so a large Batch would otherwise empty it (#2124).
+      it('drops waiting jobs before anything else, so a large Batch leaves the earlier rows', () => {
+        for (let i = 0; i < 5; i++) {
+          add({ type: 'stored', source: 'auto', url: `${url}/${i}`, timestamp: '' })
+        }
+        add(jobEvent('job-a', 'failed'))
+        const earlier = useAppStore.getState().captureEvents
+        for (let i = 0; i < 60; i++) add(jobEvent(`job-b${i}`, 'queued'))
+
+        const events = useAppStore.getState().captureEvents
+        expect(events).toHaveLength(50)
+        expect(events[0].jobId).toBe('job-b59')
+        expect(events.filter(({ type }) => type !== 'queued')).toEqual(earlier)
+      })
+
       it('drops the oldest running rows once the feed holds nothing else', () => {
         for (let i = 0; i < 55; i++) {
           add({ ...jobEvent(`job-${i}`, 'received'), url: `https://example.com/${i}` })

@@ -34,6 +34,11 @@ import {
   DeletedCapturesNotice,
   type DeletedCapturesState
 } from '@renderer/components/export/DeletedCapturesNotice'
+import {
+  ArchiveEncryption,
+  passphraseProblem,
+  type ArchivePassphrase
+} from '@renderer/components/export/ArchiveEncryption'
 import { AnnotationChoices, PagesLeftOut } from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
 import { formatBytes } from '@renderer/components/data/dataTableModel'
@@ -315,6 +320,16 @@ export function ExportDialog({
   // Those agreed to before, kept for an export that stops again at others.
   const [accepted, setAccepted] = useState<UndrawnAgreement[]>([])
   const [archiveRun, setArchiveRun] = useState(false)
+  // The passphrase to encrypt a Case Archive with, or null for one that is not encrypted. It is
+  // kept here for another try, and goes when it is switched off or the dialog closes.
+  const [passphrase, setPassphrase] = useState<ArchivePassphrase | null>(null)
+  // What is wrong with it is said from the first press of Export on, and not while it is typed.
+  const [passphraseChecked, setPassphraseChecked] = useState(false)
+  const passphraseProblemId = useId()
+  const passphraseFields = {
+    first: useRef<HTMLInputElement>(null),
+    second: useRef<HTMLInputElement>(null)
+  }
   const [purposeOrAuthority, setPurposeOrAuthority] = useState('')
   const [showChecklist, setShowChecklist] = useState(false)
   const [progress, setProgress] = useState({ step: 'Preparing export…', percent: 0 })
@@ -434,6 +449,8 @@ export function ExportDialog({
     ? archive.archiveError
     : ((filesChosen ? saveMatches : generate).error?.message ?? '')
   const exportError = failure ? `Error: ${failure}` : ''
+  const shownPassphraseProblem =
+    archiveChosen && passphrase && passphraseChecked ? passphraseProblem(passphrase) : null
 
   useEffect(() => {
     const unsubscribe = window.birdbrain.onExportProgress((event) => {
@@ -443,10 +460,16 @@ export function ExportDialog({
   }, [caseId])
 
   const handleArchiveExport = () => {
+    const problem = passphrase && passphraseProblem(passphrase)
+    if (problem) {
+      setPassphraseChecked(true)
+      passphraseFields[problem.field].current?.focus()
+      return
+    }
     setArchiveRun(true)
     // The completion notice and a failure are the Case's to raise and to keep. This only
     // decides what the dialog does next, if it is still open.
-    void archive.startArchive().then((outcome) => {
+    void archive.startArchive(passphrase?.first).then((outcome) => {
       if (!mounted.current) return
       if (outcome !== 'written') {
         setArchiveRun(false)
@@ -726,7 +749,7 @@ export function ExportDialog({
                         />
                         <ChoiceText
                           label="Case Archive"
-                          fileType=".birdbrain"
+                          fileType={passphrase ? '.birdbrain.age' : '.birdbrain'}
                           description={
                             archiveUnavailable
                               ? 'For the whole Case only. Not available for a selection.'
@@ -736,6 +759,22 @@ export function ExportDialog({
                           dimmed={archiveUnavailable}
                         />
                       </label>
+                      {archiveChosen && (
+                        <ArchiveEncryption
+                          passphrase={passphrase}
+                          onChange={(next) => {
+                            setPassphrase(next)
+                            if (!next) setPassphraseChecked(false)
+                          }}
+                          problem={
+                            shownPassphraseProblem && {
+                              field: shownPassphraseProblem.field,
+                              messageId: passphraseProblemId
+                            }
+                          }
+                          fieldRefs={passphraseFields}
+                        />
+                      )}
                     </div>
                     {filesOffered && (
                       <>
@@ -944,11 +983,22 @@ export function ExportDialog({
                     verifies={selection.include.auditTrail}
                   />
                 )}
-                {/* Beside the button that retries it, so a failure is never scrolled out of view. */}
+                {/* A failure and a passphrase to correct are said beside the button that tries
+                    again, so neither is ever scrolled out of view. */}
                 {exportError && (
                   <p data-testid="export-error" className="mb-3 flex gap-2 text-sm text-danger-fg">
                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
                     <span className="min-w-0 break-words">{exportError}</span>
+                  </p>
+                )}
+                {shownPassphraseProblem && (
+                  <p
+                    id={passphraseProblemId}
+                    role="alert"
+                    className="mb-3 flex gap-2 text-sm text-danger-fg"
+                  >
+                    <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
+                    <span>{shownPassphraseProblem.message}</span>
                   </p>
                 )}
                 {filesChosen && saveBoxClosed && (

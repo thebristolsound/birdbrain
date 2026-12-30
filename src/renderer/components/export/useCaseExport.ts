@@ -37,7 +37,9 @@ export function useCaseExport(caseId: string) {
   const progress = useCaseExports((s) => s.pending[caseId])
   const archiveError = useCaseExports((s) => s.failed[caseId] ?? '')
 
-  async function startArchive(): Promise<ArchiveExportOutcome> {
+  // The passphrase encrypts the archive. It is not kept here with the Case, so only the dialog that
+  // asked for it can try again with it.
+  async function startArchive(passphrase?: string): Promise<ArchiveExportOutcome> {
     const id = caseId
     useCaseExports.setState((s) => ({
       pending: { ...s.pending, [id]: { step: 'Preparing archive…', percent: 0 } },
@@ -56,7 +58,7 @@ export function useCaseExport(caseId: string) {
     let written: ArchiveExportResult | null = null
     let failure: string | null = null
     try {
-      written = await exportArchive.mutateAsync(id)
+      written = await exportArchive.mutateAsync({ caseId: id, passphrase })
     } catch (err) {
       failure = messageOf(err)
     }

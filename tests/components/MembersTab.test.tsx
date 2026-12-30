@@ -159,7 +159,7 @@ describe('the Members tab whole-tab states', () => {
     expect(within(card).getByText('A Case Archive is a one-time copy, not a sync.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Export Case Archive…' }))
-    await waitFor(() => expect(bridge.exportArchive).toHaveBeenCalledWith(CASE_ID))
+    await waitFor(() => expect(bridge.exportArchive).toHaveBeenCalledWith(CASE_ID, undefined))
   })
 
   it('shows the network notice whenever the Egress is not Direct', async () => {

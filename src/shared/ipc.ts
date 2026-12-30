@@ -1453,7 +1453,7 @@ export interface IpcInvokeContract {
   // carries. Refuses any case that is not flagged `is_demo`, returning false.
   'cases:deleteDemo': { args: [id: string]; result: boolean }
   // With a passphrase, the file is the same archive encrypted in the age format (ADR-0071). An
-  // empty one is refused with code EMPTY_PASSPHRASE. No screen sends one yet (#418).
+  // empty one is refused with code EMPTY_PASSPHRASE.
   'cases:exportArchive': {
     args: [caseId: string, passphrase?: string]
     result: ArchiveExportResult

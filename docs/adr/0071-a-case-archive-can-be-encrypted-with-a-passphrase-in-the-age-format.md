@@ -37,9 +37,20 @@ through the `age-encryption` package at an exact version.**
    made the test file.
 6. **A lost passphrase cannot be recovered**, and the export dialog must say so.
 
-It lands in three steps, so that no release makes a file it cannot open: the encryption and an
+It landed in three steps, so that no release makes a file it cannot open: the encryption and an
 optional passphrase in the main process, then import, then the export dialog and the public pages.
-The first two steps are built. No screen exports with a passphrase yet.
+
+## How the dialog asks for the passphrase
+
+- **The Case Archive choice of the export dialog has a switch**, off at first. The passphrase is
+  typed twice, and nothing is exported until the two are the same.
+- **A weak passphrase is advised against, not refused.** The dialog asks for four or more random
+  words. Only an empty one stops the export.
+- **The dialog keeps the passphrase in memory** for another try, until the switch goes off or the
+  dialog closes. The request that carries it is dropped within about a second of the export's end or
+  of the dialog closing, whichever is later.
+- **The Members tab exports without a passphrase.** Where sharing is not available on the computer,
+  that tab has a button that exports a Case Archive with no dialog, so it has nowhere to ask for one.
 
 ## How an encrypted archive is imported
 

@@ -62,6 +62,12 @@ function clearSelection(): void {
   window.getSelection()?.removeAllRanges()
 }
 
+// Vitest copies jsdom's window onto its own global, the frames listed on it by number left out.
+const { jsdom } = globalThis as unknown as { jsdom: { window: Window } }
+function showFrame(index: number, get: () => unknown = () => jsdom.window[index]): void {
+  Object.defineProperty(window, index, { configurable: true, get })
+}
+
 async function flushTimers(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -137,6 +143,7 @@ beforeAll(async () => {
       y: 100,
       toJSON: () => ({})
     }) as DOMRect
+  for (const index of [0, 1, 2]) showFrame(index)
   // Before the import below: the bar registers its mouseup listener once, at import
   installTrustedInput()
   const attachShadow = Element.prototype.attachShadow
@@ -1203,6 +1210,27 @@ describe("the operator's selection stays out of the frames (#993)", () => {
 
       expect(duringFrame).toBe(0)
       expect(window.getSelection()!.toString()).toBe(PASSAGE)
+    })
+
+    it('puts a selection in an embedded frame back when the capture throws mid-frame', async () => {
+      const frame = document.body.appendChild(document.createElement('iframe'))
+      const inner = frame.contentDocument!
+      inner.body.innerHTML = '<p>Framed passage</p>'
+      inner.getSelection()!.selectAllChildren(inner.querySelector('p')!)
+      const boom = new Error('captureVisibleTab failed')
+      let duringFrame = -1
+
+      await expect(
+        bracket().withSuppression(1, async ({ collectFrames }) => {
+          await collectFrames(async () => {
+            duringFrame = inner.getSelection()!.rangeCount
+            throw boom
+          })
+        })
+      ).rejects.toBe(boom)
+
+      expect(duringFrame).toBe(0)
+      expect(inner.getSelection()!.toString()).toBe('Framed passage')
     })
   })
 
@@ -2305,6 +2333,534 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       } finally {
         warn.mockRestore()
       }
+    })
+  })
+
+  // An embedded frame keeps a selection of its own, which the page's does not report. jsdom has the
+  // frames and their selections, and paints none: the painted result was checked in Chromium.
+  describe('in an embedded frame (#2168)', () => {
+    const PASSAGE = 'Report abuse to evil@example.com immediately.'
+
+    function addFrame(parent: Document | ShadowRoot, html: string): HTMLIFrameElement {
+      const doc = parent instanceof ShadowRoot ? parent.ownerDocument : parent
+      const frame = doc.createElement('iframe')
+      ;(parent instanceof ShadowRoot ? parent : doc.body).append(frame)
+      // The frame's own parser, so that its nodes have the frame's classes, as a loaded page's do.
+      frame.contentDocument!.body.innerHTML = html
+      return frame
+    }
+
+    function select(doc: Document, start = 0, end = 6): void {
+      const text = doc.querySelector('p')!.firstChild!
+      doc.getSelection()!.setBaseAndExtent(text, start, text, end)
+    }
+
+    function selected(doc: Document): string {
+      return doc.getSelection()!.toString()
+    }
+
+    const otherSites: number[] = []
+
+    // The frame's window as the page sees it when the frame holds another site's document.
+    function makeOtherSite(index: number, frames: Record<number, Window> = {}): void {
+      const other = {
+        ...frames,
+        length: Object.keys(frames).length,
+        get document(): Document {
+          throw new DOMException('Blocked a frame from accessing', 'SecurityError')
+        }
+      }
+      showFrame(index, () => other)
+      otherSites.push(index)
+    }
+
+    function strip(): void {
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toEqual([{ ok: true }])
+    }
+
+    let warn: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn')
+    })
+
+    afterEach(() => {
+      for (const index of otherSites.splice(0)) showFrame(index)
+      expect(warn).not.toHaveBeenCalled()
+      warn.mockRestore()
+    })
+
+    it.each([
+      ['forward', 0, 6],
+      ['backward', 6, 0]
+    ])('takes a %s selection out of every frame shot and puts it back', (_way, start, end) => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc, start, end)
+
+      strip()
+      expect(doc.getSelection()!.rangeCount).toBe(0)
+      strip()
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      const { anchorOffset, focusOffset } = doc.getSelection()!
+      expect([selected(doc), anchorOffset, focusOffset]).toEqual(['Framed', start, end])
+    })
+
+    it('reaches a frame inside a frame', () => {
+      const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+      const inner = addFrame(outer, '<p>Nested passage</p>').contentDocument!
+      select(outer, 0, 5)
+      select(inner)
+
+      strip()
+      expect([selected(outer), selected(inner)]).toEqual(['', ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect([selected(outer), selected(inner)]).toEqual(['Outer', 'Nested'])
+    })
+
+    it("reaches a frame inside a closed web component, in the page or in a frame's page", () => {
+      const stub = chrome
+      const roots = new WeakMap<Element, ShadowRoot>()
+      const closedRootIn = (doc: Document): ShadowRoot => {
+        const host = doc.body.appendChild(doc.createElement('div'))
+        const root = host.attachShadow({ mode: 'closed' })
+        roots.set(host, root)
+        return root
+      }
+      vi.stubGlobal('chrome', {
+        ...chrome,
+        dom: { openOrClosedShadowRoot: (host: Element) => roots.get(host) ?? null }
+      })
+      try {
+        const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+        const docs = [document, outer].map((doc) => {
+          const root = closedRootIn(doc)
+          const frame = root.appendChild(doc.createElement('iframe'))
+          frame.contentDocument!.body.innerHTML = '<p>Shadow passage</p>'
+          return frame.contentDocument!
+        })
+        docs.forEach((doc) => select(doc))
+
+        strip()
+        expect(docs.map(selected)).toEqual(['', ''])
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(docs.map(selected)).toEqual(['Shadow', 'Shadow'])
+      } finally {
+        vi.stubGlobal('chrome', stub)
+      }
+    })
+
+    it("clears the page's selection and the frame's, and puts both back with the bar", async () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      selectParagraph()
+      await mouseUp()
+      expect(bar()).not.toBeNull()
+
+      strip()
+      expect([selected(document), selected(doc)]).toEqual(['', ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect([selected(document), selected(doc)]).toEqual([PASSAGE, 'Framed'])
+      expect(bar()).not.toBeNull()
+    })
+
+    it("clears the frame's selection while a text field in the page has the focus", () => {
+      setPageHtml('<input value="Hello wide world">')
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      const input = document.querySelector('input')!
+      input.focus()
+      input.setSelectionRange(2, 6)
+
+      strip()
+      expect([input.selectionStart, selected(doc)]).toEqual([6, ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect([input.selectionStart, input.selectionEnd, selected(doc)]).toEqual([2, 6, 'Framed'])
+    })
+
+    it("collapses a focused text field in the frame and puts the field's selection back", () => {
+      const doc = addFrame(document, '<textarea>Hello wide world</textarea>').contentDocument!
+      const field = doc.querySelector('textarea')!
+      field.focus()
+      field.setSelectionRange(2, 6, 'backward')
+
+      strip()
+      strip()
+      expect([field.selectionStart, field.selectionEnd]).toEqual([6, 6])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      const { selectionStart, selectionEnd, selectionDirection } = field
+      expect([selectionStart, selectionEnd, selectionDirection]).toEqual([2, 6, 'backward'])
+      expect(doc.activeElement).toBe(field)
+    })
+
+    it('keeps a selection made in the frame during the capture', () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+
+      strip()
+      select(doc, 7, 14)
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(selected(doc)).toBe('passage')
+    })
+
+    // Chromium takes the window away from a document whose frame has gone or shows another page.
+    // jsdom does not, so the test does.
+    it.each(['removed', 'sent to another page'])(
+      'puts nothing back in a frame that was %s during the capture, and goes on',
+      async (change) => {
+        const gone = addFrame(document, '<p>Framed passage</p>')
+        const old = gone.contentDocument!
+        const sibling = addFrame(document, '<p>Second passage</p>').contentDocument!
+        select(old)
+        select(sibling)
+        selectParagraph()
+        await mouseUp()
+
+        strip()
+        if (change === 'removed') gone.remove()
+        Object.defineProperty(old, 'defaultView', { value: null })
+        const set = vi.spyOn(old.getSelection()!, 'setBaseAndExtent')
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+        expect(set).not.toHaveBeenCalled()
+        expect(selected(sibling)).toBe('Second')
+        expect(bar()).not.toBeNull()
+      }
+    )
+
+    it('goes on past a frame whose selection cannot be put back', async () => {
+      const broken = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      const sibling = addFrame(document, '<p>Second passage</p>').contentDocument!
+      select(broken)
+      select(sibling)
+      selectParagraph()
+      await mouseUp()
+
+      strip()
+      vi.spyOn(broken.defaultView!, 'getSelection').mockImplementation(() => {
+        throw new Error('no selection here')
+      })
+      warn.mockImplementation(() => {})
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+      expect(warn.mock.calls).toEqual([
+        ['[Birdbrain] Could not put back the selection in a frame:', new Error('no selection here')]
+      ])
+      warn.mockClear()
+      expect(selected(sibling)).toBe('Second')
+      expect(bar()).not.toBeNull()
+    })
+
+    it('passes over a frame from another site, and reaches the frames beside and inside it', () => {
+      const other = addFrame(document, '<p>Other passage</p>').contentDocument!
+      const sibling = addFrame(document, '<p>Second passage</p>').contentDocument!
+      const inside = addFrame(other, '<p>Inside passage</p>')
+      makeOtherSite(0, { 0: inside.contentWindow! })
+      const docs = [other, sibling, inside.contentDocument!]
+      docs.forEach((doc) => select(doc))
+
+      strip()
+      expect(docs.map(selected)).toEqual(['Other ', '', ''])
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(docs.map(selected)).toEqual(['Other ', 'Second', 'Inside'])
+    })
+
+    // The background then runs the fallback strip. An error thrown in that one does not reach it.
+    it('reports a frame it can read and could not clear', () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      vi.spyOn(doc.getSelection()!, 'removeAllRanges').mockImplementation(() => {
+        throw new Error('not cleared')
+      })
+      expect(dispatch({ type: 'PREPARE_FOR_CAPTURE' })).toEqual([
+        { ok: false, failures: ['Error: not cleared'] }
+      ])
+    })
+
+    it('reaches a frame an object element holds inside a web component', () => {
+      const frame = addFrame(document, '<p>Framed passage</p>')
+      makeOtherSite(0)
+      const host = document.body.appendChild(document.createElement('div'))
+      const object = document.createElement('object')
+      Object.defineProperty(object, 'contentWindow', { value: frame.contentWindow })
+      host.attachShadow({ mode: 'open' }).append(object)
+      const doc = frame.contentDocument!
+      select(doc)
+
+      strip()
+      expect(selected(doc)).toBe('')
+      dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      expect(selected(doc)).toBe('Framed')
+
+      removeInjectedBirdbrainUi()
+      expect(selected(doc)).toBe('')
+    })
+
+    it("puts the frame's selection back when the page's own cannot be", () => {
+      const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+      select(doc)
+      selectParagraph()
+
+      strip()
+      const failure = new Error('not put back')
+      const set = vi.spyOn(window.getSelection()!, 'setBaseAndExtent').mockImplementation(() => {
+        throw failure
+      })
+      warn.mockImplementation(() => {})
+      try {
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      } finally {
+        set.mockRestore()
+      }
+
+      expect(warn.mock.calls).toEqual([
+        ['[Birdbrain] Suppression release listener failed:', failure]
+      ])
+      warn.mockClear()
+      expect(selected(doc)).toBe('Framed')
+    })
+
+    // A form answers with its own controls for the names they carry, so a page can put anything
+    // where the walk looks for a shadow root. jsdom's forms do not, so the test does.
+    describe.each([1, 2])('with a form that has %i controls named "shadowRoot"', (count) => {
+      it.each(['the page', 'a frame'])('still clears %s and puts it back', (where) => {
+        const frame = addFrame(document, '<p>Framed passage</p>').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        const form = doc.body.appendChild(doc.createElement('form'))
+        form.innerHTML = '<input name="shadowRoot">'.repeat(count)
+        const { elements } = form
+        Object.defineProperty(form, 'shadowRoot', {
+          value: count === 1 ? elements[0] : elements.namedItem('shadowRoot')
+        })
+        expect(form.shadowRoot).not.toBeNull()
+        select(document)
+        select(frame)
+
+        strip()
+        expect([selected(document), selected(frame)]).toEqual(['', ''])
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect([selected(document), selected(frame)]).toEqual(['Report', 'Framed'])
+
+        removeInjectedBirdbrainUi()
+        expect([selected(document), selected(frame)]).toEqual(['', ''])
+      })
+    })
+
+    // The same for the climb from a selection to the elements around it, which would not end.
+    describe('with a form that has a control named "parentNode"', () => {
+      function formIn(doc: Document, html: string): HTMLFormElement {
+        const form = doc.body.appendChild(doc.createElement('form'))
+        form.innerHTML = `<input name="parentNode">${html}`
+        let reads = 0
+        Object.defineProperty(form, 'parentNode', {
+          get: () => {
+            if (++reads > 9) throw new Error('climbs in a circle')
+            return form.querySelector('input')
+          }
+        })
+        return form
+      }
+
+      it.each(['the page', 'a frame'])('empties a read-only control in it, in %s', (where) => {
+        const frame = addFrame(document, '').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        const form = formIn(doc, '<input readonly value="Hello">')
+        const selection = doc.getSelection()!
+        selection.collapse(form, 1)
+        const toString = vi.spyOn(selection, 'toString').mockReturnValue('Hello')
+        try {
+          strip()
+        } finally {
+          toString.mockRestore()
+        }
+        expect(selection.rangeCount).toBe(0)
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+      })
+
+      it.each(['the page', 'a frame'])('puts back editable text in it, in %s', (where) => {
+        const frame = addFrame(document, '').contentDocument!
+        const doc = where === 'the page' ? document : frame
+        doc.body.replaceChildren()
+        const form = formIn(doc, '<p>Draft reply</p>')
+        for (const element of [form, ...form.children]) {
+          Object.defineProperty(element, 'isContentEditable', { value: true })
+        }
+        const focused = vi.spyOn(doc, 'activeElement', 'get').mockReturnValue(form)
+        select(doc, 0, 5)
+        try {
+          strip()
+          expect(selected(doc)).toBe('')
+          dispatch({ type: 'RELEASE_CAPTURE_UI' })
+          expect(selected(doc)).toBe('Draft')
+        } finally {
+          focused.mockRestore()
+        }
+      })
+    })
+
+    // The document reports a selection in a control as a point before it, as the tests of the
+    // page's own controls above state. These stand in the calls the strip makes on it.
+    describe('in a control', () => {
+      function selectIn(control: HTMLInputElement, at: Element, anchor: number, focus: number) {
+        const selection = control.ownerDocument.getSelection()!
+        const inner = { anchor, focus }
+        const parent = at.parentNode!
+        selection.collapse(parent, Array.from(parent.childNodes).indexOf(at))
+        Object.defineProperties(selection, {
+          direction: { get: () => (inner.anchor <= inner.focus ? 'forward' : 'backward') },
+          toString: {
+            value: () =>
+              control.value.slice(
+                Math.min(inner.anchor, inner.focus),
+                Math.max(inner.anchor, inner.focus)
+              )
+          },
+          modify: {
+            value: (alter: string, direction: string) => {
+              const { anchor: a, focus: f } = inner
+              if (alter === 'extend') inner.focus += direction === 'forward' ? 1 : -1
+              else inner.anchor = inner.focus = Math[direction === 'forward' ? 'max' : 'min'](a, f)
+            }
+          }
+        })
+        return inner
+      }
+
+      it.each([
+        ['', 0, 7],
+        ['', 7, 0],
+        [' of a web component', 0, 7]
+      ])('collapses a focused email input%s and selects again, %i to %i', (where, from, to) => {
+        const doc = addFrame(document, '<div></div>').contentDocument!
+        const holder = doc.querySelector('div')!
+        const input = doc.createElement('input')
+        input.type = 'email'
+        input.value = 'someone@example.com'
+        if (where) holder.attachShadow({ mode: 'open' }).append(input)
+        else holder.replaceWith(input)
+        input.focus()
+        const inner = selectIn(input, where ? holder : input, from, to)
+
+        strip()
+        strip()
+        expect(inner).toEqual({ anchor: from, focus: from })
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(inner).toEqual({ anchor: from, focus: to })
+        expect(doc.activeElement).toBe(where ? holder : input)
+      })
+
+      it("empties a disabled one for good, whatever has the page's focus", () => {
+        setPageHtml(`${PAGE_HTML}<button>Search</button>`)
+        const doc = addFrame(document, '<input disabled value="Hello">').contentDocument!
+        const input = doc.querySelector('input')!
+        selectIn(input, input, 1, 4)
+        document.querySelector('button')!.focus()
+        expect(doc.activeElement).toBe(doc.body)
+
+        strip()
+        expect(doc.getSelection()!.rangeCount).toBe(0)
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(doc.getSelection()!.rangeCount).toBe(0)
+      })
+    })
+
+    // Chromium moves the focus into an editable area a script selects in only when the frame has
+    // the focus. The frame's own focused element is its body in all of these tests.
+    describe('in an editable area the operator has left', () => {
+      function editorIn(doc: Document): void {
+        const editor = doc.querySelector('p')!
+        Object.defineProperty(editor, 'isContentEditable', { value: true })
+        select(doc)
+        expect(doc.activeElement).toBe(doc.body)
+      }
+
+      it('puts the selection back when the focus is outside the frame', () => {
+        const doc = addFrame(document, '<p>Framed passage</p>').contentDocument!
+        editorIn(doc)
+        expect(document.activeElement).toBe(document.body)
+
+        strip()
+        expect(selected(doc)).toBe('')
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(selected(doc)).toBe('Framed')
+      })
+
+      it('leaves the area without a selection when the focus is in the frame', () => {
+        const outer = addFrame(document, '<p>Outer passage</p>')
+        const inner = addFrame(outer.contentDocument!, '<p>Framed passage</p>')
+        const doc = inner.contentDocument!
+        editorIn(doc)
+        outer.focus()
+        inner.focus()
+        expect(document.activeElement).toBe(outer)
+        expect(outer.contentDocument!.activeElement).toBe(inner)
+
+        strip()
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(selected(doc)).toBe('')
+      })
+
+      it('puts the selection back when the focus is outside the frame around the frame', () => {
+        const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+        const inner = addFrame(outer, '<p>Framed passage</p>')
+        const doc = inner.contentDocument!
+        editorIn(doc)
+        inner.focus()
+        expect(outer.activeElement).toBe(inner)
+        // jsdom would take the focus out of the outer frame's document too; Chromium does not.
+        const active = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(document.body)
+        try {
+          strip()
+          dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        } finally {
+          active.mockRestore()
+        }
+        expect(selected(doc)).toBe('Framed')
+      })
+
+      // As in design mode, where the frame's body is what has the focus.
+      it('puts the selection back in a focused frame that can be edited as a whole', () => {
+        const frame = addFrame(document, '<p>Framed passage</p>')
+        const doc = frame.contentDocument!
+        for (const element of [doc.documentElement, doc.body]) {
+          Object.defineProperty(element, 'isContentEditable', { value: true })
+        }
+        editorIn(doc)
+        frame.focus()
+        expect(document.activeElement).toBe(frame)
+
+        strip()
+        dispatch({ type: 'RELEASE_CAPTURE_UI' })
+        expect(selected(doc)).toBe('Framed')
+      })
+    })
+
+    it("is emptied by the fallback strip, which passes over another site's frame only", () => {
+      const other = addFrame(document, '<p>Other passage</p>').contentDocument!
+      const inside = addFrame(other, '<p>Inside passage</p>')
+      const outer = addFrame(document, '<p>Outer passage</p>').contentDocument!
+      const inner = addFrame(outer, '<p>Nested passage</p>').contentDocument!
+      makeOtherSite(0, { 0: inside.contentWindow! })
+      const [open, closed] = (['open', 'closed'] as const).map((mode) => {
+        const host = document.body.appendChild(document.createElement('div'))
+        return addFrame(host.attachShadow({ mode }), '<p>Shadow passage</p>').contentDocument!
+      })
+      const docs = [document, other, inside.contentDocument!, outer, inner, open, closed]
+      docs.forEach((doc) => select(doc))
+
+      const runtimeOnly = chrome
+      vi.stubGlobal('chrome', {
+        ...chrome,
+        dom: { openOrClosedShadowRoot: (element: HTMLElement) => shadowRoots.get(element) ?? null }
+      })
+      try {
+        removeInjectedBirdbrainUi()
+      } finally {
+        vi.stubGlobal('chrome', runtimeOnly)
+      }
+      expect(docs.map((doc) => doc.getSelection()!.rangeCount)).toEqual([0, 1, 0, 0, 0, 0, 0])
     })
   })
 })

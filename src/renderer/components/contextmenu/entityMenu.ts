@@ -50,8 +50,9 @@ import { WAYBACK_LINK_DISCLOSURE_HINT } from '@renderer/components/captures/wayb
  * decides the labels, the order, the separators and which items exist at all.
  *
  * Actions invoke the app's real operations. #1542 adds the approved tag,
- * snapshot and event menus; unsupported generic export destinations stay
- * outside this registry under the separately recorded #830 ruling.
+ * snapshot and event menus. The Evidence Package a Tag or a Selector exports is
+ * the selection export over its Captures; a Capture gets no export of its own,
+ * by ruling W17 on #830.
  */
 
 export interface MenuAction {
@@ -161,7 +162,7 @@ export interface SelectorMenuTarget {
   selectorId: string
   label: string
   enabled: boolean
-  /** Undefined when the match counts were not read, which leaves the export enabled. */
+  /** Undefined when the match counts were not read, which leaves both exports enabled. */
   matchCount: number | undefined
   actions: {
     editPattern: () => void
@@ -169,6 +170,7 @@ export interface SelectorMenuTarget {
     duplicate: () => void
     showMatches: () => void
     copyPattern: () => void
+    exportCaptures: () => void
     exportMatches: () => void
     remove: () => void
   }
@@ -355,10 +357,10 @@ function captureNoun(n: number): string {
  * the bar offers.
  *
  * Absent from the mock's thirteen, each because the app has no route to
- * accelerate: Rename (captures are not renameable), Create selector from…, and
- * Export… (per-entity evidence export is #830 and has not landed; a selection
- * still exports from the bar, through the same dialog #830 will reach for one
- * row).
+ * accelerate: Rename (captures are not renameable) and Create selector from….
+ * Export… is absent for another reason. The selection bar already exports a
+ * selection of one, and ruling W17 on #830 dropped a second route to the same
+ * package.
  */
 export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
   const { actions, targetIds, inSelection, isFavorite, allFavorite, tags, tagsUnread } = target
@@ -570,9 +572,9 @@ export function noteMenuEntries(target: NoteMenuTarget): MenuEntry[] {
  * maintainer ruled on 2026-09-23 that it stays there (#1549). Duplicate opens
  * the add row pre-filled rather than writing a copy, because an identical
  * selector is exactly what that row refuses; the ellipsis says so. Copy
- * pattern's keyboard route is the focused row's copy chord. Export here is the
- * selector-match CSV the detail rail already writes, not the evidence package
- * of #830.
+ * pattern's keyboard route is the focused row's copy chord. Export… holds two
+ * different things (#830): an Evidence Package of the matched Captures, and the
+ * selector-match CSV the detail rail also writes, which is not evidence.
  */
 export function selectorMenuEntries(target: SelectorMenuTarget): MenuEntry[] {
   const { actions, enabled, matchCount } = target
@@ -615,13 +617,28 @@ export function selectorMenuEntries(target: SelectorMenuTarget): MenuEntry[] {
     },
     {
       id: 'selector-export',
-      label: 'Export matches to CSV',
+      label: 'Export…',
       icon: ExportIcon,
-      // The CSV joins selector_matches to captures, so a selector that has
-      // matched nothing would write a file with no rows in it. The rail's
-      // button is disabled on the same condition.
-      disabled: matchCount === 0,
-      run: actions.exportMatches
+      drill: true,
+      emptyLabel: 'No export destinations',
+      // A selector that has matched nothing has no Capture to package and no
+      // row to write. The rail's CSV button is disabled on the same condition.
+      items: [
+        {
+          id: 'selector-export-evidence',
+          label: 'Evidence Package…',
+          icon: ExportIcon,
+          disabled: matchCount === 0,
+          run: actions.exportCaptures
+        },
+        {
+          id: 'selector-export-csv',
+          label: 'Export matches to CSV',
+          icon: ExportIcon,
+          disabled: matchCount === 0,
+          run: actions.exportMatches
+        }
+      ]
     },
     {
       id: 'selector-delete',

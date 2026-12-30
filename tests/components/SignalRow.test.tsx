@@ -50,6 +50,7 @@ function renderRow(signal: Signal = selectorSignal, overrides: Record<string, un
     onShowMatches: vi.fn(),
     onDuplicate: vi.fn(),
     onCopyPattern: vi.fn(),
+    onExportCaptures: vi.fn(),
     onExportMatches: vi.fn(),
     onFilterCaptures: vi.fn(),
     onDuplicateTag: vi.fn(),
@@ -368,7 +369,7 @@ describe('SignalRow rendering', () => {
   })
 
   it('runs the selector actions the row cannot reach on its own', async () => {
-    const { onShowMatches, onExportMatches } = renderRow()
+    const { onShowMatches, onExportCaptures, onExportMatches } = renderRow()
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
     await screen.findByRole('menu')
 
@@ -378,7 +379,15 @@ describe('SignalRow rendering', () => {
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
     await screen.findByRole('menu')
     fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
+    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-csv'))
     expect(onExportMatches).toHaveBeenCalledOnce()
+    expect(onExportCaptures).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
+    await screen.findByRole('menu')
+    fireEvent.click(screen.getByTestId('context-menu-item-selector-export'))
+    fireEvent.click(screen.getByTestId('context-menu-item-selector-export-evidence'))
+    expect(onExportCaptures).toHaveBeenCalledOnce()
   })
 
   it('starts the inline rename from the menu, same as Enter does', async () => {
@@ -442,14 +451,15 @@ describe('SignalRow rendering', () => {
 
   // Ruling 3: the menu is an accelerator, so nothing may appear in it that the
   // app cannot reach another way. Backfill stays on the rail by the 2026-09-23
-  // ruling (#1549), and Export… is #830's per-entity export.
+  // ruling (#1549). Export… has inline routes: the rail's CSV button, and
+  // Filter in Captures, select all, Export for the Evidence Package (#830).
   it('offers no action the app has no inline route for', async () => {
     renderRow()
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
     await screen.findByRole('menu')
 
     expect(screen.queryByText('Backfill existing captures')).toBeNull()
-    expect(screen.queryByText('Export…')).toBeNull()
+    expect(screen.getByText('Export…')).toBeTruthy()
   })
 
   // #1549 added these two. Duplicate's inline route is the add row it fills;
@@ -484,7 +494,8 @@ describe('SignalRow with matches that were not read (#683)', () => {
     const { onExportMatches } = renderRow({ ...selectorSignal, count: undefined })
     fireEvent.contextMenu(screen.getByTestId('signal-row-s1'))
 
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Export matches/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Export matches/ }))
 
     await waitFor(() => expect(onExportMatches).toHaveBeenCalledOnce())
   })

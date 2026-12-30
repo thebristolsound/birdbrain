@@ -15,6 +15,7 @@
     // Bundled by scripts whose entry paths are computed at runtime.
     "scripts/demo-fixture/build.ts",
     "scripts/dev-seed/run.ts",
+    "scripts/engine-eval/build.ts",
     "scripts/retrieval-eval/{build,revisionCost}.ts",
     // Standalone developer commands and experiments.
     "scripts/{exploratory-harness,gen-linux-icons,package-smoke}.mjs",

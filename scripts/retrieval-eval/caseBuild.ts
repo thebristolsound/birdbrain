@@ -44,8 +44,9 @@ export async function openProfile(opts: {
   initStorage(join(dir, 'captures'))
 }
 
-function withoutTrailingSlash(url: string): string {
-  return url.replace(/\/$/, '')
+// A request carries no fragment, so a page at a hash route is served at the URL before it.
+function servedAt(url: string): string {
+  return url.replace(/#.*$/, '').replace(/\/$/, '')
 }
 
 function bufferStream(buf: Buffer): ReadableStream<Uint8Array> {
@@ -60,16 +61,18 @@ function bufferStream(buf: Buffer): ReadableStream<Uint8Array> {
 interface EvalPage {
   url: string
   html: string
+  /** The status the page is served and recorded with; 200 when absent. */
+  httpStatus?: number
 }
 
 /** Answers every https request in `partition` from `pages`, and any other URL with a 404. */
 function servePages(partition: string, pages: readonly EvalPage[]): void {
-  const htmlByUrl = new Map(pages.map((page) => [withoutTrailingSlash(page.url), page.html]))
+  const pageByUrl = new Map(pages.map((page) => [servedAt(page.url), page]))
   session.fromPartition(partition).protocol.handle('https', (request) => {
-    const html = htmlByUrl.get(withoutTrailingSlash(request.url))
-    if (html === undefined) return new Response('Not found', { status: 404 })
-    return new Response(html, {
-      status: 200,
+    const page = pageByUrl.get(servedAt(request.url))
+    if (page === undefined) return new Response('Not found', { status: 404 })
+    return new Response(page.html, {
+      status: page.httpStatus ?? 200,
       headers: { 'content-type': 'text/html; charset=utf-8' }
     })
   })
@@ -112,7 +115,7 @@ async function ingestPage(
       headers: { 'content-type': 'text/html; charset=utf-8' },
       browserVersion: process.versions.chrome,
       userAgent: rendered.userAgent,
-      httpStatus: 200,
+      httpStatus: page.httpStatus ?? 200,
       operatorId: getInstallationId(),
       operatorName,
       toolVersion: app.getVersion()

@@ -1,6 +1,6 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CreateCaseParams, SetAutoCapturePolicyParams, UpdateCaseParams } from '@shared/ipc'
-import type { ArchiveInspectReport } from '@shared/types'
+import type { ArchiveInspectReport, EncryptedArchive } from '@shared/types'
 import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
@@ -9,8 +9,17 @@ import { notify } from '@renderer/lib/notify'
 // Opens a file dialog and verifies the chosen archive without importing it;
 // null means the operator cancelled. Nothing is written, so there is nothing
 // to invalidate.
-export function inspectCaseArchive(): Promise<ArchiveInspectReport | null> {
+export function inspectCaseArchive(): Promise<ArchiveInspectReport | EncryptedArchive | null> {
   return birdbrain.cases.inspectArchive()
+}
+
+// Verifies an encrypted archive without importing it. A plain call and not a mutation, because
+// React Query keeps a mutation's variables, and one of them would be the passphrase.
+export function openEncryptedCaseArchive(
+  archivePath: string,
+  passphrase: string
+): Promise<ArchiveInspectReport> {
+  return birdbrain.cases.openEncryptedArchive(archivePath, passphrase)
 }
 
 export const casesQueryOptions = queryOptions({
@@ -156,9 +165,12 @@ export function useCasesMutations() {
   })
 
   const importArchive = useMutation({
-    mutationFn: (params: { archivePath: string; overrideTamper: boolean }) =>
-      birdbrain.cases.importArchive(params.archivePath, params.overrideTamper),
+    mutationFn: (params: { archivePath: string; overrideTamper: boolean; passphrase?: string }) =>
+      birdbrain.cases.importArchive(params.archivePath, params.overrideTamper, params.passphrase),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cases }),
+    // The variables can hold a passphrase, so they go when the import dialog does and not five
+    // minutes later.
+    gcTime: 0,
     meta: { action: 'import case archive' }
   })
 

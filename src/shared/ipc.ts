@@ -7,6 +7,7 @@ import type {
   AnnotationShape,
   AnnotationsBundle,
   ArchiveInspectReport,
+  EncryptedArchive,
   CaseWaybackRef,
   WaybackRef,
   BirdbrainSettings,
@@ -116,6 +117,7 @@ export const IPC_CHANNELS = {
   CASES_DELETE_DEMO: 'cases:deleteDemo',
   CASES_EXPORT_ARCHIVE: 'cases:exportArchive',
   CASES_INSPECT_ARCHIVE: 'cases:inspectArchive',
+  CASES_OPEN_ENCRYPTED_ARCHIVE: 'cases:openEncryptedArchive',
   CASES_IMPORT_ARCHIVE: 'cases:importArchive',
   CASES_RECENT_ACTIVITY: 'cases:recentActivity',
   CASES_GET_AUTO_CAPTURE_POLICY: 'cases:getAutoCapturePolicy',
@@ -1456,9 +1458,21 @@ export interface IpcInvokeContract {
     args: [caseId: string, passphrase?: string]
     result: ArchiveExportResult
   }
-  'cases:inspectArchive': { args: []; result: ArchiveInspectReport | null }
+  // Null when the file picker was cancelled. An encrypted archive is answered as that and nothing
+  // more, and `cases:openEncryptedArchive` then gives its report.
+  'cases:inspectArchive': { args: []; result: ArchiveInspectReport | EncryptedArchive | null }
+  // Refused with a code when the passphrase gives no archive: `passphrase-or-header`, where another
+  // try can help, and `contents`, `unsupported-lock` or `encrypted-again`, where none can. A file
+  // that decrypts to something this build cannot report on rejects with no code, and so does one
+  // that there is too little free memory to decrypt.
+  'cases:openEncryptedArchive': {
+    args: [archivePath: string, passphrase: string]
+    result: ArchiveInspectReport
+  }
+  // The passphrase is for an encrypted archive only. It decrypts the file again, so it is refused
+  // as `cases:openEncryptedArchive` is when the file no longer opens.
   'cases:importArchive': {
-    args: [archivePath: string, overrideTamper: boolean]
+    args: [archivePath: string, overrideTamper: boolean, passphrase?: string]
     result: { newCaseId: string }
   }
   'cases:recentActivity': { args: [limit?: number]; result: RecentActivityEvent[] }
@@ -1905,6 +1919,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 // with SHARING_ERROR_CODES (types.ts), which the sharing screens read with
 // their own sharingErrorCode.
 export const IPC_REFUSALS = {
+  'cases:openEncryptedArchive': ['passphrase-or-header'],
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED', 'PERSONA_BROWSER_OPEN'],
   'persona:delete': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'persona:clearKeptSignIn': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],

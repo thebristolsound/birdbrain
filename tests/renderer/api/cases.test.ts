@@ -1,6 +1,14 @@
+import { createElement, type ReactNode } from 'react'
 import { describe, it, expect, vi } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fakeBridge } from '../fakeBridge'
-import { inspectCaseArchive, recentActivityQueryOptions } from '@renderer/lib/api/cases'
+import {
+  inspectCaseArchive,
+  openEncryptedCaseArchive,
+  recentActivityQueryOptions,
+  useCasesMutations
+} from '@renderer/lib/api/cases'
 import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 
 describe('inspectCaseArchive', () => {
@@ -17,6 +25,41 @@ describe('inspectCaseArchive', () => {
     fakeBridge({ cases: { inspectArchive: vi.fn(async () => report) } })
 
     await expect(inspectCaseArchive()).resolves.toEqual(report)
+  })
+})
+
+describe('an encrypted Case Archive (#418)', () => {
+  const PASSPHRASE = '  brass anchor  tidal maple '
+
+  it('opens with the passphrase as it was typed', async () => {
+    const report = { archivePath: '/a.birdbrain.age' }
+    const openEncryptedArchive = vi.fn(async () => report)
+    fakeBridge({ cases: { openEncryptedArchive } })
+
+    await expect(openEncryptedCaseArchive('/a.birdbrain.age', PASSPHRASE)).resolves.toBe(report)
+    expect(openEncryptedArchive).toHaveBeenCalledExactlyOnceWith('/a.birdbrain.age', PASSPHRASE)
+  })
+
+  it('imports with the passphrase, which is not kept once the screen has gone', async () => {
+    const importArchive = vi.fn(async () => ({ newCaseId: 'case-2' }))
+    fakeBridge({ cases: { importArchive } })
+    const client = new QueryClient()
+    const { result, unmount } = renderHook(() => useCasesMutations().importArchive, {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children)
+    })
+
+    await act(() =>
+      result.current.mutateAsync({
+        archivePath: '/a.birdbrain.age',
+        overrideTamper: false,
+        passphrase: PASSPHRASE
+      })
+    )
+    expect(importArchive).toHaveBeenCalledExactlyOnceWith('/a.birdbrain.age', false, PASSPHRASE)
+
+    unmount()
+    await vi.waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]))
   })
 })
 

@@ -290,6 +290,7 @@ export const QUERY_DOMAINS = [
   'sharing',
   'staging',
   'tags',
+  'todos',
   'wayback',
   // queryClient's fallback when a key is empty.
   'unknown'

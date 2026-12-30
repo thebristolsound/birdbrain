@@ -207,6 +207,15 @@ export function unrecordedReason(result: ToolReportRecording): string | null {
   }
 }
 
+/** What the notice adds when the tool marked records as pages of similar names, or null. */
+export function similarNotice({ adapter, records }: ToolReportSuccess): string | null {
+  const count = records.filter(({ similar }) => similar).length
+  if (count === 0) return null
+  return count === 1
+    ? `${adapter.tool} marks 1 of these records as a page of similar names, not as an account.`
+    : `${adapter.tool} marks ${count.toLocaleString('en-US')} of these records as pages of similar names, not as accounts.`
+}
+
 export type RecordFilter = 'all' | 'new' | 'queued' | 'held' | 'no-address'
 
 export interface RecordRow {

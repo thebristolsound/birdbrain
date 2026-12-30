@@ -320,19 +320,22 @@ describe('recordRows', () => {
       site: 'harborboard.example',
       address: 'https://harborboard.example/members/quayside_dana',
       identifier: 'quayside_dana',
+      similar: false,
       line: 1
     },
     {
       site: 'ferrylog.example',
       address: 'https://FERRYLOG.example/u/quayside_dana/',
       identifier: 'quayside_dana',
+      similar: false,
       line: 2
     },
-    { site: 'pierchat.example', address: null, identifier: null, line: 3 },
+    { site: 'pierchat.example', address: null, identifier: null, similar: null, line: 3 },
     {
       site: 'ferrylog.example',
       address: 'https://ferrylog.example/u/quayside.dana',
       identifier: 'quayside.dana',
+      similar: false,
       line: 4
     }
   ]
@@ -432,7 +435,13 @@ describe('recordRows with an address that chooses its page after the hash sign',
   const ALICE = 'https://b.example/#/profile/alice'
   const rowsOf = (addresses: string[], captured: string[], waiting: string[] = []) =>
     recordRows(
-      addresses.map((address, i) => ({ site: 'b.example', address, identifier: null, line: i })),
+      addresses.map((address, i) => ({
+        site: 'b.example',
+        address,
+        identifier: null,
+        similar: null,
+        line: i
+      })),
       captured.map((url, i) => capture(`cap-${i}`, url, `2026-12-0${i + 1}T09:00:00Z`)),
       new Map(waiting.map((url, i) => [`j${i}`, url]))
     )

@@ -15,7 +15,7 @@ type Win = { birdbrain: BirdbrainAPI }
 const FIXTURES = join(__dirname, '../src/packages/tool-report/tests/fixtures')
 
 // SHA-256 of the list the Maigret fixture gives, the known answer of toolReportRecording.test.ts.
-const MAIGRET_LIST = '74701e12b363686f1fa803818c68da7ff27a2bc324c34763ce03d5af9ceb3ea2'
+const MAIGRET_LIST = '23554289e20ce083ad250cd30975c233a95dcad529a34d65c64cbc446909107d'
 
 const row = (page: Page, name: string) =>
   page.locator('[data-testid^="artifact-row-"]').filter({ hasText: name })

@@ -39,19 +39,22 @@ const RECORDS: ToolReportRecord[] = [
     site: 'harborboard.example',
     address: 'https://harborboard.example/members/quayside_dana',
     identifier: 'quayside_dana',
+    similar: false,
     line: 1
   },
   {
     site: 'ferrylog.example',
     address: 'https://FERRYLOG.example/u/quayside_dana/',
     identifier: 'quayside_dana',
+    similar: false,
     line: 2
   },
-  { site: 'pierchat.example', address: null, identifier: null, line: 3 },
+  { site: 'pierchat.example', address: null, identifier: null, similar: null, line: 3 },
   {
     site: 'tidepool.example',
     address: 'https://tidepool.example/@quayside.dana',
     identifier: 'quayside.dana',
+    similar: false,
     line: 4
   }
 ]
@@ -275,6 +278,28 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     expect(screen.getByTestId('tool-report-filter-new').textContent).toBe('Not in this Case 2')
     expect(screen.getByTestId('tool-report-filter-held').textContent).toBe('In this Case 1')
     expect(screen.getByTestId('tool-report-filter-no-address').textContent).toBe('No address 1')
+  })
+
+  // #2299. Maigret's own dossier leaves such a page out of the accounts it found.
+  it('marks a page of similar names in the row and counts it in the notice', () => {
+    fakeBridge({ recapture: { listJobs: noJobs } })
+    const similar = { ...RECORDS[3], similar: true }
+    const { rerender } = renderTab({ outcome: list([...RECORDS.slice(0, 3), similar], RECORDED) })
+    const row = (key: number) => screen.getByTestId(`tool-report-record-${key}`).textContent
+    expect(row(3)).toContain('similar to quayside.dana')
+    for (const key of [0, 1, 2]) expect(row(key)).not.toContain('similar')
+    const notice = () => screen.getByTestId('tool-report-notice').textContent
+    expect(notice()).toBe(
+      'This list is stored, and the Manifest holds its hash. ' +
+        'A Capture made from it carries no record of this report. ' +
+        'Maigret marks 1 of these records as a page of similar names, not as an account.'
+    )
+    rerender({ outcome: list([{ ...RECORDS[0], similar: true }, similar]) })
+    expect(notice()).toBe(
+      'A Capture made from a preview carries no record of this report. ' +
+        'Commit the file to keep one. ' +
+        'Maigret marks 2 of these records as pages of similar names, not as accounts.'
+    )
   })
 
   // #2299. Committing a committed file again is not on offer.
@@ -633,7 +658,9 @@ describe('ToolReportTab addresses that choose their page after the hash sign (#2
     const enqueue = enqueueStub()
     fakeBridge({ recapture: { listJobs: noJobs, enqueue }, egress: quietVpnWarning() })
     renderTab({
-      outcome: list([{ site: 'b.example', address: PROFILE, identifier: 'alice', line: 1 }]),
+      outcome: list([
+        { site: 'b.example', address: PROFILE, identifier: 'alice', similar: null, line: 1 }
+      ]),
       captures: [heldAt('12', 'https://b.example/')]
     })
     expect(screen.queryByTestId('tool-report-held-0')).toBeNull()
@@ -795,9 +822,21 @@ describe('ToolReportTab queued records (#2448)', () => {
 describe('ToolReportTab hostile content (#2443)', () => {
   const TAG = '<img src="x" onerror="window.__toolReportRan = true">'
   const HOSTILE: ToolReportRecord[] = [
-    { site: TAG, address: 'file:///etc/passwd', identifier: '<b>dana</b>', line: 1 },
-    { site: 'script.example', address: 'javascript:alert(1)', identifier: 'dana', line: 2 },
-    { site: 'loop.example', address: 'http://127.0.0.1:19845/', identifier: 'dana', line: 3 }
+    { site: TAG, address: 'file:///etc/passwd', identifier: '<b>dana</b>', similar: null, line: 1 },
+    {
+      site: 'script.example',
+      address: 'javascript:alert(1)',
+      identifier: 'dana',
+      similar: null,
+      line: 2
+    },
+    {
+      site: 'loop.example',
+      address: 'http://127.0.0.1:19845/',
+      identifier: 'dana',
+      similar: null,
+      line: 3
+    }
   ]
   const REASONS = [
     { url: 'file:///etc/passwd', reason: 'Only http/https URLs supported' },

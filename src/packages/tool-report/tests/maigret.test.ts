@@ -197,12 +197,27 @@ describe('the Maigret adapter: refusals', () => {
     expect(readToolReport(withLine(2, (line) => (line.site.type = 'username')))).toEqual(success)
   })
 
+  // Every Maigret version that writes this report states the mark on every line, so a line without
+  // it is not one it wrote. No reading may take that for an account or for a similar name.
+  it('refuses a line that does not say whether its page is one of similar names', () => {
+    expect(readToolReport(withLine(2, (line) => delete line.is_similar))).toEqual(
+      refused('invalid-record', /no "is_similar" field/, 2)
+    )
+  })
+
+  it.each([null, 'true', 0, {}])('refuses a line whose is_similar is %j', (value) => {
+    expect(readToolReport(withLine(2, (line) => (line.is_similar = value)))).toEqual(
+      refused('invalid-record', /"is_similar" is not true or false/, 2)
+    )
+  })
+
   // JSON.parse keeps the last of two members with one name, so the list would give one value of a
   // line that states two.
   it.each([
     ['sitename', '"sitename": "Other"'],
     ['username', '"username" : "other"'],
     ['url_user', '"\\u0075rl_user": "https://other.example/"'],
+    ['is_similar', '"is_similar": true'],
     ['status', '"status": {"status": "Claimed"}'],
     ['status.status', '"status": {"status": "Available", "status": "Claimed"}'],
     ['site.type', '"site": {"type": "gaia_id", "type": "username"}']

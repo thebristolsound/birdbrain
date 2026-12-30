@@ -12,6 +12,7 @@ import {
   NOT_READ,
   recordRows,
   selectedAddresses,
+  similarNotice,
   type RecordFilter,
   type RecordRow,
   type ReportReading,
@@ -321,7 +322,7 @@ function RecordList({
             reading.kind === 'recorded' ? 'border-success-fg' : 'border-warning-mark'
           )}
         />
-        {readingNotice(reading)}
+        {[readingNotice(reading), similarNotice(report)].filter(Boolean).join(' ')}
       </p>
       {reading.kind === 'recorded' && (
         <NewerAdapter reading={reading} adapter={adapter} recorder={recorder} />
@@ -458,7 +459,7 @@ function RecordLine({
   onToggle: () => void
   onOpenCapture: (captureId: string) => void
 }) {
-  const { site, identifier, address } = record
+  const { site, identifier, similar, address } = record
   const marked = filter === 'held' || filter === 'queued'
   return (
     <div
@@ -506,6 +507,7 @@ function RecordLine({
             identifier === null ? 'text-[11px] text-text-muted' : 'font-mono text-text-primary'
           )}
         >
+          {similar && <span className="font-sans text-[11px] text-text-muted">similar to </span>}
           {identifier ?? 'No identifier'}
         </span>
       </span>

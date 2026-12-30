@@ -60,7 +60,7 @@ describe('the byte limit', () => {
 })
 
 const maigretLine = (n: number): string =>
-  `{"sitename":"Site${n}","username":"fixture_handle_01","url_user":"https://s${n}.example/u","status":{"status":"Claimed"}}`
+  `{"sitename":"Site${n}","username":"fixture_handle_01","url_user":"https://s${n}.example/u","status":{"status":"Claimed"},"is_similar":false}`
 
 const maigretReport = (count: number): Uint8Array =>
   utf8(Array.from({ length: count }, (_, index) => maigretLine(index + 1)).join('\n') + '\n')
@@ -89,6 +89,7 @@ describe('the record limit', () => {
       site: `Site${count}`,
       address: `https://s${count}.example/u`,
       identifier: 'fixture_handle_01',
+      similar: false,
       line: count
     })
   })
@@ -142,6 +143,7 @@ describe('the record limit', () => {
           site: 'Probe',
           address: null,
           identifier: null,
+          similar: null,
           line: index + 1
         }))
     })

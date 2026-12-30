@@ -50,6 +50,7 @@ describe('the Sherlock adapter: which rows it keeps', () => {
           site: 'null',
           address: 'https://alpha.example/u/fixture_handle_01',
           identifier: 'null',
+          similar: null,
           line: 2
         }
       ])

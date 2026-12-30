@@ -70,12 +70,12 @@ const RECORDS =
   '{"adapter":{"id":"maigret-ndjson","version":1,"tool":"Maigret","identifierKind":"handle"},' +
   '"records":[' +
   '{"site":"ExampleForum","address":"https://forum.example/members/fixture_handle_01",' +
-  '"identifier":"fixture_handle_01","line":1},' +
+  '"identifier":"fixture_handle_01","similar":false,"line":1},' +
   '{"site":"ExampleCode","address":"https://code.example/fixture_handle_01",' +
-  '"identifier":"fixture_handle_01","line":2},' +
+  '"identifier":"fixture_handle_01","similar":false,"line":2},' +
   '{"site":"ExamplePhotos","address":"https://photos.example/u/fixture_handle_01",' +
-  '"identifier":"fixture_handle_01","line":3}]}'
-const RECORDS_SHA256 = '74701e12b363686f1fa803818c68da7ff27a2bc324c34763ce03d5af9ceb3ea2'
+  '"identifier":"fixture_handle_01","similar":false,"line":3}]}'
+const RECORDS_SHA256 = '23554289e20ce083ad250cd30975c233a95dcad529a34d65c64cbc446909107d'
 
 const MAIGRET_V1 = {
   id: 'maigret-ndjson',

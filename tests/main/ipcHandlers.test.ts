@@ -1315,9 +1315,9 @@ describe('ipcHandlers — tool report of a pooled file', () => {
         ok: true,
         adapter: { id: 'maigret-ndjson', version: 1, tool: 'Maigret', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: false, line: 1 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: false, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: false, line: 3 }
         ]
       }
     })
@@ -1338,9 +1338,9 @@ describe('ipcHandlers — tool report of a pooled file', () => {
         ok: true,
         adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: null, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: null, line: 3 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: null, line: 4 }
         ]
       }
     })
@@ -1522,9 +1522,9 @@ describe('ipcHandlers — tool report of a committed file', () => {
         ok: true,
         adapter: { id: 'maigret-ndjson', version: 1, tool: 'Maigret', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: false, line: 1 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: false, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: false, line: 3 }
         ]
       },
       recording: 'possible'
@@ -1535,9 +1535,9 @@ describe('ipcHandlers — tool report of a committed file', () => {
         ok: true,
         adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: null, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: null, line: 3 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: null, line: 4 }
         ]
       },
       recording: 'possible'

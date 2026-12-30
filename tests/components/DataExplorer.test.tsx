@@ -1537,8 +1537,14 @@ describe('DataExplorer Tool report tab (#2443)', () => {
       ok: true,
       adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
       records: [
-        { site: 'ExampleForum', address: 'https://example.com/page/', identifier: 'h', line: 2 },
-        { site: 'ExampleCode', address: CODE, identifier: 'h', line: 3 }
+        {
+          site: 'ExampleForum',
+          address: 'https://example.com/page/',
+          identifier: 'h',
+          similar: null,
+          line: 2
+        },
+        { site: 'ExampleCode', address: CODE, identifier: 'h', similar: null, line: 3 }
       ]
     }
   }
@@ -1979,7 +1985,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     report: {
       ok: true,
       adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
-      records: [{ site: 'ExampleCode', address: CODE, identifier: 'h', line: 2 }]
+      records: [{ site: 'ExampleCode', address: CODE, identifier: 'h', similar: null, line: 2 }]
     },
     recording: 'possible'
   }

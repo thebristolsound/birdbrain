@@ -61,7 +61,7 @@ export interface NoticeCard {
   detail: string
 }
 
-const ENDED = 'The Capture Session ended.'
+const ENDED = 'The Capture Session ended; earlier Captures are kept.'
 
 // How the last launched browser closed, when Birdbrain closed it (state 11) or it would not exit.
 export function noticeCard({ code, message }: LaunchedBrowserNotice): NoticeCard {

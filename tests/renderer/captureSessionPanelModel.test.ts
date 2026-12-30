@@ -79,7 +79,7 @@ describe('noticeCard', () => {
     ).toEqual({
       title:
         'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy',
-      detail: 'The Capture Session ended.'
+      detail: 'The Capture Session ended; earlier Captures are kept.'
     })
   })
 
@@ -88,14 +88,14 @@ describe('noticeCard', () => {
       noticeCard({ code: 'EGRESS_UNWATCHED', message: 'Birdbrain could not watch the responses…' })
     ).toEqual({
       title: 'Browser closed: a tab could not be watched',
-      detail: 'The Capture Session ended.'
+      detail: 'The Capture Session ended; earlier Captures are kept.'
     })
   })
 
   it('names an Egress change', () => {
     expect(noticeCard({ code: 'EGRESS_CHANGED', message: 'The Egress changed, so…' })).toEqual({
       title: 'Browser closed: the Egress changed',
-      detail: 'The Capture Session ended.'
+      detail: 'The Capture Session ended; earlier Captures are kept.'
     })
   })
 

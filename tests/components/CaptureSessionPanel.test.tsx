@@ -562,7 +562,9 @@ describe('state 11 and the other notices', () => {
         'Browser closed: a response did not come from an address and port Birdbrain found for the Egress proxy'
       )
     ).toBeTruthy()
-    expect(within(status).getByText('The Capture Session ended.')).toBeTruthy()
+    expect(
+      within(status).getByText('The Capture Session ended; earlier Captures are kept.')
+    ).toBeTruthy()
     expect(within(status).queryByRole('img')).toBeNull()
     await waitFor(() => expect(screen.queryByText(/^Into /)).toBeNull())
     fireEvent.click(within(status).getByRole('button', { name: 'Dismiss' }))

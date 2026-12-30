@@ -6,6 +6,7 @@ import {
   describeNarrowings,
   isNarrowed,
   matchesQuery,
+  selectionAfterDelete,
   sortCaptures,
   type CaptureListFilters
 } from '@renderer/components/captures/captureListModel'
@@ -545,5 +546,20 @@ describe('computeDisplayedCaptures searches filter (#44)', () => {
   it('intersects with the tag and Selector filters', () => {
     expect(ids({}, { tagFilteredCaptureIds: ['page', 'bing'] })).toEqual(['bing'])
     expect(ids({}, { filteredCaptureIds: ['page', 'google'] })).toEqual(['google'])
+  })
+})
+
+describe('selectionAfterDelete', () => {
+  const shown = ['a', 'b', 'c', 'd']
+
+  it.each([
+    ['the row below', 'b', ['b'], 'c'],
+    ['the row above when the last row went', 'd', ['d'], 'c'],
+    ['the nearest row below that was not deleted too', 'b', ['b', 'c'], 'd'],
+    ['the nearest row above when every row below went', 'b', ['b', 'c', 'd'], 'a'],
+    ['nothing when every row went', 'b', ['a', 'b', 'c', 'd'], null],
+    ['nothing when the list was not showing the Capture', 'z', ['z'], null]
+  ])('takes %s', (_, from, deletedIds, expected) => {
+    expect(selectionAfterDelete(shown, from, deletedIds)).toBe(expected)
   })
 })

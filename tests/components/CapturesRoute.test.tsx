@@ -271,7 +271,11 @@ afterEach(() => {
   notifyError.mockReset()
   notifyWarn.mockReset()
   useAppStore.getState().setSelectedCaptureId(null)
-  useAppStore.setState({ activeViewerTab: 'screenshot', viewerTabs: {} })
+  useAppStore.setState({
+    activeViewerTab: 'screenshot',
+    viewerTabs: {},
+    displayedCaptureIds: null
+  })
   useAppStore.getState().clearCaptureSelection()
 })
 
@@ -450,6 +454,125 @@ describe('CapturesRoute', () => {
 
       await waitFor(() => expect(useAppStore.getState().selectedCaptureId).toBeNull())
       expect(notifyWarn).not.toHaveBeenCalled()
+    })
+  })
+
+  // The Case holds cap4, cap3, cap2 and cap1, newest first. The list hides cap4, and drops its
+  // deleted rows before the delete call is answered, as the real one can.
+  describe('the selection after a delete from a filtered list', () => {
+    const inCase = ['cap4', 'cap3', 'cap2', 'cap1'].map((id): Capture => ({
+      ...capture,
+      id,
+      title: `Page ${id}`,
+      exhibitCitation: id.slice(3)
+    }))
+    const showInList = (displayedCaptureIds: string[]) =>
+      useAppStore.setState({ displayedCaptureIds })
+    const selected = () => useAppStore.getState().selectedCaptureId
+
+    function dropFromList(ids: string[]) {
+      const shown = useAppStore.getState().displayedCaptureIds ?? []
+      showInList(shown.filter((id) => !ids.includes(id)))
+    }
+
+    function renderFiltered(selectedId: string, shown = ['cap3', 'cap2', 'cap1']) {
+      const remove = vi.fn(async (id: string) => {
+        dropFromList([id])
+        return { deleted: true }
+      })
+      deleteMany.mockImplementation(async ({ captureIds }: { captureIds: string[] }) => {
+        dropFromList(captureIds)
+        return cleanDeleteResult(captureIds)
+      })
+      fakeBridge({
+        captures: { list: vi.fn(async () => inCase), delete: remove, deleteMany },
+        settings: { get: vi.fn(async () => ({ detailsPanelCollapsed: false })) },
+        launchedBrowser: { popOutState: vi.fn(async () => false) }
+      })
+      useAppStore.getState().setSelectedCaptureId(selectedId)
+      showInList(shown)
+      renderRouteWide()
+      return remove
+    }
+
+    async function openDelete() {
+      fireEvent.click(await screen.findByText(DELETE_CONTROL))
+      return screen.findByRole('dialog')
+    }
+
+    it('names the Capture in the dialog, and keeps that name while the dialog closes', async () => {
+      const remove = renderFiltered('cap2')
+      const dialog = await openDelete()
+      expect(within(dialog).getByRole('heading').textContent).toBe(
+        'Delete "Page cap2" (Exhibit 2)?'
+      )
+
+      fireEvent.click(within(dialog).getByText('Delete'))
+
+      await waitFor(() => expect(selected()).not.toBe('cap2'))
+      expect(remove).toHaveBeenCalledExactlyOnceWith('cap2')
+      expect(dialog.isConnected).toBe(true)
+      expect(dialog.textContent).toContain('Delete "Page cap2" (Exhibit 2)?')
+    })
+
+    it.each([
+      ['the row below', 'cap2', ['cap3', 'cap2', 'cap1'], 'cap1'],
+      ['the row above the last row', 'cap1', ['cap3', 'cap2', 'cap1'], 'cap2'],
+      ['nothing when no row is left', 'cap2', ['cap2'], null],
+      ['nothing when the list was hiding the Capture', 'cap4', ['cap3', 'cap2'], null]
+    ])('selects %s', async (_, selectedId, shown, expected) => {
+      renderFiltered(selectedId, shown)
+
+      fireEvent.click(within(await openDelete()).getByText('Delete'))
+
+      await waitFor(() => expect(selected()).toBe(expected))
+    })
+
+    it('keeps a selection made while the delete ran', async () => {
+      const remove = renderFiltered('cap2')
+      remove.mockImplementation(async () => {
+        useAppStore.getState().setSelectedCaptureId('cap3')
+        return { deleted: true }
+      })
+
+      fireEvent.click(within(await openDelete()).getByText('Delete'))
+
+      await waitFor(() => expect(useAppStore.getState().openDialogCount).toBe(0))
+      expect(selected()).toBe('cap3')
+    })
+
+    it('selects the nearest row left after a batch delete', async () => {
+      renderFiltered('cap2')
+      fireEvent.click(await screen.findByText(BATCH_CONTROL))
+      const confirm = await screen.findByTestId('batch-delete-confirm')
+      fireEvent.click(within(confirm).getByText('Delete 2 captures'))
+
+      await screen.findByTestId('batch-delete-result')
+      expect(selected()).toBe('cap3')
+    })
+
+    it('selects the nearest row left after a retry deletes the shown Capture', async () => {
+      renderFiltered('cap2')
+      deleteMany.mockResolvedValueOnce({
+        outcomes: [
+          { captureId: 'cap1', status: 'deleted' },
+          { captureId: 'cap2', status: 'rolled_back', stage: 'artifacts', error: 'EACCES' }
+        ],
+        deletedIds: ['cap1'],
+        failedIds: ['cap2'],
+        haltedAt: 'cap2',
+        manifest: { baseIndex: 4, committedEntries: 1 }
+      } satisfies BatchDeleteResult)
+      fireEvent.click(await screen.findByText(BATCH_CONTROL))
+      const confirm = await screen.findByTestId('batch-delete-confirm')
+      fireEvent.click(within(confirm).getByText('Delete 2 captures'))
+      const result = await screen.findByTestId('batch-delete-result')
+      expect(selected()).toBe('cap2')
+      showInList(['cap3', 'cap2'])
+
+      fireEvent.click(within(result).getByText('Retry 1 failed'))
+
+      await waitFor(() => expect(selected()).toBe('cap3'))
     })
   })
 

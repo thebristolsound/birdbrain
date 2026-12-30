@@ -29,6 +29,7 @@ import {
   VIEWER_PANEL
 } from '@renderer/components/captures/captureColumns'
 import { useHostedCaptureSessionPanel } from '@renderer/components/launchedBrowser/CaptureSessionDock'
+import { selectionAfterDelete } from '@renderer/components/captures/captureListModel'
 import { useCaptureView } from '@renderer/components/captures/useCaptureView'
 import { useListColumnCollapsed } from '@renderer/hooks/useListColumnCollapsed'
 import { useListColumnWidth } from '@renderer/hooks/useListColumnWidth'
@@ -54,7 +55,8 @@ import { NO_OPERATOR_NAME } from '@shared/constants'
 import type { BatchDeleteOutcome, BatchDeleteResult } from '@shared/ipc'
 import type { Capture } from '@shared/types'
 
-// How a refusal names a Capture: its title, and its Exhibit Number when it has one.
+// How the delete dialog and a refusal name a Capture: its title, and its Exhibit Number when it
+// has one.
 function captureName(capture: Capture | undefined): string {
   if (!capture) return 'A capture'
   const citation = capture.exhibitCitation ? ` (Exhibit ${capture.exhibitCitation})` : ''
@@ -391,9 +393,28 @@ export function CapturesRoute() {
     // Only a new press acts; the panel it reads is the one current then.
   }, [openLayersSeq])
 
+  // The list as displayed, or the whole Case with no list mounted, as the viewer's pager reads it.
+  // A delete takes it before its call, because the list can drop the deleted rows before the call
+  // is answered.
+  function shownIdsBeforeDelete(): string[] {
+    return useAppStore.getState().displayedCaptureIds ?? captures.map((c) => c.id)
+  }
+
+  // Drop deleted rows from the selection, and move the detail selection off a deleted Capture to
+  // its neighbour in the list the Operator was looking at, never to one a filter hides.
+  function reconcileAfterDelete(deletedIds: string[], shownIds: string[]) {
+    if (deletedIds.length === 0) return
+    deselectCaptures(deletedIds)
+    const current = useAppStore.getState().selectedCaptureId
+    if (current && deletedIds.includes(current)) {
+      setSelectedCaptureId(selectionAfterDelete(shownIds, current, deletedIds))
+    }
+  }
+
   async function handleDelete() {
     if (!selectedCaptureId) return
     const id = selectedCaptureId
+    const shownIds = shownIdsBeforeDelete()
     const result = await removeCapture.mutateAsync(id)
     setShowDeleteConfirm(false)
     if (!result.deleted && result.reason === 'operator_name_required') {
@@ -406,37 +427,18 @@ export function CapturesRoute() {
       )
       return
     }
-    const remaining = captures.filter((c) => c.id !== id)
-    if (remaining.length > 0) {
-      selectCapture(remaining[0].id)
-    } else {
-      setSelectedCaptureId(null)
-    }
-  }
-
-  // Drop deleted rows from the selection and move the detail selection off a
-  // deleted capture, mirroring the single-delete logic above.
-  function reconcileAfterBatchDelete(deletedIds: string[]) {
-    if (deletedIds.length === 0) return
-    deselectCaptures(deletedIds)
-    if (selectedCaptureId && deletedIds.includes(selectedCaptureId)) {
-      const remaining = captures.filter((c) => !deletedIds.includes(c.id))
-      if (remaining.length > 0) {
-        selectCapture(remaining[0].id)
-      } else {
-        setSelectedCaptureId(null)
-      }
-    }
+    reconcileAfterDelete([id], shownIds)
   }
 
   async function handleBatchDelete() {
     if (!pendingDeleteIds) return
     const ids = pendingDeleteIds
+    const shownIds = shownIdsBeforeDelete()
     try {
       const result = await removeMany.mutateAsync(ids)
       setPendingDeleteIds(null)
       setBatchDelete({ requested: ids.length, result })
-      reconcileAfterBatchDelete(result.deletedIds)
+      reconcileAfterDelete(result.deletedIds, shownIds)
     } catch {
       // Whole-call failures (cross-case ids, malformed payload) are surfaced
       // by the global mutation error toast; keep the confirm dialog open.
@@ -446,10 +448,11 @@ export function CapturesRoute() {
   async function handleRetryFailed() {
     if (!batchDelete || batchDelete.result.failedIds.length === 0) return
     const ids = batchDelete.result.failedIds
+    const shownIds = shownIdsBeforeDelete()
     try {
       const result = await removeMany.mutateAsync(ids)
       setBatchDelete({ requested: ids.length, result })
-      reconcileAfterBatchDelete(result.deletedIds)
+      reconcileAfterDelete(result.deletedIds, shownIds)
     } catch {
       // Same contract as handleBatchDelete: the toast reports it.
     }
@@ -623,7 +626,10 @@ export function CapturesRoute() {
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <DialogContent onClose={() => setShowDeleteConfirm(false)} className="w-96 max-w-96 p-5">
           <DialogHeader className="mb-2">
-            <DialogTitle className="text-sm">Delete Capture?</DialogTitle>
+            {/* A title can be a whole page address: it wraps anywhere, up to four lines. */}
+            <DialogTitle className="line-clamp-4 text-sm wrap-anywhere">
+              {selectedCapture ? `Delete ${captureName(selectedCapture)}?` : 'Delete Capture?'}
+            </DialogTitle>
             <DialogDescription className="text-xs">
               <DeleteDisclosure count={1} />
             </DialogDescription>

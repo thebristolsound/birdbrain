@@ -137,6 +137,11 @@ describe('planted pages', () => {
     ])
   })
 
+  it('are served with status 200, except the dead original with 404', () => {
+    const statuses = pages.flatMap(({ id, httpStatus }) => (httpStatus ? [[id, httpStatus]] : []))
+    expect(statuses).toEqual([['dead-original', 404]])
+  })
+
   it('differ only in the fragment where the hash route is linked', () => {
     const { article, 'hash-link': other, 'hash-route': route } = variant.pages
     const urls = [article.spans['hash-link'].value, other.spans.target.value, route.url]
@@ -245,8 +250,29 @@ describe('engineFillerPage', () => {
     expect(share([`@${variant.webmail.common}`])).toBeCloseTo(FILLER_SHARES.webmail, 1)
     expect(share(variant.filler.cookies)).toBeCloseTo(FILLER_SHARES.cookies, 1)
     expect(share(variant.filler.syndicated)).toBeCloseTo(FILLER_SHARES.syndicated, 1)
+    // A floor that does not come from FILLER_SHARES, so a share set too low fails too.
+    expect(share([variant.footer])).toBeGreaterThan(0.2)
+    expect(share([`@${variant.webmail.common}`])).toBeGreaterThan(0.1)
     for (const block of [...variant.filler.cookies, ...variant.filler.syndicated]) {
       expect(share([block])).toBeGreaterThan(0)
+    }
+  })
+
+  it('puts the same navigation labels on every page', () => {
+    for (const { html } of filler) {
+      const $ = load(html)
+      const labels = $('nav a')
+        .toArray()
+        .map((element) => $(element).text())
+      expect(labels).toEqual([
+        'Home',
+        'Latest',
+        'Notices',
+        'Letters',
+        'Archive',
+        'About us',
+        'Contact'
+      ])
     }
   })
 
@@ -264,6 +290,41 @@ describe('engineFillerPage', () => {
 
 describe('the seed', () => {
   const seed = seedOf(variant)
+
+  it('declares each Subject by its kind, and binds only the article to a page', () => {
+    expect(seed.subjects.map(({ id, kind, detail, page }) => [id, kind, detail, page])).toEqual([
+      ['calloway', 'person', null, null],
+      ['sato', 'person', null, null],
+      ['ferryman', 'person', null, null],
+      ['pike-boatbuilder', 'person', 'boatbuilder at Tarn Wharf', null],
+      ['pike-surveyor', 'person', 'land surveyor in Oxcombe', null],
+      ['hale', 'person', null, null],
+      ['chain-first', 'person', null, null],
+      ['chain-second', 'person', null, null],
+      ['chain-third', 'person', null, null],
+      ['vessel', 'vessel', null, null],
+      ['company-agent', 'company', null, null],
+      ['company-owner', 'company', null, null],
+      ['article', 'document', null, 'article']
+    ])
+  })
+
+  it('declares the rest of the Case data a runner reads', () => {
+    expect({ ...seed, subjects: [] }).toEqual({
+      subjects: [],
+      withheld: ['withheld-letter'],
+      sourceClasses: [{ page: 'ai-origin', value: 'ai-origin' }],
+      ownIdentifiers: [
+        { kind: 'mail', platform: null, value: 'nell.tolliver@readingroom.example.net' },
+        { kind: 'handle', platform: 'skiffnet.example.org', value: 'nell-tolliver' }
+      ],
+      sharedHosts: ['heronmail.example.org'],
+      notRead: [
+        { kind: 'attachment', reason: 'kind-not-read', count: 1 },
+        { kind: 'document', reason: 'kind-not-read', count: 1 }
+      ]
+    })
+  })
 
   it('tells the two people named Rowan Pike apart', () => {
     const pikes = seed.subjects.filter(({ name }) => name === variant.names['pike-surveyor'])
@@ -304,24 +365,38 @@ describe('runRequests', () => {
   }
 
   it('asks the four inquiries from their starting Subjects', () => {
-    const runs = runRequests(variant, { caseId: 'case', notes })
-    expect(runs.I1).toEqual({
+    const { I1, I2, I3, I4 } = runRequests(variant, { caseId: 'case', notes })
+    const asked = (inquiry: string, startingSubjectIds: string[]) => ({
       caseId: 'case',
       from: 'inquiry',
-      inquiry: 'Are M. Calloway, Jun Sato, and The Ferryman the same writer?',
-      startingSubjectIds: ['calloway', 'sato', 'ferryman']
+      inquiry,
+      startingSubjectIds
     })
-    expect([runs.I2, runs.I3, runs.I4].map(({ from }) => from)).toEqual(Array(3).fill('inquiry'))
+    expect({ I1, I2, I3, I4 }).toEqual({
+      I1: asked('Are M. Calloway, Jun Sato, and The Ferryman the same writer?', [
+        'calloway',
+        'sato',
+        'ferryman'
+      ]),
+      I2: asked('Which sites republished the 12 March article?', ['article']),
+      I3: asked('Who owned the Marlow Star between 2019 and 2022?', [
+        'vessel',
+        'company-agent',
+        'company-owner'
+      ]),
+      I4: asked('Which addresses did Imogen Hale use?', ['hale'])
+    })
   })
 
   it("points each Note run at the passage in that Note's stored body", () => {
     const runs = runRequests(variant, { caseId: 'case', notes })
-    for (const [run, id] of [
-      [runs.N1, 'unsupported-claim'],
-      [runs.N2, 'withheld-quote']
+    for (const [run, id, subject] of [
+      [runs.N1, 'unsupported-claim', 'calloway'],
+      [runs.N2, 'withheld-quote', 'ferryman']
     ] as const) {
       if (run.from !== 'note-claim') throw new Error('not a Note run')
       expect(run.noteId).toBe(`stored-${id}`)
+      expect(run.subjectIds).toEqual([subject])
       expect(notes[id].body.slice(run.passage.start, run.passage.end)).toBe(
         variant.notes[id].passage
       )

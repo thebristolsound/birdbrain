@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { join } from 'path'
 import {
   run
@@ -106,6 +106,53 @@ describe('test-e2e with a display, or off Linux', () => {
     })
     expect(code).toBe(1)
     expect(errors).toBe('test:e2e: cannot start /bin/node: spawnSync /bin/node ENOENT')
+  })
+})
+
+describe('test-e2e --virtual', () => {
+  const desktop = { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-1', XDG_SESSION_TYPE: 'wayland' }
+
+  it('runs under xvfb-run on a desktop, and keeps the flag from Playwright', () => {
+    const { code, call } = drive({ argv: ['--virtual', 'e2e/cases.spec.ts'], env: desktop })
+    expect(code).toBe(0)
+    expect(call.command).toEqual([
+      'xvfb-run',
+      '--auto-servernum',
+      ...PLAYWRIGHT,
+      'e2e/cases.spec.ts'
+    ])
+  })
+
+  it('takes the Wayland socket from the environment, so no window opens on the desktop', () => {
+    const { call } = drive({ argv: ['--virtual'], env: desktop })
+    expect(call.env).toEqual({ DISPLAY: ':0', XDG_SESSION_TYPE: 'x11' })
+    expect(desktop.WAYLAND_DISPLAY).toBe('wayland-1')
+  })
+
+  it('does not say the machine has no display when xvfb-run is missing', () => {
+    const { code, errors } = drive({
+      argv: ['--virtual'],
+      env: desktop,
+      result: { status: null, error: missing('xvfb-run') }
+    })
+    expect(code).toBe(1)
+    expect(errors).toContain('--virtual needs xvfb-run')
+    expect(errors).not.toContain('neither a display')
+  })
+
+  it.each(['darwin', 'win32'])('fails on %s and starts nothing', (platform) => {
+    const spawn = vi.fn()
+    const errors: string[] = []
+    const code = run(['--virtual'], {
+      env: {},
+      platform,
+      execPath: '/bin/node',
+      spawn,
+      stderr: (text: string) => errors.push(text)
+    })
+    expect(code).toBe(1)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(errors).toEqual(['test:e2e: --virtual works on Linux only, where xvfb-run exists.'])
   })
 })
 

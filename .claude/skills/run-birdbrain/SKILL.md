@@ -81,12 +81,11 @@ headless; this skill does not cover it.
 
 ```bash
 pnpm test tests/main/services/csvEscape.test.ts   # one file; no `--`
-env -u ELECTRON_RUN_AS_NODE -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 \
-  xvfb-run --auto-servernum npx playwright test e2e/cases.spec.ts   # after pnpm build
+pnpm test:e2e --virtual e2e/cases.spec.ts         # builds first
 ```
 
-The e2e fixture (`e2e/fixtures/electronApp.ts`) passes no ozone flag, so on a Wayland desktop
-the `env` prefix is what keeps its windows on `Xvfb`; CI needs no prefix. Most main-process
+`--virtual` keeps the app's windows on `Xvfb` on a Linux desktop; CI does not need it. To rerun a
+spec without a build, use `node scripts/test-e2e.mjs --virtual <spec>`. Most main-process
 changes are covered faster by a unit test than by the driver. The full verify block is
 `pnpm preflight`; see `docs/agents/testing.md`.
 

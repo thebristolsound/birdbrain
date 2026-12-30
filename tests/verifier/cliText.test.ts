@@ -35,9 +35,10 @@ describe('verifier CLI text', () => {
     expect(exitCode).toBe(0)
     expect(output).toContain(
       'A PASS means integrity + internal consistency: the manifest chain is valid, the bytes of ' +
-        "every active exhibit in the package's scope match its entry, and for each of them that " +
-        'has a timestamp token in the chain, the enclosed token matches its entry and names the ' +
-        'same content hash. It is NOT a standalone authenticity claim.'
+        "every active exhibit in the package's scope match its entry, for each of them that has a " +
+        'timestamp token in the chain, the enclosed token matches its entry and names the same ' +
+        'content hash, and every timestamp over an entry of a chain names the hash of that ' +
+        'entry. It is NOT a standalone authenticity claim.'
     )
   })
 

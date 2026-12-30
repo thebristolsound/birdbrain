@@ -60,10 +60,11 @@ Usage:
   birdbrain-verify --help          Show this help.
 
 A PASS means integrity + internal consistency: the manifest chain is valid, the
-bytes of every active exhibit in the package's scope match its entry, and for
-each of them that has a timestamp token in the chain, the enclosed token matches
-its entry and names the same content hash. It is NOT a standalone authenticity
-claim. Timestamp checks here are STRUCTURAL (imprint / byte-binding) — run the
+bytes of every active exhibit in the package's scope match its entry, for each
+of them that has a timestamp token in the chain, the enclosed token matches its
+entry and names the same content hash, and every timestamp over an entry of a
+chain names the hash of that entry. It is NOT a standalone authenticity claim.
+Timestamp checks here are STRUCTURAL (imprint / byte-binding) — run the
 documented \`openssl ts -verify\` (VERIFY.md) for canonical TSA authenticity. So
 binary-PASS is not the same as runbook-PASS.
 

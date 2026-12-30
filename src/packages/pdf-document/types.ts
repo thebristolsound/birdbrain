@@ -108,9 +108,10 @@ export interface PdfVersions {
   /** The limit that left out a version: their count, the characters of their text, or the time. */
   stopped: 'count' | 'text' | 'time' | null
   /**
-   * How far back the file's own record of its saves could be followed. `broken` when a part of it
-   * is not where the file says and `limit` when it is longer than the reader follows. The file may
-   * hold more versions than `found` in both cases.
+   * How far the file's own record of its saves could be followed. `broken` when a part of it is not
+   * where the file says, when the latest save has no end mark, or when a part of a later save
+   * follows that mark, as in a file that was cut short. `limit` when it is longer than the reader
+   * follows. The file may hold more versions than `found` in both cases.
    */
   record: 'whole' | 'broken' | 'limit'
 }

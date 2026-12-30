@@ -152,8 +152,9 @@ export function withEmptySection(pdf: Buffer, { root = '1 0 R', before = '' } = 
 /**
  * A one-page PDF arranged for fast web viewing: a cross-reference section for the first page at
  * the start of the file, and the other, which the first names as the one before it, at the end.
+ * The end mark after the first says 0, or with `nameFirst` where that section starts.
  */
-export function webOptimisedPdf(content: string): Buffer {
+export function webOptimisedPdf(content: string, { nameFirst = false } = {}): Buffer {
   const objects: Record<number, string> = {
     1: '<< /Type /Catalog /Pages 2 0 R >>',
     2: '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
@@ -166,7 +167,7 @@ export function webOptimisedPdf(content: string): Buffer {
   const start = '%PDF-1.7\n6 0 obj\n<< /Linearized 1 /N 1 /O 3 >>\nendobj\n'
   const firstSection = (offsets: number[], main: number): string =>
     `xref\n3 4\n${offsets.map((at) => `${ten(at)} 00000 n \n`).join('')}` +
-    `trailer\n<< /Size 7 /Root 1 0 R /Prev ${ten(main)} >>\nstartxref\n0\n%%EOF\n`
+    `trailer\n<< /Size 7 /Root 1 0 R /Prev ${ten(main)} >>\nstartxref\n${nameFirst ? start.length : 0}\n%%EOF\n`
   let body = ''
   const at: number[] = []
   const bodyStart = start.length + firstSection([0, 0, 0, 0], 0).length

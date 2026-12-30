@@ -466,7 +466,8 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
     [
       'the record breaks off with none found',
       { found: 0, versions: [], record: 'broken' },
-      'it cannot say whether the file holds an earlier version',
+      "A part of the file's own record of its saves is missing or damaged, so Birdbrain cannot say " +
+        'whether the file holds another version.',
       0
     ],
     ['the record breaks off', { record: 'broken' }, 'is missing or damaged', 1],

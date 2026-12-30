@@ -12,6 +12,10 @@ const COMMENT = /%[^\r\n]*/y
 const TOKEN = /<<|>>|<[^>]*>|\/[^\0\t\n\f\r ()<>[\]{}/%]*|[^\0\t\n\f\r ()<>[\]{}/%]+|[^]/y
 const PARENTHESIS = /\\[^]|[()]/g
 const END_MARK = /startxref[\0\t\n\f\r ]+(\d+)[\0\t\n\f\r ]+%%EOF(?:\r\n|\r|\n)?/y
+// What a save adds: the header of an object, or a table where it adds none. Only at the start of a
+// line, since a comment, or other bytes after the end of a sound file, can have one within a line.
+const LATER_SAVE =
+  /(?:^|[\r\n])[\0\t\f ]*(?:\d+[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+obj|xref[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+\d+)\b/
 
 /** The position after what `pattern` matches at `at`, which is `at` for no match. */
 function after(pattern: RegExp, text: string, at: number): number {
@@ -176,8 +180,9 @@ export function findSaves(text: string, maxSaves: number): SavedVersions {
     let { mark } = section
     const before = sections.at(index + 1)
     // Arranged for fast web viewing: the first page's section is at the start of the file, and the
-    // end mark that names it follows the other section, at the end.
-    if (mark?.names !== section.at && before?.mark?.names === section.at) {
+    // end mark that names it follows the other section, at the end. The one right after it counts
+    // for nothing, also where a program has it name the section too.
+    if (before?.mark?.names === section.at) {
       mark = before.mark
       index += 1
     }
@@ -189,8 +194,12 @@ export function findSaves(text: string, maxSaves: number): SavedVersions {
       // still name a stream that does (`/XRefStm`), which is then among the bytes before it.
       const added = text.slice(mark.end, newer.start).trim() !== '' || !newer.empty
       if (added || newer.root !== section.root) ends.push(mark.end)
-    } else if (record === 'whole' && mark?.names !== section.at) {
-      // A file cut short after its latest save lost that save's end mark, and maybe a later save.
+    } else if (
+      record === 'whole' &&
+      (mark?.names !== section.at || LATER_SAVE.test(text.slice(mark.end)))
+    ) {
+      // A file cut short in a save lost that save's end mark. The end mark left last is then this
+      // section's own, or that of the save before the cut, with a part of the later save after it.
       record = 'broken'
     }
     newer = section

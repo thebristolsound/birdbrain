@@ -168,8 +168,8 @@ export function versionsSummary({ found, record }: PdfVersions): string {
   }
   if (record === 'broken') {
     return (
-      "Birdbrain could not follow the file's own record of its saves, so it cannot say whether " +
-      'the file holds an earlier version.'
+      "A part of the file's own record of its saves is missing or damaged, so Birdbrain cannot say " +
+      'whether the file holds another version.'
     )
   }
   return (

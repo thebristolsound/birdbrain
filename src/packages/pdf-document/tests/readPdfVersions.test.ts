@@ -100,6 +100,20 @@ describe('readPdfVersions (#1191)', () => {
     ])
   })
 
+  // The standard gives the first of its two end marks no meaning. Most programs write 0 there.
+  it('reads a PDF arranged for fast web viewing whose first end mark names its section too', async () => {
+    const web = webOptimisedPdf(textPage('Amount 100'), { nameFirst: true })
+    expect(web.toString('latin1').match(/startxref\n(\d+)/g)).toEqual(
+      Array(2).fill('startxref\n54')
+    )
+    expect(await read(web)).toEqual(NONE)
+    expect(await read(savedAgain(web, says('Amount 900')))).toMatchObject({
+      found: 1,
+      versions: [{ size: web.length, text: { pages: ['Amount 100'] } }],
+      record: 'whole'
+    })
+  })
+
   it('takes a save that adds nothing, as Word exports, for part of the one before it', async () => {
     const exported = withEmptySection(first)
     expect(await read(exported)).toEqual(NONE)
@@ -231,6 +245,72 @@ describe('readPdfVersions (#1191)', () => {
         found: 0,
         record: 'broken'
       })
+    })
+
+    describe('a file that was cut short in its latest save', () => {
+      const web = webOptimisedPdf(textPage('Amount 100'))
+      const added = pdfStream(first.toString('latin1'), '/Type /EmbeddedFile')
+      // The older end mark is then the last one, and the file reads as it did before that save.
+      const cutAfter = (whole: Buffer, saved: Buffer, found: string): Buffer => {
+        const at = saved.indexOf(found, whole.length)
+        expect(at).toBeGreaterThan(-1)
+        return saved.subarray(0, at + found.length)
+      }
+
+      it.each([
+        ['the header of an added object', first, second, '4 0 obj'],
+        ['an added object', first, second, '(Amount'],
+        ['the word that ends an added object', first, second, 'endobj'],
+        ['the cross-reference table', first, second, 'xref\n4 1\n00000'],
+        ['the trailer', first, second, '/Prev'],
+        ['the word startxref', first, second, 'startxre'],
+        ['a cross-reference stream', first, savedAgain(first, {}, { as: 'stream' }), '/XRef'],
+        ['the table of a save that adds no object', first, withEmptySection(first), 'xref\n0 0'],
+        ['an added file that is this one', first, savedAgain(first, { 9: added }), '%%EOF'],
+        ['a save of a file arranged for the web', web, savedAgain(web, says('9')), 'startxre'],
+        [
+          'a save after other bytes',
+          Buffer.concat([first, latin1('<!-- served -->\0\0')]),
+          Buffer.concat([first, latin1('<!-- served -->\0\0\n'), second.subarray(first.length)]),
+          'endstream'
+        ],
+        [
+          'a save right after an end mark with no line end',
+          first.subarray(0, -1),
+          Buffer.concat([first.subarray(0, -1), second.subarray(first.length)]),
+          'endstream'
+        ]
+      ])('says so when the cut is in %s', async (_name, whole, saved, found) => {
+        expect(await read(whole)).toEqual(NONE)
+        expect(await read(cutAfter(whole, saved, found))).toEqual({ ...NONE, record: 'broken' })
+      })
+
+      it('still counts the versions before the one that was cut into', async () => {
+        const cut = await read(cutAfter(second, third, 'endobj'))
+        expect(outline(cut)).toEqual([[1, first.length, ['Amount 100']]])
+        expect(cut.record).toBe('broken')
+      })
+    })
+
+    it.each([
+      ['nulls', '\0'.repeat(4_096)],
+      ['line ends', '\r\n\r\n'],
+      ['a web page', '\n<html>\n<p>4 0 obj</p>\n2 0 objects of 10\n</html>\n'],
+      ['bytes', Buffer.from(Array.from({ length: 256 }, (_, n) => n)).toString('latin1')],
+      ['a comment', '% 4 0 obj\n%4 0 obj << >> endobj\n\t% xref 0 1\n'],
+      ['its end mark once more', '']
+    ])('takes %s after the end of a file for no part of a save', async (_name, rest) => {
+      const web = webOptimisedPdf(textPage('Amount 100'))
+      for (const [pdf, found] of [
+        [first, 0],
+        [third, 2],
+        [savedAgain(first, {}, { as: 'stream' }), 1],
+        [web, 0]
+      ] as const) {
+        const more = rest || pdf.subarray(pdf.lastIndexOf('startxref')).toString('latin1')
+        const { record, found: counted } = await read(Buffer.concat([pdf, latin1(more)]))
+        expect({ record, counted }).toEqual({ record: 'whole', counted: found })
+      }
     })
 
     it('counts no version that ends after the save that follows it', async () => {

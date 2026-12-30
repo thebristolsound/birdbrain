@@ -980,6 +980,7 @@ export function ExportDialog({
                   <DeletedCapturesNotice
                     state={deletedCaptures}
                     carriesManifest={archiveChosen || !workingCopy}
+                    severalManifests={preflight?.carriesOtherManifests ?? false}
                     selection={scopedCount !== undefined}
                   />
                 )}

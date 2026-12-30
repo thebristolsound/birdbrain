@@ -1009,8 +1009,38 @@ describe('export', () => {
 
       expect(getExportPreflight(caseId)).toMatchObject({
         captureCount: 0,
-        deletedCaptures: unreadable
+        deletedCaptures: unreadable,
+        carriesOtherManifests: true
       })
+    })
+
+    // What the dialog words its notice by: one Manifest, or several.
+    it('says whether the export carries a Manifest besides this one', () => {
+      const several = () => getExportPreflight(caseId).carriesOtherManifests
+
+      // The one Manifest, and a Case that has none yet.
+      own(captured('a', 'a.example'), deleted('a'))
+      expect(several()).toBe(false)
+      expect(getExportPreflight(createCase({ name: 'Fresh' }).id).carriesOtherManifests).toBe(false)
+
+      // A missing chain goes out with no export, so it adds none.
+      own(added(self), added(PEER), deleted('a'))
+      expect(getExportPreflight(caseId)).toMatchObject({
+        deletedCaptures: unreadable,
+        carriesOtherManifests: false
+      })
+
+      write(member)
+      expect(several()).toBe(true)
+      expect(getExportPreflight(caseId, []).carriesOtherManifests).toBe(true)
+
+      rmSync(join(dir, member))
+      write(lineage)
+      expect(several()).toBe(true)
+
+      // Without the Manifest itself, the kept chain is still there.
+      rmSync(join(dir, 'manifest.jsonl'))
+      expect(several()).toBe(true)
     })
 
     describe('when a chain the roster names is missing', () => {

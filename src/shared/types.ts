@@ -1843,6 +1843,10 @@ export interface ExportContentsSummary {
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  // Whether an Evidence Package or a Case Archive of the Case carries a Manifest besides this
+  // installation's: another member's, or one kept from an earlier Case (#2438). The dialog then
+  // says that the deleted Captures' entries are in the Manifests of the export, not in one.
+  carriesOtherManifests: boolean
   annotations: AnnotationSummary
   contents: ExportContentsSummary
   // Whether the scope holds any Exhibit, a Capture or a committed file. An export with none has

@@ -1108,7 +1108,10 @@ describe('Shared Case export, import and fork (#1511)', () => {
       "covers both members' chains for the %s, and still does in a copy of the Case",
       async (_, replica) => {
         replica()
-        expect(getExportPreflight(caseId).deletedCaptures).toEqual(both)
+        expect(getExportPreflight(caseId)).toMatchObject({
+          deletedCaptures: both,
+          carriesOtherManifests: true
+        })
         const { dir, zip } = await exportPackage()
         expect(failures(dir)).toEqual([])
         expect(zip.get(memberChainPath(PEER_ID))!.toString('utf-8')).toContain('"deletion"')
@@ -1116,7 +1119,10 @@ describe('Shared Case export, import and fork (#1511)', () => {
         const out = join(tempDir, 'copied.birdbrain')
         await exportCaseArchive(caseId, out)
         const { newCaseId } = await importCaseArchive(out)
-        expect(getExportPreflight(newCaseId).deletedCaptures).toEqual(both)
+        expect(getExportPreflight(newCaseId)).toMatchObject({
+          deletedCaptures: both,
+          carriesOtherManifests: true
+        })
 
         // The copy keeps the chain that is not the earlier Owner's beside its own.
         rmSync(join(caseDir(newCaseId), 'lineage'), { recursive: true })

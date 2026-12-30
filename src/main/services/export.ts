@@ -538,6 +538,7 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   const scope = scopeExhibits(allCaptures, allExhibits, captureIds)
   const { captures } = scope
   const caseDir = join(getStorageRoot(), caseId)
+  const chains = readOtherChains(caseDir)
   const index = buildTrustedTimeIndex(caseDir, allExhibits)
   const annotated = annotatedAmong(caseId, captures)
   const hasArrived = annotated.length > 0 ? arrivedCaptures(caseId) : () => false
@@ -553,7 +554,9 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     ...resolveExportTrustedTime(captures, index).preflight,
     // Never scoped to the selection: every export that carries the Manifest carries
     // all of it (ADR-0009) and every other chain, deleted Captures' entries included.
-    deletedCaptures: readDeletedCaptures(caseId, caseDir),
+    deletedCaptures: readDeletedCaptures(caseId, caseDir, chains),
+    // A chain that could not be opened is still one the Case directory holds.
+    carriesOtherManifests: chains === null || chains.length > 0,
     annotations: {
       ...summarizeAnnotations(layers.map(({ authors }) => authors)),
       pagesLeftOutCount: pagesLeftOut(captures, partlyHidden(layers, new Set())).size
@@ -860,6 +863,16 @@ function lacksNamedChain(
   return [...named].some((chain) => !held.has(chain))
 }
 
+// Each other member's chain and each chain kept from an earlier Case, or null when one of them
+// cannot be opened.
+function readOtherChains(caseDir: string): ChainFileSnapshot[] | null {
+  try {
+    return readChainFileSnapshots(caseDir)
+  } catch {
+    return null
+  }
+}
+
 // The deletions of every chain an Evidence Package or a Case Archive carries: the Manifest, each
 // other member's chain and each chain kept from an earlier Case (#2438). By the ruling on #2438,
 // one chain that cannot be opened, holds a line that is not a JSON object, or is missing though a
@@ -870,19 +883,18 @@ function lacksNamedChain(
 // unreadable anywhere else. So a Case whose Captures were all deleted, and which then loses only its
 // Manifest, can read as zero. A read of the Manifest that throws fails the whole preflight, which
 // the dialog shows as a failed read.
-function readDeletedCaptures(caseId: string, caseDir: string): DeletedCaptureSummary {
+function readDeletedCaptures(
+  caseId: string,
+  caseDir: string,
+  chains: ChainFileSnapshot[] | null
+): DeletedCaptureSummary {
   if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
     return holdsNoCaseFiles(caseDir)
       ? { status: 'read', count: 0, sites: [] }
       : { status: 'unreadable' }
   }
   const own = readEntriesStrict(readManifestSnapshot(caseDir).jsonl.toString('utf-8'))
-  let chains: ChainFileSnapshot[]
-  try {
-    chains = readChainFileSnapshots(caseDir)
-  } catch {
-    return { status: 'unreadable' }
-  }
+  if (chains === null) return { status: 'unreadable' }
   const others = chains.flatMap(({ jsonl }) => {
     const entries = readEntriesStrict(jsonl.toString('utf-8'))
     return entries === null ? [] : [entries]

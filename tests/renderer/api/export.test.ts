@@ -26,7 +26,8 @@ describe('exportPreflightQueryOptions', () => {
         sites: [{ site: 'ferrylog.example', count: 1 }]
       },
       annotations: NO_ANNOTATIONS,
-      contents: NO_CONTENTS
+      contents: NO_CONTENTS,
+      holdsExhibits: true
     } satisfies ExportDialogPreflight
     const preflight = vi.fn(async () => summary)
     fakeBridge({ export: { preflight } })

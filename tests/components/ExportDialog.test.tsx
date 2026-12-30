@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
 import type {
+  BirdbrainSettings,
   Case,
   ExportContentsSummary,
   ExportDialogPreflight,
@@ -74,6 +75,7 @@ import { useCaseExports } from '@renderer/components/export/useCaseExport'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { NO_ANNOTATIONS } from '../renderer/annotationSummary'
+import { STATEMENT_UNVERIFIED, STATEMENT_VERIFIED, folded } from '../helpers/operatorStatementText'
 
 // Literal copies of the three selections the dialog submitted before it had one choice list,
 // which `tests/main/services/exportKnownAnswer.test.ts` pins the bytes of. They are not read
@@ -143,8 +145,14 @@ const PREFLIGHT: ExportDialogPreflight = {
   noneCaptureCount: 1,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
   annotations: NO_ANNOTATIONS,
-  contents: CONTENTS
+  contents: CONTENTS,
+  holdsExhibits: true
 }
+const SETTINGS = {
+  operatorName: 'Riley Quinn',
+  operatorRole: 'Analyst',
+  operatorOrganization: 'Harbour Watch'
+} as BirdbrainSettings
 
 // The preflight read and the generate write are a query and a mutation now, so
 // the dialog needs a client. retry:false keeps a failed export from being
@@ -189,6 +197,7 @@ function lastSelection(generateReport: ReturnType<typeof vi.fn>) {
 describe('ExportDialog', () => {
   let preflight: ReturnType<typeof vi.fn>
   let getCase: ReturnType<typeof vi.fn>
+  let getSettings: ReturnType<typeof vi.fn>
   let generateReport: ReturnType<typeof vi.fn>
   let showItemInFolder: ReturnType<typeof vi.fn>
   let openPath: ReturnType<typeof vi.fn>
@@ -212,6 +221,7 @@ describe('ExportDialog', () => {
     progressCb = null
     preflight = vi.fn().mockResolvedValue(PREFLIGHT)
     getCase = vi.fn().mockResolvedValue(CASE)
+    getSettings = vi.fn().mockResolvedValue(SETTINGS)
     generateReport = vi.fn().mockResolvedValue({
       canceled: false,
       filePath: 'Case_One_evidence.zip'
@@ -233,6 +243,7 @@ describe('ExportDialog', () => {
     fakeBridge({
       export: { preflight, generateReport },
       cases: { get: getCase, exportArchive },
+      settings: { get: getSettings },
       shell: { showItemInFolder, openPath },
       wayback: { listForCase: listCasePins },
       onExportProgress,
@@ -281,6 +292,7 @@ describe('ExportDialog', () => {
     fakeBridge({
       export: { preflight, generateReport },
       cases: { get: getCase },
+      settings: { get: getSettings },
       wayback: { listForCase: listCasePins, unpin },
       onExportProgress
     })
@@ -356,6 +368,7 @@ describe('ExportDialog', () => {
     fakeBridge({
       export: { preflight, generateReport },
       cases: { get: getCase },
+      settings: { get: getSettings },
       wayback: { listForCase: listCasePins, unpin },
       onExportProgress
     })
@@ -1663,6 +1676,148 @@ describe('ExportDialog', () => {
       expect(screen.getByTestId(NOTICE).textContent).toBe(
         `${FAILED} The Manifest goes out whole, as always, so any it holds go out too.`
       )
+    })
+  })
+
+  // The statement report.html makes in the Operator's name (#2594). The words are literal copies,
+  // which `tests/main/services/export.test.ts` holds the report to as well.
+  describe('Operator statement', () => {
+    const OPERATOR = 'Operator: Riley Quinn — Analyst, Harbour Watch.'
+    const region = { name: 'Operator statement' }
+    const statement = () => screen.findByRole('region', region)
+    const words = (el: HTMLElement) =>
+      [...el.querySelectorAll('p')].map((paragraph) => folded(paragraph.textContent))
+    const expectNone = () => {
+      expect(screen.queryByRole('region', region)).toBeNull()
+      expect(screen.queryByTestId('export-statement-unread')).toBeNull()
+    }
+    const exportEnabled = () => !(screen.getByTestId('export-submit') as HTMLButtonElement).disabled
+    const customise = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Customise contents' }))
+
+    it('shows the words and the Operator the report prints, above Export', async () => {
+      renderDialog()
+
+      const shown = await statement()
+      expect(words(shown)).toEqual([STATEMENT_VERIFIED, OPERATOR])
+      expect(shown.querySelector('strong')).toBeNull()
+      expect(
+        shown.compareDocumentPosition(screen.getByTestId('export-submit')) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      // In the footer, so scrolling the form never takes it out of view.
+      expect(screen.getByTestId('export-form-scroll').contains(shown)).toBe(false)
+      expect(generateReport).not.toHaveBeenCalled()
+    })
+
+    it('changes form at once when Integrity verification is switched', async () => {
+      renderDialog()
+      await statement()
+      customise()
+      const switchVerification = () =>
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Integrity verification' }))
+
+      switchVerification()
+      const shown = screen.getByRole('region', region)
+      expect(words(shown)).toEqual([STATEMENT_UNVERIFIED, OPERATOR])
+      expect(folded(shown.querySelector('strong')?.textContent)).toBe(
+        'No verification was run for this export'
+      )
+
+      switchVerification()
+      expect(words(screen.getByRole('region', region))[0]).toBe(STATEMENT_VERIFIED)
+    })
+
+    it('says no verification ran for a Case that holds nothing', async () => {
+      preflight.mockResolvedValue({ ...PREFLIGHT, captureCount: 0, holdsExhibits: false })
+      renderDialog()
+
+      expect(words(await statement())[0]).toBe(STATEMENT_UNVERIFIED)
+    })
+
+    it('refers to the run for a Case that holds only committed files', async () => {
+      preflight.mockResolvedValue({ ...PREFLIGHT, captureCount: 0, holdsExhibits: true })
+      renderDialog()
+
+      expect(words(await statement())[0]).toBe(STATEMENT_VERIFIED)
+    })
+
+    it('shows it for a selection', async () => {
+      renderDialog(vi.fn(), ['cap-1'])
+
+      expect(words(await statement())).toEqual([STATEMENT_VERIFIED, OPERATOR])
+      expect(preflight).toHaveBeenCalledWith('case-1', ['cap-1'])
+    })
+
+    it('shows it for a custom Evidence Package', async () => {
+      renderDialog()
+      await statement()
+      customise()
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Screenshots' }))
+
+      expect(screen.getByRole('button', { name: 'Custom selection' })).toBeDefined()
+      expect(words(await statement())).toEqual([STATEMENT_VERIFIED, OPERATOR])
+    })
+
+    it('names the Operator alone when no role or organisation is set', async () => {
+      getSettings.mockResolvedValue({ ...SETTINGS, operatorRole: '', operatorOrganization: '' })
+      renderDialog()
+
+      expect(words(await statement())[1]).toBe('Operator: Riley Quinn.')
+    })
+
+    it('shows none for a Working Copy or a Case Archive, which have no report', async () => {
+      renderDialog()
+      await statement()
+
+      fireEvent.click(screen.getByRole('radio', { name: WORKING }))
+      expectNone()
+      fireEvent.click(screen.getByRole('radio', { name: ARCHIVE }))
+      expectNone()
+      fireEvent.click(screen.getByRole('radio', { name: EVIDENCE }))
+      expect(words(await statement())[0]).toBe(STATEMENT_VERIFIED)
+    })
+
+    it.each([
+      ['the preflight', () => preflight],
+      ['the settings', () => getSettings]
+    ])('shows none while %s is read, and leaves Export enabled', async (_name, read) => {
+      read().mockReturnValue(deferred<never>().promise)
+      renderDialog()
+      // The other read has answered once these waits end.
+      await waitFor(() => expect(getSettings).toHaveBeenCalled())
+      await act(async () => {})
+
+      expectNone()
+      expect(exportEnabled()).toBe(true)
+    })
+
+    it.each([
+      ['the preflight', () => preflight],
+      ['the settings', () => getSettings]
+    ])('says it could not be shown when reading %s fails', async (_name, read) => {
+      read().mockRejectedValue(new Error('unreadable'))
+      renderDialog()
+
+      expect((await screen.findByTestId('export-statement-unread')).textContent).toBe(
+        'Birdbrain could not show the Operator statement. The report still makes it in your name.'
+      )
+      expect(screen.queryByRole('region', region)).toBeNull()
+      expect(exportEnabled()).toBe(true)
+
+      fireEvent.click(screen.getByRole('radio', { name: WORKING }))
+      expectNone()
+    })
+
+    // The export refuses to start without a name, and says so itself.
+    it('shows none when no Operator name is set', async () => {
+      getSettings.mockResolvedValue({ ...SETTINGS, operatorName: '  ' })
+      renderDialog()
+      await screen.findByTestId('export-trusted-time-notice')
+      await waitFor(() => expect(getSettings).toHaveBeenCalled())
+      await act(async () => {})
+
+      expectNone()
     })
   })
 })

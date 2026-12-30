@@ -60,6 +60,12 @@ import {
   PIN_OUTLINE_PATH
 } from '@shared/pinMarker'
 import { recordedHttpStatus } from '@shared/httpStatus'
+import {
+  OPERATOR_STATEMENT_TITLE,
+  operatorAttribution,
+  operatorLine,
+  operatorStatement
+} from '@shared/operatorStatement'
 import { formatSnapshotDelta, isSnapshotOfUrl } from '@shared/wayback'
 import type { DrawnByAuthor, ExhibitAnnotations } from '@main/services/reportAnnotations'
 import type { DocumentPart } from '@main/services/packageFile'
@@ -1790,32 +1796,23 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
 
   signature: {
     id: 'signature',
-    title: 'Operator statement',
+    title: OPERATOR_STATEMENT_TITLE,
     // The verified sentence points the operator at the run under "Manifest
     // reference", so it asks the tally that section and the cover print whether
     // one ran.
     render: (ctx) => {
-      // A standalone report encloses no artefacts for the operator to vouch for.
-      const altered = isPackagedExport(ctx.options)
-        ? 'the captures, the manifest or the packaged artifacts'
-        : 'the captures or the manifest'
+      const statement = operatorStatement({
+        verificationRan: verificationTally(ctx).ran,
+        packaged: isPackagedExport(ctx.options)
+      })
+        .map(({ text, strong }) => (strong ? `<strong>${esc(text)}</strong>` : esc(text)))
+        .join('')
       return `
 <section class="sheet">
-  <h2>Operator statement</h2>
+  <h2>${OPERATOR_STATEMENT_TITLE}</h2>
   <div class="rule-medium"></div>
-  ${
-    verificationTally(ctx).ran
-      ? `<p>I generated this report from the Birdbrain case identified on the cover. I have not altered
-  ${altered}, and the integrity results reproduced
-  here are those produced by the tool at the verification run recorded under “Manifest
-  reference”.</p>`
-      : `<p>I generated this report from the Birdbrain case identified on the cover. I have not altered
-  ${altered}. <strong>No verification was run for this
-  export</strong>, so the digests reproduced here are those recorded for each capture rather than
-  values recomputed from the stored bytes at the time of export, and I make no statement about
-  whether the stored bytes still match them.</p>`
-  }
-  <p>Operator: ${esc(operatorLine(ctx.data))}.</p>
+  <p>${statement}</p>
+  <p>${esc(operatorAttribution(ctx.data))}</p>
 </section>`
     }
   }
@@ -3172,11 +3169,6 @@ function legendRow(term: string, detail: string): string {
 
 function mono(html: string): string {
   return `<span class="mono break">${html}</span>`
-}
-
-function operatorLine(data: ReportData): string {
-  const tail = [data.operatorRole, data.operatorOrganization].filter(Boolean).join(', ')
-  return tail ? `${data.operatorName} — ${tail}` : data.operatorName
 }
 
 function hostOf(url: string): string {

@@ -236,6 +236,12 @@ encrypted bytes an export writes, and turns them back. The archive inside, its `
 signed `archive-export` entry come from the already-listed `caseArchive.ts` and do not change. No
 entry or glob names the new file, so without the row an edit touching only it would match no entry.
 
+On 2026-12-30 `src/shared/operatorStatement.ts` was added to Export, reporting, archive at blocking
+tier with #2594, in the change that creates it. It holds the statement `report.html` makes in the
+Operator's name and the line that names the Operator, which `reportHtml.ts` held until then. An edit
+there changes what an export says for the Operator, and what the Export dialog shows before the
+export.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -499,6 +505,7 @@ independent of the Operator who holds it.
 | `src/main/services/reportHtml.ts` | blocking | Forensic report renderer inside packages |
 | `src/main/services/certification.ts` | blocking | Export certification document |
 | `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, and the phrase for timestamping switched off, which only the first two print. Added 2026-12-29 with ticket W3.4 of #2361 |
+| `src/shared/operatorStatement.ts` | blocking | The statement `report.html` makes in the Operator's name, in both its forms, and the line that names the Operator, which the report's cover prints too. The Export dialog shows the same words. Added 2026-12-30 with #2594 |
 | `src/main/services/verifyRunbook.ts` | blocking | By-hand verification runbook shipped in packages |
 | `src/main/services/verifyScript.ts` | blocking | `verify.sh`, the runbook's executable form, shipped in packages and hashed into `packageHash`. Added 2026-09-19 with #1156: it binds exhibit and derived-file bytes to the chain, so a defect here reports a tampered package as verified |
 | `src/main/services/verifyProcedure.ts` | blocking | The verification step list: step numbers, titles, citations and jq recipes that `verify.sh`, `VERIFY.md` and the report read. Added 2026-10-03; a defect here misnumbers or misspells a step in every package |

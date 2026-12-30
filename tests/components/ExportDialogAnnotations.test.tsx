@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ExportResult } from '@shared/ipc'
 import type {
   AnnotationSummary,
+  BirdbrainSettings,
   Case,
   ExportDialogPreflight,
   ExportOptions,
@@ -47,8 +48,14 @@ const PREFLIGHT: ExportDialogPreflight = {
   noneCaptureCount: 0,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
   annotations: SUMMARY,
-  contents: NO_CONTENTS
+  contents: NO_CONTENTS,
+  holdsExhibits: true
 }
+const OPERATOR = {
+  operatorName: 'Riley Quinn',
+  operatorRole: '',
+  operatorOrganization: ''
+} as BirdbrainSettings
 const WRITTEN: ExportResult = { canceled: false, filePath: 'Case_One_evidence.zip' }
 const BOX: UndrawnCapture = {
   captureId: 'cap-a',
@@ -104,6 +111,7 @@ beforeEach(() => {
     export: { preflight, generateReport },
     cases: { get: getCase },
     wayback: { listForCase: vi.fn().mockResolvedValue([]) },
+    settings: { get: vi.fn().mockResolvedValue(OPERATOR) },
     onExportProgress: vi.fn(() => vi.fn()),
     onArchiveProgress: vi.fn(() => vi.fn())
   })

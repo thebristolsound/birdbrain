@@ -120,8 +120,7 @@ describe('useStagingMutations', () => {
     const CHANGED =
       'The stored file changed after it was uploaded, so its SHA-256 no longer matches.'
     const MISSING = 'The stored file is missing from the Case folder.'
-    const GONE =
-      'The file is no longer in the Staging Pool; it may have been committed or discarded already.'
+    const GONE = 'The file may have been committed or discarded already.'
 
     async function commit(outcomes: { stagingId: string }[], named = outcomes) {
       fakeBridge({ staging: { commit: vi.fn(async () => ({ outcomes })) } })
@@ -135,12 +134,13 @@ describe('useStagingMutations', () => {
     }
 
     it.each([
-      ['changed', CHANGED],
-      ['missing', MISSING],
-      ['not_found', GONE]
-    ])('with the reason, when it is %s', async (reason, description) => {
+      ['changed', 'Not committed: leaflet.txt', CHANGED],
+      ['missing', 'Not committed: leaflet.txt', MISSING],
+      // An earlier Commit may have made it an Exhibit, so the title does not deny that.
+      ['not_found', 'No longer in Staging: leaflet.txt', GONE]
+    ])('with the reason, when it is %s', async (reason, title, description) => {
       expect(await commit([refused('leaflet', reason)])).toEqual([
-        ['Not committed: leaflet.txt', { description, code: 'staging.commit_failed' }]
+        [title, { description, code: 'staging.commit_failed' }]
       ])
     })
 
@@ -165,6 +165,17 @@ describe('useStagingMutations', () => {
             code: 'staging.commit_failed'
           }
         ]
+      ])
+    })
+
+    it('without counting a file no longer in Staging as not committed', async () => {
+      const [a, b] = [refused('a', 'not_found'), refused('b', 'not_found')]
+      expect(await commit([a, refused('c', 'changed'), b])).toMatchObject([
+        ['Not committed: c.txt', { description: `a.txt, b.txt: ${GONE} c.txt: ${CHANGED}` }]
+      ])
+      notifyWarn.mockClear()
+      expect(await commit([a, b])).toMatchObject([
+        ['No longer in Staging: 2 files', { description: `a.txt, b.txt: ${GONE}` }]
       ])
     })
 
@@ -486,8 +497,8 @@ describe('what a commit says of tool reports', () => {
     expect((await commit(files)).notices).toEqual([
       [
         'warn',
-        'Not committed: f.json',
-        'The file is no longer in the Staging Pool; it may have been committed or discarded already.'
+        'No longer in Staging: f.json',
+        'The file may have been committed or discarded already.'
       ],
       [
         'info',

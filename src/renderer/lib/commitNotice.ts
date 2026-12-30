@@ -153,13 +153,13 @@ export function commitNotice(
   }
 }
 
+type ToldReason = Exclude<Refused['reason'], 'operator_name_required'>
+
 // A commit refused for want of an Operator name has a notice of its own.
-const REFUSED: Record<Exclude<Refused['reason'], 'operator_name_required'>, string> = {
+const REFUSED: Record<ToldReason, string> = {
   changed: 'The stored file changed after it was uploaded, so its SHA-256 no longer matches.',
   missing: 'The stored file is missing from the Case folder.',
-  // A second Commit of a row that the first one took out of the pool ends here too.
-  not_found:
-    'The file is no longer in the Staging Pool; it may have been committed or discarded already.'
+  not_found: 'The file may have been committed or discarded already.'
 }
 
 /**
@@ -170,19 +170,27 @@ export function refusalNotice(
   outcomes: StagingCommitOutcome[],
   nameOf: (ids: { stagingId: string }) => string | undefined
 ): Pick<CommitNotice, 'title' | 'description'> | null {
-  const byReason = new Map<string, string[]>()
+  const byReason = new Map<ToldReason, string[]>()
   for (const outcome of outcomes) {
     if (outcome.status !== 'refused' || outcome.reason === 'operator_name_required') continue
-    const why = REFUSED[outcome.reason]
-    byReason.set(why, [...(byReason.get(why) ?? []), nameOf(outcome) ?? 'a pooled file'])
+    const { reason } = outcome
+    byReason.set(reason, [...(byReason.get(reason) ?? []), nameOf(outcome) ?? 'a pooled file'])
   }
-  const names = [...byReason.values()].flat()
-  if (names.length === 0) return null
-  if (names.length === 1) {
-    return { title: `Not committed: ${names[0]}`, description: [...byReason.keys()][0] }
-  }
+  const reasons = [...byReason]
+  if (reasons.length === 0) return null
+  // A second Commit of a row that the first one took out of the pool ends as `not_found`, so the
+  // title never says that such a file was not committed.
+  const uncommitted = reasons.flatMap(([reason, names]) => (reason === 'not_found' ? [] : names))
+  const [says, titled] =
+    uncommitted.length > 0
+      ? ['Not committed', uncommitted]
+      : ['No longer in Staging', reasons.flatMap(([, names]) => names)]
+  const [[reason, names]] = reasons
   return {
-    title: `Not committed: ${names.length} files`,
-    description: [...byReason].map(([why, files]) => `${nameList(files)}: ${why}`).join(' ')
+    title: `${says}: ${titled.length === 1 ? titled[0] : `${titled.length} files`}`,
+    description:
+      reasons.length === 1 && names.length === 1
+        ? REFUSED[reason]
+        : reasons.map(([why, files]) => `${nameList(files)}: ${REFUSED[why]}`).join(' ')
   }
 }

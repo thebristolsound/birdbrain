@@ -244,8 +244,8 @@ export function resolveCaptureEngineFacts(
   }
   // A Duplicate names its source by row id, and an archive import can give the row an id no entry
   // carries. The Duplicate has its source's Content Hash, so the entry that took those bytes still
-  // names the method. Read for `companion` alone: a renamed launched source keeps the wording it
-  // had, so a package without a `companion` Capture does not change (#2380).
+  // names the method. Read for `companion` alone (#2380): a copy of a launched Capture signs that
+  // browser's family, which names the browser with no source entry.
   const companionHashes = new Set(
     [...origins.values()]
       .filter(({ method }) => method === 'companion')
@@ -291,7 +291,8 @@ export function resolveCaptureEngineFacts(
       if (method === 'companion') facts.throughCompanion = true
       const own = parsed.data
       if (method === undefined && own?.type === 'capture' && own.method === 'duplicate') {
-        if (companionHashes.has(own.contentHash)) facts.throughCompanion = true
+        if (own.browserFamily !== undefined) facts.launchedBrowser = true
+        else if (companionHashes.has(own.contentHash)) facts.throughCompanion = true
         else if (fitsOnlyCompanionCopy(own)) facts.sourceNotRead = true
       }
     }

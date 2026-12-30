@@ -12,11 +12,13 @@
 //     are all byte-identical, and
 //   - entry numbers are integers, so JSON.stringify and jq emit the same
 //     minimal form.
-// String values are free text, and `jq -cS` writes one character of them in
-// other bytes: it escapes U+007F, which JSON.stringify leaves as it is. The
-// runbook recipe (VERIFY_RECIPES.canonicalEntryBody in verifyProcedure.ts)
-// writes that character raw. The bytes made here must not change, because every
-// signed entry was hashed over them.
+// String values are free text, and `jq -cS` writes two things in them in other
+// bytes. It escapes U+007F, which JSON.stringify leaves as it is; the runbook
+// recipe (VERIFY_RECIPES.canonicalEntryBody in verifyProcedure.ts) writes that
+// character raw. And an unpaired surrogate, which JSON.stringify writes as an
+// escape such as \ud83d, jq refuses or replaces with U+FFFD as it reads it, so
+// the recipe cannot hash such an entry. The bytes made here must not change,
+// because every signed entry was hashed over them.
 // The canonical, court-facing verification is the runbook recipe (jq + sha256
 // + `openssl ts -verify`), not an off-the-shelf JCS library. Introducing
 // a non-ASCII key or a non-integer field to a manifest body would break these

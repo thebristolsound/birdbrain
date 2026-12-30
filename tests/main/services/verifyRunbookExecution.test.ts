@@ -3149,6 +3149,24 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
     })
 
+    // The limit that step 3 of VERIFY.md states: jq cannot read half of a surrogate pair.
+    it.skipIf(!RUNS).each([
+      ['high', 'a\ud83db', '"a\\ud83db"'],
+      ['low', 'a\ude00b', '"a\\ude00b"']
+    ])('cannot recompute an entry that holds an unpaired %s surrogate', async (_, value, text) => {
+      const { capture } = await ingestWith({ 'x-a': value })
+      const dir = await exportPackage('odd-header-half-pair')
+      const line = lineOf(dir, capture.id)
+      expect(line).toContain(text)
+      const { binary, script, scriptOutput } = checkConformance(dir)
+      expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'fail' })
+      expect(scriptOutput).toMatch(/FAIL \[step 3\] entry \d*: its body does not hash to its own/)
+      const { entryHash } = JSON.parse(line) as { entryHash: string }
+      const byHand = rehashedByHand(dir, capture.id)
+      expect(byHand).toMatch(/^[0-9a-f]{64}$/)
+      expect(byHand).not.toBe(entryHash)
+    })
+
     it.skipIf(!RUNS)('fails an entry whose U+007F was edited after it was signed', async () => {
       const { capture } = await ingestWith({ 'x-a': 'a\u007fb' })
       const good = await exportPackage('odd-header-edited')

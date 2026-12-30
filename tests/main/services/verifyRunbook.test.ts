@@ -316,6 +316,14 @@ describe('what the verification documents say a check proves', () => {
       '`jq` alone prints that character as `\\u007f`, so `jq -cS` gives another hash for a sound ' +
         'entry that holds one.'
     )
+    // And it says which entry the recipe cannot hash.
+    expect(runbook).toContain(
+      '`jq` puts U+FFFD in place of a second half, from `\\udc00` up, so this step gives another ' +
+        'hash. It refuses an entry that holds a first half, so other steps that read the entry can ' +
+        'fail too. `verify.sh` ends in `FAIL` in both cases, also when nobody changed the package. ' +
+        'For such an entry, a `FAIL` does not by itself show tampering. `birdbrain-verify` hashes ' +
+        'the escape, so use its result.'
+    )
     expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
     expect(runbook).toContain(
       'a genuine package of another Case, or an earlier one of this Case, passes too.'

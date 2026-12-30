@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { createHash } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -70,11 +70,12 @@ describe('canonicalStringify preserves Unicode as-is (no normalization)', () => 
 
 // ASCII-key invariant (load-bearing for the canonicalization contract).
 //
-// canonicalStringify is byte-identical across the app, the standalone verifier,
-// and the by-hand `jq -cS` runbook ONLY because every manifest entry key is a
+// The app, the standalone verifier, and the runbook's jq recipe write the keys
+// of an entry in the same bytes and order because every manifest entry key is a
 // fixed ASCII schema name: for ASCII keys, JS code-unit sort, Unicode
 // code-point sort, and jq's codepoint key sort all agree, and no Unicode
-// normalization can change the bytes. A non-ASCII key would silently break that
+// normalization can change the bytes. String values are free text, which the
+// comparison with the recipe below covers. A non-ASCII key would silently break that
 // equivalence (and the runbook). This guard fails the moment any manifest entry
 // schema introduces one, forcing a deliberate revisit of canonicalJson + the
 // runbook recipe.
@@ -167,6 +168,22 @@ describe('the jq recipe against canonicalStringify', () => {
   it.skipIf(!HAS_JQ).each(VALUES)('writes the same bytes for %s', (_name, value) => {
     const line = JSON.stringify({ value, entryHash: 'dropped', signature: 'dropped' })
     expect(viaJq(line)).toBe(canonicalStringify({ value }))
+  })
+
+  // jq has no form for half of a surrogate pair, so no recipe can reach the bytes that were
+  // signed. canonicalJson.ts and step 3 of VERIFY.md state this limit.
+  it.skipIf(!HAS_JQ).each([
+    ['high', 'a\ud83db', 'a\\ud83db'],
+    ['low', 'a\ude00b', 'a\\ude00b']
+  ])('cannot write an unpaired %s surrogate', (_name, value, escaped) => {
+    const canonical = canonicalStringify({ value })
+    expect(canonical).toBe(`{"value":"${escaped}"}`)
+    const { stdout } = spawnSync('/bin/sh', ['-c', VERIFY_RECIPES.canonicalEntryBody], {
+      input: canonical,
+      encoding: 'utf-8'
+    })
+    // Nothing where jq refuses the entry.
+    expect(['', '{"value":"a\ufffdb"}']).toContain(stdout)
   })
 
   // jq reads text 4 KiB at a time. The padding puts each byte of a character on that edge in turn.

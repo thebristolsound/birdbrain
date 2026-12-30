@@ -563,18 +563,28 @@ echo "$line" | ${VERIFY_RECIPES.canonicalEntryBody} | sha256sum
 # compare the hex to: echo "$line" | jq -r '.entryHash'
 \`\`\`
 
-The program prints the entry body as Birdbrain hashed it: keys sorted, no white
-space, and U+007F, the delete character, as it is. \`jq\` alone prints that
-character as \`\\u007f\`, so \`jq -cS\` gives another hash for a sound entry that holds
-one. A web server can send one in a response header, and the signed entry keeps it.
+The program prints the entry body as Birdbrain hashed it, but for the case that
+the next paragraph names: keys sorted, no white space, and U+007F, the delete
+character, as it is. \`jq\` alone prints that character as \`\\u007f\`, so \`jq -cS\`
+gives another hash for a sound entry that holds one. A web server can send one in
+a response header, and the signed entry keeps it.
+
+**An entry that \`jq\` cannot recompute.** A string value can hold half of a
+surrogate pair, which the entry shows as an escape from \`\\ud800\` to \`\\udfff\`
+with no partner. Birdbrain hashes the escape. \`jq\` puts U+FFFD in place of a
+second half, from \`\\udc00\` up, so this step gives another hash. It refuses an entry
+that holds a first half, so other steps that read the entry can fail too.
+\`${ROOT.verifyScript}\` ends in \`FAIL\` in both cases, also when nobody changed the
+package. For such an entry, a \`FAIL\` does not by itself show tampering.
+\`birdbrain-verify\` hashes the escape, so use its result.
 
 **Where a hand recompute can differ from Birdbrain's.** Manifest keys are fixed
 ASCII, so \`jq\`'s codepoint key sort matches Birdbrain's. With another tool or
 another command, two things can differ: (a) string **escaping** of non-ASCII and
 control characters in values like \`url\`, \`headers\` and \`operatorName\`, and (b)
 **number formatting** of \`index\` and \`sizeBytes\`. The program above writes minimal
-integer forms and UTF-8 literals, as Birdbrain does. If a hand recompute
-disagrees, look here first.
+integer forms and UTF-8 literals, as Birdbrain does, but for half of a surrogate
+pair. If a hand recompute disagrees, look here first.
 
 ${runbookHeading(4)}
 

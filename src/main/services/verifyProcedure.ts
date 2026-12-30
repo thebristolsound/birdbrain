@@ -102,7 +102,8 @@ export const VERIFY_RECIPES = {
   // JSON.stringify does not: each string is cut at that character, and its pieces are
   // written by jq and joined with it. One jq does all of it, because a second one that
   // read the text of the first with -R would damage a character of more than one byte that
-  // lies across two of the 4 KiB blocks it reads.
+  // lies across two of the 4 KiB blocks it reads. An unpaired surrogate is lost before the
+  // program runs: jq refuses the entry or reads U+FFFD in its place (canonicalJson.ts).
   canonicalEntryBody: String.raw`jq -j 'def canonical:
     if type == "object" then
       "{" + ([keys[] as $k | ($k | canonical) + ":" + (.[$k] | canonical)] | join(",")) + "}"

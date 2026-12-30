@@ -235,6 +235,45 @@ describe('readPdfVersions (#1191)', () => {
       })
     })
 
+    describe('an older end mark altered to name the save after it', () => {
+      /** The PDF with only the number in one end mark changed, and the numbers it had in all. */
+      const altered = (pdf: Buffer, mark: number): { pdf: Buffer; named: number[] } => {
+        const text = pdf.toString('latin1')
+        const marks = [...text.matchAll(/(?<=startxref\n)\d+/g)]
+        const named = marks.map(([digits]) => Number(digits))
+        const { index } = marks[mark]
+        const digits = String(named[mark + 1])
+        expect(digits).toHaveLength(marks[mark][0].length)
+        return {
+          pdf: latin1(text.slice(0, index) + digits + text.slice(index + digits.length)),
+          named
+        }
+      }
+
+      it('counts the version it still finds of three saves, and says that the record is damaged', async () => {
+        const { pdf, named } = altered(third, 0)
+        expect(named).toEqual([443, 729, 926])
+        expect([...pdf.keys()].filter((at) => pdf[at] !== third[at])).toEqual([618, 619, 620])
+        const { versions, ...rest } = await read(pdf)
+        expect(rest).toEqual({ status: 'read', found: 1, stopped: null, record: 'broken' })
+        expect(versions).toMatchObject([
+          { number: 1, size: second.length, text: { status: 'read', pages: ['Amount 900'] } }
+        ])
+      })
+
+      it.each([
+        ['two saves', second, 0, []],
+        ['four saves, in the first', savedAgain(third, says('Amount 999')), 0, [950, 900]],
+        ['four saves, in the second', savedAgain(third, says('Amount 999')), 1, [950]]
+      ])('says that the record is damaged with %s', async (_name, whole, mark, amounts) => {
+        const { found, versions, record } = await read(altered(whole, mark).pdf)
+        expect({ found, record }).toEqual({ found: amounts.length, record: 'broken' })
+        expect(versions.map(({ text }) => text)).toMatchObject(
+          amounts.map((amount) => ({ pages: [`Amount ${amount}`] }))
+        )
+      })
+    })
+
     // Where a file was cut short, the save that is lost can follow the last one read.
     it('says so when the end mark of the latest save is gone, and still counts the others', async () => {
       const unmarked = (pdf: Buffer): Buffer =>

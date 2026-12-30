@@ -181,8 +181,9 @@ export function findSaves(text: string, maxSaves: number): SavedVersions {
     const before = sections.at(index + 1)
     // Arranged for fast web viewing: the first page's section is at the start of the file, and the
     // end mark that names it follows the other section, at the end. The one right after it counts
-    // for nothing, also where a program has it name the section too.
-    if (before?.mark?.names === section.at) {
+    // for nothing, also where a program has it name the section too. Where the section named comes
+    // after the other, that end mark is of an ordinary older save, and it is wrong.
+    if (before?.mark?.names === section.at && section.start < before.start) {
       mark = before.mark
       index += 1
     }

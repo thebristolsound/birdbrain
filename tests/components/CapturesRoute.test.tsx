@@ -529,7 +529,8 @@ describe('CapturesRoute', () => {
       ['the row below', 'cap2', ['cap3', 'cap2', 'cap1'], 'cap1'],
       ['the row above the last row', 'cap1', ['cap3', 'cap2', 'cap1'], 'cap2'],
       ['nothing when no row is left', 'cap2', ['cap2'], null],
-      ['nothing when the list was hiding the Capture', 'cap4', ['cap3', 'cap2'], null]
+      ['nothing when the list was hiding the Capture', 'cap4', ['cap3', 'cap2'], null],
+      ['the next in the whole Case when the list is collapsed', 'cap3', null, 'cap2']
     ])('selects %s', async (_, selectedId, shown, expected) => {
       renderFiltered(selectedId, shown)
 

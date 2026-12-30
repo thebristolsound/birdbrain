@@ -12,6 +12,33 @@ export const sessionQueryOptions = () =>
     queryFn: () => birdbrain.session.snapshot()
   })
 
+// The Cases the Case screen opened whose push from main is still to come. Main pushes the session
+// state once for each activation, and a busy window can handle that push well after the reply, so
+// the reply does not end the wait.
+const openedHere: string[] = []
+
+/** Whether a push naming this Case answers the Case screen opening it here. Takes one opening. */
+export function takeOpenedHere(caseId: string): boolean {
+  const index = openedHere.indexOf(caseId)
+  if (index === -1) return false
+  openedHere.splice(index, 1)
+  return true
+}
+
+// Main pushes nothing for an activation it refuses. It answers one that a launched browser's pin
+// holds off with the Case it kept.
+async function openCaseHere(caseId: string): Promise<SessionStateEvent> {
+  openedHere.push(caseId)
+  try {
+    const snapshot = await birdbrain.session.activateCase(caseId)
+    if (snapshot.activeCaseId !== caseId) takeOpenedHere(caseId)
+    return snapshot
+  } catch (error) {
+    takeOpenedHere(caseId)
+    throw error
+  }
+}
+
 export function useSessionMutations() {
   const queryClient = useQueryClient()
   const write = (snapshot: SessionStateEvent): void => {
@@ -20,6 +47,12 @@ export function useSessionMutations() {
 
   const activateCase = useMutation({
     mutationFn: (caseId: string) => birdbrain.session.activateCase(caseId),
+    onSuccess: write
+  })
+
+  // The Case screen's own activation. `activateCase` is for a launch, whose push opens the Case.
+  const openCase = useMutation({
+    mutationFn: openCaseHere,
     onSuccess: write
   })
 
@@ -33,5 +66,5 @@ export function useSessionMutations() {
     onSuccess: write
   })
 
-  return { activateCase, start, stop }
+  return { activateCase, openCase, start, stop }
 }

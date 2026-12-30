@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global AbortSignal, window */
+/* global window */
 // Launch smoke for the artifact electron-builder just wrote under dist/.
 //
 // The pre-ship gate (docs/agents/pre-ship-validation.md, section 3)
@@ -56,6 +56,7 @@ import { prepareProfile } from './dev-seed/profile.mjs'
 import { startBudget } from './package-smoke-budget.mjs'
 import { startRun } from './package-smoke-exit.mjs'
 import { checkCaptureRecord, unpackPackage } from './package-smoke-manifest.mjs'
+import { readStatus } from './package-smoke-port.mjs'
 
 // CAPTURE_SERVER_PORT in src/shared/constants.ts; this script cannot import TypeScript.
 const PORT = 19845
@@ -95,16 +96,7 @@ function findArtifact(pattern) {
   return join(dist, hit)
 }
 
-// `false` means that something holds the port and does not answer, which is not a free port.
-async function statusAnswers() {
-  try {
-    const res = await fetch(STATUS_URL, { signal: AbortSignal.timeout(timeLeft(ANSWER_MS)) })
-    if (!res.ok) return null
-    return await res.json()
-  } catch (err) {
-    return err.name === 'TimeoutError' ? false : null
-  }
-}
+const statusAnswers = () => readStatus(STATUS_URL, timeLeft(ANSWER_MS))
 
 async function seedUserData() {
   const dir = scratchDir('birdbrain-smoke-')

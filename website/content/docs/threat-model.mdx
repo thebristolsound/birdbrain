@@ -8,8 +8,9 @@ against, what they deliberately do **not**, and why the default trusted-timestam
 authority is DigiCert. It is the reference a brief or an expert declaration can
 cite. Scope: the on-disk audit manifest (hash chain + signatures, #115/#117),
 RFC 3161 trusted timestamping (#120), Shared Cases, where each member's
-installation keeps its own manifest (#1508), and Personas, the browser
-identities a capture can load under (#1499, #1833).
+installation keeps its own manifest (#1508), Personas, the browser
+identities a capture can load under (#1499, #1833), and the Egress, the network
+path that Birdbrain's traffic takes (#1695).
 
 ## The two independent axes
 
@@ -304,6 +305,59 @@ use the account.
 - **Staying undetected.** Over the default connection, a site can tell that
   software drives the launched browser. A background render names Birdbrain in
   its user agent.
+
+## Network attribution
+
+Whoever receives a request sees the IP address it came from. The Egress setting,
+in **Settings** under **Network**, decides which address that is for the traffic
+Birdbrain sends: Direct uses this computer's own connection, and the other two
+choices use a proxy or your own Tor.
+
+### What the Egress hides, and from whom
+
+While the Egress is a proxy or Tor, Birdbrain sends its traffic to these through
+it, so they see its address and not yours:
+
+- the sites that a background capture or the launched browser loads
+- the timestamp authority
+- the Internet Archive
+- the hosts of the cookie-banner filter lists
+- GitHub, which serves update checks and downloads
+
+None of this traffic falls back to a direct connection. If the proxy or Tor is
+down, it fails. The second TLS connection that records a site's certificate
+cannot use a proxy, so it does not run while the Egress is a proxy or Tor, and
+the signed entry of an HTTPS capture says that it was skipped. The
+[security policy](https://github.com/thebristolsound/birdbrain/blob/main/SECURITY.md#network-egress)
+describes how Birdbrain holds the launched browser to the proxy, and when it
+closes that browser.
+
+### What it does not hide
+
+- **Your address from teammates and the relay.** Shared Case sync does not
+  follow the Egress, because its transport can use neither a proxy nor Tor.
+- **Your address from sites your own browser loads.** The extension captures a
+  page your browser has already loaded over that browser's own connection.
+- **Your address from the proxy.** Whoever runs the proxy can see where you
+  connect from and which hosts Birdbrain contacts.
+- **The tool.** The user agent of a background capture names Birdbrain and its
+  version to the site.
+- **Your region.** Your time zone and language still reveal it through a proxy
+  or Tor. Birdbrain does not change either one to match.
+
+### What a capture records about it
+
+When Birdbrain sends a page through a proxy or Tor, the signed entry records
+which of the two it was, your label for it if you gave one, and the user agent.
+It never records the proxy's address.
+
+The entry records what Birdbrain asked the browser to do. It does not show which
+address the site saw, and Birdbrain does not look that address up.
+
+An entry that names no proxy or Tor does not show that the site saw your own
+address. A Direct capture can leave through a VPN on the computer or its
+network, which the entry does not mention. An extension capture's entry never
+names a proxy or Tor, whatever connection your browser used.
 
 ## Canonical verification path
 

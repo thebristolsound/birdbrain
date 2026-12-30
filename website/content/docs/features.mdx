@@ -101,6 +101,11 @@ prove and what they do not.
   reloading the same address, because the record may not hold the request for that load. They
   are the browser's summary of the connection and hold no certificate bytes, and they are kept
   apart from the certificate chain Birdbrain fetches after the capture.
+- While the Egress is a proxy or Tor, the signed entry of a background capture, or of a capture in
+  the launched browser, records which of the two it was, your label for it if you gave one, and the
+  user agent the browser sent. It never records the proxy's address. The label goes into exports, so
+  choose one you are willing to share. A capture from the extension records none of the three,
+  because your own browser loaded its page.
 - A background capture also saves a PDF of the page, on Letter-size pages. Birdbrain prints it
   last, after the screenshot, the saved page, and the Transaction Record, so a file the page loads
   only for printing is not in the record. The signed entry holds the PDF's SHA-256 hash and states
@@ -484,9 +489,9 @@ you cannot afford to lose.
 Birdbrain makes these outbound connections:
 
 - the capture's hash, never its content, to the timestamp authority
-- the captured site, once more, to record its TLS certificate
-- the target site, when you paste URLs or recapture. The desktop app loads the page itself,
-  from your IP address, with a user agent that names Birdbrain
+- the captured site, once more, to record its TLS certificate, only while the Egress is Direct
+- the target site, when you paste URLs or recapture. The desktop app loads the page itself, with
+  a user agent that names Birdbrain. Under Direct, the page loads from your IP address
 - the Internet Archive, when you ask for a lookup
 - the filter list host, to download cookie-banner lists
 - GitHub, to check for updates
@@ -515,5 +520,22 @@ Birdbrain makes these outbound connections:
 In **Settings**, under **Network**, the Egress is Direct, a proxy, or Tor. A proxy is any SOCKS5
 or HTTP proxy that needs no login, such as an SSH tunnel or the local SOCKS port of a VPN client.
 
+Timestamp requests, background captures, Internet Archive lookups and snapshots, filter list
+downloads, and update checks and downloads follow the Egress. If the proxy or Tor is down, they
+fail, and never go out directly. The second TLS connection to the captured site cannot use a proxy,
+so it does not run while the Egress is a proxy or Tor, and the signed entry of an HTTPS capture
+records that it was skipped.
+
+The Egress hides your IP address, and nothing else about you:
+
+- A background capture, such as a recapture, names Birdbrain and its version to the site. For a
+  site that must not see that, use the Chrome extension in your own browser. The page then loads
+  over that browser's own connection, not through the Egress.
+- Your time zone and language still reveal your region through a proxy or Tor.
+
 [SECURITY.md](https://github.com/thebristolsound/birdbrain/blob/main/SECURITY.md) lists the
-fixed hosts. If you work through a VPN or Tor, route the whole machine through it.
+fixed hosts. If you work through a VPN or Tor, first set the Egress to Tor, or to a proxy such as
+your VPN client's local SOCKS port. The Egress does not cover Shared Case sync or your own browser.
+A VPN that carries the whole machine's traffic covers your own browser and hides your public address
+from the relay and your teammates, and it works with the Egress on Direct. The
+[threat model](/docs/threat-model#network-attribution) states what the Egress hides, and from whom.

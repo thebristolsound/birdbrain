@@ -103,6 +103,7 @@ beforeEach(() => {
   fakeBridge({
     export: { preflight, generateReport },
     cases: { get: getCase },
+    selectors: { matchCounts: vi.fn().mockResolvedValue({}) },
     wayback: { listForCase: vi.fn().mockResolvedValue([]) },
     onExportProgress: vi.fn(() => vi.fn()),
     onArchiveProgress: vi.fn(() => vi.fn())

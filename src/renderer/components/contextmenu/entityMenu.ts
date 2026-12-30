@@ -163,7 +163,7 @@ export interface SelectorMenuTarget {
   selectorId: string
   label: string
   enabled: boolean
-  /** Undefined when the match counts were not read, which leaves both exports enabled. */
+  /** Undefined when the match counts were not read, which leaves the export enabled. */
   matchCount: number | undefined
   actions: {
     editPattern: () => void
@@ -171,8 +171,7 @@ export interface SelectorMenuTarget {
     duplicate: () => void
     showMatches: () => void
     copyPattern: () => void
-    exportCaptures: () => void
-    exportMatches: () => void
+    openExport: () => void
     remove: () => void
   }
 }
@@ -577,9 +576,9 @@ export function noteMenuEntries(target: NoteMenuTarget): MenuEntry[] {
  * maintainer ruled on 2026-09-23 that it stays there (#1549). Duplicate opens
  * the add row pre-filled rather than writing a copy, because an identical
  * selector is exactly what that row refuses; the ellipsis says so. Copy
- * pattern's keyboard route is the focused row's copy chord. Export… holds two
- * different things (#830): an Evidence Package of the matched Captures, and the
- * selector-match CSV the detail rail also writes, which is not evidence.
+ * pattern's keyboard route is the focused row's copy chord. Export… opens the
+ * export dialog (#830), which holds both the packages of the matched Captures
+ * and the selector-match CSV, so the row needs no list of its own.
  */
 export function selectorMenuEntries(target: SelectorMenuTarget): MenuEntry[] {
   const { actions, enabled, matchCount } = target
@@ -624,26 +623,10 @@ export function selectorMenuEntries(target: SelectorMenuTarget): MenuEntry[] {
       id: 'selector-export',
       label: 'Export…',
       icon: ExportIcon,
-      drill: true,
-      emptyLabel: 'No export destinations',
       // A selector that has matched nothing has no Capture to package and no
-      // row to write. The rail's CSV button is disabled on the same condition.
-      items: [
-        {
-          id: 'selector-export-evidence',
-          label: 'Evidence Package…',
-          icon: ExportIcon,
-          disabled: matchCount === 0,
-          run: actions.exportCaptures
-        },
-        {
-          id: 'selector-export-csv',
-          label: 'Export matches to CSV',
-          icon: ExportIcon,
-          disabled: matchCount === 0,
-          run: actions.exportMatches
-        }
-      ]
+      // row to write. The rail's button is disabled on the same condition.
+      disabled: matchCount === 0,
+      run: actions.openExport
     },
     {
       id: 'selector-delete',

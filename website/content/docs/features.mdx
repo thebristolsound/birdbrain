@@ -377,9 +377,10 @@ prove and what they do not.
 
 ## Export
 
-- **Export…** in the menu on the case name opens one dialog with three choices: an evidence
-  package, a working copy, or a case archive. Each choice shows its file type. A case archive
-  holds the whole case, so it is not offered for a selection of captures.
+- **Export…** in the menu on the case name opens one dialog with four choices: an evidence
+  package, a working copy, a case archive, or single files. A case archive holds the whole case, so
+  it is not offered for a selection of captures. Single files are offered for the whole case and
+  for one selector.
 - Export an evidence package with or without operator notes. Its contents
   can be adjusted, and an export can cover only selected captures.
 - An evidence package contains an HTML report, the captures, their screenshots, Transaction
@@ -402,9 +403,13 @@ prove and what they do not.
   verified.
 - Download a single capture as MHTML, a PDF report, or a PNG screenshot.
 - Export a tag's captures as an evidence package, or copy them to the clipboard as Markdown.
-- Export the captures a selector matched as an evidence package, or its matches as CSV. Right-click
-  the selector on the Signals screen and choose **Export…**. The CSV is a list of matches, not an
-  evidence package.
+- Export the matches of a selector as one CSV file, or the captures it matched as an evidence
+  package or a working copy. Right-click the selector on the Signals screen and choose **Export…**, or
+  select it and press **Export…** in the panel on the right. The dialog opens with
+  **Single files, not an Evidence Package** chosen.
+- **Export…** above the selector list opens the same dialog for the whole case, where the single
+  file is a CSV of every selector's matches. The CSV has no manifest or certification, and a
+  recipient cannot check it.
 - Move a case to another machine as a `.birdbrain` archive. Import verifies the archive first
   and always creates a new case.
 

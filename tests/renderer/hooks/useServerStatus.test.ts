@@ -604,6 +604,10 @@ describe('useServerStatus', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: queryKeys.captureMatchingSelectorsForCase('case-3')
     })
+    // The rail's record of the last rescan is complete only now (#1136).
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.selectorLatestRescans('case-3')
+    })
     // The dashboard's feed counts each Capture's matches, and nothing remounts it here (#675).
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.recentActivityAll })
   })

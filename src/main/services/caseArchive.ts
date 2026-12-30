@@ -1361,7 +1361,9 @@ function insertImportedRows(
   const idsOf = (...tables: Record<string, unknown>[][]): Set<unknown> =>
     new Set(tables.flatMap((rows) => rows.map((row) => row.id)))
   const carriedIds = {
-    capture: idsOf(data.captures),
+    // Settings > Database deletes a Capture's row and leaves its Exhibit. The import gives that
+    // Exhibit an id no other Case's Exhibit has, and the notes on the Capture follow it (#1827).
+    capture: idsOf(data.captures, data.exhibits ?? []),
     selector: idsOf(data.selectors),
     // A pin's Note has the pin's id, and writeImportedPinNotes writes the ones the archive lacks.
     note: idsOf(data.notes, data.annotationPins, data.exhibitAnnotationPins ?? [])
@@ -1397,7 +1399,7 @@ function insertImportedRows(
   importExhibitAnnotationPinRows(imagePins, ctx)
   extractedDataRepo.importExtractedDataRows(data.extractedData, ctx)
   waybackRefRepo.importWaybackRefRows(data.captureArchiveRefs, ctx)
-  noteRepo.importNoteRows(data.notes, ctx)
+  const mapNoteTarget = noteRepo.importNoteRows(data.notes, ctx)
   // After the notes, so a pin whose Note the archive carries keeps that Note (#2540).
   writeImportedPinNotes(newCaseId)
   // Strictly after the notes, whose rows note_tags has a foreign key onto. An
@@ -1419,7 +1421,15 @@ function insertImportedRows(
   decisionRepo.importSpanDecisionRows(data.spanDecisions ?? [], ctx, src)
   markRepo.importSourceClassMarkRows(data.sourceClassMarks ?? [], ctx, src)
   markRepo.importCopyMarkRows(data.copyMarks ?? [], ctx, src)
-  markRepo.importWithheldFlagRows(data.withheldFlags ?? [], ctx, src)
+  // A flag outlives its Capture, and so do the Notes that hold the Capture's content. The MCP server
+  // finds those Notes by the flag's id, so both take the one new id of a Capture the archive lacks
+  // (#1827). The import below leaves an id given here as it is.
+  const withheldFlags = (data.withheldFlags ?? []).map((flag) =>
+    typeof flag.exhibit_id === 'string'
+      ? { ...flag, exhibit_id: mapNoteTarget('capture', flag.exhibit_id) }
+      : flag
+  )
+  markRepo.importWithheldFlagRows(withheldFlags, ctx, src)
   markRepo.importOwnIdentifierRows(data.ownIdentifiers ?? [], ctx, src)
   runRepo.importInvestigationRunRows(data.investigationRuns ?? [], ctx, src)
   runRepo.importInvestigationRunBasisRows(data.investigationRunBasis ?? [], ctx, src)

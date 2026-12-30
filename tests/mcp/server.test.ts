@@ -24,8 +24,9 @@ import { deleteRow } from '@main/services/db/dbAdmin'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import { listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { insertExtractedData } from '@main/services/db/extractedDataRepo'
-import { updateNote } from '@main/services/db/noteRepo'
-import { resetInstallationId } from '@main/services/installationId'
+import { getNote, updateNote } from '@main/services/db/noteRepo'
+import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
+import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSigningKey, resetSigningKey } from '@main/services/signingKey'
 import { getStorageRoot } from '@main/services/storage'
 import { createBirdbrainServer } from '../../src/mcp/server'
@@ -34,6 +35,7 @@ import { WITHHELD_RULE } from '../../src/mcp/withheld'
 import { startReadOnly, withReadConnection } from '../../src/mcp/session'
 import { readCaseRevision } from '@main/services/caseRevision'
 import { getCaseInventory } from '@main/services/exhibits'
+import { IMPORT_ID_MAP_FILENAME } from '@shared/constants'
 import type { CaseInventory, InventoryExhibitRow } from '@shared/types'
 import {
   MARKERS,
@@ -886,6 +888,24 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
   beforeAll(seed)
   afterAll(discard)
 
+  const deleteCaptureRow = (id: string): boolean => deleteRow('captures', { id })
+
+  // Exports the Case and imports it beside itself, and points `fixture` and `marked` at the copy.
+  async function readImportedCopy(): Promise<void> {
+    const archive = join(tempDir, 'copy.birdbrain')
+    await exportCaseArchive(fixture.caseId, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    const { remapped } = JSON.parse(
+      readFileSync(join(getStorageRoot(), newCaseId, IMPORT_ID_MAP_FILENAME), 'utf-8')
+    ) as { remapped: Record<string, string> }
+    const { captureId: deleted, ...others } = marked
+    const copied = Object.entries(others).map(([name, id]) => [name, remapped[id]])
+    marked = { ...Object.fromEntries(copied), captureId: '' }
+    marked.captureId = getNote(marked.quoted)!.anchor!.captureId
+    expect(marked.captureId).not.toBe(deleted)
+    fixture = { ...fixture, caseId: newCaseId, captureId: remapped[fixture.captureId] }
+  }
+
   // Every tool's answers as one text, by tool name.
   async function answers(): Promise<Record<string, string>> {
     const { caseId, captureId: otherId } = fixture
@@ -1147,40 +1167,51 @@ describe('Birdbrain MCP server, no tool gives the content of a withheld Exhibit 
 
   // The flag outlives the Capture. The two titles Birdbrain copied are replaced first: once the
   // Capture is gone they are returned as the Operator's words, but the Mentions of those Notes
-  // still hold them. Settings > Database deletes the Capture's row and leaves its Exhibit.
+  // still hold them. Settings > Database deletes the Capture's row and leaves its Exhibit. An
+  // import gives new ids, and the flag and the Notes must still name the Capture alike.
   it.each([
-    ['the Capture list', deleteCapture],
-    ['the database table', (id: string) => deleteRow('captures', { id })]
-  ])('returns no marker once the withheld Capture is deleted from %s', async (_from, remove) => {
-    await discard()
-    await seed()
-    const { caseId } = fixture
-    const { captureId, quoted, extracted, matched, titled, quoteTitled, mentioning } = marked
-    await writeUserData(tempDir, () => {
-      initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
-      for (const id of [titled, quoteTitled]) updateNote({ id, title: 'My title' })
-      expect(remove(captureId)).toBe(true)
-    })
-    const given = await answers()
-    resetSigningKey()
-    expect(given.verify_exhibit).not.toContain('Signing key')
-    for (const [content, marker] of Object.entries(MARKERS)) {
-      expect(holding(given, marker), content).toEqual([])
-    }
+    ['the Capture list', 'the source Case', deleteCapture],
+    ['the Capture list', 'an imported Case', deleteCapture],
+    ['the database table', 'the source Case', deleteCaptureRow],
+    ['the database table', 'an imported Case', deleteCaptureRow]
+  ])(
+    'returns no marker once the withheld Capture is deleted from %s, read in %s',
+    async (_from, read, remove) => {
+      await discard()
+      await seed()
+      await writeUserData(tempDir, async () => {
+        initInstallationId(tempDir)
+        initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+        for (const id of [marked.titled, marked.quoteTitled]) updateNote({ id, title: 'My title' })
+        expect(remove(marked.captureId)).toBe(true)
+        if (read === 'an imported Case') await readImportedCopy()
+      })
+      const { caseId } = fixture
+      const { captureId, quoted, extracted, matched, mentioning } = marked
+      const given = await answers()
+      resetSigningKey()
+      expect(given.verify_exhibit).not.toContain('Signing key')
+      for (const [content, marker] of Object.entries(MARKERS)) {
+        expect(holding(given, marker), content).toEqual([])
+      }
 
-    const notes = await data<Row[]>('list_notes', { caseId })
-    const anchor = (id: string) => notes.find((row) => row.id === id)?.anchor
-    expect(anchor(quoted)).toEqual({ kind: 'text', captureId, textOffset: 9 })
-    expect(anchor(extracted)).toEqual({
-      kind: 'finding',
-      finding: 'extractedData',
-      captureId,
-      category: 'handle',
-      subcategory: 'forum'
-    })
-    expect(anchor(matched)).toEqual({ kind: 'finding', finding: 'selectorMatch', captureId })
-    expect(await data('get_note', { noteId: mentioning })).toMatchObject({
-      body: 'Compare @capture, @note and @My title; once @note and @note'
-    })
-  })
+      const notes = await data<Row[]>('list_notes', { caseId })
+      const anchor = (id: string) => notes.find((row) => row.id === id)?.anchor
+      expect(anchor(quoted)).toEqual({ kind: 'text', captureId, textOffset: 9 })
+      expect(anchor(extracted)).toEqual({
+        kind: 'finding',
+        finding: 'extractedData',
+        captureId,
+        category: 'handle',
+        subcategory: 'forum'
+      })
+      expect(anchor(matched)).toEqual({ kind: 'finding', finding: 'selectorMatch', captureId })
+      expect(await data('get_note', { noteId: mentioning })).toMatchObject({
+        body: 'Compare @capture, @note and @My title; once @note and @note',
+        references: expect.arrayContaining([
+          expect.objectContaining({ targetId: captureId, label: null, withheldFromAnalysis: true })
+        ])
+      })
+    }
+  )
 })

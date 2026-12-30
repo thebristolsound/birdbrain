@@ -265,9 +265,11 @@ every archive before schema version 41 did, so a release at schema version 40 st
 archive. The import clears any link to a Capture the archive does not carry, so no
 imported note's link names a Capture of another Case or one that no copy holds or records. The
 note's anchor and Mentions keep a target the archive does not carry, under a new id the import gives
-it, so they show it as missing and never name a row of another Case (#690). In a Case nobody shared,
-deleting a Capture removes the rows on it and clears the links of that Case's notes, as before; a
-note of a Shared Case that links to it from another Case keeps its link.
+it, so they show it as missing and never name a row of another Case (#690). A Withheld from analysis
+flag on a Capture the archive does not carry gets the same new id, so it still covers those notes
+(#1827). In a Case nobody shared, deleting a Capture removes the rows on it and clears the links of
+that Case's notes, as before; a note of a Shared Case that links to it from another Case keeps its
+link.
 
 **Rows written before signing** (rulings of 21 and 22 October 2026, #1910). A row this copy wrote
 before it signed rows on write has no signature, so no session offers it, and nothing records who

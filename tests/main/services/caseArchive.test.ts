@@ -45,6 +45,7 @@ import {
   matchSelectorAgainstCaptures
 } from '@main/services/db/selectorRepo'
 import { createNote, getNote, listNotes } from '@main/services/db/noteRepo'
+import { insertWithheldFlag, listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import { getDb } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
@@ -79,7 +80,7 @@ import {
   verifyCapture
 } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
-import { findOrphans } from '@main/services/db/dbAdmin'
+import { deleteRow, findOrphans } from '@main/services/db/dbAdmin'
 import { deletePin, getAnnotations, upsertPin } from '@main/services/annotations'
 import { ensureCaseFields } from '@main/services/search/fieldIndex'
 import { getExhibitSearchBuild } from '@main/services/db/searchFieldRepo'
@@ -1423,6 +1424,70 @@ describe('caseArchive import', () => {
       expect(idMap).not.toContain(missing.targetId)
     }
   )
+
+  // #1827: the MCP server finds the Notes on a withheld Capture by the id in the flag. Settings >
+  // Database leaves the Exhibit of the Capture it deletes, and the flag and the Notes follow that.
+  it.each([
+    ['the Capture list', () => deleteCapture(mhtmlCaptureId), false],
+    ['Settings > Database', () => deleteRow('captures', { id: mhtmlCaptureId }), true]
+  ])(
+    'gives the flag, Mention and anchor of a Capture deleted from %s one id in each import',
+    async (_from, remove, keepsExhibit) => {
+      createNote({
+        caseId,
+        title: 'Anchored',
+        anchor: JSON.stringify({ kind: 'capture', captureId: mhtmlCaptureId })
+      })
+      const flag = { caseId, actedAt: '2026-12-01T00:00:00.000Z', operatorId: 'op' }
+      for (const exhibitId of originalCaptureIds) {
+        insertWithheldFlag({ ...flag, operatorName: 'Operator', exhibitId, action: 'set' })
+      }
+      expect(remove()).toBe(true)
+      const path = join(tempDir, 'withheld.birdbrain')
+      await exportCaseArchive(caseId, path)
+
+      const seen = new Set([mhtmlCaptureId])
+      for (let round = 0; round < 2; round++) {
+        const { newCaseId } = await importCaseArchive(path)
+        const titled = (title: string) => listNotes(newCaseId).find((n) => n.title === title)!
+        const { captureId } = titled('Anchored').anchor!
+        expect(seen).not.toContain(captureId)
+        seen.add(captureId)
+        expect(referencesForNote(titled('Mentions').id)[0].targetId).toBe(captureId)
+        const [kept] = listCaptures(newCaseId)
+        expect(
+          listWithheldFlags(newCaseId)
+            .map((row) => row.exhibitId)
+            .sort()
+        ).toEqual([captureId, kept.id].sort())
+        expect(getCapture(captureId)).toBeUndefined()
+        expect(listExhibits(newCaseId).some((row) => row.id === captureId)).toBe(keepsExhibit)
+      }
+    }
+  )
+
+  it.each([null, ''])('gives no new id to a flag that names no Exhibit (%j)', async (id) => {
+    insertWithheldFlag({
+      caseId,
+      exhibitId: mhtmlCaptureId,
+      action: 'set',
+      actedAt: '2026-12-01T00:00:00.000Z',
+      operatorId: 'op',
+      operatorName: 'Operator'
+    })
+    const path = join(tempDir, 'malformed.birdbrain')
+    await exportCaseArchive(caseId, path)
+    rewriteDataJson(path, (data) => ({
+      ...data,
+      withheldFlags: (data.withheldFlags as object[]).map((row) => ({ ...row, exhibit_id: id }))
+    }))
+    if (id === null) {
+      await expect(importCaseArchive(path)).rejects.toThrow(/NOT NULL.*withheld_flags.exhibit_id/)
+      return
+    }
+    const { newCaseId } = await importCaseArchive(path)
+    expect(listWithheldFlags(newCaseId).map((row) => row.exhibitId)).toEqual([id])
+  })
 
   // A pin and its Note keep one id, and an earlier archive carries a pin with no Note, which the
   // import writes after the notes. A Mention of that id names something the archive carries (#690).

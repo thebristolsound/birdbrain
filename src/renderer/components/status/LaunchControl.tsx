@@ -102,7 +102,7 @@ export function LaunchControl({ caseId, showOpenCase }: LaunchControlProps) {
 }
 
 const MARK_BUTTON_CLASS =
-  'shrink-0 rounded-md border border-border-strong px-1.5 transition-colors hover:bg-elevated aria-expanded:bg-elevated'
+  'rounded-md border border-border-strong px-1.5 transition-colors hover:bg-elevated aria-expanded:bg-elevated'
 
 interface SessionTriggerProps extends ComponentProps<'button'> {
   recording: boolean
@@ -311,7 +311,7 @@ function CaptureMenu({ caseId, recording, into }: CaptureMenuProps) {
   }
 
   return (
-    <div ref={control} data-testid="launch-control" className="inline-flex shrink-0">
+    <div ref={control} data-testid="launch-control" className="inline-flex">
       {!recording && (
         <>
           <Button

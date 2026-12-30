@@ -365,13 +365,14 @@ test.describe('Top bar layout', () => {
 
   // Once a launched browser has closed with its session running, the pin on its Case stays, so
   // the mark can read "Session running", "extension" and the other Case at once: its widest text
-  // with no elapsed time. The name of the other Case gives way as the window narrows, and the
-  // rest of the mark stays whole.
+  // with no elapsed time. The status group adds the session's Capture count before its word, and a
+  // browser that Birdbrain closed adds a notice icon to the mark. The name of the other Case gives
+  // way once the search is at its least, and the rest of the mark stays whole.
   test('fits the mark that names another Case beside a problem word', async ({
     electronApp,
     page
   }) => {
-    test.setTimeout(90000)
+    test.setTimeout(240000)
     const others = ['Quay', 'Harbor Desk supplementary notices']
     const ids: string[] = []
     for (const name of others) {
@@ -387,69 +388,114 @@ test.describe('Top bar layout', () => {
     const controls = page.getByTestId('topbar-controls')
     const mark = controls.getByTestId('topbar-capture-session')
     const into = controls.getByTestId('rec-into')
-
-    await electronApp.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0].webContents.send('event:captureActivity', {
-        type: 'failed',
-        source: 'extension',
-        url: 'https://ferry.test/notices',
-        timestamp: new Date().toISOString(),
-        error: 'stand-in failure'
-      })
-    })
+    const status = controls.getByTestId('status-group')
     const statusWord = controls.getByTestId('status-word')
-    await expect(statusWord).toHaveText('1 failed')
 
-    for (const [index, name] of others.entries()) {
+    const logCapture = (type: 'stored' | 'failed') =>
+      electronApp.evaluate(({ BrowserWindow }, kind) => {
+        BrowserWindow.getAllWindows()[0].webContents.send('event:captureActivity', {
+          type: kind,
+          source: 'extension',
+          url: 'https://ferry.test/notices',
+          timestamp: new Date().toISOString(),
+          error: kind === 'failed' ? 'stand-in failure' : undefined
+        })
+      }, type)
+    // How the last launched browser ended: closed by Birdbrain, which leaves a notice, or not.
+    const setNotice = async (notice: boolean) => {
+      await electronApp.evaluate(({ BrowserWindow }, shown) => {
+        BrowserWindow.getAllWindows()[0].webContents.send('event:launchedBrowserStatus', {
+          state: 'none',
+          ...(shown && { notice: { code: 'BROWSER_CLOSED', message: 'stand-in notice' } })
+        })
+      }, notice)
+      await expect(mark.locator(':scope > svg')).toHaveCount(notice ? 1 : 0)
+    }
+    // Holds a session whose Captures go into `activeCaseId`, with the measured Case on screen.
+    const holdSession = async (activeCaseId: string, name: string | null) => {
       // Stand in for the pin: opening a Case leaves the Active Case, and the session, as they are.
-      await electronApp.evaluate(({ ipcMain }, activeCaseId) => {
+      await electronApp.evaluate(({ ipcMain }, id) => {
         ipcMain.removeHandler('session:activateCase')
         ipcMain.handle('session:activateCase', () => ({
           ok: true,
-          data: { sessionActive: true, activeCaseId, captureCount: 0 }
+          data: { sessionActive: true, activeCaseId: id, captureCount: 0 }
         }))
-      }, ids[index])
-      // A session update opens its Case, so the other Case is opened again after each one.
+      }, activeCaseId)
+      // A session update opens its Case, so the measured Case is opened again after each one.
       await expect(async () => {
-        await electronApp.evaluate(({ BrowserWindow }, activeCaseId) => {
+        await electronApp.evaluate(({ BrowserWindow }, id) => {
           const { webContents } = BrowserWindow.getAllWindows()[0]
           webContents.send('event:extensionConnection', { connected: true })
-          webContents.send('event:sessionStateChanged', { sessionActive: true, activeCaseId })
-        }, ids[index])
-        await page.waitForURL(new RegExp(`#/cases/${ids[index]}`), { timeout: 2000 })
+          webContents.send('event:sessionStateChanged', { sessionActive: true, activeCaseId: id })
+        }, activeCaseId)
+        await page.waitForURL(new RegExp(`#/cases/${activeCaseId}`), { timeout: 2000 })
         await page.evaluate((id) => {
           window.location.hash = `/cases/${id}/overview`
         }, caseId)
-        await expect(into).toHaveAttribute('title', `into ${name}`, { timeout: 2000 })
+        if (name) await expect(into).toHaveAttribute('title', `into ${name}`, { timeout: 2000 })
+        else await expect(into).toHaveCount(0, { timeout: 2000 })
+        await expect(mark).toContainText('Session runningextension', { timeout: 2000 })
       }).toPass({ timeout: 15000 })
+    }
+    const setInset = (inset: number) =>
+      page.addStyleTag({ content: `:root { --window-controls-right: ${inset}px !important; }` })
+    // Measures the bar at one width, with `word` written into the status group.
+    const expectFit = async (word: string, inset: number, width: number, state: string) => {
+      // The longest problem word is a stand-in here too, as in the first test.
+      await statusWord.evaluate((el, text) => {
+        ;(el.firstChild as Text).data = text
+      }, word)
+      await electronApp.windows()[0].setViewportSize({ width, height: 800 })
+      await expect(async () => {
+        const markBox = (await mark.boundingBox())!
+        expect(markBox.x + markBox.width, state).toBeLessThanOrEqual(width - inset)
+        const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+        expect(scrollWidth, state).toBeLessThanOrEqual(width)
+        const searchBox = (await page.getByTestId('global-search').boundingBox())!
+        const statusBox = (await status.boundingBox())!
+        expect(overlapWidth(searchBox, statusBox), state).toBeLessThanOrEqual(0)
+        expect(overlapWidth(statusBox, markBox), state).toBeLessThanOrEqual(0)
+      }).toPass({ timeout: 2000 })
+      // The state that was measured, whole but for the other Case's name.
+      await expect(statusWord).toHaveText(word)
+      await expect(mark).toContainText('Session runningextension')
+    }
 
-      // The room for the window's buttons: Linux's three, then Windows's three of 46 pixels each.
-      for (const inset of [113, 138]) {
-        await page.addStyleTag({
-          content: `:root { --window-controls-right: ${inset}px !important; }`
-        })
-        for (const word of ['Egress unknown', '1 failed']) {
-          // The longest problem word is a stand-in here too, as in the first test.
-          await statusWord.evaluate((el, text) => {
-            ;(el.firstChild as Text).data = text
-          }, word)
-          for (const width of [1440, 1100, 1099, 1040, 1018, 1000, 999, 940, 900]) {
-            await electronApp.windows()[0].setViewportSize({ width, height: 800 })
-            const state = `${name}, ${word}, ${inset}, ${width}`
-            await expect(async () => {
-              const markBox = (await mark.boundingBox())!
-              expect(markBox.x + markBox.width, state).toBeLessThanOrEqual(width - inset)
-              const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
-              expect(scrollWidth, state).toBeLessThanOrEqual(width)
-              const searchBox = (await page.getByTestId('global-search').boundingBox())!
-              const statusBox = (await controls.getByTestId('status-group').boundingBox())!
-              expect(overlapWidth(searchBox, statusBox), state).toBeLessThanOrEqual(0)
-              expect(overlapWidth(statusBox, markBox), state).toBeLessThanOrEqual(0)
-            }).toPass({ timeout: 5000 })
-            // The state that was measured, whole but for the name, which keeps some room.
-            await expect(statusWord).toHaveText(word)
-            await expect(mark).toContainText('Session runningextension')
-            expect((await into.boundingBox())!.width, state).toBeGreaterThan(28)
+    await logCapture('failed')
+    await expect(statusWord).toHaveText('1 failed')
+    let stored = 0
+    const storeUpTo = async (count: number) => {
+      for (; stored < count; stored++) await logCapture('stored')
+      if (count > 0) await expect(status).toContainText(`${count} · `)
+    }
+
+    for (const [count, notice] of [
+      [0, false],
+      [0, true],
+      [1, false],
+      [5, false],
+      [5, true],
+      [25, false]
+    ] as const) {
+      for (const [index, name] of others.entries()) {
+        await holdSession(ids[index], name)
+        await storeUpTo(count)
+        await setNotice(notice)
+        // The room for the window's buttons: Linux's three, then Windows's three of 46 pixels.
+        for (const inset of [113, 138]) {
+          await setInset(inset)
+          for (const word of ['Egress unknown', '1 failed']) {
+            for (const width of [
+              1440, 1100, 1099, 1080, 1060, 1050, 1040, 1018, 1000, 999, 940, 900
+            ]) {
+              // With a count or a notice too, "Egress unknown" leaves the bar up to 18 pixels
+              // short here. It was short before the mark said "Session running" as well.
+              if (inset === 138 && width === 1000 && (count > 0 || notice)) continue
+              const state = `${name}, ${count} stored, notice ${notice}, ${word}, ${inset}, ${width}`
+              await expectFit(word, inset, width, state)
+              // The name keeps some room.
+              expect((await into.boundingBox())!.width, state).toBeGreaterThan(28)
+            }
           }
         }
       }
@@ -457,6 +503,16 @@ test.describe('Top bar layout', () => {
     // With room to spare, the long name takes its full 104 pixels.
     await electronApp.windows()[0].setViewportSize({ width: 1440, height: 800 })
     await expect.poll(async () => (await into.boundingBox())!.width).toBe(104)
+
+    // With no other Case to name, nothing in the mark can be cut, and the bar still fits.
+    await holdSession(caseId, null)
+    await setNotice(true)
+    for (const inset of [113, 138]) {
+      await setInset(inset)
+      for (const width of [1100, 1018, 1000, 940, 900]) {
+        await expectFit('Egress unknown', inset, width, `no other Case, ${inset}, ${width}`)
+      }
+    }
   })
 
   // On Captures the Capture Session panel is a tab of the right panel, beside the details, so

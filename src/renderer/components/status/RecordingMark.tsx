@@ -7,21 +7,6 @@ import {
 import { formatElapsed } from '@renderer/components/launchedBrowser/captureSessionPanelModel'
 import { useAppStore } from '@renderer/stores/appStore'
 import { cn } from '@renderer/lib/utils'
-import {
-  WINDOW_CONTROLS_LEFT_PROPERTY,
-  WINDOW_CONTROLS_RIGHT_PROPERTY
-} from '@renderer/lib/windowControls'
-
-// "Session running" is wider than the elapsed time, so beside it the name of the other Case gives
-// way as the window narrows, down to 32 pixels; its title holds it whole. The width is worked out
-// from the window's, because a name left to shrink in the bar would be cut while the search still
-// had room to give. --bar-rest is what the rest of the bar needs with the longest problem word,
-// "Egress unknown", in the status group. Below 1,000 pixels it is 8rem less, since the track of the
-// Case name on screen narrows by that much (TopBar.tsx). e2e/topbar-layout.spec.ts holds the fit.
-const NARROW_MARK_CLASS = '[--bar-rest:828px] max-[1000px]:[--bar-rest:700px] max-[1100px]:gap-1'
-const INTO_ROOM = {
-  maxWidth: `clamp(32px, calc(100vw - var(--bar-rest) - var(${WINDOW_CONTROLS_LEFT_PROPERTY}, 0px) - var(${WINDOW_CONTROLS_RIGHT_PROPERTY}, 0px)), 104px)`
-} as const
 
 // Recording, without the camcorder (docs/design-handoff/2026-11-08-top-bar/): a 6px danger dot,
 // a mono elapsed timer where the session's start is known (an open launched browser's), and the
@@ -55,13 +40,14 @@ export function RecordingMark({
     : connectedToExtension
       ? 'extension'
       : null
-  const narrows = since === null && into !== undefined
   return (
     <span
       data-testid="topbar-rec"
       className={cn(
         'inline-flex h-7 items-center gap-2 whitespace-nowrap px-1 text-[11px]',
-        narrows && NARROW_MARK_CLASS,
+        // The words are wider than the time, so in a narrow window the gaps and the padding give
+        // some room back.
+        since === null && 'max-[1100px]:gap-1 max-[1100px]:px-0',
         className
       )}
     >
@@ -81,13 +67,17 @@ export function RecordingMark({
         </span>
       )}
       {into && (
-        <span
-          data-testid="rec-into"
-          title={`into ${into}`}
-          className="max-w-[104px] truncate text-text-muted"
-          style={narrows ? INTO_ROOM : undefined}
-        >
-          into {into}
+        // The one part that gives way once the top bar is full (CONTROLS_ROOM in TopBar.tsx): the
+        // track holds the name's own width, up to 104 pixels, and shrinks to 32. The title holds
+        // the name whole.
+        <span className="grid grid-cols-[minmax(32px,max-content)]">
+          <span
+            data-testid="rec-into"
+            title={`into ${into}`}
+            className="max-w-[104px] truncate text-text-muted"
+          >
+            into {into}
+          </span>
         </span>
       )}
       {trigger && (

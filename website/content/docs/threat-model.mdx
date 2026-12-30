@@ -318,7 +318,7 @@ choices use a proxy or your own Tor.
 While the Egress is a proxy or Tor, Birdbrain sends its traffic to these through
 it, so they see its address and not yours:
 
-- the sites that a background capture or the launched browser loads
+- the sites that a background capture loads
 - the timestamp authority
 - the Internet Archive
 - the hosts of the cookie-banner filter lists
@@ -327,10 +327,11 @@ it, so they see its address and not yours:
 None of this traffic falls back to a direct connection. If the proxy or Tor is
 down, it fails. The second TLS connection that records a site's certificate
 cannot use a proxy, so it does not run while the Egress is a proxy or Tor, and
-the signed entry of an HTTPS capture says that it was skipped. The
-[security policy](https://github.com/thebristolsound/birdbrain/blob/main/SECURITY.md#network-egress)
-describes how Birdbrain holds the launched browser to the proxy, and when it
-closes that browser.
+the signed entry of an HTTPS capture says that it was skipped.
+
+Birdbrain also starts the launched browser with the proxy and no direct
+fallback. That hides your address from the sites it loads only while nothing
+else replaces the proxy, as the next section explains.
 
 ### What it does not hide
 
@@ -338,6 +339,15 @@ closes that browser.
   follow the Egress, because its transport can use neither a proxy nor Tor.
 - **Your address from sites your own browser loads.** The extension captures a
   page your browser has already loaded over that browser's own connection.
+- **Your address from sites the launched browser loads, if something replaces
+  the proxy.** A policy on the computer, or an extension in the browser profile,
+  outranks the proxy that Birdbrain starts the browser with. Birdbrain checks
+  the responses in the browser's tabs and closes the browser when one comes from
+  outside the proxy, but by then the site may have seen your address. The check
+  does not cover the browser's own background connections. The
+  [security policy](https://github.com/thebristolsound/birdbrain/blob/main/SECURITY.md#network-egress)
+  lists each reason Birdbrain closes the browser, and the addresses the check
+  ignores.
 - **Your address from the proxy.** Whoever runs the proxy can see where you
   connect from and which hosts Birdbrain contacts.
 - **The tool.** The user agent of a background capture names Birdbrain and its

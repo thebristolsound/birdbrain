@@ -507,6 +507,8 @@ Birdbrain makes these outbound connections:
   when a WebRTC check on its first tab finds an address outside the proxy, when a page's response
   comes from an address and port other than those Birdbrain found for the proxy (loopback and
   link-local addresses aside), or when a tab stays open whose responses Birdbrain could not watch.
+  A policy on the computer, or an extension in the browser profile, can still replace the proxy,
+  and a site may see your address before Birdbrain closes the browser.
   By default Birdbrain controls it through a
   pipe, so no other program can connect to it and control it. If a site refuses to sign you in,
   you can turn on **Use a loopback port for this Capture Session**, under **Advanced** in the

@@ -68,9 +68,10 @@ Read that table with your adversary in mind. Nothing in it sends captured conten
 
 **The network-identity warning.** If you browse through a VPN or Tor but run the desktop app on your bare connection, the app's outbound requests (timestamps, TLS corroboration, update checks) take your real network route, and that split undoes your browser-level anonymity. This is a common way a careful browser setup gets betrayed by a helpful desktop tool, and Birdbrain is not exempt.
 
-To close the split, set the Egress to your proxy or Tor under **Settings → Network**. Everything in the table, background capture, and a browser you start with **Launch browser** then go through it or fail, except TLS corroboration, which does not run. The Egress has limits:
+To close the split, set the Egress to your proxy or Tor under **Settings → Network**. Everything in the table and background capture then go through it or fail, except TLS corroboration, which does not run. Birdbrain also starts the **Launch browser** browser with that proxy and no direct fallback. The Egress has limits:
 
 - It does not cover Shared Case sync or your own browser.
+- A policy on the computer, or an extension in the browser profile, can replace the proxy in a browser you start with **Launch browser**. Birdbrain closes that browser when a page's response comes from outside the proxy, but by then the site may have seen your address.
 - A background capture still names Birdbrain and its version to the site.
 - Your time zone and language still reveal your region.
 

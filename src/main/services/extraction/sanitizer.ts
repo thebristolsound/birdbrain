@@ -1,3 +1,4 @@
+import { adapter, type Htmlparser2TreeAdapterMap } from 'parse5-htmlparser2-tree-adapter'
 import { parseStoredPage } from '@main/services/extraction/pageParser'
 
 export const MAX_HTML_BYTES = 5 * 1024 * 1024
@@ -22,6 +23,43 @@ const BLOCKED_SCHEMES = /^(javascript:|data:|blob:|about:)/i
 function filterScheme(url: string): string | null {
   const trimmed = url.trim()
   return BLOCKED_SCHEMES.test(trimmed) ? null : trimmed
+}
+
+// The elements a browser gives a line, a cell or a box of their own unless the page's style
+// sheets say otherwise. `<wbr>` is left out: it marks where one word may wrap.
+const SEPARATE_ON_SCREEN = new Set(
+  [
+    'address article aside blockquote br center dd details dialog dir div dl dt fieldset',
+    'figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li listing main menu',
+    'nav ol p plaintext pre search section summary ul xmp',
+    'caption table tbody td tfoot th thead tr',
+    'button input marquee meter optgroup option progress select textarea'
+  ].flatMap((names) => names.split(' '))
+)
+
+/**
+ * The text under a node, with a space on each side of an element that stands apart on screen.
+ * A page may hold no whitespace between such elements, and their text joined end to end gives
+ * addresses that are not on the page. It keeps its own stack, for deep nesting, and visits each
+ * node once, for a page of a million.
+ */
+function separatedText(root: Htmlparser2TreeAdapterMap['node']): string {
+  let text = ''
+  const pending: (Htmlparser2TreeAdapterMap['node'] | string)[] = [root]
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (typeof next === 'string') {
+      text += next
+    } else if (adapter.isTextNode(next)) {
+      text += next.data
+    } else if ('children' in next) {
+      if (adapter.isElementNode(next) && SEPARATE_ON_SCREEN.has(next.tagName)) {
+        text += ' '
+        pending.push(' ')
+      }
+      for (let i = next.children.length - 1; i >= 0; i--) pending.push(next.children[i])
+    }
+  }
+  return text
 }
 
 /**
@@ -89,11 +127,11 @@ export function sanitizeHtml(html: string): SanitizedHtml {
     if (filtered) keep(actions, filtered)
   })
 
-  // Extract visible text. `.text()` leaves comments out, and the reads above select only
+  // Extract visible text. `separatedText` leaves comments out, and the reads above select only
   // elements, so no step removes them.
-  const bodyEl = $('body')
-  const rawText = bodyEl.length ? bodyEl.text() : $.root().text()
-  const text = rawText.replace(/[\s\u00a0]+/g, ' ').trim()
+  const text = separatedText($('body')[0] ?? $.root()[0])
+    .replace(/[\s\u00a0]+/g, ' ')
+    .trim()
 
   return { text, attrs: { href: hrefs, src: srcs, action: actions, mailto: mailtos } }
 }

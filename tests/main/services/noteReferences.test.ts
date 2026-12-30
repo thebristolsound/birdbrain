@@ -699,6 +699,7 @@ describe('note references index', () => {
     // now or after a later import, so the Mention gets an id that names none.
     it.each<[MentionTargetType, (inCase: string) => string]>([
       ['capture', (inCase) => capture(inCase, 'Foreign').id],
+      ['exhibit', (inCase) => file(inCase, 'foreign.pdf').id],
       ['selector', (inCase) => createSelector({ caseId: inCase, pattern: 'foreign' }).id],
       ['note', (inCase) => createNote({ caseId: inCase, title: 'Foreign' }).id]
     ])('leaves a missing %s unresolved when another Case holds its id', (type, insertIn) => {
@@ -715,6 +716,27 @@ describe('note references index', () => {
       expect(getNote('imported-4')!.bodyDoc).toBe(
         docOf(mention(type, reference.targetId, 'Stored label'))
       )
+    })
+
+    it('keeps the mapped id of a file the archive carries, and asks for it as a file', () => {
+      const pdf = file()
+      importRows(
+        [
+          {
+            id: 'imported-6',
+            body_doc: docOf(mention('exhibit', 'archived'), mention('capture', 'archived'))
+          }
+        ],
+        ctx({
+          mapId: (id) => (id === 'archived' ? pdf.id : id),
+          carries: (type) => type === 'exhibit'
+        })
+      )
+
+      const [asFile, asCapture] = referencesForNote('imported-6')
+      expect(asFile).toMatchObject({ targetId: pdf.id, label: 'ledger.pdf', resolved: true })
+      expect(asCapture.resolved).toBe(false)
+      expect(['archived', pdf.id]).not.toContain(asCapture.targetId)
     })
 
     it('gives one missing item one new id across the Mentions and anchors of every note', () => {

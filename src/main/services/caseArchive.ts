@@ -1366,6 +1366,9 @@ function insertImportedRows(
     new Set(tables.flatMap((rows) => rows.map((row) => row.id)))
   const carriedIds = {
     capture: idsOf(data.captures),
+    // The rows, not the files in the zip: a file whose bytes were gone at export still travels as
+    // its row (#1192).
+    exhibit: idsOf(data.exhibits ?? []),
     selector: idsOf(data.selectors),
     // A pin's Note has the pin's id, and writeImportedPinNotes writes the ones the archive lacks.
     note: idsOf(data.notes, data.annotationPins, data.exhibitAnnotationPins ?? [])

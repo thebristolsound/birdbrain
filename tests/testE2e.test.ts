@@ -40,11 +40,13 @@ const drive = ({
 const missing = (command: string) =>
   Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: 'ENOENT' })
 
+const SCREEN = '--server-args=-screen 0 1280x1024x24'
+
 describe('test-e2e on Linux with no display', () => {
   it('runs Playwright under xvfb-run', () => {
     const { code, call, errors } = drive()
     expect(code).toBe(0)
-    expect(call.command).toEqual(['xvfb-run', '--auto-servernum', ...PLAYWRIGHT])
+    expect(call.command).toEqual(['xvfb-run', '--auto-servernum', SCREEN, ...PLAYWRIGHT])
     expect(call.stdio).toBe('inherit')
     expect(errors).toBe('')
   })
@@ -118,6 +120,7 @@ describe('test-e2e --virtual', () => {
     expect(call.command).toEqual([
       'xvfb-run',
       '--auto-servernum',
+      SCREEN,
       ...PLAYWRIGHT,
       'e2e/cases.spec.ts'
     ])

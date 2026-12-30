@@ -21,6 +21,10 @@ const XVFB_MISSING =
   'Install xvfb-run (package xvfb on Debian and Ubuntu, xorg-server-xvfb on Arch), ' +
   'or set DISPLAY to a running X server and leave out --virtual.'
 
+// Set here because the default is the distribution's. On Arch it is 640x480, which is smaller
+// than the app's window, and specs that draw or drag on the page fail there.
+const SCREEN = '--server-args=-screen 0 1280x1024x24'
+
 // Xvfb is an X server, so Electron must not follow an inherited Wayland session type. A shell
 // hosted by an Electron app can carry ELECTRON_RUN_AS_NODE, which starts the app as plain Node.
 const virtualDisplayEnv = (env) => {
@@ -57,7 +61,9 @@ export const run = (
     'test',
     ...argv.filter((arg) => arg !== '--virtual')
   ]
-  const [command, ...args] = headless ? ['xvfb-run', '--auto-servernum', ...playwright] : playwright
+  const [command, ...args] = headless
+    ? ['xvfb-run', '--auto-servernum', SCREEN, ...playwright]
+    : playwright
   const result = spawn(command, args, {
     stdio: 'inherit',
     env: headless ? virtualDisplayEnv(env) : env

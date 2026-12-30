@@ -1211,7 +1211,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         )
       }
       if (accepted.length > 0) {
-        afterStore('backgroundRenderer.job_queue_failed', () => {
+        afterStore('backgroundRenderer.job_view_failed', () => {
           for (const view of backgroundJobRepo.listJobs({ batchId })) emitJob(view)
         })
         afterStore('backgroundRenderer.job_queue_failed', drain)

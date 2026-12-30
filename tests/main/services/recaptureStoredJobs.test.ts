@@ -476,7 +476,7 @@ describe('stored background jobs', () => {
         expect(answer).toEqual(accepted)
         expect(error.mock.calls).toContainEqual([
           'backgroundRenderer',
-          'backgroundRenderer.job_queue_failed',
+          'backgroundRenderer.job_view_failed',
           undefined,
           failure
         ])

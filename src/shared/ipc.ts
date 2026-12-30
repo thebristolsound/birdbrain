@@ -1343,7 +1343,8 @@ export interface BackgroundBatch {
   // one of them back, one that was not held just before it, and `close` when each has waited since
   // the app last closed.
   heldSince?: 'close' | 'restore'
-  // When its last job ended, once none is queued, held or running.
+  // The latest end among the rows it still has, once none is queued, held or running. It moves back
+  // when the job that ended last is dismissed.
   endedAt?: string
 }
 

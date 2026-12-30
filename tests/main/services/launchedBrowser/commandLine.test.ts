@@ -333,9 +333,13 @@ describe.skipIf(process.platform !== 'linux')('readProcCommandLine', () => {
       readCommandLine: readProcCommandLine
     })
     expect(refusal).toMatchObject({ code: 'BROWSER_SWITCHES_ADDED' })
-    // Checked against another launch's arguments, the process stays.
-    killRefused(refusal as Error, [...args, '--other'], readProcCommandLine)
-    expect(readProcCommandLine(pid)).toEqual({ args: [...args, '--added'] })
+    // Checked against another launch's arguments, no signal is sent. The process could still be
+    // read just after a wrong one, so the calls are what is checked.
+    const signalled: number[] = []
+    killRefused(refusal as Error, [...args, '--other'], readProcCommandLine, (id) =>
+      signalled.push(id)
+    )
+    expect(signalled).toEqual([])
     killRefused(refusal as Error, args, readProcCommandLine)
     expect(await exited).toBe('SIGKILL')
   })

@@ -116,18 +116,20 @@ describe('an uploaded image with a Redaction in a Working Copy (#1195)', () => {
     [...zip.values()].some((member) => member.includes(needle))
   /** Signs a Derived File of the image, under a name this version of the app gives none. */
   const derive = async (exhibit: Exhibit, derivation: string, content: string) => {
-    const [outcome] = await recordDerivations(
-      held.caseId,
-      { exhibitId: exhibit.id, contentHash: exhibit.contentHash },
-      [
-        {
-          derivation,
-          fileName: `${exhibit.id}_${derivation}.json`,
-          bytes: Buffer.from(content),
-          parameters: {}
-        }
-      ]
-    )
+    const [[outcome]] = await recordDerivations(held.caseId, [
+      {
+        exhibitId: exhibit.id,
+        contentHash: exhibit.contentHash,
+        outputs: [
+          {
+            derivation,
+            fileName: `${exhibit.id}_${derivation}.json`,
+            bytes: Buffer.from(content),
+            parameters: {}
+          }
+        ]
+      }
+    ])
     expect(outcome.status).toBe('recorded')
   }
 

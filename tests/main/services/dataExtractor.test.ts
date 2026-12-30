@@ -155,6 +155,21 @@ describe('dataExtractor', () => {
       ).toBe(true)
     })
 
+    it('records one host for a link whose name holds two hyphens', () => {
+      const html =
+        '<a href="https://deploy-preview-12--heron.netlify.app/">deploy-preview-12--heron.netlify.app</a>'
+      expect(extractData(html).map((r) => r.value)).toEqual([
+        'deploy-preview-12--heron.netlify.app'
+      ])
+    })
+
+    // The scan has to read such a name whole, so that the host check refuses it. A scan that
+    // stops at 63 characters starts again after a hyphen and records 'report.zip'.
+    it('records no host for a file name with more than 63 characters before its ending', () => {
+      const name = `${'north-gate-ledger-'.repeat(4)}report.zip`
+      expect(extractData(`<p>Saved as ${name}</p>`)).toEqual([])
+    })
+
     it('extracts Twitter/X handles', () => {
       const html = '<a href="https://twitter.com/johndoe">Follow</a>'
       const results = extractData(html)

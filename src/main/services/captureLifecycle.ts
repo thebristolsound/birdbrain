@@ -260,6 +260,32 @@ export interface PassiveAdmissionRequest extends Omit<
   passiveRule: PassiveCaptureRule
 }
 
+// A Capture the Companion's engine took in the Operator's own browser (#2380; Companion design,
+// D12). Nothing builds one yet. `url` and `timestamp` are the page's address and the app's clock
+// at the cut, and every file arrives taken, as on the launched route. The engine was not attached
+// when the page loaded, so the request has no place for a status, response headers, a final
+// address, Bound TLS Details or a Transaction Record; and the page did not go through the Egress,
+// so it names none.
+export interface CompanionAdmissionRequest extends Pick<
+  LaunchedAdmissionRequest,
+  'caseId' | 'url' | 'title' | 'timestamp' | 'mhtml' | 'textContent' | 'inventory' | 'pdf'
+> {
+  route: 'companion'
+  // Absent when it failed or the setting is off; `inventory` gives the reason.
+  screenshot?: Buffer
+  // `requested: false` when the Operator did not ask for it.
+  scrollToLoad: ScrollToLoadRecord
+  // What the Companion says of itself and its browser. The row keeps all three, and no entry
+  // signs them.
+  extensionVersion: string
+  browserVersion: string
+  userAgent: string
+}
+
+// How a page asks for a Capture through the Companion: the Operator's click, or a Tag or Note on
+// a page the Case has no Capture of.
+export type CompanionTrigger = Extract<AdmissionRoute, 'manual' | 'attach'>
+
 // The Background Job behind a request, as the activity feed names it: every event of a job
 // carries its id and its Batch's, and a Capture link job's events carry its source too
 // (ADR-0040), because the exclusion skip names the final address and not the job's.
@@ -374,14 +400,27 @@ export interface CaptureLifecycle {
   // `method: 'launched'` to the ingest. The background route runs the checks
   // `screenBackground` describes, passes `method: 'background'`, and leaves the
   // operator gate to the ingest. The passive route (#600) runs `screenPassive`'s checks and passes
-  // `method: 'launched-passive'` and the rule that took the page.
+  // `method: 'launched-passive'` and the rule that took the page. The companion route (#2380) runs
+  // the checks of `screenCompanion` again on the address at the cut, all but the click window, and
+  // passes `method: 'companion'`.
   admit: (
     request:
       | AdmissionRequest
       | LaunchedAdmissionRequest
       | PassiveAdmissionRequest
       | BackgroundAdmissionRequest
+      | CompanionAdmissionRequest
   ) => Promise<AdmissionOutcome>
+  // The companion route's checks before the Companion attaches to the tab (#2380; Companion
+  // design, D5), so a refused Capture never shows the browser's debugging bar: the operator gate,
+  // the Case and the exclusion policy, with the event `admit` would emit, then for a click the
+  // manual dedup window. Passing a click starts the window, so ask once for each Capture. `admit`
+  // does not read the window. Null when the page may be attached to.
+  screenCompanion: (
+    trigger: CompanionTrigger,
+    caseId: string,
+    url: string
+  ) => AdmissionRefusal | null
   // The background route's checks wherever a job can still be stopped: as it is queued, as it
   // starts, and, inside `admit`, on the address its render ended on. The Case must not be
   // archived, and the exclusion policy must admit the address, with the `skipped` event
@@ -490,6 +529,22 @@ function outcomeError(err: unknown): string {
   const { code } = err as NodeJS.ErrnoException
   return typeof code === 'string' && code.length > 0 ? `${err.name} (${code})` : err.name
 }
+
+// What `admitTaken` fills in for every route that shares it. A route names the rest, and its method.
+type TakenParam =
+  | 'caseId'
+  | 'url'
+  | 'title'
+  | 'timestamp'
+  | 'stream'
+  | 'textContent'
+  | 'headers'
+  | 'userAgent'
+  | 'operatorId'
+  | 'operatorName'
+  | 'toolVersion'
+  | 'screenshot'
+  | 'inventory'
 
 // Why a Background Job was refused, as its `skipped` event, its job row and an enqueue's
 // rejection all say it. Only the three refusals the background screen returns have a wording
@@ -1734,35 +1789,44 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
     return { caseId, operatorName }
   }
 
-  // The launched route (#1832). The manual dedup window does not apply to it
-  // (open question Q1, answered here for the maintainer to confirm): the window
-  // swallows a double-click on the extension's button, while the launched
-  // browser's engine takes one Capture at a time and refuses a second click
-  // until the first has finished, and two Captures of one navigation are
-  // ADR-0035's overlap, each complete alone. The passive route (#600) shares it: its Capture
-  // Method and its events' source are the route's name, and its exclusion rule is its own.
-  async function admitLaunched(
-    request: LaunchedAdmissionRequest | PassiveAdmissionRequest
+  // The manual dedup window: refuses a click on a page the Case admitted a click of a moment ago,
+  // with the `skipped` event, and starts the window for one it lets through.
+  function refuseRepeatedClick(caseId: string, url: string): AdmissionRefusal | null {
+    const dedupeKey = caseId + ':' + url
+    const lastSeen = manualDedup.get(dedupeKey)
+    if (lastSeen && Date.now() - lastSeen < MANUAL_DEDUPE_WINDOW_MS) {
+      emitCaptureEvent({
+        type: 'skipped',
+        source: 'manual',
+        url,
+        timestamp: new Date().toISOString(),
+        skipReason: 'Duplicate manual capture'
+      })
+      return { kind: 'duplicate' }
+    }
+    manualDedup.set(dedupeKey, Date.now())
+    return null
+  }
+
+  // What the launched, passive and companion routes share. Their engine hands over every file
+  // already taken, so once `screen` passes, the ingest follows with `fields`, what the route
+  // signs or stores beside the page. Each names the Case, as every route but 'auto' does.
+  async function admitTaken(
+    source: CaptureSource,
+    request: LaunchedAdmissionRequest | PassiveAdmissionRequest | CompanionAdmissionRequest,
+    screen: () => ReturnType<typeof screenAdmission>,
+    fields: Omit<IngestParams, TakenParam> & { method: CaptureMethod }
   ): Promise<AdmissionOutcome> {
-    const { url, route } = request
-    const source: CaptureSource = route
+    const { url, mhtml, screenshot } = request
     const now = (): string => new Date().toISOString()
     const startTime = Date.now()
     try {
-      // The engine names the case, as every route but 'auto' does.
-      const screened = screenAdmission(
-        source,
-        url,
-        { route: 'manual', caseId: request.caseId },
-        request.committedUrl,
-        route === 'launched-passive' ? passiveExclusion : clickedExclusion
-      )
+      const screened = screen()
       if ('refusal' in screened) return { ok: false, refusal: screened.refusal }
       const { caseId, operatorName } = screened
 
       emitCaptureEvent({ type: 'received', source, url, timestamp: now() })
 
-      const { mhtml, browser } = request
       const { capture, contentHash } = await lifecycle.ingest({
         caseId,
         url,
@@ -1776,25 +1840,13 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         }),
         textContent: request.textContent,
         headers: {},
-        browserVersion: browser.version,
         userAgent: request.userAgent,
-        httpStatus: request.httpStatus,
         operatorId: getInstallationId(),
         operatorName,
         toolVersion: resolveToolVersion(),
-        method: route,
-        screenshot: request.screenshot,
-        egress: request.egress,
-        persona: request.persona,
+        screenshot,
         inventory: request.inventory,
-        transactionRecord: request.transactionRecord,
-        boundTls: request.boundTls,
-        boundTlsAbsent: request.boundTlsAbsent,
-        captureId: request.captureId,
-        launchedBrowser: browser,
-        ...(request.route === 'launched'
-          ? { scrollToLoad: request.scrollToLoad, pdf: request.pdf }
-          : { passiveRule: request.passiveRule })
+        ...fields
       })
 
       emitNewCapture(capture)
@@ -1806,7 +1858,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         timestamp: now(),
         durationMs: Date.now() - startTime
       })
-      return { ok: true, capture, contentHash, screenshotStatus: 'saved' }
+      return { ok: true, capture, contentHash, screenshotStatus: screenshot ? 'saved' : 'none' }
     } catch (err) {
       logger.error('captureLifecycle', 'capture.failed', undefined, err)
       emitCaptureEvent({
@@ -1818,6 +1870,66 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       })
       return { ok: false, refusal: { kind: 'failed', error: err } }
     }
+  }
+
+  // The launched route (#1832). The manual dedup window does not apply to it
+  // (open question Q1, answered here for the maintainer to confirm): the window
+  // swallows a double-click on the extension's button, while the launched
+  // browser's engine takes one Capture at a time and refuses a second click
+  // until the first has finished, and two Captures of one navigation are
+  // ADR-0035's overlap, each complete alone. The passive route (#600) shares it: its Capture
+  // Method and its events' source are the route's name, and its exclusion rule is its own.
+  function admitLaunched(
+    request: LaunchedAdmissionRequest | PassiveAdmissionRequest
+  ): Promise<AdmissionOutcome> {
+    const { route, browser } = request
+    return admitTaken(
+      route,
+      request,
+      () =>
+        screenAdmission(
+          route,
+          request.url,
+          { route: 'manual', caseId: request.caseId },
+          request.committedUrl,
+          route === 'launched-passive' ? passiveExclusion : clickedExclusion
+        ),
+      {
+        method: route,
+        browserVersion: browser.version,
+        httpStatus: request.httpStatus,
+        egress: request.egress,
+        persona: request.persona,
+        transactionRecord: request.transactionRecord,
+        boundTls: request.boundTls,
+        boundTlsAbsent: request.boundTlsAbsent,
+        captureId: request.captureId,
+        launchedBrowser: browser,
+        ...(request.route === 'launched'
+          ? { scrollToLoad: request.scrollToLoad, pdf: request.pdf }
+          : { passiveRule: request.passiveRule })
+      }
+    )
+  }
+
+  // The companion route's events name `manual`, as those of the extension's own clicks and
+  // capture-then-attach do.
+  const screenCompanionPage = (caseId: string, url: string): ReturnType<typeof screenAdmission> =>
+    screenAdmission('manual', url, { route: 'manual', caseId })
+
+  // The companion route (#2380). The click window is not read here: `screenCompanion` started it
+  // for this same click. The entry says `not-recorded` for the Bound TLS Details of every
+  // `companion` Capture, so the request cannot leave it out.
+  function admitCompanion(request: CompanionAdmissionRequest): Promise<AdmissionOutcome> {
+    return admitTaken('manual', request, () => screenCompanionPage(request.caseId, request.url), {
+      method: 'companion',
+      browserVersion: request.browserVersion,
+      extensionVersion: request.extensionVersion,
+      httpStatus: 0,
+      boundTlsAbsent: 'not-recorded',
+      scrollToLoad: request.scrollToLoad,
+      pdf: request.pdf
+    })
   }
 
   // A job's events carry its id and its Batch's, a Capture link job's its source, and those of a
@@ -1926,6 +2038,12 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       return 'refusal' in screened ? screened.refusal : null
     },
 
+    screenCompanion(trigger, caseId, url) {
+      const screened = screenCompanionPage(caseId, url)
+      if ('refusal' in screened) return screened.refusal
+      return trigger === 'manual' ? refuseRepeatedClick(caseId, url) : null
+    },
+
     screenPassive(caseId, url, committedUrl) {
       const screened = screenAdmission(
         'launched-passive',
@@ -1975,6 +2093,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         return admitLaunched(request)
       }
       if (request.route === 'background') return admitBackground(request)
+      if (request.route === 'companion') return admitCompanion(request)
       const { route, url } = request
       const source: CaptureSource = route === 'attach' ? 'manual' : route
       const now = (): string => new Date().toISOString()
@@ -1991,19 +2110,8 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         const { caseId, operatorName } = screened
 
         if (route === 'manual') {
-          const dedupeKey = caseId + ':' + url
-          const lastSeen = manualDedup.get(dedupeKey)
-          if (lastSeen && Date.now() - lastSeen < MANUAL_DEDUPE_WINDOW_MS) {
-            emitCaptureEvent({
-              type: 'skipped',
-              source,
-              url,
-              timestamp: now(),
-              skipReason: 'Duplicate manual capture'
-            })
-            return { ok: false, refusal: { kind: 'duplicate' } }
-          }
-          manualDedup.set(dedupeKey, Date.now())
+          const refusal = refuseRepeatedClick(caseId, url)
+          if (refusal) return { ok: false, refusal }
         }
 
         emitCaptureEvent({ type: 'received', source, url, timestamp: now() })

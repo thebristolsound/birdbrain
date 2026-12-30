@@ -72,11 +72,14 @@ export function seedOf(variant: EvalVariant): EvalSeed {
 
 /** The profile-URL rule for the invented platform, which no shipped Accounts rule can match. */
 export function profileRule(variant: EvalVariant): ExtractionRule {
-  const profile = `https://${variant.platform.replace(/\./g, '\\.')}/u/([a-z0-9-]+)`
+  const profile = /https:\/\/([a-z0-9.-]+)\/u\/([a-z0-9-]+)/
   return {
     category: 'Accounts',
     subcategory: 'Invented platform',
     patterns: [new RegExp(profile, 'g')],
-    normalize: (match) => new RegExp(profile).exec(match)?.[1] ?? null
+    normalize: (match) => {
+      const [, host, handle] = profile.exec(match) ?? []
+      return host === variant.platform ? handle : null
+    }
   }
 }

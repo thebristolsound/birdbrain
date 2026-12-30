@@ -192,6 +192,7 @@ describe('planted pages', () => {
     expect(profiles).toHaveLength(2)
     const handles = profiles.map((href) => rule.normalize!(href.match(rule.patterns[0])![0]))
     expect(handles).toEqual([variant.ownAccount.handle, 'theferryman'])
+    expect(rule.normalize!('https://elsewhere.example.net/u/theferryman')).toBeNull()
     for (const { url, html } of pages) {
       for (const pattern of accountRules.flatMap(({ patterns }) => patterns)) {
         expect(`${url}\n${html}`.match(pattern)).toBeNull()

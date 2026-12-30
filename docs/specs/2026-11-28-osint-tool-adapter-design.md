@@ -603,11 +603,11 @@ Every file under the storage root, pooled or committed, is plaintext on disk tod
 
 ## What a record shows
 
-A record shows that a tool's report contains a line reporting an account at a site. A record whose
-`similar` is `true` shows less: the tool found a page of accounts with similar names there. No
-record shows that an account exists, that it belongs to the person the Operator is
-investigating, or that the tool wrote the file. Username checks return false matches, and
-anyone can edit a report before uploading it.
+A record shows that a tool's report contains a line reporting an account at a site. A record
+whose `similar` is `true` shows less: the tool got a positive answer from a site it marks as one
+that finds similar names, not the exact account. No record shows that an account exists, that it
+belongs to the person the Operator is investigating, or that the tool wrote the file. Username
+checks return false matches, and anyone can edit a report before uploading it.
 
 An anchored record list shows more, and only this: the Case held a file with these bytes at
 the time of its entry, and Birdbrain read these records from it with this adapter. The Capture

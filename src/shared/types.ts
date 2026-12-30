@@ -1652,6 +1652,8 @@ export const ERROR_NAMES = [
   'TransactionRecordCollectTimeout',
   'TransactionRecordWriteTimeout',
   'PrintTimeout',
+  // A page that sent more network events than the Transaction Record holds (#2121).
+  'TransactionRecordOverflow',
   // Thrown before a render's first step, so the name is all its failed line says of the cause.
   'EgressUnavailableError',
   // No class: the name of the call stack the main window was running when it stopped

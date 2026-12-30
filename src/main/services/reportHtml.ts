@@ -2233,7 +2233,7 @@ function transactionRecordBlock(
     [
       launchedBrowser
         ? 'Responses recorded without their body: every body the launched browser returned as text, which the capture engine does not keep, and any body over the size budget or not returned by the browser'
-        : 'Responses recorded without their body, which was over the size budget or which the browser did not return',
+        : 'Responses recorded without their body, which was over the size budget, was not returned by the browser, or had not arrived when the capture engine stopped waiting for it',
       record.bodiesOmitted
     ],
     ['Requests whose body the browser did not hand over in full', record.incompleteRequestBodies],

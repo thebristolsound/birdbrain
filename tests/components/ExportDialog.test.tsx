@@ -71,6 +71,7 @@ import {
   detectPreset
 } from '@renderer/components/export/ExportDialog'
 import { useCaseExports } from '@renderer/components/export/useCaseExport'
+import { selectorMatchCountsQueryOptions } from '@renderer/lib/api/selectors'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { NO_ANNOTATIONS } from '../renderer/annotationSummary'
@@ -155,11 +156,11 @@ const PREFLIGHT: ExportDialogPreflight = {
 function renderDialog(
   onClose = vi.fn(),
   selectedCaptureIds?: string[],
-  scope: { selector?: { id: string; name: string }; startWithFiles?: boolean } = {}
-) {
-  const client = new QueryClient({
+  scope: { selector?: { id: string; name: string }; startWithFiles?: boolean } = {},
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
   })
+) {
   return render(
     <QueryClientProvider client={client}>
       <ExportDialog
@@ -1204,6 +1205,25 @@ describe('ExportDialog', () => {
       expect(filesRadio().disabled).toBe(false)
       fireEvent.click(screen.getByTestId('export-submit'))
       await waitFor(() => expect(exportMatches).toHaveBeenCalledOnce())
+    })
+
+    // Signals reads the counts before the dialog opens, and they stay fresh for 30 seconds.
+    it('reads a cached count again, and is not held by it when that read fails', async () => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 30_000 } }
+      })
+      client.setQueryData(selectorMatchCountsQueryOptions('case-1').queryKey, { s1: 0 })
+      const gate = deferred<Record<string, number>>()
+      matchCounts.mockReturnValue(gate.promise)
+      renderDialog(vi.fn(), ['cap-1'], { selector: SELECTOR, startWithFiles: true }, client)
+      expect(filesRadio().disabled).toBe(true)
+
+      await act(async () => gate.reject(new Error('locked')))
+
+      await waitFor(() => expect(filesRadio().disabled).toBe(false))
+      expect(filesRadio().checked).toBe(true)
+      expect(screen.getByTestId('export-files-matches').textContent).toBe('MatchesCSV')
+      expect(screen.getByTestId<HTMLButtonElement>('export-submit').disabled).toBe(false)
     })
 
     it('hides what only a package has, and brings it back with the package', async () => {

@@ -241,7 +241,7 @@ _Avoid_: archive link, saved snapshot.
 ### Analysis
 
 **Selector**:
-A user-defined text or regular-expression pattern that the Operator wants to find across a Case's Captures. Records where it came from (the extension, a Capture, a Note, or by hand) once, at creation.
+A user-defined text or regular-expression pattern that the Operator wants to find across a Case's Captures. It matches page text only, never a Capture's web address. Records where it came from (the extension, a Capture, a Note, or by hand) once, at creation.
 _Avoid_: pattern, rule, keyword, signal.
 
 **Selector Lifecycle**:

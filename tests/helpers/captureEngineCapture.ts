@@ -68,6 +68,9 @@ export type EgressEntryFields = Pick<
   'egressKind' | 'egressLabel' | 'userAgent' | 'tlsSkipped'
 >
 
+// The Persona a background render ran under (ADR-0030), as the entry and the row record it.
+export type PersonaEntryFields = Pick<CaptureEntryContext, 'personaId' | 'personaLabel'>
+
 export async function seedEngineCapture(params: {
   caseDir: string
   caseId: string
@@ -75,8 +78,10 @@ export async function seedEngineCapture(params: {
   store: CaptureStore
   fields?: EngineEntryFields
   egress?: EgressEntryFields
+  persona?: PersonaEntryFields
 }): Promise<Capture> {
-  const { caseDir, caseId, captureId, store, fields = ENGINE_ENTRY_FIELDS, egress = {} } = params
+  const { caseDir, caseId, captureId, store, fields = ENGINE_ENTRY_FIELDS } = params
+  const { egress = {}, persona = {} } = params
   const mhtml = store.artifactPaths(caseId, captureId, 'mhtml')
   writeFileSync(mhtml.abs, ENGINE_FILES.page)
   const screenshot = store.writeScreenshot(caseId, captureId, ENGINE_FILES.screenshot)
@@ -97,6 +102,7 @@ export async function seedEngineCapture(params: {
       method: 'background',
       ...fields,
       ...egress,
+      ...persona,
       sizeBytes,
       operatorId: 'op-engine',
       operatorName: 'Engine Operator',
@@ -115,6 +121,7 @@ export async function seedEngineCapture(params: {
         screenshotPath: screenshot.rel,
         screenshotHash: ENGINE_HASHES.screenshot,
         method: 'background',
+        ...persona,
         sizeBytes,
         manifestIndex: index,
         prevHash,

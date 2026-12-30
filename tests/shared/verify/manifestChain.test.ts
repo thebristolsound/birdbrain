@@ -20,6 +20,15 @@ import { HAS_JQ } from '../../helpers/jq'
 // divergence between the app path and the core (the drift the extraction
 // exists to prevent) fails loudly.
 
+// What a chain that does not verify, or holds nothing, says of its anchors.
+const NO_ANCHORING = {
+  anchors: [],
+  unheld: [],
+  uncoveredCount: 0,
+  offSpans: [],
+  coverage: new Map()
+}
+
 function makeCaptureEntry(n: number, over: { screenshotHash?: string; textHash?: string } = {}) {
   return {
     type: 'capture' as const,
@@ -113,7 +122,8 @@ describe('verifyManifestChain (app) vs verifyManifestChainText (core)', () => {
       reason: 'Entry hash mismatch',
       trustedTimes: new Map(),
       captureHashesByIndex: new Map(),
-      captureEntriesByIndex: new Map()
+      captureEntriesByIndex: new Map(),
+      anchoring: NO_ANCHORING
     })
     expect(core).toEqual(app)
   })
@@ -133,7 +143,8 @@ describe('verifyManifestChain (app) vs verifyManifestChainText (core)', () => {
       reason: 'Invalid signature',
       trustedTimes: new Map(),
       captureHashesByIndex: new Map(),
-      captureEntriesByIndex: new Map()
+      captureEntriesByIndex: new Map(),
+      anchoring: NO_ANCHORING
     })
     expect(core).toEqual(app)
   })
@@ -153,7 +164,8 @@ describe('verifyManifestChain (app) vs verifyManifestChainText (core)', () => {
       reason: 'Chain link broken',
       trustedTimes: new Map(),
       captureHashesByIndex: new Map(),
-      captureEntriesByIndex: new Map()
+      captureEntriesByIndex: new Map(),
+      anchoring: NO_ANCHORING
     })
     expect(core).toEqual(app)
   })
@@ -164,13 +176,15 @@ describe('verifyManifestChain (app) vs verifyManifestChainText (core)', () => {
       valid: true,
       trustedTimes: new Map(),
       captureHashesByIndex: new Map(),
-      captureEntriesByIndex: new Map()
+      captureEntriesByIndex: new Map(),
+      anchoring: NO_ANCHORING
     })
     expect(verifyManifestChainText('', { publicKeyPem: getPublicKeyPem() })).toEqual({
       valid: true,
       trustedTimes: new Map(),
       captureHashesByIndex: new Map(),
-      captureEntriesByIndex: new Map()
+      captureEntriesByIndex: new Map(),
+      anchoring: NO_ANCHORING
     })
   })
 

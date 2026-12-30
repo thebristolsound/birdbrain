@@ -18,6 +18,15 @@ export const RELAY_PROOF_HEADER = 'X-Birdbrain-Proof'
 
 /** How long the Companion gives the browser to answer the commands of one turn. */
 export const RELAY_COMMANDS_MS = 20_000
+/** How long the browser gets for a screenshot, which can be slow or never come for a tab that is not
+ *  in view, and for a PDF, which waits on every frame of the page. Shorter, so that the turn goes on
+ *  and the Capture keeps everything else. */
+export const RELAY_OPTIONAL_MS = 15_000
+/** The commands with that limit: those a Capture can do without. */
+export const RELAY_OPTIONAL_COMMANDS: readonly string[] = [
+  'Page.captureScreenshot',
+  'Page.printToPDF'
+] satisfies RelayMethod[]
 /** How long each side waits for the other's next message. Longer, so a slow tab is told as one. */
 export const RELAY_WAIT_MS = 30_000
 
@@ -30,7 +39,11 @@ export const RELAY_COMMANDS = {
   'Page.getFrameTree': [],
   'Page.createIsolatedWorld': ['frameId', 'worldName'],
   'Runtime.evaluate': ['contextId', 'expression', 'returnByValue'],
-  'Page.getNavigationHistory': []
+  'Page.getNavigationHistory': [],
+  'Page.getLayoutMetrics': [],
+  'Page.captureScreenshot': ['format', 'fromSurface', 'captureBeyondViewport', 'clip'],
+  'Page.captureSnapshot': ['format'],
+  'Page.printToPDF': []
 } as const satisfies Record<string, readonly string[]>
 
 export type RelayMethod = keyof typeof RELAY_COMMANDS
@@ -39,9 +52,19 @@ const ALLOWED_PARAMS: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries(RELAY_COMMANDS)
 )
 
-/** The scripts `Runtime.evaluate` may run, by the SHA-256 of their text, in hex. */
+/**
+ * The scripts `Runtime.evaluate` may run, by the SHA-256 of their text, in hex, each with what it
+ * reads or does. The texts are in src/main/services/companionCapture.ts, and those of Scroll-to-load
+ * in backgroundRenderer.ts.
+ */
 export const RELAY_SCRIPTS: ReadonlyMap<string, string> = new Map([
-  ['465e148293992545a90603c885cf1fbfe716a4a809f0382d6182c908b5458ea5', 'devicePixelRatio']
+  ['465e148293992545a90603c885cf1fbfe716a4a809f0382d6182c908b5458ea5', 'device pixel ratio'],
+  ['c5c4aa78e1eec03701552549fa179bc23adfda37f20a54684676f13af0ce0cb2', 'content type'],
+  ['b443ba1f6332d4884c6c38e7df41e13c2efd83761e93cf6ea261353c0e95dd71', 'finished loads'],
+  ['9f6dfc5331ab764123f62afbd1c60d2a98a88da0972c30509955c0150fb5550a', 'Birdbrain nodes'],
+  ['76e212837cd1c547729e10f6c19e81b148e069dab190837a921798d6e1157639', 'page text'],
+  ['ad98e9a1dfcb2011ed4da514769699edd278d7e7ae43f167bcdffd3fe696f63f', 'scroll step'],
+  ['bb58f7e72347b94fa8c7c308cbf4a5582d4ac7bedce1382437847f4f32ced490', 'scroll reset']
 ])
 
 export interface RelayGuard {

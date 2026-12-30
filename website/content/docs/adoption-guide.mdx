@@ -64,9 +64,18 @@ Shared Case sync sits outside the table too. It starts only once you share a Cas
 
 The table, background capture, Shared Case sync, and a browser you start with **Launch browser** are the connections this guide covers. That browser loads the pages you open and also makes its own connections, such as Chrome's to Google. The [security policy](https://github.com/thebristolsound/birdbrain/blob/main/SECURITY.md#network-egress) describes each one. Birdbrain has no telemetry and no account.
 
-Read that table with your adversary in mind. Nothing in it sends captured content anywhere by default. But the timestamp authority learns that _someone at your IP is capturing evidence at these times_, and the TLS corroboration step means your machine contacts the target site a second time, outside your browser.
+Read that table with your adversary in mind. Nothing in it sends captured content anywhere by default. But while the Egress is Direct, the timestamp authority learns that _someone at your IP is capturing evidence at these times_, and the TLS corroboration step means your machine contacts the target site a second time, outside your browser.
 
-**The network-identity warning.** If you browse through a VPN or Tor but run the desktop app on your bare connection, the app's outbound requests (timestamps, TLS corroboration, update checks) take your real network route. Route the whole machine, not just the browser, or the split will undo your browser-level anonymity. This is a common way a careful browser setup gets betrayed by a helpful desktop tool, and Birdbrain is not exempt.
+**The network-identity warning.** If you browse through a VPN or Tor but run the desktop app on your bare connection, the app's outbound requests (timestamps, TLS corroboration, update checks) take your real network route, and that split undoes your browser-level anonymity. This is a common way a careful browser setup gets betrayed by a helpful desktop tool, and Birdbrain is not exempt.
+
+To close the split, set the Egress to your proxy or Tor under **Settings → Network**. Everything in the table and background capture then go through it or fail, except TLS corroboration, which does not run. Birdbrain also starts the **Launch browser** browser with that proxy and no direct fallback. The Egress has limits:
+
+- It does not cover Shared Case sync or your own browser.
+- A policy on the computer, or an extension in the browser profile, can replace the proxy in a browser you start with **Launch browser**. Birdbrain closes that browser when a page's response comes from outside the proxy, but by then the site may have seen your address.
+- A background capture still names Birdbrain and its version to the site.
+- Your time zone and language still reveal your region.
+
+A VPN that carries the whole machine's traffic is the other way. It covers your own browser and hides your public address from the relay and your teammates, but the last two limits still apply. The [threat model](/docs/threat-model#network-attribution) states what the Egress hides, and from whom.
 
 ## Operational security realities
 
@@ -106,7 +115,7 @@ Candor is the project's stated policy, so here is the list:
 
 1. Decide the machine policy: dedicated or well-partitioned devices, full-disk encryption verified on, OS accounts not shared.
 2. Fetch installers only from the official GitHub releases page over HTTPS; do not accept a copy from chat.
-3. Route the entire machine through your VPN or anonymity network if your browsing is routed; never split them.
+3. If you browse through a VPN or Tor, route the app too, before the first capture: set the Egress under **Settings → Network**, or use a VPN that carries the whole machine's traffic.
 4. Agree on operator pseudonyms before the first capture.
 5. Set the timestamp authority deliberately: keep the default, self-host, or choose one in a jurisdiction you prefer.
 6. Add your own domains, community spaces, and personal sites to the ignored-URL patterns, as plain text. A case set to use only its own exclusions does not apply this list.

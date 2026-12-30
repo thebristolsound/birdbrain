@@ -55,6 +55,7 @@ import {
   buildNotesMarkdown,
   noteTravelsWithSelection,
   PIN_NOTE_LEFT_OUT,
+  PIN_NOTE_LEFT_OUT_FILE,
   resolveRequiredReaderSchemaVersion,
   UnconfirmedSelection
 } from '@main/services/export'
@@ -213,7 +214,8 @@ async function ingest(
   caseId: string,
   payload: string,
   url = 'https://example.com',
-  title = 'Test'
+  title = 'Test',
+  screenshot?: Buffer
 ) {
   const stream = Readable.from([Buffer.from(payload)])
   return ingestMhtmlCapture({
@@ -230,7 +232,8 @@ async function ingest(
     extensionVersion: '',
     operatorId: 'op',
     operatorName: 'Test Operator',
-    toolVersion: '0.1.0'
+    toolVersion: '0.1.0',
+    screenshot
   })
 }
 
@@ -2093,6 +2096,86 @@ describe('export', () => {
       expect(report).not.toContain('Artifact inventory')
     })
 
+    // #543: the Persona of a background render, from its signed entry alone.
+    describe('under a Persona', () => {
+      const ROW_LABEL = '<div class="rail-label">Persona</div>'
+      const REPORT_WORDING = 'Harbor Desk, persona session used'
+      const CERTIFICATION_SENTENCE =
+        'A capture whose method is background and whose manifest entry names a Persona was ' +
+        'captured with that persona session used.'
+      const seedPersona = (persona = { personaId: 'p-harbor', personaLabel: 'Harbor Desk' }) =>
+        seedEngineCapture({
+          caseDir: join(tempDir, 'captures', caseId),
+          caseId,
+          captureId: ENGINE_ID,
+          store: defaultCaptureStore,
+          persona
+        })
+      const documentsOf = async (name: string) => {
+        const { entries } = await exportZip(name)
+        return {
+          report: entries.get('report.html')!.toString('utf-8'),
+          certification: entries.get('certification.html')!.toString('utf-8')
+        }
+      }
+
+      it('names it in report.html and states it in certification.html without the label', async () => {
+        await seedPersona()
+        updateRow('captures', { id: ENGINE_ID }, { persona_label: 'Forged Desk' })
+        expect(getCapture(ENGINE_ID)?.personaLabel).toBe('Forged Desk')
+
+        const { report, certification } = await documentsOf('persona')
+        expect(report).toContain(REPORT_WORDING)
+        expect(report.split(ROW_LABEL)).toHaveLength(2)
+        expect(report).not.toContain('Forged Desk')
+        expect(certification.split(CERTIFICATION_SENTENCE)).toHaveLength(2)
+        expect(certification).not.toContain('Harbor Desk')
+        expect(certification).not.toContain('Forged Desk')
+        for (const html of [report, certification]) expect(html).toContain('Test Operator')
+      })
+
+      it('states it in neither when the entry line was edited', async () => {
+        await seedPersona()
+        const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+        const original = readFileSync(manifestPath, 'utf-8')
+        const edited = original.replace('"Harbor Desk"', '"Forged Desk"')
+        expect(edited).not.toBe(original)
+        writeFileSync(manifestPath, edited, 'utf-8')
+
+        const { report, certification } = await documentsOf('persona-edited')
+        expect(report).not.toContain(ROW_LABEL)
+        expect(report).not.toContain('persona session used')
+        expect(certification).not.toContain(CERTIFICATION_SENTENCE)
+      })
+
+      it('states it in neither when only the database row names one', async () => {
+        await seed()
+        updateRow(
+          'captures',
+          { id: ENGINE_ID },
+          { persona_id: 'p-harbor', persona_label: 'Harbor Desk' }
+        )
+        expect(getCapture(ENGINE_ID)?.personaLabel).toBe('Harbor Desk')
+
+        const { report, certification } = await documentsOf('persona-row-only')
+        expect(report).not.toContain(ROW_LABEL)
+        expect(certification).not.toContain(CERTIFICATION_SENTENCE)
+      })
+
+      // The report and the certification look the entry up by the id its chain names.
+      it('states it in both for a row an archive import renamed', async () => {
+        await seedPersona()
+        const archivePath = join(tempDir, 'persona.bbcase')
+        await exportCaseArchive(caseId, archivePath)
+        caseId = (await importCaseArchive(archivePath)).newCaseId
+        expect(listCaptures(caseId)[0].id).not.toBe(ENGINE_ID)
+
+        const { report, certification } = await documentsOf('persona-renamed')
+        expect(report).toContain(REPORT_WORDING)
+        expect(certification).toContain(CERTIFICATION_SENTENCE)
+      })
+    })
+
     // An import into the installation that already holds the row renames it,
     // while the imported chain keeps naming the Capture by its original id.
     it('finds the fields by the chain id for a row an archive import renamed', async () => {
@@ -2280,6 +2363,122 @@ describe('export', () => {
     expect(getExportPreflight(caseId, [])).toMatchObject({
       captureCount: 0,
       unstampedCaptureCount: 0
+    })
+  })
+
+  // The figures the export dialog shows beside its items (#1555), against what each package holds.
+  describe('the contents in the preflight', () => {
+    const pages = ['a page', 'a longer page', 'the longest page here']
+    const shared = Buffer.from('one screenshot of two pages')
+    const alone = Buffer.from('a screenshot of its own')
+
+    async function seedCaptures(): Promise<string[]> {
+      const ids: string[] = []
+      for (const [index, screenshot] of [shared, shared, alone].entries()) {
+        const url = `https://example.com/${index}`
+        ids.push((await ingest(caseId, pages[index], url, url, screenshot)).capture.id)
+      }
+      return ids
+    }
+
+    const sizeOf = (...parts: Array<string | Buffer>) =>
+      parts.reduce((sum, part) => sum + Buffer.byteLength(part), 0)
+
+    async function packaged(
+      exportClass: ExportOptions['exportClass'],
+      screenshots: boolean,
+      captureIds?: string[]
+    ) {
+      const outputPath = join(tempDir, `contents-${Math.random().toString(36).slice(2)}.zip`)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots,
+            auditTrail: false,
+            notes: false,
+            annotations: 'burned'
+          },
+          exportClass,
+          outputPath,
+          ...(captureIds ? { captureIds } : {})
+        },
+        captureLifecycle
+      )
+      const entries = [...readStoredZipEntries(outputPath)]
+      const tally = (extension: string) => {
+        const held = entries.filter(([name]) => name.endsWith(extension))
+        return { files: held.length, bytes: sizeOf(...held.map(([, bytes]) => bytes)) }
+      }
+      return { pageArchives: tally('.mhtml'), screenshots: tally('.png') }
+    }
+
+    it('counts the files of the whole Case, and a shared screenshot once', async () => {
+      await seedCaptures()
+
+      const { contents } = getExportPreflight(caseId)
+
+      expect(contents.pageArchives).toEqual({ files: 3, bytes: sizeOf(...pages) })
+      expect(contents.screenshots).toEqual({
+        captureCount: 3,
+        stored: { files: 2, bytes: sizeOf(shared, alone) },
+        recorded: { files: 2, bytes: sizeOf(shared, alone) }
+      })
+      expect(await packaged('evidence', true)).toEqual({
+        pageArchives: contents.pageArchives,
+        screenshots: contents.screenshots.stored
+      })
+      const copy = await packaged('working-copy', true)
+      expect(copy.pageArchives).toEqual(contents.pageArchives)
+      expect(copy.screenshots.files).toBe(contents.screenshots.captureCount)
+    })
+
+    it('counts only the files of a selection', async () => {
+      const [first, , third] = await seedCaptures()
+
+      const { contents } = getExportPreflight(caseId, [third])
+
+      expect(contents.pageArchives).toEqual({ files: 1, bytes: sizeOf(pages[2]) })
+      expect(contents.screenshots.captureCount).toBe(1)
+      expect(contents.screenshots.stored).toEqual({ files: 1, bytes: sizeOf(alone) })
+      expect(await packaged('evidence', true, [third])).toEqual({
+        pageArchives: contents.pageArchives,
+        screenshots: contents.screenshots.stored
+      })
+      expect(getExportPreflight(caseId, [first]).contents.screenshots.stored).toEqual({
+        files: 1,
+        bytes: sizeOf(shared)
+      })
+    })
+
+    it('counts no file that is not on disk', async () => {
+      const [first, , third] = await seedCaptures()
+      rmSync(defaultCaptureStore.artifactPaths(caseId, first, 'mhtml').abs)
+      rmSync(defaultCaptureStore.artifactPaths(caseId, first, 'png').abs)
+      rmSync(defaultCaptureStore.artifactPaths(caseId, third, 'png').abs)
+
+      const { contents } = getExportPreflight(caseId)
+
+      expect(contents.pageArchives).toEqual({ files: 2, bytes: sizeOf(pages[1], pages[2]) })
+      expect(contents.screenshots.captureCount).toBe(1)
+      expect(contents.screenshots.stored).toEqual({ files: 1, bytes: sizeOf(shared) })
+    })
+
+    // A Capture from before screenshots were signed: the package holds its image only when asked.
+    it('tells a screenshot with no recorded hash from those a signed entry records', async () => {
+      await seedCaptures()
+      const { capture } = await ingest(caseId, 'an old page')
+      const unsigned = Buffer.from('a screenshot nothing signed')
+      writeFileSync(defaultCaptureStore.artifactPaths(caseId, capture.id, 'png').abs, unsigned)
+
+      const { screenshots } = getExportPreflight(caseId).contents
+
+      expect(screenshots.stored).toEqual({ files: 3, bytes: sizeOf(shared, alone, unsigned) })
+      expect(screenshots.recorded).toEqual({ files: 2, bytes: sizeOf(shared, alone) })
+      expect((await packaged('evidence', true)).screenshots).toEqual(screenshots.stored)
+      expect((await packaged('evidence', false)).screenshots).toEqual(screenshots.recorded)
     })
   })
 
@@ -3776,8 +3975,8 @@ describe('export', () => {
         .find(([label]) => label === String(number))
         ?.at(-1)
 
-    async function pinnedImage() {
-      const file = join(tempDir, 'pier.png')
+    async function pinnedImage(name = 'pier.png') {
+      const file = join(tempDir, name)
       writeFileSync(
         file,
         await sharp({
@@ -3866,6 +4065,31 @@ describe('export', () => {
       expect(notesMd).not.toContain('Pin notes left out')
       expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
       expect(noteOfPin(report, 2)).toBe('Compare with @Elsewhere')
+    })
+
+    // The export dialog states the count before the export (#1555).
+    it('counts in the preflight the notes that notes.md holds', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const imageId = await pinnedImage()
+      upsertExhibitPin({ captureId: imageId, body: 'Moored at the pier' })
+      createNote({ caseId, captureId: other.id, title: 'Elsewhere', body: 'On the other page' })
+      createNote({ caseId, title: 'Unattached', body: 'On no page' })
+      const held = async (include: Partial<ExportOptions['include']>, captureIds?: string[]) =>
+        Number(
+          (await exported(include, captureIds)).notesMd?.match(/^Exported .* (\d+) notes?\./m)?.[1]
+        )
+
+      const expected = [
+        [undefined, { withPins: 6, withoutPins: 3 }],
+        [[selected.id], { withPins: 2, withoutPins: 1 }],
+        [[selected.id, imageId], { withPins: 3, withoutPins: 1 }]
+      ] as const
+      for (const [scope, counts] of expected) {
+        const captureIds = scope && [...scope]
+        expect(getExportPreflight(caseId, captureIds).contents.noteCount).toEqual(counts)
+        expect(await held({}, captureIds)).toBe(counts.withPins)
+        expect(await held({ screenshots: false }, captureIds)).toBe(counts.withoutPins)
+      }
     })
 
     // Text quoted in a note must not read as the start of another note (#2189).
@@ -3971,13 +4195,50 @@ describe('export', () => {
       }
       expect(notesMd).not.toContain('Names the')
       expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
-      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT_FILE)
 
       const withImage = await exported({}, [selected.id, imageId])
       expect(withImage.report).toContain('withheld.png')
       expect(withImage.notesMd).toContain('withheld.png')
       expect(withImage.notesMd).not.toContain('Withheld page')
       expect((await exported({})).notesMd).toContain('Withheld page')
+    })
+
+    // #1192: a file Mention prints the file's name, as a Capture's prints its title.
+    it('keeps back a pin note that mentions a file outside the selection, and says so', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const fileId = await pinnedImage('withheld.png')
+      const toFile = mentionOf(fileId, 'exhibit', 'withheld.png')
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: toFile })
+      const both = JSON.parse(toFile) as { content: unknown[] }
+      both.content.push(...(JSON.parse(mentionOf(other.id)) as typeof both).content)
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: JSON.stringify(both) })
+      createNote({ caseId, captureId: selected.id, title: 'Names the file', bodyDoc: toFile })
+
+      const { notesMd, report } = await exported({}, [selected.id])
+      for (const text of [notesMd, report]) expect(text).not.toContain('withheld.png')
+      expect(notesMd).not.toContain('Names the file')
+      expect(notesMd).toContain('4 notes in the case are not included')
+      expect(noteOfPin(report, 3)).toBe(
+        '(note left out: it mentions a file outside this selection)'
+      )
+      // A Capture is a cause as well, so the text names the Capture.
+      expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+
+      const withFile = await exported({}, [selected.id, fileId])
+      expect(noteOfPin(withFile.report, 3)).toBe('Compare with @withheld.png')
+      expect(noteOfPin(withFile.report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(withFile.notesMd).toContain('Names the file')
+      expect(withFile.notesMd).toContain('Compare with @withheld.png')
+
+      // The export dialog counts by the same rule (#1555): the pin note and the note come in.
+      const counted = (ids: string[]) => getExportPreflight(caseId, ids).contents.noteCount
+      expect(counted([selected.id])).toEqual({ withPins: 2, withoutPins: 1 })
+      expect(counted([selected.id, fileId])).toEqual({ withPins: 4, withoutPins: 2 })
+
+      const whole = await exported({})
+      expect(whole.notesMd).toContain('Names the file')
+      expect(noteOfPin(whole.report, 4)).toContain('withheld.png')
     })
 
     // The read rule of the storage design: a pin whose Note is not there shows its own copy, so the
@@ -5599,9 +5860,9 @@ describe('export', () => {
       expect(notesMd).toContain('3 notes in the case are not included')
     })
 
-    it('reads Capture Mentions to withhold, ignoring other kinds and deleted captures', () => {
-      const selected = new Set(['cap-in', 'cap-also-in'])
-      const inCase = new Set(['cap-in', 'cap-also-in', 'cap-out'])
+    it('reads Capture and file Mentions to withhold, ignoring other kinds and deleted targets', () => {
+      const selected = new Set(['cap-in', 'cap-also-in', 'file-in'])
+      const inCase = new Set(['cap-in', 'cap-also-in', 'cap-out', 'file-in', 'file-out'])
       const note = (bodyDoc?: string): Note => ({
         id: 'n1',
         caseId: 'c1',
@@ -5619,6 +5880,9 @@ describe('export', () => {
       expect(travels(captureMentionDoc('cap-also-in'))).toBe(true)
       expect(travels(captureMentionDoc('cap-out'))).toBe(false)
       expect(travels(captureMentionDoc('cap-deleted'))).toBe(true)
+      expect(travels(captureMentionDoc('file-in', 'File', 'exhibit'))).toBe(true)
+      expect(travels(captureMentionDoc('file-out', 'File', 'exhibit'))).toBe(false)
+      expect(travels(captureMentionDoc('file-deleted', 'File', 'exhibit'))).toBe(true)
       expect(travels(captureMentionDoc('cap-out', 'Tag', 'tag'))).toBe(true)
       expect(
         travels(

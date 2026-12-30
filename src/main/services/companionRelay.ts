@@ -35,7 +35,8 @@ import { code } from '@main/services/logSafe'
 //
 // A session asks for the tab's navigation history, which is every page in its back and forward list,
 // and keeps the current page's address and title. It takes no Capture: this module writes no row, no
-// file and no Manifest Entry, and no log line of it holds an address.
+// file and no Manifest Entry, and no log line of it holds an address. The engine that takes one is
+// companionCapture.ts, and no caller passes it as `task` yet.
 
 const RelayOpenSchema: ZodType<RelayOpen> = z.object({
   protocol: z.number(),
@@ -80,7 +81,8 @@ export interface CompanionRelayOptions {
   waitMs?: number
 }
 
-async function readTab(client: CdpClient): Promise<RelayOutcome> {
+/** The current page's address and title, and what a session does with the tab by default. */
+export async function readTab(client: CdpClient): Promise<{ url: string; title: string }> {
   const { currentIndex, entries } = await client.send('Page.getNavigationHistory', {})
   const entry = entries[currentIndex]
   if (typeof entry?.url !== 'string' || typeof entry.title !== 'string') {

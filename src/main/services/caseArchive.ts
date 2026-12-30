@@ -68,6 +68,7 @@ import type {
   ChainVerifyResult,
   PackagedArtifact
 } from '@main/services/manifest'
+import { encryptArchive } from '@main/services/archiveEncryption'
 import { createStoredZip } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import {
@@ -208,7 +209,11 @@ import type {
 // 18 since annotations on image Exhibits (#2552, schema v49): data.json carries
 // `exhibitAnnotations` and `exhibitAnnotationPins`. A Birdbrain from before them
 // drops both keys without a word, so the gate refuses and asks for an update.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 18
+// 19 since a note can mention a committed file (#1192): a note's body_doc may
+// carry a Mention of type `exhibit`. A Birdbrain from before it rejects the
+// type in parseNoteDoc and abandons the import with a schema error, as at 3, so
+// the gate refuses and asks for an update.
+export const CASE_ARCHIVE_SCHEMA_VERSION = 19
 
 export interface CaseArchiveData {
   case: Record<string, unknown>
@@ -357,10 +362,16 @@ function sha256(buf: Buffer): string {
 // of it. Mirrors the evidence-export pipeline in export.ts: same shared
 // accumulator + packageHash recipe (owned by @shared/verify/packageHash), same operator-name
 // gate, same orphan-cleanup ordering on manifest-append failure.
+//
+// With a `passphrase` the same archive is encrypted in memory and only the
+// encrypted bytes are written (ADR-0071). The header, the packageHash and the
+// `archive-export` entry describe the archive inside, so nothing signed says
+// that the file was encrypted.
 export async function exportCaseArchive(
   caseId: string,
   outputPath: string,
-  onProgress?: (step: string, percent: number) => void
+  onProgress?: (step: string, percent: number) => void,
+  passphrase?: string
 ): Promise<void> {
   const settings = getSettings()
   if (!settings.operatorName?.trim()) {
@@ -483,11 +494,22 @@ export async function exportCaseArchive(
 
   entries.unshift({ name: 'package.json', data: JSON.stringify(header, null, 2) })
 
+  let encrypted: Buffer | undefined
+  if (passphrase !== undefined) {
+    onProgress?.('Encrypting archive...', 85)
+    encrypted = await encryptArchive(createStoredZip(entries), passphrase)
+    // With age-encryption 0.4.0 the encryption never returns to the event loop, so no other request
+    // is served during it. This check is for a version that does, or a move off the main process: a
+    // delete could then land here, and going on would give the deleted Case a new directory and
+    // chain.
+    if (!caseRepo.getCase(caseId)) throw new Error('Case not found')
+  }
+
   onProgress?.('Writing archive...', 90)
   // Any failure from here on can leave a partial/orphaned .birdbrain on disk:
   // the write itself, initManifest, or the signed append. Clean up on all of them.
   try {
-    writeFileSync(outputPath, createStoredZip(entries))
+    writeFileSync(outputPath, encrypted ?? createStoredZip(entries))
     // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
     // One that has a record and no directory has lost it: the export fails, rather than sign a new
     // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
@@ -1362,6 +1384,9 @@ function insertImportedRows(
     new Set(tables.flatMap((rows) => rows.map((row) => row.id)))
   const carriedIds = {
     capture: idsOf(data.captures),
+    // The rows, not the files in the zip: a file whose bytes were gone at export still travels as
+    // its row (#1192).
+    exhibit: idsOf(data.exhibits ?? []),
     selector: idsOf(data.selectors),
     // A pin's Note has the pin's id, and writeImportedPinNotes writes the ones the archive lacks.
     note: idsOf(data.notes, data.annotationPins, data.exhibitAnnotationPins ?? [])

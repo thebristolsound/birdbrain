@@ -168,6 +168,7 @@
     "@tiptap/react": "3.35.3",
     "@tiptap/starter-kit": "3.35.3",
     "@tiptap/suggestion": "3.35.3",
+    "age-encryption": "0.4.0",
     "better-sqlite3": "^13.2.0",
     "cborg": "7.0.1",
     "cheerio": "^1.2.0",

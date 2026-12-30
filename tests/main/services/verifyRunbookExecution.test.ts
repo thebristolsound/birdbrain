@@ -4672,11 +4672,37 @@ describe("the runbook's receipt block under a plain shell", () => {
       expect(plain.status).not.toBe(0)
     })
 
-    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt naming no merge`, () => {
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a stamp naming no entry`, () => {
       const { receiptIndex } = writeReceiptPackage(dir, { namesNoMerge: true })
       const plain = runPlain([receiptBlock], dir, shell)
       expect(plain.stdout.trim()).toBe(
-        `RECEIPT NAMES NO MERGE: entry ${receiptIndex} of manifest.jsonl`
+        `STAMP NAMES NO ENTRY: entry ${receiptIndex} of manifest.jsonl`
+      )
+      expect(plain.status).not.toBe(0)
+    })
+
+    // #586: a stamp over an entry that is no merge. The token is synthetic, so a sound one
+    // is read and refused by openssl, as the receipts here are.
+    it.skipIf(!RUNS)(`reads a chain anchor under ${shell} as it reads a receipt`, () => {
+      const says = (at: ReturnType<typeof writeReceiptPackage>) => ({
+        sound: `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl`,
+        'wrong-imprint': `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl`,
+        'foreign-hash': `STAMP NAMES NO ENTRY: entry ${at.anchorIndex} of manifest.jsonl`,
+        'no-token': `STAMP HAS NO TOKEN: entry ${at.anchorIndex} of manifest.jsonl`
+      })
+      for (const anchor of ['sound', 'wrong-imprint', 'foreign-hash', 'no-token'] as const) {
+        const written = writeReceiptPackage(dir, { withoutReceipt: true, anchor })
+        const plain = runPlain([receiptBlock], dir, shell)
+        expect(plain.stdout.trim(), anchor).toBe(says(written)[anchor])
+        expect(plain.status, anchor).not.toBe(0)
+      }
+    })
+
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt with no token`, () => {
+      const { receiptIndex } = writeReceiptPackage(dir, { withoutToken: true })
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout.trim()).toBe(
+        `STAMP HAS NO TOKEN: entry ${receiptIndex} of manifest.jsonl`
       )
       expect(plain.status).not.toBe(0)
     })

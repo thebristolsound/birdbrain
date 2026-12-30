@@ -13,6 +13,7 @@ import {
   noteDocToText,
   parseNoteDoc,
   remapMentionTargetIds,
+  type MentionTargetType,
   type NoteMention
 } from '@shared/noteDoc'
 import { assertMentionsInCase, rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
@@ -578,11 +579,14 @@ export function collectNotesForCase(caseId: string): Record<string, unknown>[] {
     )
 }
 
+// What a Mention can name, except a tag: an import merges tags by name (`mapTag`).
+type ArchivedTargetType = Exclude<MentionTargetType, 'tag'>
+
 // Required, so that a caller cannot leave a missing target under its archived id (#690).
 export type NoteImportCtx = ImportCtx & {
   // Whether the archive carries what a Mention or anchor names, by its archived id. A pin's Note
   // has the pin's id (#2540), so a pin counts as a note.
-  carries: (type: 'capture' | 'selector' | 'note', archivedId: string) => boolean
+  carries: (type: ArchivedTargetType, archivedId: string) => boolean
 }
 
 export function importNoteRows(rows: Record<string, unknown>[], ctx: NoteImportCtx): void {
@@ -606,7 +610,7 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: NoteImportC
   // import (#690). One id per target for the whole import, so notes that name one missing item
   // still name one. The ids stay out of the import's id map, which lists what the archive carries.
   const missing = new Map<string, string>()
-  const mapTarget = (type: 'capture' | 'selector' | 'note', archivedId: string): string => {
+  const mapTarget = (type: ArchivedTargetType, archivedId: string): string => {
     // An empty id names nothing: it stays empty, so that validation refuses it.
     if (archivedId === '' || ctx.carries(type, archivedId)) return ctx.mapId(archivedId)
     const key = `${type}:${archivedId}`
@@ -617,8 +621,8 @@ export function importNoteRows(rows: Record<string, unknown>[], ctx: NoteImportC
   for (const n of rows) {
     // Mention target ids are remapped BEFORE the document is parsed and
     // stored, the same way the anchor and the capture_id column are below:
-    // capture/selector/note targets follow mapTarget (the collision remap, or
-    // a new id for a target the archive does not carry),
+    // capture/exhibit/selector/note targets follow mapTarget (the collision
+    // remap, or a new id for a target the archive does not carry),
     // tag targets follow ctx.mapTag — tags merge by case-insensitive name on
     // import, so mapId never covers them, and a miss would leave references
     // pointing at pre-merge tag ids that silently resolve broken. The

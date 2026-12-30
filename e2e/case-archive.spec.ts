@@ -1,13 +1,16 @@
-import { test, expect } from './fixtures/electronApp'
+import { test, expect, profileOf } from './fixtures/electronApp'
 import { serverToken } from './fixtures/seed'
-import { mkdtemp, rm } from 'fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
+import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import type { ArchiveInspectReport } from '@shared/types'
+import { decryptArchive } from '@main/services/archiveEncryption'
 
 type Page = import('@playwright/test').Page
 type ElectronApplication = import('@playwright/test').ElectronApplication
+type Bridge = { birdbrain: BirdbrainAPI }
 
 async function createCase(page: Page, name: string): Promise<string> {
   await page.evaluate(() => {
@@ -383,6 +386,60 @@ test.describe('Case archive export/import round-trip', () => {
       })
       await expect(page.locator('[data-testid="dashboard"]')).toBeVisible()
       await expect(page.getByTestId('case-card')).toHaveCount(2)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true }).catch(() => {})
+    }
+  })
+})
+
+// No screen asks for a passphrase yet, so the test calls the channel the export dialog will use.
+test.describe('Case archive encrypted with a passphrase (#418)', () => {
+  test('writes an age file that decrypts to an archive the app accepts', async ({
+    electronApp,
+    page
+  }) => {
+    const passphrase = '  brass anchor  tidal maple '
+    const tempDir = await mkdtemp(join(tmpdir(), 'birdbrain-archive-'))
+    const encryptedPath = join(tempDir, 'locked.birdbrain.age')
+    const decryptedPath = join(tempDir, 'opened.birdbrain')
+
+    try {
+      const caseId = await createCase(page, 'Encrypted Archive Case')
+      await seedCapture(page, caseId, 'https://example.com/locked', 'Locked Capture')
+      await stubSaveDialog(electronApp, encryptedPath)
+      const result = await page.evaluate(
+        ({ id, words }) => (window as unknown as Bridge).birdbrain.cases.exportArchive(id, words),
+        { id: caseId, words: passphrase }
+      )
+      expect(result).toEqual({ canceled: false, filePath: encryptedPath })
+
+      const encrypted = await readFile(encryptedPath)
+      expect(encrypted.toString('latin1', 0, 22)).toBe('age-encryption.org/v1\n')
+      await writeFile(decryptedPath, await decryptArchive(encrypted, passphrase))
+
+      await stubOpenDialog(electronApp, decryptedPath)
+      const report = await page.evaluate(() =>
+        (window as unknown as Bridge).birdbrain.cases.inspectArchive()
+      )
+      expect(report).toMatchObject({
+        caseName: 'Encrypted Archive Case',
+        counts: { captures: 1 },
+        verification: { overallValid: true }
+      })
+
+      // The database, the settings, the Case's Manifest and the log are all in the profile. Closed
+      // first, so that no file changes or goes away while it is read.
+      await electronApp.close()
+      const profile = await readdir(profileOf(electronApp), {
+        recursive: true,
+        withFileTypes: true
+      })
+      const files = profile.filter((entry) => entry.isFile())
+      expect(files.map((entry) => entry.name)).toContain('manifest.jsonl')
+      for (const file of files) {
+        const bytes = await readFile(join(file.parentPath, file.name))
+        expect(bytes.includes(passphrase.trim()), file.name).toBe(false)
+      }
     } finally {
       await rm(tempDir, { recursive: true, force: true }).catch(() => {})
     }

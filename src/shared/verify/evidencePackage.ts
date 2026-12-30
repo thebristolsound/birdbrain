@@ -11,6 +11,7 @@ import {
 } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
 import { parseTimestampToken } from '@shared/verify/timestampToken'
+import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
 import { receiptStampsFromEntries, stampFor } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
@@ -1221,9 +1222,12 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // like the content rows: the token's imprint against the `merge` entry's
   // hash, with `openssl ts -verify` in VERIFY.md as the authenticity check. A
   // `merge` with no receipt stamp gets no row, so a package written before
-  // receipt stamps existed reports exactly as it did. A receipt stamp naming
-  // no `merge` in its chain is reported and does not fail the package: its
-  // line's signature held, so it is its writer's statement about nothing.
+  // receipt stamps existed reports exactly as it did.
+  //
+  // A stamp over any other entry is a chain anchor (#586) and gets a row under
+  // its own index, on the same structural terms. One that names no earlier
+  // entry of its chain fails the package: no build writes such a stamp, and
+  // its signed line claims a time for an entry the chain does not hold.
   for (const { key, entries: chainEntries } of numberedChains) {
     const where = key === undefined ? '' : ` in the chain of ${key}`
     const { merges, unbound } = receiptStampsFromEntries(chainEntries)
@@ -1238,17 +1242,9 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
       )
     }
     for (const stamp of unbound) {
-      const { index, entryHash } = stamp
-      if (stamp.reason === 'no-merge') {
-        add(
-          `receipt timestamp ${index}${where}`,
-          'skip',
-          `names no merge entry in its chain (hash ${entryHash.slice(0, 12)}): reported, ` +
-            'not counted'
-        )
-        continue
-      }
-      const { mergeIndex } = stamp
+      // Read below, with the anchors.
+      if (stamp.reason === 'no-merge') continue
+      const { index, mergeIndex } = stamp
       add(
         `merge ${mergeIndex} receipt timestamp${where}`,
         'fail',
@@ -1258,6 +1254,39 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           : `the receipt token at index ${index} names merge entry ${mergeIndex} but does not ` +
               'parse or attests another hash'
       )
+    }
+
+    const mergeIndexes = new Set(merges.map(({ mergeIndex }) => mergeIndex))
+    const { anchors, unheld } = chainAnchorsFromEntries(chainEntries)
+    for (const { index, anchoredIndex, tsaName, stampedAt } of anchors) {
+      if (mergeIndexes.has(anchoredIndex)) continue
+      add(
+        `chain anchor ${index}${where}`,
+        'pass',
+        `rfc3161${tsaName ? ` per ${tsaName}` : ''} at ${stampedAt} — the token anchors the ` +
+          `Entry Hash of entry ${anchoredIndex}, which fixes every entry up to it, and no ` +
+          "Exhibit's content; structural (imprint only); run `openssl ts -verify` for TSA " +
+          'authenticity'
+      )
+    }
+    for (const stamp of unheld) {
+      const name = `chain anchor ${stamp.index}${where}`
+      if (stamp.reason === 'no-earlier-entry') {
+        add(
+          name,
+          'fail',
+          `names no earlier entry of its chain (hash ${stamp.entryHash.slice(0, 12)})`
+        )
+      } else if (!mergeIndexes.has(stamp.anchoredIndex)) {
+        add(
+          name,
+          'fail',
+          stamp.reason === 'no-token'
+            ? `names entry ${stamp.anchoredIndex} but carries no token`
+            : `names entry ${stamp.anchoredIndex} but its token does not parse or attests another ` +
+                'hash'
+        )
+      }
     }
   }
 

@@ -46,7 +46,7 @@ describe('MentionSuggestionList', () => {
   it('shows the query and the kinds the sigil offers', () => {
     renderList()
     expect(screen.getByText('al')).toBeTruthy()
-    expect(screen.getByText('captures · notes')).toBeTruthy()
+    expect(screen.getByText('captures · notes · files')).toBeTruthy()
   })
 
   it('shows a capture citation before its label', () => {

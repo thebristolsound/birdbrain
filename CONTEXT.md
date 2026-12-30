@@ -165,7 +165,7 @@ The hash-chained, operator-attributed audit log written to each Case directory. 
 _Avoid_: audit log, journal, ledger.
 
 **Manifest Entry**:
-One signed line of the Manifest, of type `capture`, `deletion`, `timestamp`, `export`, `archive-export`, `import`, `exhibit`, `derivation`, `renumber`, `member-add`, `member-revoke`, `merge`, or `exclude`.
+One signed line of the Manifest, of type `capture`, `deletion`, `timestamp`, `export`, `archive-export`, `import`, `exhibit`, `derivation`, `renumber`, `member-add`, `member-revoke`, `merge`, `exclude`, or `timestamping`. No build writes a `timestamping` entry yet.
 _Avoid_: manifest record, log line.
 
 **Chain Id**:
@@ -201,7 +201,7 @@ The hash over a canonicalized Manifest Entry together with its predecessor's Ent
 _Avoid_: line hash, record hash.
 
 **Content Hash**:
-The SHA-256 over a Capture's stored bytes. What chain verification re-computes, and one of the two subjects a Timestamp Token can attest to; the other is a `merge` entry's Entry Hash.
+The SHA-256 over a Capture's stored bytes. What chain verification re-computes, and one of the two subjects a Timestamp Token can attest to; the other is the Entry Hash of an earlier entry of the token's own chain.
 _Avoid_: file hash, capture hash.
 
 **Trusted Time**:
@@ -209,7 +209,7 @@ The axis recording whether a Capture's Content Hash is anchored by an RFC 3161 t
 _Avoid_: timestamp status, stamp state.
 
 **Timestamp Token**:
-The RFC 3161 token returned by a TSA, binding an asserted time to a submitted imprint. Its subject is a Content Hash or, with `subject: 'entry'`, the Entry Hash of a `merge` entry: the receipt a receiving member stamps, which dates the receipt and not any Capture.
+The RFC 3161 token returned by a TSA, binding an asserted time to a submitted imprint. Its subject is a Content Hash or, with `subject: 'entry'`, the Entry Hash of an earlier entry of its chain. Over a `merge` entry it is the receipt a receiving member stamps, which dates the receipt and not any Capture. Over any other entry it is a chain anchor, which shows that the chain up to that entry existed by the token's time. No build writes a chain anchor yet.
 _Avoid_: stamp, TSA response.
 
 **TSA**:
@@ -283,11 +283,11 @@ An Annotation that obscures a region. Burned into the reproduced image in `repor
 _Avoid_: blackout, mask, censor.
 
 **Mention**:
-An inline token in a Note's body referencing a Capture, Selector, Tag, or another Note - written with the `@`/`#` grammar and stored as a typed node in the Note document.
+An inline token in a Note's body referencing a Capture, any other Exhibit of the Case (a committed file), a Selector, a Tag, or another Note - written with the `@`/`#` grammar and stored as a typed node in the Note document.
 _Avoid_: link, embed, entity token.
 
 **Backlink**:
-The reverse edge derived from a Mention: the set of Notes whose bodies mention a given Capture, Selector, Tag, or Note. Computed from the references index, never authored directly.
+The reverse edge derived from a Mention: the set of Notes whose bodies mention a given Capture, other Exhibit, Selector, Tag, or Note. Computed from the references index, never authored directly.
 _Avoid_: incoming link, reverse reference.
 
 **Extracted Datum**:

@@ -56,15 +56,17 @@ const settingsTabs: { id: SettingsTab; label: string; icon: typeof Camera }[] = 
 ]
 
 // Where a link into Settings lands, and the tab each section sits on.
-export type SettingsSection = 'egress' | 'operator'
+export type SettingsSection = 'capture' | 'egress' | 'operator'
 
 const SECTION_TABS: Record<SettingsSection, SettingsTab> = {
+  capture: 'capture',
   egress: 'network',
   operator: 'operator'
 }
 
 // What each section focuses once its tab is open; focusing also scrolls it into view.
 const SECTION_TARGETS: Record<SettingsSection, string> = {
+  capture: '[aria-labelledby="launched-browsers-heading"] button',
   egress: '[role="radiogroup"][aria-label="Egress"] input:checked',
   operator: '#operator-name'
 }

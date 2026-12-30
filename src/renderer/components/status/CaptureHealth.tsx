@@ -175,7 +175,7 @@ export function CaptureLog({ selfTest }: { selfTest: SelfTest }) {
           <span
             className={`h-1.5 w-1.5 rounded-full ${sessionActive ? 'bg-danger-fg' : 'bg-text-faint'}`}
           />
-          <span className="text-text-muted">{sessionActive ? 'Recording' : 'Idle'}</span>
+          <span className="text-text-muted">{sessionActive ? 'Session running' : 'Idle'}</span>
         </div>
         <div className="text-text-muted">
           {captureStats.successCount} ok · {captureStats.failCount} failed ·{' '}

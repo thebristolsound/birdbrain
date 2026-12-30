@@ -121,9 +121,13 @@ function formatTrustedTime(resolved: TrustedTimeResult): string {
 // The captures.trustedTimeStatus mirror is deliberately NOT read here: it is
 // rebuildable convenience state that can disagree with the tokens actually
 // retained, and this PDF is designed to leave the machine (#509).
+//
+// `backgroundPersonaLabel` comes from the signed entry in the same way, and is null when there is
+// no Persona to name. The label on the Capture row is not read here either (#543).
 export function buildPdfMetadataRows(
   capture: Capture,
-  trustedTime: TrustedTimeResult
+  trustedTime: TrustedTimeResult,
+  backgroundPersonaLabel: string | null
 ): [string, string][] {
   const rows: [string, string][] = []
   const add = (label: string, value: string | number | undefined | null): void => {
@@ -138,6 +142,9 @@ export function buildPdfMetadataRows(
   add('Case ID', capture.caseId)
   add('Format', capture.format === 'mhtml' ? 'MHTML archive' : 'HTML page')
   add('Method', capture.method)
+  if (backgroundPersonaLabel !== null) {
+    add('Persona', `${backgroundPersonaLabel}, persona session used`)
+  }
   add('HTTP status', recordedHttpStatus(capture.httpStatus))
   add('Content Hash (SHA-256)', capture.hash)
   add('Size', capture.sizeBytes !== undefined ? formatBytes(capture.sizeBytes) : undefined)
@@ -367,7 +374,8 @@ function getExportWindow(): BrowserWindow {
 async function runPdfJob(
   capture: Capture,
   artifactAbsPath: string,
-  trustedTime: TrustedTimeResult
+  trustedTime: TrustedTimeResult,
+  backgroundPersonaLabel: string | null
 ): Promise<Buffer> {
   const win = getExportWindow()
   const wc: WebContents = win.webContents
@@ -390,7 +398,9 @@ async function runPdfJob(
     // cover is injected via CDP for both formats.
     wc.debugger.attach('1.3')
     const evaluated = (await wc.debugger.sendCommand('Runtime.evaluate', {
-      expression: coverInjectionScript(buildPdfMetadataRows(capture, trustedTime)),
+      expression: coverInjectionScript(
+        buildPdfMetadataRows(capture, trustedTime, backgroundPersonaLabel)
+      ),
       returnByValue: true
     })) as { exceptionDetails?: { text?: string; exception?: { description?: string } } }
     if (evaluated.exceptionDetails) {
@@ -461,15 +471,19 @@ async function runPdfJob(
 // renderer it reaches no network (ADR-0068): prepareExportSession and the window's
 // webPreferences say how each way out is closed.
 //
-// `trustedTime` is required rather than defaulted: this module renders a Capture
-// and imports nothing from @main/services, so the caller owns the manifest read
-// and the compiler forbids a call site that silently skips it.
+// `trustedTime` and `backgroundPersonaLabel` are required rather than defaulted:
+// this module renders a Capture and imports nothing from @main/services, so the
+// caller owns the manifest reads and the compiler forbids a call site that
+// silently skips one.
 export function renderCapturePdf(
   capture: Capture,
   artifactAbsPath: string,
-  trustedTime: TrustedTimeResult
+  trustedTime: TrustedTimeResult,
+  backgroundPersonaLabel: string | null
 ): Promise<Buffer> {
-  const run = jobChain.catch(() => {}).then(() => runPdfJob(capture, artifactAbsPath, trustedTime))
+  const run = jobChain
+    .catch(() => {})
+    .then(() => runPdfJob(capture, artifactAbsPath, trustedTime, backgroundPersonaLabel))
   jobChain = run.catch(() => {})
   return run
 }

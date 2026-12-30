@@ -578,7 +578,7 @@ describe('clicked Captures in the launched browser', () => {
     expect(status.state === 'open' && status.browser.capture).toEqual({
       state: 'refused',
       targetId: 'first-tab',
-      message: 'This tab is behind another in its window. Bring it to the front, then capture.'
+      message: 'This tab is not visible. Bring it to the front, then capture.'
     })
     expect(h.admitted).toEqual([])
   })

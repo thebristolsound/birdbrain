@@ -111,7 +111,7 @@ export function scanUnreconciledDeletions(
         unscanned.push({
           caseId,
           caseName,
-          reason: 'manifest is missing — nothing to reconcile against'
+          reason: 'No Manifest found'
         })
         continue
       }

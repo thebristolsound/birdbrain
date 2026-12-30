@@ -30,7 +30,8 @@ export function registerNoteTools(server: McpServer): void {
   server.registerTool(
     'get_note',
     {
-      description: 'One Note with its Tags and every Capture, selector, Tag or Note it mentions.',
+      description:
+        'One Note with its Tags and every Capture, file, selector, Tag or Note it mentions.',
       inputSchema: z.object({ noteId: z.string() }),
       annotations: READ_ONLY
     },
@@ -58,7 +59,10 @@ export function registerNoteTools(server: McpServer): void {
   server.registerTool(
     'note_backlinks',
     {
-      description: 'Every Note in a Case that mentions the given Capture, selector, Tag or Note.',
+      description:
+        'Every Note in a Case that mentions the given Capture, file, selector, Tag or Note. A ' +
+        'file is an Exhibit that is not a Capture: its targetType is exhibit and its targetId ' +
+        'is the Exhibit id.',
       inputSchema: z.object({
         caseId: z.string(),
         targetType: z.enum(MENTION_TARGET_TYPES),
@@ -73,8 +77,8 @@ export function registerNoteTools(server: McpServer): void {
     'note_graph',
     {
       description:
-        'Every mention edge in a Case: which Note mentions which Capture, selector, Tag or ' +
-        'Note, and how often.',
+        'Every mention edge in a Case: which Note mentions which Capture, file, selector, Tag ' +
+        'or Note, and how often. A file has the targetType exhibit.',
       inputSchema: z.object({ caseId: z.string() }),
       annotations: READ_ONLY
     },

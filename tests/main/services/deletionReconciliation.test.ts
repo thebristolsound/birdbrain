@@ -221,7 +221,7 @@ describe('scanUnreconciledDeletions', () => {
     expect(report.casesScanned).toBe(0)
     expect(report.unscanned).toHaveLength(1)
     expect(report.unscanned[0]).toMatchObject({ caseId, caseName: 'Lost Manifest' })
-    expect(report.unscanned[0].reason).toContain('manifest is missing')
+    expect(report.unscanned[0].reason).toBe('No Manifest found')
   })
 
   it('reports an unreadable manifest as unscanned rather than throwing', () => {

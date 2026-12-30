@@ -122,10 +122,10 @@ describe('buildVerifyRunbook', () => {
   // verifyRunbookExecution.test.ts run, is stated directly below it.
   it('states below the receipt block that it fails on a bad receipt or an unread chain', () => {
     expect(belowBlock(render(3), 'receipt=$(mktemp)')).toBe(
-      'The block exits non-zero on any `RECEIPT FAIL` or `RECEIPT NAMES NO MERGE`, in any ' +
-        'chain it reads. It also exits non-zero on `CHAIN UNREADABLE`, for a chain `jq` fails ' +
-        'on, and on `CHAIN MISSING OR EMPTY`, when `manifest.jsonl` is missing or holds no ' +
-        'JSON object.'
+      'The block exits non-zero on any `RECEIPT FAIL`, `CHAIN ANCHOR FAIL`, `STAMP NAMES NO ENTRY` ' +
+        'or `STAMP HAS NO TOKEN`, in any chain it reads. It also exits non-zero on ' +
+        '`CHAIN UNREADABLE`, for a chain `jq` fails on, and on `CHAIN MISSING OR EMPTY`, when ' +
+        '`manifest.jsonl` is missing or holds no JSON object.'
     )
   })
 
@@ -313,6 +313,33 @@ describe('what the verification documents say a check proves', () => {
     )
   })
 
+  // The step 6b words on another authority's token, for the tokens that have no `.tst` file.
+  it('says below the stamp block that a token from another authority fails there too', () => {
+    expect(runbook).toContain(
+      'A token from another authority does not chain to the enclosed root here either: the block ' +
+        'prints `RECEIPT FAIL` or `CHAIN ANCHOR FAIL` for it, even when nobody altered the ' +
+        'package. It prints the same for each token it reads when `tsa-root.pem` is absent.'
+    )
+    expect(runbook).toContain(
+      "obtain that authority's own root, check it as in step 6a, and run the `openssl ts -verify` " +
+        'command of step 6b over `<entryHash>` with that root as `-CAfile`. Until the token ' +
+        'verifies to a root you checked, the failure stands: a forged token gives the same result.'
+    )
+    expect(runbook).toContain(
+      'a chain anchor whose token verifies to a root you checked shows that the entry it names, ' +
+        'and every entry before it in that chain, existed by the time in the token.'
+    )
+  })
+
+  it('says in verify.sh what exit 0 means for a timestamp over a chain entry', () => {
+    expect(prose(VERIFY_SCRIPT.replace(/\n# /g, ' '))).toContain(
+      'exit 0 says nothing of its time. Exit 0 also means that every timestamp over a chain ' +
+        'entry names an earlier entry of its own chain, and that its token verifies to the ' +
+        "enclosed root over that entry's entryHash. Such a token bounds when the chain up to that " +
+        'entry existed, and is no trusted time for a capture.'
+    )
+  })
+
   it('says what exit 2 is and when a root is enclosed, and names no cause for its absence', () => {
     expect(runbook).toContain(
       'naming the step that failed — 2 if it could not start, for example because a tool it ' +
@@ -445,8 +472,8 @@ describe('what the verification documents say a check proves', () => {
       'The later blocks have no entry to read. Five of them print `CHAIN MISSING OR EMPTY` and ' +
         'exit non-zero on an empty `manifest.jsonl`, which is a failure for every other ' +
         'package: the two in step 5 on exhibits of other kinds and on derived files, the one in ' +
-        'step 6 that reads token imprints, the one on receipt stamps and the one on `merge` ' +
-        'heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
+        'step 6 that reads token imprints, the one on receipt stamps and chain anchors, and the ' +
+        'one on `merge` heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
         'prints nothing and exits 0.'
     )
     // verify.sh prints the same advice; verifyRunbookExecution.test.ts pins its line.

@@ -15,8 +15,9 @@ prove and what they do not.
   final URL, and the browser, user-agent, and extension versions.
 - Use scrolling capture for pages that load content as you scroll. It scrolls for up to two
   minutes and stops when the page stops growing.
-- Select text on a page to create a selector, add a tag, or save a quote. Tagging or quoting a
-  page the case does not hold yet captures it first.
+- Select text on a page to create a selector, add a tag, or save a quote. **Selector** first
+  shows the kind and the exact value the case will store, and creates nothing until you confirm.
+  Tagging or quoting a page the case does not hold yet captures it first.
 - After a capture, a card on the page confirms the hash was recorded, and offers tagging,
   capturing the page again, and a link to the capture in the app.
 - Paste a list of URLs and the desktop app captures them in a hidden window. The app labels these
@@ -101,6 +102,11 @@ prove and what they do not.
   reloading the same address, because the record may not hold the request for that load. They
   are the browser's summary of the connection and hold no certificate bytes, and they are kept
   apart from the certificate chain Birdbrain fetches after the capture.
+- While the Egress is a proxy or Tor, the signed entry of a background capture, or of a capture in
+  the launched browser, records which of the two it was, your label for it if you gave one, and the
+  user agent the browser sent. It never records the proxy's address. The label goes into exports, so
+  choose one you are willing to share. A capture from the extension records none of the three,
+  because your own browser loaded its page.
 - A background capture also saves a PDF of the page, on Letter-size pages. Birdbrain prints it
   last, after the screenshot, the saved page, and the Transaction Record, so a file the page loads
   only for printing is not in the record. The signed entry holds the PDF's SHA-256 hash and states
@@ -240,8 +246,8 @@ prove and what they do not.
   directly or through your proxy. You can cancel a batch, and it stops when the archive answers
   that it is busy or unavailable. Each lookup sends the link's address to archive.org, and the
   answers are not stored, signed, or exported.
-- Write notes in a rich-text editor. `@` links captures and notes, and `#` links selectors and
-  tags.
+- Write notes in a rich-text editor. `@` links captures, notes, and the case's committed files, and
+  `#` links selectors and tags. A file link opens the Data screen with that file selected.
 - Add a tag to an open note with **+ Tag** under its title. The note's capture gets the tag too.
   Point at a tag you applied and select **×** to take it off the note. The capture keeps its tag,
   and **Undo** puts the tag back on the note. In a shared case, a tag shows the member codes of the
@@ -482,9 +488,11 @@ you cannot afford to lose.
 - Export is the only backup that includes capture files. The in-app database backup copies the
   database alone.
 - Only a pasted URL's capture, a recapture, and a capture in a browser launched under a persona
-  can load under a persona. A report names the persona of a capture from the launched browser
-  when the manifest chain verifies at export. For a pasted URL's capture or a recapture, the
-  report does not name the persona yet, though the capture's signed manifest entry records it.
+  can load under a persona. When the manifest chain verifies at export, the report names the
+  persona of each of these captures, and the certification says that a persona was used without
+  naming it. The PDF of a single capture names the persona of a pasted URL's capture or a
+  recapture on the same condition. It does not name the persona of a capture from the launched
+  browser.
 - The extension runs in Chrome and Chromium only.
 - When you capture with the extension, text you selected in an embedded frame from another site can
   still show as highlighted in the screenshot. A frame on another subdomain, or one the page has
@@ -496,9 +504,9 @@ you cannot afford to lose.
 Birdbrain makes these outbound connections:
 
 - the capture's hash, never its content, to the timestamp authority
-- the captured site, once more, to record its TLS certificate
-- the target site, when you paste URLs or recapture. The desktop app loads the page itself,
-  from your IP address, with a user agent that names Birdbrain
+- the captured site, once more, to record its TLS certificate, only while the Egress is Direct
+- the target site, when you paste URLs or recapture. The desktop app loads the page itself, with
+  a user agent that names Birdbrain. Under Direct, the page loads from your IP address
 - the Internet Archive, when you ask for a lookup
 - the filter list host, to download cookie-banner lists
 - GitHub, to check for updates
@@ -514,6 +522,8 @@ Birdbrain makes these outbound connections:
   when a WebRTC check on its first tab finds an address outside the proxy, when a page's response
   comes from an address and port other than those Birdbrain found for the proxy (loopback and
   link-local addresses aside), or when a tab stays open whose responses Birdbrain could not watch.
+  A policy on the computer, or an extension in the browser profile, can still replace the proxy,
+  and a site may see your address before Birdbrain closes the browser.
   By default Birdbrain controls it through a
   pipe, so no other program can connect to it and control it. If a site refuses to sign you in,
   you can turn on **Use a loopback port for this Capture Session**, under **Advanced** in the
@@ -527,5 +537,22 @@ Birdbrain makes these outbound connections:
 In **Settings**, under **Network**, the Egress is Direct, a proxy, or Tor. A proxy is any SOCKS5
 or HTTP proxy that needs no login, such as an SSH tunnel or the local SOCKS port of a VPN client.
 
+Timestamp requests, background captures, Internet Archive lookups and snapshots, filter list
+downloads, and update checks and downloads follow the Egress. If the proxy or Tor is down, they
+fail, and never go out directly. The second TLS connection to the captured site cannot use a proxy,
+so it does not run while the Egress is a proxy or Tor, and the signed entry of an HTTPS capture
+records that it was skipped.
+
+The Egress hides your IP address, and nothing else about you:
+
+- A background capture, such as a recapture, names Birdbrain and its version to the site. For a
+  site that must not see that, use the Chrome extension in your own browser. The page then loads
+  over that browser's own connection, not through the Egress.
+- Your time zone and language still reveal your region through a proxy or Tor.
+
 [SECURITY.md](https://github.com/thebristolsound/birdbrain/blob/main/SECURITY.md) lists the
-fixed hosts. If you work through a VPN or Tor, route the whole machine through it.
+fixed hosts. If you work through a VPN or Tor, first set the Egress to Tor, or to a proxy such as
+your VPN client's local SOCKS port. The Egress does not cover Shared Case sync or your own browser.
+A VPN that carries the whole machine's traffic covers your own browser and hides your public address
+from the relay and your teammates, and it works with the Egress on Direct. The
+[threat model](/docs/threat-model#network-attribution) states what the Egress hides, and from whom.

@@ -26,6 +26,14 @@ const START_INSET = {
 } as const
 const END_INSET = { marginRight: `var(${WINDOW_CONTROLS_RIGHT_PROPERTY}, 0px)` } as const
 
+// The room the right controls can have: the window's width less --bar-rest, which is what the left
+// half and the search need at their least (344 pixels, and 472 where the Case name shows). Past it
+// the one part of the controls that can give way does: the name of another Case in the recording
+// mark. The layout measures the controls, so no count, word or icon in them is part of the sum.
+const CONTROLS_ROOM = {
+  maxWidth: `calc(100vw - var(--bar-rest) - var(${WINDOW_CONTROLS_LEFT_PROPERTY}, 0px))`
+} as const
+
 const HEADER_CLASS =
   'app-drag flex h-12 shrink-0 items-center gap-3 border-b border-border bg-surface px-4'
 
@@ -128,38 +136,42 @@ export function TopBar() {
       {/* Right controls, on every screen: how the app is doing, then the capture control, the
           bar's one filled button at rest and the recording mark while a session records; then
           Settings, where no rail holds it. This bar is the only row of chrome above a Case
-          screen. The group never narrows below its controls, so the search gives way instead
-          of sitting over them. */}
-      <div
-        data-testid="topbar-controls"
-        className="flex min-w-max flex-1 basis-0 items-center justify-end gap-2"
-      >
-        <StatusGroup />
-        {hasRail ? (
-          <div className="flex shrink-0 items-center gap-2" style={END_INSET}>
-            <LaunchControl caseId={controlCaseId} showOpenCase={false} />
-          </div>
-        ) : (
-          <>
-            <LaunchControl caseId={null} showOpenCase={isOnDashboard} />
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => navigate({ to: '/settings' })}
-              title={updateAvailable ? 'Settings — update available' : 'Settings'}
-              className="relative"
-              style={END_INSET}
-            >
-              <Settings className="h-3.5 w-3.5" />
-              {updateAvailable && (
-                <span
-                  data-testid="topbar-update-dot"
-                  className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent"
-                />
-              )}
-            </Button>
-          </>
-        )}
+          screen. The outer box takes half of what the search leaves, and never less than its
+          controls need, so the search gives way instead of sitting over them. Once the search
+          is at its least, the recording mark cuts the name of another Case shorter. */}
+      <div className="flex min-w-min flex-1 basis-0 justify-end">
+        <div
+          data-testid="topbar-controls"
+          className="flex w-max min-w-min shrink-0 items-center gap-2 whitespace-nowrap [--bar-rest:472px] max-[1000px]:[--bar-rest:344px]"
+          style={CONTROLS_ROOM}
+        >
+          <StatusGroup />
+          {hasRail ? (
+            <div className="flex items-center gap-2" style={END_INSET}>
+              <LaunchControl caseId={controlCaseId} showOpenCase={false} />
+            </div>
+          ) : (
+            <>
+              <LaunchControl caseId={null} showOpenCase={isOnDashboard} />
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => navigate({ to: '/settings' })}
+                title={updateAvailable ? 'Settings — update available' : 'Settings'}
+                className="relative"
+                style={END_INSET}
+              >
+                <Settings className="h-3.5 w-3.5" />
+                {updateAvailable && (
+                  <span
+                    data-testid="topbar-update-dot"
+                    className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent"
+                  />
+                )}
+              </Button>
+            </>
+          )}
+        </div>
       </div>
     </header>
   )

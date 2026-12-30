@@ -345,14 +345,14 @@ describe('the recording mark', () => {
     useAppStore.setState({ sessionActive: true, connectedToExtension: true })
     renderAt('/cases/case1/captures')
     const mark = within(screen.getByTestId('topbar-controls')).getByTestId('topbar-rec')
-    expect(mark.textContent).toBe('Recordingextension▾')
+    expect(mark.textContent).toBe('Session runningextension▾')
   })
 
-  it('shows on the dashboard during an extension-only session, as a dot and the word', () => {
+  it('shows on the dashboard during an extension-only session, as a dot and the words', () => {
     useAppStore.setState({ sessionActive: true, connectedToExtension: true })
     renderAt('/')
     const mark = screen.getByTestId('topbar-rec')
-    expect(mark.textContent).toContain('Recording')
+    expect(mark.textContent).toContain('Session running')
     expect(mark.textContent).toContain('extension')
     expect(mark.textContent).not.toContain('REC')
   })
@@ -522,7 +522,7 @@ describe('the Capture Session button', () => {
     bridgeWith({ state: 'closed', browser: { ...OPEN.browser, tabs: [] } })
     renderAt('/')
     await sessionControl()
-    expect(screen.getByTestId('topbar-rec').textContent).toBe('Recording▾')
+    expect(screen.getByTestId('topbar-rec').textContent).toBe('Session running▾')
   })
 
   it('names the extension in the mark once the browser has closed while one is connected', async () => {
@@ -530,7 +530,7 @@ describe('the Capture Session button', () => {
     bridgeWith({ state: 'closed', browser: { ...OPEN.browser, tabs: [] } })
     renderAt('/')
     await sessionControl()
-    expect(screen.getByTestId('topbar-rec').textContent).toBe('Recordingextension▾')
+    expect(screen.getByTestId('topbar-rec').textContent).toBe('Session runningextension▾')
   })
 
   // With no session and no browser, a notice of how the last one closed is the capture

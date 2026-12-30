@@ -4,6 +4,8 @@ import { FIELD_RULES } from '@shared/manifestEntryRules'
 import { ManifestEntrySchema, MANIFEST_ENTRY_TYPES } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
 import { canonicalStringify } from '@shared/verify/canonicalJson'
+import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
+import type { ChainAnchorReport } from '@shared/verify/chainAnchors'
 import { isUsablePublicKey, verifyEntrySignature } from '@shared/verify/signature'
 import { buildTrustedTimeIndexFromEntries } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
@@ -315,6 +317,11 @@ export interface ChainVerifyResult {
   // screenshot, the extracted-text) to the signed manifest instead of the DB
   // mirror. Empty under the same conditions as captureHashesByIndex.
   captureEntriesByIndex: Map<number, CaptureChainEntry>
+  // Which entries a trusted timestamp over a later or the same entry's hash
+  // covers, and from when (#586). It changes no verdict: `valid` says nothing
+  // about anchoring, and an unanchored chain verifies as it always did. Lists
+  // nothing under the same conditions as captureHashesByIndex.
+  anchoring: ChainAnchorReport
 }
 
 // Verifies a manifest hash chain from its JSONL text: recomputes each
@@ -345,7 +352,8 @@ export function verifyManifestChainText(
     reason,
     trustedTimes: new Map(),
     captureHashesByIndex: new Map(),
-    captureEntriesByIndex: new Map()
+    captureEntriesByIndex: new Map(),
+    anchoring: chainAnchorsFromEntries([])
   })
   const tooOld = (unsupported: UnsupportedEntry): ChainVerifyResult => ({
     valid: false,
@@ -353,7 +361,8 @@ export function verifyManifestChainText(
     unsupported,
     trustedTimes: new Map(),
     captureHashesByIndex: new Map(),
-    captureEntriesByIndex: new Map()
+    captureEntriesByIndex: new Map(),
+    anchoring: chainAnchorsFromEntries([])
   })
 
   // Pass 1: parse + schema-validate every line, collecting the parsed
@@ -564,6 +573,7 @@ export function verifyManifestChainText(
     valid: true,
     trustedTimes: buildTrustedTimeIndexFromEntries(verifiedEntries),
     captureHashesByIndex,
-    captureEntriesByIndex
+    captureEntriesByIndex,
+    anchoring: chainAnchorsFromEntries(verifiedEntries)
   }
 }

@@ -140,6 +140,31 @@ describe('mainLogBridge', () => {
     )
   })
 
+  // The start dialog's card says it, and the Personas section says it for a cookie import.
+  it('does not toast a failed launch, live or replayed', async () => {
+    const failed = { ...entry('warn'), source: 'launchedBrowser' }
+    const recentEntries = vi.fn().mockResolvedValue([
+      // Newest first. The older entry does toast, so the replay is seen to have run.
+      { ...failed, id: 'r2', code: 'launchedBrowser.launch_failed' },
+      { ...failed, id: 'r1', code: 'launchedBrowser.leftover_running' }
+    ])
+    fakeBridge({
+      onLogEntry: (cb: (e: unknown) => void) => {
+        listener = cb
+        return () => {}
+      },
+      diagnostics: { log: vi.fn(), recentEntries }
+    })
+    const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
+    subscribeToMainLog()
+    listener?.({ ...failed, code: 'launchedBrowser.launch_failed' })
+    await vi.waitFor(() => expect(toastFns.warning).toHaveBeenCalled())
+    expect(toastFns.warning).toHaveBeenCalledExactlyOnceWith(
+      'A launched browser from an earlier run may still be open',
+      expect.anything()
+    )
+  })
+
   it('ignores renderer-originated entries so they do not toast twice', async () => {
     const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
     subscribeToMainLog()

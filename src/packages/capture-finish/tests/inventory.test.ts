@@ -110,6 +110,15 @@ describe('finishFields', () => {
     }
   )
 
+  it.each(['failed', 'turned-off'] as const)(
+    'signs an absent screenshot with its reason, %s',
+    (reason) => {
+      const { inventory } = finishFields(parts({ screenshot: { present: false, reason } }))
+      expect(inventory.screenshot).toEqual({ present: false, reason })
+      expect(CaptureInventorySchema.safeParse(inventory).success).toBe(true)
+    }
+  )
+
   it('signs a failed PDF absent, and hands the ingest none', () => {
     const fields = finishFields(
       parts({ pdf: { present: false, reason: 'failed', error: new Error('never signed') } })

@@ -33,6 +33,7 @@ in a hidden window and feeds the same lifecycle ingest.
 | Toast system | `extension/src/toast.ts` | In-page feedback via Shadow DOM |
 | Extension HTTP client | `extension/src/utils/api.ts` | Typed client for the loopback server |
 | Companion relay | `extension/src/relay.ts`, `src/main/services/companionRelay.ts`, `src/shared/companionRelay.ts` | Drives a tab through `chrome.debugger`, one signed request for each turn. Takes no Capture yet; see the note under the middleware stack |
+| Companion capture engine | `src/main/services/companionCapture.ts` | Takes the artifacts of a Capture over a relay session. Only its tests call it; see the note under the middleware stack |
 | Capture server | `src/main/services/captureServer.ts` | Hono server: capture, selector, attach, self-test and relay routes |
 | Capture Lifecycle | `src/main/services/captureLifecycle.ts` | Ingest, verify, delete — the forensic-bearing path |
 | Capture Store | `src/main/services/captureStore.ts` | On-disk artifact layout, streaming hash-on-write |
@@ -129,6 +130,10 @@ the app's next commands or the outcome. Both sides hold every command to the lis
 `src/shared/companionRelay.ts`, so a new command, parameter or script has to be added there. A
 session asks for the tab's back and forward history, keeps the current page's address and title, and
 stores nothing. To run one, call `relayCheck()` in the console of the extension's service worker.
+`captureThroughCompanion` is a session task that takes a whole Capture and returns its artifacts, but
+nothing passes it to the relay yet. It sends `Page.getFrameTree` in the same turn as every command and
+abandons the Capture when the tab no longer holds the document it began on. A script it runs is
+matched by the hash of its text, so an edit to one has to change `RELAY_SCRIPTS`.
 The app and the extension each state `COMPANION_PROTOCOL`. Raise it with any change to these
 messages, or to the pairing's, that an older copy cannot read: a mismatch refuses every session, and
 the popup asks for a reload.

@@ -47,8 +47,8 @@ export const CaseCard = memo(function CaseCard({
   const shared = Boolean(caseData.sharedAt)
   const { data: members } = useQuery({ ...membersQueryOptions(caseData.id), enabled: shared })
   // "Shared · n" from the first approved join, as the top bar's pill turns to
-  // its sync state then; Recording and Active outrank it, and the role line
-  // still says the Case is shared when the badge yields.
+  // its sync state then; Session running and Active outrank it, and the role
+  // line still says the Case is shared when the badge yields.
   const sharedCount = shared && members ? memberCount(members.members) : 0
 
   useEffect(() => {
@@ -85,7 +85,7 @@ export const CaseCard = memo(function CaseCard({
         {isRecording ? (
           <div className="mr-5 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500/10 border border-red-500/20">
             <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-            <span className="text-[9px] font-bold text-danger-fg">Recording</span>
+            <span className="text-[9px] font-bold text-danger-fg">Session running</span>
           </div>
         ) : isActive ? (
           <div className="mr-5 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">

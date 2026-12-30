@@ -6,9 +6,11 @@ import type {
   BirdbrainSettings,
   Case,
   EgressSetting,
+  LaunchedBrowserLeftover,
   LaunchedBrowserOption,
   LaunchedBrowserStatus,
   LaunchedBrowserSummary,
+  LogEntry,
   Persona
 } from '@shared/types'
 import { queryKeys } from '@renderer/lib/api/keys'
@@ -19,9 +21,14 @@ import { fakeBridge } from '../renderer/fakeBridge'
 import { stubResizeObserver } from './resizeObserverStub'
 
 const navigate = vi.hoisted(() => vi.fn())
+const route = vi.hoisted(() => ({ onSettings: false }))
 
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => navigate
+  useNavigate: () => navigate,
+  useMatchRoute:
+    () =>
+    ({ to }: { to: string }) =>
+      to === '/settings' && route.onSettings ? {} : false
 }))
 
 import { StartDialog } from '@renderer/components/launchedBrowser/StartDialog'
@@ -91,6 +98,8 @@ interface MountOptions {
   warn?: boolean
   // Whether main read the network, so that it can stop warning on it.
   canMute?: boolean
+  // The browsers an earlier run left open; by default there are none.
+  checkLeftovers?: () => Promise<LaunchedBrowserLeftover[]>
 }
 
 function mount(options: MountOptions = {}) {
@@ -139,7 +148,13 @@ function mount(options: MountOptions = {}) {
   const answerVpnWarning = vi.fn(async ({ caseId }: VpnWarningAnswer) => {
     vpn.warned.add(caseId)
   })
+  const checkLeftovers = vi.fn(options.checkLeftovers ?? (async () => []))
+  const logListeners = new Set<(entry: LogEntry) => void>()
   fakeBridge({
+    onLogEntry: (listener: (entry: LogEntry) => void) => {
+      logListeners.add(listener)
+      return () => logListeners.delete(listener)
+    },
     egress: { vpnStatus, checkVpnWarning, answerVpnWarning },
     cases: { list: vi.fn(options.listCases ?? (async () => cases)) },
     settings: { get: vi.fn(async () => saved), update: saveSettings },
@@ -149,7 +164,8 @@ function mount(options: MountOptions = {}) {
       list: vi.fn(async () => browsers),
       status: vi.fn(async () => status),
       launch,
-      cancelLaunch
+      cancelLaunch,
+      checkLeftovers
     }
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -167,7 +183,11 @@ function mount(options: MountOptions = {}) {
     vpn,
     checkVpnWarning,
     answerVpnWarning,
-    saveSettings
+    saveSettings,
+    checkLeftovers,
+    logListeners,
+    // An entry main wrote, sent to the renderer.
+    mainLogs: (entry: LogEntry) => logListeners.forEach((listener) => listener(entry))
   }
 }
 
@@ -208,6 +228,7 @@ function resetStore() {
 
 beforeEach(() => {
   navigate.mockClear()
+  route.onSettings = false
   resetStore()
   useVpnWarningStore.setState({ open: false, request: null, settle: null })
   stubResizeObserver()
@@ -1465,6 +1486,37 @@ describe('StartDialog (S2)', () => {
     expect(launchButton('Launch').disabled).toBe(true)
   })
 
+  // From Settings the entry is replaced, so "Return to Birdbrain" still leaves Settings.
+  it.each([
+    ['a Case', false],
+    ['Settings', true]
+  ])('opens Settings on the Capture tab from that card, over %s', async (_, onSettings) => {
+    route.onSettings = onSettings
+    mount({ browsers: [] })
+    open()
+    const card = await within(await dialog()).findByRole('status')
+    fireEvent.click(within(card).getByRole('button', { name: 'Open Settings' }))
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({
+      to: '/settings',
+      search: { section: 'capture' },
+      replace: onSettings
+    })
+    expect(useAppStore.getState().startDialogCaseId).toBeNull()
+  })
+
+  it.each([
+    ['is gone when it is launched', 'BROWSER_NOT_FOUND', true],
+    ['was closed as too old, which Settings does not mend', 'BROWSER_BELOW_FLOOR', false]
+  ])('offers Settings for a browser that %s: %s', async (_, code, offered) => {
+    mount({ launch: () => Promise.reject({ message: 'Refused.', code }) })
+    open()
+    const body = await dialog()
+    await within(body).findByRole('option', { name: 'Brave' })
+    fireEvent.click(launchButton('Launch'))
+    const card = await within(body).findByRole('status')
+    expect(within(card).queryByRole('button', { name: 'Open Settings' }) !== null).toBe(offered)
+  })
+
   it('refuses before the launch where main offers none, and says why', async () => {
     const reason = 'Birdbrain has not validated the launched browser on macOS.'
     mount({ status: { state: 'none', launchUnavailable: reason } })
@@ -1499,7 +1551,8 @@ describe('StartDialog (S2)', () => {
     // refuses nothing that went wrong, so it has no danger rule.
     expect(card.textContent).not.toMatch(/^\d/)
     expect(card.className).not.toContain('border-l-danger-fg')
-    expect(launchButton('Launch').disabled).toBe(true)
+    expect(within(body).queryByRole('button', { name: /^Launch/ })).toBeNull()
+    expect(within(body).getByRole('button', { name: 'Cancel' })).toBeDefined()
     // The top bar's mark can have hidden the panel, and Show panel has to bring it back.
     act(() => useAppStore.getState().setCaptureSessionPanelHidden(true))
     fireEvent.click(within(card).getByRole('button', { name: 'Show panel' }))
@@ -1509,6 +1562,55 @@ describe('StartDialog (S2)', () => {
     })
     expect(useAppStore.getState().startDialogCaseId).toBeNull()
     expect(useAppStore.getState().captureSessionPanelHidden).toBe(false)
+  })
+
+  it.each<LaunchedBrowserStatus>([
+    { state: 'starting', browser: SUMMARY, step: 'browser' },
+    { state: 'open', browser: SUMMARY },
+    { state: 'closing', browser: SUMMARY }
+  ])('has no launch button while a launched browser is $state', async (status) => {
+    useAppStore.setState({ sessionActive: true })
+    const { client } = mount({ status })
+    open()
+    const body = await dialog()
+    await within(body).findByRole('option', { name: 'Brave' })
+    await within(body).findByRole('status')
+    expect(within(body).queryByRole('button', { name: /^Launch/ })).toBeNull()
+    expect(within(body).getByRole('button', { name: 'Cancel' })).toBeDefined()
+    // It comes back once the browser has closed.
+    act(() =>
+      client.setQueryData(queryKeys.launchedBrowserStatus, { state: 'closed', browser: SUMMARY })
+    )
+    expect(await within(body).findByRole('button', { name: 'Launch and join' })).toHaveProperty(
+      'disabled',
+      false
+    )
+  })
+
+  // Main refuses a launch as state 4 where the status here is behind main's.
+  it('drops the refusal for an open browser once that browser has closed', async () => {
+    const { client, launch } = mount({
+      launch: () => Promise.reject({ message: 'Already open.', code: 'BROWSER_ALREADY_RUNNING' })
+    })
+    const push = (status: LaunchedBrowserStatus) =>
+      act(() => client.setQueryData(queryKeys.launchedBrowserStatus, status))
+    open()
+    const body = await dialog()
+    await within(body).findByRole('option', { name: 'Brave' })
+    fireEvent.click(launchButton('Launch'))
+    const card = await within(body).findByRole('status')
+    expect(card.textContent).toContain('A launched browser is already open')
+    expect(launch).toHaveBeenCalledOnce()
+    expect(within(body).queryByRole('button', { name: /^Launch/ })).toBeNull()
+    push({ state: 'open', browser: SUMMARY })
+    await within(body).findByRole('button', { name: 'Show panel' })
+    expect(within(body).queryByRole('button', { name: /^Launch/ })).toBeNull()
+    push({ state: 'closed', browser: SUMMARY })
+    expect(await within(body).findByRole('button', { name: 'Launch' })).toHaveProperty(
+      'disabled',
+      false
+    )
+    expect(within(body).queryByRole('status')).toBeNull()
   })
 
   it('refuses before the launch when the Egress could not be read', async () => {
@@ -1648,6 +1750,203 @@ describe('StartDialog (S2)', () => {
     fireEvent.click(launchButton('Launch'))
     await waitFor(() => expect(useAppStore.getState().startDialogCaseId).toBeNull())
     expect(launch).toHaveBeenCalledTimes(2)
+  })
+
+  // The dialog says the refusal, so main's log entry raises no toast and the card cites it.
+  describe('Report this', () => {
+    const PROXY_DOWN = 'EGRESS_PROXY_UNREACHABLE'
+    const reported = vi.fn()
+
+    function failed(id: string, code: string | null): LogEntry {
+      return {
+        id,
+        sessionId: 's1',
+        timestamp: '2026-12-30T10:00:00.000Z',
+        level: 'warn',
+        source: 'launchedBrowser',
+        code: 'launchedBrowser.launch_failed',
+        error: { name: 'Error', code, stack: null }
+      }
+    }
+
+    function onReport(event: Event) {
+      reported((event as CustomEvent).detail)
+    }
+
+    beforeEach(() => {
+      reported.mockClear()
+      window.addEventListener('birdbrain:report', onReport)
+    })
+    afterEach(() => window.removeEventListener('birdbrain:report', onReport))
+
+    // A launch the test refuses by hand, so that a log entry can arrive on either side of it.
+    async function launching() {
+      let refuse: (code?: string) => void = () => {}
+      const mounted = mount({
+        launch: () =>
+          new Promise((_, reject) => {
+            refuse = (code) => reject({ message: 'The proxy did not answer.', code })
+          })
+      })
+      open()
+      const body = await dialog()
+      await within(body).findByRole('option', { name: 'Brave' })
+      async function press() {
+        const { launch } = mounted
+        const before = launch.mock.calls.length
+        fireEvent.click(launchButton('Launch'))
+        await waitFor(() => expect(launch).toHaveBeenCalledTimes(before + 1))
+      }
+      await press()
+      async function refused(code?: string) {
+        refuse(code)
+        return within(body).findByRole('status')
+      }
+      return { ...mounted, body, press, refused }
+    }
+
+    function link(card: HTMLElement) {
+      return within(card).queryByRole('button', { name: 'Report this' })
+    }
+
+    it('cites the entry main logged before the launch rejected', async () => {
+      const { mainLogs, refused } = await launching()
+      mainLogs(failed('own', PROXY_DOWN))
+      const card = await refused(PROXY_DOWN)
+      fireEvent.click(link(card)!)
+      expect(reported).toHaveBeenCalledExactlyOnceWith({ correlationId: 'own' })
+      // The dialog stays, with its card.
+      expect(useAppStore.getState().startDialogCaseId).toBe('case-1')
+    })
+
+    // Escape reaches every open dialog, and the report the link opens is one over this one.
+    it('stays, with its card, on the Escape that closes the report over it', async () => {
+      const { mainLogs, refused } = await launching()
+      mainLogs(failed('own', PROXY_DOWN))
+      const card = await refused(PROXY_DOWN)
+      act(() => useAppStore.getState().registerOpenDialog())
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(useAppStore.getState().startDialogCaseId).toBe('case-1')
+      expect(link(card)).not.toBeNull()
+      act(() => useAppStore.getState().unregisterOpenDialog())
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(useAppStore.getState().startDialogCaseId).toBeNull()
+    })
+
+    it('cites the entry that arrives after the launch rejected', async () => {
+      const { mainLogs, refused } = await launching()
+      const card = await refused(PROXY_DOWN)
+      expect(link(card)).toBeNull()
+      act(() => mainLogs(failed('own', PROXY_DOWN)))
+      fireEvent.click(link(card)!)
+      expect(reported).toHaveBeenCalledExactlyOnceWith({ correlationId: 'own' })
+    })
+
+    it('has no link for a refusal main did not log, whatever else it logs', async () => {
+      const { mainLogs, refused } = await launching()
+      // A cookie import logs the same code for a profile it could not fill, and main refuses a
+      // launch while one runs.
+      mainLogs(failed('import', PROXY_DOWN))
+      const card = await refused('BROWSER_SEEDING')
+      act(() => mainLogs(failed('import-2', 'BROWSER_NO_CONNECTION')))
+      act(() => mainLogs({ ...failed('ipc', 'BROWSER_SEEDING'), code: 'ipc.request_refused' }))
+      expect(link(card)).toBeNull()
+    })
+
+    it("cites this launch's entry, not an import's with the same failure on either side", async () => {
+      const { mainLogs, refused } = await launching()
+      mainLogs(failed('import', PROXY_DOWN))
+      mainLogs(failed('own', PROXY_DOWN))
+      const card = await refused(PROXY_DOWN)
+      act(() => mainLogs(failed('import-2', PROXY_DOWN)))
+      fireEvent.click(link(card)!)
+      expect(reported).toHaveBeenCalledExactlyOnceWith({ correlationId: 'own' })
+    })
+
+    it.each([
+      ['a failure with no code', null, undefined],
+      ['an unreadable Egress, which main logs with no code', null, 'EGRESS_UNAVAILABLE']
+    ])('cites the entry for %s', async (_, logged, refusedAs) => {
+      const { mainLogs, refused } = await launching()
+      mainLogs(failed('own', logged))
+      expect(link(await refused(refusedAs))).not.toBeNull()
+    })
+
+    it('has no link on a card for another refusal, and has it again on its own', async () => {
+      const { mainLogs, refused, client, body } = await launching()
+      const push = (status: LaunchedBrowserStatus) =>
+        act(() => client.setQueryData(queryKeys.launchedBrowserStatus, status))
+      mainLogs(failed('own', PROXY_DOWN))
+      expect(link(await refused(PROXY_DOWN))).not.toBeNull()
+      push({ state: 'open', browser: SUMMARY })
+      await within(body).findByText('A launched browser is already open')
+      expect(link(body)).toBeNull()
+      push({ state: 'closed', browser: SUMMARY })
+      await waitFor(() => expect(link(body)).not.toBeNull())
+    })
+
+    it('drops the entry of the launch before, on the next launch and when it closes', async () => {
+      const { mainLogs, refused, press, logListeners, body } = await launching()
+      mainLogs(failed('first', PROXY_DOWN))
+      expect(link(await refused(PROXY_DOWN))).not.toBeNull()
+      await press()
+      const card = await refused('BROWSER_SEEDING')
+      expect(link(card)).toBeNull()
+      fireEvent.click(within(body).getByRole('button', { name: 'Cancel' }))
+      expect(logListeners.size).toBe(0)
+    })
+  })
+
+  // State 13: a browser an earlier run left open. It refuses nothing (ruling of 2026-11-27).
+  describe('with a launched browser from an earlier run still open', () => {
+    const LEFT: LaunchedBrowserLeftover = { label: 'Google Chrome', profile: 'session' }
+    const TITLE = 'An old launched browser may still be open'
+
+    it('shows the card and launches all the same', async () => {
+      const { launch } = mount({ checkLeftovers: async () => [LEFT] })
+      open()
+      const body = await dialog()
+      await within(body).findByText(TITLE)
+      expect(launchButton('Launch').disabled).toBe(false)
+      fireEvent.click(launchButton('Launch'))
+      await waitFor(() => expect(launch).toHaveBeenCalledOnce())
+    })
+
+    it('shows a refusal too, nearer the buttons', async () => {
+      mount({
+        checkLeftovers: async () => [LEFT],
+        status: { state: 'open', browser: SUMMARY }
+      })
+      open()
+      const body = await dialog()
+      await within(body).findByText(TITLE)
+      const cards = within(body).getAllByRole('status')
+      expect(cards.map((card) => card.textContent)).toEqual([
+        expect.stringContaining(TITLE),
+        'A launched browser is already openShow panel'
+      ])
+    })
+
+    it('checks on each opening, and shows no answer from the opening before', async () => {
+      let answer: (leftovers: LaunchedBrowserLeftover[]) => void = () => {}
+      const { checkLeftovers } = mount({
+        checkLeftovers: () => new Promise((resolve) => (answer = resolve))
+      })
+      expect(checkLeftovers).not.toHaveBeenCalled()
+      open()
+      await waitFor(() => expect(checkLeftovers).toHaveBeenCalledOnce())
+      await act(async () => answer([LEFT]))
+      const body = await dialog()
+      await within(body).findByText(TITLE)
+      // Opened again while the closed dialog is still fading out.
+      fireEvent.click(within(body).getByRole('button', { name: 'Cancel' }))
+      open()
+      await waitFor(() => expect(checkLeftovers).toHaveBeenCalledTimes(2))
+      const again = await dialog()
+      expect(within(again).queryByText(TITLE)).toBeNull()
+      await act(async () => answer([LEFT]))
+      await within(again).findByText(TITLE)
+    })
   })
 
   it('names a browser that did not answer on its debugging connection', async () => {

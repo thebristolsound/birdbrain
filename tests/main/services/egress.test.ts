@@ -169,6 +169,9 @@ describe('the unavailable Egress (ADR-0032 rule 2)', () => {
 
   it('refuses to name a route', () => {
     expect(() => knownEgress({ kind: 'unavailable' })).toThrow(EgressUnavailableError)
+    expect(new EgressUnavailableError().message).toBe(
+      'The Egress setting could not be read, so this attempt sent nothing. Choose an Egress in Settings → Network.'
+    )
     expect(knownEgress(tor)).toBe(tor)
   })
 

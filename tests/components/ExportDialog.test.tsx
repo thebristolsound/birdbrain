@@ -3,7 +3,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
-import type { Case, ExportDialogPreflight, ExportOptions } from '@shared/types'
+import type {
+  Case,
+  ExportContentsSummary,
+  ExportDialogPreflight,
+  ExportOptions
+} from '@shared/types'
 import type {
   ArchiveExportResult,
   ArchiveProgressEvent,
@@ -119,6 +124,28 @@ const CASE: Case = {
   updatedAt: '2026-08-01T00:00:00.000Z'
 }
 
+const MB = 1024 * 1024
+// Each figure differs, so that a row reading the wrong one shows it.
+const CONTENTS: ExportContentsSummary = {
+  pageArchives: { files: 12, bytes: 41 * MB },
+  screenshots: {
+    captureCount: 11,
+    stored: { files: 10, bytes: 9.8 * MB },
+    recorded: { files: 9, bytes: 8.5 * MB }
+  },
+  noteCount: { withPins: 3, withoutPins: 1 }
+}
+const PREFLIGHT: ExportDialogPreflight = {
+  captureCount: 3,
+  stampedCaptureCount: 1,
+  unstampedCaptureCount: 2,
+  pendingCaptureCount: 1,
+  noneCaptureCount: 1,
+  deletedCaptures: { status: 'read', count: 0, sites: [] },
+  annotations: NO_ANNOTATIONS,
+  contents: CONTENTS
+}
+
 // The preflight read and the generate write are a query and a mutation now, so
 // the dialog needs a client. retry:false keeps a failed export from being
 // retried behind the assertions.
@@ -183,15 +210,7 @@ describe('ExportDialog', () => {
   beforeEach(() => {
     stubMatchMedia(false)
     progressCb = null
-    preflight = vi.fn().mockResolvedValue({
-      captureCount: 3,
-      stampedCaptureCount: 1,
-      unstampedCaptureCount: 2,
-      pendingCaptureCount: 1,
-      noneCaptureCount: 1,
-      deletedCaptures: { status: 'read', count: 0, sites: [] },
-      annotations: NO_ANNOTATIONS
-    } satisfies ExportDialogPreflight)
+    preflight = vi.fn().mockResolvedValue(PREFLIGHT)
     getCase = vi.fn().mockResolvedValue(CASE)
     generateReport = vi.fn().mockResolvedValue({
       canceled: false,
@@ -1147,6 +1166,128 @@ describe('ExportDialog', () => {
     })
   })
 
+  // What each item of the checklist holds (#1555).
+  describe('the figures beside the items', () => {
+    const PAGES = 'Captures (page archives)'
+    const customise = () => fireEvent.click(screen.getByText('Customise contents'))
+    const tick = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name }))
+    const settled = () => screen.findByText('Whole Case · 3 Captures')
+    // Found by the item's whole accessible name, so text that joined the name would fail here.
+    const detail = (name: string): string | null => {
+      const id = screen.getByRole('checkbox', { name }).getAttribute('aria-describedby')
+      return id === null ? null : (document.getElementById(id)?.textContent ?? `no element ${id}`)
+    }
+    const details = () =>
+      Object.fromEntries(
+        within(screen.getByTestId('export-checklist'))
+          .getAllByRole('checkbox')
+          .map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent ?? '')
+          .map((name) => [name, detail(name)])
+      )
+
+    it('describes each item of an Evidence Package', async () => {
+      renderDialog()
+      await settled()
+      customise()
+
+      expect(details()).toEqual({
+        'Manifest (always the full chain)': 'SHA-256 per Exhibit',
+        Certification: 'HTML · covered by the Package Hash',
+        [PAGES]: 'MHTML · 12 files · 41 MB',
+        Screenshots: 'PNG · 10 files · 9.8 MB',
+        'Operator notes': '3 notes',
+        'Integrity verification': null
+      })
+    })
+
+    // Its screenshots are drawn again for the copy, one for each Capture, so no size is known.
+    it('describes each item of a Working Copy', async () => {
+      renderDialog()
+      await settled()
+      fireEvent.click(screen.getByLabelText(WORKING))
+      customise()
+
+      expect(details()).toEqual({
+        [PAGES]: 'MHTML · 12 files · 41 MB',
+        Screenshots: 'PNG · 11 files',
+        'Operator notes': '3 notes'
+      })
+    })
+
+    it('leaves the pages a Working Copy holds back out of its count, and gives no size', async () => {
+      preflight.mockResolvedValue({
+        ...PREFLIGHT,
+        annotations: { ...NO_ANNOTATIONS, pagesLeftOutCount: 2 }
+      })
+      renderDialog()
+      await settled()
+      customise()
+      expect(detail(PAGES)).toBe('MHTML · 12 files · 41 MB')
+
+      fireEvent.click(screen.getByLabelText(WORKING))
+      expect(detail(PAGES)).toBe('MHTML · 10 files')
+
+      fireEvent.click(screen.getByRole('switch', { name: 'Redactions' }))
+      expect(detail(PAGES)).toBe('MHTML · 12 files · 41 MB')
+    })
+
+    // A signed entry keeps its screenshot in the package whatever the box says (#1986).
+    it('counts the screenshots an Evidence Package keeps with Screenshots off', async () => {
+      renderDialog()
+      await settled()
+      customise()
+      tick('Screenshots')
+
+      expect(detail('Screenshots')).toBe('PNG · 9 files · 8.5 MB')
+    })
+
+    it('says nothing of an item that is left out', async () => {
+      renderDialog()
+      await settled()
+      fireEvent.click(screen.getByLabelText(WORKING))
+      customise()
+      for (const item of [PAGES, 'Screenshots', 'Operator notes']) tick(item)
+
+      expect(details()).toEqual({ [PAGES]: null, Screenshots: null, 'Operator notes': null })
+    })
+
+    it('counts no pin notes when the export leaves the pins out', async () => {
+      renderDialog()
+      await settled()
+      customise()
+      fireEvent.click(screen.getByRole('switch', { name: 'Pins and notes' }))
+      expect(detail('Operator notes')).toBe('1 note')
+
+      fireEvent.click(screen.getByRole('switch', { name: 'Pins and notes' }))
+      expect(detail('Operator notes')).toBe('3 notes')
+      tick('Screenshots')
+      expect(detail('Operator notes')).toBe('1 note')
+    })
+
+    it.each([
+      ['while the preflight is read', () => new Promise(() => {}), 'Counting deleted Captures'],
+      [
+        'when the preflight failed',
+        () => Promise.reject(new Error('manifest unreadable')),
+        'could not count deleted Captures'
+      ]
+    ])('gives no figure %s', async (_when, read, notice) => {
+      preflight.mockImplementation(read)
+      renderDialog()
+      await screen.findByText(notice, { exact: false })
+      customise()
+
+      expect(details()).toEqual({
+        'Manifest (always the full chain)': 'SHA-256 per Exhibit',
+        Certification: 'HTML · covered by the Package Hash',
+        [PAGES]: null,
+        Screenshots: null,
+        'Operator notes': null,
+        'Integrity verification': null
+      })
+    })
+  })
+
   // Focus, Tab and Escape only (#1536). The known answers are the export
   // options: walking the dialog by keyboard must leave them what the preset
   // table says.
@@ -1173,10 +1314,12 @@ describe('ExportDialog', () => {
 
     // Not onto the checked preset radio, its first control: an arrow key
     // there switches the export to a Working Copy.
-    it('moves focus onto the panel when it opens, with the preset group one Tab away', () => {
+    it('moves focus onto the panel when it opens, with Close first and the preset group second', () => {
       renderDialog()
 
       expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Export Case One' }))
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
       fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
       expect(document.activeElement).toBe(screen.getByRole('radio', { name: EVIDENCE }))
     })
@@ -1187,8 +1330,11 @@ describe('ExportDialog', () => {
       const stops = tabStops()
 
       const label = (el: HTMLElement) =>
-        el.tagName === 'INPUT' ? el.getAttribute('type') : el.textContent || el.getAttribute('role')
+        el.tagName === 'INPUT'
+          ? el.getAttribute('type')
+          : el.getAttribute('aria-label') || el.textContent || el.getAttribute('role')
       expect(stops.map(label)).toEqual([
+        'Close',
         'radio',
         'checkbox',
         'Customise contents',
@@ -1199,6 +1345,16 @@ describe('ExportDialog', () => {
         'Export'
       ])
       expect(document.activeElement).toBe(stops[0])
+    })
+
+    it('closes from the button in the header without exporting', () => {
+      const onClose = vi.fn()
+      renderDialog(onClose)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(generateReport).not.toHaveBeenCalled()
     })
 
     it('closes on Escape without exporting', () => {
@@ -1320,15 +1476,7 @@ describe('ExportDialog', () => {
     const FAILED = 'Birdbrain could not count deleted Captures in the Manifest.'
 
     function withDeleted(deletedCaptures: ExportDialogPreflight['deletedCaptures']) {
-      preflight.mockResolvedValue({
-        captureCount: 3,
-        stampedCaptureCount: 1,
-        unstampedCaptureCount: 2,
-        pendingCaptureCount: 1,
-        noneCaptureCount: 1,
-        deletedCaptures,
-        annotations: NO_ANNOTATIONS
-      } satisfies ExportDialogPreflight)
+      preflight.mockResolvedValue({ ...PREFLIGHT, deletedCaptures })
     }
 
     // The notice reads its reading state first; the trusted-time notice shows once the

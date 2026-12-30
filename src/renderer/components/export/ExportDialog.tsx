@@ -1,15 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useIsPresent } from 'motion/react'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ChevronDown, CircleAlert, Clock } from 'lucide-react'
+import { Archive, ChevronDown, CircleAlert, Clock, X } from 'lucide-react'
 import type {
   CaseWaybackRef,
   ExportClass,
+  ExportContentsSummary,
   ExportOptions,
   UndrawnAgreement,
   UndrawnCapture
 } from '@shared/types'
-import { ANNOTATION_GROUPS, type AnnotationGroup } from '@shared/annotationGroups'
+import { ANNOTATION_GROUPS, pinsIncluded, type AnnotationGroup } from '@shared/annotationGroups'
 import { safeFilename } from '@shared/safeFilename'
 import { presets } from '@renderer/lib/motion'
 import { cn } from '@renderer/lib/utils'
@@ -29,6 +30,7 @@ import {
 } from '@renderer/components/export/DeletedCapturesNotice'
 import { AnnotationChoices, PagesLeftOut } from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
+import { formatBytes } from '@renderer/components/data/dataTableModel'
 import { UndrawnPrompt, undrawnQuestion } from '@renderer/components/export/UndrawnPrompt'
 import { notify } from '@renderer/lib/notify'
 import { notifyExportWritten } from '@renderer/components/export/exportNotice'
@@ -148,6 +150,117 @@ function ChoiceText({
   )
 }
 
+type ItemKey = keyof typeof ITEM_LABELS
+
+const ITEM_LABELS = {
+  manifest: 'Manifest (always the full chain)',
+  certification: 'Certification',
+  captures: 'Captures (page archives)',
+  screenshots: 'Screenshots',
+  notes: 'Operator notes',
+  auditTrail: 'Integrity verification'
+}
+// An Evidence Package's invariants: always on, never deselectable. A package without them is not
+// an Evidence Package but a Working Copy (#399). Page archives join them: the evidence zip ships
+// every one whatever the toggle says (#844), and the pinned snapshot promise needs the report's
+// capture modules the toggle would drop (#887).
+const INVARIANT_ITEMS = ['manifest', 'certification', 'captures'] as const
+const EVIDENCE_ITEMS = ['screenshots', 'notes', 'auditTrail'] as const
+// The Working Copy zip honours the captures toggle, and holds no verification materials.
+const WORKING_COPY_ITEMS = ['captures', 'screenshots', 'notes'] as const
+
+const filesOf = (type: string, count: number, bytes?: number): string =>
+  [
+    type,
+    `${count} ${count === 1 ? 'file' : 'files'}`,
+    ...(bytes === undefined ? [] : [formatBytes(bytes)])
+  ].join(' · ')
+
+/**
+ * What the checklist says each item holds (#1555). An item that was not counted, or that the
+ * export leaves out, has nothing said of it: a figure is only ever of what the export will hold.
+ */
+function itemDetails(
+  { exportClass, include }: ExportSelection,
+  contents: ExportContentsSummary | undefined,
+  withPins: boolean,
+  pagesLeftOut: number
+): Partial<Record<ItemKey, string>> {
+  const always = {
+    manifest: 'SHA-256 per Exhibit',
+    certification: 'HTML · covered by the Package Hash'
+  }
+  if (!contents) return always
+  const { pageArchives, screenshots, noteCount } = contents
+  const noteTotal = withPins ? noteCount.withPins : noteCount.withoutPins
+  const notes = include.notes
+    ? { notes: `${noteTotal} ${noteTotal === 1 ? 'note' : 'notes'}` }
+    : undefined
+  if (exportClass === 'evidence') {
+    // The package keeps every screenshot a signed entry records, asked for or not (#1986).
+    const { files, bytes } = include.screenshots ? screenshots.stored : screenshots.recorded
+    return {
+      ...always,
+      captures: filesOf('MHTML', pageArchives.files, pageArchives.bytes),
+      screenshots: filesOf('PNG', files, bytes),
+      ...notes
+    }
+  }
+  return {
+    // The sizes of the pages left out are not known one by one, so the rest have no size.
+    ...(include.captures && {
+      captures:
+        pagesLeftOut > 0
+          ? filesOf('MHTML', pageArchives.files - pagesLeftOut)
+          : filesOf('MHTML', pageArchives.files, pageArchives.bytes)
+    }),
+    // An image for each Capture, with its annotations drawn in, so the stored size is not its own.
+    ...(include.screenshots && { screenshots: filesOf('PNG', screenshots.captureCount) }),
+    ...notes
+  }
+}
+
+/** One item of the checklist. Without `onToggle` it is always in the export. */
+function ChecklistItem({
+  label,
+  detail,
+  checked = true,
+  onToggle
+}: {
+  label: string
+  detail: string | undefined
+  checked?: boolean
+  onToggle?: () => void
+}) {
+  const detailId = useId()
+  return (
+    <div className="flex items-center gap-3">
+      <label
+        className={cn(
+          'flex shrink-0 items-center gap-2',
+          onToggle ? 'cursor-pointer' : 'opacity-80'
+        )}
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={!onToggle}
+          onChange={onToggle}
+          aria-describedby={detail === undefined ? undefined : detailId}
+          className="rounded"
+        />
+        <span className="text-sm text-text-secondary">{label}</span>
+      </label>
+      {/* Outside the label, so that it describes the checkbox and is no part of its name. */}
+      {detail !== undefined && (
+        <span id={detailId} className="ml-auto min-w-0 truncate text-[11px] text-text-faint">
+          {detail}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: ExportDialogProps) {
   const format = 'zip' as const
   const [selection, setSelection] = useState<ExportSelection>(EXPORT_PRESETS.full.selection)
@@ -237,6 +350,12 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   const leavesPagesOut =
     workingCopy && selection.include.captures && !withoutAnnotations.has('redactions')
   const activePreset = detectPreset(selection)
+  const details = itemDetails(
+    selection,
+    preflight?.contents,
+    pinsIncluded({ include: selection.include, withoutAnnotations: [...withoutAnnotations] }),
+    leavesPagesOut ? (preflight?.annotations.pagesLeftOutCount ?? 0) : 0
+  )
   const scopedCount = selectedCaptureIds?.length
   // A Case Archive holds the whole Case, so a selection cannot be exported as one.
   const archiveUnavailable = scopedCount !== undefined
@@ -418,7 +537,20 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
             // The heading and the actions stay in view; only the form between them scrolls.
             <motion.div key="form" className="flex min-h-0 flex-col" {...presets.fadeIn}>
               <div className="shrink-0 border-b border-border px-6 pb-4 pt-6">
-                <h2 className="break-words text-sm font-semibold text-text-primary">{title}</h2>
+                <div className="flex items-start justify-between gap-2">
+                  <h2 className="min-w-0 break-words text-sm font-semibold text-text-primary">
+                    {title}
+                  </h2>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={onClose}
+                    aria-label="Close"
+                    className="-mr-1.5 -mt-1 shrink-0 text-text-muted"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </Button>
+                </div>
                 {/* Scope row (#398/#399): what this export covers. A Working Copy ships no
                     Manifest, so the chain note is for an Evidence Package only. */}
                 <p className="mt-1.5 text-xs text-text-muted" data-testid="export-scope-row">
@@ -545,38 +677,15 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                         {activePreset === 'custom' ? 'Custom selection' : 'Customise contents'}
                       </button>
                       {(showChecklist || activePreset === 'custom') && (
-                        <div className="mt-2 space-y-2 pl-1">
+                        <div className="mt-2 space-y-2 pl-1" data-testid="export-checklist">
                           {!workingCopy && (
-                            // Evidence Package invariants: always on, never
-                            // deselectable — a package without them is not an
-                            // Evidence Package but a Working Copy (#399). Page
-                            // archives join them: the evidence zip ships every one
-                            // whatever the toggle says (#844), and the pinned
-                            // snapshot promise below needs the report's capture
-                            // modules the toggle would drop (#887).
                             <>
-                              {(
-                                [
-                                  ['manifest', 'Manifest (always the full chain)'],
-                                  ['certification', 'Certification'],
-                                  ['captures', 'Captures (page archives)']
-                                ] as const
-                              ).map(([key, label]) => (
-                                <label key={key} className="flex items-center gap-2 opacity-80">
-                                  <input
-                                    type="checkbox"
-                                    checked
-                                    disabled
-                                    aria-label={label}
-                                    className="rounded"
-                                  />
-                                  <span className="text-sm text-text-secondary">
-                                    {label}
-                                    <span className="ml-1.5 text-[10px] uppercase tracking-wide text-text-faint">
-                                      always included
-                                    </span>
-                                  </span>
-                                </label>
+                              {INVARIANT_ITEMS.map((key) => (
+                                <ChecklistItem
+                                  key={key}
+                                  label={ITEM_LABELS[key]}
+                                  detail={details[key]}
+                                />
                               ))}
                               <p
                                 className="text-[11px] text-text-muted"
@@ -586,33 +695,14 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                               </p>
                             </>
                           )}
-                          {(
-                            [
-                              // The Working Copy zip honours this toggle; the
-                              // evidence class renders it always-on above.
-                              ...(workingCopy
-                                ? [['captures', 'Captures (page archives)'] as const]
-                                : []),
-                              ['screenshots', 'Screenshots'],
-                              ['notes', 'Operator notes'],
-                              // No verification materials exist in a Working Copy,
-                              // so the row only renders for evidence exports.
-                              ...(workingCopy
-                                ? []
-                                : [['auditTrail', 'Integrity verification'] as const])
-                            ] as ReadonlyArray<
-                              readonly ['captures' | 'screenshots' | 'notes' | 'auditTrail', string]
-                            >
-                          ).map(([key, label]) => (
-                            <label key={key} className="flex cursor-pointer items-center gap-2">
-                              <input
-                                type="checkbox"
-                                checked={selection.include[key]}
-                                onChange={() => toggleInclude(key)}
-                                className="rounded"
-                              />
-                              <span className="text-sm text-text-secondary">{label}</span>
-                            </label>
+                          {(workingCopy ? WORKING_COPY_ITEMS : EVIDENCE_ITEMS).map((key) => (
+                            <ChecklistItem
+                              key={key}
+                              label={ITEM_LABELS[key]}
+                              detail={details[key]}
+                              checked={selection.include[key]}
+                              onToggle={() => toggleInclude(key)}
+                            />
                           ))}
                         </div>
                       )}

@@ -203,6 +203,11 @@ entry. The capture step of the
 through them, and what the list allows and what ends a session are decided here, in the step
 before. None of the three matched an entry before these rows.
 
+On 2026-12-29 `src/main/services/companionCapture.ts` was added to Acquisition at blocking tier with
+#2380, in the change that creates it. It drives a tab over that relay and returns the artifacts and
+the inventory that a `companion` Capture will sign. Nothing but its tests calls it yet. The file
+matched no entry before its row.
+
 On 2026-12-29 `src/shared/trustedTimeDisclosure.ts` was added to Export, reporting, archive at
 blocking tier with ticket W3.4 of #2361. It holds the labels and the fallback phrases for trusted
 time that `report.html`, `certification.html` and the PDF cover print, and the phrase for
@@ -224,6 +229,12 @@ and `src/main/services/mhtmlPartsProcess.ts` were added to the Capture lifecycle
 tier with #2183, in the change that creates them. They run the reader in `mhtmlParts.ts` in a
 process of its own and carry its answer to the main process, so a fault there could show a wrong
 or an empty list of parts for a Capture. None of the three matched an entry before these rows.
+
+On the same day `src/main/services/archiveEncryption.ts` was added to Export, reporting, archive at
+blocking tier, in the change that creates it (#418). It turns the finished Case Archive into the
+encrypted bytes an export writes, and turns them back. The archive inside, its `packageHash` and the
+signed `archive-export` entry come from the already-listed `caseArchive.ts` and do not change. No
+entry or glob names the new file, so without the row an edit touching only it would match no entry.
 
 ### Known gap: carve-outs are caught by review, not by a check
 
@@ -385,6 +396,7 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/shared/companionRelay.ts` | blocking | The fixed list of commands, parameters and scripts that may cross the Companion relay, the check both ends apply, and the proof on each message. Added 2026-12-28 (#2379) |
 | `src/main/services/companionRelay.ts` | blocking | The app's end of the relay: decides what is sent to a tab of the Operator's browser and accepts what comes back. Added 2026-12-28 (#2379) |
 | `extension/src/relay.ts` | blocking | The Companion's end: holds each command to the list whatever the app asks for, and ends the session when the tab leaves its page or the Operator stops it. Added 2026-12-28 (#2379) |
+| `src/main/services/companionCapture.ts` | blocking | The capture engine over the relay: decides when a page is captured, takes the screenshot, MHTML, page text and PDF, states what is absent, and abandons a Capture whose page changed or held Birdbrain's own interface. Added 2026-12-29 (#2380) |
 | `src/main/services/session.ts` | blocking | Active-case state deciding which case a capture is filed under |
 | `src/main/services/recapture.ts` | blocking | Recapture queue re-acquiring URLs as new evidence |
 | `src/main/services/backgroundJobPool.ts` | blocking | The rules `recapture.ts` applies to decide how many background renders run at once, which jobs share a site and so are not started side by side, and when free memory holds a second render (#2132). Added 2026-11-09 |
@@ -471,7 +483,7 @@ independent of the Operator who holds it.
 | `src/main/services/renderAnnotationsSvg.ts` | blocking | Shape rendering for burn-in — a wrong redact rect leaks or destroys content |
 | `src/main/services/reportAnnotations.ts` | blocking | Decides which members' annotations and Redactions each report image carries, what its legend lists, and when an image is left out. Added 2026-12-18 |
 | `src/shared/annotationCopies.ts` | blocking | Decides which annotations that two layers hold are drawn, and which author the report names for each. Added 2026-12-18 |
-| `src/shared/annotationGroups.ts` | blocking | Maps each kind of annotation to the export switch that leaves it out; a Redaction in another group would be left out by the wrong switch. Added 2026-12-18 |
+| `src/shared/annotationGroups.ts` | blocking | Maps each kind of annotation to the export switch that leaves it out; a Redaction in another group would be left out by the wrong switch. Also decides whether an export includes pins, and so whether `notes.md` holds the notes on them. Added 2026-12-18 |
 | `src/main/services/noteAnchorResolver.ts` | blocking | Binds notes to hash-covered text |
 | `src/shared/noteDoc.ts` | blocking | Note document model + text derivation (feeds FTS and exported reports) |
 | `src/shared/noteAnchor.ts` | blocking | Anchor model deciding which evidence a note points at |
@@ -483,6 +495,7 @@ independent of the Operator who holds it.
 |---|---|---|
 | `src/main/services/export.ts` | blocking | Evidence-package export: hashing, evidence.json, verification, burn-in |
 | `src/main/services/pdfExport.ts` | blocking | PDF disclosure rendering |
+| `src/main/services/captureMethodFacts.ts` | blocking | Finds the signed entry of one Capture over a chain it verifies, and gives the Capture details panel its method facts and the single-Capture PDF its Persona label. A defect here puts another Capture's Persona, or an edited one, on the PDF. Added 2026-12-30 with #543 |
 | `src/main/services/reportHtml.ts` | blocking | Forensic report renderer inside packages |
 | `src/main/services/certification.ts` | blocking | Export certification document |
 | `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, and the phrase for timestamping switched off, which only the first two print. Added 2026-12-29 with ticket W3.4 of #2361 |
@@ -490,6 +503,7 @@ independent of the Operator who holds it.
 | `src/main/services/verifyScript.ts` | blocking | `verify.sh`, the runbook's executable form, shipped in packages and hashed into `packageHash`. Added 2026-09-19 with #1156: it binds exhibit and derived-file bytes to the chain, so a defect here reports a tampered package as verified |
 | `src/main/services/verifyProcedure.ts` | blocking | The verification step list: step numbers, titles, citations and jq recipes that `verify.sh`, `VERIFY.md` and the report read. Added 2026-10-03; a defect here misnumbers or misspells a step in every package |
 | `src/main/services/caseArchive.ts` | blocking | Archive export/import with id remapping |
+| `src/main/services/archiveEncryption.ts` | blocking | Encrypts a Case Archive with a passphrase and opens it again (ADR-0071). A defect here can write an archive that nobody can open, or one that opens to other bytes. Added 2026-12-29 (#418) |
 | `src/main/services/importIdMaps.ts` | blocking | Checks and composes the import id maps that bind a renamed row to its signed entries and decide which Derived Files a Case Archive carries (#1017) |
 | `src/main/services/zip.ts` | blocking | Evidence container write |
 | `src/main/services/zipRead.ts` | blocking | Evidence container read |

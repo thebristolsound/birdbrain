@@ -137,7 +137,8 @@ describe('Manifest Entry rules: the entry types', () => {
       merge: 4,
       'member-add': 4,
       'member-revoke': 4,
-      exclude: 4
+      exclude: 4,
+      timestamping: 8
     })
   })
 
@@ -160,7 +161,8 @@ describe('Manifest Entry rules: the entry types', () => {
       merge: 4,
       'member-add': 4,
       'member-revoke': 4,
-      exclude: 4
+      exclude: 4,
+      timestamping: 8
     })
   })
 

@@ -54,12 +54,14 @@ export function CaptureDownloadMenu({ capture }: Props) {
           at the 360px panel minimum. Dropped below the trigger like the case
           ExportMenu's, it costs the row nothing and reads in full. The message
           may be one unbroken token — a destination path — so it wraps at any
-          point rather than running past the box into the shell's clip. */}
+          point rather than running past the box into the shell's clip. The box
+          takes the width of its text up to that maximum, not the trigger's
+          width, and its background is opaque because it lies over the page. */}
       {error && (
         <div
           role="alert"
           data-testid="capture-download-error"
-          className="absolute right-0 top-full z-40 mt-1 max-w-64 break-words rounded border border-danger-line bg-danger-surface px-2.5 py-1 text-[11px] text-danger-fg"
+          className="absolute right-0 top-full z-40 mt-1 w-max max-w-64 break-words rounded border border-danger-line bg-card px-2.5 py-1 text-[11px] text-danger-fg shadow-[var(--shadow-menu)]"
         >
           {error}
         </div>

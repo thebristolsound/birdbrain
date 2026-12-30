@@ -12,13 +12,13 @@
  * The design source splits them `@` = captures + notes, `#` = selectors +
  * tags, which is not the split the issue body describes. The mock states it
  * four independent times (the placeholder, both footers and the popup's own
- * scope label) and is the later artefact, so it wins.
+ * scope label) and is the later artefact, so it wins. Files joined `@` in #1192.
  */
 import { MENTION_SIGIL, MENTION_SIGILS, type MentionSigil } from '@shared/noteDoc'
 import { pinNoteLabel } from '@shared/pinNoteLabel'
 import { classifySelection } from '@shared/selectionKind'
 import type { MentionTargetType } from '@shared/noteDoc'
-import type { Capture, Note, Selector, Tag } from '@shared/types'
+import type { Capture, InventoryExhibitRow, InventoryRow, Note, Selector, Tag } from '@shared/types'
 
 export { MENTION_SIGIL, MENTION_SIGILS, type MentionSigil }
 
@@ -43,15 +43,23 @@ export function isMentionTargetType(value: unknown): value is MentionTargetType 
   return typeof value === 'string' && Object.hasOwn(MENTION_SIGIL, value)
 }
 
+/**
+ * How a kind is named to the Operator. An `exhibit` Mention is only ever of a committed file, a
+ * Capture having a kind of its own, so it reads as a file.
+ */
+export function mentionKindName(targetType: MentionTargetType): string {
+  return targetType === 'exhibit' ? 'file' : targetType
+}
+
 /** The kinds a sigil offers, primary kind first. */
 export const MENTION_KINDS: Record<MentionSigil, readonly MentionTargetType[]> = {
-  '@': ['capture', 'note'],
+  '@': ['capture', 'note', 'exhibit'],
   '#': ['selector', 'tag']
 }
 
 /** The popup header's right-hand hint. */
 export const MENTION_SCOPE_LABEL: Record<MentionSigil, string> = {
-  '@': 'captures · notes',
+  '@': 'captures · notes · files',
   '#': 'selectors · tags'
 }
 
@@ -61,12 +69,13 @@ export const MAX_MENTION_LABEL = 30
 /** Rows the popup will show at once, however many candidates matched. */
 export const MAX_MENTION_ROWS = 6
 
-// Entity colours. Capture, note and selector map onto palette tokens; a tag
+// Entity colours. Capture, file, note and selector map onto palette tokens; a tag
 // carries its own colour and falls back to the design's pink. Every value is a
 // token reference rather than a hex so the chip honours the house rule on raw
 // colour values — see the --color-violet-500 / --color-pink-500 additions in
 // globals.css.
 const CAPTURE_COLOR = 'var(--color-amber-500)'
+const FILE_COLOR = 'var(--color-hue-teal-fg)'
 const NOTE_COLOR = 'var(--color-accent)'
 const SELECTOR_COLOR = 'var(--color-violet-500)'
 const TAG_FALLBACK_COLOR = 'var(--color-pink-500)'
@@ -84,6 +93,8 @@ export function mentionColor(targetType: MentionTargetType, tagColor?: string | 
   switch (targetType) {
     case 'capture':
       return CAPTURE_COLOR
+    case 'exhibit':
+      return FILE_COLOR
     case 'note':
       return NOTE_COLOR
     case 'selector':
@@ -125,6 +136,7 @@ export function maskMention(targetType: MentionTargetType, label: string): strin
 
 const CLICK_HINT: Record<MentionTargetType, string> = {
   capture: 'click to open',
+  exhibit: 'click to open',
   note: 'click to open',
   selector: 'click to open',
   tag: 'click to open'
@@ -140,7 +152,7 @@ export function mentionTooltip(
   // operator exactly as a deleted target does: nothing will happen on click.
   const known = !broken && Object.hasOwn(CLICK_HINT, targetType)
   const hint = known ? CLICK_HINT[targetType] : 'target deleted'
-  return `${targetType} · ${label} — ${hint}`
+  return `${mentionKindName(targetType)} · ${label} — ${hint}`
 }
 
 /**
@@ -156,6 +168,7 @@ export function mentionTooltip(
  */
 export const MENTION_ROUTES = {
   capture: '/cases/$caseId/captures',
+  exhibit: '/cases/$caseId/data',
   note: '/cases/$caseId/notes',
   selector: '/cases/$caseId/signals',
   tag: '/cases/$caseId/signals'
@@ -177,8 +190,8 @@ export function mentionRoute(targetType: MentionTargetType): MentionRoute {
  *
  * Every destination screen opens on whichever row is already selected, so the
  * route on its own lands the operator on the right screen looking at the wrong
- * thing. Captures reads `selectedCaptureId`, Notes reads `selectedNoteId`, and
- * Signals reads `selectedSignalId` and falls back to `allSignals[0]` when that
+ * thing. Captures reads `selectedCaptureId`, Notes reads `selectedNoteId`, Data
+ * takes `fileRequest`, and Signals reads `selectedSignalId` and falls back to `allSignals[0]` when that
  * is empty, which is how a chip naming one rule opens another.
  *
  * Kept beside MENTION_ROUTES rather than in the chip so that adding a kind is
@@ -186,6 +199,7 @@ export function mentionRoute(targetType: MentionTargetType): MentionRoute {
  */
 export const MENTION_SELECTIONS = {
   capture: 'capture',
+  exhibit: 'exhibit',
   note: 'note',
   selector: 'signal',
   tag: 'signal'
@@ -206,7 +220,7 @@ export interface MentionCandidate {
   targetId: string
   label: string
   /**
-   * A capture's Exhibit citation, shown before the label and matched by the
+   * A capture's or a file's Exhibit citation, shown before the label and matched by the
    * query but never stored: the prefix is a read-time rule (#1510), and the
    * stored label reaches the note's text and the exported notes file.
    */
@@ -222,10 +236,24 @@ export interface MentionCandidate {
   create?: boolean
 }
 
+/** A committed file: an Exhibit that is not a Capture. */
+export type MentionFile = Pick<InventoryExhibitRow, 'id' | 'name' | 'citation' | 'kind'>
+
+/**
+ * The files a note can mention. A Capture is in the inventory too and is left out, since it is
+ * mentioned as a Capture; a staged file or a Derived File is not an Exhibit.
+ */
+export function committedFiles(rows: InventoryRow[]): InventoryExhibitRow[] {
+  return rows.filter(
+    (row): row is InventoryExhibitRow => row.entity === 'exhibit' && row.kind !== 'capture'
+  )
+}
+
 /** Everything the popup ranks over, read from the already-cached list queries. */
 export interface MentionSources {
   captures: Pick<Capture, 'id' | 'title' | 'url' | 'exhibitCitation'>[]
   notes: Pick<Note, 'id' | 'title' | 'pin' | 'sourceUrl'>[]
+  files: MentionFile[]
   selectors: Pick<Selector, 'id' | 'label' | 'pattern'>[]
   tags: Tag[]
   /** tagId -> how many captures in this case carry it. Narrows and orders the `#` popup. */
@@ -237,6 +265,7 @@ export interface MentionSources {
 export const EMPTY_MENTION_SOURCES: MentionSources = {
   captures: [],
   notes: [],
+  files: [],
   selectors: [],
   tags: [],
   tagUsage: {},
@@ -288,7 +317,7 @@ function candidatesForKind(
   targetType: MentionTargetType,
   sources: MentionSources
 ): MentionCandidate[] {
-  const { captures, notes, selectors, tags, tagUsage, selectorMatchCounts } = sources
+  const { captures, notes, files, selectors, tags, tagUsage, selectorMatchCounts } = sources
   switch (targetType) {
     case 'capture':
       return captures.map((c) => ({
@@ -310,6 +339,15 @@ function candidatesForKind(
           meta: n.pin ? (n.pin.captureDeleted ? 'pin note · Capture deleted' : 'pin note') : 'note',
           color: mentionColor('note')
         }))
+    case 'exhibit':
+      return files.map((f) => ({
+        targetType,
+        targetId: f.id,
+        label: f.name,
+        citation: f.citation,
+        meta: mentionKindName('exhibit'),
+        color: mentionColor('exhibit')
+      }))
     case 'selector':
       return selectors.map((s) => ({
         targetType,
@@ -393,6 +431,12 @@ export function resolveMention(
       const hit = mentionedNote(sources.notes, targetId)
       return hit ? resolved(noteLabel(hit)) : MISSING
     }
+    case 'exhibit': {
+      const hit = sources.files.find((f) => f.id === targetId)
+      return hit
+        ? resolved(mentionDisplayText({ label: hit.name, citation: hit.citation }))
+        : MISSING
+    }
     case 'selector': {
       const hit = sources.selectors.find((s) => s.id === targetId)
       return hit ? resolved(selectorLabel(hit)) : MISSING
@@ -441,9 +485,39 @@ function createCandidate(sigil: MentionSigil, query: string): MentionCandidate {
 }
 
 /**
+ * Whether the query is the whole of a row's name or citation. A bare number is the whole of
+ * `NK-3` too, since the member's prefix is all that a number leaves out.
+ */
+function isExactMatch({ label, citation }: MentionCandidate, needle: string): boolean {
+  if (label.toLowerCase() === needle) return true
+  const cited = citation?.toLowerCase()
+  return cited === needle || (/^\d+$/.test(needle) && !!cited?.endsWith(`-${needle}`))
+}
+
+/**
+ * The rows the popup has room for.
+ *
+ * With nothing typed they are the first in kind order. A query puts its exact matches first, then
+ * gives the last row to a file that would otherwise be cut. Captures and notes come before files,
+ * and a query cannot hold a space, so in a large Case a file's number or name could fill the
+ * popup with other rows and leave no way to narrow it (#1192).
+ */
+function rowsToShow(matches: MentionCandidate[], needle: string): MentionCandidate[] {
+  if (!needle) return matches.slice(0, MAX_MENTION_ROWS)
+  const ordered = [
+    ...matches.filter((row) => isExactMatch(row, needle)),
+    ...matches.filter((row) => !isExactMatch(row, needle))
+  ]
+  const shown = ordered.slice(0, MAX_MENTION_ROWS)
+  if (shown.some((row) => row.targetType === 'exhibit')) return shown
+  const file = ordered.slice(MAX_MENTION_ROWS).find((row) => row.targetType === 'exhibit')
+  return file ? [...shown.slice(0, -1), file] : shown
+}
+
+/**
  * The popup's rows for a query.
  *
- * Filter, order primary kind first, then cap. The design source caps the
+ * Filter, order, then cap; `rowsToShow` has the order. The design source caps the
  * primary kind *before* filtering, which hides a matching capture behind eight
  * that do not match — a fixture artefact of its four-row seed data that would
  * be a real defect against a real case. See the PR.
@@ -461,7 +535,7 @@ export function rankMentionCandidates({
   const matches = rows
     .filter((row) => !(row.targetType === 'note' && row.targetId === excludeNoteId))
     .filter((row) => !needle || mentionDisplayText(row).toLowerCase().includes(needle))
-  const shown = matches.slice(0, MAX_MENTION_ROWS)
+  const shown = rowsToShow(matches, needle)
   // Checked against every match, not only the rows shown: an exact hit below
   // the cap is still an existing entity, and creating it again is a duplicate.
   const exists = matches.some((row) => row.label.toLowerCase() === needle)
@@ -486,6 +560,11 @@ export function mentionPeekMeta(
       const hit = sources.captures.find((c) => c.id === targetId)
       const host = hit ? hostnameOf(hit.url) : ''
       return host ? `capture · ${host}` : 'capture'
+    }
+    case 'exhibit': {
+      const hit = sources.files.find((f) => f.id === targetId)
+      const name = mentionKindName('exhibit')
+      return hit ? `${name} · ${hit.kind}` : name
     }
     case 'selector':
       return `selector · ${sources.selectorMatchCounts[targetId] ?? 0} hits`

@@ -80,6 +80,7 @@ export default defineConfig({
         'src/main/services/extraction/process.ts',
         'src/main/services/mhtmlPartsProcess.ts',
         'src/main/services/pdfReader/process.ts',
+        'src/main/services/exifReader/process.ts',
         'src/renderer/main.tsx',
         'src/renderer/routeTree.gen.ts',
         'src/packages/**/tests/**',

@@ -103,6 +103,7 @@ import type {
   SpanDetail,
   UnmarkOwnIdentifierParams
 } from '@shared/investigation'
+import type { ExifResult } from '../packages/image-exif/types'
 import type { PdfResult } from '../packages/pdf-document/types'
 
 export const IPC_CHANNELS = {
@@ -321,6 +322,8 @@ export const IPC_CHANNELS = {
   EXHIBITS_SAVE_COPY: 'exhibits:saveCopy',
   // Read-only: the text and metadata of a document Exhibit or a pooled PDF (#1190).
   EXHIBITS_READ_PDF: 'exhibits:readPdf',
+  // Read-only: the camera, date and location in an image Exhibit or a pooled image (#47).
+  EXHIBITS_READ_EXIF: 'exhibits:readExif',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -677,6 +680,13 @@ export type StoredPdfRefusal =
 // A stored PDF for the Data screen's PDF tab (#1190): what the reader made of the file, or why it
 // made nothing.
 export type StoredPdfResult = PdfResult | StoredPdfRefusal
+
+// The EXIF reader (#47) gives no answer for the same reasons.
+export type StoredExifRefusal = StoredPdfRefusal
+
+// A stored image's EXIF data for the Data screen's Properties tab (#47): what the reader made of
+// the file, or why it made nothing.
+export type StoredExifResult = ExifResult | StoredExifRefusal
 
 // 'error' covers a pass that threw and one that stopped because every selector it
 // was matching had its pattern or regex flag edited.
@@ -1778,6 +1788,7 @@ export interface IpcInvokeContract {
   // The path written, or null when the dialog was canceled.
   'exhibits:saveCopy': { args: [caseId: string, exhibitId: string]; result: string | null }
   'exhibits:readPdf': { args: [caseId: string, id: string]; result: StoredPdfResult }
+  'exhibits:readExif': { args: [caseId: string, id: string]; result: StoredExifResult }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }
 

@@ -18,7 +18,9 @@
     "src/packages/tool-report/index.ts",
     "src/packages/tool-report/lib/**/*",
     // src/shared/ipc.ts imports the PDF package's types (#1190), and nothing else of it.
-    "src/packages/pdf-document/types.ts"
+    "src/packages/pdf-document/types.ts",
+    // And the EXIF package's types (#47), the same way.
+    "src/packages/image-exif/types.ts"
   ],
   "exclude": ["src/shared/verify"]
 }

@@ -1,0 +1,312 @@
+import { describe, expect, it } from 'vitest'
+import { readExif } from '../index'
+import type { ExifReading } from '../types'
+import {
+  jpegWith,
+  makeExif,
+  PHOTO,
+  pngWith,
+  TAG,
+  webpWith,
+  type ExifTables,
+  type ExifValue
+} from '../../../../tests/helpers/makeExif'
+
+const FULL: ExifReading = {
+  status: 'read',
+  make: 'Acme',
+  model: 'Model One',
+  taken: { text: '2024:05:01 10:20:30', offset: '+02:00' },
+  location: {
+    latitude: [51, 28, 40.12],
+    latitudeRef: 'N',
+    longitude: [0, 0, 5.31],
+    longitudeRef: 'W'
+  },
+  partial: false
+}
+
+const read = (tables: ExifTables, bigEndian = false) =>
+  readExif(jpegWith(makeExif(tables, bigEndian)))
+
+function reading(tables: ExifTables): ExifReading {
+  const result = read(tables)
+  if (result.status !== 'read') throw new Error(`not read: ${result.status}`)
+  return result
+}
+
+const taken = (text: ExifValue, offset?: ExifValue) => {
+  const photo = { [TAG.taken]: text }
+  return reading({ photo: offset === undefined ? photo : { ...photo, [TAG.offset]: offset } }).taken
+}
+
+const location = (changes: Record<number, ExifValue | undefined>) => {
+  const gps = Object.entries({ ...PHOTO.gps, ...changes }).filter(([, value]) => value)
+  return reading({ gps: Object.fromEntries(gps) as Record<number, ExifValue> }).location
+}
+
+describe('readExif', () => {
+  const block = makeExif(PHOTO)
+
+  it.each([
+    ['a JPEG', jpegWith(block)],
+    ['a PNG', pngWith(block)],
+    ['a PNG that holds it after the picture', pngWith(block, {}, true)],
+    ['a WebP', webpWith(block)],
+    [
+      'a WebP that writes the JPEG header too',
+      webpWith(Buffer.from(`Exif\0\0${block.toString('latin1')}`, 'latin1'))
+    ],
+    ['a TIFF', block],
+    ['a TIFF in the other byte order', makeExif(PHOTO, true)],
+    ['a JPEG in the other byte order', jpegWith(makeExif(PHOTO, true))]
+  ])('reads the camera, date and location from %s', (_, file) => {
+    expect(readExif(file)).toEqual(FULL)
+  })
+
+  it.each([
+    ['a JPEG', jpegWith(null)],
+    ['a PNG', pngWith(null)],
+    ['a WebP', webpWith(null)],
+    [
+      'a TIFF that describes only its picture',
+      makeExif({ image: { [TAG.orientation]: { type: 3, count: 1, bytes: Buffer.from([1, 0]) } } })
+    ],
+    ['a GIF', Buffer.from('GIF89a\0\0\0\0\0\0', 'latin1')],
+    ['a BMP', Buffer.from('BM\0\0\0\0\0\0\0\0\0\0', 'latin1')]
+  ])('says %s has no EXIF data', (_, file) => {
+    expect(readExif(file)).toEqual({ status: 'none' })
+  })
+
+  it('tells EXIF data without these fields from no EXIF data', () => {
+    const empty = { make: null, model: null, taken: null, location: null, partial: false }
+    expect(read({ image: {} })).toEqual({ status: 'read', ...empty })
+    // A TIFF that links to a table of its own for EXIF data has some.
+    expect(readExif(makeExif({ photo: {} }))).toEqual({ status: 'read', ...empty })
+  })
+
+  describe('of a damaged file', () => {
+    it.each([
+      ['a JPEG cut before its picture', jpegWith(null).subarray(0, 40)],
+      [
+        'a JPEG with something else where a segment starts',
+        Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 2]), Buffer.alloc(40)])
+      ],
+      ['a PNG cut before its end', pngWith(null).subarray(0, -12)],
+      ['a PNG cut inside its EXIF data', pngWith(block).subarray(0, 100)],
+      ['a WebP shorter than it says', webpWith(null).subarray(0, -6)],
+      ['a file of no known format', Buffer.from('%PDF-1.7 and more')],
+      ['a RIFF file that is no WebP', Buffer.from('RIFF\x04\0\0\0WAVE', 'latin1')],
+      ['an empty file', Buffer.alloc(0)],
+      [
+        'EXIF data that starts with no byte order',
+        jpegWith(Buffer.from('XX*\0\x08\0\0\0\0\0\0\0', 'latin1'))
+      ],
+      ['a first table cut off', jpegWith(block.subarray(0, 30))]
+    ])('says nothing was read from %s', (_, file) => {
+      expect(readExif(file)).toEqual({ status: 'unreadable' })
+    })
+
+    it('refuses PNG data that fails its checksum', () => {
+      const file = pngWith(block)
+      file[file.indexOf('Acme')] = 'B'.charCodeAt(0)
+      expect(readExif(file)).toEqual({ status: 'unreadable' })
+    })
+
+    // ImageMagick wrote EXIF data this way before PNG had a chunk for it.
+    it.each(['zTXt', 'tEXt'])(
+      'does not say a PNG with EXIF data as text in %s has none',
+      (type) => {
+        const text = Buffer.from('Raw profile type exif\0\0', 'latin1')
+        expect(readExif(pngWith(null, { [type]: text }))).toEqual({ status: 'unreadable' })
+        expect(readExif(pngWith(block, { [type]: text }))).toEqual(FULL)
+        const other = Buffer.from('Comment\0Raw profile type exif\0', 'latin1')
+        expect(readExif(pngWith(null, { [type]: other }))).toEqual({ status: 'none' })
+      }
+    )
+
+    it('keeps what it read when a later table is cut off, and says a part is missing', () => {
+      const gpsTable = makeExif({ image: PHOTO.image, photo: PHOTO.photo }).length + 12
+      expect(readExif(jpegWith(block.subarray(0, gpsTable + 20)))).toEqual({
+        ...FULL,
+        location: null,
+        partial: true
+      })
+    })
+
+    it('says a cut-off table with nothing before it cannot be read', () => {
+      const dated = makeExif({ photo: PHOTO.photo })
+      expect(readExif(jpegWith(dated.subarray(0, 40)))).toEqual({ status: 'unreadable' })
+    })
+
+    // exif-reader gives "Mod" for this one.
+    it('shows no text that runs past the end of the data', () => {
+      const cut = makeExif({ image: PHOTO.image })
+      expect(readExif(jpegWith(cut.subarray(0, cut.indexOf('Model') + 3)))).toMatchObject({
+        make: 'Acme',
+        model: null,
+        partial: true
+      })
+    })
+
+    it('takes a field of another type, or far too long, as one it cannot read', () => {
+      const number: ExifValue = { type: 3, count: 1, bytes: Buffer.from([7, 0]) }
+      const other = { make: 'Acme', model: null, partial: true }
+      const withModel = (value: ExifValue) =>
+        read({ image: { ...PHOTO.image, [TAG.model]: value } })
+      expect(withModel(number)).toMatchObject(other)
+      expect(withModel('M'.repeat(1_000))).toMatchObject(other)
+      expect(withModel('M'.repeat(999))).toMatchObject({ model: 'M'.repeat(999), partial: false })
+    })
+  })
+
+  describe('of the camera', () => {
+    const make = (value: ExifValue) =>
+      reading({ image: { [TAG.make]: value, [TAG.model]: 'One' } }).make
+
+    it('reads text that is not ASCII, and marks bytes that are no text', () => {
+      expect(make('Кодак 写真')).toBe('Кодак 写真')
+      expect(make({ type: 2, count: 6, bytes: Buffer.from('Caf\xe9!\0', 'latin1') })).toBe(
+        'Caf\ufffd!'
+      )
+    })
+
+    it('drops padding, and leaves a blank name out', () => {
+      expect(make('Acme   ')).toBe('Acme')
+      expect(make('Acme\0junk')).toBe('Acme')
+      expect(make('   ')).toBeNull()
+      expect(make('')).toBeNull()
+    })
+  })
+
+  describe('of the date', () => {
+    it('gives the date as written, with its offset only when the file has one', () => {
+      const text = '2024:02:29 23:59:59'
+      expect(taken(text, '-03:30')).toEqual({ text, offset: '-03:30' })
+      expect(taken(text)).toEqual({ text, offset: null })
+      expect(taken(text, '   :  ')).toEqual({ text, offset: null })
+    })
+
+    it.each([
+      '0000:00:00 00:00:00',
+      '0000:01:01 00:00:00',
+      '    :  :     :  :  ',
+      '',
+      '2023:13:01 10:00:00',
+      '2023:02:29 10:00:00',
+      '2023:02:01 24:00:00',
+      '2023:02:01 10:60:00',
+      '2023-02-01 10:00:00'
+    ])('says %j is not a valid date', (text) => {
+      expect(taken(text, '+02:00')).toBe('invalid')
+    })
+
+    // The library reads month 13 as the January that follows, a date this file does hold.
+    it('is not misled by another date in the file', () => {
+      const image = { [TAG.dateTime]: '2024:01:01 10:00:00' }
+      const photo = { [TAG.taken]: '2023:13:01 10:00:00' }
+      expect(reading({ image, photo }).taken).toBe('invalid')
+    })
+
+    it('does not take the date the file was changed as the date taken', () => {
+      const image = { ...PHOTO.image, [TAG.dateTime]: '2024:01:01 10:00:00' }
+      expect(reading({ image }).taken).toBeNull()
+    })
+  })
+
+  describe('of the location', () => {
+    it.each([
+      ['N', 'E'],
+      ['N', 'W'],
+      ['S', 'E'],
+      ['S', 'W']
+    ])('keeps the direction letters %s and %s', (latitudeRef, longitudeRef) => {
+      expect(
+        location({ [TAG.latitudeRef]: latitudeRef, [TAG.longitudeRef]: longitudeRef })
+      ).toEqual({ ...(FULL.location as object), latitudeRef, longitudeRef })
+    })
+
+    const at = (degrees: number, minutes = 0, seconds = 0): ExifValue => [
+      [degrees, 1],
+      [minutes, 1],
+      [seconds, 1]
+    ]
+
+    it.each<[string, Record<number, ExifValue | undefined>]>([
+      ['no latitude', { [TAG.latitude]: undefined }],
+      ['no longitude', { [TAG.longitude]: undefined }],
+      ['no latitude letter', { [TAG.latitudeRef]: undefined }],
+      ['no longitude letter', { [TAG.longitudeRef]: undefined }],
+      ['the letters the wrong way round', { [TAG.latitudeRef]: 'E', [TAG.longitudeRef]: 'N' }],
+      ['a blank letter', { [TAG.latitudeRef]: '' }],
+      ['a latitude over 90 degrees', { [TAG.latitude]: at(90, 0, 1) }],
+      ['a longitude over 180 degrees', { [TAG.longitude]: at(180, 0, 1) }],
+      ['60 minutes', { [TAG.latitude]: at(51, 60) }],
+      ['60 seconds', { [TAG.longitude]: at(0, 0, 60) }],
+      [
+        '0/0 for seconds',
+        {
+          [TAG.latitude]: [
+            [51, 1],
+            [28, 1],
+            [0, 0]
+          ]
+        }
+      ],
+      [
+        '1/0 for degrees',
+        {
+          [TAG.latitude]: [
+            [1, 0],
+            [28, 1],
+            [0, 1]
+          ]
+        }
+      ],
+      ['degrees alone', { [TAG.latitude]: [[51, 1]] }],
+      [
+        'a negative number',
+        {
+          [TAG.latitude]: {
+            type: 10,
+            count: 3,
+            bytes: Buffer.from(new Int32Array([-51, 1, 0, 1, 0, 1]).buffer)
+          }
+        }
+      ]
+    ])('says a location with %s is incomplete', (_, changes) => {
+      expect(location(changes)).toBe('incomplete')
+    })
+
+    it('takes a location at the limits, and one at zero', () => {
+      expect(location({ [TAG.latitude]: at(90), [TAG.longitude]: at(180) })).toMatchObject({
+        latitude: [90, 0, 0],
+        longitude: [180, 0, 0]
+      })
+      expect(location({ [TAG.latitude]: at(0), [TAG.longitude]: at(0) })).toMatchObject({
+        latitude: [0, 0, 0]
+      })
+    })
+
+    it('leaves out GPS data that names no place', () => {
+      const version: ExifValue = { type: 1, count: 4, bytes: Buffer.from([2, 3, 0, 0]) }
+      expect(reading({ image: PHOTO.image, gps: { 0: version } }).location).toBeNull()
+    })
+  })
+
+  // Every cut and every changed byte of a small file, so no damage to one ends the process.
+  it('answers a file cut or changed at any byte, and never with a wrong shape', () => {
+    const statuses = new Set<string>()
+    for (const file of [jpegWith(block), pngWith(block), webpWith(block), block]) {
+      for (let at = 0; at < file.length; at += 1) {
+        statuses.add(readExif(file.subarray(0, at)).status)
+        for (const value of [0, 0xff]) {
+          const changed = Buffer.from(file)
+          changed[at] = value
+          statuses.add(readExif(changed).status)
+        }
+      }
+    }
+    expect([...statuses].sort()).toEqual(['none', 'read', 'unreadable'])
+  })
+})

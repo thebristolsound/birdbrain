@@ -31,6 +31,7 @@ import { DataTree } from '@renderer/components/data/DataTree'
 import { ArtifactTable, type StagingRowActions } from '@renderer/components/data/ArtifactTable'
 import { ArtifactTabs, type ArtifactTab } from '@renderer/components/data/ArtifactTabs'
 import { PropertiesTab } from '@renderer/components/data/PropertiesTab'
+import { StoredExifRead } from '@renderer/components/data/ExifSection'
 import { ToolReportTab } from '@renderer/components/data/ToolReportTab'
 import { useToolReportCapture } from '@renderer/components/data/useToolReportCapture'
 import {
@@ -763,17 +764,22 @@ export function DataExplorer() {
       label: 'Properties',
       hint: 'file and source metadata',
       content: (
-        <PropertiesTab
-          row={selectedRow}
-          rows={rows}
-          capture={selectedCapture}
-          toolReport={
-            toolReport?.place === 'properties' ? `${NOT_READ} ${toolReport.reason}` : undefined
-          }
-          onCopy={(value, label) => void copyValue(value, label)}
-          onCopyDigest={(value, label) => void copyDigest(value, label)}
-          onSaveCopy={saveACopy}
-        />
+        <>
+          <PropertiesTab
+            row={selectedRow}
+            rows={rows}
+            capture={selectedCapture}
+            toolReport={
+              toolReport?.place === 'properties' ? `${NOT_READ} ${toolReport.reason}` : undefined
+            }
+            onCopy={(value, label) => void copyValue(value, label)}
+            onCopyDigest={(value, label) => void copyDigest(value, label)}
+            onSaveCopy={saveACopy}
+          />
+          {selectedRow.entity !== 'derived-file' && selectedRow.kind === 'image' && (
+            <StoredExifRead key={selectedRow.id} caseId={caseId} id={selectedRow.id} />
+          )}
+        </>
       )
     })
     // A file an earlier reading found to be no report gets no tab while it is read again.

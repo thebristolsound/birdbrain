@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { StoredExifResult } from '@shared/ipc'
 import type { InventoryExhibitRow, InventoryStagedRow } from '@shared/types'
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -75,7 +76,8 @@ beforeEach(() => {
       inventory: vi.fn(async () => ({
         caseId: 'case1',
         rows: [CAPTURE_A, IMAGE, DOCUMENT, STAGED_IMAGE, STAGED_PDF]
-      }))
+      })),
+      readExif: vi.fn(async () => ({ status: 'none' }))
     },
     captures: { list: vi.fn(async () => CAPTURES), getContent: vi.fn(async () => null) },
     selectors: {
@@ -215,5 +217,142 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Image' }))
     await screen.findByAltText('dock.png')
     expect(readImage).toHaveBeenCalledTimes(2)
+  })
+})
+
+// What an image says of itself, in Properties (#47).
+describe('DataExplorer, the EXIF data of an image', () => {
+  const READING: StoredExifResult = {
+    status: 'read',
+    make: 'Acme',
+    model: 'Model One',
+    taken: { text: '2024:05:01 10:20:30', offset: '+02:00' },
+    location: {
+      latitude: [51, 28, 40.12],
+      latitudeRef: 'N',
+      longitude: [0, 0, 5.31],
+      longitudeRef: 'W'
+    },
+    partial: false
+  }
+  const NOTHING: StoredExifResult = {
+    ...READING,
+    make: null,
+    model: null,
+    taken: null,
+    location: null
+  }
+
+  async function openProperties(id: string) {
+    renderExplorer()
+    await selectRow(id)
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+  }
+
+  /** The section's text once it has read `result`, and the rows it shows. */
+  async function shown(result: StoredExifResult) {
+    window.birdbrain.exhibits.readExif = vi.fn(async () => result)
+    await openProperties('img-a')
+    const section = await screen.findByTestId('exif-data')
+    await vi.waitFor(() => expect(section.textContent).not.toContain('Reading the stored file'))
+    const rows = within(section)
+      .queryAllByRole('term')
+      .map((term) => [term.textContent, term.nextSibling?.textContent])
+    return { text: section.textContent, rows }
+  }
+
+  it('shows them for an Exhibit and a pooled image, as stated in the file and not checked', async () => {
+    const readExif = vi.fn(async () => READING)
+    window.birdbrain.exhibits.readExif = readExif
+    await openProperties('img-a')
+    expect(
+      await screen.findByRole('heading', {
+        name: 'EXIF data, stated in the file and not checked by Birdbrain'
+      })
+    ).toBeTruthy()
+    expect(await screen.findByText('Model One')).toBeTruthy()
+    expect(readExif).toHaveBeenLastCalledWith('case1', 'img-a')
+
+    fireEvent.click(
+      screen.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    await selectRow('staged-img')
+    expect(await screen.findByText('Model One')).toBeTruthy()
+    expect(readExif).toHaveBeenLastCalledWith('case1', 'staged-img')
+  })
+
+  it('reads none for a Capture or a document', async () => {
+    const readExif = vi.fn(async () => READING)
+    window.birdbrain.exhibits.readExif = readExif
+    renderExplorer()
+    for (const id of ['cap-a', 'doc-a']) {
+      await selectRow(id)
+      fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+      expect(screen.getByTestId('properties-tab')).toBeTruthy()
+      expect(screen.queryByTestId('exif-data')).toBeNull()
+    }
+    expect(readExif).not.toHaveBeenCalled()
+  })
+
+  it('writes the date as the file does, with its offset, and the location in both forms', async () => {
+    expect((await shown(READING)).rows).toEqual([
+      ['Camera make', 'Acme'],
+      ['Camera model', 'Model One'],
+      ['Date taken', '2024:05:01 10:20:30, offset +02:00'],
+      ['Location', '51° 28′ 40.12″ N, 0° 0′ 5.31″ W (51.477811, -0.001475)']
+    ])
+  })
+
+  it('leaves out what the file does not record, and says when it records no time zone', async () => {
+    const { rows } = await shown({
+      ...NOTHING,
+      taken: { text: '2024:05:01 10:20:30', offset: null }
+    })
+    expect(rows).toEqual([['Date taken', '2024:05:01 10:20:30, no time zone recorded']])
+  })
+
+  it('says a date is not valid and a location is incomplete', async () => {
+    const { rows } = await shown({ ...NOTHING, taken: 'invalid', location: 'incomplete' })
+    expect(rows).toEqual([
+      ['Date taken', 'recorded, not a valid date'],
+      ['Location', 'recorded, incomplete or out of range']
+    ])
+  })
+
+  it('says when a part of the data could not be read', async () => {
+    const { text, rows } = await shown({ ...NOTHING, make: 'Acme', partial: true })
+    expect(rows).toEqual([['Camera make', 'Acme']])
+    expect(text).toContain('Part of the EXIF data could not be read')
+  })
+
+  it.each<[StoredExifResult, string]>([
+    [NOTHING, 'The file has EXIF data, but no camera, date or location in it.'],
+    [{ status: 'none' }, 'No EXIF data was found in this file.'],
+    [{ status: 'unreadable' }, 'could not be read. It may be damaged'],
+    [{ status: 'not-found' }, 'This file is no longer in the Case.'],
+    [{ status: 'missing', path: 'case1/a.jpg' }, 'The stored file is not on disk at case1/a.jpg'],
+    [{ status: 'missing', path: null }, 'No stored file is recorded for this row'],
+    [{ status: 'changed' }, 'no longer has the SHA-256 recorded for it'],
+    [{ status: 'too-large', size: 104857601, limit: 104857600 }, '104,857,601 bytes, over the'],
+    [{ status: 'timeout', seconds: 30 }, 'did not finish in 30 seconds'],
+    [{ status: 'crashed' }, 'The reader stopped before']
+  ])('says of %j why it shows none', async (result, words) => {
+    const { text, rows } = await shown(result)
+    expect(text).toContain(words)
+    expect(rows).toEqual([])
+  })
+
+  it('states a failed read and reads again on Retry', async () => {
+    window.birdbrain.exhibits.readExif = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('EACCES: permission denied'))
+      .mockResolvedValue(READING)
+    await openProperties('img-a')
+    expect(
+      await screen.findByText('Failed to load the EXIF data: EACCES: permission denied')
+    ).toBeTruthy()
+    expect(screen.getByTestId('properties-tab').textContent).toContain(HASH_IMAGE)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Model One')).toBeTruthy()
   })
 })

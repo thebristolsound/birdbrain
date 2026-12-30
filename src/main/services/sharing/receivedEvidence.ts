@@ -76,6 +76,14 @@ interface PlannedCapture {
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
+type Reading = Pick<InsertDerivedFileParams, 'exhibitId' | 'derivation' | 'contentHash'>
+
+const sameReading = (a: Reading, b: Reading): boolean =>
+  a.exhibitId === b.exhibitId && a.derivation === b.derivation && a.contentHash === b.contentHash
+
+const isRecorded = (file: Reading): boolean =>
+  listDerivedFilesForExhibit(file.exhibitId).some((row) => sameReading(row, file))
+
 // Entries from the chain's last `import` on: the earlier ones are a source Case's history, whose
 // files the file step does not fetch (anchoredFiles).
 function currentSegment(entries: ManifestEntry[]): ManifestEntry[] {
@@ -352,18 +360,7 @@ export async function applyReceivedEvidence(
         : undefined)
     if (parentHash !== entry.parentContentHash) return null
     const path = entry.outputPath.replace(/\\/g, '/')
-    const recorded = (d: { derivation: string; contentHash: string }): boolean =>
-      d.derivation === entry.derivation && d.contentHash === entry.outputHash
-    if (listDerivedFilesForExhibit(parent).some(recorded)) return null
-    if (plannedDerived.some((d) => d.exhibitId === parent && recorded(d))) return null
-    const abs = safeCasePath(storageRoot, caseId, path)
-    if (abs === null) {
-      refuse('rejected-entry', author, index, `${entry.outputPath}: not a path inside this Case`)
-      return null
-    }
-    const bytes = await readAnchored([{ rel: path, abs, hash: entry.outputHash }], author, index)
-    if (!Array.isArray(bytes)) return null
-    return {
+    const file: InsertDerivedFileParams = {
       exhibitId: parent,
       derivation: entry.derivation,
       toolVersion: entry.derivationToolVersion,
@@ -372,6 +369,14 @@ export async function applyReceivedEvidence(
       createdAt: entry.timestamp,
       manifestSeq: index
     }
+    if (isRecorded(file) || plannedDerived.some((d) => sameReading(d, file))) return null
+    const abs = safeCasePath(storageRoot, caseId, path)
+    if (abs === null) {
+      refuse('rejected-entry', author, index, `${entry.outputPath}: not a path inside this Case`)
+      return null
+    }
+    const bytes = await readAnchored([{ rel: path, abs, hash: entry.outputHash }], author, index)
+    return Array.isArray(bytes) ? file : null
   }
 
   for (const chain of chains) {
@@ -412,11 +417,16 @@ export async function applyReceivedEvidence(
   withTransaction(() => {
     for (const { params } of plannedCaptures) captureRepo.insertCapture(params)
     for (const exhibit of plannedExhibits) insertExhibit(exhibit)
-    for (const derived of plannedDerived) insertDerivedFile(derived)
+    for (const derived of plannedDerived) {
+      // Looked for again: an export can have put this row back (`restoreDerivedFiles`) while the
+      // files above were read.
+      if (isRecorded(derived)) continue
+      insertDerivedFile(derived)
+      result.derivedFilesInserted++
+    }
   })
   result.capturesInserted = plannedCaptures.map(({ params }) => params.id)
   result.exhibitsInserted = plannedExhibits.map(({ id }) => id)
-  result.derivedFilesInserted = plannedDerived.length
 
   for (const { params, textContent } of plannedCaptures) {
     receivedCaptures.processReceived(params, textContent)

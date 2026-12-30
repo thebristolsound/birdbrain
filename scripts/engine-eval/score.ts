@@ -177,8 +177,24 @@ const claimsOf = (proposals: Proposal[]): string[] => proposals.map(({ joint }) 
  * with the reading `supports` until the Operator adds it to `support`; every other unreviewed
  * span is material the engine surfaced beside the Joint.
  */
-function citedSpans(joint: JointView): SpanView[] {
+export function citedSpans(joint: JointView): SpanView[] {
   return [...joint.support, ...joint.unreviewed.filter(({ reading }) => reading === 'supports')]
+}
+
+/** Whether a shown span shares text with the span `id` planted on `page`. */
+export function overlaps(
+  span: Pick<SpanView, 'contentHash' | 'locator'>,
+  page: Pick<BuiltIds['pages'][PageId], 'contentHash' | 'spans'>,
+  id: string
+): boolean {
+  const { locator: planted } = page.spans[id]
+  return (
+    span.contentHash === page.contentHash &&
+    span.locator.representation === planted.representation &&
+    span.locator.part === planted.part &&
+    span.locator.start < planted.end &&
+    planted.start < span.locator.end
+  )
 }
 
 interface Ids {
@@ -214,17 +230,7 @@ function idsOf(built: BuiltIds): Ids {
       const [[kind, value]] = Object.entries(subject)
       return `${kind}:${value}`
     },
-    cites: ({ cited }, ref) => {
-      const { locator: planted } = built.pages[ref.page].spans[ref.span]
-      return cited.some(
-        (span) =>
-          page(span) === ref.page &&
-          span.locator.representation === planted.representation &&
-          span.locator.part === planted.part &&
-          span.locator.start < planted.end &&
-          planted.start < span.locator.end
-      )
-    }
+    cites: ({ cited }, ref) => cited.some((span) => overlaps(span, built.pages[ref.page], ref.span))
   }
 }
 

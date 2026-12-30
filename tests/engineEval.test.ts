@@ -569,24 +569,31 @@ describe('locateSpans', () => {
 })
 
 describe('parseArgs', () => {
-  it('builds 1,000 Captures of variant a unless told otherwise', () => {
-    expect(parseArgs(['--no-sandbox', '--ozone-platform=x11'])).toEqual({ captures: 1000 })
-    expect(parseArgs(['--eval-phase=build', '--variant=a', '--eval-captures=60'])).toEqual({
-      captures: 60
-    })
+  it('builds and scores 1,000 Captures of variant a unless told otherwise', () => {
+    const usual = { phase: 'all', variant: 'a', engine: 'key', captures: 1000 }
+    expect(parseArgs(['--no-sandbox', '--ozone-platform=x11'])).toEqual(usual)
+    expect(
+      parseArgs(['--eval-phase=build', '--variant=b', '--engine=key', '--eval-captures=60'])
+    ).toEqual({ ...usual, phase: 'build', variant: 'b', captures: 60 })
+    expect(parseArgs(['--eval-phase=score'])).toEqual({ ...usual, phase: 'score' })
   })
 
-  it('refuses what is not built yet instead of ignoring it', () => {
+  it('refuses the real engine, which is not wired yet', () => {
     expect(() => parseArgs(['--engine=real'])).toThrow('No real engine is wired yet')
-    expect(() => parseArgs(['--engine=key'])).toThrow('key')
-    expect(() => parseArgs(['--eval-phase=score'])).toThrow('score')
-    expect(() => parseArgs(['--variant=b'])).toThrow('--variant')
   })
 
-  it('refuses an unknown argument and a size that cannot hold the planted pages', () => {
+  it('refuses what it does not know instead of ignoring it', () => {
+    expect(() => parseArgs(['--engine=other'])).toThrow('--engine must be one of key, not other')
+    expect(() => parseArgs(['--eval-phase'])).toThrow('--eval-phase must be one of build, score')
+    expect(() => parseArgs(['--variant=c'])).toThrow('--variant must be one of a, b, not c')
+    expect(() => parseArgs(['--variant=toString'])).toThrow('--variant')
     expect(() => parseArgs(['--eval-capture=60'])).toThrow('Unknown argument --eval-capture=60')
+  })
+
+  it('refuses a size that cannot hold the planted pages, or that nothing would use', () => {
     for (const size of ['', '37', '1e3', '-60', '60.5']) {
       expect(() => parseArgs([`--eval-captures=${size}`])).toThrow('at least 38')
     }
+    expect(() => parseArgs(['--eval-phase=score', '--eval-captures=60'])).toThrow('sizes a build')
   })
 })

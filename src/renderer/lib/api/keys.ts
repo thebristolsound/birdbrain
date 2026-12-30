@@ -131,6 +131,10 @@ export const queryKeys = {
   recaptureQueue: ['recaptureQueue'] as const,
   // Under recaptureQueue's prefix, so a cancel, retry or resume reads this list again too.
   waitingJobs: (caseId: string) => ['recaptureQueue', 'waiting', caseId] as const,
+  // The status popover's Batches and their rows (#2124), under the same prefix for the same reason.
+  backgroundBatches: ['recaptureQueue', 'batches'] as const,
+  batchJobsAll: ['recaptureQueue', 'batchJobs'] as const,
+  batchJobs: (batchId: string) => ['recaptureQueue', 'batchJobs', batchId] as const,
   vpnStatus: ['egress', 'vpnStatus'] as const,
   pairing: ['pairing'] as const,
   diagnostics: ['diagnostics'] as const,

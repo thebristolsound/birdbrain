@@ -4,7 +4,7 @@ import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CaptureEvent, EgressSetting } from '@shared/types'
-import type { HeldBatch, RecaptureQueueStatus, VpnStatus } from '@shared/ipc'
+import type { BackgroundBatch, RecaptureQueueStatus, VpnStatus } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { useAppStore } from '@renderer/stores/appStore'
 import { notify } from '@renderer/lib/notify'
@@ -23,6 +23,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 import { StatusGroup } from '@renderer/components/status/StatusGroup'
+import { VpnWarningDialog } from '@renderer/components/status/VpnWarningDialog'
 
 const idleQueue: RecaptureQueueStatus = {
   pending: 0,
@@ -61,7 +62,7 @@ function renderGroup(
   fakeBridge({
     settings: { get: vi.fn(getSettings) },
     egress: { vpnStatus },
-    recapture: { queueStatus },
+    recapture: { queueStatus, listBatches: vi.fn(async (): Promise<BackgroundBatch[]> => []) },
     ...bridge
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -659,14 +660,40 @@ describe('StatusGroup background captures', () => {
 // Jobs an earlier session or a restore left queued wait for the Operator (#2129): the count on
 // the closed button, and one Resume per Batch in the popover, without opening the capture log.
 describe('StatusGroup held background captures', () => {
-  const batches: HeldBatch[] = [
-    { batchId: 'batch-a', caseId: 'case-a', caseName: 'Harbour Lane', held: 2 },
-    { batchId: 'batch-b', caseId: 'case-b', caseName: 'Quay Street', held: 1 }
+  const counts = { queued: 0, running: 0, stored: 0, skipped: 0, failed: 0, cancelled: 0 }
+  const batches: BackgroundBatch[] = [
+    {
+      batchId: 'batch-a',
+      caseId: 'case-a',
+      caseName: 'Harbour Lane',
+      kind: 'pasted',
+      counts: { ...counts, held: 2 },
+      heldSince: 'close'
+    },
+    {
+      batchId: 'batch-b',
+      caseId: 'case-b',
+      caseName: 'Quay Street',
+      kind: 'pasted',
+      counts: { ...counts, held: 3 },
+      heldSince: 'restore'
+    }
   ]
-  const heldQueue: RecaptureQueueStatus = { ...idleQueue, held: 3, heldBatches: batches }
+  const heldQueue: RecaptureQueueStatus = {
+    ...idleQueue,
+    held: 5,
+    heldBatches: batches.map(({ batchId, caseId, caseName, counts: { held } }) => ({
+      batchId,
+      caseId,
+      caseName,
+      held
+    }))
+  }
+  const RESUME = { name: /^Resume · / }
 
   function renderHeld(warn = false) {
     const queueStatus = vi.fn(async (): Promise<RecaptureQueueStatus> => heldQueue)
+    const listBatches = vi.fn(async (): Promise<BackgroundBatch[]> => batches)
     const resume = vi.fn(async (): Promise<{ resumed: number; reason?: string }> => ({
       resumed: 1
     }))
@@ -681,7 +708,7 @@ describe('StatusGroup held background captures', () => {
       queueStatus,
       {
         egress: { vpnStatus: vi.fn(async () => ({ vpnSeen: true })), checkVpnWarning },
-        recapture: { queueStatus, resume }
+        recapture: { queueStatus, listBatches, resume }
       }
     )
     return { queueStatus, resume, checkVpnWarning }
@@ -691,11 +718,11 @@ describe('StatusGroup held background captures', () => {
     renderHeld()
 
     const indicator = await screen.findByTestId('recapture-held-indicator')
-    expect(indicator.textContent).toBe('3')
-    expect(indicator.getAttribute('title')).toBe('3 background captures are held')
+    expect(indicator.textContent).toBe('5')
+    expect(indicator.getAttribute('title')).toBe('5 background captures are held')
     expect(indicator.querySelector('svg')?.getAttribute('class')).not.toContain('animate-spin')
     const button = screen.getByTestId('status-group')
-    expect(button.getAttribute('aria-label')).toMatch(/ 3 background captures are held\.$/)
+    expect(button.getAttribute('aria-label')).toMatch(/ 5 background captures are held\.$/)
     // Held work is no fault: it colours nothing.
     expect(button.dataset.severity).toBe('nominal')
     expect(screen.queryByTestId('recapture-pending-indicator')).toBeNull()
@@ -706,16 +733,15 @@ describe('StatusGroup held background captures', () => {
     const { queueStatus, resume, checkVpnWarning } = renderHeld()
     fireEvent.click(await screen.findByTestId('status-group'))
 
-    const section = await screen.findByTestId('recapture-held')
-    expect(section.textContent).toContain('3 background captures are held')
-    expect(section.textContent).toContain('Nothing is sent until you resume them.')
-    expect(screen.getByText('2 in Harbour Lane')).toBeDefined()
-    expect(screen.getByText('1 in Quay Street')).toBeDefined()
+    const list = await screen.findByRole('region', { name: 'Background Jobs' })
+    await within(list).findByText('Batch of 2 · Harbour Lane · held since Birdbrain last closed')
+    expect(within(list).getByText('Batch of 3 · Quay Street · held after a restore')).toBeDefined()
+    expect(within(list).getAllByText('Nothing is sent until you resume it.')).toHaveLength(2)
     // In the popover itself: the capture log stays closed.
     expect(screen.queryByTestId('capture-log')).toBeNull()
     const reads = queueStatus.mock.calls.length
 
-    const buttons = within(section).getAllByRole('button', { name: 'Resume' })
+    const buttons = within(list).getAllByRole('button', RESUME)
     expect(buttons).toHaveLength(2)
     fireEvent.click(buttons[1])
 
@@ -725,19 +751,66 @@ describe('StatusGroup held background captures', () => {
     await waitFor(() => expect(queueStatus.mock.calls.length).toBeGreaterThan(reads))
   })
 
+  // Enter repeats while it is held down, and a press on Resume or Cancel acts at once.
+  it('opens with focus on the popover, not on a control of the list', async () => {
+    renderHeld()
+    const button = await screen.findByTestId('status-group')
+    fireEvent.click(button)
+    await screen.findAllByRole('button', RESUME)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Status' })).toBeNull())
+
+    // The second opening has the list from the first, so its controls are there at once.
+    fireEvent.click(button)
+    const popover = await screen.findByRole('dialog', { name: 'Status' })
+    expect(within(popover).getAllByRole('button', RESUME)).toHaveLength(2)
+    expect(document.activeElement).toBe(popover)
+  })
+
   it('sends no resume when the Operator stops at the VPN warning', async () => {
     const { resume, checkVpnWarning } = renderHeld(true)
     fireEvent.click(await screen.findByTestId('status-group'))
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Resume' }))[0])
+    fireEvent.click((await screen.findAllByRole('button', RESUME))[0])
 
     await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    // The warning lies over the popover, and Escape there answers the warning alone.
+    fireEvent.keyDown(document.body, { key: 'Escape' })
     act(() => settleVpnWarning('dismiss'))
     await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: 'Resume' })[0].hasAttribute('disabled')).toBe(
-        false
-      )
+      expect(screen.getAllByRole('button', RESUME)[0].hasAttribute('aria-disabled')).toBe(false)
     )
     expect(checkVpnWarning).toHaveBeenCalledWith({ caseId: 'case-a' }, 'site')
+    expect(resume).not.toHaveBeenCalled()
+  })
+
+  // The warning lies outside the popover, so the focus it takes and a press beside it would each close
+  // the popover, and the button that raised the warning would be gone when focus comes back.
+  it('stays open while the VPN warning has focus and a press lands beside it, and takes focus back', async () => {
+    const { resume } = renderHeld(true)
+    render(<VpnWarningDialog />)
+    fireEvent.click(await screen.findByTestId('status-group'))
+    const button = (await screen.findAllByRole('button', RESUME))[0]
+    // Radix starts to listen for presses outside a moment after the popover opens.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    button.focus()
+    fireEvent.click(button)
+
+    const warning = await screen.findByTestId('vpn-warning-dialog')
+    await waitFor(() => expect(warning.contains(document.activeElement)).toBe(true))
+    await act(async () => {})
+    expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
+
+    // The warning stops a click on its own box, so press the layer beside it.
+    const beside = warning.parentElement!
+    fireEvent.pointerDown(beside)
+    fireEvent.click(beside)
+    await act(async () => {})
+    expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(false))
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    expect(screen.queryByRole('dialog', { name: 'Status' })).not.toBeNull()
     expect(resume).not.toHaveBeenCalled()
   })
 
@@ -747,23 +820,23 @@ describe('StatusGroup held background captures', () => {
     const { resume } = renderHeld()
     resume.mockResolvedValueOnce({ resumed: 0, reason: 'Operator name required' })
     fireEvent.click(await screen.findByTestId('status-group'))
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Resume' }))[0])
+    fireEvent.click((await screen.findAllByRole('button', RESUME))[0])
 
     await waitFor(() =>
       expect(warn).toHaveBeenCalledWith('Resume rejected: Operator name required')
     )
-    expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', RESUME)).toHaveLength(2)
     warn.mockRestore()
   })
 
-  it('shows no held count and no held section when nothing is held', async () => {
+  it('shows no held count when nothing is held, and says that there are no jobs', async () => {
     const queueStatus = vi.fn(async (): Promise<RecaptureQueueStatus> => idleQueue)
     renderWith({ kind: 'direct' }, true, queueStatus)
     fireEvent.click(await screen.findByTestId('status-group'))
 
-    await screen.findByRole('dialog', { name: 'Status' })
+    const list = await screen.findByRole('region', { name: 'Background Jobs' })
+    await within(list).findByText('No background jobs.')
     await waitFor(() => expect(queueStatus).toHaveBeenCalled())
-    expect(screen.queryByTestId('recapture-held')).toBeNull()
     expect(screen.queryByTestId('recapture-held-indicator')).toBeNull()
   })
 })

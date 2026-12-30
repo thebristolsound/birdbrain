@@ -83,9 +83,8 @@ async function unwrapPrivateKey(
   return { pem: result, protection, shouldReEncrypt }
 }
 
-// Exported so a test can check the text: under vitest _dialog is always null,
-// so the box itself never shows there. A function, because the text names the
-// key file in the profile in use.
+// Exported so a test can compare the text. A function, because the text names
+// the key file in the profile in use.
 export function unprotectedKeyDialogOptions(userDataPath: string) {
   return {
     type: 'warning' as const,
@@ -113,8 +112,8 @@ export function unprotectedKeyDialogOptions(userDataPath: string) {
 // 2026-08-12 in #289: "warn and require acknowledgement", not silently
 // degrading (the prior behaviour) or refusing to run at all. Returns false
 // (refuse) when there is no way to show the dialog, e.g. outside a real
-// Electron GUI process — tests inject their own confirmUnprotectedKey instead
-// of relying on this default.
+// Electron GUI process. Most tests inject their own confirmUnprotectedKey; the
+// tests of this box put a fake Electron in Node's require cache.
 function requestUnprotectedKeyAcknowledgement(userDataPath: string): boolean {
   return _dialog?.showMessageBoxSync(unprotectedKeyDialogOptions(userDataPath)) === 0
 }

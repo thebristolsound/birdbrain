@@ -23,9 +23,10 @@ import {
 const SAMPLE_HASH = 'a'.repeat(64)
 
 // A test that passes no credential store has none, and there is no real
-// dialog to show, so every generation-path test must explicitly acknowledge
-// (or explicitly decline) rather than relying on the production default,
-// which refuses when there is no GUI to ask through.
+// dialog to show, so a generation-path test acknowledges or declines
+// explicitly. The production default refuses when there is no GUI to ask
+// through; only the test of that refusal and the tests of the box itself,
+// further down, rely on it.
 const ACK = { confirmUnprotectedKey: () => true }
 const DECLINE = { confirmUnprotectedKey: () => false }
 

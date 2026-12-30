@@ -386,6 +386,19 @@ describe('seedPersonaProfile', () => {
     expect(browser.methods()).not.toContain('SystemInfo.getProcessInfo')
   })
 
+  it('closes the debugging pipe when the run fails, for a browser whose launcher takes the kill', async () => {
+    const { browser, seeding } = start(
+      {
+        exitOnKill: false,
+        respond: ({ method }) => (method === 'Storage.setCookies' ? 'silent' : undefined)
+      },
+      { deps: { timeouts: { setCookieMs: 20, killMs: 20 } } }
+    )
+    await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_DID_NOT_EXIT' })
+    expect(browser.toBrowser.destroyed).toBe(true)
+    expect(browser.fromBrowser.destroyed).toBe(true)
+  })
+
   it('fails the store when a cookie goes unanswered, and kills the browser', async () => {
     const { browser, seeding } = start(
       { respond: ({ method }) => (method === 'Storage.setCookies' ? 'silent' : undefined) },

@@ -55,8 +55,9 @@ import {
 // names, and before any other command checks with `SystemInfo.getProcessInfo` that the browser
 // process id the listener reports is the id of the process it spawned. The id comes from the
 // listener's own answer, so this catches another browser on the port, not an impostor. Another
-// program can hold the port, and then Chrome runs with no debugging server, so the wait times out;
-// either failure closes the browser.
+// program can hold the port, and then Chrome runs with no debugging server, so the wait times out.
+// Either failure ends the spawned process. A listener whose command line holds every argument of
+// this launch is closed too: the spawned process is a launcher that stayed as its parent.
 
 export const LAUNCHER_TIMEOUTS = {
   connectMs: DEFAULT_COMMAND_TIMEOUT_MS,
@@ -257,6 +258,14 @@ export async function closeRefused(
   }
 }
 
+// Closes Birdbrain's ends of the debugging pipe, which port mode does not open. Chrome exits when
+// its pipe closes, and a kill of the spawned process does not reach a browser whose launcher
+// stayed as its parent.
+export function closePipe({ stdio: [, , , toBrowser, fromBrowser] }: BrowserChild): void {
+  toBrowser?.destroy()
+  fromBrowser?.destroy()
+}
+
 export function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
   return typeof (stream as Writable | undefined)?.write === 'function'
 }
@@ -439,11 +448,13 @@ export async function launchBrowser(
   }
 
   let abandoned = false
-  // Kills the process during the start, waits for it to go, and returns the error to throw.
+  // Kills the process and closes its pipe during the start, waits for it to go, and returns the
+  // error to throw.
   async function abandon(error: Error): Promise<Error> {
     abandoned = true
     signal?.removeEventListener('abort', onAbort)
     child.kill('SIGKILL')
+    closePipe(child)
     if (await within(processExited, timeouts.killMs)) await exited
     return error
   }
@@ -504,7 +515,7 @@ export async function launchBrowser(
           if (url === null) {
             throw codedError(
               `${label} could not be confirmed on port ${onPort}: what answered there named no ` +
-                'browser connection on that port, so Birdbrain closed it.',
+                'browser connection on that port, so Birdbrain stopped the launch.',
               'BROWSER_PORT_NOT_OURS'
             )
           }
@@ -562,7 +573,7 @@ export async function launchBrowser(
     })
   }
 
-  // Closes the browser over its switches, and returns the error to throw.
+  // Closes a refused browser, and returns the error to throw.
   async function refuse(refusal: Error): Promise<Error> {
     const killBrowser = (): void => {
       if (readCommandLine) killRefused(refusal, args, readCommandLine, killProcess)
@@ -585,27 +596,33 @@ export async function launchBrowser(
     }
     const browserProcess = browserProcessIn(processInfo)
     if (browserProcess === undefined || browserProcess.id !== child.pid) {
+      const unconfirmed = (reason: string, outcome: string, extra?: object): Error =>
+        codedError(
+          `${label} could not be confirmed on port ${port}: ${reason}, so Birdbrain ${outcome}.`,
+          'BROWSER_PORT_NOT_OURS',
+          extra
+        )
+      const reason = why
+        ? `the process check failed (${why})`
+        : browserProcess === undefined
+          ? 'the listener named no browser process'
+          : `the listener is process ${browserProcess.id}, not the browser Birdbrain started ` +
+            `(process ${child.pid})`
       // A launcher can stay as the browser's parent. A process that holds every argument of the
-      // spawn runs on this launch's profile and port, so it is this launch's to close.
-      const refusal = browserProcess && (await checkSwitches())
-      if (refusal && (refusal as { code?: unknown }).code === 'BROWSER_SWITCHES_ADDED') {
-        throw await refuse(refusal)
+      // spawn runs on this launch's profile and port, so it is this launch's to close. With no
+      // reader, a null from checkSwitches means unchecked, not clean.
+      if (browserProcess && readCommandLine) {
+        const refusal = await checkSwitches()
+        if (refusal === null) {
+          throw await refuse(unconfirmed(reason, 'closed it', { browserPid: browserProcess.id }))
+        }
+        if ((refusal as { code?: unknown }).code === 'BROWSER_SWITCHES_ADDED') {
+          throw await refuse(refusal)
+        }
       }
       // Closed from this side only: the browser behind the socket may be another program's.
       client.close()
-      throw await abandon(
-        codedError(
-          `${label} could not be confirmed on port ${port}: ` +
-            (why
-              ? `the process check failed (${why})`
-              : browserProcess === undefined
-                ? 'the listener named no browser process'
-                : `the listener is process ${browserProcess.id}, not the browser Birdbrain ` +
-                  `started (process ${child.pid})`) +
-            ', so Birdbrain closed it.',
-          'BROWSER_PORT_NOT_OURS'
-        )
-      )
+      throw await abandon(unconfirmed(reason, 'stopped the launch'))
     }
   }
 

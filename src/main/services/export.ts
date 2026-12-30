@@ -502,14 +502,14 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   }
 }
 
+type CaptureFileTallies = Pick<ExportContentsSummary, 'pageArchives' | 'screenshots'> // layout-exempt: field names
+
 /**
  * The page archives and screenshots an export of these Captures would hold, for the dialog to
  * state (#1555). A file is looked for and measured, and never read. So a screenshot is told from
  * another by its recorded hash, and one with no recorded hash is counted on its own.
  */
-function tallyCaptureFiles(
-  captures: Capture[]
-): Pick<ExportContentsSummary, 'pageArchives' | 'screenshots'> {
+function tallyCaptureFiles(captures: Capture[]): CaptureFileTallies {
   const sizeOf = ({ caseId, id }: Capture, type: 'mhtml' | 'png'): number | undefined =>
     statSync(defaultCaptureStore.artifactPaths(caseId, id, type).abs, { throwIfNoEntry: false })
       ?.size

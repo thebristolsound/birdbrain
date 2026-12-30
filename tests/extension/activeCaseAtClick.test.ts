@@ -208,7 +208,8 @@ beforeAll(async () => {
     action: {
       setIcon: () => Promise.resolve(),
       setBadgeText: () => {},
-      setBadgeBackgroundColor: () => {}
+      setBadgeBackgroundColor: () => {},
+      setTitle: () => {}
     },
     contextMenus: {
       create: () => {},

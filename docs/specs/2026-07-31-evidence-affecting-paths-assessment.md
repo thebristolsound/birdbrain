@@ -478,7 +478,6 @@ independent of the Operator who holds it.
 | `src/main/services/timestampWorker.ts` | blocking | Async timestamping worker writing manifest entries |
 | `src/main/services/staging.ts` | blocking | The Staging Pool (#1148): upload hashes bytes on arrival outside the chain, commit writes the `exhibit` entry and the row, discard removes both |
 | `src/main/services/trustedTime.ts` | blocking | Per-capture trusted-time status resolution |
-| `src/main/services/tsaTrust.ts` | blocking | Embedded TSA trust anchors shipped in evidence packages |
 | `src/main/services/tlsCertChain.ts` | blocking | TLS chain corroboration anchored into signed manifest entries |
 | `src/main/services/installationId.ts` | blocking | Installation identity in manifest entries and certification |
 | `src/shared/verify/**` | blocking | Verification core: canonical JSON, chain, signature, RFC 3161 token, package verifier |

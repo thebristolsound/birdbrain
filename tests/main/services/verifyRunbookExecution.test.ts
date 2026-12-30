@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
-import { execFileSync } from 'child_process'
-import { createHash, createSign, generateKeyPairSync } from 'crypto'
+import { execFileSync, spawnSync } from 'child_process'
+import { createHash, createSign, generateKeyPairSync, X509Certificate } from 'crypto'
 import {
   appendFileSync,
   cpSync,
@@ -40,11 +40,13 @@ import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { canonicalStringify } from '@shared/verify'
+import { DEFAULT_TSA_URL } from '@shared/constants'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { followByHand } from '../../helpers/imprintByHand'
 import { HAS_JQ, jqIsRequired } from '../../helpers/jq'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
+import { disposeStandIns, standInServices } from '../../helpers/standInServices'
 import {
   extractRunbookBlocks,
   runRunbookBlocks,
@@ -118,29 +120,34 @@ vi.setConfig({ testTimeout: 60_000 })
 // editing runbook prose cannot cause a false pass, and step 6's placeholders are
 // bound from the package rather than from today's command text.
 //
-// The trust anchor is the one substitution. getTsaTrustBundle is mocked to
-// bundle the throwaway root from helpers/localTsa, so the package encloses the
-// root its own tokens actually chain to — the shape a non-DigiCert deployment
-// already produces. Everything else (the chain, signatures, hashes, the artifact
+// The roots are the one substitution. helpers/standInServices puts the root of a
+// local authority, and its fingerprint, in the place of each listed service's, so
+// the tests can have tokens over hashes they control, signed under a listed name.
+// Everything else (the chain, signatures, hashes, the artifact
 // index, packageHash, the certificates lifted out of the token) is the real
 // export path's output.
 
-const localRoot = vi.hoisted(() => ({ pem: '' }))
-
-vi.mock('@main/services/tsaTrust', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@main/services/tsaTrust')>()
-  return {
-    ...actual,
-    getTsaTrustBundle: (tsaUrl: string) =>
-      localRoot.pem === ''
-        ? actual.getTsaTrustBundle(tsaUrl)
-        : { pem: localRoot.pem, bundled: true }
-  }
+vi.mock('@shared/verify/tsaServices', async (importOriginal) => {
+  const { withStandInRoots } = await import('../../helpers/standInServices')
+  return withStandInRoots(await importOriginal())
 })
+
+afterAll(disposeStandIns)
 
 const RUNS = HAS_OPENSSL && HAS_JQ
 
+// What check_token says of a token createLocalTsa() signs under its own name.
+const UNLISTED =
+  'the token names "O=Birdbrain Test,CN=Birdbrain Test TSA Root", and this package encloses no ' +
+  'root for that service'
+
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
+
+const UNCHECKED_ONE =
+  '1 timestamp(s) are not fully checked. A forged timestamp gives this same result, so do not ' +
+  'rely on their times.\n'
+
+const PAGE = join(process.cwd(), 'website/content/docs/threat-model.mdx')
 
 // What verify.sh prints under every PASS of a package that holds no export entry.
 const PASS_LIMITS_NO_ENTRY =
@@ -282,13 +289,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 
   beforeAll(() => {
     if (!RUNS) return
-    tsa = createLocalTsa()
-    localRoot.pem = tsa.rootPem
-  })
-
-  afterAll(() => {
-    tsa?.dispose()
-    localRoot.pem = ''
+    tsa = standInServices().digicert
   })
 
   beforeEach(async () => {
@@ -490,7 +491,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     expect(result.executed.length).toBeGreaterThanOrEqual(blocks.length)
     // The canonical TSA proof is the one step a binary PASS never covers, so
     // assert it ran rather than trusting the aggregate exit code.
-    expect(result.stdout).toContain('Verification: OK')
+    expect(result.stdout).toContain('TOKEN OK: DigiCert, tsa-root.pem')
     expect(result.stdout).toContain('TIME LIMIT OK: ')
   })
 
@@ -553,16 +554,20 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           return runPlain(block(dir, id, stamp), dir, shell)
         },
         says: ({ stamp }) =>
-          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify: the ` +
+          `token attests another hash than ${contentHash}\n`
       },
       {
-        name: 'a package with no root',
+        name: 'a package whose root is missing',
         run: ({ dir, id, stamp }, shell) => {
           rmSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))
           return runPlain(block(dir, id, stamp), dir, shell)
         },
         says: ({ stamp }) =>
-          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+          `TIME LIMIT NOT FULLY CHECKED: entry ${stamp} of manifest.jsonl: the token names ` +
+          'DigiCert, and this package holds no tsa-root.pem that can be used\n' +
+          'ROOT FAIL: tsa-root.pem is missing: Birdbrain encloses it whenever a token names ' +
+          'DigiCert\n'
       },
       {
         name: 'a token that follows the capture',
@@ -611,7 +616,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         name: 'a folder it cannot list',
         run: ({ dir, id, stamp }, shell) => {
           const [found] = block(dir, id, stamp)
-          const code = `find() { return 1; }\nopenssl() { return 1; }\n${found.code}`
+          const code = `find() { return 1; }\n${found.code.replace('ts -verify', 'ts -no-such')}`
           return runPlain([{ ...found, code }], dir, shell)
         },
         says: ({ stamp }) =>
@@ -644,57 +649,64 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 
       // The token of a deleted capture has no `.tst` file, so the words below the block take it
       // from its line. They are run here as printed.
-      it.skipIf(!RUNS)(`checks a token of another authority under ${shell}`, async () => {
-        const otherTsa = createLocalTsa()
-        try {
-          const doomed = await ingestUnstamped('<html><body>deleted capture</body></html>')
-          const token = otherTsa.issueToken(doomed.hash).toString('base64')
-          const stamp = appendStamp(token, doomed.hash)
-          await captureLifecycle.delete(doomed.id)
-          const { id } = await ingestUnstamped()
-          const dir = await exportPackage('other-authority')
-          expect(stamp).toBeGreaterThan(stampIndex(dir))
-          expect(readdirSync(join(dir, 'timestamps'))).toHaveLength(1)
+      it.skipIf(!RUNS)(
+        `does not fully check a token of an unlisted service under ${shell}`,
+        async () => {
+          const otherTsa = createLocalTsa()
+          try {
+            const doomed = await ingestUnstamped('<html><body>deleted capture</body></html>')
+            const token = otherTsa.issueToken(doomed.hash).toString('base64')
+            const stamp = appendStamp(token, doomed.hash)
+            await captureLifecycle.delete(doomed.id)
+            const { id } = await ingestUnstamped()
+            const dir = await exportPackage('other-authority')
+            expect(stamp).toBeGreaterThan(stampIndex(dir))
+            expect(readdirSync(join(dir, 'timestamps'))).toHaveLength(1)
 
-          const [found] = block(dir, id, stamp)
-          const { status, stdout } = runPlain([found], dir, shell)
-          expect(status).toBe(1)
-          const named =
-            /^TIME LIMIT FAIL: the token in entry (\d+) of (\S+) does not verify\n$/.exec(stdout)
-          expect(named, stdout).not.toBeNull()
+            const [found] = block(dir, id, stamp)
+            const { status, stdout } = runPlain([found], dir, shell)
+            expect(status).toBe(3)
+            const named = /^TIME LIMIT NOT FULLY CHECKED: entry (\d+) of (\S+): (.*)\n$/.exec(
+              stdout
+            )
+            expect(named?.[3], stdout).toBe(UNLISTED)
 
-          const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
-          const recipe = /`(jq -r '[^`]*<entryIndex>[^`]*' <chain>)`/.exec(runbook)![1]
-          const decode = `${recipe} | openssl base64 -d -A`
-            .replace('<entryIndex>', named![1])
-            .replace('<chain>', named![2])
-          const taken = execFileSync(shell, ['-c', decode], { cwd: dir })
-          expect(taken.toString('base64')).toBe(token)
-          // Step 6c, over the decoded file, reads the certificates of its authority.
-          const decoded = join(tempDir, 'decoded.tst')
-          writeFileSync(decoded, taken)
-          const authority = extractRunbookBlocks(runbook).filter(({ code }) =>
-            code.startsWith('openssl pkcs7 ')
-          )
-          expect(authority).toHaveLength(1)
-          const read = authority.map((command) => ({
-            ...command,
-            code: command.code.replace('timestamps/<token>.tst', decoded)
-          }))
-          expect(read[0].code).not.toBe(authority[0].code)
-          expect(runPlain(read, dir, shell).stdout).toContain('Birdbrain Test')
+            const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+            const recipe =
+              /`(jq -r '[^`]*"timestamp" and \.index == <entryIndex>[^`]*' <chain>)`/.exec(
+                runbook
+              )![1]
+            const decode = `${recipe} | openssl base64 -d -A`
+              .replace('<entryIndex>', named![1])
+              .replace('<chain>', named![2])
+            const taken = execFileSync(shell, ['-c', decode], { cwd: dir })
+            expect(taken.toString('base64')).toBe(token)
+            // Step 6c, over the decoded file, reads the certificates of its authority.
+            const decoded = join(tempDir, 'decoded.tst')
+            writeFileSync(decoded, taken)
+            const authority = extractRunbookBlocks(runbook).filter(({ code }) =>
+              code.startsWith('openssl pkcs7 ')
+            )
+            expect(authority).toHaveLength(1)
+            const read = authority.map((command) => ({
+              ...command,
+              code: command.code.replace('timestamps/<token>.tst', decoded)
+            }))
+            expect(read[0].code).not.toBe(authority[0].code)
+            expect(runPlain(read, dir, shell).stdout).toContain('Birdbrain Test')
 
-          const root = join(tempDir, 'other-root.pem')
-          writeFileSync(root, otherTsa.rootPem)
-          const code = found.code.replace('-CAfile tsa-root.pem', `-CAfile ${root}`)
-          expect(code).not.toBe(found.code)
-          const again = runPlain([{ ...found, code }], dir, shell)
-          expect(again.status, again.stdout).toBe(0)
-          expect(again.stdout).toContain('TIME LIMIT OK: ')
-        } finally {
-          otherTsa.dispose()
+            const root = join(tempDir, 'other-root.pem')
+            writeFileSync(root, otherTsa.rootPem)
+            const code = found.code.replace('\nown_root=\n', `\nown_root=${root}\n`)
+            expect(code).not.toBe(found.code)
+            const again = runPlain([{ ...found, code }], dir, shell)
+            expect(again.status, again.stdout).toBe(0)
+            expect(again.stdout).toContain('TIME LIMIT OK: ')
+          } finally {
+            otherTsa.dispose()
+          }
         }
-      })
+      )
 
       for (const { name, run, says } of FAILURES) {
         it.skipIf(!RUNS)(`fails on ${name} under ${shell}`, async () => {
@@ -908,7 +920,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(indexPath, JSON.stringify(evidence, null, 2))
   }
 
-  /** The package as an export under a non-default authority writes it: with no root. */
+  /** The package without DigiCert's root, with its index and its signature remade to match. */
   const removeAnchor = (dir: string): void => {
     rmSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot), { force: true })
     reindexFile(dir, PACKAGE_ROOT_FILES.tsaRoot)
@@ -2025,7 +2037,12 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'fail',
       script: 'fail',
       steps: [1, 6],
-      says: ['does not verify to tsa-root.pem over the signed imprint']
+      says: [
+        'FAIL [step 6] tsa-root.pem is not the root of DigiCert that Birdbrain encloses: its ' +
+          'SHA-256 is ',
+        'not fully checked: the token names DigiCert, and this package holds no tsa-root.pem ' +
+          'that can be used'
+      ]
     },
     {
       // Genuinely issued over the right imprint, by an authority the chain never
@@ -2166,21 +2183,41 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       saysNot: ['FAIL']
     },
     {
-      // What an operator on a non-default timestamp authority actually gets:
-      // getTsaTrustBundle bundles no root, the tokens still ship, and no
-      // verification against any anchor is possible. That is neither a pass nor a
-      // failure of this package, and exit 0 would report it as the former.
-      name: 'no enclosed TSA anchor',
+      // #587: neither a pass nor a failure of this package, and exit 0 would report it
+      // as the former. A forged token under a name of its own gives the same.
+      name: 'a token of a service whose root no package encloses',
+      build: async () => {
+        const { hash } = await ingestUnstamped()
+        const other = createLocalTsa()
+        try {
+          appendStamp(other.issueToken(hash).toString('base64'), hash)
+        } finally {
+          other.dispose()
+        }
+        return exportPackage('unlisted-service')
+      },
+      binary: 'pass',
+      script: 'incomplete',
+      steps: [6],
+      says: ['verify.sh: INCOMPLETE', `not fully checked: ${UNLISTED}`],
+      saysNot: ['PASS', 'FAIL'],
+      divergence: 'Package Verification checks no signature of an authority, so it needs no anchor'
+    },
+    {
+      name: 'a root removed, with the index and the signature over it remade',
       build: () => {
         const dir = corruptedCopy('no-anchor')
         removeAnchor(dir)
         return dir
       },
       binary: 'pass',
-      script: 'incomplete',
+      script: 'fail',
       steps: [6],
-      says: ['verify.sh: INCOMPLETE'],
-      saysNot: ['PASS', 'FAIL'],
+      says: [
+        'FAIL [step 6] tsa-root.pem is missing: Birdbrain encloses it whenever a token names ' +
+          'DigiCert',
+        'INCOMPLETE [step 6]'
+      ],
       divergence: 'Package Verification checks no signature of an authority, so it needs no anchor'
     },
     {
@@ -2238,10 +2275,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         return dir
       },
       binary: 'pass',
-      script: 'incomplete',
+      script: 'fail',
       steps: [6],
-      says: ['verify.sh: INCOMPLETE'],
-      saysNot: ['FAIL'],
+      says: ['tsa-root.pem is missing'],
+      saysNot: ['no signed token attests'],
       divergence: 'Package Verification checks no signature of an authority, so it needs no anchor'
     },
     {
@@ -2270,7 +2307,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       'an exhibit whose only signed token attests another digest',
       () => refusedToken().toString('base64'),
       (dir) => {
-        writeFileSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot), localRoot.pem)
+        writeFileSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot), tsa!.rootPem)
         reindexFile(dir, PACKAGE_ROOT_FILES.tsaRoot)
       }
     ),
@@ -2341,7 +2378,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       'an exhibit whose only signed token is cut short and filled with zeros',
       (hash) => {
         const token = tsa!.issueToken(hash)
-        return Buffer.from(token).fill(0, 1000).toString('base64')
+        // Zeros read as empty values, two bytes each, so not every cut stops asn1parse.
+        const cuts = Array.from({ length: 800 }, (_, i) => Buffer.from(token).fill(0, 600 + i))
+        const parses = (input: Buffer): boolean => {
+          const args = ['asn1parse', '-inform', 'DER']
+          return spawnSync('openssl', args, { input, stdio: 'pipe' }).status === 0
+        }
+        return cuts.find((cut) => !parses(cut))!.toString('base64')
       },
       () => {}
     ),
@@ -3043,7 +3086,6 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       'report.html',
       'signing-public-key.pem',
       'tsa-intermediates.pem',
-      'tsa-root.pem',
       'verify.sh'
     ])
     expect(checkConformance(dir)).toMatchObject({ binary: 'pass', script: 'pass' })
@@ -4013,7 +4055,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         for (const marker of [
           EXHIBIT_BLOCK,
           DERIVED_BLOCK,
-          'asn1parse',
+          'token_imprint() {',
           'receipt=$(mktemp)',
           'echo "head OK'
         ]) {
@@ -4031,7 +4073,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     const runbook = readFileSync(join(packageDir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
     const page = readFileSync(join(process.cwd(), 'website/content/docs/threat-model.mdx'), 'utf-8')
     const listing = extractRunbookBlocks(runbook).filter(({ code }) =>
-      ['asn1parse', 'receipt=$(mktemp)', 'echo "head OK'].some((text) => code.includes(text))
+      ['token_imprint() {', 'receipt=$(mktemp)', 'echo "head OK'].some((text) =>
+        code.includes(text)
+      )
     )
     expect(listing).toHaveLength(3)
     const echo = 'echo() { [ "$1" != manifest.jsonl ] && command echo "$@"; }'
@@ -4049,7 +4093,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 
   /** The one block of `text` that reads a token's imprint. */
   const imprintBlock = (text: string): RunbookBlock => {
-    const blocks = extractRunbookBlocks(text).filter(({ code }) => code.includes('asn1parse'))
+    const blocks = extractRunbookBlocks(text).filter(({ code }) =>
+      code.includes('token_imprint() {')
+    )
     expect(blocks).toHaveLength(1)
     return blocks[0]
   }
@@ -4222,33 +4268,41 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       name: string
       ahead: () => string
       binding?: (hash: string) => string
-      /** Exports under a non-default authority, which encloses no root. */
-      withoutRoot?: true
-      damage?: (dir: string, id: string) => void
       binary: BinaryVerdict
+      damage?: (dir: string, id: string) => void
       script: ScriptVerdict
       says: string
       byHand: 'pass' | 'fail' | 'incomplete'
     }
     let otherTsa: LocalTsa | null = null
+    let forger: LocalTsa | null = null
 
     beforeAll(() => {
-      if (RUNS) otherTsa = createLocalTsa()
+      if (!RUNS) return
+      otherTsa = createLocalTsa()
+      forger = createLocalTsa({
+        subject: '/O=DigiCert, Inc./CN=Forger',
+        issuer: '/O=DigiCert, Inc.'
+      })
     })
 
-    afterAll(() => otherTsa?.dispose())
+    afterAll(() => {
+      otherTsa?.dispose()
+      forger?.dispose()
+    })
 
     const refused = (): string => refusedToken().toString('base64')
-    const NO_ROOT = {
-      withoutRoot: true,
+    // Package Verification checks no TSA signature, so it passes these by design.
+    const UNLISTED_BINDING = {
+      binding: (hash: string) => otherTsa!.issueToken(hash).toString('base64'),
       binary: 'pass',
       script: 'incomplete',
-      says: 'INCOMPLETE [step 6]',
+      says: `not fully checked: ${UNLISTED}`,
       byHand: 'incomplete'
     } as const
     const SHAPES: Shape[] = [
-      { name: 'a refused token, from a non-default authority', ahead: refused, ...NO_ROOT },
-      { name: 'an empty token, from a non-default authority', ahead: () => '', ...NO_ROOT },
+      { name: 'a refused token, then an unlisted one', ahead: refused, ...UNLISTED_BINDING },
+      { name: 'an empty token, then an unlisted one', ahead: () => '', ...UNLISTED_BINDING },
       {
         name: 'an empty token, with the file of the binding one missing',
         ahead: () => '',
@@ -4263,10 +4317,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         byHand: 'fail'
       },
       {
-        // Package Verification checks no TSA signature, so it passes this one by design.
-        name: 'an empty token, with the binding one signed by another authority',
+        name: 'an empty token, with the binding one signed under a listed name that is false',
         ahead: () => '',
-        binding: (hash) => otherTsa!.issueToken(hash).toString('base64'),
+        binding: (hash) => forger!.issueToken(hash).toString('base64'),
         binary: 'pass',
         script: 'fail',
         says: 'TSA signature does not verify to tsa-root.pem',
@@ -4274,25 +4327,13 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       }
     ]
 
-    for (const { name, ahead, binding = bindingToken, withoutRoot, damage, ...row } of SHAPES) {
+    for (const { name, ahead, binding = bindingToken, damage, ...row } of SHAPES) {
       it.skipIf(!RUNS)(`gives each checker's verdict on ${name}`, async () => {
         const { id, hash } = await ingestUnstamped()
         appendStamp(ahead(), hash)
         const token = binding(hash)
         appendStamp(token, hash)
-        const bundled = localRoot.pem
-        let dir: string
-        try {
-          if (withoutRoot) {
-            localRoot.pem = ''
-            updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
-          }
-          // The other stamped capture stays out: with no root it is INCOMPLETE by itself.
-          dir = await exportPackage(name.replace(/\W+/g, '-'), { captureIds: [id] })
-        } finally {
-          localRoot.pem = bundled
-        }
-        expect(existsSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))).toBe(!withoutRoot)
+        const dir = await exportPackage(name.replace(/\W+/g, '-'), { captureIds: [id] })
         expect(readFileSync(join(dir, 'timestamps', `${id}.tst`)).toString('base64')).toBe(token)
         damage?.(dir, id)
 
@@ -4303,74 +4344,221 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           scriptSteps: [6]
         })
         expect(scriptOutput).toContain(row.says)
-        const page = join(process.cwd(), 'website/content/docs/threat-model.mdx')
-        if (withoutRoot) {
-          // followByHand says "incomplete" by its own code, so the page has to say it as well.
-          expect(readFileSync(page, 'utf-8').replace(/\s+/g, ' ')).toContain(
-            'Until you do, this check is incomplete, not failed.'
-          )
-        }
-        for (const document of [join(dir, PACKAGE_ROOT_FILES.verifyRunbook), page]) {
-          const { verdict, taken } = followByHand(readFileSync(document, 'utf-8'), dir, hash)
-          expect({ verdict, taken }, document).toEqual({
-            verdict: row.byHand,
-            taken: [sha256(Buffer.from(token, 'base64'))]
-          })
-        }
+        const taken = [sha256(Buffer.from(token, 'base64'))]
+        const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+        expect(followByHand(runbook, dir, hash)).toMatchObject({ verdict: row.byHand, taken })
+        // The page is for packages of older versions, and its command knows no third result.
+        const page = readFileSync(PAGE, 'utf-8')
+        expect(followByHand(page, dir, hash)).toMatchObject({
+          verdict: row.byHand === 'incomplete' ? 'fail' : row.byHand,
+          taken
+        })
       })
     }
   })
 
-  // The export encloses the root by the setting it runs under, whatever authority signed.
-  it.skipIf(!RUNS)(
-    'both documents and verify.sh send a reader with no root to the authority that signed the token',
-    async () => {
+  describe('which roots a package encloses (#587)', () => {
+    const DIGICERT_LINE = 'TSA signature verifies to tsa-root.pem over imprint'
+
+    // The setting says who is asked next. Only the tokens say who signed.
+    it.skipIf(!RUNS)('encloses the root of the token, whatever authority is set', async () => {
       const { id, hash } = await ingestUnstamped()
       appendStamp(bindingToken(hash), hash)
-      const bundled = localRoot.pem
-      let dir: string
-      try {
-        localRoot.pem = ''
-        updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
-        dir = await exportPackage('setting-changed', { captureIds: [id] })
-      } finally {
-        localRoot.pem = bundled
-      }
-      const root = join(dir, PACKAGE_ROOT_FILES.tsaRoot)
-      expect(existsSync(root)).toBe(false)
-      const documents = [
-        join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
-        join(process.cwd(), 'website/content/docs/threat-model.mdx')
-      ].map((path) => readFileSync(path, 'utf-8'))
-      const [runbook, page] = documents.map((text) => text.replace(/\s+/g, ' '))
-      for (const flat of [runbook, page]) {
-        expect(flat).toMatch(
-          /If `tsa-root\.pem` is absent, (this|the) package encloses no anchor\. Birdbrain encloses one only when its default authority is the one set at export\. If `evidence\.json` still lists the file, it is missing from this copy, and step 1 (of `VERIFY\.md` )?fails\./
-        )
-        expect(flat).toMatch(
-          /obtain the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
-        )
-        expect(flat).toMatch(/step 6c (of `VERIFY\.md` )?shows how to read which authority that is/)
-        expect(flat).toContain('Never use `tsa-intermediates.pem` as `-CAfile`')
-      }
-      expect(page).not.toContain('non-default')
+      updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
+      const dir = await exportPackage('setting-changed', { captureIds: [id] })
+      expect(readFileSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot), 'utf-8')).toBe(tsa!.rootPem)
       const { status, output } = runVerifyScript(dir)
-      expect(status, output).toBe(3)
+      expect(status, output).toBe(0)
+      expect(output).toContain(`${DIGICERT_LINE} ${hash} (DigiCert)`)
+      for (const path of [join(dir, PACKAGE_ROOT_FILES.verifyRunbook), PAGE]) {
+        expect(followByHand(readFileSync(path, 'utf-8'), dir, hash).verdict, path).toBe('pass')
+      }
+    })
+
+    it.skipIf(!RUNS)(
+      'checks a Case stamped under an own address, exported on the default',
+      async () => {
+        const other = createLocalTsa()
+        try {
+          const { id, hash } = await ingestUnstamped()
+          updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
+          const at = appendStamp(other.issueToken(hash).toString('base64'), hash)
+          updateSettings({ tsaUrl: DEFAULT_TSA_URL })
+          const later = await ingestUnstamped('<html><body>later</body></html>')
+          const dir = await exportPackage('own-address', { captureIds: [id, later.id] })
+          expect(existsSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))).toBe(true)
+
+          const { status, output } = runVerifyScript(dir)
+          expect(status, output).toBe(3)
+          expect(output.split(UNCHECKED_ONE)).toHaveLength(3)
+          expect(output).toContain(
+            `INCOMPLETE [step 6] timestamps/${id}.tst: not fully checked: ${UNLISTED}`
+          )
+          expect(output.split("The name is the token's own statement, not proof")).toHaveLength(2)
+
+          const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+          expect(followByHand(runbook, dir, hash).verdict).toBe('incomplete')
+          const limit = extractRunbookBlocks(runbook)
+            .filter(({ code }) => code.includes('TIME LIMIT OK'))
+            .map((block) => ({
+              ...block,
+              code: block.code.replace('<captureId>', later.id).replace('<entryIndex>', String(at))
+            }))
+          expect(runPlain(limit, dir)).toEqual({
+            status: 3,
+            stdout: `TIME LIMIT NOT FULLY CHECKED: entry ${at} of manifest.jsonl: ${UNLISTED}\n`
+          })
+        } finally {
+          other.dispose()
+        }
+      }
+    )
+
+    it.skipIf(!RUNS)('encloses both roots for tokens of both services', async () => {
+      const { freetsa } = standInServices()
+      const { id, hash } = await ingestUnstamped()
+      appendStamp(freetsa.issueToken(hash).toString('base64'), hash)
+      const dir = await exportPackage('both-services')
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(0)
+      expect(output).toContain(`${DIGICERT_LINE} ${contentHash} (DigiCert)`)
       expect(output).toContain(
-        '   tsa-root.pem is absent, so no anchor is enclosed: Birdbrain encloses one only when ' +
-          'its default authority is the one set at export\n' +
-          '   obtain the root of the authority that signed the token yourself and re-run the ' +
-          'step 6b command from VERIFY.md with it as -CAfile; step 6c shows how to read which ' +
-          'authority that is\n' +
-          '   INCOMPLETE [step 6] 1 signed token(s) were not verified: no anchor is enclosed for ' +
-          'this script to name\n'
+        `timestamps/${id}.tst: TSA signature verifies to tsa-root-freetsa.pem over imprint ` +
+          `${hash} (FreeTSA)`
       )
-      expect(output).not.toContain('this case was configured')
-      // The signing authority's root, supplied by the reader, is the one that settles it.
-      writeFileSync(root, bundled)
-      for (const text of documents) expect(followByHand(text, dir, hash).verdict).toBe('pass')
+      const index = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8'))
+      const roots = ['tsa-root.pem', 'tsa-root-freetsa.pem']
+      expect(
+        index.verificationMaterials.tsaRoots.map(({ path }: { path: string }) => path)
+      ).toEqual(roots)
+      const listed = index.artifacts.map(({ path }: { path: string }) => path)
+      expect(listed).toEqual(expect.arrayContaining(roots))
+      const report = readFileSync(join(dir, PACKAGE_ROOT_FILES.report), 'utf-8')
+      expect(report).toContain('<code>tsa-root.pem</code> (DigiCert), <code>tsa-root-freetsa.pem')
+      expect(report).not.toContain('Some timestamps are not fully checked')
+    })
+
+    // The export reads the token of a deleted capture, and verify.sh requires none for it.
+    it.skipIf(!RUNS)(
+      'passes, with no alert, on an unlisted token of a deleted capture',
+      async () => {
+        const other = createLocalTsa()
+        try {
+          const { id, hash } = await ingestUnstamped()
+          appendStamp(other.issueToken(hash).toString('base64'), hash)
+          const alert = 'Some timestamps are not fully checked by this package alone'
+          const report = (dir: string) =>
+            readFileSync(join(dir, PACKAGE_ROOT_FILES.report), 'utf-8')
+          expect(report(await exportPackage('unlisted-active'))).toContain(alert)
+
+          await captureLifecycle.delete(id)
+          const dir = await exportPackage('unlisted-deleted')
+          const { status, output } = runVerifyScript(dir)
+          expect(status, output).toBe(0)
+          expect(report(dir)).not.toContain(alert)
+          const index = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8'))
+          expect(index.warnings.tsaTrustAnchorNote).toContain(
+            'At least one token names a service whose root this package does not enclose.'
+          )
+        } finally {
+          other.dispose()
+        }
+      }
+    )
+
+    it.skipIf(!RUNS)('encloses the root that a deleted capture alone needs', async () => {
+      await captureLifecycle.delete(captureId)
+      const dir = await exportPackage('deleted-stamp')
+      expect(existsSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))).toBe(true)
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(0)
+      expect(output).toContain('so they are expected absent and need no root')
+    })
+
+    interface RootRow {
+      name: string
+      damage: (dir: string) => void
+      fails: string[]
     }
-  )
+    const own = (): string => createdOther!.rootPem
+    let createdOther: LocalTsa | null = null
+    beforeAll(() => {
+      if (RUNS) createdOther = createLocalTsa()
+    })
+    afterAll(() => createdOther?.dispose())
+
+    const NOT_THE_ROOT = (file: string, name: string): string =>
+      `FAIL [step 6] ${file} is not the root of ${name} that Birdbrain encloses: its SHA-256 is `
+    const ROOTS: RootRow[] = [
+      {
+        name: "a root of the packager's own in the empty FreeTSA slot, not in the index",
+        damage: (dir) => writeFileSync(join(dir, 'tsa-root-freetsa.pem'), own()),
+        fails: [NOT_THE_ROOT('tsa-root-freetsa.pem', 'FreeTSA')]
+      },
+      {
+        name: "a root of the packager's own in the empty FreeTSA slot, in the index",
+        damage: (dir) => {
+          writeFileSync(join(dir, 'tsa-root-freetsa.pem'), own())
+          reindexFile(dir, 'tsa-root-freetsa.pem')
+          signFiles(dir)
+        },
+        fails: [NOT_THE_ROOT('tsa-root-freetsa.pem', 'FreeTSA')]
+      },
+      {
+        name: "the genuine root and one of the packager's own in one file",
+        damage: (dir) => {
+          appendFileSync(join(dir, 'tsa-root.pem'), own())
+          reindexFile(dir, 'tsa-root.pem')
+          signFiles(dir)
+        },
+        fails: ['FAIL [step 6] tsa-root.pem holds more than one certificate, so it was not used']
+      },
+      {
+        name: 'a root file that is no certificate',
+        damage: (dir) => {
+          writeFileSync(join(dir, 'tsa-root.pem'), 'no certificate\n')
+          reindexFile(dir, 'tsa-root.pem')
+          signFiles(dir)
+        },
+        fails: ['FAIL [step 6] tsa-root.pem could not be read as a certificate']
+      }
+    ]
+    for (const { name, damage, fails } of ROOTS) {
+      it.skipIf(!RUNS)(`fails ${name}, in both verifiers`, () => {
+        const dir = corruptedCopy(name.replace(/\W+/g, '-'))
+        damage(dir)
+        const { binary, binaryFailures, script, scriptSteps, scriptOutput } = checkConformance(dir)
+        expect({ binary, script, scriptSteps }, scriptOutput).toEqual({
+          binary: 'fail',
+          script: 'fail',
+          scriptSteps: [6]
+        })
+        for (const line of fails) expect(scriptOutput).toContain(line)
+        expect(binaryFailures.map((failure) => failure.name)).toEqual([
+          expect.stringMatching(/^timestamp root tsa-root/)
+        ])
+        // Step 6a's own block says so too, or prints a fingerprint other than the table's.
+        const [roots] = extractRunbookBlocks(
+          readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+        ).filter(({ code }) => code.includes('subject and issuer must be identical'))
+        const { status, stdout } = runPlain([roots], dir)
+        if (fails[0].includes('its SHA-256 is')) {
+          expect(stdout).toContain(new X509Certificate(own()).fingerprint256)
+        } else {
+          expect(status).toBe(1)
+          expect(stdout).toContain('ROOT FAIL: tsa-root.pem')
+        }
+      })
+    }
+
+    it.skipIf(!RUNS)('names another tsa-root file as not used, and does not fail it', () => {
+      const dir = corruptedCopy('extra-root')
+      writeFileSync(join(dir, 'tsa-root-foo.pem'), own())
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(0)
+      expect(output).toContain('tsa-root-foo.pem is not a file Birdbrain encloses and was not used')
+    })
+  })
 
   // The schema lets a tsaToken hold any string. verify.sh and the page drop every
   // character up to code 32 from it, so the by-hand block has to as well.
@@ -5039,12 +5227,21 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     })
   })
 
-  it.skipIf(!RUNS)('prints an INCOMPLETE verdict above the checks, as it does a PASS', () => {
+  it.skipIf(!RUNS)('prints an INCOMPLETE verdict above the checks, as it does a PASS', async () => {
     // The buffered detail must not swallow a non-zero verdict, and the header
     // above it must name the same outcome as the block below it.
-    const dir = corruptedCopy('no-anchor-order')
-    removeAnchor(dir)
-    const lines = runVerifyScript(dir).output.split('\n')
+    const { hash } = await ingestUnstamped()
+    // A name in a token can hold a line feed. No line of the output may start with what
+    // follows it, or a forged token could write a verdict of its own.
+    const forged = 'verify.sh: PASS - every check succeeded.'
+    const other = createLocalTsa({ issuer: `/CN=Evil\n${forged}` })
+    try {
+      appendStamp(other.issueToken(hash).toString('base64'), hash)
+    } finally {
+      other.dispose()
+    }
+    const lines = runVerifyScript(await exportPackage('unlisted-order')).output.split('\n')
+    expect(lines.filter((line) => line.startsWith(forged))).toEqual([])
     const verdict = lines.findIndex((line) => line.startsWith('verify.sh: INCOMPLETE'))
     const firstStep = lines.findIndex((line) => line.startsWith('== Step'))
     expect(verdict).toBeGreaterThanOrEqual(0)
@@ -5275,6 +5472,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 // and the package encloses no root, so every receipt fails here; the passing case, with
 // tokens from the local test authority, is in sharedCaseExport.test.ts.
 describe("the runbook's receipt block under a plain shell", () => {
+  // What check_token says of a synthetic token, which nobody signed.
+  const UNSIGNED = "the token's own signature does not hold, whichever service it names"
   const receiptBlocks = extractRunbookBlocks(
     buildVerifyRunbook(
       {
@@ -5306,7 +5505,7 @@ describe("the runbook's receipt block under a plain shell", () => {
     const { mergeIndex } = writeReceiptPackage(dir)
     expect(existsSync(join(dir, LINEAGE_DIRECTORY))).toBe(false)
     const { status, stdout } = runPlain([receiptBlock], dir, 'bash', ['-O', 'failglob'])
-    expect(stdout).toBe(`RECEIPT FAIL: merge #${mergeIndex} of manifest.jsonl\n`)
+    expect(stdout).toBe(`RECEIPT FAIL: merge #${mergeIndex} of manifest.jsonl, ${UNSIGNED}\n`)
     expect(status).not.toBe(0)
   })
 
@@ -5332,7 +5531,9 @@ describe("the runbook's receipt block under a plain shell", () => {
         .filter((entry) => entry.type === 'timestamp' && entry.subject === 'entry')
       expect(memberReceipts).toEqual([])
       const plain = runPlain([receiptBlock], dir, shell)
-      expect(plain.stdout.trim()).toBe(`RECEIPT FAIL: merge #${mergeIndex} of manifest.jsonl`)
+      expect(plain.stdout.trim()).toBe(
+        `RECEIPT FAIL: merge #${mergeIndex} of manifest.jsonl, ${UNSIGNED}`
+      )
       expect(plain.status).not.toBe(0)
     })
 
@@ -5349,8 +5550,8 @@ describe("the runbook's receipt block under a plain shell", () => {
     // is read and refused by openssl, as the receipts here are.
     it.skipIf(!RUNS)(`reads a chain anchor under ${shell} as it reads a receipt`, () => {
       const says = (at: ReturnType<typeof writeReceiptPackage>) => ({
-        sound: `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl`,
-        'wrong-imprint': `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl`,
+        sound: `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl, ${UNSIGNED}`,
+        'wrong-imprint': `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl, ${UNSIGNED}`,
         'foreign-hash': `STAMP NAMES NO ENTRY: entry ${at.anchorIndex} of manifest.jsonl`,
         'no-token': `STAMP HAS NO TOKEN: entry ${at.anchorIndex} of manifest.jsonl`
       })

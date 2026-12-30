@@ -53,6 +53,7 @@ import type { SCREENSHOT_ABSENCE_REASONS } from '@shared/types'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 import type { EntryTimeLimit, TrustedTimeResult } from '@shared/verify'
+import type { TsaService } from '@shared/verify/tsaServices'
 import {
   PIN_NUMBER_COLOR,
   PIN_NUMBER_DISTANCE,
@@ -599,13 +600,16 @@ export interface ReportData {
    */
   unreconciledChainCaptureIds: string[]
   /**
-   * Whether tsa-root.pem is shipped for the configured TSA. False for a
-   * non-default authority, where tsa-intermediates.pem holds only
-   * certificates lifted from the tokens themselves — validating a token against
-   * those is circular, and the verification instructions must say so rather than
-   * implying the check establishes authenticity.
+   * The roots the package encloses, one per known service a token in its chains names
+   * (`resolveTsaTrust` in export.ts), whether any token names none, and whether one
+   * that `verify.sh` requires does. The section on verification says which tokens
+   * the package cannot settle on its own, rather than implying that it can.
    */
-  tsaTrustAnchorBundled: boolean
+  tsaTrust: {
+    roots: readonly TsaService[]
+    unlistedToken: boolean
+    unlistedRequiredToken: boolean
+  }
   /**
    * Pinned archive.org references, keyed by capture id (#401). Corroboration
    * only, and deliberately references rather than content: nothing here was
@@ -1719,13 +1723,15 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     content digest a timestamp entry records, confirm that token's message imprint equals the
     digest and that its signing chain, built with <code>tsa-intermediates.pem</code>, terminates in
     ${
-      data.tsaTrustAnchorBundled
-        ? `the self-signed root shipped as <code>tsa-root.pem</code>. It is the root of
-    the authority configured when the package was built, so a token from another authority does not chain to it and needs that authority's own
-    root. The file is a convenience copy,
-    not an independent anchor: check its SHA-256 fingerprint against the authority’s published
+      data.tsaTrust.roots.length > 0
+        ? `one of the self-signed roots shipped in this package:
+    ${data.tsaTrust.roots.map(({ name, rootFile }) => `<code>${rootFile}</code> (${name})`).join(', ')}.
+    The package encloses a root for each service that Birdbrain knows and a token in its chains
+    names. A token of another service needs that service's own root, and is not fully checked
+    until then. Each file is a convenience copy,
+    not an independent anchor: check its SHA-256 fingerprint against the service’s published
     value or your own trust store first (<code>VERIFY.md</code> ${stepRef('6a')} prints the expected
-    fingerprint and the exact <code>openssl</code> command)`
+    fingerprints, and ${stepRef('6b')} the exact <code>openssl</code> commands)`
         : `a trust anchor you obtain independently from the authority that issued the tokens.
     Each token names its issuer inside itself, in the signing certificate carried in
     <code>tsa-intermediates.pem</code> — a name the token asserts about itself, which is a
@@ -1751,20 +1757,15 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   only against the index, which is not signed. Only the package hash in the signed export entry
   binds them, through the further check above.</p>
   ${
-    data.tsaTrustAnchorBundled
-      ? ''
-      : `<div class="alert">
-    <p class="alert-title">No trust anchor is bundled for the configured authority</p>
-    <p>Birdbrain ships a trust anchor only for its default time-stamping authority. A different
-    authority was configured when the package was built, so no root file is bundled and
-    <code>tsa-intermediates.pem</code> holds only certificates carried inside the tokens
-    themselves. Validating a token against certificates it
-    supplied is circular and establishes nothing about who issued it. ${sentenceStart(stepRef(6))} therefore requires a
-    root obtained independently from the authority that issued the tokens, which each token names
-    in its own signing certificate — a name the token asserts about itself, to be used for
-    finding the authority and not as proof it issued anything; until such a root is used, the
-    tokens demonstrate internal consistency but not authenticity.</p>
+    data.tsaTrust.unlistedRequiredToken
+      ? `<div class="alert">
+    <p class="alert-title">Some timestamps are not fully checked by this package alone</p>
+    <p>At least one token names no service whose root this package encloses.
+    <code>verify.sh</code> never reports it as a pass: it is INCOMPLETE, or FAIL if the token's
+    own signature does not hold. A name in a token is the token's own statement, not proof. A
+    forged timestamp gives the same INCOMPLETE, so do not rely on its time.</p>
   </div>`
+      : ''
   }
 </section>`
   },

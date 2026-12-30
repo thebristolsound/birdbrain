@@ -65,7 +65,8 @@ of them that has a timestamp token in the chain, the enclosed token matches its
 entry and names the same content hash, and every timestamp over an entry of a
 chain names the hash of that entry. It is NOT a standalone authenticity claim.
 Timestamp checks here are STRUCTURAL (imprint / byte-binding) — run the
-documented \`openssl ts -verify\` (VERIFY.md) for canonical TSA authenticity. So
+documented \`openssl ts -verify\` (VERIFY.md) for canonical TSA authenticity. This
+verifier checks no token against a root, whichever service the token names. So
 binary-PASS is not the same as runbook-PASS.
 
 Exit codes: 0 = PASS, 1 = FAIL, 2 = not a verifiable object, 3 = verifier too
@@ -167,6 +168,7 @@ function printReport(dir: string, result: PackageVerifyResult): void {
     '\nNote: timestamp checks are STRUCTURAL (imprint / byte-binding) only. A PASS\n' +
       'is an integrity result, NOT a standalone authenticity claim. For canonical\n' +
       'TSA authenticity run the documented `openssl ts -verify` from VERIFY.md.\n' +
+      'This verifier checks no token against a root, whichever service the token names.\n' +
       'binary-PASS is not the same as runbook-PASS.\n'
   )
 }

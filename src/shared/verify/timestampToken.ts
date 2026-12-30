@@ -2,6 +2,7 @@ import { AsnConvert } from '@peculiar/asn1-schema'
 import { GeneralName, Name } from '@peculiar/asn1-x509'
 import { TSTInfo, id_ct_tstInfo } from '@peculiar/asn1-tsp'
 import { ContentInfo, SignedData, id_signedData } from '@peculiar/asn1-cms'
+import { KNOWN_TSA_SERVICES, type TsaService } from '@shared/verify/tsaServices'
 
 // RFC 3161 token parsing (verify-core). Pure ASN.1 structural reads — the
 // CANONICAL court verification path remains `openssl ts -verify` against the
@@ -77,11 +78,13 @@ export function signerCommonName(signedData: SignedData): string | undefined {
   return undefined
 }
 
-// Parses an RFC 3161 timestamp token (a CMS SignedData over a TSTInfo) and
-// returns its structural fields. Does NOT verify the TSA signature — that is the
-// canonical `openssl ts -verify` path (D5). Throws if the bytes are not a CMS
-// signed-data structure wrapping a TSTInfo.
-export function parseTimestampToken(tokenDer: Buffer): ParsedTimestampToken {
+interface OpenedToken {
+  signedData: SignedData
+  /** The DER of the TSTInfo, the bytes the authority signed. */
+  content: ArrayBuffer
+}
+
+function openToken(tokenDer: Buffer): OpenedToken {
   const contentInfo = AsnConvert.parse(tokenDer, ContentInfo)
   if (contentInfo.contentType !== id_signedData) {
     throw new Error(`Unexpected token contentType: ${contentInfo.contentType}`)
@@ -91,15 +94,93 @@ export function parseTimestampToken(tokenDer: Buffer): ParsedTimestampToken {
   if (encap.eContentType !== id_ct_tstInfo || !encap.eContent) {
     throw new Error('Token does not encapsulate a TSTInfo')
   }
-  const inner = encap.eContent.single?.buffer ?? encap.eContent.any
-  if (!inner) throw new Error('Token has empty eContent')
+  const content = encap.eContent.single?.buffer ?? encap.eContent.any
+  if (!content) throw new Error('Token has empty eContent')
+  return { signedData, content }
+}
 
-  const tstInfo = AsnConvert.parse(inner, TSTInfo)
+// Parses an RFC 3161 timestamp token (a CMS SignedData over a TSTInfo) and
+// returns its structural fields. Does NOT verify the TSA signature — that is the
+// canonical `openssl ts -verify` path (D5). Throws if the bytes are not a CMS
+// signed-data structure wrapping a TSTInfo.
+export function parseTimestampToken(tokenDer: Buffer): ParsedTimestampToken {
+  const { signedData, content } = openToken(tokenDer)
+  const tstInfo = AsnConvert.parse(content, TSTInfo)
   const messageImprintHex = Buffer.from(tstInfo.messageImprint.hashedMessage.buffer).toString('hex')
   const tsaName =
     (tstInfo.tsa ? generalNameToString(tstInfo.tsa) : undefined) ?? signerCommonName(signedData)
 
   return { messageImprintHex, stampedAt: tstInfo.genTime, tsaName }
+}
+
+const SUBJECT_KEY_IDENTIFIER_OID = '2.5.29.14'
+
+const sameBytes = (a: ArrayBuffer, b: ArrayBuffer): boolean => Buffer.from(a).equals(Buffer.from(b))
+
+// The names that say who signed: those of the certificate each SignerInfo points
+// to, and the issuer a SignerInfo states, which stands in for a certificate the
+// token does not hold.
+function signerNames({ signerInfos, certificates }: SignedData): Name[] {
+  const embedded = (certificates ?? []).flatMap(({ certificate }) =>
+    certificate ? [certificate.tbsCertificate] : []
+  )
+  return signerInfos.flatMap(({ sid }) => {
+    const { issuerAndSerialNumber: named, subjectKeyIdentifier: keyId } = sid
+    if (named) {
+      const bySerial = embedded.filter((cert) => sameBytes(cert.serialNumber, named.serialNumber))
+      const issuer = AsnConvert.serialize(named.issuer)
+      const exact = bySerial.filter((cert) => sameBytes(AsnConvert.serialize(cert.issuer), issuer))
+      const signers = exact.length > 0 ? exact : bySerial
+      return [named.issuer, ...signers.flatMap((cert) => [cert.subject, cert.issuer])]
+    }
+    if (!keyId) return []
+    // The extension holds the identifier as an OCTET STRING of its own.
+    const wrapped = AsnConvert.serialize(keyId)
+    return embedded
+      .filter((cert) =>
+        cert.extensions?.some(
+          ({ extnID, extnValue }) =>
+            extnID === SUBJECT_KEY_IDENTIFIER_OID && sameBytes(extnValue.buffer, wrapped)
+        )
+      )
+      .flatMap((cert) => [cert.subject, cert.issuer])
+  })
+}
+
+const wordText = (text: string): string => text.replace(/[^A-Za-z0-9]/g, '').toLowerCase()
+const bytesText = (bytes: ArrayBuffer | Buffer): string =>
+  wordText(Buffer.from(bytes as ArrayBuffer).toString('latin1'))
+
+/**
+ * The listed services a token names, by the rule `check_token` in `verify.sh`
+ * applies: a service's word in one attribute of the signer's subject or issuer, or in the
+ * signed TSTInfo, which holds the `tsa` field. This is the token's own statement
+ * and no proof of who signed it. Bytes that do not parse are searched as they are,
+ * so an export never encloses fewer roots than the script expects.
+ */
+export function listedServicesIn(tokenDer: Buffer): TsaService[] {
+  let texts: string[]
+  try {
+    const { signedData, content } = openToken(tokenDer)
+    const values = signerNames(signedData).flatMap((name) =>
+      [...name].flatMap((rdn) => [...rdn].map(({ value }) => value))
+    )
+    texts = [
+      bytesText(content),
+      ...values.map((value) =>
+        value.anyValue ? bytesText(value.anyValue) : wordText(value.toString())
+      )
+    ]
+  } catch {
+    texts = [bytesText(tokenDer)]
+  }
+  return KNOWN_TSA_SERVICES.filter(({ word }) => texts.some((text) => text.includes(word)))
+}
+
+/** The one listed service a token names. None when it names no listed service, or several. */
+export function listedServiceOf(tokenDer: Buffer): TsaService | undefined {
+  const named = listedServicesIn(tokenDer)
+  return named.length === 1 ? named[0] : undefined
 }
 
 export function extractTimestampTokenCertificatesPem(tokenDer: Buffer): string {

@@ -11,11 +11,12 @@ import { extractRunbookBlocks } from './runbookBlocks'
 
 // The timestamp step as a reader follows it by hand, from VERIFY.md or from the
 // threat model page. Both print a block that lists the tokens a content hash
-// has, and a command that checks the signature on one. What the reader decides
-// between the two is prose, so it is spelled here: take the first token of each
-// chain whose imprint is the hash, fail when no enclosed file is any of them,
-// and call the check incomplete when the package encloses no root. Callers gate
-// on HAS_OPENSSL and HAS_JQ.
+// has, and one that checks the signature on one. What the reader decides between
+// the two is prose, so it is spelled here: take the first token of each chain
+// whose imprint is the hash, and fail when no enclosed file is any of them. The
+// block of VERIFY.md then gives the verdict itself (#587). The page prints a bare
+// command for the packages of older versions, so there the check is incomplete when
+// the package encloses no root. Callers gate on HAS_OPENSSL and HAS_JQ.
 
 export interface HandReading {
   verdict: 'pass' | 'fail' | 'incomplete'
@@ -24,6 +25,9 @@ export interface HandReading {
   /** The SHA-256 of each token the reader takes, in the order printed. */
   taken: string[]
 }
+
+// The line of VERIFY.md that checks the token of one Exhibit.
+const CHECK_ONE = 'check_token timestamps/<token>.tst <contentHash>'
 
 /** The one block of `text` that carries `marker`. */
 function blockWith(text: string, marker: string): string {
@@ -47,7 +51,7 @@ export function followByHand(text: string, dir: string, hash: string): HandReadi
       rmSync(outside, { recursive: true, force: true })
     }
   }
-  const imprints = sh(blockWith(text, 'asn1parse').replaceAll('<contentHash>', hash))
+  const imprints = sh(blockWith(text, 'token_imprint() {').replaceAll('<contentHash>', hash))
   const lines = imprints.output.trim().split('\n')
 
   const takenIn = new Map<string, string>()
@@ -70,6 +74,12 @@ export function followByHand(text: string, dir: string, hash: string): HandReadi
     )
   )
   if (enclosed === undefined) return { verdict: 'fail', lines, taken }
+  const name = enclosed.replace(/\.tst$/, '')
+  if (text.includes(CHECK_ONE)) {
+    const block = blockWith(text, CHECK_ONE).replaceAll('<contentHash>', hash)
+    const { status } = sh(block.replaceAll('<token>', '"$1"'), name)
+    return { verdict: status === 0 ? 'pass' : status === 3 ? 'incomplete' : 'fail', lines, taken }
+  }
   if (!existsSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))) {
     return { verdict: 'incomplete', lines, taken }
   }
@@ -77,7 +87,7 @@ export function followByHand(text: string, dir: string, hash: string): HandReadi
     `{ ${blockWith(text, 'openssl ts -verify -digest <contentHash>')}} 2>&1`
       .replaceAll('<contentHash>', hash)
       .replaceAll('<token>', '"$1"'),
-    enclosed.replace(/\.tst$/, '')
+    name
   )
   const verified = signature.status === 0 && signature.output.includes('Verification: OK')
   return { verdict: verified ? 'pass' : 'fail', lines, taken }

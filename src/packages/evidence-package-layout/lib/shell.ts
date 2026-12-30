@@ -17,14 +17,12 @@ import {
   transactionRecordPath
 } from './paths'
 
-/** The sh variable each root document is reachable through. */
+/** The sh variable each root document `verify.sh` reads by variable is reachable through. */
 export const SHELL_ROOT_FILE_VARS = Object.freeze({
   manifest: 'MANIFEST_FILE',
   signingPublicKey: 'SIGNING_KEY_FILE',
   evidenceIndex: 'EVIDENCE_INDEX_FILE',
-  exportEntry: 'EXPORT_ENTRY_FILE',
-  tsaRoot: 'TSA_ROOT',
-  tsaIntermediates: 'TSA_INTERMEDIATES'
+  exportEntry: 'EXPORT_ENTRY_FILE'
 })
 
 /** The sh variable each package directory is reachable through. */
@@ -70,8 +68,6 @@ export function renderShellPathHelpers(): string {
     `${SHELL_ROOT_FILE_VARS.signingPublicKey}=${PACKAGE_ROOT_FILES.signingPublicKey}`,
     `${SHELL_ROOT_FILE_VARS.evidenceIndex}=${PACKAGE_ROOT_FILES.evidenceIndex}`,
     `${SHELL_ROOT_FILE_VARS.exportEntry}=${PACKAGE_ROOT_FILES.exportEntry}`,
-    `${SHELL_ROOT_FILE_VARS.tsaRoot}=${PACKAGE_ROOT_FILES.tsaRoot}`,
-    `${SHELL_ROOT_FILE_VARS.tsaIntermediates}=${PACKAGE_ROOT_FILES.tsaIntermediates}`,
     `${SHELL_DIRECTORY_VARS.pages}=${CAPTURE_PACKAGE_DIRECTORY}`,
     `${SHELL_DIRECTORY_VARS.screenshots}=${SCREENSHOT_PACKAGE_DIRECTORY}`,
     `${SHELL_DIRECTORY_VARS.timestamps}=${TIMESTAMP_PACKAGE_DIRECTORY}`,

@@ -1490,13 +1490,14 @@ export const MANIFEST_ENTRY_TYPES: ReadonlySet<string> = new Set(
 // --- Evidence package index (evidence.json) -------------------------------
 
 // The `schemaVersion` buildEvidenceZip stamps into evidence.json. v2 added the
-// `exhibits` list (#1494). Bump it whenever the index shape changes.
+// `exhibits` list (#1494), v3 `verificationMaterials.tsaRoots` (#587).
+// Bump it whenever the index shape changes.
 //
 // Defined here rather than in constants.ts so it sits beside the schema whose
 // version it names. Not an import boundary: build-verifier.mjs aliases all of
 // @shared/* into the bundle (its one rule is no electron and no src/main), and
 // @shared/verify/manifestChain.ts already reaches @shared/constants directly.
-export const EVIDENCE_INDEX_SCHEMA_VERSION = 2
+export const EVIDENCE_INDEX_SCHEMA_VERSION = 3
 
 // The first index version whose writer always sealed the package with a signed
 // `export-entry.json`, so an index at or above it with no entry beside it
@@ -1574,6 +1575,7 @@ const EvidenceExhibitSchema = z.object({
 export const EvidencePackageSchema = z.object({
   // 1: `captures` only. 2: the additive `exhibits` list below, which the
   // verifier reconciles against the chain exactly as it reconciles `captures`.
+  // 3: `verificationMaterials.tsaRoots`.
   schemaVersion: z.number().int().positive(),
   verificationMaterials: z.object({
     manifestPath: z.string(),
@@ -1583,11 +1585,16 @@ export const EvidencePackageSchema = z.object({
     manifestHeadHash: z.string().nullable(),
     signingPublicKeyPath: z.string(),
     // Packages before #579 shipped one mixed `tsa-ca-chain.pem`; later ones ship
-    // a self-signed anchor (null when no anchor is bundled for the configured
-    // TSA) and the deduped chain-building material separately.
+    // a self-signed anchor (null when `tsa-root.pem` is not enclosed) and the deduped
+    // chain-building material separately.
     tsaCaChainPath: z.string().optional(),
     tsaRootPath: z.string().nullable().optional(),
     tsaRootSha256: z.string().nullable().optional(),
+    // Every enclosed root (#587). It informs only: a verifier takes the file names
+    // and the fingerprints from its own list (`KNOWN_TSA_SERVICES`).
+    tsaRoots: z
+      .array(z.object({ service: z.string(), path: z.string(), sha256: z.string() }))
+      .optional(),
     tsaIntermediatesPath: z.string().optional()
   }),
   captures: z.array(EvidenceCaptureSchema),

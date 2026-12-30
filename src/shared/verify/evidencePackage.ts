@@ -1,4 +1,4 @@
-import { createHash } from 'crypto'
+import { createHash, X509Certificate } from 'crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import {
@@ -12,6 +12,7 @@ import {
 import type { ManifestEntry } from '@shared/schemas'
 import { timeLimitStatement } from '@shared/trustedTimeDisclosure'
 import { parseTimestampToken } from '@shared/verify/timestampToken'
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
 import { entryTimeLimitsFromEntries } from '@shared/verify/entryTimeLimits'
 import { receiptStampsFromEntries, stampFor } from '@shared/verify/trustedTime'
@@ -432,6 +433,20 @@ function describeExclusion(exclusion: SharedCaseExclusion): string {
   const owner = sourceCaseId === undefined ? 'the Owner' : `the Owner of Case ${sourceCaseId}`
   const why = reason === undefined ? '' : ` — ${reason}`
   return `excluded by ${operatorName} (${owner}) at ${timestamp}, index ${index} (author ${authorInstallationId})${why}`
+}
+
+/** Why the file at `path` is not the one certificate with this fingerprint. */
+function rootFault(path: string, expectedSha256: string): string | undefined {
+  try {
+    const pem = readFileSync(path, 'utf-8')
+    // `openssl` trusts every certificate of a `-CAfile`, and the class below reads
+    // only the first.
+    if (pem.split('-----BEGIN ').length > 2) return 'it holds more than one certificate'
+    const { fingerprint256 } = new X509Certificate(pem)
+    return fingerprint256 === expectedSha256 ? undefined : `its SHA-256 is ${fingerprint256}`
+  } catch {
+    return 'it could not be read as a certificate'
+  }
 }
 
 /**
@@ -1312,6 +1327,22 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
         )
       }
     }
+  }
+
+  // §7.3e enclosed roots (#587). A root is trusted for its fingerprint and never
+  // for its file name, so each known file that is present must be the one
+  // certificate this build knows, whether or not the index lists it. A pattern or
+  // a path out of the index would let the package choose what is checked. A sound
+  // root gets no row: a pass here would read as a token checked against it.
+  for (const { name, rootFile, rootSha256 } of KNOWN_TSA_SERVICES) {
+    if (!existsSync(join(dir, rootFile))) continue
+    const fault = rootFault(join(dir, rootFile), rootSha256)
+    if (!fault) continue
+    add(
+      `timestamp root ${rootFile}`,
+      'fail',
+      `${rootFile} is not the root of ${name} that Birdbrain encloses: ${fault}`
+    )
   }
 
   // What evidence.json's `exhibits[].derivedFiles` must list, built from the

@@ -24,7 +24,21 @@ export interface LocalTsa {
   rootPem: string
   /** Issues a bare DER TimeStampToken over a hex imprint, SHA-256 unless `digest` says otherwise. */
   issueToken(imprintHex: string, digest?: 'sha256' | 'sha512'): Buffer
+  /**
+   * Signs a TSTInfo of the caller's own with `openssl cms`, for a time or a `tsa` name
+   * `openssl ts` would not write. `extra` goes to `openssl cms -sign`, such as `-keyid`.
+   */
+  signContent(tstInfo: Buffer, extra?: string[]): Buffer
   dispose(): void
+}
+
+export interface LocalTsaOptions {
+  /** Subject of the certificate that signs, in the form `openssl req -subj` takes. */
+  subject?: string
+  /** Subject of the root, which is the issuer of that certificate. */
+  issuer?: string
+  /** The ASN.1 string type of both names, as `string_mask` in an openssl config. */
+  stringMask?: string
 }
 
 const LEAF_EXT = [
@@ -37,15 +51,28 @@ const LEAF_EXT = [
   'authorityKeyIdentifier=keyid,issuer'
 ].join('\n')
 
-export function createLocalTsa(): LocalTsa {
+export function createLocalTsa({
+  subject = '/CN=Birdbrain Test Timestamp Responder/O=Birdbrain Test',
+  issuer = '/CN=Birdbrain Test TSA Root/O=Birdbrain Test',
+  stringMask
+}: LocalTsaOptions = {}): LocalTsa {
   const dir = mkdtempSync(join(tmpdir(), 'bb-local-tsa-'))
   const path = (name: string): string => join(dir, name)
   const openssl = (args: string[]): void => {
     execFileSync('openssl', args, { cwd: dir, stdio: 'pipe' })
   }
+  const request: string[] = []
+  if (stringMask !== undefined) {
+    writeFileSync(
+      path('req.cnf'),
+      `[ req ]\nstring_mask = ${stringMask}\ndistinguished_name = dn\n[ dn ]\n`
+    )
+    request.push('-config', path('req.cnf'))
+  }
 
   openssl([
     'req',
+    ...request,
     '-x509',
     '-newkey',
     'rsa:2048',
@@ -57,7 +84,7 @@ export function createLocalTsa(): LocalTsa {
     '-days',
     '3650',
     '-subj',
-    '/CN=Birdbrain Test TSA Root/O=Birdbrain Test',
+    issuer,
     '-addext',
     'basicConstraints=critical,CA:TRUE',
     '-addext',
@@ -65,6 +92,7 @@ export function createLocalTsa(): LocalTsa {
   ])
   openssl([
     'req',
+    ...request,
     '-new',
     '-newkey',
     'rsa:2048',
@@ -74,7 +102,7 @@ export function createLocalTsa(): LocalTsa {
     '-out',
     path('tsa.csr'),
     '-subj',
-    '/CN=Birdbrain Test Timestamp Responder/O=Birdbrain Test'
+    subject
   ])
   writeFileSync(path('leaf.ext'), `${LEAF_EXT}\n`)
   openssl([
@@ -154,6 +182,35 @@ export function createLocalTsa(): LocalTsa {
       ])
       openssl(['ts', '-reply', '-in', path('resp.tsr'), '-token_out', '-out', path('token.der')])
       return readFileSync(path('token.der'))
+    },
+    signContent(tstInfo: Buffer, extra: string[] = []): Buffer {
+      writeFileSync(path('tstinfo.der'), tstInfo)
+      openssl([
+        'cms',
+        '-sign',
+        '-binary',
+        '-nodetach',
+        '-nosmimecap',
+        '-cades',
+        '-md',
+        'sha256',
+        '-econtent_type',
+        'id-smime-ct-TSTInfo',
+        '-in',
+        path('tstinfo.der'),
+        '-signer',
+        path('tsa.pem'),
+        '-inkey',
+        path('tsa.key'),
+        '-certfile',
+        path('root.pem'),
+        ...extra,
+        '-outform',
+        'DER',
+        '-out',
+        path('signed.der')
+      ])
+      return readFileSync(path('signed.der'))
     },
     dispose(): void {
       rmSync(dir, { recursive: true, force: true })

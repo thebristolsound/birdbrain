@@ -16,7 +16,7 @@ Paths in this document are repository-root relative.
 ```
 src/main/services/           # Main-process services: captureServer, captureStore, storage, export, pdfExport,
                              #   settings, manifest, captureLifecycle, captureRow, selectorLifecycle, recapture,
-                             #   annotations, caseArchive, zip/zipRead, timestamp/trustedTime/tsaTrust,
+                             #   annotations, caseArchive, zip/zipRead, timestamp/trustedTime,
                              #   signingKey, certification, waybackMachine, diagnostics, updater, deepLink,
                              #   noteAnchorResolver, logSafe
 src/main/services/db/        # Data access layer — see "Database" below (core, migrations, per-domain repos, dbAdmin)

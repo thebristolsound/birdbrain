@@ -286,11 +286,11 @@ Do this on one of the section 3 platforms, using that platform's captures.
       `birdbrain-verify <package-dir>` against it. It reports PASS.
 - [ ] The unzipped package contains `manifest.jsonl`, `evidence.json`, `report.html`,
       `certification.html`, `signing-public-key.pem`, `VERIFY.md` and
-      `tsa-intermediates.pem`. It also contains `tsa-root.pem` **when a trust anchor is
-      bundled for the configured authority** — the default DigiCert TSA has one; another
-      authority does not, and then the absence is correct. Record which case this build is
-      in rather than ticking past it: without a bundled root, the tokens can be checked for
-      internal consistency but not for authenticity until the runner supplies an anchor
+      `tsa-intermediates.pem`. It also contains one root for each known service **that a
+      token in its chains names**, whatever authority is set: `tsa-root.pem` for DigiCert and
+      `tsa-root-freetsa.pem` for FreeTSA. A Case with no token has neither, and that absence
+      is correct. Record which case this build is in rather than ticking past it: a token of
+      any other service is not fully checked until the runner supplies that service's root,
       obtained independently. (#579 split the single `tsa-ca-chain.pem` this step used to
       name; a package has not carried that file since.)
 

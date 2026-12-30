@@ -583,8 +583,18 @@ parse_der() { # output file, asn1parse arguments
 }
 token_imprint() { # token file, scratch file
   parse_der "$2" -in "$1" || return 1
-  octets=$(grep -m1 "OCTET STRING" "$2") || return 1
-  offset=${octets%%:*}
+  # The signed content is the four lines in a row that these patterns name.
+  place=0; offset=
+  while IFS= read -r row; do
+    case "$place$row" in
+    *:d=3\ *cons:\ SEQUENCE*) place=1 ;;
+    1*:d=4\ *OBJECT*:id-smime-ct-TSTInfo) place=2 ;;
+    2*:d=4\ *cons:\ cont\ \[\ 0\ \]*) place=3 ;;
+    3*:d=5\ *prim:\ OCTET\ STRING*) offset=${row%%:*}; break ;;
+    *) place=0 ;;
+    esac
+  done <"$2"
+  [ -n "$offset" ] || return 1
   parse_der "$2" -in "$1" -strparse "${offset##* }" || return 1
   octets=$(grep -m1 "OCTET STRING" "$2") || return 1
   octets=${octets#*:*:}
@@ -645,12 +655,15 @@ openssl ts -verify -digest <contentHash> -in timestamps/<token>.tst -token_in \
   -CAfile tsa-root.pem -untrusted tsa-intermediates.pem
 ```
 
-If `tsa-root.pem` is absent, the package encloses no anchor. Birdbrain encloses
-one only when its default authority is the one set at export. If `evidence.json`
-still lists the file, it is missing from this copy, and step 1 of `VERIFY.md`
-fails. Either way, obtain the root of the authority that signed the token yourself
-and pass it as `-CAfile`; step 6c of `VERIFY.md` shows how to read which authority
-that is. Until you do, this check is incomplete, not failed. Never use
+If `tsa-root.pem` is absent, the package encloses no anchor. These versions
+enclosed one only when the default authority was the one set at export. If
+`evidence.json` still lists the file, it is missing from this copy, and step 1 of
+`VERIFY.md` fails. Either way, obtain the root of the authority that signed the
+token yourself and pass it as `-CAfile`; step 6c of `VERIFY.md` shows how to read
+which authority that is. Until you do, this check is incomplete, not failed. A
+token that names another service than the one the enclosed root belongs to is also
+not fully checked, whatever OpenSSL prints for the enclosed root, until you have
+that service's own root. Never use
 `tsa-intermediates.pem` as `-CAfile`: those certificates came out of the tokens
 you are checking, so they prove nothing.
 

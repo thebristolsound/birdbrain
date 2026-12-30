@@ -12,6 +12,8 @@ export { verifyEntrySignature } from '@shared/verify/signature'
 export {
   parseTimestampToken,
   extractTimestampTokenCertificatesPem,
+  listedServiceOf,
+  listedServicesIn,
   SHA256_OID,
   COMMON_NAME_OID
 } from '@shared/verify/timestampToken'

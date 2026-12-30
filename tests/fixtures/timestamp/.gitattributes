@@ -2,3 +2,4 @@
 *.tsr binary
 *.tsq binary
 *.der binary
+*.bin binary

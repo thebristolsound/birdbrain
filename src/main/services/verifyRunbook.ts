@@ -8,11 +8,11 @@
 // step below is what proves TSA authenticity, so a binary PASS is NOT a
 // timestamp-authenticity claim (binary-PASS != runbook-PASS).
 
-import { DIGICERT_TRUSTED_ROOT_G4_SHA256 } from '@main/services/tsaTrust'
 import { GITHUB_RELEASES_URL } from '@shared/constants'
 import { TYPES_WITH_AN_UNSIGNED_FORM } from '@shared/manifestEntryRules'
 import { EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION } from '@shared/schemas'
 import { SHARED_CASE_ENTRY_TYPES, SHARED_CASE_SCHEMA_VERSION } from '@shared/verify'
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
   LINEAGE_DIRECTORY,
@@ -54,6 +54,19 @@ const UNSIGNED_TYPES_PROSE = [...TYPES_WITH_AN_UNSIGNED_FORM]
 const UNSIGNED_TYPE_TEST = [...TYPES_WITH_AN_UNSIGNED_FORM]
   .map((type) => `.type == "${type}"`)
   .join(' or ')
+
+// One row of the package contents per known service.
+const ROOT_FILE_ROWS = KNOWN_TSA_SERVICES.map(
+  ({ name, rootFile }) =>
+    `| \`${rootFile}\` | A copy of the self-signed root of ${name}, enclosed when a token in the ` +
+    `chains names that service. It becomes an anchor only once ${stepRef('6a')} checks its fingerprint |`
+).join('\n')
+
+const FINGERPRINT_ROWS = KNOWN_TSA_SERVICES.map(
+  ({ name, rootFile, rootSha256 }) => `| ${name} | \`${rootFile}\` | \`${rootSha256}\` |`
+).join('\n')
+
+const ROOT_FILE_NAMES = KNOWN_TSA_SERVICES.map(({ rootFile }) => rootFile).join(' ')
 
 function runbookHeading(number: VerifyStepNumber): string {
   return `## Step ${number} — ${verifyStep(number).runbookTitle}`
@@ -135,8 +148,9 @@ sh ${ROOT.verifyScript}
 It prints its verdict, then a line per check, then the verdict in full, and exits
 non-zero naming the step that failed — 2 if it could not start, for example
 because a tool it needs or \`${ROOT.manifest}\` is missing, and 3 (\`INCOMPLETE\`) if a
-check could not be run at all, which this package can cause by enclosing no root
-of a timestamp authority, by listing a file whose path the script cannot hash as
+check could not be run at all, which this package can cause by holding a token
+that ${stepRef(6)} requires and that names no service whose root is enclosed (a forged
+timestamp gives this same result, so do not rely on its time), by listing a file whose path the script cannot hash as
 Birdbrain does, though another check can fail on such a path (see **The Package
 Hash** below), or, in a Shared Case package, by carrying a member chain with an
 entry from a newer schema than the script reads.
@@ -499,7 +513,7 @@ internal consistency*, **not** timestamp authenticity — this runbook's
 | \`${ROOT.manifest}\` | The Manifest: hash-linked entries, each signed except those older than per-entry signing (root of trust) |
 | \`${ROOT.signingPublicKey}\` | RSA public key for the per-entry signatures, except those of entries before an \`import\` entry, which verify under the key the first \`import\` after them carries (see ${stepRef(2)}) |
 | \`${ROOT.verifyScript}\` | The steps below as a runnable script (see above) |
-| \`${ROOT.tsaRoot}\` | A copy of the authority's self-signed root. It becomes the anchor for ${stepRef(6)} only once ${stepRef('6a')} checks its fingerprint against a source outside this package (enclosed only when Birdbrain's default authority was the one set at export) |
+${ROOT_FILE_ROWS}
 | \`${ROOT.tsaIntermediates}\` | Responder + intermediate certs lifted from the tokens (chain-building only, never trusted on their own) |
 | \`${capturePagePath('{captureId}')}\` | Captured content (hashed as \`contentHash\`) |
 | \`${screenshotPath('{sha256}')}\` | Captured screenshot (hashed as \`screenshotHash\`) |
@@ -750,28 +764,47 @@ ${runbookHeading(6)}
 not the authority's signature. Verify each RFC 3161 token's CMS signature up to
 an independently trusted root.
 
-**6a. Confirm the trust anchor before using it.** \`${ROOT.tsaRoot}\` is a
-convenience copy shipped inside the package; anyone who can rewrite the package
-can swap it. It becomes an anchor only once you have checked its fingerprint
-against a source outside the package — the authority's published value, or the
-same root already in your operating system's trust store. For Birdbrain's default
-authority the root is DigiCert Trusted Root G4, published fingerprint:
+**6a. Confirm each root before using it.** A package holds a root for each
+service that Birdbrain knows and a token in its chains names. Each file is a
+convenience copy; anyone who can rewrite the package can swap it. It becomes an
+anchor only once you have checked its fingerprint against a source outside the
+package: the service's published value, or the same root already in your operating
+system's trust store.
 
-\`\`\`
-SHA-256 ${DIGICERT_TRUSTED_ROOT_G4_SHA256}
-\`\`\`
+| Service | File | SHA-256 fingerprint of the root |
+|---|---|---|
+${FINGERPRINT_ROWS}
+
+This table came with the package too, so compare its values as well. The block
+prints the fingerprint of the first certificate in each file. Every tool that reads
+the file as \`-CAfile\` trusts all the certificates in it, so a file that holds more
+than one is a failure, and so is another fingerprint:
 
 \`\`\`sh
-openssl x509 -in ${ROOT.tsaRoot} -noout -subject -issuer -fingerprint -sha256
+tmp=$(mktemp -d)
+failed=0
+for root in ${ROOT_FILE_NAMES}; do
+  [ -e "$root" ] || continue
+  count=$(grep -c -e '-----BEGIN ' "$root") || :
+  if [ "$count" != 1 ]; then
+    echo "ROOT FAIL: $root holds $count certificates, not one"; failed=1
+  elif openssl x509 -in "$root" -out "$tmp/$root"; then
+    echo "$root"
+    openssl x509 -in "$tmp/$root" -noout -subject -issuer -fingerprint -sha256
+  else
+    echo "ROOT FAIL: $root could not be read as a certificate"; failed=1
+  fi
+done
+rm -rf "$tmp"
+[ "$failed" = 0 ]
 # subject and issuer must be identical (self-signed); fingerprint must match above
 \`\`\`
 
-If \`${ROOT.tsaRoot}\` is absent, this package encloses no anchor. Birdbrain encloses
-one only when its default authority is the one set at export. If
-\`${ROOT.evidenceIndex}\` still lists the file, it is missing from this copy, and ${stepRef(1)}
-fails. Either way, obtain the root of the authority that signed the token yourself
-and use it as \`-CAfile\` below; ${stepRef('6c')} shows how to read which authority that
-is. Never use \`${ROOT.tsaIntermediates}\` as \`-CAfile\` — those certificates came
+Birdbrain's tools can check timestamps of the services in this table. A service
+listed here did not necessarily sign a token in this package. When a file is
+absent, no token in the chains names that service, or the file is missing from this
+copy; ${stepRef(1)} fails if \`${ROOT.evidenceIndex}\` still lists it. Never use
+\`${ROOT.tsaIntermediates}\` as \`-CAfile\` — those certificates came
 out of the tokens being checked, so trusting them proves nothing.
 
 **6b. Verify each token.** Take the list from the signed manifest, not from
@@ -867,10 +900,29 @@ The \`.tst\` files are bare RFC 3161 tokens, each a \`TimeStampToken\`, not full
 \`TimeStampResp\` structures, so \`-token_in\` is required — without it OpenSSL
 reports an ASN.1 error, not a verdict.
 
+The block below checks one such file. It reads which service the token names, takes
+the enclosed root of that service, compares it with the fingerprint ${stepRef('6a')}
+prints, and runs \`openssl ts -verify\`. It needs OpenSSL 1.1.1 or later, or LibreSSL
+3.6 or later. macOS can ship an older LibreSSL, under which the block can print \`NOT
+FULLY CHECKED\` for a sound token. Save it to a file outside the package and run
+\`sh <file>\` in the package directory, as above:
+
 \`\`\`sh
-openssl ts -verify -digest <contentHash> -in ${timestampTokenPath('<token>')} -token_in \\
-  -CAfile ${ROOT.tsaRoot} -untrusted ${ROOT.tsaIntermediates}
-# => "Verification: OK"
+${VERIFY_RECIPES.tokenCheck}
+# For a token that names no service of ${stepRef('6a')}: the path of a root file you keep outside
+# the package.
+own_root=
+tmp=$(mktemp -d)
+status=0
+check_token ${timestampTokenPath('<token>')} <contentHash> || status=$?
+case "$status" in
+0) echo "TOKEN OK: $token_service, $token_root" ;;
+3) echo "NOT FULLY CHECKED: $token_why" ;;
+*) echo "TOKEN FAIL: \${token_why:-the token does not verify to $token_root}" ;;
+esac
+[ -z "$root_problem" ] || { echo "ROOT FAIL: $root_problem"; status=1; }
+rm -rf "$tmp"
+(exit "$status")
 \`\`\`
 
 A token whose imprint matches the content hash but whose TSA signature is invalid
@@ -878,15 +930,25 @@ A token whose imprint matches the content hash but whose TSA signature is invali
 here. That is why this runbook's \`openssl ts -verify\` — not the binary — is the
 check that shows the authority signed the token.
 
-The enclosed \`${ROOT.tsaRoot}\` is the root of the authority that was set in Birdbrain
-at export. A Case can also hold tokens from another authority, from an import,
-from another member of a Shared Case, or from before the setting changed. Such a
-token does not chain to the enclosed root, so this command does not verify it, and
-\`${ROOT.verifyScript}\` prints \`FAIL\` for it when this step requires the token, even
-when nobody altered the package. Read the authority from the token as ${stepRef('6c')}
-shows, obtain that authority's own root, check it as in ${stepRef('6a')}, and run the
-command again with that root as \`-CAfile\`. Until the token verifies to a root you
-checked, the failure stands: a forged token gives the same result.
+A token whose signer is named by a key identifier, and not by issuer and serial
+number, is one that \`openssl ts\` cannot check against any root. The block still
+reads its names. It prints \`NOT FULLY CHECKED\` when they name no service of
+${stepRef('6a')}, and \`TOKEN FAIL\` when they name one.
+
+**Three results.** A token that verifies to the enclosed root of the service it
+names passes. A token that names a service whose root is enclosed, and does not
+verify to it, fails, and so does a token whose own signature does not hold. A token
+that names any other service is not fully checked. That is no pass and no sign of
+tampering. The name is the token's own statement: a forged token can name a service
+this package has no root for, and so get this result instead of a failure. To settle
+it, obtain that service's root, set \`own_root\` to it and run the block again. A root
+shows only that this service signed. Use it only if you have a reason outside this
+package to trust the service, and never take the root or its address from the
+package. The block exits 1 on a failure and 3 when the token is not fully checked.
+
+A token that names a service of ${stepRef('6a')} whose file is missing or is not that root
+is not fully checked either. The file is a failure of its own, because Birdbrain
+encloses it with such a token, and the block prints \`ROOT FAIL\` for it.
 
 A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
 with \`subject\` set to \`entry\` that name a \`merge\` entry, which the binary
@@ -914,11 +976,17 @@ earlier entry of the chain it sits in, so look that entry up in the same file,
 for \`${ROOT.manifest}\` and for every member and lineage chain alike:
 
 \`\`\`sh
+${VERIFY_RECIPES.tokenCheck}
+# For a token that names no service of ${stepRef('6a')}: the path of a root file you keep outside
+# the package.
+own_root=
+tmp=$(mktemp -d)
 receipt=$(mktemp)
 chains=$(mktemp)
 list=$(mktemp)
 owners=$(mktemp)
 failed=0
+unchecked=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
 # find lists the chains, because some shells stop at a file pattern that matches nothing.
 { echo ${ROOT.manifest} &&
@@ -957,14 +1025,15 @@ while IFS= read -r chain; do
     merge*) kind=receipt failure='RECEIPT FAIL' ;;
     *) kind='chain anchor' failure='CHAIN ANCHOR FAIL' ;;
     esac
-    printf '%s' "$r" | jq -r '.tsaToken' | openssl base64 -d -A >"$receipt"
-    if openssl ts -verify -digest "$hash" -in "$receipt" -token_in \\
-      -CAfile ${ROOT.tsaRoot} -untrusted ${ROOT.tsaIntermediates} >/dev/null 2>&1; then
-      echo "$kind OK: $named of $chain"
-    else
-      echo "$failure: $named of $chain"
-      failed=1
-    fi
+    printf '%s' "$r" | jq -r '.tsaToken' | openssl base64 -d -A >"$receipt" || : >"$receipt"
+    result=0
+    check_token "$receipt" "$hash" || result=$?
+    case "$result" in
+    0) echo "$kind OK: $named of $chain, $token_service, $token_root" ;;
+    3) echo "NOT FULLY CHECKED: $named of $chain, entry $at: $token_why"; unchecked=1 ;;
+    *) echo "$failure: $named of $chain\${token_why:+, $token_why}"; failed=1 ;;
+    esac
+    [ -z "$root_problem" ] || { echo "ROOT FAIL: $root_problem"; failed=1; }
   done <"$list"
 done <"$chains"
 # The chain that holds the roster: ${ROOT.manifest}, unless its entries since its last import
@@ -1043,27 +1112,30 @@ while IFS= read -r owner; do
   fi
 done <"$owners"
 rm -f "$receipt" "$chains" "$list" "$owners"
-[ "$failed" = 0 ]
+rm -rf "$tmp"
+if [ "$failed" = 1 ]; then status=1; elif [ "$unchecked" = 1 ]; then status=3; else status=0; fi
+(exit "$status")
 \`\`\`
 
-The block exits non-zero on any \`RECEIPT FAIL\`, \`CHAIN ANCHOR FAIL\`,
-\`STAMP NAMES NO ENTRY\` or \`STAMP HAS NO TOKEN\`, in any chain it reads. It also
-exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on
+The block exits 1 on any \`RECEIPT FAIL\`, \`CHAIN ANCHOR FAIL\`, \`ROOT FAIL\`,
+\`STAMP NAMES NO ENTRY\` or \`STAMP HAS NO TOKEN\`, in any chain it reads. It exits 3
+when nothing failed and it printed \`NOT FULLY CHECKED\`. It also
+exits 1 on \`CHAIN UNREADABLE\`, for a chain \`jq\` fails on, and on
 \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or holds no JSON
 object.
 
-A token from another authority does not chain to the enclosed root here either:
-the block prints \`RECEIPT FAIL\` or \`CHAIN ANCHOR FAIL\` for it, even when nobody
-altered the package. It prints the same for each token it reads when
-\`${ROOT.tsaRoot}\` is absent. To check such a token by hand, take it from its chain with
-\`jq -r 'select(.type == "timestamp" and .subject == "entry" and .captureContentHash == "<entryHash>") | .tsaToken' <chain>\`,
-where \`<entryHash>\` is that of the entry the printed line names. Decode it with
-\`openssl base64 -d -A\` into a file outside the package, and use that file as the
-token in ${stepRef('6c')}, which shows how to read the authority. Then obtain that
-authority's own root, check it as in ${stepRef('6a')}, and run the \`openssl ts -verify\`
-command of ${stepRef('6b')} over \`<entryHash>\` with that root as \`-CAfile\`. Until the token
-verifies to a root you checked, the failure stands: a forged token gives the same
-result.
+The three results above hold here as well. For a token that names no service of
+${stepRef('6a')} the block prints \`NOT FULLY CHECKED\`, even when nobody altered the
+package, and a forged token can give that same result. To settle it, set \`own_root\`
+as above and run the block again. That one root is tried for every such token, so with
+tokens of two services run the block once for each: a token of the other service
+then prints a failure that says nothing against it. To read all the certificates in
+such a token, take it from its chain with
+\`jq -r 'select(.type == "timestamp" and .subject == "entry" and .index == <entryIndex>) | .tsaToken' <chain>\`,
+decode it with \`openssl base64 -d -A\` into a file outside the package, and use that
+file as the token in ${stepRef('6c')}. A chain can hold several tokens over one entry, from
+one service or from several. The block checks each, and it does not compare the times
+they state.
 
 On \`CHAINS NOT LISTED\` it exits non-zero as well: \`find\` did not read the whole
 package or the list could not be written, so a chain can be missing from the
@@ -1146,11 +1218,17 @@ capture's \`captureId\`, which \`${ROOT.report}\` prints as the Capture identifi
 number of the entry named, without the \`#\`:
 
 \`\`\`sh
+${VERIFY_RECIPES.tokenCheck}
+# For a token that names no service of ${stepRef('6a')}: the path of a root file you keep outside
+# the package.
+own_root=
 capture=<captureId>
 stamp=<entryIndex>
+tmp=$(mktemp -d)
 chains=$(mktemp)
 token=$(mktemp)
 failed=0
+unchecked=0
 held=0
 # find lists the chains, because some shells stop at a file pattern that matches nothing.
 { echo ${ROOT.manifest} &&
@@ -1177,38 +1255,42 @@ while IFS= read -r chain; do
     echo "NO TOKEN BEFORE THE CAPTURE: entry $stamp of $chain holds no token, or does not come before entry $at"
     failed=1; continue
   fi
-  printf '%s' "$found" | jq -r '.stamp.tsaToken' | openssl base64 -d -A >"$token"
-  if openssl ts -verify -digest "$hash" -in "$token" -token_in \\
-    -CAfile ${ROOT.tsaRoot} -untrusted ${ROOT.tsaIntermediates} >/dev/null 2>&1; then
+  printf '%s' "$found" | jq -r '.stamp.tsaToken' | openssl base64 -d -A >"$token" || : >"$token"
+  result=0
+  check_token "$token" "$hash" || result=$?
+  if [ "$result" = 0 ]; then
     echo "TIME LIMIT OK: entry $at of $chain, for the capture, follows the token in entry $stamp"
     openssl ts -reply -in "$token" -token_in -text 2>/dev/null | grep 'Time stamp:' ||
       { echo "TIME NOT READ: entry $stamp of $chain"; failed=1; }
+  elif [ "$result" = 3 ]; then
+    echo "TIME LIMIT NOT FULLY CHECKED: entry $stamp of $chain: $token_why"; unchecked=1
   else
-    echo "TIME LIMIT FAIL: the token in entry $stamp of $chain does not verify"; failed=1
+    echo "TIME LIMIT FAIL: the token in entry $stamp of $chain does not verify\${token_why:+: $token_why}"
+    failed=1
   fi
+  [ -z "$root_problem" ] || { echo "ROOT FAIL: $root_problem"; failed=1; }
 done <"$chains"
 if [ "$held" = 0 ]; then
   echo "NO CHAIN HOLDS CAPTURE: $capture"; failed=1
 fi
 rm -f "$chains" "$token"
-[ "$failed" = 0 ]
+rm -rf "$tmp"
+if [ "$failed" = 1 ]; then status=1; elif [ "$unchecked" = 1 ]; then status=3; else status=0; fi
+(exit "$status")
 \`\`\`
 
 On \`TIME LIMIT OK\` the block also prints the time in the token: compare it with
-the time the document states. It exits non-zero on every other line it prints in
-capitals.
+the time the document states. It exits 3 when nothing failed and it printed \`TIME
+LIMIT NOT FULLY CHECKED\`, and 1 on every other line it prints in capitals.
 
-A token from another authority does not chain to the enclosed root here either:
-the block prints \`TIME LIMIT FAIL\` for it, even when nobody altered the package.
-It prints the same for every token when \`${ROOT.tsaRoot}\` is absent. To check such
-a token by hand, take it from its chain with
+The three results of ${stepRef('6b')} hold here as well. A token that names no service of
+${stepRef('6a')} is not fully checked, the block prints no time for it, and a forged token
+can give that same result, so do not rely on the limit. To settle it, set \`own_root\`
+as in ${stepRef('6b')} and run the block again. To read all the certificates in such a
+token, take it from its chain with
 \`jq -r 'select(.type == "timestamp" and .index == <entryIndex>) | .tsaToken' <chain>\`,
-where \`<entryIndex>\` and \`<chain>\` are the entry and the chain the printed line
-names. Decode it with \`openssl base64 -d -A\` into a file outside the package, and use
-that file as the token in ${stepRef('6c')}, which shows how to read the authority. Then
-obtain that authority's own root, check it as in ${stepRef('6a')}, and run the block above
-again with that root as \`-CAfile\`. Until the token verifies to a root you checked,
-the failure stands: a forged token gives the same result.
+decode it with \`openssl base64 -d -A\` into a file outside the package, and use that
+file as the token in ${stepRef('6c')}.
 
 A limit dates the entry, not the capture. It does not show when the page loaded,
 and it does not show how long after that time the entry was signed. The token can

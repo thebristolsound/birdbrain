@@ -66,6 +66,7 @@ import { HAS_JQ } from '../../helpers/jq'
 import { companionRequest } from '../../helpers/companionAdmission'
 import { LAUNCHED_INVENTORY } from '../../helpers/launchedBrowser'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
+import { disposeStandIns, standInServices } from '../../helpers/standInServices'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
 import {
@@ -84,18 +85,12 @@ vi.setConfig({ testTimeout: 60_000 })
 // certification must say which key signed which entries. Both verifiers run
 // for real here, on packages the real export path built from a real import.
 
-const localRoot = vi.hoisted(() => ({ pem: '' }))
-
-vi.mock('@main/services/tsaTrust', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@main/services/tsaTrust')>()
-  return {
-    ...actual,
-    getTsaTrustBundle: (tsaUrl: string) =>
-      localRoot.pem === ''
-        ? actual.getTsaTrustBundle(tsaUrl)
-        : { pem: localRoot.pem, bundled: true }
-  }
+vi.mock('@shared/verify/tsaServices', async (importOriginal) => {
+  const { withStandInRoots } = await import('../../helpers/standInServices')
+  return withStandInRoots(await importOriginal())
 })
+
+afterAll(disposeStandIns)
 
 vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/tlsCertChain')>()
@@ -199,19 +194,13 @@ const IMPORTED_SIGNATURE_STEP =
   `it, not who any of them was. ${KEY_COMPARISON}`
 
 describe('an Evidence Package exported from an imported Case (#1657)', () => {
-  let tsa: LocalTsa | null = null
+  let tsa: ReturnType<typeof standInServices>['digicert'] | null = null
   let tempDir = ''
   let lifecycle: CaptureLifecycle
 
   beforeAll(() => {
     if (!RUNS) return
-    tsa = createLocalTsa()
-    localRoot.pem = tsa.rootPem
-  })
-
-  afterAll(() => {
-    tsa?.dispose()
-    localRoot.pem = ''
+    tsa = standInServices().digicert
   })
 
   // One installation: its own key, id, database and Case store, the way two

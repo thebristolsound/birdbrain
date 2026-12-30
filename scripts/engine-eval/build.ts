@@ -251,7 +251,12 @@ function readPages(
     const mhtml = store.readArtifact(caseId, exhibitId, 'mhtml')
     const text = store.readArtifact(caseId, exhibitId, 'txt')
     if (!entry || !mhtml || !text) throw new Error(`${id} lacks its signed entry or a stored file`)
-    const { url, exhibitNumber, contentHash, textHash } = entry as unknown as PageRecord
+    const { httpStatus, ...signed } = entry as unknown as PageRecord & { httpStatus?: number }
+    const { url, exhibitNumber, contentHash, textHash } = signed
+    const served = variant.pages[id].httpStatus ?? 200
+    if (httpStatus !== served) {
+      throw new Error(`The signed entry of ${id} records status ${httpStatus}, not ${served}`)
+    }
     const spans = locateSpans(id, variant.pages[id].spans, {
       url,
       text: text.toString('utf-8'),

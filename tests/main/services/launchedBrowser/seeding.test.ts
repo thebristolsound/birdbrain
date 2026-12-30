@@ -14,6 +14,7 @@ import {
 import {
   FAKE_VERSION,
   fakeBrowser,
+  settle,
   type FakeBrowserOptions,
   type SentCommand
 } from '../../../helpers/fakeLaunchedBrowser'
@@ -291,30 +292,79 @@ describe('seedPersonaProfile', () => {
     expect(browser.methods()).not.toContain('Storage.setCookies')
   })
 
+  // The spawned process is a launcher: the browser it started runs on past Browser.close.
+  const LAUNCHED_AS_CHILD: FakeBrowserOptions = {
+    commandLine: (args) => ['--password-store=gnome-libsecret', ...args],
+    exitOnClose: false,
+    respond: ({ method }) =>
+      method === 'SystemInfo.getProcessInfo'
+        ? { result: { processInfo: [{ type: 'browser', id: 5151, cpuTime: 0 }] } }
+        : undefined
+  }
+
   it('kills the browser process itself when it does not act on Browser.close', async () => {
-    // The spawned process is a launcher: the browser it started runs on past Browser.close.
     const killed: Array<[number, string]> = []
-    const { browser, readPids, seeding } = start(
-      {
-        commandLine: (args) => ['--password-store=gnome-libsecret', ...args],
-        exitOnClose: false,
-        respond: ({ method }) =>
-          method === 'SystemInfo.getProcessInfo'
-            ? { result: { processInfo: [{ type: 'browser', id: 5151, cpuTime: 0 }] } }
-            : undefined
-      },
-      {
-        deps: {
-          timeouts: { closeMs: 20 },
-          killProcess: (pid, signal) => killed.push([pid, signal])
-        }
+    const { browser, readPids, seeding } = start(LAUNCHED_AS_CHILD, {
+      deps: {
+        timeouts: { closeMs: 20 },
+        killProcess: (pid, signal) => killed.push([pid, signal])
       }
-    )
+    })
     await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_SWITCHES_ADDED' })
     expect(browser.methods().at(-1)).toBe('Browser.close')
     expect(killed).toEqual([[5151, 'SIGKILL']])
     // Read once for the check and again just before the kill.
     expect(readPids).toEqual([5151, 5151])
+  })
+
+  it('kills that browser at once, and only once, when the run stops while it closes', async () => {
+    const controller = new AbortController()
+    const killed: Array<[number, string]> = []
+    const { browser, seeding } = start(LAUNCHED_AS_CHILD, {
+      signal: controller.signal,
+      deps: {
+        timeouts: { closeMs: 20 },
+        killProcess: (pid, signal) => killed.push([pid, signal])
+      }
+    })
+    seeding.catch(() => {})
+    await settle()
+    expect(browser.methods().at(-1)).toBe('Browser.close')
+    expect(killed).toEqual([])
+    controller.abort()
+    // Before any await, for quitting: Electron does not await before-quit.
+    expect(killed).toEqual([[5151, 'SIGKILL']])
+    await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_SEEDING_STOPPED' })
+    expect(killed).toEqual([[5151, 'SIGKILL']])
+  })
+
+  it('kills that browser without asking it to close when the run stopped during the check', async () => {
+    const controller = new AbortController()
+    const killed: Array<[number, string]> = []
+    const { browser, seeding } = start(
+      {
+        ...LAUNCHED_AS_CHILD,
+        // The kill ends the launcher only, so the browser still answers.
+        exitOnKill: false,
+        respond: (command) => {
+          if (command.method === 'SystemInfo.getProcessInfo') controller.abort()
+          return LAUNCHED_AS_CHILD.respond?.(command)
+        }
+      },
+      {
+        signal: controller.signal,
+        deps: {
+          timeouts: { closeMs: 20, killMs: 20 },
+          killProcess: (pid, signal) => {
+            killed.push([pid, signal])
+            browser.exit(null, signal)
+          }
+        }
+      }
+    )
+    await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_SEEDING_STOPPED' })
+    expect(killed).toEqual([[5151, 'SIGKILL']])
+    expect(browser.methods()).not.toContain('Browser.close')
   })
 
   it('kills a refused browser that does not close', async () => {

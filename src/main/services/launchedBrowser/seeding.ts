@@ -233,9 +233,8 @@ export async function seedPersonaProfile(
         readCommandLine
       })
       if (refusal) {
-        await closeRefused(client, exited, timeouts.closeMs, () =>
-          killRefused(refusal, args, readCommandLine, killProcess)
-        )
+        const killBrowser = (): void => killRefused(refusal, args, readCommandLine, killProcess)
+        await closeRefused(client, exited, timeouts.closeMs, killBrowser, signal)
         throw refusal
       }
     }

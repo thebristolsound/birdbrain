@@ -234,15 +234,27 @@ export function within(promise: Promise<unknown>, ms: number): Promise<boolean> 
 // kill of the spawned process leaves the browser running when that process is a launcher that
 // stayed as its parent, so `killBrowser` ends the browser process itself. Chrome for Testing 149
 // can need that when Browser.close reaches it before its first page, in pipe or port mode: it
-// answers, then runs on with no page, and ignores a second one.
+// answers, then runs on with no page, and ignores a second one. Once `signal` aborts,
+// `killBrowser` runs at once instead of after the wait: Electron does not await before-quit.
 export async function closeRefused(
   client: CdpClient,
   processExited: Promise<unknown>,
   closeMs: number,
-  killBrowser: () => void
+  killBrowser: () => void,
+  signal?: AbortSignal
 ): Promise<void> {
-  client.send('Browser.close', {}, { timeoutMs: closeMs }).catch(() => {})
-  if (!(await within(Promise.all([client.disconnected, processExited]), closeMs))) killBrowser()
+  if (signal?.aborted) {
+    killBrowser()
+    return
+  }
+  signal?.addEventListener('abort', killBrowser, { once: true })
+  try {
+    client.send('Browser.close', {}, { timeoutMs: closeMs }).catch(() => {})
+    const ended = await within(Promise.all([client.disconnected, processExited]), closeMs)
+    if (!ended && !signal?.aborted) killBrowser()
+  } finally {
+    signal?.removeEventListener('abort', killBrowser)
+  }
 }
 
 export function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
@@ -552,9 +564,10 @@ export async function launchBrowser(
 
   // Closes the browser over its switches, and returns the error to throw.
   async function refuse(refusal: Error): Promise<Error> {
-    await closeRefused(client, processExited, timeouts.closeMs, () => {
+    const killBrowser = (): void => {
       if (readCommandLine) killRefused(refusal, args, readCommandLine, killProcess)
-    })
+    }
+    await closeRefused(client, processExited, timeouts.closeMs, killBrowser, signal)
     return abandon(signal?.aborted ? cancelled() : refusal)
   }
 

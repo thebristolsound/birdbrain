@@ -554,7 +554,7 @@ describe('launchBrowser: switches Birdbrain did not set', () => {
     expect(readPids).toEqual([5151, 5151])
   })
 
-  it('kills that browser too when the launch is cancelled while it closes', async () => {
+  it('kills that browser at once, and only once, when the launch is cancelled while it closes', async () => {
     const controller = new AbortController()
     const killed: Array<[number, string]> = []
     const { browser, launching } = start({
@@ -567,7 +567,10 @@ describe('launchBrowser: switches Birdbrain did not set', () => {
     })
     await settle()
     expect(browser.methods().at(-1)).toBe('Browser.close')
+    expect(killed).toEqual([])
     controller.abort()
+    // Before any await, for quitting: Electron does not await before-quit.
+    expect(killed).toEqual([[5151, 'SIGKILL']])
     expect(codeOf(await launching.catch((err: unknown) => err))).toBe('BROWSER_LAUNCH_CANCELLED')
     expect(killed).toEqual([[5151, 'SIGKILL']])
   })

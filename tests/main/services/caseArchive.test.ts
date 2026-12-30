@@ -2513,17 +2513,27 @@ describe('caseArchive import', () => {
     expect(last.verificationResult.overallValid).toBe(false)
   })
 
-  // Most of these derive a key two or three times, at about ten seconds each under coverage.
+  // A key derivation takes ten to twenty seconds on a CI runner under coverage. The tests share what
+  // `lock` made, so that none of them derives a key more than twice.
   describe('an archive encrypted with a passphrase (#418)', { timeout: 60_000 }, () => {
     const PASSPHRASE = '  brass anchor  tidal maple '
     const HEADER_PROBLEM = 'The passphrase is wrong, or the file is damaged.'
     const CONTENTS_PROBLEM = 'The passphrase is right, but the file is damaged.'
     let lockedPath: string
+    const made: Partial<Record<'whole' | 'tampered', { plain: Buffer; locked: Buffer }>> = {}
 
-    // Named as an ordinary archive on purpose: only the first bytes say what a file is.
-    const lock = async (): Promise<void> => {
+    // Writes a locked archive, and the archive inside it at `archivePath`. Each kind is locked once,
+    // for the first test that asks. Named as an ordinary archive on purpose: only the first bytes
+    // say what a file is.
+    const lock = async (kind: 'whole' | 'tampered' = 'whole'): Promise<void> => {
+      if (!made[kind]) {
+        if (kind === 'tampered') tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
+        const plain = readFileSync(archivePath)
+        made[kind] = { plain, locked: await encryptArchive(plain, PASSPHRASE) }
+      }
       lockedPath = join(tempDir, 'locked.birdbrain')
-      writeFileSync(lockedPath, await encryptArchive(readFileSync(archivePath), PASSPHRASE))
+      writeFileSync(lockedPath, made[kind].locked)
+      writeFileSync(archivePath, made[kind].plain)
     }
     const flipLastByte = (path: string): void => {
       const bytes = readFileSync(path)
@@ -2562,26 +2572,25 @@ describe('caseArchive import', () => {
       })
     })
 
-    it.each([
+    describe.each([
       ['a wrong passphrase', PASSPHRASE.trim(), false, 'passphrase-or-header', HEADER_PROBLEM],
       ['its last byte changed', PASSPHRASE, true, 'contents', CONTENTS_PROBLEM]
-    ])(
-      'imports nothing with %s, tamper override or not',
-      async (_, passphrase, damaged, problem, message) => {
+    ])('with %s', (_, passphrase, damaged, problem, message) => {
+      it.each([
+        ['inspects nothing', () => inspectEncryptedCaseArchive(lockedPath, passphrase)],
+        [
+          'imports nothing, even with the tamper override',
+          () => importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
+        ]
+      ])('%s', async (_what, attempt) => {
         await lock()
         if (damaged) flipLastByte(lockedPath)
         const before = { dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }
 
-        await expect(inspectEncryptedCaseArchive(lockedPath, passphrase)).rejects.toMatchObject({
-          problem,
-          message
-        })
-        await expect(
-          importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
-        ).rejects.toMatchObject({ problem, message })
+        await expect(attempt()).rejects.toMatchObject({ problem, message })
         expect({ dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }).toEqual(before)
-      }
-    )
+      })
+    })
 
     it('imports from one read and one decryption, and writes no decrypted copy', async () => {
       await lock()
@@ -2637,12 +2646,15 @@ describe('caseArchive import', () => {
       expect(steps.join()).not.toContain(PASSPHRASE.trim())
     })
 
-    it('blocks a tampered archive inside it unless overridden, and records the override', async () => {
-      tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
-      await lock()
+    it('blocks a tampered archive inside it', async () => {
+      await lock('tampered')
       await expect(importCaseArchive(lockedPath, { passphrase: PASSPHRASE })).rejects.toThrow(
         /failed verification/i
       )
+    })
+
+    it('imports a tampered archive inside it when overridden, and records the override', async () => {
+      await lock('tampered')
       const { newCaseId } = await importCaseArchive(lockedPath, {
         passphrase: PASSPHRASE,
         overrideTamper: true

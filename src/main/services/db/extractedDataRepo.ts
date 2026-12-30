@@ -3,7 +3,7 @@ import type {
   ExtractedDataCategory,
   ExtractedDataSubcategory,
   ExtractedDataItem,
-  ExtractedDataSearchResult
+  ExtractedDataSearch
 } from '@shared/types'
 import type { ExtractedDatum } from '@main/services/dataExtractor'
 import { getDb, type ImportCtx } from '@main/services/db/core'
@@ -115,14 +115,18 @@ function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, (ch) => `\\${ch}`)
 }
 
+export const EXTRACTED_SEARCH_LIMIT = 500
+
 export function searchExtractedData(
   caseId: string,
   query: string,
   exceptCaptureIds: readonly string[] = []
-): ExtractedDataSearchResult[] {
+): ExtractedDataSearch {
   const trimmed = query.trim()
-  if (!trimmed) return []
+  if (!trimmed) return { results: [], truncated: false }
   const excepted = JSON.stringify(exceptCaptureIds)
+  // One row past the limit tells a full list from one that was cut.
+  const readLimit = EXTRACTED_SEARCH_LIMIT + 1
 
   const db = getDb()
   const rows =
@@ -140,9 +144,9 @@ export function searchExtractedData(
              )
              GROUP BY category, subcategory, value
              ORDER BY category, subcategory, value
-             LIMIT 500`
+             LIMIT ?`
           )
-          .all(`"${trimmed.replace(/"/g, '""')}"`, caseId, excepted)
+          .all(`"${trimmed.replace(/"/g, '""')}"`, caseId, excepted, readLimit)
       : db
           .prepare(
             `SELECT category, subcategory, value,
@@ -156,11 +160,11 @@ export function searchExtractedData(
              )
              GROUP BY category, subcategory, value
              ORDER BY category, subcategory, value
-             LIMIT 500`
+             LIMIT ?`
           )
-          .all(caseId, `%${escapeLike(trimmed)}%`, `%${escapeLike(trimmed)}%`, excepted)
+          .all(caseId, `%${escapeLike(trimmed)}%`, `%${escapeLike(trimmed)}%`, excepted, readLimit)
 
-  return (
+  const results = (
     rows as Array<{
       category: string
       subcategory: string
@@ -168,13 +172,16 @@ export function searchExtractedData(
       page_count: number
       source_urls: string | null
     }>
-  ).map((r) => ({
-    value: r.value,
-    category: r.category,
-    subcategory: r.subcategory,
-    pageCount: r.page_count,
-    sourceUrls: r.source_urls ? Array.from(new Set(r.source_urls.split('\n'))).sort() : []
-  }))
+  )
+    .slice(0, EXTRACTED_SEARCH_LIMIT)
+    .map((r) => ({
+      value: r.value,
+      category: r.category,
+      subcategory: r.subcategory,
+      pageCount: r.page_count,
+      sourceUrls: r.source_urls ? Array.from(new Set(r.source_urls.split('\n'))).sort() : []
+    }))
+  return { results, truncated: rows.length > EXTRACTED_SEARCH_LIMIT }
 }
 
 export function getExtractedDataCountForCase(

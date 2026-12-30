@@ -49,7 +49,7 @@ export function IndicatorsView({
   // Each result stays undefined until it is read, so the empty text shows only for a
   // read that returned no rows (#683).
   const searchRead = useQuery(extractedDataSearchQueryOptions(caseId, debouncedQuery))
-  const searchResults = searchRead.data
+  const searchResults = searchRead.data?.results
   const searchFailure = failedRead(['the search results', searchRead])
 
   const isSearching = debouncedQuery.length > 0
@@ -147,7 +147,12 @@ export function IndicatorsView({
       </div>
 
       {isSearching ? (
-        <div className="min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col">
+          {searchRead.data?.truncated && (
+            <p className="shrink-0 border-b border-border px-4 py-1.5 text-[11px] text-text-muted">
+              Only the first {searchRead.data.results.length} values are listed.
+            </p>
+          )}
           {searchFailure ? (
             <ReadFailed {...searchFailure} className="h-full" />
           ) : !searchResults || (searchRead.isFetching && searchResults.length === 0) ? (
@@ -159,7 +164,7 @@ export function IndicatorsView({
               No values match “{debouncedQuery}”.
             </div>
           ) : (
-            <ScrollArea className="h-full">
+            <ScrollArea className="min-h-0 flex-1">
               {searchResults.map((r, idx) => {
                 const key = `${idx}::${r.category}::${r.subcategory}::${r.value}`
                 return (

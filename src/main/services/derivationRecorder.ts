@@ -8,7 +8,7 @@ import { caseIdResolver, rowDescriber } from '@main/services/captureLifecycle'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
 import { hasDerivation, insertDerivedFile, isRecordedPath } from '@main/services/db/derivedFileRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
-import { restoreDerivedFiles } from '@main/services/derivedFileRecovery'
+import { logUnrecovered, restoreDerivedFiles } from '@main/services/derivedFileRecovery'
 import { getInstallationId } from '@main/services/installationId'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
@@ -175,7 +175,10 @@ async function recordOne(recording: Recording, output: DerivedOutput): Promise<D
   // it names.
   if (isSigned((e) => e.parentExhibitId === exhibit.signedId && e.derivation === derivation)) {
     const row = getExhibit(exhibitId)
-    const restored = row ? restoreDerivedFiles(caseId, [row], store).restored : []
+    const { restored, lost } = row
+      ? restoreDerivedFiles(caseId, [row], store)
+      : { restored: [], lost: [] }
+    for (const { exhibitId } of lost) logUnrecovered('warn', exhibitId)
     return restored.includes(inCase)
       ? { derivation, status: 'recorded' }
       : refuse('already-recorded')

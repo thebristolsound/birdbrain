@@ -46,6 +46,14 @@ export interface LostDerivedFile {
   path: string
 }
 
+/**
+ * Logs that the file of a signed entry was not restored. The log bridge shows a `warn` entry on
+ * screen, so a caller whose own error names the file logs it as `info`.
+ */
+export function logUnrecovered(level: 'info' | 'warn', exhibitId: string): void {
+  logger[level]('exhibits', 'exhibits.derivation_unrecovered', { exhibitId: ident(exhibitId) })
+}
+
 export interface DerivedFileRestoration {
   /** The paths in the Case whose row is back. */
   restored: string[]
@@ -56,7 +64,8 @@ export interface DerivedFileRestoration {
  * Inserts the database row of each signed Derived File that has none, as a crash between an entry
  * and its row leaves it (#2299), and answers with the paths it restored and the files it found
  * lost. Only the chain the Exhibit's author signed says what was derived from it, and only a file
- * with the signed hash gets a row. A reading that cannot be restored is logged and changes nothing.
+ * with the signed hash gets a row. A reading that cannot be restored changes nothing. An entry that
+ * does not bind to the Exhibit is logged here, and a lost file by the caller (`logUnrecovered`).
  * Captures are left out: the thumbnail backfill restores the row of one whose file is there, and a
  * lost thumbnail is not reported here. Signs nothing and reads no report.
  *
@@ -94,12 +103,10 @@ export function restoreDerivedFiles(
         dirname(inCase) === folder &&
         !isRecordedPath(rowPath)
       if (!ofExhibit || !holds(store.resolveAbsolute(rowPath), entry.outputHash)) {
-        if (ofExhibit && !lost.some(({ path }) => path === inCase)) {
+        if (!ofExhibit) logUnrecovered('warn', exhibit.id)
+        else if (!lost.some(({ path }) => path === inCase)) {
           lost.push({ exhibitId: exhibit.id, path: inCase })
         }
-        logger.warn('exhibits', 'exhibits.derivation_unrecovered', {
-          exhibitId: ident(exhibit.id)
-        })
         continue
       }
       insertDerivedFile({

@@ -480,6 +480,9 @@ describe('recording a committed tool report (#2299)', () => {
       const file = outputOf(id)
       change(file)
       const signed = manifest()
+      const warned = vi.spyOn(logger, 'warn').mockReturnValue('')
+      const noted = vi.spyOn(logger, 'info').mockReturnValue('')
+      const unrecovered = ['exhibits', 'exhibits.derivation_unrecovered', { exhibitId: id }]
       await expect(exportPackage()).rejects.toThrow(
         'The export stopped at "report.json" (Exhibit 1), and no file was written. A signed ' +
           `record names a file read from it, attachments/${basename(file)}, which is missing or ` +
@@ -489,10 +492,14 @@ describe('recording a committed tool report (#2299)', () => {
       )
       expect(manifest()).toBe(signed)
       expect(listDerivedFilesForCase(caseId)).toEqual([])
+      // The error says it, and a warning in the log would be a second notice (mainLogBridge.ts).
+      expect(warned).not.toHaveBeenCalled()
+      expect(noted.mock.calls).toEqual([unrecovered])
       const copy = await exportPackage({ exportClass: 'working-copy' })
       expect(packagedLists(copy)).toEqual([])
       const marker: unknown = JSON.parse(readFileSync(join(copy, 'WORKING-COPY.json'), 'utf-8'))
       expect(marker).toMatchObject({ contents: { missingDerivedFileCount: 1 } })
+      expect(warned.mock.calls).toEqual([unrecovered])
       expect(verifyEvidencePackage(await exportPackage({ captureIds: [other] })).pass).toBe(true)
     })
 

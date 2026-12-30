@@ -19,7 +19,7 @@ import {
   type ExhibitCitationResolver
 } from '@main/services/db/caseMemberRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
-import { restoreDerivedFiles } from '@main/services/derivedFileRecovery'
+import { logUnrecovered, restoreDerivedFiles } from '@main/services/derivedFileRecovery'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import * as noteRepo from '@main/services/db/noteRepo'
 import { casePins } from '@main/services/db/pinNoteRepo'
@@ -1518,6 +1518,7 @@ async function writeExport(
   const { lost } = restoreDerivedFiles(caseId, scope.fileExhibits, defaultCaptureStore, chains)
   // No row stands for a lost file, so `decidePackageContents` would not miss it, and the package
   // would lack a file its own chain requires. The marker of a Working Copy counts it.
+  for (const { exhibitId } of lost) logUnrecovered(workingCopy ? 'warn' : 'info', exhibitId)
   const [firstLost] = lost
   if (firstLost && !workingCopy) {
     const parent = scope.fileExhibits.find(({ id }) => id === firstLost.exhibitId)!

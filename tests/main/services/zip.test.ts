@@ -16,7 +16,12 @@ import {
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { RENAME_ATTEMPTS } from '@main/services/db/renameRetry'
-import { createStoredZip, writeStoredZip, type ZipEntrySource } from '@main/services/zip'
+import {
+  createStoredZip,
+  storedZipSize,
+  writeStoredZip,
+  type ZipEntrySource
+} from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import { seededBytes } from '../../helpers/seededBytes'
 
@@ -51,9 +56,9 @@ const KNOWN_ENTRIES = () => [
 
 const CHUNK = 64 * 1024
 
-// What the central directory adds for one entry named `a`, and what its local header takes.
-const CENTRAL = 46 + 1
-const LOCAL = 30 + 1
+// What an entry named `a` takes beside its bytes, in its two headers, and what the end record takes.
+const HEADERS = 30 + 1 + 46 + 1
+const END = 22
 // The largest value of a 32-bit zip field, which marks a zip64 archive.
 const MARKER_32 = 0xffffffff
 const TOO_LARGE =
@@ -277,12 +282,11 @@ describe('stored zip', () => {
     )
   })
 
-  // Each size is a total: the entries' headers, names and bytes, and the central directory.
   it.each([
     { name: 'one entry of 4 GiB', sizes: [2 ** 32] },
     {
       name: 'entries that reach the limit only together',
-      sizes: [2 ** 31, MARKER_32 - 2 ** 31 - 2 * (LOCAL + CENTRAL)]
+      sizes: [2 ** 31, MARKER_32 - 2 ** 31 - 2 * HEADERS - END]
     }
   ])('refuses $name in a plain sentence before it reads or writes a byte', ({ sizes }) => {
     const out = join(dir, 'out.zip')
@@ -302,7 +306,7 @@ describe('stored zip', () => {
   })
 
   it('goes on to write a package one byte under the size limit', () => {
-    const size = MARKER_32 - 1 - LOCAL - CENTRAL
+    const size = MARKER_32 - 1 - HEADERS - END
     // The source holds no bytes, so the write starts and then stops at its missing ones.
     expect(() =>
       writeStoredZip(join(dir, 'out.zip'), [{ name: 'a', data: unread(size, () => {}) }])
@@ -311,10 +315,15 @@ describe('stored zip', () => {
 
   it('counts a name in the bytes it is written as', () => {
     // One character and two bytes, so one byte more in each header than `a` takes.
-    const size = MARKER_32 - 1 - LOCAL - CENTRAL
+    const size = MARKER_32 - 1 - HEADERS - END
     expect(() =>
       writeStoredZip(join(dir, 'out.zip'), [{ name: 'é', data: unread(size, () => {}) }])
     ).toThrow(new Error(TOO_LARGE))
+  })
+
+  it('knows the size of a zip before it is made', () => {
+    expect(storedZipSize(KNOWN_ENTRIES())).toBe(createStoredZip(KNOWN_ENTRIES()).length)
+    expect(storedZipSize([])).toBe(createStoredZip([]).length)
   })
 
   it('refuses 65,535 entries and writes 65,534', () => {

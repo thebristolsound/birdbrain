@@ -53,6 +53,11 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
     expect((await decryptArchive(encrypted, PASSPHRASE)).equals(PLAINTEXT)).toBe(true)
   })
 
+  // The size limit of a Case Archive leaves room for this much and no more than a few mebibytes.
+  it('adds 166 bytes and 16 for each 64 KiB begun', () => {
+    expect(encrypted.length).toBe(PLAINTEXT.length + 166 + 2 * 16)
+  })
+
   it.each([
     ['another passphrase', 'brass anchor'],
     ['the same words with the outer spaces dropped', PASSPHRASE.trim()]

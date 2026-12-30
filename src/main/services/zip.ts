@@ -39,6 +39,7 @@ interface ZipSink {
 
 const LOCAL_HEADER_BYTES = 30
 const CENTRAL_HEADER_BYTES = 46
+const END_RECORD_BYTES = 22
 // The largest value of a 16-bit count and of a 32-bit size or offset. Each marks a zip64 archive,
 // which this writer does not make, so a zip has to stay below both.
 const ZIP64_COUNT = 0xffff
@@ -118,7 +119,7 @@ function endOfCentralDirectory(
   centralSize: number,
   centralOffset: number
 ): Buffer {
-  const eocd = Buffer.alloc(22)
+  const eocd = Buffer.alloc(END_RECORD_BYTES)
   eocd.writeUInt32LE(0x06054b50, 0)
   eocd.writeUInt16LE(0, 4)
   eocd.writeUInt16LE(0, 6)
@@ -141,9 +142,22 @@ function sizeOf(data: ZipEntryData): number {
   return Buffer.isBuffer(data) ? data.length : data.sizeBytes
 }
 
-// Every size and offset a header states is below this total, so a zip that passes has a field for
-// each. The advice also fits a Case Archive, which holds the whole Case: captures selected from it
-// are exported as a package instead.
+/** The size of the zip the writers below make of `entries`, found without reading a source. */
+export function storedZipSize(entries: ZipEntryInput[]): number {
+  return entries.reduce(
+    (sum, { name, data }) =>
+      sum +
+      LOCAL_HEADER_BYTES +
+      CENTRAL_HEADER_BYTES +
+      2 * Buffer.byteLength(name, 'utf-8') +
+      sizeOf(data),
+    END_RECORD_BYTES
+  )
+}
+
+// Every size and offset a header states is below the size of the whole zip, so a zip that passes
+// has a field for each. The advice also fits a Case Archive, which holds the whole Case: captures
+// selected from it are exported as a package instead.
 function refuseOversizedZip(entries: ZipEntryInput[]): void {
   const advice = 'Select fewer captures and export them instead.'
   if (entries.length >= ZIP64_COUNT) {
@@ -151,16 +165,7 @@ function refuseOversizedZip(entries: ZipEntryInput[]): void {
       `This export holds more than 65,534 files, the most one export can hold. ${advice}`
     )
   }
-  const total = entries.reduce(
-    (sum, { name, data }) =>
-      sum +
-      LOCAL_HEADER_BYTES +
-      CENTRAL_HEADER_BYTES +
-      2 * Buffer.byteLength(name, 'utf-8') +
-      sizeOf(data),
-    0
-  )
-  if (total >= ZIP64_SIZE) {
+  if (storedZipSize(entries) >= ZIP64_SIZE) {
     throw new Error(`This export is larger than 4 GB, the most one export can hold. ${advice}`)
   }
 }

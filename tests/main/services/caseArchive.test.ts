@@ -63,7 +63,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem, initSigningKey, resetSigningKey } from '@main/services/signingKey'
 import { readStoredZip } from '@main/services/zipRead'
-import { createStoredZip } from '@main/services/zip'
+import { createStoredZip, storedZipSize } from '@main/services/zip'
 import {
   collectCaseData,
   exportCaseArchive,
@@ -112,6 +112,16 @@ const artifactPath = (caseId: string, captureId: string, type: 'mhtml' | 'html' 
 vi.mock('@main/services/archiveEncryption', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/archiveEncryption')>()
   return { ...actual, decryptArchive: vi.fn(actual.decryptArchive) }
+})
+
+// The real functions, unless a test makes storedZipSize answer for a Case too large to build here.
+vi.mock('@main/services/zip', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@main/services/zip')>()
+  return {
+    ...actual,
+    createStoredZip: vi.fn(actual.createStoredZip),
+    storedZipSize: vi.fn(actual.storedZipSize)
+  }
 })
 
 // Reads the archive, mutates one entry's bytes, and rewrites the zip WITHOUT
@@ -535,6 +545,40 @@ describe('caseArchive export', () => {
     for (let i = 1; i < percents.length; i++) {
       expect(percents[i]).toBeGreaterThanOrEqual(percents[i - 1])
     }
+  })
+
+  it.each([
+    ['without a passphrase', undefined],
+    ['with a passphrase', 'brass anchor']
+  ])('refuses a Case over 2 GB before it builds the archive, %s', async (_, passphrase) => {
+    const manifestPath = join(getStorageRoot(), caseId, 'manifest.jsonl')
+    const before = readFileSync(manifestPath)
+    const out = join(tempDir, 'large.birdbrain')
+    writeFileSync(out, 'an earlier archive')
+    vi.mocked(createStoredZip).mockClear()
+    vi.mocked(storedZipSize).mockReturnValueOnce(2 ** 31 - 2 ** 22 + 1)
+
+    await expect(exportCaseArchive(caseId, out, undefined, passphrase)).rejects.toThrow(
+      new Error(
+        'This Case is too large for a Case Archive, which can hold up to 2 GB. ' +
+          'Select the captures you need and export them as an Evidence Package instead.'
+      )
+    )
+    expect(createStoredZip).not.toHaveBeenCalled()
+    expect(readFileSync(out, 'utf-8')).toBe('an earlier archive')
+    expect(readFileSync(manifestPath).equals(before)).toBe(true)
+  })
+
+  it('exports a Case at the size limit, measured with everything the archive holds', async () => {
+    const out = join(tempDir, 'at-limit.birdbrain')
+    vi.mocked(storedZipSize)
+      .mockClear()
+      .mockReturnValueOnce(2 ** 31 - 2 ** 22)
+
+    await exportCaseArchive(caseId, out)
+
+    const [[measured]] = vi.mocked(storedZipSize).mock.calls
+    expect(storedZipSize(measured)).toBe(readFileSync(out).length)
   })
 
   it('does not leave a partial archive on disk when the manifest append fails', async () => {

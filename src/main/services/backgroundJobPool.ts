@@ -1,4 +1,5 @@
 import { parse } from 'tldts'
+import type { BackgroundJobPlace } from '@shared/ipc'
 
 // The worker pool's rules (docs/specs/2026-11-09-batch-capture-throughput-design.md, "Bounded
 // parallel workers"). Kept out of index.ts, which the unit suite cannot load.
@@ -46,4 +47,30 @@ export function jobSite(url: string): string {
   const { hostname, domain, isIp } = parse(host)
   if (isIp) return hostname ?? host
   return domain ?? hostname ?? host
+}
+
+// Where each queued job waits, by job id, from the queued jobs in claim order and the addresses of
+// the running ones. It reports the claim's order and decides nothing.
+export function queuePlaces(
+  queued: ReadonlyArray<{ jobId: string; url: string }>,
+  runningUrls: readonly string[]
+): Map<string, BackgroundJobPlace> {
+  // The jobs of each busy site so far: the running ones, then each queued one as it is passed.
+  const onBusySite = new Map<string, number>()
+  for (const url of runningUrls) {
+    const site = jobSite(url)
+    onBusySite.set(site, (onBusySite.get(site) ?? 0) + 1)
+  }
+  const places = new Map<string, BackgroundJobPlace>()
+  queued.forEach(({ jobId, url }, index) => {
+    const site = jobSite(url)
+    const ahead = onBusySite.get(site)
+    if (ahead === undefined) {
+      places.set(jobId, { inLine: index + 1 })
+      return
+    }
+    onBusySite.set(site, ahead + 1)
+    places.set(jobId, { site, ahead })
+  })
+  return places
 }

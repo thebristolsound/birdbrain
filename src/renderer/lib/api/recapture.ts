@@ -1,10 +1,17 @@
-import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import {
+  queryOptions,
+  useMutation,
+  useQueryClient,
+  type Query,
+  type QueryClient
+} from '@tanstack/react-query'
 import type {
   BackgroundJobState,
+  BackgroundJobView,
   EnqueueResult,
-  HeldBatch,
   LinkedFrom,
-  RecaptureJobTarget
+  RecaptureJobTarget,
+  RecaptureRetryTarget
 } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
@@ -78,6 +85,85 @@ export function followWaitingJobs(client: QueryClient): () => void {
     if (state === 'running') return
     const jobs = changes.get(caseId) ?? new Map<string, string | null>()
     changes.set(caseId, jobs.set(jobId, WAITING.has(state) ? url : null))
+    schedule()
+  })
+  return () => {
+    clearTimeout(timer)
+    unsubscribe()
+  }
+}
+
+// Every Batch that has rows, across Cases, and one Batch's rows (#2124). Only the open status
+// popover reads them, and only while it is open does followBackgroundJobs keep them, so each
+// opening reads them again.
+export const backgroundBatchesQueryOptions = queryOptions({
+  queryKey: queryKeys.backgroundBatches,
+  queryFn: () => birdbrain.recapture.listBatches(),
+  staleTime: 0
+})
+
+export const batchJobsQueryOptions = (batchId: string) =>
+  queryOptions({
+    queryKey: queryKeys.batchJobs(batchId),
+    queryFn: () => birdbrain.recapture.listJobs({ batchId }),
+    staleTime: 0
+  })
+
+// Reads the Batches again once main's job events pause, and with them the rows of each Batch an
+// event named. A job's place is on no event, and any job that starts or ends moves it, so the rows
+// of every Batch with a queued job are read again too.
+export function followBackgroundJobs(client: QueryClient): () => void {
+  const changed = new Set<string>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  function schedule() {
+    clearTimeout(timer)
+    timer = setTimeout(apply, JOB_EVENTS_SETTLE_MS)
+  }
+
+  const isStale = ({ queryKey, state }: Query): boolean => {
+    const jobs = state.data as BackgroundJobView[] | undefined
+    return (
+      !jobs || changed.has(String(queryKey.at(-1))) || jobs.some((job) => job.state === 'queued')
+    )
+  }
+
+  function apply() {
+    const { backgroundBatches, batchJobsAll } = queryKeys
+    const stale = [
+      ...client.getQueryCache().findAll({ queryKey: backgroundBatches }),
+      ...client.getQueryCache().findAll({ queryKey: batchJobsAll, predicate: isStale })
+    ]
+    // An invalidation joins a first read already under way, which may predate these changes.
+    if (stale.some(({ state }) => state.data === undefined && state.fetchStatus === 'fetching')) {
+      schedule()
+      return
+    }
+    changed.clear()
+    for (const { queryKey } of stale) void client.invalidateQueries({ queryKey, exact: true })
+  }
+
+  // A new phase of a running job changes its row and nothing else, so it is written in place: a
+  // long Batch would otherwise be read whole for each of a render's seven phases.
+  function showPhase(job: BackgroundJobView): boolean {
+    if (job.state !== 'running' || job.phase === undefined || changed.size > 0) return false
+    const queryKey = queryKeys.batchJobs(job.batchId)
+    const state = client.getQueryState<BackgroundJobView[]>(queryKey)
+    if (!state) return true
+    if (state.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated) {
+      return false
+    }
+    const shown = state.data?.find(({ jobId }) => jobId === job.jobId)
+    if (shown?.state !== 'running' || shown.attempts !== job.attempts) return false
+    client.setQueryData<BackgroundJobView[]>(queryKey, (jobs) =>
+      jobs?.map((view) => (view === shown ? job : view))
+    )
+    return true
+  }
+
+  const unsubscribe = window.birdbrain.onRecaptureJob((job) => {
+    if (showPhase(job)) return
+    changed.add(job.batchId)
     schedule()
   })
   return () => {
@@ -172,7 +258,7 @@ export async function enqueueEventRecapture(
 export function useResumeHeldBatch() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ caseId, batchId }: HeldBatch) => {
+    mutationFn: async ({ caseId, batchId }: { caseId: string; batchId: string }) => {
       await requireContact({ caseId }, 'site')
       return birdbrain.recapture.resume({ batchId })
     },
@@ -180,21 +266,29 @@ export function useResumeHeldBatch() {
     onSuccess: ({ reason }) => {
       if (reason) notify.warn(`Resume rejected: ${reason}`)
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
-    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue }),
     meta: { action: 'resume held captures' }
   })
 }
 
-// Cancel sends nothing, so it asks no warning.
+// The mutations below stay pending until the queue is read again, so a button that waits for one
+// does not come back over a row that is out of date.
+
+// Cancel sends nothing, so it asks no warning. A job whose render has ended is past cancelling, and
+// its own row says how it ends.
 export function useCancelBackgroundJobs() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (target: RecaptureJobTarget) => birdbrain.recapture.cancel(target),
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
+    onSuccess: ({ cancelled, refused }) => {
+      if (refused === 0) return
+      notify.warn(
+        cancelled === 0
+          ? 'Cancel refused: already saving'
+          : `${cancelled} cancelled. Cancel refused for ${refused}: already saving`
+      )
     },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue }),
     meta: { action: 'cancel background captures' }
   })
 }
@@ -203,7 +297,7 @@ export function useCancelBackgroundJobs() {
 export function useRetryBackgroundJobs() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ caseId, target }: { caseId: string; target: RecaptureJobTarget }) => {
+    mutationFn: async ({ caseId, target }: { caseId: string; target: RecaptureRetryTarget }) => {
       await requireContact({ caseId }, 'site')
       return birdbrain.recapture.retry(target)
     },
@@ -211,9 +305,18 @@ export function useRetryBackgroundJobs() {
     onSuccess: ({ reason }) => {
       if (reason) notify.warn(`Retry rejected: ${reason}`)
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
-    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue }),
     meta: { action: 'retry background captures' }
+  })
+}
+
+// Dismiss deletes the rows of jobs that left no Capture, and sends nothing. Main sends no event for
+// it, so the read that follows is what takes them off the list.
+export function useDismissBackgroundJobs() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (target: RecaptureJobTarget) => birdbrain.recapture.dismiss(target),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue }),
+    meta: { action: 'dismiss background captures' }
   })
 }

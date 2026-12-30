@@ -243,6 +243,13 @@ or signed yet. The second step of #1190 is to record that reading in a signed `d
 so the rows come first, as they did for `src/packages/tool-report/**`. Neither folder matched an
 entry before these rows.
 
+On 2026-12-30 `src/packages/image-exif/**` and `src/main/services/exifReader/**` were added to the
+same table at blocking tier, in the change that creates them (#47). They read the camera, date and
+location an uploaded image states, for the Data screen's Properties tab, and nothing they return is
+stored or signed yet. The second step of #47 is to record that reading in a signed `derivation`
+entry, so the rows come first, as they did for the PDF reader. Neither folder matched an entry
+before these rows.
+
 On 2026-12-30 `src/shared/operatorStatement.ts` was added to Export, reporting, archive at blocking
 tier with #2594, in the change that creates it. It holds the statement `report.html` makes in the
 Operator's name and the line that names the Operator, which `reportHtml.ts` held until then. An edit
@@ -488,6 +495,8 @@ independent of the Operator who holds it.
 | `src/packages/tool-report/**` | blocking | Reads a Maigret or Sherlock report's bytes into records through one adapter per format, or refuses the file, and encodes a record list into the stored form the OSINT tool adapter design anchors in a signed `derivation` entry (ADR-0061). A wrong field mapping or a changed stored form is a wrong statement about what a report held (#2405). Added 2026-12-06 |
 | `src/packages/pdf-document/**` | blocking | Reads a PDF's text by page and its metadata, names the pages and character maps its library reports a loss for, and says when it reports a damaged file or a property left out. Such a report dropped without a word is a wrong statement about what a document says, and so is a claim that the text is whole, since the library does not report every loss (#1190). Added 2026-12-29 |
 | `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read (#1190). Added 2026-12-29 |
+| `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing (#47). Added 2026-12-30 |
+| `src/main/services/exifReader/**` | blocking | Finds a stored image by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has its EXIF data read in a process of its own; it states why a file was not read (#47). Added 2026-12-30 |
 
 ### Annotation, redaction, notes-to-evidence binding
 

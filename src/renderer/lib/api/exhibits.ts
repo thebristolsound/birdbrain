@@ -44,6 +44,16 @@ export const storedPdfQueryOptions = (caseId: string, id: string) =>
     gcTime: 0
   })
 
+// The camera, date and location in a stored image (#47), kept no longer than the image above, so
+// that they too are what the file holds now.
+export const storedExifQueryOptions = (caseId: string, id: string) =>
+  queryOptions({
+    queryKey: queryKeys.storedExif(caseId, id),
+    queryFn: () => birdbrain.exhibits.readExif(caseId, id),
+    staleTime: 0,
+    gcTime: 0
+  })
+
 // A refusal is a whole sentence, which can name Verify; any other failure is the disk's reason.
 function copyFailure(err: unknown): string {
   if (!(err instanceof Error)) return "Couldn't save a copy."

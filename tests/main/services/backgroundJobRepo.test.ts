@@ -12,8 +12,10 @@ import {
   hasRunnableQueued,
   insertQueuedJobs,
   listActiveJobs,
+  listBatches,
   listHeldBatches,
   listJobs,
+  listQueuedAddresses,
   recoverJobsAtStartup,
   resumeBatch,
   retryJobs,
@@ -342,6 +344,107 @@ describe('backgroundJobRepo', () => {
     ])
   })
 
+  describe('the Batches', () => {
+    const NONE = {
+      queued: 0,
+      held: 0,
+      running: 0,
+      stored: 0,
+      skipped: 0,
+      failed: 0,
+      cancelled: 0
+    }
+    const end = (id: string, state: string, finishedAt: string) =>
+      getDb()
+        .prepare('UPDATE background_jobs SET state = ?, finished_at = ? WHERE id = ?')
+        .run(state, finishedAt, id)
+
+    it('reads every Batch that has rows, across Cases, oldest first, with its counts', () => {
+      expect(listBatches()).toEqual([])
+      const other = createCase({ name: 'Quay Street' }).id
+      insertQueuedJobs([
+        job('new', { batchId: 'late', caseId: other, queuedAt: '2026-11-09T12:00:00.000Z' })
+      ])
+      const states = ['queued', 'held', 'running', 'stored', 'skipped', 'failed', 'cancelled']
+      insertQueuedJobs([...states.map((state) => job(state)), job('failed-2')])
+      for (const state of states) end(state, state, '2026-11-09T11:00:00.000Z')
+      end('failed-2', 'failed', '2026-11-09T11:00:00.000Z')
+
+      expect(listBatches()).toEqual([
+        {
+          batchId: 'batch-1',
+          caseId,
+          caseName: 'Harbour Lane',
+          kind: 'pasted',
+          counts: {
+            queued: 1,
+            held: 1,
+            running: 1,
+            stored: 1,
+            skipped: 1,
+            failed: 2,
+            cancelled: 1
+          }
+        },
+        {
+          batchId: 'late',
+          caseId: other,
+          caseName: 'Quay Street',
+          kind: 'pasted',
+          counts: { ...NONE, queued: 1 }
+        }
+      ])
+    })
+
+    it('names a Batch of Recaptures and a link Capture by what their rows carry', () => {
+      insertQueuedJobs([
+        job('r1', { batchId: 'recapture', supersedesCaptureId: 'old-1' }),
+        job('r2', { batchId: 'recapture', supersedesCaptureId: 'old-2' })
+      ])
+      insertQueuedJobs([
+        job('l', {
+          batchId: 'link',
+          linkedFrom: { captureId: 'src', linkHref: 'https://example.com/l' }
+        })
+      ])
+      insertQueuedJobs([job('p', { batchId: 'pasted' })])
+      expect(listBatches().map(({ batchId, kind }) => [batchId, kind])).toEqual([
+        ['recapture', 'recapture'],
+        ['link', 'link'],
+        ['pasted', 'pasted']
+      ])
+    })
+
+    it.each(['queued', 'held', 'running'])(
+      'gives a Batch its last end time only once no row of it is %s',
+      (waiting) => {
+        insertQueuedJobs([job('a'), job('b'), job('c')])
+        end('a', 'stored', '2026-11-09T11:00:00.000Z')
+        end('b', 'failed', '2026-11-09T11:20:00.000Z')
+        getDb().prepare("UPDATE background_jobs SET state = ? WHERE id = 'c'").run(waiting)
+        expect(listBatches()[0]).not.toHaveProperty('endedAt')
+
+        end('c', 'skipped', '2026-11-09T11:10:00.000Z')
+        expect(listBatches()[0].endedAt).toBe('2026-11-09T11:20:00.000Z')
+      }
+    )
+  })
+
+  it('lists the queued addresses in the order the queue claims them', () => {
+    insertQueuedJobs([job('held', { batchId: 'held', queuedAt: '2026-11-08T10:00:00.000Z' })])
+    getDb().prepare("UPDATE background_jobs SET state = 'held'").run()
+    insertQueuedJobs([job('running'), job('before')])
+    claim()
+    resumeBatch('held', '2026-11-09T10:01:00.000Z')
+    insertQueuedJobs([job('after', { queuedAt: '2026-11-09T10:02:00.000Z' })])
+
+    expect(listQueuedAddresses()).toEqual([
+      { jobId: 'before', url: 'https://example.com/before' },
+      { jobId: 'held', url: 'https://example.com/held' },
+      { jobId: 'after', url: 'https://example.com/after' }
+    ])
+  })
+
   it('refuses a state outside the design’s list', () => {
     insertQueuedJobs([job('a')])
     expect(() =>
@@ -520,7 +623,7 @@ describe('backgroundJobRepo', () => {
       }
     ).phase
 
-  it('records a phase only on a running row, and clears it when the row ends', () => {
+  it('records a phase only on a running row', () => {
     insertQueuedJobs([job('a'), job('b')])
     expect(setJobPhase('a', 'loading')).toBeUndefined()
     claim()
@@ -529,9 +632,50 @@ describe('backgroundJobRepo', () => {
     expect(getJob('b')?.phase).toBeUndefined()
 
     finishJob('a', { state: 'failed', finishedAt: '2026-11-09T11:05:00.000Z' })
-    expect(phaseColumn('a')).toBeNull()
     expect(setJobPhase('a', 'pdf')).toBeUndefined()
     expect(phaseColumn('a')).toBeNull()
+  })
+
+  it.each([
+    { state: 'failed', failureKind: 'timeout', kept: 'scrolling' },
+    { state: 'failed', failureKind: 'render', kept: null },
+    { state: 'failed', failureKind: 'interrupted', kept: null },
+    { state: 'failed', failureKind: undefined, kept: null },
+    { state: 'skipped', failureKind: 'excluded', kept: null },
+    { state: 'cancelled', failureKind: undefined, kept: null },
+    { state: 'stored', failureKind: undefined, kept: null }
+  ] as const)(
+    'leaves the phase $kept on a row that ends $state with kind $failureKind',
+    ({ state, failureKind, kept }) => {
+      insertQueuedJobs([job('a')])
+      claim()
+      setJobPhase('a', 'scrolling')
+      const ended = finishJob('a', { state, failureKind, finishedAt: '2026-11-09T11:05:00.000Z' })
+      expect(phaseColumn('a')).toBe(kept)
+      expect(ended?.phase).toBe(kept ?? undefined)
+      expect(getJob('a')?.phase).toBe(kept ?? undefined)
+    }
+  )
+
+  it('keeps the phase of a timed-out job through a restart, and drops it on a retry', () => {
+    insertQueuedJobs([job('a')])
+    claim()
+    setJobPhase('a', 'loading')
+    finishJob('a', {
+      state: 'failed',
+      failureKind: 'timeout',
+      finishedAt: '2026-11-09T11:05:00.000Z'
+    })
+    recoverJobsAtStartup({
+      now: '2026-11-09T12:00:00.000Z',
+      storedBefore: '2026-11-02T12:00:00.000Z',
+      interruptedError: 'closed'
+    })
+    expect(getJob('a')).toMatchObject({ failureKind: 'timeout', phase: 'loading' })
+
+    retryJobs({ jobId: 'a' }, '2026-11-09T12:10:00.000Z')
+    expect(phaseColumn('a')).toBeNull()
+    expect(claim()).not.toHaveProperty('phase')
   })
 
   it('cancels only the queued and held rows of its target', () => {
@@ -587,6 +731,27 @@ describe('backgroundJobRepo', () => {
 
     // The next attempt counts, and names its own Capture id.
     expect(claim('cap-second')).toMatchObject({ jobId: 'failed', state: 'running', attempts: 2 })
+  })
+
+  it('retries only the failed rows of a Batch when the target says so', () => {
+    insertQueuedJobs([job('failed'), job('cancelled'), job('other', { batchId: 'b2' })])
+    for (const [id, state] of [
+      ['failed', 'failed'],
+      ['cancelled', 'cancelled'],
+      ['other', 'failed']
+    ] as const) {
+      claim(`cap-${id}`)
+      finishJob(id, { state, finishedAt: '2026-11-09T11:30:00.000Z' })
+    }
+    const at = '2026-11-09T12:00:00.000Z'
+    const retried = retryJobs({ batchId: 'batch-1', failedOnly: true }, at)
+    expect(retried.map(({ jobId }) => jobId)).toEqual(['failed'])
+    expect(getJob('cancelled')?.state).toBe('cancelled')
+    expect(getJob('other')?.state).toBe('failed')
+
+    expect(
+      retryJobs({ batchId: 'batch-1', failedOnly: false }, at).map(({ jobId }) => jobId)
+    ).toEqual(['cancelled'])
   })
 
   // A retry clears `capture_id`, and its next attempt would store a second Capture.

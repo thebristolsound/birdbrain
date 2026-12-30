@@ -1,4 +1,8 @@
-import type { RecaptureCapturesPayload, RecaptureJobTarget } from '@shared/ipc'
+import type {
+  RecaptureCapturesPayload,
+  RecaptureJobTarget,
+  RecaptureRetryTarget
+} from '@shared/ipc'
 import type { RecaptureService } from '@main/services/recapture'
 import { IpcFailure } from '@main/ipcWrap'
 import { snapshotSameCase, validateBatchPayload } from '@main/ipc/batchPayload'
@@ -40,10 +44,29 @@ function jobTarget(payload: unknown, refusal: string): RecaptureJobTarget {
   throw new IpcFailure(refusal, 'INVALID_RECAPTURE_PAYLOAD')
 }
 
+// A flag that is not a boolean, or one beside a job, fails: read as absent, it would send requests
+// for the Batch's cancelled jobs too.
+function retryTarget(payload: unknown): RecaptureRetryTarget {
+  const refusal = 'Invalid retry target'
+  const target = jobTarget(payload, refusal)
+  const { failedOnly } = payload as { failedOnly?: unknown }
+  if (failedOnly === undefined || (failedOnly === false && 'batchId' in target)) return target
+  if (failedOnly === true && 'batchId' in target) return { ...target, failedOnly }
+  throw new IpcFailure(refusal, 'INVALID_RECAPTURE_PAYLOAD')
+}
+
 export interface RecapturePorts {
   recaptureService: Pick<
     RecaptureService,
-    'enqueue' | 'enqueueLink' | 'status' | 'listJobs' | 'resume' | 'dismiss' | 'cancel' | 'retry'
+    | 'enqueue'
+    | 'enqueueLink'
+    | 'status'
+    | 'listJobs'
+    | 'listBatches'
+    | 'resume'
+    | 'dismiss'
+    | 'cancel'
+    | 'retry'
   >
 }
 
@@ -52,6 +75,7 @@ type RecaptureChannel =
   | 'recapture:enqueueCaptures'
   | 'recapture:queueStatus'
   | 'recapture:listJobs'
+  | 'recapture:listBatches'
   | 'recapture:resume'
   | 'recapture:dismiss'
   | 'recapture:cancel'
@@ -110,6 +134,8 @@ export function recaptureHandlers({
       throw new IpcFailure('Invalid job query', 'INVALID_RECAPTURE_PAYLOAD')
     },
 
+    'recapture:listBatches': () => recaptureService.listBatches(),
+
     'recapture:resume': (_, payload) => {
       const batchId = idField(payload, 'batchId')
       if (batchId === undefined) throw new IpcFailure('Invalid batch', 'INVALID_RECAPTURE_PAYLOAD')
@@ -123,7 +149,6 @@ export function recaptureHandlers({
       recaptureService.cancel(jobTarget(target, 'Invalid cancel target')),
 
     // The renderer passes the VPN warning before it asks, as for an enqueue: a retry sends requests.
-    'recapture:retry': (_, target) =>
-      recaptureService.retry(jobTarget(target, 'Invalid retry target'))
+    'recapture:retry': (_, target) => recaptureService.retry(retryTarget(target))
   }
 }

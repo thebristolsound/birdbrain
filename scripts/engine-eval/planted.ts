@@ -241,6 +241,9 @@ export const PLANTED = {
 export type PageId = keyof typeof PLANTED
 type SpanId<P extends PageId> = keyof (typeof PLANTED)[P]['spans']
 
+/** One planted span, by the ids of its page and of itself. */
+export type SpanRef = { [P in PageId]: { page: P; span: SpanId<P> } }[PageId]
+
 export const PAGE_IDS = Object.keys(PLANTED) as PageId[]
 
 export interface PlantedSpan {

@@ -113,6 +113,7 @@ import {
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createExtractionProcess } from '@main/services/extraction/processClient'
 import { createMhtmlPartsProcess } from '@main/services/mhtmlPartsClient'
+import { createExifReader } from '@main/services/exifReader/processClient'
 import { createPdfReader } from '@main/services/pdfReader/processClient'
 import { SharingService } from '@main/services/sharing/sharingService'
 import { startIrohTransport } from '@main/services/sharing/irohTransport'
@@ -194,6 +195,9 @@ const extractionProcess = createExtractionProcess({ entryPath: join(__dirname, '
 const mhtmlPartsProcess = createMhtmlPartsProcess({ entryPath: join(__dirname, 'mhtmlParts.js') })
 // The PDF tab's reads (#1190), each in a process of its own; those running stop on quit.
 const pdfReader = createPdfReader({ entryPath: join(__dirname, 'pdfReader.js') })
+// The EXIF reads of the Properties tab (#47), each in a process of its own; those running stop on
+// quit.
+const exifReader = createExifReader({ entryPath: join(__dirname, 'exifReader.js') })
 // The sharing service, closed on quit so a listening transport does not
 // outlive the window.
 let sharingService: SharingService | null = null
@@ -1283,6 +1287,7 @@ if (!gotSingleInstanceLock) {
         sharingService,
         mhtmlParts: mhtmlPartsProcess,
         pdfReader,
+        exifReader,
         enqueueExhibitTimestamp: (exhibitId) => timestampWorker.enqueueExhibit(exhibitId),
         onOperatorNameSet: () =>
           runHeldSigningWork({
@@ -1446,6 +1451,7 @@ if (!gotSingleInstanceLock) {
     extractionProcess.dispose()
     mhtmlPartsProcess.dispose()
     pdfReader.dispose()
+    exifReader.dispose()
     // Started, not awaited: the transport's close is native work Electron
     // would not wait for, and the steps below must still run.
     const closingSharing = syncService?.stop() ?? sharingService?.close()

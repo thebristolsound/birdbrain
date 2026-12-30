@@ -324,6 +324,21 @@ prove and what they do not.
   with the zoom and pan of a capture's screenshot. PNG, JPEG, GIF, WebP, and BMP images display.
   For a TIFF, a file over 100 MB, or an image over 100 million pixels, the tab says why it shows
   no picture.
+- The Properties tab of an image shows the camera, the date taken, and the location that its EXIF
+  data states, for JPEG, PNG, WebP, and TIFF files. Birdbrain does not check them, and whoever made
+  or edited the file could write anything there. The date shows as the file writes it, with its time
+  zone when the file records one, and is never converted. For a blank date, or a day or time in the
+  EXIF date format that does not exist, the tab says only that the recorded date is not valid. A
+  date in any other format is marked as not in the EXIF date format, and Birdbrain does not check
+  that it exists. Other dates in the EXIF data, such as when the file was changed or digitized, do
+  not show. For a TIFF with several pages, the tab shows only the first page that states a camera, a
+  date taken, or a location, and does not say which page that is. It reads up to 1,000 pages. The
+  location shows in degrees, minutes, and seconds, and as the decimal degrees Birdbrain works out
+  from them. No map loads. The tab reads the stored file each time, up to 100 MB, and adds nothing
+  to the case or its evidence record. It says when it found no EXIF data. When it could not read
+  any, because the file is damaged or in a form Birdbrain does not read, it says that instead, and
+  the file may still hold some. It does not read XMP or IPTC metadata, which can hold a date or a
+  location too.
 - An image added to the evidence record takes the same annotations as a capture's screenshot,
   except redaction boxes: press **Annotate** or `E` in its Image tab. A photo is annotated the way
   up it displays. The stored file and its hash do not change. What you write on a pin there is a
@@ -425,7 +440,12 @@ prove and what they do not.
   **Import Case Archive…** and **Case settings**. The rail on the left names each section of the
   case and holds **Settings** at its foot.
 - At the right of the top bar, a status control shows the Egress, the extension connection and
-  Capture Health. The menu beside **Launch browser** holds **Paste URLs to capture…** and
+  Capture Health. Its **Background Jobs** list shows the batches of pages you pasted, recaptured or
+  captured from a link, in every case: what each page waits for, how far it got, or why it failed.
+  You can cancel a page until Birdbrain starts to store it, retry one that failed, was interrupted
+  or was cancelled, and dismiss one that left no capture. A batch that was still waiting when
+  Birdbrain closed is held, and sends nothing until you press **Resume**.
+- The menu beside **Launch browser** holds **Paste URLs to capture…** and
   **Start Capture Session in Chrome**, which needs the extension connected and a case open.
 - While a Capture Session runs, a recording mark takes the place of **Launch browser**. For a
   launched browser, the mark shows or hides the Capture Session panel on a case screen and opens the

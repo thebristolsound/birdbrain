@@ -143,6 +143,7 @@ const PREFLIGHT: ExportDialogPreflight = {
   pendingCaptureCount: 1,
   noneCaptureCount: 1,
   deletedCaptures: { status: 'read', count: 0, sites: [] },
+  carriesOtherManifests: false,
   annotations: NO_ANNOTATIONS,
   contents: CONTENTS,
   holdsExhibits: true
@@ -2186,12 +2187,10 @@ describe('ExportDialog', () => {
       renderDialog()
 
       const notice = await screen.findByTestId(NOTICE)
-      expect(notice.textContent).toBe('Counting deleted Captures in the Manifest…')
+      expect(notice.textContent).toBe('Counting deleted Captures…')
 
       fireEvent.click(screen.getByLabelText(WORKING))
-      expect(screen.getByTestId(NOTICE).textContent).toBe(
-        'Counting deleted Captures in the Manifest…'
-      )
+      expect(screen.getByTestId(NOTICE).textContent).toBe('Counting deleted Captures…')
     })
 
     it('says the count could not be read when the preflight fails', async () => {
@@ -2211,15 +2210,122 @@ describe('ExportDialog', () => {
       )
     })
 
-    it('says the count could not be read when the Manifest is unreadable', async () => {
-      withDeleted({ status: 'unreadable' })
-      renderDialog()
+    // #2438: the count covers every chain the export carries, and one that cannot be read, or is
+    // missing, leaves no number to show.
+    const GOES_OUT = 'The Manifest goes out whole, as always, so any it holds go out too.'
+    it.each([
+      ['an Evidence Package', EVIDENCE, GOES_OUT],
+      ['a Case Archive', ARCHIVE, GOES_OUT],
+      ['a Working Copy', WORKING, 'A Working Copy holds no Manifest, so any it holds are left out.']
+    ])(
+      'says the count could not be read for %s when a chain is unreadable',
+      async (_, label, rest) => {
+        withDeleted({ status: 'unreadable' })
+        renderDialog()
 
-      // The trusted-time counts still arrive; only this count is missing.
-      await screen.findByTestId('export-trusted-time-notice')
-      expect(screen.getByTestId(NOTICE).textContent).toBe(
-        `${FAILED} The Manifest goes out whole, as always, so any it holds go out too.`
-      )
+        // The trusted-time counts still arrive; only this count is missing.
+        await screen.findByTestId('export-trusted-time-notice')
+        fireEvent.click(screen.getByLabelText(label))
+        const notice = screen.getByTestId(NOTICE)
+        expect(notice.textContent).toBe(`${FAILED} ${rest}`)
+        expect(notice.textContent).not.toMatch(/\d/)
+      }
+    )
+
+    // #2438: an entry can be in another member's Manifest or an earlier Case's, so the notice
+    // names all of them. Every test above has the one Manifest, and keeps the sentences of #608.
+    describe('when the export carries several Manifests', () => {
+      function withSeveral(deletedCaptures: ExportDialogPreflight['deletedCaptures']) {
+        preflight.mockResolvedValue({ ...PREFLIGHT, deletedCaptures, carriesOtherManifests: true })
+      }
+      const ONE = {
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'ferrylog.example', count: 1 }]
+      } satisfies ExportDialogPreflight['deletedCaptures']
+      const GROWS =
+        'Nothing in Birdbrain removes these entries: a Manifest only grows. Cancel if this ' +
+        'export should not go out.'
+      const SEVEN_GO_OUT = 'Their addresses, times and hashes go out with this export. Show sites'
+
+      it.each([
+        ['an Evidence Package', EVIDENCE],
+        ['a Case Archive', ARCHIVE]
+      ])('names the Manifests in this export for %s', async (_, label) => {
+        withSeveral(SEVEN)
+        renderDialog()
+
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(label))
+        const notice = screen.getByTestId(NOTICE)
+        expect([...notice.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+          `The Manifests in this export hold entries for 7 deleted Captures. ${SEVEN_GO_OUT}`,
+          GROWS
+        ])
+      })
+
+      it('words one deleted Capture in the singular', async () => {
+        withSeveral(ONE)
+        renderDialog()
+
+        const notice = await settledNotice()
+        expect(notice.querySelector('p')?.textContent).toBe(
+          'The Manifests in this export hold an entry for 1 deleted Capture. Its address, time ' +
+            'and hashes go out with this export. Show site'
+        )
+      })
+
+      it.each([
+        [SEVEN, `entries for 7 deleted Captures, outside this selection. ${SEVEN_GO_OUT}`],
+        [
+          ONE,
+          'an entry for 1 deleted Capture, outside this selection. Its address, time and hashes ' +
+            'go out with this export. Show site'
+        ]
+      ])('names the full Manifests for a selection: $count', async (deletedCaptures, rest) => {
+        withSeveral(deletedCaptures)
+        renderDialog(vi.fn(), ['cap-1'])
+
+        const notice = await settledNotice()
+        expect(notice.querySelector('p')?.textContent).toBe(
+          `The full Manifests in this export hold ${rest}`
+        )
+      })
+
+      it.each([
+        ['an Evidence Package', EVIDENCE],
+        ['a Case Archive', ARCHIVE]
+      ])('names them when the count could not be read for %s', async (_, label) => {
+        withSeveral({ status: 'unreadable' })
+        renderDialog()
+
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(label))
+        expect(screen.getByTestId(NOTICE).textContent).toBe(
+          'Birdbrain could not count deleted Captures in the Manifests in this export. The ' +
+            'Manifests go out whole, as always, so any they hold go out too.'
+        )
+      })
+
+      it('keeps the sentences of a Working Copy, which holds no Manifest', async () => {
+        withSeveral(SEVEN)
+        const { unmount } = renderDialog()
+
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(WORKING))
+        expect(screen.getByTestId(NOTICE).textContent).toBe(
+          'A Working Copy holds no Manifest, so the entries for 7 deleted Captures are left out.'
+        )
+        unmount()
+
+        withSeveral({ status: 'unreadable' })
+        renderDialog()
+        await settledNotice()
+        fireEvent.click(screen.getByLabelText(WORKING))
+        expect(screen.getByTestId(NOTICE).textContent).toBe(
+          `${FAILED} A Working Copy holds no Manifest, so any it holds are left out.`
+        )
+      })
     })
   })
 

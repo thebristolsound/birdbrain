@@ -25,6 +25,7 @@ describe('exportPreflightQueryOptions', () => {
         count: 1,
         sites: [{ site: 'ferrylog.example', count: 1 }]
       },
+      carriesOtherManifests: false,
       annotations: NO_ANNOTATIONS,
       contents: NO_CONTENTS,
       holdsExhibits: true

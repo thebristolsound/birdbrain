@@ -6,7 +6,7 @@ import { captureThroughCompanion } from '@main/services/companionCapture'
 import type { CompanionArtifacts, CompanionCaptureInput } from '@main/services/companionCapture'
 import { createPairingService, type PairingService } from '@main/services/companionPairing'
 import { createCompanionRelay } from '@main/services/companionRelay'
-import { MAX_SCREENSHOT_SIZE } from '@shared/constants'
+import { MAX_PDF_CONTENT_HEIGHT_PX, MAX_SCREENSHOT_SIZE } from '@shared/constants'
 import {
   RELAY_COMMANDS,
   RELAY_SCRIPTS,
@@ -21,6 +21,8 @@ import { openRelay, stepRelay } from '../../helpers/companionRelay'
 const ADDRESS = 'https://example.test/crew'
 const TIMINGS = { networkIdleMs: 20, networkIdleMaxMs: 200, pollMs: 5, scrollMaxMs: 3_000 }
 const WORLD = 7
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The page the test's Companion holds, as the browser would answer for it. */
 interface FakePage {
@@ -158,9 +160,21 @@ const leaveDuring = (name: string, value?: unknown): void => {
   }
 }
 
+/** Fails the frame tree that shares a turn with this answer, and no other. */
+const failTreeBeside = (name: string): void => {
+  const answer = answers[name]
+  const tree = answers['Page.getFrameTree']
+  answers[name] = (params) => {
+    answers['Page.getFrameTree'] = () => {
+      answers['Page.getFrameTree'] = tree
+      throw new Error('No frame tree')
+    }
+    return answer ? answer(params) : page.scripts[name]
+  }
+}
+
 describe('a Capture', () => {
   it('takes each artifact in order from the page it began on', async () => {
-    const startedAt = Date.now()
     const artifacts = await capture()
     expect(artifacts).toMatchObject({
       url: ADDRESS,
@@ -189,8 +203,6 @@ describe('a Capture', () => {
     })
     expect(CaptureInventorySchema.safeParse(artifacts.inventory).success).toBe(true)
     expect(ScrollToLoadRecordSchema.safeParse(artifacts.scrollToLoad).success).toBe(true)
-    // The main process's clock, at the cut.
-    expect(Date.parse(artifacts.capturedAt)).toBeGreaterThanOrEqual(startedAt)
     expect(sent().filter((name) => name !== 'finished loads')).toEqual([
       'Page.createIsolatedWorld',
       'content type',
@@ -205,6 +217,27 @@ describe('a Capture', () => {
       'Birdbrain nodes',
       'Page.getNavigationHistory'
     ])
+  })
+
+  // The main process's clock, at the cut: once the page is shown to be clean and to have the admitted
+  // address, and before the first artifact.
+  it('is timed at the cut', async () => {
+    const times: Record<string, number> = {}
+    for (const name of ['Page.getNavigationHistory', 'Page.getLayoutMetrics']) {
+      const answer = answers[name]
+      answers[name] = async (params) => {
+        const askedAt = Date.now()
+        await pause(30)
+        // The first of each. The later ones are at the end.
+        times[`${name} asked`] ??= askedAt
+        times[`${name} answered`] ??= Date.now()
+        return answer(params)
+      }
+    }
+    const { capturedAt } = await capture()
+    const at = Date.parse(capturedAt)
+    expect(at).toBeGreaterThanOrEqual(times['Page.getNavigationHistory answered'])
+    expect(at).toBeLessThanOrEqual(times['Page.getLayoutMetrics asked'])
   })
 
   it('sends every command with a frame tree after it in the same turn', async () => {
@@ -307,6 +340,14 @@ describe('the screenshot', () => {
     expect(errors).toEqual([expect.any(Error)])
   })
 
+  it('is absent as failed when nothing shows which document it is of', async () => {
+    failTreeBeside('Page.captureScreenshot')
+    const { screenshot, inventory, errors } = await capture()
+    expect(screenshot).toBeUndefined()
+    expect(inventory.screenshot).toEqual({ present: false, reason: 'failed' })
+    expect(String(errors)).toContain('No frame tree')
+  })
+
   it('is absent as turned-off with the setting off, and the page is not asked for one', async () => {
     const { screenshot, inventory, pdf, errors } = await capture({ captureScreenshots: false })
     expect(screenshot).toBeUndefined()
@@ -339,6 +380,18 @@ describe('the PDF', () => {
     expect(inventory.screenshot.present).toBe(true)
     expect(errors).toEqual([expect.any(Error)])
   })
+
+  it('is absent as failed when the page is over the height limit, and is not asked for', async () => {
+    page.size = { width: 10, height: MAX_PDF_CONTENT_HEIGHT_PX }
+    expect((await capture()).pdf).toBeDefined()
+    turns = []
+    page.size.height += 1
+    const { pdf, inventory, errors } = await capture()
+    expect(pdf).toBeUndefined()
+    expect(inventory.pdf).toEqual({ present: false, reason: 'failed' })
+    expect(errors).toEqual([expect.objectContaining({ code: 'PDF_TOO_TALL' })])
+    expect(sent()).not.toContain('Page.printToPDF')
+  })
 })
 
 describe('Scroll-to-load', () => {
@@ -353,6 +406,14 @@ describe('Scroll-to-load', () => {
       'scroll step',
       'scroll reset'
     ])
+  })
+
+  it('comes before the wait for quiet, so the cut follows what it made the page load', async () => {
+    await capture({ scrollToLoad: true })
+    const order = sent()
+    const polled = order.indexOf('finished loads')
+    expect(polled).toBeGreaterThan(order.indexOf('scroll reset'))
+    expect(polled).toBeLessThan(order.indexOf('Birdbrain nodes'))
   })
 
   // 32,000,000 pixels over the window's width.
@@ -442,6 +503,15 @@ describe('an abandoned Capture', () => {
         return { data: 'JVBERg==' }
       }
       await expect(capture()).rejects.toMatchObject(changed)
+    }
+  )
+
+  // Nothing shows then which document the answer came from.
+  it.each(['Page.createIsolatedWorld', 'Birdbrain nodes', 'Page.captureSnapshot', 'page text'])(
+    'is one whose frame tree failed beside the answer to %s',
+    async (name) => {
+      failTreeBeside(name)
+      await expect(capture()).rejects.toThrow('No frame tree')
     }
   )
 

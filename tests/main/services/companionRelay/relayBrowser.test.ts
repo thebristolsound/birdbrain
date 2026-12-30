@@ -28,6 +28,7 @@ import { listCaptures } from '@main/services/db/captureRepo'
 import { createCase } from '@main/services/db/caseRepo'
 import { closeDatabase, initDatabase } from '@main/services/db/core'
 import { getManifestHead } from '@main/services/manifest'
+import { walkMhtml } from '@main/services/mhtmlDecoder'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { createSessionService } from '@main/services/session'
 import { initSettings } from '@main/services/settings'
@@ -101,6 +102,11 @@ const GROWING_PAGE = `<title>${TITLE}</title><style>p { height: 600px }</style><
       more.innerHTML = 'Watch ' + ++watch + '<img src="/slow.png?' + watch + '">'
       end.target.before(more)
     }).observe(document.querySelector('i'))</script>`
+// The last image comes after the scroll loop has ended, which is 3 s from the last growth (three
+// steps that find nothing new, and the pauses around them), and before the page could count as
+// quiet, 1.2 s later. Only the wait after the loop can see it.
+const LAST_IMAGE = '/slow.png?4'
+const LAST_IMAGE_MS = 3_700
 const NAVIGATION_HISTORY: RelayCommand = { id: 1, method: 'Page.getNavigationHistory', params: {} }
 const FRAME_TREE: RelayCommand = { id: 1, method: 'Page.getFrameTree', params: {} }
 const makeWorld = ([{ result }]: RelayResult[]): RelayCommand[] => {
@@ -199,7 +205,7 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
         const other = host!.replace('127.0.0.1', 'localhost')
         response.end(`<title>${TITLE}</title><p>Deck</p><iframe src="//${other}/crew"></iframe>`)
       } else if (image) {
-        setTimeout(() => response.end(PIXEL), 600)
+        setTimeout(() => response.end(PIXEL), path === LAST_IMAGE ? LAST_IMAGE_MS : 600)
       } else response.end(`<title>${TITLE}</title><h1>${TITLE}</h1>`)
     })
     await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
@@ -542,7 +548,14 @@ describe.skipIf(skipReason !== null)('the relay in Chrome for Testing', () => {
         scrollLockLifted: false
       })
       expect(text).toContain('Watch 4')
-      expect(mhtml.toString('utf8')).toContain('/slow.png?4')
+      // The address alone would prove nothing, because the saved page names an image that never came.
+      const images: string[] = []
+      walkMhtml(mhtml, ({ contentLocation, contentType, bodyStart, bodyEnd }) => {
+        if (!contentLocation?.endsWith(LAST_IMAGE)) return
+        expect(contentType).toBe('image/png')
+        images.push(mhtml.toString('latin1', bodyStart, bodyEnd).replace(/\s/g, ''))
+      })
+      expect(images).toEqual([PIXEL.toString('base64')])
       expect(inventory.screenshot).toMatchObject({ contentHeight: scrollToLoad.endHeight })
     })
 

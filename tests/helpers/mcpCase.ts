@@ -300,7 +300,7 @@ export async function seedMarkedExhibits(
   { caseId, captureId: otherId }: McpCase
 ): Promise<MarkedExhibits> {
   await initDatabase(join(tempDir, 'birdbrain.db'))
-  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
   const title = `The ${MARKERS.title} page`
   const url = 'https://marked.example.com/a'
   const { capture } = await ingestPage({

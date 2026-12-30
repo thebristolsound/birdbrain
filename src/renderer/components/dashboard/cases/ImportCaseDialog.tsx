@@ -7,6 +7,7 @@ import type {
   ArchiveVerificationResult,
   EncryptedArchive
 } from '@shared/types'
+import { refusalCode } from '@shared/ipc'
 import { presets } from '@renderer/lib/motion'
 import { openEncryptedCaseArchive, useCasesMutations } from '@renderer/lib/api/cases'
 import {
@@ -109,6 +110,7 @@ function PassphraseStep({
   const [passphrase, setPassphrase] = useState('')
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
+  const [canRetry, setCanRetry] = useState(true)
   const inputRef = useRef<HTMLInputElement>(null)
   const inputId = useId()
   const errorId = useId()
@@ -123,11 +125,20 @@ function PassphraseStep({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setOpening(false)
+      // Only these refusals are about the passphrase or a damaged file. After any other failure,
+      // such as an archive from a newer version, no passphrase helps.
+      if (refusalCode(err, 'cases:openEncryptedArchive') === undefined) {
+        setCanRetry(false)
+        setPassphrase('')
+        return
+      }
       // Ready for another try, which replaces the whole of the last one.
       inputRef.current?.focus()
       inputRef.current?.select()
     }
   }
+
+  if (!canRetry) return <CannotImportStep reason={error} onClose={onClose} />
 
   return (
     <form
@@ -183,6 +194,31 @@ function PassphraseStep({
         </Button>
       </div>
     </form>
+  )
+}
+
+// The end of the way for an encrypted archive that no passphrase will bring in. It gives the reason
+// alone, because Birdbrain may have opened the file by then.
+function CannotImportStep({ reason, onClose }: { reason: string; onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => closeRef.current?.focus(), [])
+
+  return (
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto break-words px-6 py-4">
+        <div
+          role="alert"
+          className="rounded border border-danger-line bg-danger-surface px-3 py-2 text-sm text-danger-fg"
+        >
+          {reason}
+        </div>
+      </div>
+      <div className="flex shrink-0 justify-end border-t border-border px-6 py-4">
+        <Button ref={closeRef} variant="ghost" size="sm" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </>
   )
 }
 

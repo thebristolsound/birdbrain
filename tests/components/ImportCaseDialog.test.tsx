@@ -380,6 +380,7 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
   const LOCKED = { archivePath: '/tmp/case.birdbrain.age', encrypted: true } as const
   const WRONG = 'The passphrase is wrong, or the file is damaged.'
 
+  const refused = (message: string, code: string) => Object.assign(new Error(message), { code })
   const field = () => screen.getByLabelText<HTMLInputElement>('Passphrase')
   const openButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Open archive' })
   const tryPassphrase = (value: string) => {
@@ -457,25 +458,55 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
     )
   })
 
-  it.each([WRONG, 'The passphrase is right, but the file is damaged.'])(
-    'reports "%s", offers no import, and takes another try',
-    async (message) => {
-      openEncryptedSpy.mockRejectedValueOnce(new Error(message))
-      render(<ImportCaseDialog report={LOCKED} onClose={vi.fn()} />)
+  it.each([
+    [WRONG, 'passphrase-or-header'],
+    ['The passphrase is right, but the file is damaged.', 'contents']
+  ])('reports "%s", offers no import, and takes another try', async (message, code) => {
+    openEncryptedSpy.mockRejectedValueOnce(refused(message, code))
+    render(<ImportCaseDialog report={LOCKED} onClose={vi.fn()} />)
 
-      tryPassphrase('brass anchor')
-      expect((await screen.findByRole('alert')).textContent).toBe(message)
-      expect(screen.queryByRole('checkbox')).toBeNull()
-      expect(screen.queryByText(/Import anyway/)).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Import case' })).toBeNull()
-      expect(document.activeElement).toBe(field())
-      expect(importMutateSpy).not.toHaveBeenCalled()
+    tryPassphrase('brass anchor')
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByText(/Import anyway/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Import case' })).toBeNull()
+    expect(document.activeElement).toBe(field())
+    expect(importMutateSpy).not.toHaveBeenCalled()
 
-      openEncryptedSpy.mockResolvedValueOnce(makeReport())
-      tryPassphrase(PASSPHRASE)
-      expect(await screen.findByTestId('archive-checks-passed')).toBeDefined()
-    }
-  )
+    openEncryptedSpy.mockResolvedValueOnce(makeReport())
+    tryPassphrase(PASSPHRASE)
+    expect(await screen.findByTestId('archive-checks-passed')).toBeDefined()
+  })
+
+  it.each([
+    [
+      'an archive from a newer version',
+      new Error(
+        'This archive was created by a newer version of Birdbrain. Update Birdbrain to import it.'
+      )
+    ],
+    [
+      'an archive encrypted twice',
+      refused('The passphrase is right, but the file inside is encrypted again.', 'encrypted-again')
+    ],
+    ['a file that no passphrase opens', refused('This file is damaged.', 'unsupported-lock')]
+  ])('gives only the reason for %s, and a way to close', async (_, error) => {
+    openEncryptedSpy.mockRejectedValue(error)
+    const onClose = vi.fn()
+    render(<ImportCaseDialog report={LOCKED} onClose={onClose} />)
+
+    tryPassphrase(PASSPHRASE)
+    expect((await screen.findByRole('alert')).textContent).toBe(error.message)
+    // It may have been opened by now, so nothing says that it was not.
+    expect(screen.queryByTestId('archive-encrypted')).toBeNull()
+    expect(screen.queryByLabelText('Passphrase')).toBeNull()
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Close'])
+    expect(document.activeElement).toBe(screen.getByText('Close'))
+
+    fireEvent.click(screen.getByText('Close'))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(importMutateSpy).not.toHaveBeenCalled()
+  })
 
   it('opens the file once at a time, and can be closed meanwhile', async () => {
     openEncryptedSpy.mockReturnValue(new Promise(() => {}))

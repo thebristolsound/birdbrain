@@ -133,6 +133,8 @@ export function useServerStatus() {
       // three keys above had already moved.
       queryClient.invalidateQueries({ queryKey: queryKeys.selectorCaptureMatrix(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
+      // The dashboard's feed counts each Capture's matches (#675).
+      queryClient.invalidateQueries({ queryKey: queryKeys.recentActivityAll })
     })
 
     // A Shared Case moved in the main process (#1810, #1881): a join made a

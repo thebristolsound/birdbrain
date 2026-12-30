@@ -55,7 +55,8 @@ export function registerCaseTools(server: McpServer): void {
     {
       description:
         'The most recent Captures and Note edits across the Cases that are not archived, ' +
-        'newest first.',
+        'newest first. A Capture carries selectorMatchCount, the number of Selectors that ' +
+        'matched it.',
       inputSchema: z.object({ limit: z.number().int().min(1).max(200).default(50) }),
       annotations: READ_ONLY
     },

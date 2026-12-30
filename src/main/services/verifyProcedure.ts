@@ -11,7 +11,7 @@
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 
 export type VerifyStepNumber = 1 | 2 | 3 | 4 | 5 | 6
-export type VerifySubStep = '4a' | '6a' | '6b' | '6c'
+export type VerifySubStep = '4a' | '6a' | '6b' | '6c' | '6d'
 
 export interface VerifyStep {
   number: VerifyStepNumber

@@ -54,6 +54,7 @@ import {
   generateReport,
   getExportPreflight,
   resolveDeletedCaptures,
+  resolveExportTimeLimits,
   buildNotesMarkdown,
   noteTravelsWithSelection,
   PIN_NOTE_LEFT_OUT,
@@ -87,6 +88,7 @@ import {
   resetInstallationId
 } from '@main/services/installationId'
 import type { ExportOptions, Note } from '@shared/types'
+import type { SharedCaseVerifyResult, TrustedTimeResult } from '@shared/verify'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import {
   ENGINE_ENTRY_FIELDS_WITHOUT_FILES,
@@ -3844,6 +3846,250 @@ describe('export', () => {
     expect(html).toContain(`image SHA-256 ${actual}`)
     expect(html).toContain('no longer matches the digest recorded for it')
     expect(html).toContain('f'.repeat(64))
+  })
+
+  // #798: a Capture with no token was signed no earlier than the latest token ahead of it.
+  describe('the time limit of a Capture with no token', () => {
+    const stamp = (hash: string, genTime = '2026-04-05T12:01:00.000Z'): void => {
+      const token = buildSyntheticToken({
+        contentHash: hash,
+        genTime: new Date(genTime),
+        tsaDnsName: 'tsa.example.com'
+      })
+      appendManifestEntry(join(tempDir, 'captures', caseId), {
+        type: 'timestamp',
+        caseId,
+        captureContentHash: hash,
+        // Another time than the token's, which is the one that counts.
+        timestamp: '2026-04-05T12:30:00.000Z',
+        tsaToken: token.toString('base64'),
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+    }
+    const sentence = (index: number, time = '2026-04-05T12:01:00Z'): string =>
+      `This Capture's Manifest Entry was signed no earlier than ${time}, the time ` +
+      `tsa.example.com states in the token of Manifest Entry #${index}. This dates the entry, ` +
+      'not the moment the page loaded.'
+    const limitsIn = (html: string): string[] =>
+      html.match(/This Capture's Manifest Entry was signed[^<]*?the page loaded\./g) ?? []
+    // The Exhibit's own sheet in report.html.
+    const sheetOf = (html: string, title: string): string => {
+      const sheet = html
+        .split('<section class="sheet exhibit">')
+        .slice(1)
+        .find((s) => s.split('</section>')[0].includes(title))
+      if (!sheet) throw new Error(`no exhibit sheet names ${title}`)
+      return sheet.split('</section>')[0]
+    }
+
+    async function exported(
+      name: string,
+      options: Partial<ExportOptions> = {}
+    ): Promise<{ report: string; certification: string; evidence: Record<string, unknown> }> {
+      const outputPath = join(tempDir, name)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...options
+        },
+        captureLifecycle
+      )
+      const entries = readStoredZipEntries(outputPath)
+      const text = (file: string): string => entries.get(file)!.toString('utf-8')
+      return {
+        report: text('report.html'),
+        certification: text('certification.html'),
+        evidence: JSON.parse(text('evidence.json'))
+      }
+    }
+
+    it('is stated in the report and the certification, and only for that Capture', async () => {
+      const first = await ingest(caseId, '<html>one</html>', 'https://example.com/1', 'Before')
+      const second = await ingest(caseId, '<html>two</html>', 'https://example.com/2', 'Stamped')
+      stamp(second.capture.hash)
+      const third = await ingest(caseId, '<html>three</html>', 'https://example.com/3', 'After')
+
+      const { report, certification, evidence } = await exported('limit.zip')
+
+      expect(sheetOf(report, 'After')).toContain(
+        `${sentence(2)} This report has not checked the authority's signature on that token; ` +
+          'VERIFY.md step 6d gives that check.'
+      )
+      expect(sheetOf(report, 'After')).toContain(TRUSTED_TIME_LABELS.pending)
+      expect(limitsIn(report)).toEqual([sentence(2)])
+      expect(limitsIn(certification)).toEqual([sentence(2)])
+      // The machine-readable index states the axis alone, as before.
+      expect(evidence.captures).toEqual([
+        expect.objectContaining({ id: first.capture.id, trustedTime: 'pending' }),
+        expect.objectContaining({ id: second.capture.id, trustedTime: 'rfc3161' }),
+        expect.objectContaining({ id: third.capture.id, trustedTime: 'pending' })
+      ])
+      // Checked by key and by sentence: a certificate the index lists can name a "Limited" company.
+      const index = JSON.stringify(evidence)
+      expect(index.match(/"[^"]*limit[^"]*":/gi)).toBeNull()
+      expect(index).not.toContain('was signed no earlier than')
+    })
+
+    it('counts the token of a Capture deleted since, and of one left out of the export', async () => {
+      const doomed = await ingest(caseId, '<html>doomed</html>', 'https://example.com/d', 'Doomed')
+      stamp(doomed.capture.hash)
+      const near = await ingest(caseId, '<html>near</html>', 'https://example.com/n', 'Near')
+      await captureLifecycle.delete(doomed.capture.id, 'pipeline-test')
+      const leftOut = await ingest(caseId, '<html>out</html>', 'https://example.com/o', 'Left out')
+      stamp(leftOut.capture.hash, '2026-04-05T12:05:00.000Z')
+      const far = await ingest(caseId, '<html>far</html>', 'https://example.com/f', 'Far')
+
+      const { report, certification } = await exported('limit-gone.zip', {
+        captureIds: [near.capture.id, far.capture.id]
+      })
+
+      expect(sheetOf(report, 'Near')).toContain(sentence(1))
+      expect(sheetOf(report, 'Far')).toContain(sentence(5, '2026-04-05T12:05:00Z'))
+      expect(limitsIn(certification).sort()).toEqual([
+        sentence(1),
+        sentence(5, '2026-04-05T12:05:00Z')
+      ])
+    })
+
+    it('tells apart two Captures with one Content Hash', async () => {
+      await ingest(caseId, '<html>same</html>', 'https://example.com/a', 'Same early')
+      const other = await ingest(caseId, '<html>other</html>', 'https://example.com/x', 'Other')
+      stamp(other.capture.hash)
+      await ingest(caseId, '<html>same</html>', 'https://example.com/b', 'Same late')
+
+      const { report } = await exported('limit-same.zip')
+
+      expect(limitsIn(sheetOf(report, 'Same early'))).toEqual([])
+      expect(limitsIn(sheetOf(report, 'Same late'))).toEqual([sentence(2)])
+    })
+
+    it('is not stated for a Duplicate', async () => {
+      const source = await ingest(caseId, '<html>src</html>', 'https://example.com/s', 'Source')
+      const other = await ingest(caseId, '<html>other</html>', 'https://example.com/x', 'Other')
+      stamp(other.capture.hash)
+      const duplicate = await captureLifecycle.duplicate(source.capture.id)
+      expect(duplicate.status).toBe('duplicated')
+
+      const { report, certification } = await exported('limit-duplicate.zip')
+
+      expect(limitsIn(report)).toEqual([])
+      expect(certification).not.toContain('time limit')
+    })
+
+    it('sends the reader of a standalone report to a package for the check', async () => {
+      const first = await ingest(caseId, '<html>one</html>', 'https://example.com/1', 'Stamped')
+      stamp(first.capture.hash)
+      await ingest(caseId, '<html>two</html>', 'https://example.com/2', 'After')
+      const outputPath = join(tempDir, 'limit.html')
+      await generateReport(
+        caseId,
+        {
+          format: 'html',
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        captureLifecycle
+      )
+
+      expect(sheetOf(readFileSync(outputPath, 'utf-8'), 'After')).toContain(
+        `${sentence(1)} This report has not checked the authority's signature on that token; ` +
+          'VERIFY.md step 6d, in an Evidence Package exported from this Case, gives that check.'
+      )
+    })
+
+    // The read itself, over chains an export would refuse or cannot make here.
+    describe('resolveExportTimeLimits', () => {
+      const LIMIT = {
+        stampedAt: '2026-04-05T12:01:00.000Z',
+        tsaName: 'tsa.example.com',
+        stampIndex: 1
+      }
+
+      async function stampedThenPlain() {
+        const { capture: first } = await ingest(caseId, '<html>one</html>')
+        stamp(first.hash)
+        const { capture: plain } = await ingest(caseId, '<html>two</html>')
+        return { first, plain }
+      }
+      const snapshot = () => manifest.readManifestSnapshot(join(tempDir, 'captures', caseId))
+      const pending = (id: string) =>
+        new Map<string, TrustedTimeResult>([[id, { trustedTime: 'pending' }]])
+      const same = (id: string): string => id
+
+      it('gives none for a chain that does not verify', async () => {
+        const { plain } = await stampedThenPlain()
+        const good = snapshot()
+        const resolve = (from: ManifestSnapshot) =>
+          resolveExportTimeLimits([plain], pending(plain.id), from, { chains: [] }, same)
+
+        expect(resolve(good)).toEqual(new Map([[plain.id, LIMIT]]))
+        const jsonl = Buffer.from(
+          good.jsonl.toString('utf-8').replace('12:30:00.000Z', '12:31:00.000Z')
+        )
+        expect(jsonl.equals(good.jsonl)).toBe(false)
+        expect(resolve({ ...good, jsonl })).toEqual(new Map())
+      })
+
+      it('reads the entry by the id it was signed under', async () => {
+        const { plain } = await stampedThenPlain()
+        const renamed = { ...plain, id: 'renamed-by-an-import' }
+        const resolve = (chainIdOf: (id: string) => string) =>
+          resolveExportTimeLimits(
+            [renamed],
+            pending(renamed.id),
+            snapshot(),
+            { chains: [] },
+            chainIdOf
+          )
+
+        expect(resolve(() => plain.id)).toEqual(new Map([[renamed.id, LIMIT]]))
+        expect(resolve(same)).toEqual(new Map())
+      })
+
+      it('gives none for an id that entries of two chains carry', async () => {
+        const { plain } = await stampedThenPlain()
+        const own = snapshot()
+        const resolve = (peerEntries: Record<string, unknown>[]) =>
+          resolveExportTimeLimits(
+            [plain],
+            pending(plain.id),
+            own,
+            {
+              chains: [],
+              verification: {
+                localInstallationId: 'local',
+                entries: new Map([
+                  ['local', own.entries],
+                  ['peer', peerEntries]
+                ])
+              } as unknown as SharedCaseVerifyResult
+            },
+            same
+          )
+
+        expect(resolve([])).toEqual(new Map([[plain.id, LIMIT]]))
+        expect(resolve([{ type: 'capture', index: 0, captureId: plain.id }])).toEqual(new Map())
+      })
+    })
   })
 
   it('claims RFC 3161 trusted time only when the token is in the package', async () => {

@@ -53,7 +53,7 @@ import { LAUNCHED_CAPTURE_METHODS } from '@shared/types'
 import type { SCREENSHOT_ABSENCE_REASONS } from '@shared/types'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
-import type { TrustedTimeResult } from '@shared/verify'
+import type { EntryTimeLimit, TrustedTimeResult } from '@shared/verify'
 import {
   PIN_NUMBER_COLOR,
   PIN_NUMBER_DISTANCE,
@@ -80,6 +80,7 @@ import type { PackageFile } from '../../packages/evidence-package-contents/index
 import {
   TRUSTED_TIME_AUTHORITY_NOT_CONTACTED,
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
+  timeLimitStatement,
   trustedTimeAttestingParty,
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
@@ -566,6 +567,13 @@ export interface ReportData {
    */
   trustedTimeByCaptureId: Map<string, TrustedTimeResult>
   /**
+   * The time each Capture's Manifest Entry was signed no earlier than (#798),
+   * keyed by capture id, from the same manifest snapshot — see
+   * resolveExportTimeLimits in export.ts. Only a Capture with no token of its
+   * own has one, and one with no key here states no limit.
+   */
+  timeLimitByCaptureId: Map<string, EntryTimeLimit>
+  /**
    * Per-entry signature status, keyed by capture id, resolved from the same
    * manifest snapshot — see resolveEntrySignatures in export.ts. A capture with
    * no key here is reported as `no-entry` rather than as signed (#581).
@@ -912,7 +920,10 @@ function buildExhibits(
       captureId,
       verification,
       integrity: integrityView(verification, capture),
-      time: { basis: trustedTime.trustedTime, ...trustedTimeView(trustedTime, isPackage) },
+      time: {
+        basis: trustedTime.trustedTime,
+        ...trustedTimeView(trustedTime, isPackage, data.timeLimitByCaptureId.get(capture.id))
+      },
       entrySignature: entrySignatureView(
         data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry',
         isPackage
@@ -1130,10 +1141,30 @@ const RECORDED_TIME_BASIS =
   'The time shown is the one in the case record, which Birdbrain takes from the clock of the ' +
   'computer that records an exhibit. This report gives no independent corroboration of that time.'
 
+// Where a report exported on its own sends a reader for a file it does not enclose.
+const IN_A_PACKAGE = ', in an Evidence Package exported from this Case,'
+
+// The "after" limit (#798), or nothing when no token comes before the entry.
+function timeLimitDetail(packaged: boolean, limit: EntryTimeLimit | undefined): string {
+  if (!limit) return ''
+  return (
+    ` ${timeLimitStatement(limit, isoUtc(limit.stampedAt))} This report has not checked the ` +
+    `authority's signature on that token; VERIFY.md ${stepRef('6d')}${
+      packaged ? '' : IN_A_PACKAGE
+    } gives that check.`
+  )
+}
+
 // Labels and the token-fallback phrases come from the shared disclosure
 // vocabulary so this report and the per-capture PDF cover name each axis value
 // identically; the explanatory detail is this artifact's own.
-function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateView {
+//
+// `limit` is printed only where no token attests the exhibit itself.
+function trustedTimeView(
+  resolved: TrustedTimeResult,
+  packaged: boolean,
+  limit?: EntryTimeLimit
+): StateView {
   const label = trustedTimeLabel(resolved)
   switch (resolved.trustedTime) {
     case 'rfc3161': {
@@ -1145,7 +1176,7 @@ function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateV
           `The retained token states, as the assertion of ${who}, that this exhibit's Content ` +
           `Hash existed no later than ${when ?? TRUSTED_TIME_UNRECORDED_STAMPED_AT}. This report ` +
           `has not checked the authority's signature; VERIFY.md ${stepRef(6)}${
-            packaged ? '' : ', in an Evidence Package exported from this Case,'
+            packaged ? '' : IN_A_PACKAGE
           } gives that check. The token dates the hashed bytes only. It does not show where they ` +
           'came from or who published them.'
       }
@@ -1164,7 +1195,8 @@ function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateV
         detail:
           "No RFC 3161 token attesting this exhibit's Content Hash is recorded; the Manifest " +
           'does not state whether one was ever requested. ' +
-          RECORDED_TIME_BASIS
+          RECORDED_TIME_BASIS +
+          timeLimitDetail(packaged, limit)
       }
     case 'none':
     default:
@@ -1172,7 +1204,8 @@ function trustedTimeView(resolved: TrustedTimeResult, packaged: boolean): StateV
         label,
         detail:
           "No RFC 3161 token attesting this exhibit's Content Hash is retained. " +
-          RECORDED_TIME_BASIS
+          RECORDED_TIME_BASIS +
+          timeLimitDetail(packaged, limit)
       }
   }
 }

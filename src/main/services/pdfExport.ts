@@ -3,9 +3,11 @@ import type { WebContents } from 'electron'
 import { pathToFileURL } from 'url'
 import type { Capture, HashVerification } from '@shared/types'
 import { recordedHttpStatus } from '@shared/httpStatus'
+import type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
   TRUSTED_TIME_UNRECORDED_STAMPED_AT,
+  timeLimitStatement,
   trustedTimeAttestingParty,
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
@@ -90,8 +92,20 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-// Renders the manifest-resolved trusted-time axis as one plain-string row value.
-function formatTrustedTime(resolved: TrustedTimeResult): string {
+// The "after" limit of a Capture with no token (#798). A PDF travels without the package, so it
+// says where the check is and that this file does not hold the token.
+function formatTimeLimit(limit: EntryTimeLimit | null): string {
+  if (limit === null) return ''
+  return (
+    `. ${timeLimitStatement(limit, formatTimestamp(limit.stampedAt))} The token is not in this ` +
+    "PDF, and this PDF has not checked the authority's signature. VERIFY.md, in an Evidence " +
+    'Package exported from this Case, gives that check.'
+  )
+}
+
+// Renders the manifest-resolved trusted-time axis as one plain-string row value. `limit` is
+// printed only where no token attests the Capture itself.
+function formatTrustedTime(resolved: TrustedTimeResult, limit: EntryTimeLimit | null): string {
   const label = trustedTimeLabel(resolved)
   switch (resolved.trustedTime) {
     case 'rfc3161': {
@@ -106,10 +120,10 @@ function formatTrustedTime(resolved: TrustedTimeResult): string {
       )
     }
     case 'pending':
-      return `${label}: ${TRUSTED_TIME_PENDING_DETAIL}`
+      return `${label}: ${TRUSTED_TIME_PENDING_DETAIL}${formatTimeLimit(limit)}`
     case 'none':
     default:
-      return `${label}: ${TRUSTED_TIME_NONE_DETAIL}`
+      return `${label}: ${TRUSTED_TIME_NONE_DETAIL}${formatTimeLimit(limit)}`
   }
 }
 
@@ -123,11 +137,13 @@ function formatTrustedTime(resolved: TrustedTimeResult): string {
 // retained, and this PDF is designed to leave the machine (#509).
 //
 // `backgroundPersonaLabel` comes from the signed entry in the same way, and is null when there is
-// no Persona to name. The label on the Capture row is not read here either (#543).
+// no Persona to name. The label on the Capture row is not read here either (#543). `timeLimit` comes
+// from the chain around that entry, and is null when no token comes before it (#798).
 export function buildPdfMetadataRows(
   capture: Capture,
   trustedTime: TrustedTimeResult,
-  backgroundPersonaLabel: string | null
+  backgroundPersonaLabel: string | null,
+  timeLimit: EntryTimeLimit | null
 ): [string, string][] {
   const rows: [string, string][] = []
   const add = (label: string, value: string | number | undefined | null): void => {
@@ -170,7 +186,7 @@ export function buildPdfMetadataRows(
         : status
     )
   }
-  add('Trusted time', formatTrustedTime(trustedTime))
+  add('Trusted time', formatTrustedTime(trustedTime, timeLimit))
   add('PDF exported at', formatTimestamp(new Date().toISOString()))
   add('About this PDF', ABOUT_THIS_PDF)
   return rows
@@ -375,7 +391,8 @@ async function runPdfJob(
   capture: Capture,
   artifactAbsPath: string,
   trustedTime: TrustedTimeResult,
-  backgroundPersonaLabel: string | null
+  backgroundPersonaLabel: string | null,
+  timeLimit: EntryTimeLimit | null
 ): Promise<Buffer> {
   const win = getExportWindow()
   const wc: WebContents = win.webContents
@@ -399,7 +416,7 @@ async function runPdfJob(
     wc.debugger.attach('1.3')
     const evaluated = (await wc.debugger.sendCommand('Runtime.evaluate', {
       expression: coverInjectionScript(
-        buildPdfMetadataRows(capture, trustedTime, backgroundPersonaLabel)
+        buildPdfMetadataRows(capture, trustedTime, backgroundPersonaLabel, timeLimit)
       ),
       returnByValue: true
     })) as { exceptionDetails?: { text?: string; exception?: { description?: string } } }
@@ -471,7 +488,7 @@ async function runPdfJob(
 // renderer it reaches no network (ADR-0068): prepareExportSession and the window's
 // webPreferences say how each way out is closed.
 //
-// `trustedTime` and `backgroundPersonaLabel` are required rather than defaulted:
+// `trustedTime`, `backgroundPersonaLabel` and `timeLimit` are required rather than defaulted:
 // this module renders a Capture and imports nothing from @main/services, so the
 // caller owns the manifest reads and the compiler forbids a call site that
 // silently skips one.
@@ -479,11 +496,12 @@ export function renderCapturePdf(
   capture: Capture,
   artifactAbsPath: string,
   trustedTime: TrustedTimeResult,
-  backgroundPersonaLabel: string | null
+  backgroundPersonaLabel: string | null,
+  timeLimit: EntryTimeLimit | null
 ): Promise<Buffer> {
   const run = jobChain
     .catch(() => {})
-    .then(() => runPdfJob(capture, artifactAbsPath, trustedTime, backgroundPersonaLabel))
+    .then(() => runPdfJob(capture, artifactAbsPath, trustedTime, backgroundPersonaLabel, timeLimit))
   jobChain = run.catch(() => {})
   return run
 }

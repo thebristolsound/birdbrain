@@ -3,6 +3,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 import type { CaptureDeleteResult, SelfTestResult } from '@shared/ipc'
 import type { Capture } from '@shared/types'
+import type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import { safeFilename } from '@shared/safeFilename'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as exhibitRepo from '@main/services/db/exhibitRepo'
@@ -16,7 +17,8 @@ import { MHTML_PARTS_LIMITS, readMhtmlParts } from '@main/services/mhtmlParts'
 import type { MhtmlPartsReader } from '@main/services/mhtmlPartsClient'
 import {
   readBackgroundPersonaLabel,
-  readCaptureMethodFacts
+  readCaptureMethodFacts,
+  readCaptureTimeLimit
 } from '@main/services/captureMethodFacts'
 import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
@@ -206,9 +208,11 @@ export function captureHandlers({
       // Case with no chain file throws nothing.
       let trustedTime: TrustedTimeResult
       let personaLabel: string | null
+      let timeLimit: EntryTimeLimit | null
       try {
         trustedTime = resolveTrustedTime(caseDir, capture.hash, authorInstallationId)
         personaLabel = readBackgroundPersonaLabel(capture)
+        timeLimit = trustedTime.trustedTime === 'rfc3161' ? null : readCaptureTimeLimit(capture)
       } catch (err) {
         // The cause goes to the log alone, under a code that raises no toast: the window shows the
         // refusal below.
@@ -224,7 +228,13 @@ export function captureHandlers({
           'PDF_PERSONA_UNREADABLE'
         )
       }
-      const pdf = await renderCapturePdf(capture, artifact.abs, trustedTime, personaLabel)
+      const pdf = await renderCapturePdf(
+        capture,
+        artifact.abs,
+        trustedTime,
+        personaLabel,
+        timeLimit
+      )
       writeFileSync(filePath, pdf)
       return filePath
     },

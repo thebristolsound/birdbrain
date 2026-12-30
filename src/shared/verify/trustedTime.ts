@@ -60,7 +60,7 @@ function bindsContent(entry: EntryRecord): boolean {
  * @param contentHash - The content hash the timestamp should cover.
  * @returns An RFC3161 result if the entry is valid and the token matches the hash, `undefined` otherwise.
  */
-export function stampFor(entry: EntryRecord, contentHash: string): TrustedTimeResult | undefined {
+export function stampFor(entry: EntryRecord, contentHash: string): Rfc3161Result | undefined {
   if (
     entry.type !== 'timestamp' ||
     !bindsContent(entry) ||

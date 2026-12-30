@@ -37,7 +37,9 @@ capture's trusted time. For a stamped capture, the three documents show that it
 is stamped, the TSA identity when the token names one, and the stamped time. The
 exception is a Duplicate: the Certification lists it by title, URL, and source,
 and does not state its trusted time. For a capture, the verifier shows the state
-and, when the token names one, the TSA, but not the capture's stamped time.
+and, when the token names one, the TSA, but not the capture's stamped time. For a
+capture with no token, each of the four can also state
+[a time limit from an earlier token](#a-time-limit-from-an-earlier-token).
 
 The app's capture view shows both axes. The Chain of custody section of a
 capture reports its trusted time beside the chain status: Timestamped for a
@@ -49,6 +51,36 @@ the `none` state, or for another member's capture in a Shared Case that has no
 token yet. It says that the trusted time could not be read when the manifest is
 missing, is empty, or does not list the capture. A capture whose timestamp entry
 alone is damaged reads as pending.
+
+### A time limit from an earlier token
+
+A capture with no token of its own can still follow a token in its manifest
+chain. An Entry Hash covers the entry before it, and so every earlier entry, the
+tokens in them included. An entry that follows a genuine token was therefore
+signed no earlier than the time in that token. The operator's key does not change
+this, because nobody can hash a token before the TSA issues it.
+
+When a token comes first, the report, the Certification, the PDF header, and the
+standalone verifier state the latest time that a token ahead of the capture's
+manifest entry gives, the TSA identity when the token names one, and the number of
+the entry that holds the token. That token can belong to any exhibit in the same
+chain, including a deleted one or one that the export leaves out.
+
+What the limit shows, and what it does not:
+
+- It dates the signed manifest entry. It does not show when the page loaded.
+- It is the earliest that the entry can be. It does not show how long after that
+  time the entry was signed.
+- It rests on the token. The three documents have not checked the TSA's signature,
+  and the verifier checks only that the token matches the hash its entry names.
+  Step 6d of the `VERIFY.md` file in an evidence package gives the full check.
+- It is not a trusted timestamp. The capture's trusted-time state stays `pending`
+  or `none`.
+
+None of the four states a limit for a capture with no earlier token in its chain,
+for a chain that does not verify, or for a Duplicate. In a Shared Case, a token in
+one member's chain gives no limit to a capture in another member's chain. The
+app's capture view shows no limits.
 
 ## What the manifest signature defends against, and what it does not
 

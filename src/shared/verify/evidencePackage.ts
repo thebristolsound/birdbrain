@@ -10,8 +10,10 @@ import {
   WorkingCopyMarkerSchema
 } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
+import { timeLimitStatement } from '@shared/trustedTimeDisclosure'
 import { parseTimestampToken } from '@shared/verify/timestampToken'
 import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
+import { entryTimeLimitsFromEntries } from '@shared/verify/entryTimeLimits'
 import { receiptStampsFromEntries, stampFor } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
@@ -701,6 +703,13 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   const exhibitLabels = new Map<string, number | string>([...exhibitNumbers, ...citationLabels])
   // The exporter's chain answers first; another member's fills what it lacks.
   const trustedTimes = new Map([...remoteTrustedTimes, ...chain.trustedTimes])
+  // The "after" limit of each entry (#798), one chain at a time: the exporter's
+  // when it verified, and each remote chain the walk accepted.
+  const timeLimits = new Map(
+    [chain.valid ? entries : [], ...remoteChains.map((remote) => remote.entries)].flatMap(
+      (chainEntries) => [...entryTimeLimitsFromEntries(chainEntries)]
+    )
+  )
 
   // Where each active Exhibit's bytes sit in the package, which is also where
   // its Derived Files sit (D1). Built from the signed entries and the shared
@@ -1068,7 +1077,17 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
             `past the chain break at index ${breakIndex}`
         )
       } else {
-        add(tsName, 'skip', `${axis?.trustedTime ?? 'none'} — no timestamp token in the manifest`)
+        // A Duplicate states no limit, as in the documents (#798).
+        const limit = cap.method === 'duplicate' ? undefined : timeLimits.get(cap)
+        const after = limit
+          ? `. ${timeLimitStatement(limit, limit.stampedAt)} Structural (imprint only); run ` +
+            "`openssl ts -verify` on that entry's token for TSA authenticity"
+          : ''
+        add(
+          tsName,
+          'skip',
+          `${axis?.trustedTime ?? 'none'} — no timestamp token in the manifest${after}`
+        )
       }
     } else {
       const signedToken = Buffer.from(tsEntry.tsaToken, 'base64')

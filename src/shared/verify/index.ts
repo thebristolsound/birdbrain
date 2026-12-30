@@ -90,4 +90,6 @@ export type {
   TimestampingOffSpan,
   UnheldAnchor
 } from '@shared/verify/chainAnchors'
+export { entryTimeLimitsFromEntries } from '@shared/verify/entryTimeLimits'
+export type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 export { ManifestEntrySchema } from '@shared/schemas'

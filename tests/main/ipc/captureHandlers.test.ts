@@ -47,6 +47,7 @@ const resolveTrustedTime = vi.hoisted(() => vi.fn())
 const readCaptureLinks = vi.hoisted(() => vi.fn())
 const readCaptureMethodFacts = vi.hoisted(() => vi.fn())
 const readBackgroundPersonaLabel = vi.hoisted(() => vi.fn())
+const readCaptureTimeLimit = vi.hoisted(() => vi.fn())
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
 // No Capture of these tests was deleted, unless a test says otherwise.
 const captureDeletion = vi.hoisted(() => vi.fn((): { deletedBy: string | null } | null => null))
@@ -65,7 +66,8 @@ vi.mock('@main/services/trustedTime', () => ({ resolveTrustedTime }))
 vi.mock('@main/services/captureLinks', () => ({ readCaptureLinks }))
 vi.mock('@main/services/captureMethodFacts', () => ({
   readCaptureMethodFacts,
-  readBackgroundPersonaLabel
+  readBackgroundPersonaLabel,
+  readCaptureTimeLimit
 }))
 vi.mock('@main/services/logger', () => ({ logger }))
 vi.mock('@main/services/sharing/captureDeletedBy', () => ({ captureDeletion }))
@@ -240,26 +242,54 @@ describe('captureHandlers', () => {
     captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
     defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
     exhibitRepo.getExhibit.mockReturnValue({ authorInstallationId: 'inst-alice' })
-    resolveTrustedTime.mockReturnValue({ status: 'rfc3161' })
+    const trustedTime = { trustedTime: 'pending' }
+    const timeLimit = { stampedAt: '2026-04-05T12:01:00.000Z', stampIndex: 1 }
+    resolveTrustedTime.mockReturnValue(trustedTime)
     readBackgroundPersonaLabel.mockReturnValue('Harbor Desk')
+    readCaptureTimeLimit.mockReturnValue(timeLimit)
     renderCapturePdf.mockResolvedValue(Buffer.from('%PDF-1.7'))
 
     const saved = await handlers['captures:downloadPdf'](caller, 'cap-1')
     expect(saved).toBe(join(outDir, 'saved.out'))
     expect(resolveTrustedTime).toHaveBeenCalledWith('/storage/case-1', 'abc123', 'inst-alice')
     expect(readBackgroundPersonaLabel).toHaveBeenCalledWith(SAMPLE_CAPTURE)
+    expect(readCaptureTimeLimit).toHaveBeenCalledWith(SAMPLE_CAPTURE)
     expect(renderCapturePdf).toHaveBeenCalledWith(
       SAMPLE_CAPTURE,
       mhtmlPath,
-      { status: 'rfc3161' },
-      'Harbor Desk'
+      trustedTime,
+      'Harbor Desk',
+      timeLimit
     )
     expect(readFileSync(saved!, 'utf-8')).toBe('%PDF-1.7')
   })
 
+  it('asks for no time limit on captures:downloadPdf when the Capture has its own token', async () => {
+    const { handlers } = setup()
+    const mhtmlPath = join(outDir, 'cap-1.mhtml')
+    writeFileSync(mhtmlPath, 'mhtml-bytes')
+    captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+    defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
+    const trustedTime = { trustedTime: 'rfc3161', stampedAt: '2026-04-05T12:01:00.000Z' }
+    resolveTrustedTime.mockReturnValue(trustedTime)
+    readBackgroundPersonaLabel.mockReturnValue(null)
+    renderCapturePdf.mockResolvedValue(Buffer.from('%PDF-1.7'))
+
+    await handlers['captures:downloadPdf'](caller, 'cap-1')
+    expect(readCaptureTimeLimit).not.toHaveBeenCalled()
+    expect(renderCapturePdf).toHaveBeenCalledWith(
+      SAMPLE_CAPTURE,
+      mhtmlPath,
+      trustedTime,
+      null,
+      null
+    )
+  })
+
   it.each([
     ['the trusted time', resolveTrustedTime],
-    ['the Persona', readBackgroundPersonaLabel]
+    ['the Persona', readBackgroundPersonaLabel],
+    ['the time limit', readCaptureTimeLimit]
   ])(
     'writes no PDF, says why and logs the cause on captures:downloadPdf when the signed records cannot be read for %s',
     async (_, read) => {
@@ -271,6 +301,7 @@ describe('captureHandlers', () => {
       const cause = Object.assign(new Error('EISDIR: illegal operation on a directory, read'), {
         code: 'EISDIR'
       })
+      resolveTrustedTime.mockReturnValue({ trustedTime: 'none' })
       read.mockImplementation(() => {
         throw cause
       })

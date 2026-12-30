@@ -896,7 +896,7 @@ describe('report.html capture engine fields over a chain that does not verify', 
 
   // A member can duplicate another member's Capture, and the copy's entry is on the copying
   // member's own chain.
-  it("reads the browser of a copy of another member's launched Capture, in either direction", () => {
+  describe("a copy of another member's launched Capture", () => {
     const LAUNCHED = engineFields({ inventory: LAUNCHED_INVENTORY })
     const original = engineCaptureEntry(
       { ...LAUNCHED, method: 'launched', captureId: 'original' },
@@ -911,18 +911,40 @@ describe('report.html capture engine fields over a chain that does not verify', 
       },
       7
     )
-    for (const [local, member] of [
-      [copy, original],
-      [original, copy]
-    ]) {
-      writeFileSync(join(dir, 'manifest.jsonl'), buildSignedChain([local]).join('\n'), 'utf-8')
-      const accepted = signedEntries([member]) as ManifestEntry[]
-      const engine = resolveExportCaptureEngine(readManifestSnapshot(dir), {
+
+    function engineOver(
+      localLines: string[],
+      member: Record<string, unknown>
+    ): ReturnType<typeof resolveExportCaptureEngine> {
+      writeFileSync(join(dir, 'manifest.jsonl'), localLines.join('\n'), 'utf-8')
+      return resolveExportCaptureEngine(readManifestSnapshot(dir), {
         chains: [],
-        verification: walkAccepting(accepted)
+        verification: walkAccepting(signedEntries([member]) as ManifestEntry[])
       })
-      expect(engine.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBe(true)
     }
+
+    it('reads the browser from the original, in either direction', () => {
+      for (const [local, member] of [
+        [copy, original],
+        [original, copy]
+      ]) {
+        const engine = engineOver(buildSignedChain([local]), member)
+        expect(engine.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBe(true)
+      }
+    })
+
+    // The member's own chain verifies, so its copy is quoted, but not with a method from a local
+    // entry that did not verify.
+    it('reads no browser from an original on a local chain that does not verify', () => {
+      const [line] = buildSignedChain([original])
+      const tampered = { ...JSON.parse(line), url: 'https://edited.example.com/' }
+      const engine = engineOver([JSON.stringify(tampered)], copy)
+
+      expect(engine.get('original')?.chainVerified).toBe(false)
+      expect(engine.get(ENGINE_CAPTURE_ID)?.chainVerified).toBe(true)
+      expect(engine.get(ENGINE_CAPTURE_ID)?.facts.inventory).toBeDefined()
+      expect(engine.get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
+    })
   })
 })
 

@@ -5,7 +5,8 @@ import { ChevronRight } from 'lucide-react'
 import type {
   KnownEgress,
   LaunchedBrowserLaunchOptions,
-  LaunchedBrowserOption
+  LaunchedBrowserOption,
+  LaunchedBrowserStatus
 } from '@shared/types'
 import { refusalCode, type VpnWarningCheck } from '@shared/ipc'
 import { Button, Dialog, DialogContent, DialogTitle, Input } from '@renderer/components/ui'
@@ -146,6 +147,8 @@ export function StartDialog() {
     egress: KnownEgress
   } | null>(null)
   const [refusal, setRefusal] = useState<LaunchRefusal | null>(null)
+  // The launched browser's status when Launch was pressed, which a state 4 refusal corrects.
+  const [pressedAt, setPressedAt] = useState<LaunchedBrowserStatus | undefined>()
   // The entry main logged for the launch that ended in `refusal`, which its card's Report this
   // cites.
   const [logEntryId, setLogEntryId] = useState<string | null>(null)
@@ -233,7 +236,10 @@ export function StartDialog() {
     (picking && readCases && pickable.length === 0 ? NO_CASE_REFUSAL : null) ??
     (browsers?.length === 0 ? NO_BROWSER_REFUSAL : null) ??
     (egress?.kind === 'unavailable' ? UNREADABLE_EGRESS_REFUSAL : null)
-  const shownRefusal = launching ? null : (blocked ?? refusal)
+  // Main refuses with state 4 where this status was behind. The next status says whether that
+  // browser is still open, so the refusal does not outlast it.
+  const outdated = refusal?.state === 4 && status !== pressedAt
+  const shownRefusal = launching ? null : (blocked ?? (outdated ? null : refusal))
   const busy = shownRefusal?.state === 4
   const canLaunch =
     !launching &&
@@ -308,6 +314,7 @@ export function StartDialog() {
     if (!caseId || !browser || !knownEgress) return
     cancelled.current = false
     clearRefusal()
+    setPressedAt(status)
     setLaunching({ browser, egress: knownEgress })
     const connection = portMode.checked ? 'port' : 'pipe'
     // Built before the try: the React Compiler skips a component with optional chaining or a

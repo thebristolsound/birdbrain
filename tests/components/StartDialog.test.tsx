@@ -1587,6 +1587,32 @@ describe('StartDialog (S2)', () => {
     )
   })
 
+  // Main refuses a launch as state 4 where the status here is behind main's.
+  it('drops the refusal for an open browser once that browser has closed', async () => {
+    const { client, launch } = mount({
+      launch: () => Promise.reject({ message: 'Already open.', code: 'BROWSER_ALREADY_RUNNING' })
+    })
+    const push = (status: LaunchedBrowserStatus) =>
+      act(() => client.setQueryData(queryKeys.launchedBrowserStatus, status))
+    open()
+    const body = await dialog()
+    await within(body).findByRole('option', { name: 'Brave' })
+    fireEvent.click(launchButton('Launch'))
+    const card = await within(body).findByRole('status')
+    expect(card.textContent).toContain('A launched browser is already open')
+    expect(launch).toHaveBeenCalledOnce()
+    expect(within(body).queryByRole('button', { name: /^Launch/ })).toBeNull()
+    push({ state: 'open', browser: SUMMARY })
+    await within(body).findByRole('button', { name: 'Show panel' })
+    expect(within(body).queryByRole('button', { name: /^Launch/ })).toBeNull()
+    push({ state: 'closed', browser: SUMMARY })
+    expect(await within(body).findByRole('button', { name: 'Launch' })).toHaveProperty(
+      'disabled',
+      false
+    )
+    expect(within(body).queryByRole('status')).toBeNull()
+  })
+
   it('refuses before the launch when the Egress could not be read', async () => {
     mount({ egress: { kind: 'unavailable' } })
     open()

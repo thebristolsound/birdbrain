@@ -263,7 +263,9 @@ export function CaseOverview() {
           </SectionCard>
           <SectionCard icon={ListTodo} title="To do">
             <CardBody failure={failedRead(['to-do items', todosRead])} ready={!!todosRead.data}>
-              <TodoBlock caseId={caseId} todos={todosRead.data ?? NONE} />
+              {/* The key drops typed text on a move to another Case, which keeps this screen
+                  mounted: Enter would add the text to that other Case. */}
+              <TodoBlock key={caseId} caseId={caseId} todos={todosRead.data ?? NONE} />
             </CardBody>
           </SectionCard>
           {showBanner && lastVisitAt != null ? (

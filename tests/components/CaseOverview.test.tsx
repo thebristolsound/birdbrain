@@ -516,7 +516,7 @@ describe('the to-do list (#41)', () => {
   async function renderTodos(...stored: Todo[]) {
     const todos = todoBridge(...stored)
     seedBridge({ todos })
-    renderOverview()
+    const { rerender } = renderOverview()
     const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Add a to-do item' })
     const list = () => within(screen.getByTestId('overview-todos'))
     const button = (name: string) => list().getByRole('button', { name })
@@ -530,7 +530,12 @@ describe('the to-do list (#41)', () => {
       fireEvent.click(button(`Edit ${name}`))
       return list().getByRole<HTMLInputElement>('textbox', { name: `Edit ${name}` })
     }
-    return { todos, field, button, box, items, edit }
+    /** Moves the window to another Case. The route keeps this screen mounted. */
+    const openCase = (caseId: string) => {
+      route.caseId = caseId
+      rerender(<CaseOverview />)
+    }
+    return { todos, field, button, box, items, edit, openCase }
   }
 
   const submit = (field: HTMLInputElement) => fireEvent.submit(field.form!)
@@ -595,6 +600,21 @@ describe('the to-do list (#41)', () => {
 
     await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
     expect(field.value).toBe(REGISTRAR)
+  })
+
+  it('does not carry typed text to another Case', async () => {
+    const { openCase } = await renderTodos()
+    const current = () =>
+      screen.findByRole<HTMLInputElement>('textbox', { name: 'Add a to-do item' })
+    // Each Case is opened once first. A read still to come would close the card and hide the fault.
+    openCase('case2')
+    await current()
+    openCase('case1')
+    fireEvent.change(await current(), { target: { value: REGISTRAR } })
+    expect((await current()).value).toBe(REGISTRAR)
+
+    openCase('case2')
+    expect((await current()).value).toBe('')
   })
 
   it('ticks and unticks an item', async () => {

@@ -52,10 +52,13 @@ export type SelectionActionKind = 'selector' | 'tag' | 'quote'
 export interface SelectionActionRequest {
   type: 'SELECTION_ACTION'
   action: SelectionActionKind
-  /** The selected passage, whitespace collapsed: what a Selector and a Tag derive from. */
+  /**
+   * For a Selector, the value the confirm step showed, which is stored as it is (#824). Otherwise
+   * the selected passage, whitespace collapsed: what a Tag derives from.
+   */
   text: string
   /**
-   * The same passage with its line breaks kept, from `selectionQuoteText`: a
+   * The selected passage with its line breaks kept, from `selectionQuoteText`: a
    * Quote's body (#1003). The background trims both fields and refuses a Quote
    * whose `rawText` then fails `isQuoteTextOf(rawText, text)`.
    */

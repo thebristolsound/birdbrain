@@ -577,6 +577,27 @@ describe('a screenshot cut short at the size limit is reported as partial (#2508
     expect(await uploadedScreenshot()?.text()).toBe(frame)
   })
 
+  it.each([
+    { route: 'full-page', run: captureFullPage },
+    { route: 'scrolling', run: captureScrolling }
+  ])('says so on the $route route when a frame failed (#2896)', async ({ run }) => {
+    await run()
+    const completeUpload = uploadedWithoutTimestamp()
+    fullPageResponse = { screenshot: FULL_PAGE_FRAME, cut: { ...CUT, frameFailed: true } }
+    scrollingResponse = { screenshot: SCROLLING_FRAME, cut: { ...CUT, frameFailed: true } }
+
+    await run()
+
+    expect(outcomeMessages.at(-1)).toMatchObject({
+      status: 'degraded',
+      message:
+        'Captured (partial screenshot: cut where a picture failed, 20,000 pixels down a 30,000-pixel page)',
+      storedScreenshot: 'partial'
+    })
+    expect(uploadedFields()).toEqual(UPLOAD_FIELDS)
+    expect(uploadedWithoutTimestamp()).toEqual(completeUpload)
+  })
+
   it('names both shortfalls when a scrolling capture fell back to a cut full-page one', async () => {
     scrollingResponse = { error: 'scroll phase timed out' }
     fullPageResponse = { screenshot: FULL_PAGE_FRAME, cut: CUT }

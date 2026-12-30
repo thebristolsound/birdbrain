@@ -131,7 +131,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
 // The two full-page helpers fall back down ScreenshotKind's list rather than
 // fail, so they report what they produced and the caller tells the operator
 // when it is less than what was asked for (#1667). `cut` is set when either
-// full-page kind stopped at the size limit before the end of the page (#2336).
+// full-page kind stopped before the end of the page (#2336, #2896).
 interface ScreenshotResult {
   blob: Blob | undefined
   kind: ScreenshotKind
@@ -152,15 +152,16 @@ const PRODUCED_SCREENSHOT_NOTE: Record<ScreenshotKind, string> = {
   none: 'no screenshot taken'
 }
 
-function cutNote({ reachedHeight, pageHeight }: ScreenshotCut): string {
+function cutNote({ reachedHeight, pageHeight, frameFailed }: ScreenshotCut): string {
   const reached = reachedHeight.toLocaleString('en-US')
   const full = pageHeight.toLocaleString('en-US')
-  return `partial screenshot: cut at the size limit, ${reached} pixels down a ${full}-pixel page`
+  const where = frameFailed ? 'cut where a picture failed' : 'cut at the size limit'
+  return `partial screenshot: ${where}, ${reached} pixels down a ${full}-pixel page`
 }
 
 /**
- * How the screenshot taken falls short of the one asked for: a fallback, a cut
- * at the size limit, or both. Undefined when it does not.
+ * How the screenshot taken falls short of the one asked for: a fallback, a cut,
+ * or both. Undefined when it does not.
  */
 function screenshotShortfallNote(
   requested: 'scrolling' | 'full-page',

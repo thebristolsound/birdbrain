@@ -20,12 +20,14 @@ export const TOAST_MARKER_VALUE = 'capture-toast'
 export const TOAST_SELECTOR = `div[${TOAST_MARKER}="${TOAST_MARKER_VALUE}"]`
 
 /**
- * A full-page or scrolling screenshot that stopped at the bitmap size limit before the end of
- * the page, in CSS pixels: how far down the page it reached, and how tall the page was.
+ * A full-page or scrolling screenshot that stopped before the end of the page, in CSS pixels: how
+ * far down the page it reached, and how tall the page was. It stopped at the bitmap size limit, or
+ * where `frameFailed` is set, at a frame that could not be taken (#2896).
  */
 export interface ScreenshotCut {
   reachedHeight: number
   pageHeight: number
+  frameFailed?: true
 }
 
 /** What the card names as stored: 'partial' is a screenshot of either full-page kind with a cut. */

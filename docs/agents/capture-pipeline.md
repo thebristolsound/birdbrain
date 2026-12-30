@@ -191,6 +191,10 @@ parallel:
   scrolls to trigger lazy-loaded content (with a 120-second budget); each falls back to the next
   simpler path, ending at a single viewport shot. A hard byte budget bounds the bitmap. A page that
   runs past it keeps the slices already taken, and the outcome card calls the screenshot partial.
+  Some seconds after the click that started the capture, Chrome refuses frames above two a second
+  for the whole extension, so the content script asks for a refused frame again, up to ten times. When it still has none, the
+  screenshot ends there and the card calls it partial, because a blank band in the image would read
+  as a blank part of the page.
 
 **Response headers** are cached per tab from `chrome.webRequest.onHeadersReceived` (main frame
 only) and attached only when the cached URL still matches the captured URL — no headers rather
@@ -254,6 +258,7 @@ state before or after the capture window.
 | `success` | "Page captured" | |
 | `degraded` | "Captured (screenshot too large)" | The capture stored; the oversized screenshot was dropped |
 | `degraded` | "Captured (partial screenshot: cut at the size limit, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at the byte budget before the end of the page. The upload does not record the cut |
+| `degraded` | "Captured (partial screenshot: cut where a picture failed, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at a frame that failed ten times. The upload does not record the cut |
 | `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "Not captured: the app refused the page. Check your ignore rules." (the notice never names the rule, because the visited page can read it), 404 -> "Case not found", 409 -> "Not captured: Birdbrain received this page less than 5 seconds ago. Check the Case, then try again.", 500 -> "Not captured: the app could not store the page.", network -> "Can't reach the Birdbrain app. Is it running?", suppression failure -> "Not captured: Birdbrain could not clear its own controls from the page." |
 
 Outcome toasts are held, not dropped, while another capture on the tab is collecting frames — how

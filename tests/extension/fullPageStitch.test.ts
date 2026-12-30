@@ -502,9 +502,15 @@ describe.each([
   // Three frames and the return to the start. The scrolling route adds three scrolls: one step
   // down to load the page, one to the top before the first frame, and a second return to the
   // start. A frame Chrome does not allow is asked for once, so a failed capture has one frame, and
-  // the scrolling route's outer `catch` returns to the start once more.
+  // the scrolling route's outer `catch` returns to the start once more. The step down is taken once:
+  // its time limit is long enough to start it on a busy machine and shorter than its pause of 500 ms.
   { route: 'full-page', request: FULL_PAGE, scrolls: 4, scrollsOnFailure: 2 },
-  { route: 'scrolling', request: SCROLLING, scrolls: 7, scrollsOnFailure: 6 }
+  {
+    route: 'scrolling',
+    request: { ...SCROLLING, scrollTimeoutMs: 200 },
+    scrolls: 7,
+    scrollsOnFailure: 6
+  }
 ])('a smooth-scrolling page on the $route route', ({ request, scrolls, scrollsOnFailure }) => {
   beforeEach(() => {
     smoothPage = true

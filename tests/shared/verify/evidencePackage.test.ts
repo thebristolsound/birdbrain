@@ -788,6 +788,140 @@ describe('verifyEvidencePackage', () => {
     expect(result.checks.find((c) => c.name === 'evidence.json head')?.status).toBe('pass')
   })
 
+  // #798: the row of a Capture with no token names the latest token ahead of its entry.
+  describe('the time limit of a Capture with no token', () => {
+    const NO_TOKEN = 'pending — no timestamp token in the manifest'
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
+    })
+    const rowOf = (result: PackageVerifyResult, id: string): PackageCheck | undefined =>
+      result.checks.find(({ name }) => name === `capture ${id} timestamp`)
+
+    // Exports the Case again, over the package the outer hook unpacked.
+    async function exportAgain(): Promise<void> {
+      const outputPath = join(tempDir, 'limit.zip')
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: true,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        lifecycle
+      )
+      rmSync(pkgDir, { recursive: true, force: true })
+      unzipToDir(outputPath, pkgDir)
+    }
+
+    async function captureAfterTheToken(): Promise<string> {
+      const { capture } = await ingestMhtmlCapture({
+        caseId,
+        url: 'https://example.com/later',
+        title: 'Later',
+        timestamp: '2026-04-05T12:10:00.000Z',
+        stream: Readable.from([
+          Buffer.from('<html><body>Later</body></html>')
+        ]) as unknown as ReadableStream<Uint8Array>,
+        textContent: 'later text',
+        headers: {},
+        browserVersion: '',
+        userAgent: '',
+        httpStatus: 200,
+        extensionVersion: '',
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+      return capture.id
+    }
+
+    it('is stated in the detail of its row, which stays a skip', async () => {
+      const id = await captureAfterTheToken()
+      await exportAgain()
+
+      const result = verifyEvidencePackage(pkgDir)
+
+      expect(rowOf(result, id)).toEqual({
+        name: `capture ${id} timestamp`,
+        status: 'skip',
+        reason:
+          `${NO_TOKEN}. This Capture's Manifest Entry was signed no earlier than ` +
+          '2026-04-05T12:01:00.000Z, the time tsa.example.com states in the token of Manifest ' +
+          'Entry #1. This dates the entry, not the moment the page loaded. Structural (imprint ' +
+          "only); run `openssl ts -verify` on that entry's token for TSA authenticity"
+      })
+      expect(rowOf(result, captureId)?.reason).not.toContain('signed no earlier than')
+      expect(result.pass).toBe(true)
+    })
+
+    // A later entry holds a token over another hash than the one it names.
+    it('comes only from a token that attests the hash its entry names', async () => {
+      const id = await captureAfterTheToken()
+      appendManifestEntry(join(tempDir, 'captures', caseId), {
+        type: 'timestamp',
+        caseId,
+        captureContentHash: '0'.repeat(64),
+        timestamp: '2026-04-05T12:20:00.000Z',
+        tsaToken: buildSyntheticToken({
+          contentHash: '1'.repeat(64),
+          genTime: new Date('2026-04-05T12:20:00.000Z'),
+          tsaDnsName: 'tsa.example.com'
+        }).toString('base64'),
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+      const last = await captureAfterTheToken()
+      await exportAgain()
+
+      const result = verifyEvidencePackage(pkgDir)
+
+      for (const each of [id, last]) {
+        expect(rowOf(result, each)?.reason).toContain('the token of Manifest Entry #1.')
+      }
+    })
+
+    it('is not stated for a Duplicate', async () => {
+      const duplicate = await lifecycle.duplicate(await captureAfterTheToken())
+      if (duplicate.status !== 'duplicated') throw new Error(`duplicate ${duplicate.status}`)
+      await exportAgain()
+
+      expect(rowOf(verifyEvidencePackage(pkgDir), duplicate.capture.id)?.reason).toBe(NO_TOKEN)
+    })
+
+    it('is not stated for a chain that breaks after the Capture', async () => {
+      const id = await captureAfterTheToken()
+      await lifecycle.delete(captureId, 'pipeline-test')
+      await exportAgain()
+      expect(rowOf(verifyEvidencePackage(pkgDir), id)?.reason).toContain('signed no earlier than')
+
+      const path = join(pkgDir, 'manifest.jsonl')
+      const lines = readFileSync(path, 'utf-8').trim().split('\n')
+      const last = lines.length - 1
+      lines[last] = JSON.stringify({
+        ...JSON.parse(lines[last]),
+        signature: signEntryHash('f'.repeat(64))
+      })
+      writeFileSync(path, lines.join('\n') + '\n')
+
+      const result = verifyEvidencePackage(pkgDir)
+      expect(result.checks.find(({ name }) => name === 'manifest chain')?.reason).toContain(
+        `Invalid signature (at index ${last})`
+      )
+      expect(rowOf(result, id)).toMatchObject({
+        status: 'skip',
+        reason: 'none — no timestamp token in the manifest'
+      })
+    })
+  })
+
   // #691 known-answer tests. `parseManifestEntries` stops only on a line it
   // cannot read, while the chain walk also breaks on an index gap, a linkage or
   // hash mismatch, a schema downgrade and an invalid signature. For those

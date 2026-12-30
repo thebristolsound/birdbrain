@@ -12,8 +12,10 @@ import {
   readPooledReport,
   uploadToStaging
 } from '@main/services/staging'
+import { recordExifDerivations } from '@main/services/exifReader/derivations'
 import type { ExifReader } from '@main/services/exifReader/processClient'
 import { readStoredExif } from '@main/services/exifReader/storedExif'
+import { recordPdfDerivations } from '@main/services/pdfReader/derivations'
 import type { PdfReader } from '@main/services/pdfReader/processClient'
 import { readStoredPdf } from '@main/services/pdfReader/storedPdf'
 import { readCommittedReport } from '@main/services/toolReportReading'
@@ -103,10 +105,13 @@ export function exhibitHandlers({
       if (canceled || filePaths.length === 0) return []
       return uploadToStaging(caseId, filePaths)
     },
-    'staging:commit': (_, caseId, stagingIds) =>
-      commitStagedFiles(caseId, validateIds(stagingIds), {
+    'staging:commit': async (_, caseId, stagingIds) => {
+      const { outcomes } = await commitStagedFiles(caseId, validateIds(stagingIds), {
         enqueueTimestamp: enqueueExhibitTimestamp
-      }),
+      })
+      const withPdfs = await recordPdfDerivations(caseId, outcomes, pdfReader)
+      return { outcomes: await recordExifDerivations(caseId, withPdfs, exifReader) }
+    },
     'staging:discard': (_, caseId, stagingIds) =>
       discardStagedFiles(caseId, validateIds(stagingIds)),
     // Parsed here, so the renderer gets records and never the file's bytes. One argument: only

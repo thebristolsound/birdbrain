@@ -115,7 +115,7 @@ describe('isClean', () => {
 })
 
 describe('collectChanges', () => {
-  it('sorts the changed paths into sources, unit tests and specs with their added lines', () => {
+  it('sorts the changed paths into sources, unit tests, specs and the rest, with their added lines', () => {
     const git: Git = (args) => {
       if (args[0] === 'merge-base') return 'base\n'
       if (args.includes('--name-status')) {
@@ -137,5 +137,6 @@ describe('collectChanges', () => {
     expect([...changes.sources[1].addedLines]).toEqual([])
     expect([...changes.unitTests[0].addedLines]).toEqual([1, 2])
     expect(changes.e2e.map(({ path }: { path: string }) => path)).toEqual(['e2e/a.spec.ts'])
+    expect(changes.other).toEqual([{ path: 'README.md', status: 'M' }])
   })
 })

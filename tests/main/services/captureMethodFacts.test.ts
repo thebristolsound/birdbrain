@@ -21,10 +21,11 @@ import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { initSettings, updateSettings } from '@main/services/settings'
 import {
   readBackgroundPersonaLabel,
-  readCaptureMethodFacts
+  readCaptureMethodFacts,
+  readCaptureTimeLimit
 } from '@main/services/captureMethodFacts'
 import { MANIFEST_FILENAME } from '@shared/constants'
-import { BOUND_TLS_ABSENCES } from '@shared/types'
+import { BOUND_TLS_ABSENCES, type Capture } from '@shared/types'
 import { BoundTlsSchema, CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 import { canonicalStringify } from '@shared/verify'
 import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
@@ -33,6 +34,7 @@ import {
   seedEngineCapture,
   type EgressEntryFields
 } from '../../helpers/captureEngineCapture'
+import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 
 // The facts the "How it was taken" section and the Bound TLS Details block show (#1816): read
 // from the signed entry over a chain verified in the same read, and withheld when that chain
@@ -89,6 +91,87 @@ function sql(statement: string, ...params: unknown[]): void {
     .run(...params)
 }
 
+// Makes the Capture a teammate's: this Case's chain, re-signed with their key, becomes their member
+// chain, and `ownEntries` go into the chain of this installation instead.
+function moveToTeammate(capture: Capture, ownEntries: Record<string, unknown>[] = []): void {
+  const peerId = 'installation-peer-0001'
+  const peerKey = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  })
+  const chain = (sign: (hash: string) => string) => {
+    const lines: string[] = []
+    let prevHash = ''
+    return {
+      lines,
+      head: () => prevHash,
+      append: (body: Record<string, unknown>) => {
+        const full = { ...body, index: lines.length, prevHash }
+        prevHash = createHash('sha256').update(canonicalStringify(full)).digest('hex')
+        lines.push(JSON.stringify({ ...full, entryHash: prevHash, signature: sign(prevHash) }))
+      }
+    }
+  }
+  const peerChain = chain((hash) =>
+    createSign('sha256').update(hash).sign(peerKey.privateKey, 'base64')
+  )
+  for (const entry of manifest.readManifestSnapshot(caseDir).entries) {
+    delete entry.entryHash
+    delete entry.signature
+    peerChain.append({ ...entry, operatorId: peerId })
+  }
+  writeFileSync(join(caseDir, memberChainPath(peerId)), peerChain.lines.join('\n') + '\n')
+
+  const ownerId = getInstallationId()
+  const owner = {
+    caseId,
+    timestamp: capture.timestamp,
+    operatorId: ownerId,
+    operatorName: 'Owner',
+    toolVersion: '0.1.0',
+    schemaVersion: 4
+  }
+  const ownerChain = chain(signEntryHash)
+  const append = (body: Record<string, unknown>): void => ownerChain.append({ ...owner, ...body })
+  for (const member of [
+    { id: ownerId, pem: getPublicKeyPem(), code: 'CO', role: 'owner' },
+    { id: peerId, pem: peerKey.publicKey, code: 'RP', role: 'member' }
+  ]) {
+    append({
+      type: 'member-add',
+      memberInstallationId: member.id,
+      memberPublicKeyPem: member.pem,
+      memberCode: member.code,
+      memberOperatorName: member.id,
+      nodeId: `node-${member.id}`,
+      role: member.role
+    })
+  }
+  append({
+    type: 'merge',
+    heads: [
+      {
+        installationId: peerId,
+        index: peerChain.lines.length - 1,
+        entryHash: peerChain.head(),
+        entriesReceived: peerChain.lines.length
+      }
+    ]
+  })
+  for (const entry of ownEntries) append(entry)
+  writeFileSync(join(caseDir, MANIFEST_FILENAME), ownerChain.lines.join('\n') + '\n')
+  sql(
+    'UPDATE exhibits SET author_installation_id = ?, member_code = ? WHERE id = ?',
+    peerId,
+    'RP',
+    capture.id
+  )
+  expect(getExhibit(capture.id)?.authorInstallationId).toBe(peerId)
+  const chains = manifest.readCaseChains(caseDir)
+  expect(chains.shared().verification?.valid).toBe(true)
+}
+
 describe('readCaptureMethodFacts', () => {
   it('gives the facts the signed entry carries, the Egress included', async () => {
     await seed()
@@ -128,68 +211,7 @@ describe('readCaptureMethodFacts', () => {
 
   it("reads a teammate's signed method facts from their verified member chain", async () => {
     const capture = await seed()
-    const peerId = 'installation-peer-0001'
-    const peerKey = generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
-    })
-    const entry = manifest.readManifestSnapshot(caseDir).entries[0]
-    delete entry.entryHash
-    delete entry.signature
-    entry.operatorId = peerId
-    const entryHash = createHash('sha256').update(canonicalStringify(entry)).digest('hex')
-    const signature = createSign('sha256').update(entryHash).sign(peerKey.privateKey, 'base64')
-    writeFileSync(
-      join(caseDir, memberChainPath(peerId)),
-      JSON.stringify({ ...entry, entryHash, signature }) + '\n'
-    )
-
-    const ownerId = getInstallationId()
-    const owner = {
-      caseId,
-      timestamp: capture.timestamp,
-      operatorId: ownerId,
-      operatorName: 'Owner',
-      toolVersion: '0.1.0',
-      schemaVersion: 4
-    }
-    const lines: string[] = []
-    let prevHash = ''
-    const append = (body: Record<string, unknown>) => {
-      const full = { ...owner, ...body, index: lines.length, prevHash }
-      const hash = createHash('sha256').update(canonicalStringify(full)).digest('hex')
-      lines.push(JSON.stringify({ ...full, entryHash: hash, signature: signEntryHash(hash) }))
-      prevHash = hash
-    }
-    for (const member of [
-      { id: ownerId, pem: getPublicKeyPem(), code: 'CO', role: 'owner' },
-      { id: peerId, pem: peerKey.publicKey, code: 'RP', role: 'member' }
-    ]) {
-      append({
-        type: 'member-add',
-        memberInstallationId: member.id,
-        memberPublicKeyPem: member.pem,
-        memberCode: member.code,
-        memberOperatorName: member.id,
-        nodeId: `node-${member.id}`,
-        role: member.role
-      })
-    }
-    append({
-      type: 'merge',
-      heads: [{ installationId: peerId, index: 0, entryHash, entriesReceived: 1 }]
-    })
-    writeFileSync(join(caseDir, MANIFEST_FILENAME), lines.join('\n') + '\n')
-    sql(
-      'UPDATE exhibits SET author_installation_id = ?, member_code = ? WHERE id = ?',
-      peerId,
-      'RP',
-      capture.id
-    )
-    expect(getExhibit(capture.id)?.authorInstallationId).toBe(peerId)
-    const chains = manifest.readCaseChains(caseDir)
-    expect(chains.shared().verification?.valid).toBe(true)
+    moveToTeammate(capture)
     const { inventory, scrollToLoad, boundTls } = ENGINE_ENTRY_FIELDS
     expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({
       status: 'recorded',
@@ -451,5 +473,123 @@ describe('readBackgroundPersonaLabel', () => {
       ...PERSONA
     })
     expect(label('legacy-persona')).toBeNull()
+  })
+})
+
+// The limit the single-Capture PDF states for a Capture with no token of its own (#798).
+describe('readCaptureTimeLimit', () => {
+  const DELETED = 'd'.repeat(64)
+
+  function tokenBody(genTime: string, tsaDnsName: string) {
+    return {
+      type: 'timestamp' as const,
+      captureContentHash: DELETED,
+      tsaToken: buildSyntheticToken({
+        contentHash: DELETED,
+        genTime: new Date(genTime),
+        tsaDnsName
+      }).toString('base64'),
+      caseId,
+      timestamp: '2026-10-18T11:59:00.000Z',
+      operatorId: 'op-engine',
+      operatorName: 'Engine Operator',
+      toolVersion: '0.1.0'
+    }
+  }
+
+  function stamp(): void {
+    manifest.appendManifestEntry(caseDir, tokenBody('2026-01-01T00:00:00Z', 'tsa.example.com'))
+  }
+
+  const LIMIT = {
+    stampedAt: '2026-01-01T00:00:00.000Z',
+    tsaName: 'tsa.example.com',
+    stampIndex: 0
+  }
+
+  function limit(id = ENGINE_ID) {
+    return readCaptureTimeLimit(getCapture(id)!, store)
+  }
+
+  it('gives the time of a token ahead of the Capture, whichever exhibit it stamped', async () => {
+    stamp()
+    await seed()
+    expect(limit()).toEqual(LIMIT)
+  })
+
+  it('gives none for a Capture with no token ahead of it', async () => {
+    await seed()
+    stamp()
+    expect(limit()).toBeNull()
+  })
+
+  it("reads a teammate's Capture by their chain, and not by this installation's", async () => {
+    stamp()
+    const capture = await seed()
+    moveToTeammate(capture, [tokenBody('2026-02-02T00:00:00Z', 'own.example.com')])
+    expect(limit()).toEqual(LIMIT)
+  })
+
+  it("gives none for a teammate's Capture when only this installation's chain has a token", async () => {
+    const capture = await seed()
+    moveToTeammate(capture, [tokenBody('2026-02-02T00:00:00Z', 'own.example.com')])
+    expect(limit()).toBeNull()
+  })
+
+  it('gives none when a line of the chain was edited after signing', async () => {
+    stamp()
+    await seed()
+    const path = join(caseDir, MANIFEST_FILENAME)
+    const signed = readFileSync(path, 'utf-8')
+    const edited = signed.replace('11:59:00.000Z', '11:58:00.000Z')
+    expect(edited).not.toBe(signed)
+    writeFileSync(path, edited)
+    expect(limit()).toBeNull()
+  })
+
+  it('gives none when the row index was edited', async () => {
+    stamp()
+    await seed()
+    sql('UPDATE captures SET manifest_index = 40 WHERE id = ?', ENGINE_ID)
+    expect(limit()).toBeNull()
+  })
+
+  it('gives none for a Duplicate', async () => {
+    stamp()
+    await seed()
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle,
+      store
+    })
+    const result = await lifecycle.duplicate(ENGINE_ID)
+    if (result.status !== 'duplicated') throw new Error(`duplicate ${result.status}`)
+    expect(limit(result.capture.id)).toBeNull()
+  })
+
+  it('gives none for a legacy Capture, which has no entry to date', async () => {
+    stamp()
+    insertCapture({
+      id: 'legacy-limit',
+      caseId,
+      url: 'https://example.com/legacy',
+      title: 'Legacy',
+      hash: 'a'.repeat(64),
+      timestamp: '2025-01-01T00:00:00.000Z',
+      format: 'html',
+      method: 'extension'
+    })
+    expect(limit('legacy-limit')).toBeNull()
+  })
+
+  it('throws when a chain cannot be read', async () => {
+    stamp()
+    await seed()
+    sql(
+      'UPDATE exhibits SET author_installation_id = ? WHERE id = ?',
+      'installation-peer-0001',
+      ENGINE_ID
+    )
+    mkdirSync(join(caseDir, memberChainPath('installation-broken-0001')), { recursive: true })
+    expect(() => limit()).toThrow('EISDIR')
   })
 })

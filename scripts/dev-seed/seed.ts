@@ -456,8 +456,7 @@ export async function seedProfile(userData: string): Promise<SeededProfile> {
     initInstallationId(userData)
     // prepareProfile wrote a plaintext key, so this reads it; the options only keep a profile
     // without one from waiting on a dialog nobody can answer.
-    initSigningKey(userData, {
-      isEncryptionAvailable: () => false,
+    await initSigningKey(userData, {
       confirmUnprotectedKey: () => true
     })
     initStorage(join(userData, 'captures'))

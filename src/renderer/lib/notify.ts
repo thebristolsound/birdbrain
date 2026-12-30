@@ -251,6 +251,8 @@ const CODE_LABELS: Record<LogCode, string> = {
     "Couldn't get a trusted timestamp for a sync receipt in a shared case",
   'trustedTime.shared_case_walk_failed':
     "Couldn't read other members' records in a Shared Case. Trusted time shows only timestamps this computer recorded.",
+  'trustedTime.local_chain_unreadable':
+    "Couldn't read a Case's signed records. Its trusted-time status may be out of date.",
   'app.webview_attach_refused': "A page view was blocked by the app's security policy",
   'app.webview_requests_blocked': "Birdbrain blocked requests outside a page view's allow-list",
   'app.quit_note_lost': 'Birdbrain went on without a note change it could not save',
@@ -278,6 +280,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest. See Settings → Diagnostics.",
   'signingKey.generation_declined': 'Birdbrain quit: the signing key warning was not acknowledged.',
+  'signingKey.re_encrypt_suggested':
+    'The OS credential store has a newer key than the one protecting the signing key',
   'settings.unreadable_timestamping_fail_closed':
     "Couldn't read saved settings. Timestamping stays off unless switched on, and only Shared Case sync is sent unless an Egress is chosen.",
   'settings.unreadable_write_refused':
@@ -304,6 +308,7 @@ const CODE_LABELS: Record<LogCode, string> = {
     "Left an exhibit unnumbered: the case's records do not confirm which entry it is",
   'exhibits.thumbnail_unconfirmed_id':
     "Left an exhibit's thumbnail unrecorded: the case's records do not confirm which entry it is",
+  'exhibits.derivation_failed': "Couldn't record what was read from an exhibit",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",
   'staging.path_unrepaired': "Couldn't repair the file location of an imported pooled file",
   'staging.upload_failed': "Couldn't add a file to the Staging Pool",

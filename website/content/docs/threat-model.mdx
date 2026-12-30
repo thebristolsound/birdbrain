@@ -9,8 +9,9 @@ authority is DigiCert. It is the reference a brief or an expert declaration can
 cite. Scope: the on-disk audit manifest (hash chain + signatures, #115/#117),
 RFC 3161 trusted timestamping (#120), Shared Cases, where each member's
 installation keeps its own manifest (#1508), Personas, the browser
-identities a capture can load under (#1499, #1833), and the Egress, the network
-path that Birdbrain's traffic takes (#1695).
+identities a capture can load under (#1499, #1833), the Egress, the network
+path that Birdbrain's traffic takes (#1695), and case archives encrypted with a
+passphrase (#418).
 
 ## The two independent axes
 
@@ -36,7 +37,9 @@ capture's trusted time. For a stamped capture, the three documents show that it
 is stamped, the TSA identity when the token names one, and the stamped time. The
 exception is a Duplicate: the Certification lists it by title, URL, and source,
 and does not state its trusted time. For a capture, the verifier shows the state
-and, when the token names one, the TSA, but not the capture's stamped time.
+and, when the token names one, the TSA, but not the capture's stamped time. For a
+capture with no token, each of the four can also state
+[a time limit from an earlier token](#a-time-limit-from-an-earlier-token).
 
 The app's capture view shows both axes. The Chain of custody section of a
 capture reports its trusted time beside the chain status: Timestamped for a
@@ -48,6 +51,36 @@ the `none` state, or for another member's capture in a Shared Case that has no
 token yet. It says that the trusted time could not be read when the manifest is
 missing, is empty, or does not list the capture. A capture whose timestamp entry
 alone is damaged reads as pending.
+
+### A time limit from an earlier token
+
+A capture with no token of its own can still follow a token in its manifest
+chain. An Entry Hash covers the entry before it, and so every earlier entry, the
+tokens in them included. An entry that follows a genuine token was therefore
+signed no earlier than the time in that token. The operator's key does not change
+this, because nobody can hash a token before the TSA issues it.
+
+When a token comes first, the report, the Certification, the PDF header, and the
+standalone verifier state the latest time that a token ahead of the capture's
+manifest entry gives, the TSA identity when the token names one, and the number of
+the entry that holds the token. That token can belong to any exhibit in the same
+chain, including a deleted one or one that the export leaves out.
+
+What the limit shows, and what it does not:
+
+- It dates the signed manifest entry. It does not show when the page loaded.
+- It is the earliest that the entry can be. It does not show how long after that
+  time the entry was signed.
+- It rests on the token. The three documents have not checked the TSA's signature,
+  and the verifier checks only that the token matches the hash its entry names.
+  Step 6d of the `VERIFY.md` file in an evidence package gives the full check.
+- It is not a trusted timestamp. The capture's trusted-time state stays `pending`
+  or `none`.
+
+None of the four states a limit for a capture with no earlier token in its chain,
+for a chain that does not verify, or for a Duplicate. In a Shared Case, a token in
+one member's chain gives no limit to a capture in another member's chain. The
+app's capture view shows no limits.
 
 ## What the manifest signature defends against, and what it does not
 
@@ -125,13 +158,15 @@ in the entry are right.
 The default RFC 3161 endpoint is DigiCert's unauthenticated service
 `http://timestamp.digicert.com`. The legal-defense rationale:
 
-- **Ubiquitous trust anchor.** The DigiCert Trusted Root G4 (and the Assured ID
-  root that cross-signs it) is present out of the box in essentially every OS,
-  browser, and document-verification trust store an opposing expert or a court is
-  likely to use. Verification with stock `openssl ts -verify` succeeds offline
-  against a root the verifier already trusts, with no special configuration and no
-  "trust us" step. (Confirmed: see `tests/fixtures/timestamp/README.md`, where a
-  real DigiCert token returns `Verification: OK` against only the bundled root.)
+- **A published trust anchor.** Tokens chain to DigiCert Trusted Root G4, a root
+  whose fingerprint DigiCert publishes. Browser trust has no part in checking a
+  timestamp: Chrome and the regular Firefox release stopped accepting new website
+  certificates under this root in 2026, and that does not change whether a token
+  verifies. A verifier confirms the root by its fingerprint, against the published
+  value or a copy their operating system already holds, and then runs stock
+  `openssl ts -verify` offline. (Confirmed: see
+  `tests/fixtures/timestamp/README.md`, where a real DigiCert token returns
+  `Verification: OK` against only the bundled root.)
 - **No account, no key, works out of the box.** The endpoint is unauthenticated,
   so timestamping functions on first run with nothing to provision and no
   credential that could be argued to compromise independence.
@@ -418,6 +453,57 @@ An entry that names no proxy or Tor does not show that the site saw your own
 address. A Direct capture can leave through a VPN on the computer or its
 network, which the entry does not mention. An extension capture's entry never
 names a proxy or Tor, whatever connection your browser used.
+
+## Encrypted case archives
+
+A case archive holds a whole case, and anyone who gets the file can read it.
+You can encrypt it with a passphrase when you export it. The result is a file in
+the public [age format](https://age-encryption.org/v1), and the archive inside
+it is an ordinary one. Birdbrain never uses the key that signs a case to encrypt
+an archive.
+
+Birdbrain cannot recover a lost passphrase. Without it, nobody can open the
+file.
+
+### Open one with or without Birdbrain
+
+Birdbrain asks for the passphrase when you import the file. To open the file
+without Birdbrain, install the free
+[age tool](https://github.com/FiloSottile/age) and run:
+
+```sh
+age -d -o case.birdbrain case.birdbrain.age
+```
+
+The tool asks for the passphrase and writes an ordinary `.birdbrain` archive,
+which is a ZIP file. If the tool prints an error, delete the file it wrote: it
+can hold the part of the archive that came before the damage.
+
+`verify.sh` and the standalone verifier check evidence packages, not case
+archives. To use them, import the archive and export an evidence package from
+the new case.
+
+### What encryption shows, and what it does not
+
+Encryption hides the contents from people who have the file and not the
+passphrase. That protection has limits:
+
+- **A passphrase that can be guessed protects nothing.** Anyone who has the file
+  can try guesses on their own computer. Use four or more random words, and do
+  not send the passphrase together with the file.
+- **The name and the size of the file stay visible**, and so does the fact that
+  a passphrase locks it. The name that Birdbrain suggests is the name of the
+  case, so change it if that name is sensitive.
+- **Only the file is encrypted.** The case on your computer stays as it was.
+
+Encryption is not evidence of anything. It does not show:
+
+- who made the file, or when. Anyone who has the passphrase can make another file
+  with it.
+- that the evidence inside is true or complete. Importing the archive runs the
+  same checks as for an archive that was not encrypted.
+
+The signed entry for the export does not record that the file was encrypted.
 
 ## Canonical verification path
 

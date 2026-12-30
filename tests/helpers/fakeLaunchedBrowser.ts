@@ -38,7 +38,8 @@ export interface FakeBrowserOptions {
   // Whether Browser.close and a kill end the process. Both default to true.
   exitOnClose?: boolean
   exitOnKill?: boolean
-  // Fails the spawn as a missing executable does: no pid, then an 'error' event.
+  // Fails the spawn as a missing executable does: no pid, then an 'error' event. With the code
+  // EMFILE the child has no stdio either, as Node returns it when descriptors run out.
   spawnError?: Error
   // The browser process's arguments, given those of the spawn. Unchanged when absent, as from a
   // program that is the browser itself.
@@ -62,7 +63,7 @@ export class FakeBrowserProcess extends EventEmitter {
   readonly stderr = new Readable({ read() {} })
   readonly toBrowser: Writable
   readonly fromBrowser = new Readable({ read() {} })
-  readonly stdio: [null, null, Readable, Writable, Readable]
+  stdio: [null, null, Readable, Writable, Readable] | undefined
   readonly signals: Array<NodeJS.Signals | undefined> = []
   readonly commands: SentCommand[] = []
   exited = false
@@ -99,6 +100,7 @@ export class FakeBrowserProcess extends EventEmitter {
 
   failSpawn(error: Error): void {
     this.pid = undefined
+    if ((error as NodeJS.ErrnoException).code === 'EMFILE') this.stdio = undefined
     setImmediate(() => this.emit('error', error))
   }
 

@@ -66,7 +66,11 @@ const sentMessages: Array<{
   card?: CaptureCardDetails
 }> = []
 let rejectPrepare = false
-const executeScriptCalls: Array<{ target: { tabId: number }; func: () => unknown }> = []
+const executeScriptCalls: Array<{
+  target: { tabId: number }
+  func: () => unknown
+  args?: unknown[]
+}> = []
 // What the page answers when its text is read. A test sets it to run the injected function over a
 // page of its own, or to fail the read.
 let readPageText: (func: () => unknown) => Promise<unknown> = async () => 'page text'
@@ -241,7 +245,8 @@ beforeAll(async () => {
     action: {
       setIcon: () => Promise.resolve(),
       setBadgeText: () => {},
-      setBadgeBackgroundColor: () => {}
+      setBadgeBackgroundColor: () => {},
+      setTitle: () => {}
     },
     contextMenus: {
       create: () => {},
@@ -324,8 +329,9 @@ describe('one capture per tab (#379, #963)', () => {
     dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
     await flush()
 
+    // The strip before a new content script is started keeps the selection (#2890) and is not it.
     const fallbackCalls = executeScriptCalls.filter(
-      (call) => call.func === removeInjectedBirdbrainUi
+      (call) => call.func === removeInjectedBirdbrainUi && !call.args
     )
     expect(fallbackCalls).toHaveLength(1)
     expect(fallbackCalls[0].target.tabId).toBe(TAB.id)

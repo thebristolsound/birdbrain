@@ -1,5 +1,11 @@
 // Entry point for the types alone, so code that only shows a reading loads no PDF library.
 
+/**
+ * The version of the library that reads the PDFs. A signed `derivation` entry carries it, and
+ * tests/pdfLibrary.test.ts holds it to the version installed.
+ */
+export const UNPDF_VERSION = '3.1.1'
+
 /** One entry of the document information dictionary: text as the file writes it, a number by value. */
 export interface PdfInfoField {
   name: string
@@ -21,6 +27,8 @@ export interface PdfMetadata {
   xmp: string | null
   /** Whether a limit left out a field, or cut a value or the packet short. */
   cut: boolean
+  /** Whether the library reported damage while it read these, so a value may be wrong or missing. */
+  damaged: boolean
 }
 
 /** What the reader worked out about the file, as opposed to what the file says of itself. */

@@ -76,7 +76,7 @@ test.describe('PDF Exhibit', () => {
     )
   }
 
-  test('shows the text and metadata of a pooled and a committed PDF, and stores nothing', async ({
+  test('shows a pooled and a committed PDF, and signs its text and metadata at the commit only', async ({
     electronApp,
     page
   }) => {
@@ -120,7 +120,16 @@ test.describe('PDF Exhibit', () => {
       await row(page, 'ledger.pdf').locator('[data-testid^="staging-commit-"]').click()
       await expect(row(page, 'ledger.pdf')).toHaveCount(0)
       const before = await caseFiles(page, caseId)
-      expect(before.some(({ name }) => name === 'manifest.jsonl')).toBe(true)
+      const signed = await page.evaluate(async (id) => {
+        const { entries } = await (window as unknown as Win).birdbrain.manifest.snapshot(id)
+        return entries.map((line) => (line.parsed ? line.entry.type : 'unread'))
+      }, caseId)
+      expect(signed).toEqual(['exhibit', 'derivation', 'derivation'])
+      const text = before.find(({ name }) => name.endsWith('_text.txt'))
+      expect(text?.digest).toBe(
+        createHash('sha256').update('Opening balance\nSecond line\fClosing balance').digest('hex')
+      )
+      expect(before.filter(({ name }) => name.endsWith('_metadata.json'))).toHaveLength(1)
 
       await showRow(page, 'broken.pdf')
       await expect(page.getByTestId('pdf-refused')).toContainText('could not open this file')
@@ -141,6 +150,11 @@ test.describe('PDF Exhibit', () => {
       await expect(page.getByTestId('pdf-facts')).toContainText('1.7')
 
       expect(await caseFiles(page, caseId)).toEqual(before)
+
+      // A PDF the reader met damage on commits, and says that its text was not signed.
+      await openNode(page, 'staging')
+      await row(page, 'damaged.pdf').locator('[data-testid^="staging-commit-"]').click()
+      await expect(page.getByText('The text of damaged.pdf was not recorded')).toBeVisible()
       expect(contacts).toEqual([])
     } finally {
       await new Promise((resolve) => server.close(resolve))

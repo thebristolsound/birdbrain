@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import {
+import fs, {
   mkdtempSync,
   mkdirSync,
   readdirSync,
   rmSync,
   readFileSync,
   existsSync,
+  symlinkSync,
   writeFileSync
 } from 'fs'
+import { syncBuiltinESMExports } from 'module'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -52,6 +54,7 @@ import {
   generateReport,
   getExportPreflight,
   resolveDeletedCaptures,
+  resolveExportTimeLimits,
   buildNotesMarkdown,
   noteTravelsWithSelection,
   PIN_NOTE_LEFT_OUT,
@@ -85,6 +88,7 @@ import {
   resetInstallationId
 } from '@main/services/installationId'
 import type { ExportOptions, Note } from '@shared/types'
+import type { SharedCaseVerifyResult, TrustedTimeResult } from '@shared/verify'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import {
   ENGINE_ENTRY_FIELDS_WITHOUT_FILES,
@@ -214,6 +218,9 @@ function readStoredZipEntries(path: string): Map<string, Buffer> {
 
   return entries
 }
+
+const packagedReport = (path: string): string =>
+  readStoredZipEntries(path).get('report.html')!.toString('utf-8')
 
 async function ingest(
   caseId: string,
@@ -385,9 +392,9 @@ describe('export', () => {
       'Test Page'
     )
 
-    const outputPath = join(tempDir, 'report.html')
+    const outputPath = join(tempDir, 'report.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -402,7 +409,7 @@ describe('export', () => {
     await generateReport(caseId, options, captureLifecycle)
     expect(existsSync(outputPath)).toBe(true)
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toContain('Export Test Case')
     // The Operator is the only signer vocabulary (#399): the report names the
     // operator from settings, and the Investigator vestige is gone.
@@ -491,42 +498,37 @@ describe('export', () => {
     // document can be missed across a line break. The tags stay, so the markup is pinned too.
     const fold = (html: string): string => html.replace(/\s+/g, ' ').trim()
 
-    for (const format of ['zip', 'html'] as const) {
-      const outputPath = join(tempDir, `self-test-cause.${format}`)
-      await generateReport(
-        caseId,
-        {
-          format,
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: true,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
+    const outputPath = join(tempDir, 'self-test-cause.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
         },
-        captureLifecycle
-      )
-      const report =
-        format === 'zip'
-          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-          : readFileSync(outputPath, 'utf-8')
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+    const report = packagedReport(outputPath)
 
-      const causes = [...report.matchAll(/<p>([\s\S]*?)<\/p>/g)]
-        .map((match) => fold(match[1]))
-        .filter((html) => html.startsWith('The known cause'))
-      expect(causes, format).toEqual([
-        "The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in " +
-          'earlier versions could leave a <code>capture</code> entry with no matching ' +
-          "<code>deletion</code> entry. The self-test no longer writes to an investigator's case. " +
-          'The entries it left carry the URL <code>birdbrain://pipeline-test</code>. An entry with ' +
-          'any other URL is not accounted for by that explanation and should be treated as a gap.'
-      ])
-      expect(fold(report), format).not.toContain('versions before')
-      expect(fold(report), format).not.toContain('this fix')
-    }
+    const causes = [...report.matchAll(/<p>([\s\S]*?)<\/p>/g)]
+      .map((match) => fold(match[1]))
+      .filter((html) => html.startsWith('The known cause'))
+    expect(causes).toEqual([
+      "The known cause is the cleanup of Birdbrain's own capture-pipeline self-test, which in " +
+        'earlier versions could leave a <code>capture</code> entry with no matching ' +
+        "<code>deletion</code> entry. The self-test no longer writes to an investigator's case. " +
+        'The entries it left carry the URL <code>birdbrain://pipeline-test</code>. An entry with ' +
+        'any other URL is not accounted for by that explanation and should be treated as a gap.'
+    ])
+    expect(fold(report)).not.toContain('versions before')
+    expect(fold(report)).not.toContain('this fix')
   })
 
   it('does not report a chain capture that carries a matching deletion entry', async () => {
@@ -629,7 +631,8 @@ describe('export', () => {
     expect(evidence.warnings.unreconciledChainCaptureCount).toBe(0)
   })
 
-  it('reports deleted Captures as unreadable, not zero, when the Case directory lost its Manifest', () => {
+  it('reports deleted Captures as unreadable, not zero, when the Case directory lost its Manifest', async () => {
+    await ingest(caseId, 'page')
     rmSync(join(tempDir, 'captures', caseId, 'manifest.jsonl'))
 
     expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
@@ -665,9 +668,486 @@ describe('export', () => {
     expect(await discardStagedFiles(fresh.id, [pooled.id])).toEqual({ discarded: [pooled.id] })
     expect(getExportPreflight(fresh.id).deletedCaptures).toEqual(none)
 
-    // Anything beside the pool makes a missing Manifest unreadable again.
+    // Any other file beside the pool makes a missing Manifest unreadable again.
     writeFileSync(join(caseDir, 'stray.mhtml'), '')
     expect(getExportPreflight(fresh.id).deletedCaptures).toEqual({ status: 'unreadable' })
+  })
+
+  // The maintainer's ruling of 2026-12-27 on #2444: with no Manifest, empty folders and the
+  // files a system file browser writes are nothing to count, and any other item still is.
+  describe('for a Case folder with no Manifest (#2444)', () => {
+    const none = { status: 'read', count: 0, sites: [] }
+    const unreadable = { status: 'unreadable' }
+    let id: string
+    let caseDir: string
+
+    // Writes each path into the Case folder. One that ends in a slash is an empty folder.
+    const hold = (paths: readonly string[]): void => {
+      for (const path of paths) {
+        const target = join(caseDir, path)
+        mkdirSync(path.endsWith('/') ? target : dirname(target), { recursive: true })
+        if (!path.endsWith('/')) writeFileSync(target, 'x')
+      }
+    }
+
+    beforeEach(() => {
+      id = createCase({ name: 'No Manifest' }).id
+      caseDir = ensureCaseDir(id)
+    })
+
+    it.each([
+      ['nothing', []],
+      ['an empty Staging Pool and .DS_Store', ['staging/', '.DS_Store']],
+      ['a pooled file and .DS_Store', ['staging/pooled.pdf', '.DS_Store']],
+      ['an empty folder', ['documents/']],
+      ['a pooled file and an empty folder', ['staging/pooled.pdf', 'documents/']],
+      ['each system file', ['.DS_Store', 'Thumbs.db', 'desktop.ini']],
+      ['system files in another letter case', ['.ds_store', 'THUMBS.DB', 'Desktop.ini']],
+      ['folders that hold only empty folders', ['images/a/b/', 'images/c/']],
+      ['a system file inside nested folders', ['images/a/Thumbs.db', 'images/.DS_Store']],
+      ['an empty folder with the name of a system file', ['.DS_Store/']]
+    ])('counts no deleted Captures when it holds %s', (_, paths) => {
+      hold(paths)
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(none)
+    })
+
+    // The known answer: a Case that lost its Manifest and kept a file is reported, never zero.
+    it.each([
+      ['a file', ['page.mhtml']],
+      ['a file beside the pool and a system file', ['staging/', '.DS_Store', 'page.mhtml']],
+      ['a file inside a folder', ['documents/lease.pdf']],
+      ['a file inside nested folders', ['documents/a/b/lease.pdf', 'documents/.DS_Store']],
+      ['a file parked by a delete', ['.pending-delete/capture/page.mhtml']],
+      ['a file whose name only starts as a system file does', ['.DS_Store.pdf']],
+      ['a file inside a folder with the name of a system file', ['Thumbs.db/lease.pdf']],
+      ['a file in a staging folder that is not the pool', ['documents/staging/lease.pdf']],
+      ['a file with the name of the pool', ['staging']]
+    ])('is unreadable when it holds %s', (_, paths) => {
+      hold(paths)
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    it.each([
+      ['an empty folder', 'link'],
+      ['an empty folder, named as a system file', '.DS_Store'],
+      ['an empty folder, named as the pool', 'staging'],
+      ['an empty folder, inside a folder', 'documents/link']
+    ])('is unreadable when it holds a symbolic link to %s', (_, name) => {
+      const target = join(tempDir, 'link-target')
+      mkdirSync(target)
+      hold(['documents/'])
+      symlinkSync(target, join(caseDir, name), 'junction')
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    it('is unreadable when the Case folder is a symbolic link to nothing', () => {
+      rmSync(caseDir, { recursive: true })
+      symlinkSync(join(tempDir, 'gone'), caseDir, 'junction')
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    // Permissions cannot stage this: they do not stop root, which the tests can run as.
+    it.each([
+      ['the Case folder', ''],
+      ['a folder inside it', 'documents']
+    ])('is unreadable when %s cannot be listed', (_, refused) => {
+      hold(['documents/'])
+      const real = fs.readdirSync
+      vi.spyOn(fs, 'readdirSync').mockImplementation(((path: string, options: never) => {
+        if (path === join(caseDir, refused)) {
+          throw Object.assign(new Error('EACCES: permission denied, scandir'), { code: 'EACCES' })
+        }
+        return real(path, options)
+      }) as never)
+      syncBuiltinESMExports()
+      try {
+        expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+      } finally {
+        vi.mocked(fs.readdirSync).mockRestore()
+        syncBuiltinESMExports()
+      }
+    })
+
+    // The ruling counts a folder of empty folders as empty, the one a delete leaves included.
+    it('counts none when every Capture was deleted and then the Manifest was lost', async () => {
+      const { capture } = await ingest(id, 'page')
+      await captureLifecycle.delete(capture.id, 'operator')
+      expect(getExportPreflight(id).deletedCaptures).toMatchObject({ status: 'read', count: 1 })
+
+      rmSync(join(caseDir, 'manifest.jsonl'))
+
+      expect(readdirSync(caseDir)).toEqual(['.pending-delete'])
+      expect(getExportPreflight(id).deletedCaptures).toEqual(none)
+    })
+
+    it('reads the Manifest when there is one, whatever else the folder holds', async () => {
+      const { capture } = await ingest(id, 'page', 'https://a.example/page')
+      await captureLifecycle.delete(capture.id, 'operator')
+      hold(['documents/lease.pdf', '.DS_Store', 'images/', 'page.mhtml'])
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'a.example', count: 1 }]
+      })
+    })
+  })
+
+  // The maintainer's ruling of 2026-12-27 on #2438: the count covers every chain the export
+  // carries, and one that cannot be read leaves no count to show. The chains are written as text,
+  // so each test states the lines it reads; sharedCaseExport.test.ts counts over signed chains.
+  describe('over every chain the export carries (#2438)', () => {
+    const PEER = 'installation-peer'
+    const THIRD = 'installation-third'
+    const SOURCE = 'source-case'
+    const unreadable = { status: 'unreadable' }
+    let dir: string
+    let self: string
+
+    const captured = (captureId: string, site: string, inCase = caseId) => ({
+      type: 'capture',
+      captureId,
+      caseId: inCase,
+      url: `https://${site}/private/path?q=1`
+    })
+    const deleted = (captureId: string, inCase = caseId) => ({
+      type: 'deletion',
+      captureId,
+      caseId: inCase
+    })
+    const added = (memberInstallationId: string, inCase = caseId) => ({
+      type: 'member-add',
+      memberInstallationId,
+      caseId: inCase
+    })
+    const revoked = (memberInstallationId: string) => ({
+      type: 'member-revoke',
+      memberInstallationId,
+      caseId
+    })
+    const merged = (installationId: string, inCase = caseId) => ({
+      type: 'merge',
+      heads: [{ installationId }],
+      caseId: inCase
+    })
+
+    const write = (path: string, ...lines: Array<object | string>): void => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      const text = lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line)))
+      writeFileSync(join(dir, path), text.map((line) => `${line}\n`).join(''))
+    }
+    const own = (...entries: object[]): void =>
+      write('manifest.jsonl', ...entries.map((entry) => ({ operatorId: self, ...entry })))
+    const member = memberChainPath(PEER)
+    const lineage = lineageChainPath(SOURCE, PEER)
+    const counted = () => getExportPreflight(caseId).deletedCaptures
+
+    beforeEach(() => {
+      dir = join(tempDir, 'captures', caseId)
+      self = getInstallationId()
+    })
+
+    it("counts a deletion in another member's chain", () => {
+      own(captured('a', 'a.example'), deleted('a'))
+      write(member, captured('b', 'b.example'), deleted('b'), captured('kept', 'kept.example'))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 2,
+        sites: [
+          { site: 'a.example', count: 1 },
+          { site: 'b.example', count: 1 }
+        ]
+      })
+      // Hosts only, whichever chain an address comes from.
+      expect(JSON.stringify(counted())).not.toMatch(/private|path|q=1/)
+    })
+
+    it('counts a deletion in a chain kept from an earlier Case', () => {
+      own(captured('a', 'a.example'))
+      write(lineage, captured('b', 'b.example', SOURCE), deleted('b', SOURCE))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'b.example', count: 1 }]
+      })
+    })
+
+    it('counts both kinds of chain together, and the same in a selection', () => {
+      own(captured('a', 'a.example'), deleted('a'))
+      write(member, captured('b', 'b.example'), deleted('b'))
+      write(memberChainPath(THIRD), captured('c', 'b.example'), deleted('c'))
+      write(lineage, captured('d', 'd.example', SOURCE), deleted('d', SOURCE))
+      const all = {
+        status: 'read',
+        count: 4,
+        sites: [
+          { site: 'b.example', count: 2 },
+          { site: 'a.example', count: 1 },
+          { site: 'd.example', count: 1 }
+        ]
+      }
+
+      expect(counted()).toEqual(all)
+      expect(getExportPreflight(caseId, []).deletedCaptures).toEqual(all)
+    })
+
+    it('counts a deletion two chains of one Case record once', () => {
+      own(captured('a', 'a.example'), deleted('a'))
+      write(member, deleted('a'))
+      write(lineage, captured('b', 'b.example', SOURCE), deleted('b', SOURCE))
+      write(lineageChainPath(SOURCE, THIRD), deleted('b', SOURCE))
+
+      expect(counted()).toMatchObject({ status: 'read', count: 2 })
+    })
+
+    it('counts one id deleted in two Cases twice, each with the site its own Case names', () => {
+      own(captured('a', 'here.example'), deleted('a'))
+      write(lineage, captured('a', 'there.example', SOURCE), deleted('a', SOURCE))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 2,
+        sites: [
+          { site: 'here.example', count: 1 },
+          { site: 'there.example', count: 1 }
+        ]
+      })
+    })
+
+    it('finds the site when another chain of the Case holds the capture entry', () => {
+      own(captured('a', 'a.example'), deleted('b'))
+      write(member, captured('b', 'b.example'), deleted('a'))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 2,
+        sites: [
+          { site: 'a.example', count: 1 },
+          { site: 'b.example', count: 1 }
+        ]
+      })
+    })
+
+    it("takes the site from the Manifest when a member's chain names another", () => {
+      own(captured('a', 'own.example'), deleted('a'))
+      write(member, captured('a', 'peer.example'))
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'own.example', count: 1 }]
+      })
+    })
+
+    // A copied Case holds the Captures it brought, whose entries name the earlier Case.
+    it.each([
+      ["this installation's chain", 'manifest.jsonl'],
+      ['a chain kept from it', lineage]
+    ])('finds the site of a Capture that %s says an earlier Case captured', (_, path) => {
+      const entry = captured('a', 'a.example', SOURCE)
+      const history = path === 'manifest.jsonl' ? [entry] : []
+      own(...history, { type: 'import', caseId }, deleted('a'))
+      if (path !== 'manifest.jsonl') write(path, entry)
+
+      expect(counted()).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'a.example', count: 1 }]
+      })
+    })
+
+    describe.each([
+      ["this installation's chain", 'manifest.jsonl'],
+      ["another member's chain", member],
+      ['a chain kept from an earlier Case', lineage]
+    ])('for %s', (_, path) => {
+      beforeEach(() => {
+        own(captured('a', 'a.example'), deleted('a'))
+        write(member, captured('b', 'b.example'), deleted('b'))
+        write(lineage, captured('c', 'c.example', SOURCE), deleted('c', SOURCE))
+        expect(counted()).toMatchObject({ status: 'read', count: 3 })
+      })
+
+      it.each([
+        ['is not JSON', 'not json'],
+        ['is cut short', '{"type":"deletion","captureId":"z"'],
+        ['is null', 'null'],
+        ['is an array', '[]'],
+        ['is a number', '7'],
+        ['is a string', '"deletion"']
+      ])('is unreadable, with no partial count, when a line of it %s', (_, line) => {
+        const text = readFileSync(join(dir, path), 'utf-8')
+        writeFileSync(join(dir, path), `${line}\n${text}`)
+
+        expect(counted()).toEqual(unreadable)
+      })
+
+      it('reads past the blank lines in it', () => {
+        writeFileSync(join(dir, path), `\n${readFileSync(join(dir, path), 'utf-8')}\n  \n`)
+
+        expect(counted()).toMatchObject({ status: 'read', count: 3 })
+      })
+    })
+
+    // A folder where the file belongs: it is listed, and reading it throws. The preflight as a
+    // whole still answers, so the other things the dialog states are not lost. This installation's
+    // chain fails the whole preflight instead, as the test after this group shows.
+    it.each([
+      ["another member's chain", member],
+      ['a chain kept from an earlier Case', lineage]
+    ])('is unreadable when %s cannot be opened', (_, path) => {
+      own(deleted('a'))
+      mkdirSync(join(dir, path), { recursive: true })
+
+      expect(getExportPreflight(caseId)).toMatchObject({
+        captureCount: 0,
+        deletedCaptures: unreadable,
+        carriesOtherManifests: true
+      })
+    })
+
+    // What the dialog words its notice by: one Manifest, or several.
+    it('says whether the export carries a Manifest besides this one', () => {
+      const several = () => getExportPreflight(caseId).carriesOtherManifests
+
+      // The one Manifest, and a Case that has none yet.
+      own(captured('a', 'a.example'), deleted('a'))
+      expect(several()).toBe(false)
+      expect(getExportPreflight(createCase({ name: 'Fresh' }).id).carriesOtherManifests).toBe(false)
+
+      // A missing chain goes out with no export, so it adds none.
+      own(added(self), added(PEER), deleted('a'))
+      expect(getExportPreflight(caseId)).toMatchObject({
+        deletedCaptures: unreadable,
+        carriesOtherManifests: false
+      })
+
+      write(member)
+      expect(several()).toBe(true)
+      expect(getExportPreflight(caseId, []).carriesOtherManifests).toBe(true)
+
+      rmSync(join(dir, member))
+      write(lineage)
+      expect(several()).toBe(true)
+
+      // Without the Manifest itself, the kept chain is still there.
+      rmSync(join(dir, 'manifest.jsonl'))
+      expect(several()).toBe(true)
+    })
+
+    describe('when a chain the roster names is missing', () => {
+      const inDatabase = (installationId: string, revokedAtIndex: number | null = null): void => {
+        upsertCaseMember({
+          caseId,
+          installationId,
+          publicKeyPem: `key of ${installationId}`,
+          memberCode: installationId === self ? 'ME' : 'PE',
+          operatorName: 'Robin',
+          nodeId: 'node',
+          role: 'member',
+          addedAtIndex: 1,
+          revokedAtIndex
+        })
+      }
+
+      it("is unreadable for a member the Owner's chain adds", () => {
+        own(added(self), added(PEER), deleted('a'))
+        expect(counted()).toEqual(unreadable)
+
+        // A member that wrote nothing yet has an empty chain, which is not a missing one.
+        write(member)
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      it("reads the roster in another member's chain, the Owner's here", () => {
+        own(deleted('a'))
+        write(member, added(PEER), added(self), added(THIRD))
+        expect(counted()).toEqual(unreadable)
+
+        write(memberChainPath(THIRD))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      it('asks for no other chain of this installation, which has written nothing yet', () => {
+        own()
+        inDatabase(self)
+        write(member, added(PEER), added(self), deleted('a'))
+
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      // The Owner's chain is the roster, so its loss shows in what this installation merged.
+      it("is unreadable when the Owner's own chain is the missing one", () => {
+        own(deleted('a'), merged(PEER))
+        expect(counted()).toEqual(unreadable)
+
+        write(member, added(PEER), added(self))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      it('is unreadable for a member only the database names', () => {
+        own(deleted('a'))
+        inDatabase(self)
+        inDatabase(PEER)
+        expect(counted()).toEqual(unreadable)
+
+        write(member)
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+
+      // The Owner never held a chain of a member it revoked before merging anything from them, and
+      // package verification does not ask for one either.
+      it('asks for no chain of a member revoked before any merge, and for one revoked after', () => {
+        inDatabase(PEER, 2)
+        own(deleted('a'))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        own(added(self), added(PEER), revoked(PEER), deleted('a'))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        own(added(self), added(PEER), merged(PEER), revoked(PEER), deleted('a'))
+        expect(counted()).toEqual(unreadable)
+      })
+
+      // On a member's installation the Owner's merges are in the Owner's chain, not the Manifest.
+      it("asks a member's copy for a revoked member's chain only if the Owner merged it", () => {
+        own(deleted('a'), merged(PEER))
+        const roster = [added(PEER), added(self), added(THIRD)]
+        write(member, ...roster, revoked(THIRD))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        // Another member can have merged a chain the Owner never did. Sync stores none of it here.
+        write(member, ...roster, added('installation-fourth'), revoked(THIRD))
+        write(memberChainPath('installation-fourth'), merged(THIRD))
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+
+        write(member, ...roster, merged(THIRD), revoked(THIRD))
+        expect(counted()).toEqual(unreadable)
+
+        write(memberChainPath(THIRD), deleted('b'))
+        expect(counted()).toMatchObject({ status: 'read', count: 2 })
+      })
+
+      it('is unreadable for a member of an earlier Case, whose Owner the copy continues', () => {
+        const history = [
+          { ...added('source-owner', SOURCE), operatorId: 'source-owner' },
+          { ...added(PEER, SOURCE), operatorId: 'source-owner' }
+        ]
+        own(...history, { type: 'import', caseId }, deleted('a'))
+        // The same installation's chain in this Case is not its chain in the earlier one.
+        write(member)
+        expect(counted()).toEqual(unreadable)
+
+        write(lineage)
+        expect(counted()).toMatchObject({ status: 'read', count: 1 })
+      })
+    })
   })
 
   it('fails the preflight, rather than counting zero, when the Manifest cannot be read', () => {
@@ -1137,11 +1617,11 @@ describe('export', () => {
     expect(stored).toHaveLength(2)
 
     const network = vi.spyOn(globalThis, 'fetch')
-    const outputPath = join(tempDir, 'mismatched-pin.html')
+    const outputPath = join(tempDir, 'mismatched-pin.zip')
     await generateReport(
       newCaseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -1156,7 +1636,7 @@ describe('export', () => {
     )
     const requests = network.mock.calls.length
     network.mockRestore()
-    const report = readFileSync(outputPath, 'utf-8')
+    const report = packagedReport(outputPath)
 
     expect(report).toContain('The operator pinned 1 archive.org snapshot of this URL')
     const apart = report.indexOf('references not shown to be of the captured URL')
@@ -1200,11 +1680,11 @@ describe('export', () => {
 
     const perCapture = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
     const perCase = vi.spyOn(waybackRefRepo, 'listWaybackRefsForCase')
-    const outputPath = join(tempDir, 'wayback-order.html')
+    const outputPath = join(tempDir, 'wayback-order.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -1218,9 +1698,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const exhibits = readFileSync(outputPath, 'utf-8')
-      .split('<section class="sheet exhibit">')
-      .slice(1)
+    const exhibits = packagedReport(outputPath).split('<section class="sheet exhibit">').slice(1)
     expect(exhibits).toHaveLength(2)
     const pinsOn = (url: string): string[] => {
       const own = exhibits.filter((html) => html.includes(`<p class="exhibit-url mono">${url}</p>`))
@@ -1315,47 +1793,6 @@ describe('export', () => {
     })
   })
 
-  it('states the selection scope in a standalone HTML export without package-only copy', async () => {
-    const { capture: selected } = await ingest(
-      caseId,
-      '<html><body>Selected</body></html>',
-      'https://example.com/selected',
-      'Selected'
-    )
-    await ingest(
-      caseId,
-      '<html><body>Unselected</body></html>',
-      'https://example.com/unselected',
-      'Unselected'
-    )
-
-    const outputPath = join(tempDir, 'selection-report.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath,
-        captureIds: [selected.id]
-      },
-      captureLifecycle
-    )
-
-    const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('Selection-scoped export')
-    expect(html).toContain('1 of the')
-    // A standalone report encloses nothing, so the packaged-manifest sentence
-    // (and its export-entry.json reference) must not appear.
-    expect(html).not.toContain('export-entry.json')
-  })
-
   it('rejects a selection naming captures the case does not hold', async () => {
     await ingest(caseId, '<html><body>Only capture</body></html>', 'https://example.com', 'Only')
 
@@ -1406,7 +1843,7 @@ describe('export', () => {
   })
 
   // ADR-0059, rule 3: a Capture with no Manifest Entry has no confirmed id, so a selection that
-  // includes one refuses before anything is written. A standalone report signs no list.
+  // includes one refuses before anything is written.
   it('refuses a selection that includes a Capture with no Manifest Entry', async () => {
     const { capture: anchored } = await ingest(caseId, '<html><body>Anchored</body></html>')
     const legacy = insertCapture({
@@ -1418,8 +1855,8 @@ describe('export', () => {
     })
     const caseDir = join(tempDir, 'captures', caseId)
     const headBefore = getManifestHead(caseDir)
-    const options = (format: 'zip' | 'html', outputPath: string): ExportOptions => ({
-      format,
+    const options = (outputPath: string): ExportOptions => ({
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -1432,19 +1869,11 @@ describe('export', () => {
       captureIds: [anchored.id, legacy.id]
     })
 
-    const refused = generateReport(
-      caseId,
-      options('zip', join(tempDir, 'no.zip')),
-      captureLifecycle
-    )
+    const refused = generateReport(caseId, options(join(tempDir, 'no.zip')), captureLifecycle)
     await expect(refused).rejects.toThrow(UnconfirmedSelection)
     await expect(refused).rejects.toThrow(/stopped at "Legacy page" \(Exhibit 2\)/)
     expect(existsSync(join(tempDir, 'no.zip'))).toBe(false)
     expect(getManifestHead(caseDir)).toEqual(headBefore)
-
-    const report = join(tempDir, 'selection.html')
-    await generateReport(caseId, options('html', report), captureLifecycle)
-    expect(existsSync(report)).toBe(true)
   })
 
   it('signs a native selection under the ids its entries acquired', async () => {
@@ -2247,12 +2676,12 @@ describe('export', () => {
     return { linked, contentHash }
   }
 
-  async function htmlReport(name: string): Promise<string> {
+  async function reportFor(name: string): Promise<string> {
     const outputPath = join(tempDir, name)
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -2265,7 +2694,7 @@ describe('export', () => {
       },
       captureLifecycle
     )
-    return readFileSync(outputPath, 'utf-8')
+    return packagedReport(outputPath)
   }
 
   // ADR-0040: the report's link rows come from the signed entry, so a Settings -> Database
@@ -2279,7 +2708,7 @@ describe('export', () => {
     )
     expect(getCapture(linked.id)?.linkHref).toBe('http://forged.example/')
 
-    const report = await htmlReport('link-report.html')
+    const report = await reportFor('link-report.zip')
 
     expect(report).toContain('http://example.com/linked')
     expect(report).toContain(contentHash)
@@ -2301,7 +2730,7 @@ describe('export', () => {
     expect(tampered).toContain('e'.repeat(64))
     writeFileSync(manifestPath, tampered, 'utf-8')
 
-    const report = await htmlReport('link-tampered-chain.html')
+    const report = await reportFor('link-tampered-chain.zip')
 
     expect(report).toMatch(
       /<div class="rail-label">From a link in<\/div>\s*<div class="rail-value">not reported: the manifest chain did not verify<\/div>/
@@ -2314,9 +2743,9 @@ describe('export', () => {
   it('renders Trusted Time as a column orthogonal to integrity status', async () => {
     await ingest(caseId, '<html><body>Two axes</body></html>', 'https://example.com', 'Axes')
 
-    const outputPath = join(tempDir, 'axes.html')
+    const outputPath = join(tempDir, 'axes.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -2329,7 +2758,7 @@ describe('export', () => {
     }
 
     await generateReport(caseId, options, captureLifecycle)
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
 
     // Integrity and trusted time are orthogonal: a freshly-captured (un-stamped)
     // capture matches its recorded hash AND is on a local clock carrying no token.
@@ -2499,11 +2928,11 @@ describe('export', () => {
       noneCaptureCount: 0
     })
 
-    const outputPath = join(tempDir, 'warning.html')
+    const outputPath = join(tempDir, 'warning.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -2517,7 +2946,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toMatch(/\d+ exhibits? without trusted time/)
     // Whitespace-tolerant: the sentence wraps across source lines in the
     // template literal, so the emitted HTML carries a newline mid-phrase.
@@ -2527,49 +2956,35 @@ describe('export', () => {
     expect(banner).toMatch(/gives\s+no\s+independent\s+corroboration\s+of\s+that\s+time/)
   })
 
-  it('names a package in the trusted-time banner only when the export is one (#1109)', async () => {
+  it('names the package in the trusted-time banner (#1109)', async () => {
     await ingest(caseId, '<html><body>Banner scope</body></html>', 'https://example.com', 'B')
-    const bannerOf = async (format: 'html' | 'zip'): Promise<string> => {
-      const outputPath = join(tempDir, `banner.${format}`)
-      await generateReport(
-        caseId,
-        {
-          format,
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: false,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
+    const outputPath = join(tempDir, 'banner.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: false,
+          notes: false,
+          annotations: 'none'
         },
-        captureLifecycle
-      )
-      const report =
-        format === 'zip'
-          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-          : readFileSync(outputPath, 'utf-8')
-      const [banner] = report.match(
-        /<div class="note"><p class="note-title">\d+ exhibits? without trusted time[\s\S]*?<\/div>/
-      )!
-      return banner
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+    const [banner] = packagedReport(outputPath).match(
+      /<div class="note"><p class="note-title">\d+ exhibits? without trusted time[\s\S]*?<\/div>/
+    )!
+
+    expect(
+      banner
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-    }
-
-    const standalone = await bannerOf('html')
-    expect(standalone).toBe(
-      '1 exhibit without trusted time 1 exhibit in this report carries no RFC 3161 token for its ' +
-        'Content Hash. For it, the recorded time is the one in the case record, which Birdbrain ' +
-        'takes from the clock of the computer that records an exhibit. This report gives no ' +
-        'independent corroboration of that time.'
-    )
-    expect(standalone).not.toMatch(/package/i)
-
-    expect(await bannerOf('zip')).toBe(
+    ).toBe(
       '1 exhibit without trusted time 1 exhibit in this package carries no RFC 3161 token for its ' +
         'Content Hash. For it, the recorded time is the one in the case record, which Birdbrain ' +
         'takes from the clock of the computer that records an exhibit. This report gives no ' +
@@ -2577,55 +2992,31 @@ describe('export', () => {
     )
   })
 
-  it('names a package and evidence.json in the index sheet only when the export is one (#2095)', async () => {
+  it('names evidence.json in the index sheet (#2095)', async () => {
     await ingest(caseId, '<html><body>Index scope</body></html>', 'https://example.com', 'I')
-    // Returns the note's raw markup; `text` reduces it to the words a reader sees.
-    const indexNoteOf = async (format: 'html' | 'pdf' | 'zip'): Promise<string> => {
-      const outputPath = join(tempDir, `index.${format}`)
-      await generateReport(
-        caseId,
-        {
-          format,
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: false,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
+    const outputPath = join(tempDir, 'index.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: false,
+          notes: false,
+          annotations: 'none'
         },
-        captureLifecycle
-      )
-      const report =
-        format === 'zip'
-          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-          : readFileSync(outputPath, 'utf-8')
-      const [, note] = report.match(
-        /<h2>Exhibit index and verification results<\/h2>\s*<div class="rule-medium"><\/div>\s*<p class="fine">([\s\S]*?)<\/p>/
-      )!
-      return note
-    }
-    const text = (note: string): string =>
-      note
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-
-    const standalone = text(await indexNoteOf('html'))
-    expect(standalone).toBe(
-      'Times are UTC. The digest column shows the first 16 hexadecimal characters of a ' +
-        '64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
-        "every exhibit is printed on that exhibit's page. Exhibit numbers are the ones the Case " +
-        'records. They are not positions in this table and can have gaps.'
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
     )
-    expect(standalone).not.toMatch(/package|evidence\.json/i)
-    // A PDF export writes the same single HTML file as an HTML export, with nothing beside it.
-    expect(text(await indexNoteOf('pdf'))).toBe(standalone)
+    const [, note] = packagedReport(outputPath).match(
+      /<h2>Exhibit index and verification results<\/h2>\s*<div class="rule-medium"><\/div>\s*<p class="fine">([\s\S]*?)<\/p>/
+    )!
 
     // Raw markup, so the package's note is pinned byte for byte.
-    expect(await indexNoteOf('zip')).toBe(
+    expect(note).toBe(
       'Times are UTC. The digest column shows the first 16 hexadecimal characters of a\n' +
         '  64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
         'every exhibit\n' +
@@ -3064,9 +3455,9 @@ describe('export', () => {
   it('generates report without optional sections', async () => {
     await ingest(caseId, 'payload', 'https://example.com', 'Minimal')
 
-    const outputPath = join(tempDir, 'minimal.html')
+    const outputPath = join(tempDir, 'minimal.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: false,
@@ -3079,7 +3470,7 @@ describe('export', () => {
     }
 
     await generateReport(caseId, options, captureLifecycle)
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toContain('Export Test Case')
     // With no verification run, the report must decline to make an integrity
     // finding rather than silently reproducing a stale one.
@@ -3092,11 +3483,11 @@ describe('export', () => {
   it('escapes HTML in report output', async () => {
     await ingest(caseId, 'payload', 'https://example.com', '<script>alert("xss")</script>')
 
-    const outputPath = join(tempDir, 'escaped.html')
+    const outputPath = join(tempDir, 'escaped.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3110,7 +3501,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).not.toContain('<script>alert')
     expect(content).toContain('&lt;script&gt;')
   })
@@ -3145,9 +3536,9 @@ describe('export', () => {
       imageHeight: 100
     })
 
-    const outPath = join(tempDir, 'report.html')
+    const outPath = join(tempDir, 'report.zip')
     const options: ExportOptions = {
-      format: 'html',
+      format: 'zip',
       include: {
         captures: true,
         screenshots: true,
@@ -3160,7 +3551,7 @@ describe('export', () => {
     }
     await generateReport(c.id, options, captureLifecycle)
 
-    const html = readFileSync(outPath, 'utf-8')
+    const html = packagedReport(outPath)
     const match = html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)
     if (!match) throw new Error('No base64 image found in exported HTML')
     const buf = Buffer.from(match[1], 'base64')
@@ -3299,37 +3690,6 @@ describe('export', () => {
     }
   })
 
-  it('does not describe companion files for a standalone HTML export', async () => {
-    await ingest(caseId, '<html>standalone</html>')
-    const outputPath = join(tempDir, 'standalone.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath
-      },
-      captureLifecycle
-    )
-
-    const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('This is a standalone report, not an evidence package')
-    expect(html).toContain('These steps require an evidence package')
-    expect(html).not.toContain('lists every other file in this package')
-    // The verification steps still name pages/ generically — deliberately, so a
-    // reader knows what to request. What must not appear is a per-exhibit
-    // citation of a file this export did not write.
-    expect(html).not.toMatch(/pages\/[0-9a-f-]{36}\.mhtml/)
-    expect(html).not.toMatch(/timestamps\/[0-9a-f-]{36}\.tst/)
-  })
-
   it('discloses burned annotations when shapes exist but no pins do', async () => {
     const c = createCase({ name: 'Shapes only' })
     ensureCaseDir(c.id)
@@ -3362,11 +3722,11 @@ describe('export', () => {
       imageHeight: 50
     })
 
-    const outputPath = join(tempDir, 'shapes-only.html')
+    const outputPath = join(tempDir, 'shapes-only.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: true,
@@ -3380,7 +3740,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(html).toContain('This image differs from the original on purpose:')
     // The digest belongs to the unannotated original, not to the pixels shown,
     // and the caption must say so rather than inviting a false mismatch.
@@ -3390,6 +3750,7 @@ describe('export', () => {
 
   it('escapes an unparseable capture timestamp instead of emitting it as markup', async () => {
     const c = createCase({ name: 'Bad clock' })
+    ensureCaseDir(c.id)
     insertCapture({
       caseId: c.id,
       url: 'https://example.com',
@@ -3398,11 +3759,11 @@ describe('export', () => {
       timestamp: '<img src=x onerror=alert(1)>'
     })
 
-    const outputPath = join(tempDir, 'bad-timestamp.html')
+    const outputPath = join(tempDir, 'bad-timestamp.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3416,7 +3777,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(html).not.toContain('<img src=x')
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
   })
@@ -3425,11 +3786,11 @@ describe('export', () => {
 
   it('does not have the operator attest to a verification run that did not happen', async () => {
     await ingest(caseId, '<html>unverified</html>')
-    const outputPath = join(tempDir, 'no-verify.html')
+    const outputPath = join(tempDir, 'no-verify.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3443,7 +3804,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     // The signature block is the statement an operator signs; it must not claim
     // digests were recomputed when nothing recomputed them.
     expect(html).not.toMatch(/those produced by the tool at the verification run/)
@@ -3454,11 +3815,11 @@ describe('export', () => {
   it('scopes the signed statement to what the verification run recomputed (#1107)', async () => {
     await ingest(caseId, '<html>signed scope</html>')
     const statementOf = async (auditTrail: boolean): Promise<string> => {
-      const outputPath = join(tempDir, `statement-${auditTrail}.html`)
+      const outputPath = join(tempDir, `statement-${auditTrail}.zip`)
       await generateReport(
         caseId,
         {
-          format: 'html',
+          format: 'zip',
           include: {
             captures: true,
             screenshots: false,
@@ -3471,7 +3832,7 @@ describe('export', () => {
         },
         captureLifecycle
       )
-      const [, section] = readFileSync(outputPath, 'utf-8').match(
+      const [, section] = packagedReport(outputPath).match(
         /<h2>Operator statement<\/h2>([\s\S]*?)<\/section>/
       )!
       return section.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
@@ -3488,7 +3849,7 @@ describe('export', () => {
     expect(verified).not.toMatch(/counts|trusted|digest/i)
 
     expect(await statementOf(false)).toContain(
-      'I have not altered the captures or the manifest. No verification ' +
+      'I have not altered the captures, the manifest or the packaged artifacts. No verification ' +
         'was run for this export, so the digests reproduced here are those recorded for each ' +
         'capture rather than values recomputed from the stored bytes at the time of export, and ' +
         'I make no statement about whether the stored bytes still match them.'
@@ -3581,46 +3942,47 @@ describe('export', () => {
     })
   })
 
-  it('says why it names no head when the last line of the Manifest cannot be read', async () => {
-    await ingest(caseId, '<html>unreadable tail</html>')
-    const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
-    writeFileSync(manifestPath, `${readFileSync(manifestPath, 'utf-8')}not json\n`)
+  it.each(['evidence', 'working-copy'] as const)(
+    'writes no file of class %s when the last line of the Manifest cannot be read',
+    async (exportClass) => {
+      await ingest(caseId, '<html>unreadable tail</html>')
+      const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+      const unreadable = `${readFileSync(manifestPath, 'utf-8')}not json\n`
+      writeFileSync(manifestPath, unreadable)
+      const before = readdirSync(tempDir)
 
-    const outputPath = join(tempDir, 'unreadable-tail.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath
-      },
-      captureLifecycle
-    )
+      await expect(
+        generateReport(
+          caseId,
+          {
+            format: 'zip',
+            include: {
+              captures: true,
+              screenshots: false,
+              auditTrail: exportClass === 'evidence',
+              notes: false,
+              annotations: 'none'
+            },
+            exportClass,
+            outputPath: join(tempDir, 'unreadable-tail.zip')
+          },
+          captureLifecycle
+        )
+      ).rejects.toThrow('is not valid JSON')
 
-    const html = readFileSync(outputPath, 'utf-8')
-    // Once on the cover and once under "Manifest reference".
-    expect(
-      html.split(
-        'Not available: the Manifest holds no entry, or this export could not read its last line.'
-      )
-    ).toHaveLength(3)
-    expect(html).not.toContain('Head entry hash')
-  })
+      // Neither the zip nor the partial file it is written as.
+      expect(readdirSync(tempDir)).toEqual(before)
+      expect(readFileSync(manifestPath, 'utf-8')).toBe(unreadable)
+    }
+  )
 
   it('qualifies the attestation statement rather than claiming it for every capture', async () => {
     await ingest(caseId, '<html>scope</html>')
-    const outputPath = join(tempDir, 'scope.html')
+    const outputPath = join(tempDir, 'scope.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3634,9 +3996,9 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(html).toContain('Of each exhibit marked “Matches the recorded hash”')
-    expect(html).toMatch(/never for the captures described as a whole/)
+    expect(html).toMatch(/never for the package as a whole/)
     // The unconditional form claimed every capture rehashed, contradicting any
     // exhibit recorded as altered, absent or unverified.
     expect(html).not.toMatch(/That the stored bytes of each capture recompute/)
@@ -3648,11 +4010,11 @@ describe('export', () => {
     // cannot support. The exhibit must follow the manifest.
     setCaptureTrustedTime(capture.id, 'rfc3161')
 
-    const outputPath = join(tempDir, 'stale-mirror.html')
+    const outputPath = join(tempDir, 'stale-mirror.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3666,7 +4028,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     // A v2+ capture with no timestamp entry is 'pending' by the manifest, so
     // that is what the exhibit must state — not the mirror's 'rfc3161'.
     expect(html).toContain('Local clock — no RFC 3161 token')
@@ -3694,11 +4056,11 @@ describe('export', () => {
     })
     writeFileSync(defaultCaptureStore.artifactPaths(c.id, cap.id, 'png').abs, png)
 
-    const outputPath = join(tempDir, 'sidecar-drift.html')
+    const outputPath = join(tempDir, 'sidecar-drift.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: true,
@@ -3712,11 +4074,227 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     const actual = createHash('sha256').update(png).digest('hex')
     expect(html).toContain(`image SHA-256 ${actual}`)
     expect(html).toContain('no longer matches the digest recorded for it')
     expect(html).toContain('f'.repeat(64))
+  })
+
+  // #798: a Capture with no token was signed no earlier than the latest token ahead of it.
+  describe('the time limit of a Capture with no token', () => {
+    const stamp = (hash: string, genTime = '2026-04-05T12:01:00.000Z'): void => {
+      const token = buildSyntheticToken({
+        contentHash: hash,
+        genTime: new Date(genTime),
+        tsaDnsName: 'tsa.example.com'
+      })
+      appendManifestEntry(join(tempDir, 'captures', caseId), {
+        type: 'timestamp',
+        caseId,
+        captureContentHash: hash,
+        // Another time than the token's, which is the one that counts.
+        timestamp: '2026-04-05T12:30:00.000Z',
+        tsaToken: token.toString('base64'),
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+    }
+    const sentence = (index: number, time = '2026-04-05T12:01:00Z'): string =>
+      `This Capture's Manifest Entry was signed no earlier than ${time}, the time ` +
+      `tsa.example.com states in the token of Manifest Entry #${index}. This dates the entry, ` +
+      'not the moment the page loaded.'
+    const limitsIn = (html: string): string[] =>
+      html.match(/This Capture's Manifest Entry was signed[^<]*?the page loaded\./g) ?? []
+    // The Exhibit's own sheet in report.html.
+    const sheetOf = (html: string, title: string): string => {
+      const sheet = html
+        .split('<section class="sheet exhibit">')
+        .slice(1)
+        .find((s) => s.split('</section>')[0].includes(title))
+      if (!sheet) throw new Error(`no exhibit sheet names ${title}`)
+      return sheet.split('</section>')[0]
+    }
+
+    async function exported(
+      name: string,
+      options: Partial<ExportOptions> = {}
+    ): Promise<{ report: string; certification: string; evidence: Record<string, unknown> }> {
+      const outputPath = join(tempDir, name)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...options
+        },
+        captureLifecycle
+      )
+      const entries = readStoredZipEntries(outputPath)
+      const text = (file: string): string => entries.get(file)!.toString('utf-8')
+      return {
+        report: text('report.html'),
+        certification: text('certification.html'),
+        evidence: JSON.parse(text('evidence.json'))
+      }
+    }
+
+    it('is stated in the report and the certification, and only for that Capture', async () => {
+      const first = await ingest(caseId, '<html>one</html>', 'https://example.com/1', 'Before')
+      const second = await ingest(caseId, '<html>two</html>', 'https://example.com/2', 'Stamped')
+      stamp(second.capture.hash)
+      const third = await ingest(caseId, '<html>three</html>', 'https://example.com/3', 'After')
+
+      const { report, certification, evidence } = await exported('limit.zip')
+
+      expect(sheetOf(report, 'After')).toContain(
+        `${sentence(2)} This report has not checked the authority's signature on that token; ` +
+          'VERIFY.md step 6d gives that check.'
+      )
+      expect(sheetOf(report, 'After')).toContain(TRUSTED_TIME_LABELS.pending)
+      expect(limitsIn(report)).toEqual([sentence(2)])
+      expect(limitsIn(certification)).toEqual([sentence(2)])
+      // The machine-readable index states the axis alone, as before.
+      expect(evidence.captures).toEqual([
+        expect.objectContaining({ id: first.capture.id, trustedTime: 'pending' }),
+        expect.objectContaining({ id: second.capture.id, trustedTime: 'rfc3161' }),
+        expect.objectContaining({ id: third.capture.id, trustedTime: 'pending' })
+      ])
+      // Checked by key and by sentence: a certificate the index lists can name a "Limited" company.
+      const index = JSON.stringify(evidence)
+      expect(index.match(/"[^"]*limit[^"]*":/gi)).toBeNull()
+      expect(index).not.toContain('was signed no earlier than')
+    })
+
+    it('counts the token of a Capture deleted since, and of one left out of the export', async () => {
+      const doomed = await ingest(caseId, '<html>doomed</html>', 'https://example.com/d', 'Doomed')
+      stamp(doomed.capture.hash)
+      const near = await ingest(caseId, '<html>near</html>', 'https://example.com/n', 'Near')
+      await captureLifecycle.delete(doomed.capture.id, 'pipeline-test')
+      const leftOut = await ingest(caseId, '<html>out</html>', 'https://example.com/o', 'Left out')
+      stamp(leftOut.capture.hash, '2026-04-05T12:05:00.000Z')
+      const far = await ingest(caseId, '<html>far</html>', 'https://example.com/f', 'Far')
+
+      const { report, certification } = await exported('limit-gone.zip', {
+        captureIds: [near.capture.id, far.capture.id]
+      })
+
+      expect(sheetOf(report, 'Near')).toContain(sentence(1))
+      expect(sheetOf(report, 'Far')).toContain(sentence(5, '2026-04-05T12:05:00Z'))
+      expect(limitsIn(certification).sort()).toEqual([
+        sentence(1),
+        sentence(5, '2026-04-05T12:05:00Z')
+      ])
+    })
+
+    it('tells apart two Captures with one Content Hash', async () => {
+      await ingest(caseId, '<html>same</html>', 'https://example.com/a', 'Same early')
+      const other = await ingest(caseId, '<html>other</html>', 'https://example.com/x', 'Other')
+      stamp(other.capture.hash)
+      await ingest(caseId, '<html>same</html>', 'https://example.com/b', 'Same late')
+
+      const { report } = await exported('limit-same.zip')
+
+      expect(limitsIn(sheetOf(report, 'Same early'))).toEqual([])
+      expect(limitsIn(sheetOf(report, 'Same late'))).toEqual([sentence(2)])
+    })
+
+    it('is not stated for a Duplicate', async () => {
+      const source = await ingest(caseId, '<html>src</html>', 'https://example.com/s', 'Source')
+      const other = await ingest(caseId, '<html>other</html>', 'https://example.com/x', 'Other')
+      stamp(other.capture.hash)
+      const duplicate = await captureLifecycle.duplicate(source.capture.id)
+      expect(duplicate.status).toBe('duplicated')
+
+      const { report, certification } = await exported('limit-duplicate.zip')
+
+      expect(limitsIn(report)).toEqual([])
+      expect(certification).not.toContain('time limit')
+    })
+
+    // The read itself, over chains an export would refuse or cannot make here.
+    describe('resolveExportTimeLimits', () => {
+      const LIMIT = {
+        stampedAt: '2026-04-05T12:01:00.000Z',
+        tsaName: 'tsa.example.com',
+        stampIndex: 1
+      }
+
+      async function stampedThenPlain() {
+        const { capture: first } = await ingest(caseId, '<html>one</html>')
+        stamp(first.hash)
+        const { capture: plain } = await ingest(caseId, '<html>two</html>')
+        return { first, plain }
+      }
+      const snapshot = () => manifest.readManifestSnapshot(join(tempDir, 'captures', caseId))
+      const pending = (id: string) =>
+        new Map<string, TrustedTimeResult>([[id, { trustedTime: 'pending' }]])
+      const same = (id: string): string => id
+
+      it('gives none for a chain that does not verify', async () => {
+        const { plain } = await stampedThenPlain()
+        const good = snapshot()
+        const resolve = (from: ManifestSnapshot) =>
+          resolveExportTimeLimits([plain], pending(plain.id), from, { chains: [] }, same)
+
+        expect(resolve(good)).toEqual(new Map([[plain.id, LIMIT]]))
+        const jsonl = Buffer.from(
+          good.jsonl.toString('utf-8').replace('12:30:00.000Z', '12:31:00.000Z')
+        )
+        expect(jsonl.equals(good.jsonl)).toBe(false)
+        expect(resolve({ ...good, jsonl })).toEqual(new Map())
+      })
+
+      it('reads the entry by the id it was signed under', async () => {
+        const { plain } = await stampedThenPlain()
+        const renamed = { ...plain, id: 'renamed-by-an-import' }
+        const resolve = (chainIdOf: (id: string) => string) =>
+          resolveExportTimeLimits(
+            [renamed],
+            pending(renamed.id),
+            snapshot(),
+            { chains: [] },
+            chainIdOf
+          )
+
+        expect(resolve(() => plain.id)).toEqual(new Map([[renamed.id, LIMIT]]))
+        expect(resolve(same)).toEqual(new Map())
+      })
+
+      it('gives none for an id that entries of two chains carry', async () => {
+        const { plain } = await stampedThenPlain()
+        const own = snapshot()
+        const resolve = (peerEntries: Record<string, unknown>[]) =>
+          resolveExportTimeLimits(
+            [plain],
+            pending(plain.id),
+            own,
+            {
+              chains: [],
+              verification: {
+                localInstallationId: 'local',
+                entries: new Map([
+                  ['local', own.entries],
+                  ['peer', peerEntries]
+                ])
+              } as unknown as SharedCaseVerifyResult
+            },
+            same
+          )
+
+        expect(resolve([])).toEqual(new Map([[plain.id, LIMIT]]))
+        expect(resolve([{ type: 'capture', index: 0, captureId: plain.id }])).toEqual(new Map())
+      })
+    })
   })
 
   it('claims RFC 3161 trusted time only when the token is in the package', async () => {
@@ -3955,11 +4533,11 @@ describe('export', () => {
       toolVersion: '0.1.0'
     })
 
-    const outputPath = join(tempDir, 'unnamed-tsa.html')
+    const outputPath = join(tempDir, 'unnamed-tsa.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -3973,7 +4551,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(exhibitSheets(html)).toContain(TRUSTED_TIME_LABELS.rfc3161)
     expect(html).toContain(
       `The retained token states, as the assertion of ${TRUSTED_TIME_UNNAMED_TSA}, that this ` +
@@ -4019,11 +4597,11 @@ describe('export', () => {
     deletePin(p1.id)
     deletePin(p2.id)
 
-    const outputPath = join(tempDir, 'pins.html')
+    const outputPath = join(tempDir, 'pins.zip')
     await generateReport(
       c.id,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: true,
@@ -4037,7 +4615,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const html = readFileSync(outputPath, 'utf-8')
+    const html = packagedReport(outputPath)
     expect(legendRows(html).map(([number, , , note]) => [number, note])).toEqual([
       ['3', 'Third pin, first surviving entry.'],
       ['4', 'Fourth pin.']
@@ -4376,34 +4954,6 @@ describe('export', () => {
     })
   })
 
-  it('does not make package claims on the cover of a standalone export', async () => {
-    await ingest(caseId, '<html>cover</html>')
-    const outputPath = join(tempDir, 'cover-standalone.html')
-    await generateReport(
-      caseId,
-      {
-        format: 'html',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath
-      },
-      captureLifecycle
-    )
-
-    const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('Captures described')
-    expect(html).not.toContain('Captures in package')
-    // No archive is emitted, so the cover must not tally archives as present.
-    expect(html).not.toContain('Page archive present')
-    expect(html).toContain('not enclosed with it')
-  })
-
   it('does not attest cover tallies to a verification run that did not happen', async () => {
     await ingest(caseId, '<html>tally</html>')
     const outputPath = join(tempDir, 'cover-noverify.zip')
@@ -4518,12 +5068,12 @@ describe('export', () => {
   it('generateReport throws when operator name is blank', async () => {
     updateSettings({ operatorName: '' })
     await ingest(caseId, '<html>test</html>')
-    const outputPath = join(tempDir, 'blocked.html')
+    const outputPath = join(tempDir, 'blocked.zip')
     await expect(
       generateReport(
         caseId,
         {
-          format: 'html',
+          format: 'zip',
           include: {
             captures: true,
             screenshots: false,
@@ -4542,12 +5092,12 @@ describe('export', () => {
   it('generateReport throws when operator name is whitespace-only', async () => {
     updateSettings({ operatorName: '   ' })
     await ingest(caseId, '<html>test</html>')
-    const outputPath = join(tempDir, 'blocked-ws.html')
+    const outputPath = join(tempDir, 'blocked-ws.zip')
     await expect(
       generateReport(
         caseId,
         {
-          format: 'html',
+          format: 'zip',
           include: {
             captures: true,
             screenshots: false,
@@ -4570,11 +5120,11 @@ describe('export', () => {
       operatorOrganization: 'Independent Research Group'
     })
     await ingest(caseId, '<html>test</html>')
-    const outputPath = join(tempDir, 'identity.html')
+    const outputPath = join(tempDir, 'identity.zip')
     await generateReport(
       caseId,
       {
-        format: 'html',
+        format: 'zip',
         include: {
           captures: true,
           screenshots: false,
@@ -4588,7 +5138,7 @@ describe('export', () => {
       captureLifecycle
     )
 
-    const content = readFileSync(outputPath, 'utf-8')
+    const content = packagedReport(outputPath)
     expect(content).toContain('Alex Smith')
     expect(content).toContain('Researcher')
     expect(content).toContain('Independent Research Group')
@@ -4921,16 +5471,14 @@ describe('export', () => {
         'package built before export entries existed has none, and its index is bound to no signed ' +
         'statement.</p>'
       const caseDir = (): string => join(tempDir, 'captures', caseId)
-      const reportOf = async (format: 'zip' | 'html' = 'zip'): Promise<string> => {
-        const outputPath = join(tempDir, `package-hash.${format}`)
+      const reportOf = async (): Promise<string> => {
+        const outputPath = join(tempDir, 'package-hash.zip')
         await generateReport(
           caseId,
-          { format, include: EVIDENCE_INCLUDE, exportClass: 'evidence', outputPath },
+          { format: 'zip', include: EVIDENCE_INCLUDE, exportClass: 'evidence', outputPath },
           captureLifecycle
         )
-        return format === 'html'
-          ? readFileSync(outputPath, 'utf-8')
-          : readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
+        return packagedReport(outputPath)
       }
 
       it('names all three in the package of a Case that held no evidence', async () => {
@@ -4940,13 +5488,12 @@ describe('export', () => {
       })
 
       // The script and the written block compare the hash for that one package.
-      it.each<[string, () => unknown, ('zip' | 'html')?]>([
+      it.each<[string, () => unknown]>([
         [
           'the package of a Case with a Capture',
           () => ingest(caseId, '<html><body>Content</body></html>')
         ],
         ['the second package of a Case that held no evidence', () => reportOf()],
-        ['a report exported on its own', () => {}, 'html'],
         [
           'the package of a Case whose Capture no manifest records',
           async () => {
@@ -4958,9 +5505,9 @@ describe('export', () => {
           "the package of a Shared Case with nothing in the exporter's own chain",
           () => writeFileSync(join(caseDir(), memberChainPath('other-installation')), '')
         ]
-      ])('names only the Birdbrain verifier in %s', async (_, arrange, format) => {
+      ])('names only the Birdbrain verifier in %s', async (_, arrange) => {
         await arrange()
-        const report = await reportOf(format)
+        const report = await reportOf()
         expect(report).toContain(ONLY_BIRDBRAIN)
         expect(report).not.toContain('make this check too')
       })
@@ -5199,22 +5746,35 @@ describe('export', () => {
       expect(Object.prototype.hasOwnProperty.call(entry, 'exportClass')).toBe(false)
     })
 
-    it('rejects a Working Copy with a non-zip format', async () => {
-      await ingest(caseId, '<html><body>Content</body></html>')
+    it.each(['html', 'pdf'] as const)(
+      'writes a zip for a caller that still names the format %s (#846)',
+      async (format) => {
+        await ingest(caseId, '<html><body>Content</body></html>')
+        const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+        const before = readFileSync(manifestPath, 'utf-8')
+        const outputPath = join(tempDir, `named-${format}`)
 
-      await expect(
-        generateReport(
+        await generateReport(
           caseId,
           {
-            format: 'html',
-            include: { ...EVIDENCE_INCLUDE, auditTrail: false },
-            exportClass: 'working-copy',
-            outputPath: join(tempDir, 'wc.html')
+            // @ts-expect-error -- a Case export is always a zip
+            format,
+            include: EVIDENCE_INCLUDE,
+            exportClass: 'evidence',
+            outputPath
           },
           captureLifecycle
         )
-      ).rejects.toThrow(/working copy.*zip/i)
-    })
+
+        expect([...readStoredZipEntries(outputPath).keys()]).toEqual(
+          expect.arrayContaining(['report.html', 'evidence.json', 'export-entry.json'])
+        )
+        const after = readFileSync(manifestPath, 'utf-8')
+        expect(after.startsWith(before)).toBe(true)
+        const added = after.slice(before.length).trimEnd().split('\n')
+        expect(added.map((line) => JSON.parse(line).type)).toEqual(['export'])
+      }
+    )
 
     it('records caseNumber and isDemo in evidence.json and drops investigatorName', async () => {
       updateCase({ id: caseId, caseNumber: 'REF-9' })
@@ -6165,15 +6725,12 @@ describe('export', () => {
         toolVersion: '0.1.0'
       })
 
-      const reportOf = async (
-        format: 'html' | 'pdf' | 'zip',
-        auditTrail: boolean
-      ): Promise<string> => {
-        const outputPath = join(tempDir, `package-wording-${auditTrail}.${format}`)
+      const reportOf = async (auditTrail: boolean): Promise<string> => {
+        const outputPath = join(tempDir, `package-wording-${auditTrail}.zip`)
         await generateReport(
           fixture.caseId,
           {
-            format,
+            format: 'zip',
             include: {
               captures: true,
               screenshots: true,
@@ -6187,12 +6744,10 @@ describe('export', () => {
           },
           captureLifecycle
         )
-        const report =
-          format === 'zip'
-            ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-            : readFileSync(outputPath, 'utf-8')
         // The words a reader sees, so a sentence matches across the source's line breaks.
-        return report.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
+        return packagedReport(outputPath)
+          .replace(/<[^>]+>/g, '')
+          .replace(/\s+/g, ' ')
       }
       const packageSentences = [
         'never for the package as a whole',
@@ -6213,25 +6768,6 @@ describe('export', () => {
         'A different authority was configured when the package was built',
         'I have not altered the captures, the manifest or the packaged artifacts'
       ]
-      const standaloneSentences = [
-        'never for the captures described as a whole',
-        'an exhibit the chain records and this report does not describe',
-        'The chain claims captures this case does not hold',
-        'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
-          'chain and the case therefore disagree',
-        'The original is held by the tool.',
-        'this exhibit holds no copy of it: this report states what was recorded when the ' +
-          'reference was pinned.',
-        'the signature verifies. VERIFY.md, in an Evidence Package exported from this Case, ' +
-          'gives the check and the key to use.',
-        'A reviewer holding an Evidence Package exported from this Case can repeat the checks ' +
-          "below with standard tools; that package's VERIFY.md gives the commands.",
-        'These steps require an evidence package',
-        'An exhibit absent from a package',
-        'configured when this report was generated',
-        'A different authority was configured when this report was generated',
-        'I have not altered the captures or the manifest'
-      ]
 
       const assertTrustWording = (report: string, label: string): void => {
         expect(report, label).toContain(
@@ -6250,25 +6786,10 @@ describe('export', () => {
       }
 
       // Both operator statements: one after a verification run and one without.
-      for (const [format, auditTrail] of [
-        ['html', true],
-        ['html', false],
-        ['pdf', true]
-      ] as const) {
-        const report = await reportOf(format, auditTrail)
-        const label = `${format}, verification ${auditTrail ? 'run' : 'not run'}`
-        for (const sentence of packageSentences) expect(report, label).not.toContain(sentence)
-        for (const sentence of standaloneSentences) expect(report, label).toContain(sentence)
-        assertTrustWording(report, label)
-        // "the package hash" is the field of an export entry, named in a general note.
-        expect(report, label).not.toMatch(/\b(?:this|the) (?:evidence )?package\b(?! hash)/i)
-        expect(report, label).not.toMatch(/\bpackaged\b/i)
-      }
       for (const auditTrail of [true, false]) {
-        const report = await reportOf('zip', auditTrail)
-        const label = `zip, verification ${auditTrail ? 'run' : 'not run'}`
+        const report = await reportOf(auditTrail)
+        const label = `verification ${auditTrail ? 'run' : 'not run'}`
         for (const sentence of packageSentences) expect(report, label).toContain(sentence)
-        for (const sentence of standaloneSentences) expect(report, label).not.toContain(sentence)
         assertTrustWording(report, label)
         // The unsigned documents are named before the alert on the missing trust anchor.
         const unsignedDocuments = report.indexOf('documents with no signed entry of their own')
@@ -6513,79 +7034,6 @@ describe('export', () => {
         )
       )
       expect(existsSync(join(tempDir, 'mixed-broken-chain-gone.zip'))).toBe(false)
-    })
-
-    it('says nothing about enclosure in a standalone HTML report', async () => {
-      // A standalone report assembles no package, so every derived file would
-      // otherwise land in the not-enclosed bucket and be described as a gap
-      // over bytes that are on disk and fine. Reached through the IPC handler
-      // rather than the dialog, which pins format: 'zip' today.
-      const outputPath = join(tempDir, 'standalone.html')
-      await generateReport(
-        fixture.caseId,
-        {
-          format: 'html',
-          include: {
-            captures: true,
-            screenshots: true,
-            auditTrail: true,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
-        },
-        captureLifecycle
-      )
-      const report = readFileSync(outputPath, 'utf-8')
-
-      expect(report).toContain('anchored in the chain by its own entry')
-      expect(report).toContain('the stored bytes recompute to the digest that entry records')
-      expect(report).toContain('This document was exported on its own')
-      // None of the package-only language, in either direction.
-      expect(report).not.toContain('could not be read and is not enclosed')
-      expect(report).not.toContain('is enclosed beside it')
-      expect(report).not.toContain('recorded but not anchored')
-      expect(report).not.toContain('evidence.json</code>, which indexes what this package')
-    })
-
-    it('discloses a lost derived file in a standalone HTML report', async () => {
-      // The chain state alone would leave the operator of a Case with a lost
-      // derived file untold that it is lost; the packaged report says so, and
-      // this one has no reason to be quieter.
-      const thumbnail = listDerivedFilesForCase(fixture.caseId).find(
-        (file) => file.exhibitId === fixture.captureId
-      )!
-      rmSync(join(tempDir, 'captures', thumbnail.path))
-
-      const outputPath = join(tempDir, 'standalone-lost.html')
-      await generateReport(
-        fixture.caseId,
-        {
-          format: 'html',
-          include: {
-            captures: true,
-            screenshots: true,
-            auditTrail: true,
-            notes: false,
-            annotations: 'none'
-          },
-          exportClass: 'evidence',
-          outputPath
-        },
-        captureLifecycle
-      )
-      const report = readFileSync(outputPath, 'utf-8')
-
-      expect(report).toContain('the stored file could not be read')
-      expect(report).toContain('anchored in the chain by its own entry')
-      // The note's own sentence states that this document encloses nothing at
-      // all; what must not appear is a per-file enclosure finding, in either
-      // direction, since there is no package for one to be about.
-      expect(report).toContain('This document was exported on its own')
-      expect(report).not.toContain('could not be read and is not enclosed')
-      expect(report).not.toContain('is enclosed beside it')
-      expect(report).not.toContain('evidence.json</code>, which indexes what this package')
     })
 
     it('refuses the export when a capture artifact is present but unreadable', async () => {
@@ -6952,12 +7400,11 @@ describe('export', () => {
       options: Partial<Omit<ExportOptions, 'include'>> = {},
       include: Partial<ExportOptions['include']> = {}
     ): Promise<string> => {
-      const format = options.format ?? 'html'
-      const outputPath = join(outDir, `out.${format}`)
+      const outputPath = join(outDir, 'out.zip')
       await generateReport(
         fixture.caseId,
         {
-          format,
+          format: 'zip',
           include: {
             captures: true,
             screenshots: true,
@@ -6975,7 +7422,7 @@ describe('export', () => {
       return outputPath
     }
 
-    it('prints a stored label and freehand curve in the HTML report image', async () => {
+    it('prints a stored label and freehand curve in the report image', async () => {
       storeLayer(
         JSON.stringify([
           { kind: 'label', id: 't', text: 'A', size: 'S', color: '#ef4444', x: 0, y: 0 },
@@ -6988,7 +7435,7 @@ describe('export', () => {
           }
         ])
       )
-      const html = readFileSync(await exportLayer(), 'utf-8')
+      const html = packagedReport(await exportLayer())
       const image = Buffer.from(
         html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
         'base64'
@@ -7005,7 +7452,7 @@ describe('export', () => {
 
     it('burns a stored layer holding all five kinds into the report image', async () => {
       storeLayer(STORED_LAYER_JSON)
-      const html = readFileSync(await exportLayer(), 'utf-8')
+      const html = packagedReport(await exportLayer())
       const image = Buffer.from(
         html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
         'base64'
@@ -7043,10 +7490,8 @@ describe('export', () => {
     const rows = () => getDb().prepare('SELECT * FROM annotations').all()
 
     it.each<[string, Partial<ExportOptions>]>([
-      ['an HTML report', { format: 'html' }],
-      ['a PDF report', { format: 'pdf' }],
-      ['an Evidence Package', { format: 'zip' }],
-      ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }]
+      ['an Evidence Package', {}],
+      ['a Working Copy', { exportClass: 'working-copy' }]
     ])('stops %s on a kind it cannot draw, and leaves no file', async (_form, options) => {
       const stopped =
         'The export stopped at the Capture "Page" (Exhibit 1), and no file was written. ' +
@@ -7086,9 +7531,9 @@ describe('export', () => {
 
     it('exports without annotations, or without screenshots, whatever kinds a layer holds', async () => {
       storeLayer(UNKNOWN_KIND_LAYER)
-      const html = readFileSync(await exportLayer({}, { annotations: 'none' }), 'utf-8')
+      const html = packagedReport(await exportLayer({}, { annotations: 'none' }))
       expect(html).toMatch(/data:image\/png;base64,/)
-      expect(existsSync(await exportLayer({ format: 'zip' }, { screenshots: false }))).toBe(true)
+      expect(existsSync(await exportLayer({}, { screenshots: false }))).toBe(true)
     })
   })
 })
@@ -7237,6 +7682,27 @@ describe('resolveDeletedCaptures', () => {
       { site: 'z.example', count: 1 },
       { site: null, count: 2 }
     ])
+  })
+
+  it('keeps one id apart by the Case its entries name', () => {
+    const inCase = (caseId: string, entry: object) => ({ ...entry, caseId })
+    expect(
+      resolveDeletedCaptures([
+        inCase('one', capture('a', 'https://one.example/')),
+        inCase('two', capture('a', 'not an address')),
+        inCase('one', deletion('a')),
+        inCase('two', deletion('a')),
+        inCase('three', deletion('a')),
+        inCase('three', deletion('a'))
+      ])
+    ).toEqual({
+      count: 3,
+      // The third Case has no capture entry of its own, so the last one any Case has answers.
+      sites: [
+        { site: 'one.example', count: 1 },
+        { site: null, count: 2 }
+      ]
+    })
   })
 
   it('finds nothing in a chain with no deletion entry', () => {

@@ -104,6 +104,32 @@ function pageNotCleanError(detail: unknown): CaptureUiSuppressionError {
   return new CaptureUiSuppressionError([detail ?? 'teardown failed'])
 }
 
+/**
+ * A picture of the visible part of this tab. `captureVisibleTab` takes whatever tab is in front in
+ * the window at that moment, so when the operator switches tabs the picture can be of another page.
+ * It is refused when another tab came to the front while it was taken, even if this one is back.
+ */
+async function takeFrameOfTab(tabId: number, windowId: number): Promise<string> {
+  let switched = false
+  const onActivated = (active: { windowId: number }): void => {
+    if (active.windowId === windowId) switched = true
+  }
+  chrome.tabs.onActivated.addListener(onActivated)
+  try {
+    const frame = chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    // The tab is checked after a refusal too: Chrome also refuses because the other tab is one the
+    // extension has no permission for, and that passes when this tab is back.
+    await frame.catch(() => {})
+    const tab = await chrome.tabs.get(tabId)
+    if (switched || !tab.active || tab.windowId !== windowId) {
+      throw new Error('Another tab came to the front; the picture may be of that tab')
+    }
+    return await frame
+  } finally {
+    chrome.tabs.onActivated.removeListener(onActivated)
+  }
+}
+
 async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   let windowId: number
   try {
@@ -122,7 +148,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
   // because the MHTML collected alongside it carries the same injected nodes.
   await prepareTabForCapture(tabId)
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+    const dataUrl = await takeFrameOfTab(tabId, windowId)
     const res = await fetch(dataUrl)
     return await res.blob()
   } catch (err) {
@@ -134,7 +160,7 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
 // The two full-page helpers fall back down ScreenshotKind's list rather than
 // fail, so they report what they produced and the caller tells the operator
 // when it is less than what was asked for (#1667). `cut` is set when either
-// full-page kind stopped at the size limit before the end of the page (#2336).
+// full-page kind stopped before the end of the page (#2336, #2896).
 interface ScreenshotResult {
   blob: Blob | undefined
   kind: ScreenshotKind
@@ -155,15 +181,16 @@ const PRODUCED_SCREENSHOT_NOTE: Record<ScreenshotKind, string> = {
   none: 'no screenshot taken'
 }
 
-function cutNote({ reachedHeight, pageHeight }: ScreenshotCut): string {
+function cutNote({ reachedHeight, pageHeight, frameFailed }: ScreenshotCut): string {
   const reached = reachedHeight.toLocaleString('en-US')
   const full = pageHeight.toLocaleString('en-US')
-  return `partial screenshot: cut at the size limit, ${reached} pixels down a ${full}-pixel page`
+  const where = frameFailed ? 'cut where a picture failed' : 'cut at the size limit'
+  return `partial screenshot: ${where}, ${reached} pixels down a ${full}-pixel page`
 }
 
 /**
- * How the screenshot taken falls short of the one asked for: a fallback, a cut
- * at the size limit, or both. Undefined when it does not.
+ * How the screenshot taken falls short of the one asked for: a fallback, a cut,
+ * or both. Undefined when it does not.
  */
 function screenshotShortfallNote(
   requested: 'scrolling' | 'full-page',
@@ -320,7 +347,7 @@ function releaseCaptureUiWhenIdle(tabId: number): Promise<void> {
 // idle it no longer describes anything.
 function sendToastWhenCaptureIdle(tabId: number, message: Record<string, unknown>): void {
   if (captureSuppression.isCollectingFrames(tabId)) return
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  deliverToast(tabId, message).catch(() => {})
 }
 
 // How a capture ended is the operator's only signal that it succeeded or
@@ -337,7 +364,7 @@ function sendCaptureOutcomeToast(tabId: number, message: Record<string, unknown>
   // Anything already held belongs to a capture that settled earlier and is
   // left for the flush below, so a failure is not overwritten by a later
   // capture's success.
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  void deliverOutcomeToast(tabId, message)
 }
 
 function flushHeldToast(tabId: number): void {
@@ -345,17 +372,120 @@ function flushHeldToast(tabId: number): void {
   const message = heldToastByTab.get(tabId)
   if (!message) return
   heldToastByTab.delete(tabId)
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  void deliverOutcomeToast(tabId, message)
+}
+
+// --- Pages without a content script (#2890) ---
+//
+// Chrome runs content.js when a page loads. A page that was open before the extension was
+// installed, updated or reloaded has none that this worker can reach, so it could show no toast
+// and take no full-page screenshot until the operator refreshed it. The worker starts the script
+// there when a capture or a toast needs it.
+
+/** What tabs.sendMessage rejects with when nothing in the page listens. */
+const NO_RECEIVER = /Receiving end does not exist/
+
+const contentScriptStarts = new Map<number, Promise<void>>()
+
+// Shared by every message that waits for the same page, so that they reach it in the order sent.
+function startContentScript(tabId: number): Promise<void> {
+  const running = contentScriptStarts.get(tabId)
+  if (running) return running
+  const target = { tabId }
+  const start = (async () => {
+    // The elements an earlier copy of the script added to the page go first: the new copy's own
+    // teardown does not know the earlier copy's style host. The selection stays, for the new copy to
+    // hold. A page element that a capture cut off by a reload left moved is not put back (#2895).
+    await chrome.scripting.executeScript({ target, func: removeInjectedBirdbrainUi, args: [true] })
+    // Tells the new copy that an earlier one can still be scrolling the page: see content.ts.
+    await chrome.scripting.executeScript({
+      target,
+      func: () => {
+        ;(globalThis as { birdbrainStartedLate?: true }).birdbrainStartedLate = true
+      }
+    })
+    await chrome.scripting.executeScript({ target, files: ['content.js'] })
+  })().finally(() => contentScriptStarts.delete(tabId))
+  contentScriptStarts.set(tabId, start)
+  return start
+}
+
+/**
+ * Sends a message to a tab's content script, and starts the script first where the page has none.
+ * `stillWanted` is asked again after a start, because a capture can open meanwhile; the message is
+ * then not sent, and the answer is false.
+ */
+async function sendStartingScript(
+  tabId: number,
+  message: Record<string, unknown>,
+  stillWanted: () => boolean = () => true
+): Promise<{ sent: boolean; response?: unknown }> {
+  const starting = contentScriptStarts.get(tabId)
+  if (!starting) {
+    try {
+      return { sent: true, response: await chrome.tabs.sendMessage(tabId, message) }
+    } catch (err) {
+      if (!NO_RECEIVER.test(String(err))) throw err
+    }
+  }
+  await startContentScript(tabId)
+  if (!stillWanted()) return { sent: false }
+  return { sent: true, response: await chrome.tabs.sendMessage(tabId, message) }
+}
+
+/** False when a capture began to collect frames first, and the toast was not shown. */
+async function deliverToast(tabId: number, message: Record<string, unknown>): Promise<boolean> {
+  const { sent } = await sendStartingScript(
+    tabId,
+    message,
+    () => !captureSuppression.isCollectingFrames(tabId)
+  )
+  return sent
+}
+
+async function deliverOutcomeToast(tabId: number, message: Record<string, unknown>): Promise<void> {
+  let shown: boolean
+  try {
+    shown = await deliverToast(tabId, message)
+  } catch {
+    showOutcomeOnIcon(tabId, message)
+    return
+  }
+  if (shown) clearIconOutcome(tabId)
+  // One held since this one was sent is newer, and stays.
+  else if (!heldToastByTab.has(tabId)) heldToastByTab.set(tabId, message)
+}
+
+// Where a page cannot show how a capture ended, the toolbar icon does, for that tab alone: a badge,
+// and the text as its tooltip. Chrome drops both when the tab goes to another page.
+function showOutcomeOnIcon(tabId: number, message: Record<string, unknown>): void {
+  const card = message.card as CaptureCardDetails | undefined
+  const title = [card && `Captured to ${card.caseName}`, message.message].filter(Boolean).join('. ')
+  const succeeded = message.status === 'success'
+  // Each rejects when the tab has closed, and then there is no icon to show it on.
+  void Promise.all([
+    chrome.action.setBadgeText({ tabId, text: succeeded ? '✓' : '!' }),
+    chrome.action.setBadgeBackgroundColor({ tabId, color: succeeded ? '#22c55e' : '#f59e0b' }),
+    chrome.action.setTitle({ tabId, title })
+  ]).catch(() => {})
+}
+
+function clearIconOutcome(tabId: number): void {
+  void Promise.all([
+    chrome.action.setBadgeText({ tabId }),
+    chrome.action.setTitle({ tabId, title: chrome.runtime.getManifest().name })
+  ]).catch(() => {})
 }
 
 async function prepareTabForCapture(tabId: number): Promise<void> {
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { type: 'PREPARE_FOR_CAPTURE' })
+    const { response } = (await sendStartingScript(tabId, { type: 'PREPARE_FOR_CAPTURE' })) as {
+      response?: { ok?: boolean; failures?: string[] }
+    }
     if (response?.ok === true) return
     console.warn('[Birdbrain] In-page suppression incomplete:', response?.failures)
-  } catch {
-    // An extension reload can orphan an old content script: its DOM remains but
-    // the new service worker cannot message it.
+  } catch (err) {
+    console.warn('[Birdbrain] No content script to prepare the page:', String(err))
   }
   // Reached when the content script is unreachable or could not clear its own
   // UI. Execute the cleanup from the current extension before collecting
@@ -1524,8 +1654,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ error: 'Tab is not the active tab; cannot capture visible tab' })
       return true
     }
-    chrome.tabs
-      .captureVisibleTab(tab.windowId, { format: 'png' })
+    takeFrameOfTab(tab.id, tab.windowId)
       .then((dataUrl) => sendResponse({ dataUrl }))
       .catch((err) => sendResponse({ error: String(err) }))
     return true // keep channel open for async

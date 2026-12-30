@@ -10,6 +10,7 @@ import type {
 } from '@shared/types'
 import type { PersonaCookieSummary } from '@shared/ipc'
 import * as personaRepo from '@main/services/db/personaRepo'
+import { createOsKeyStore } from '@main/services/osKeyStore'
 import { readCookieFile, type ImportedCookie } from '@main/services/persona/cookieFiles'
 import { removePersonaProfiles } from '@main/services/launchedBrowser/profiles'
 import { logger } from '@main/services/logger'
@@ -289,8 +290,9 @@ export async function stopJobsOfMissingPersonas(
   )
 }
 
-// Same answer `signingKey.ts` gives for the key: Electron documents this as a
-// plain getter. In a non-Electron test runtime the import above is mocked.
-export function getPersonaStorageState(): PersonaStorageState {
-  return { encryptionAvailable: safeStorage.isEncryptionAvailable() }
+// The answer that decides whether the signing key is stored encrypted (osKeyStore.ts).
+export async function getPersonaStorageState(): Promise<PersonaStorageState> {
+  return {
+    encryptionAvailable: await createOsKeyStore(safeStorage, process.platform).canProtect()
+  }
 }

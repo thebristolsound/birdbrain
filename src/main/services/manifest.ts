@@ -180,6 +180,18 @@ export interface ManifestSnapshot {
 // path must NOT use this; getManifestHead is the strict dialect (see its
 // comment).
 export function readEntries(jsonl: string): Record<string, unknown>[] {
+  return parseLines(jsonl).map((entry) => entry ?? {})
+}
+
+// The entries of a chain, or null when any line of it is not a JSON object: for a reader that must
+// say so (#2438) where readEntries would pass over the line.
+export function readEntriesStrict(jsonl: string): Record<string, unknown>[] | null {
+  const entries = parseLines(jsonl)
+  return entries.every((entry) => entry !== null) ? entries : null
+}
+
+// Each non-blank line as the JSON object it holds, or null when it holds none.
+function parseLines(jsonl: string): Array<Record<string, unknown> | null> {
   return jsonl
     .split('\n')
     .filter((line) => line.trim().length > 0)
@@ -188,9 +200,9 @@ export function readEntries(jsonl: string): Record<string, unknown>[] {
         const value: unknown = JSON.parse(line)
         return value !== null && typeof value === 'object' && !Array.isArray(value)
           ? (value as Record<string, unknown>)
-          : {}
+          : null
       } catch {
-        return {}
+        return null
       }
     })
 }
@@ -268,6 +280,42 @@ function assertChainInstallationId(installationId: string): string {
   return installationId
 }
 
+// Appends `text` to a chain file and fsyncs it, or cuts the file back to its
+// old size and throws. A disk that fills takes the part of a write that fits
+// and reports only its byte count, so the count is checked and the rest
+// written: half a line left in a chain breaks its verification and stops every
+// later append.
+function appendWholeOrNothing(path: string, text: string): void {
+  const bytes = Buffer.from(text, 'utf-8')
+  const fd = openSync(path, 'a')
+  let sizeBefore: number | undefined
+  try {
+    try {
+      sizeBefore = fstatSync(fd).size
+      let done = 0
+      while (done < bytes.length) {
+        const written = writeSync(fd, bytes, done)
+        if (written === 0) throw new Error('chain append: no bytes written')
+        done += written
+      }
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+  } catch (err) {
+    // By path, once the file is closed: Windows can refuse to shorten a file
+    // through a descriptor opened for appending.
+    if (sizeBefore !== undefined) {
+      try {
+        truncateSync(path, sizeBefore)
+      } catch {
+        // The write's own error is the one to report.
+      }
+    }
+    throw err
+  }
+}
+
 // Appends received lines to another member's chain file, byte-for-byte as
 // received and fsynced, the way `appendManifestEntry` appends to the local
 // chain. The caller (entryAcceptance.ts) has verified that the lines continue
@@ -278,16 +326,10 @@ export function appendMemberChainLines(
   lines: string[]
 ): void {
   if (lines.length === 0) return
-  const fd = openSync(
+  appendWholeOrNothing(
     join(caseDir, memberChainPath(assertChainInstallationId(installationId))),
-    'a'
+    lines.map((line) => line + '\n').join('')
   )
-  try {
-    writeSync(fd, lines.map((line) => line + '\n').join(''))
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
 }
 
 // Creates another member's chain file, empty, when none exists (#1810). A
@@ -1051,13 +1093,7 @@ export function appendManifestEntry(
   const fullEntry = { ...body, entryHash, signature }
   const line = JSON.stringify(fullEntry) + '\n'
 
-  const fd = openSync(path, 'a')
-  try {
-    writeSync(fd, line)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
+  appendWholeOrNothing(path, line)
 
   return { index: nextIndex, prevHash, entryHash, anchorBytes, line }
 }

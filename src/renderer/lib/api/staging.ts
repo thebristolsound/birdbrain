@@ -1,11 +1,13 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type {
+  CaseInventory,
   StagingCommitResult,
   StagingDiscardResult,
   StagingFile,
   StagingToolReportResult
 } from '@shared/types'
 import { NO_OPERATOR_NAME } from '@shared/constants'
+import { derivationNotice } from '@renderer/lib/derivationNotice'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { birdbrain } from '@renderer/lib/birdbrain'
@@ -58,6 +60,13 @@ export function useStagingMutations(caseId: string) {
   const commit = useMutation<StagingCommitResult, unknown, string[]>({
     mutationFn: (stagingIds) => birdbrain.staging.commit(caseId, stagingIds),
     onSuccess: ({ outcomes }) => {
+      const inventory = queryClient.getQueryData<CaseInventory>(queryKeys.exhibitInventory(caseId))
+      const unrecorded = derivationNotice(
+        outcomes,
+        // A refetch while the files were read already lists them under their Exhibit ids.
+        ({ stagingId, exhibitId }) =>
+          inventory?.rows.find(({ id }) => id === stagingId || id === exhibitId)?.name
+      )
       invalidateInventory()
       queryClient.invalidateQueries({ queryKey: queryKeys.manifestSnapshot(caseId) })
       for (const outcome of outcomes) {
@@ -70,6 +79,12 @@ export function useStagingMutations(caseId: string) {
       // The refusal names something the operator can act on, so it is said (X47).
       if (outcomes.some((o) => o.status === 'refused' && o.reason === 'operator_name_required')) {
         notify.warn(NO_OPERATOR_NAME)
+      }
+      if (unrecorded?.failed) {
+        const { title, description } = unrecorded
+        notify.warn(title, { description, code: 'exhibits.derivation_failed' })
+      } else if (unrecorded) {
+        notify.info(unrecorded.title, { description: unrecorded.description, wrap: true })
       }
     },
     meta: { action: 'commit pooled files' }

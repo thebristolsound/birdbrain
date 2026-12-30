@@ -24,7 +24,9 @@ const exhibitCopy = vi.hoisted(() => ({
 }))
 const readToolReport = vi.hoisted(() => vi.fn())
 const readStoredPdf = vi.hoisted(() => vi.fn())
+const recordPdfDerivations = vi.hoisted(() => vi.fn())
 const readStoredExif = vi.hoisted(() => vi.fn())
+const recordExifDerivations = vi.hoisted(() => vi.fn())
 const readCommittedReport = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
@@ -32,7 +34,9 @@ vi.mock('@main/services/exhibits', () => exhibits)
 vi.mock('@main/services/exhibitCopy', () => exhibitCopy)
 vi.mock('@main/services/staging', () => staging)
 vi.mock('@main/services/pdfReader/storedPdf', () => ({ readStoredPdf }))
+vi.mock('@main/services/pdfReader/derivations', () => ({ recordPdfDerivations }))
 vi.mock('@main/services/exifReader/storedExif', () => ({ readStoredExif }))
+vi.mock('@main/services/exifReader/derivations', () => ({ recordExifDerivations }))
 vi.mock('@main/services/toolReportReading', () => ({ readCommittedReport }))
 vi.mock('../../../src/packages/tool-report/index', () => ({ readToolReport }))
 
@@ -97,19 +101,40 @@ describe('exhibitHandlers', () => {
     expect(staging.uploadToStaging).toHaveBeenCalledWith('case-1', ['/tmp/a.pdf'])
   })
 
-  it('validates id lists on staging:commit and staging:discard and forwards enqueueTimestamp', () => {
+  it('validates id lists on staging:commit and staging:discard and forwards enqueueTimestamp', async () => {
     const { enqueueExhibitTimestamp, handlers } = setup()
 
-    expect(() => handlers['staging:commit'](caller, 'case-1', 'not-an-array' as never)).toThrow(
-      IpcFailure
-    )
+    await expect(
+      handlers['staging:commit'](caller, 'case-1', 'not-an-array' as never)
+    ).rejects.toThrow(IpcFailure)
     expect(() => handlers['staging:discard'](caller, 'case-1', [123] as never)).toThrow(IpcFailure)
 
-    staging.commitStagedFiles.mockReturnValueOnce({ committed: [] })
-    handlers['staging:commit'](caller, 'case-1', ['s1'])
+    staging.commitStagedFiles.mockResolvedValueOnce({ outcomes: [] })
+    recordPdfDerivations.mockResolvedValueOnce([])
+    recordExifDerivations.mockResolvedValueOnce([])
+    await handlers['staging:commit'](caller, 'case-1', ['s1'])
     expect(staging.commitStagedFiles).toHaveBeenCalledWith('case-1', ['s1'], {
       enqueueTimestamp: enqueueExhibitTimestamp
     })
+  })
+
+  it('records what is read from PDFs and images once the commit is done, and answers with that', async () => {
+    const pdfReader = { read: vi.fn() }
+    const exifReader = { read: vi.fn() }
+    const outcomes = [{ stagingId: 's1', status: 'refused', reason: 'missing' }]
+    const withPdfs = [{ stagingId: 's1', status: 'committed', derivations: [] }]
+    const withImages = [{ stagingId: 's1', status: 'committed', derivations: [{}] }]
+    staging.commitStagedFiles.mockImplementationOnce(async () => {
+      expect(recordPdfDerivations).not.toHaveBeenCalled()
+      return { outcomes }
+    })
+    recordPdfDerivations.mockResolvedValueOnce(withPdfs)
+    recordExifDerivations.mockResolvedValueOnce(withImages)
+
+    const commit = setup(pdfReader, exifReader).handlers['staging:commit']
+    await expect(commit(caller, 'case-1', ['s1'])).resolves.toEqual({ outcomes: withImages })
+    expect(recordPdfDerivations).toHaveBeenCalledExactlyOnceWith('case-1', outcomes, pdfReader)
+    expect(recordExifDerivations).toHaveBeenCalledExactlyOnceWith('case-1', withPdfs, exifReader)
   })
 
   it('parses pooled tool report bytes on staging:readToolReport', async () => {

@@ -262,6 +262,22 @@ the bounded read that the already-listed `staging.ts` used for a pooled tool rep
 that a committed report is read the same way. The second checks a committed file against its signed
 entry before the Data screen lists its records. Neither file matched an entry before these rows.
 
+On the same day `src/renderer/components/export/ArchiveEncryption.tsx` was added to Export,
+reporting, archive at blocking tier with #418, in the change that creates it. It decides whether
+the passphrase typed twice in the Export dialog is accepted, as `AnnotationChoices.tsx` holds
+another part of that dialog's choices.
+
+On the same day `src/main/services/derivationRecorder.ts` and `src/main/services/signedFiles.ts`
+were added to the Capture lifecycle table at blocking tier, in the change that creates them
+(#1190). The first stores what was computed from an Exhibit at its commit and signs a `derivation`
+entry for it. The second says which files of a Case an `exhibit` or `derivation` entry names, so that
+Clean Orphans leaves them. The rows for `src/main/services/pdfReader/**` and `operatorName.ts` changed with it: a
+PDF's text and metadata are signed from this change on. Neither new file matched an entry before
+these rows.
+
+On the same day the rows for `src/packages/image-exif/**` and `src/main/services/exifReader/**`
+changed (#47): what an image states of the camera, date and location is signed from that change on.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -457,6 +473,7 @@ independent of the Operator who holds it.
 | `src/main/services/manifest.ts` | blocking | Hash-chained, signed audit manifest append/verify. The chain detects edits made without the installation-local signing key; it is not an Operator-independent guarantee |
 | `src/shared/manifestEntryRules.ts` | blocking | The schema version a reader needs for each Manifest Entry type and for each field a later schema added. `appendManifestEntry` stamps it on the entry and `ManifestEntrySchema` refuses an entry stamped lower, so a wrong value writes entries that an older verifier reports as a broken chain, or that it cannot read at all. The chain result's capture fields take their names from it too. Moved out of `src/main/services/manifest.ts` and `src/shared/schemas.ts`. Added 2026-11-16 |
 | `src/main/services/signingKey.ts` | blocking | Manifest signing keypair generation/storage/signing — the key the chain's assurance is bounded by |
+| `src/main/services/osKeyStore.ts` | blocking | Decides whether this machine can protect the signing key at rest, and encrypts and decrypts it. A wrong answer stores the key readable without the question that `signingKey.ts` asks, and reports it as protected. Added 2026-12-30 (#588) |
 | `src/main/services/timestamp.ts` | blocking | RFC 3161 `TimeStampReq` construction (message imprint = the capture's `contentHash`) and TSA round-trip. The token dates the content; it does not prove manifest-chain integrity |
 | `src/main/services/timestampWorker.ts` | blocking | Async timestamping worker writing manifest entries |
 | `src/main/services/staging.ts` | blocking | The Staging Pool (#1148): upload hashes bytes on arrival outside the chain, commit writes the `exhibit` entry and the row, discard removes both |
@@ -479,7 +496,7 @@ independent of the Operator who holds it.
 |---|---|---|
 | `src/main/services/captureLifecycle.ts` | blocking | Ingest/delete pipeline: hashing, manifest entries, trusted-time reconciliation |
 | `src/main/services/captureRow.ts` | blocking | Maps a signed `capture` entry to the `captures` row the ingest, a Duplicate and the received-row writer insert: which entry field lands in which column, and what each writer states beside the entry. A defect here leaves a row saying something its entry does not. Added 2026-11-16 |
-| `src/main/services/operatorName.ts` | blocking | The operator gate (X47): capture admission, recapture, duplicate, deletion, the Staging Pool commit, the trusted-time worker, the Shared Case pull and the Exhibit backfill refuse to sign an entry when it returns an empty name, so a change here decides whether an entry can name nobody. Added 2026-11-10 (#1332) |
+| `src/main/services/operatorName.ts` | blocking | The operator gate (X47): capture admission, recapture, duplicate, deletion, the Staging Pool commit, the recorder of a derivation at commit, the trusted-time worker, the Shared Case pull and the Exhibit backfill refuse to sign an entry when it returns an empty name, so a change here decides whether an entry can name nobody. Added 2026-11-10 (#1332) |
 | `src/main/services/captureStore.ts` | blocking | Owner of capture artifact bytes on disk |
 | `src/main/services/exhibitNumbering.ts` | blocking | Takes the next Exhibit Number from the signed chain (X45), the number new capture and Exhibit entries record and a citation names. Added 2026-10-01; it shipped off the list with #1660 |
 | `src/main/services/exhibitBackfill.ts` | blocking | Startup backfill that appends signed `renumber` and `derivation` entries and anchors each Derived File's `outputHash`. Added 2026-10-01; it shipped off the list |
@@ -499,10 +516,12 @@ independent of the Operator who holds it.
 | `src/main/services/safeRegex.ts` | blocking | Regex evaluation deciding those persisted matches (follows the selector cluster call below) |
 | `src/main/services/selectorMatch.ts` | blocking | The Selector matcher: decides which Selectors a Capture's text matches, and so which persisted matches the Selector repo writes (follows the selector cluster call below). Added 2026-11-03 |
 | `src/packages/tool-report/**` | blocking | Reads a Maigret or Sherlock report's bytes into records through one adapter per format, or refuses the file, and encodes a record list into the stored form the OSINT tool adapter design anchors in a signed `derivation` entry (ADR-0061). A wrong field mapping or a changed stored form is a wrong statement about what a report held (#2405). Added 2026-12-06 |
+| `src/main/services/derivationRecorder.ts` | blocking | The one recorder of a derivation at commit (#1190): finds the verified `exhibit` entry this installation signed, refuses bytes that were not computed from the file that entry names, stores the output beside the Exhibit, and signs a `derivation` entry for it. A defect here signs a statement about the wrong file, or an entry whose file is not there. Added 2026-12-30 |
+| `src/main/services/signedFiles.ts` | blocking | Says whether an `exhibit` or `derivation` entry of a Case names a file, for Clean Orphans, which deletes without a record (#1190). It answers that it cannot tell when the Manifest is missing, empty, cut short or does not verify, and Clean Orphans then keeps the file. A wrong `unsigned` lets it delete a file the Manifest still names. It does not cover the files of a `capture` entry, which gives an id and hashes and no path. Added 2026-12-30 |
 | `src/packages/pdf-document/**` | blocking | Reads a PDF's text by page and its metadata, names the pages and character maps its library reports a loss for, and says when it reports a damaged file or a property left out. Such a report dropped without a word is a wrong statement about what a document says, and so is a claim that the text is whole, since the library does not report every loss (#1190). Added 2026-12-29 |
-| `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read (#1190). Added 2026-12-29 |
-| `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing (#47). Added 2026-12-30 |
-| `src/main/services/exifReader/**` | blocking | Finds a stored image by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has its EXIF data read in a process of its own; it states why a file was not read (#47). Added 2026-12-30 |
+| `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read. At a commit it checks them against the signed `exhibit` entry instead, decides whether the text and metadata are whole enough to sign, and lays out both stored files (#1190). Added 2026-12-29 |
+| `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing. At a commit the fields it gives as the file writes them are signed (#47). Added 2026-12-30 |
+| `src/main/services/exifReader/**` | blocking | Finds a stored image by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has its EXIF data read in a process of its own; it states why a file was not read. At a commit it checks them against the signed `exhibit` entry instead, decides whether the reading is whole enough to sign, and lays out the stored file (#47). Added 2026-12-30 |
 | `src/main/services/reportFile.ts` | blocking | The one route from a stored tool report to its bytes: opens the file once, checks its size before it reads a byte, and stops one byte past the size allowed. A read that took another file's bytes, or part of a file, would hand the reader a report nobody stored (#2299). Added 2026-12-30 |
 | `src/main/services/toolReportReading.ts` | blocking | Reads a committed tool report for the preview on the Data screen. It finds the `exhibit` entry on the chain its author signed, and hands over bytes only when they match the size and Content Hash that entry signs, never the row's. A list shown for changed bytes is a wrong statement about what the Exhibit says (#2299). Added 2026-12-30 |
 
@@ -527,10 +546,10 @@ independent of the Operator who holds it.
 |---|---|---|
 | `src/main/services/export.ts` | blocking | Evidence-package export: hashing, evidence.json, verification, burn-in |
 | `src/main/services/pdfExport.ts` | blocking | PDF disclosure rendering |
-| `src/main/services/captureMethodFacts.ts` | blocking | Finds the signed entry of one Capture over a chain it verifies, and gives the Capture details panel its method facts and the single-Capture PDF its Persona label. A defect here puts another Capture's Persona, or an edited one, on the PDF. Added 2026-12-30 with #543 |
+| `src/main/services/captureMethodFacts.ts` | blocking | Finds the signed entry of one Capture over a chain it verifies, and gives the Capture details panel its method facts and the single-Capture PDF its Persona label and its time limit (#798). A defect here puts another Capture's Persona, or an edited one, on the PDF, or states a limit from the wrong chain. Added 2026-12-30 with #543 |
 | `src/main/services/reportHtml.ts` | blocking | Forensic report renderer inside packages |
 | `src/main/services/certification.ts` | blocking | Export certification document |
-| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, and the phrase for timestamping switched off, which only the first two print. Added 2026-12-29 with ticket W3.4 of #2361 |
+| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, the phrase for timestamping switched off, which only the first two print, and the sentence that states a time limit (#798), which the package verifier prints too. Added 2026-12-29 with ticket W3.4 of #2361 |
 | `src/shared/operatorStatement.ts` | blocking | The statement `report.html` makes in the Operator's name, in both its forms, and the line that names the Operator, which the report's cover prints too. The Export dialog shows the same words. Added 2026-12-30 with #2594 |
 | `src/main/services/verifyRunbook.ts` | blocking | By-hand verification runbook shipped in packages |
 | `src/main/services/verifyScript.ts` | blocking | `verify.sh`, the runbook's executable form, shipped in packages and hashed into `packageHash`. Added 2026-09-19 with #1156: it binds exhibit and derived-file bytes to the chain, so a defect here reports a tampered package as verified |
@@ -544,6 +563,7 @@ independent of the Operator who holds it.
 | `src/main/services/csvEscape.ts` | blocking | Escaping behind CSV exports of case data |
 | `src/renderer/components/export/ExportDialog.tsx` | blocking | Export options directly shape the package. Narrowed from `src/renderer/components/export/**` on 2026-08-23. See the tier amendment |
 | `src/renderer/components/export/AnnotationChoices.tsx` | blocking | The switches that choose which annotations the report draws, Redactions among them. Added 2026-12-18 |
+| `src/renderer/components/export/ArchiveEncryption.tsx` | blocking | The switch and the two passphrase fields that encrypt a Case Archive (ADR-0071). A defect here can lock an archive with words the Operator did not mean, which nobody can then open. Added 2026-12-30 with #418 |
 | `src/renderer/components/export/UndrawnPrompt.tsx` | blocking | Names the Captures whose annotations cannot be drawn and asks before the export goes on without them. Added 2026-12-18 |
 
 ### Interpretation surfaces (renderer)

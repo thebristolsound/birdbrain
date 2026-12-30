@@ -649,7 +649,7 @@ describe('case archive round-trip of Derived Files', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator' })
   })
@@ -746,7 +746,7 @@ describe('case archive round-trip of the Transaction Record and PDF', () => {
     resetInstallationId()
     initInstallationId(tempDir)
     resetSigningKey()
-    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
     initSettings(tempDir)
     updateSettings({ operatorName: 'Test Operator' })
     source = createCase({ name: 'Engine source', description: '' }).id

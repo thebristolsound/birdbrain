@@ -326,9 +326,12 @@ export interface AdmissionRequest {
   // session. Empty and absent both mean "not named".
   caseId?: string
   url: string
-  // Empty falls back to the URL, and to the time of admission.
+  // Empty falls back to the URL.
   title: string
-  timestamp: string
+  // The app's clock when the Capture Server had the whole request: the capture time the entry
+  // signs and the row keeps (#931). Never a time the caller sent. A `Date`, so that text from a
+  // request does not fit.
+  receivedAt: Date
   stream: ReadableStream<Uint8Array>
   textContent: string | undefined
   headers: Record<string, string>
@@ -2103,13 +2106,9 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       const { route, url } = request
       const source: CaptureSource = route === 'attach' ? 'manual' : route
       const now = (): string => new Date().toISOString()
-      // Both resolved at entry, as the upload route did before admission moved
-      // here: the fallback timestamp is the value the manifest entry signs, so
-      // it must not drift with how long the policy checks or the screenshot
-      // read take, and `durationMs` on the stored event has always covered
-      // that work too.
+      // Read at entry: `durationMs` on the stored event covers the policy checks and the
+      // screenshot read too.
       const startTime = Date.now()
-      const timestamp = request.timestamp || now()
       try {
         const screened = screenAdmission(source, url, request)
         if ('refusal' in screened) return { ok: false, refusal: screened.refusal }
@@ -2131,7 +2130,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           caseId,
           url,
           title: request.title || url,
-          timestamp,
+          timestamp: request.receivedAt.toISOString(),
           stream: request.stream,
           textContent: request.textContent,
           headers: request.headers,

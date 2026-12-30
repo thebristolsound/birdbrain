@@ -64,7 +64,7 @@ describe.skipIf(!enabled)('Iroh transport smoke test (#1809)', () => {
   })
 
   const started = async (dir: string): Promise<IrohTransport> => {
-    const transport = await startIrohTransport({ userDataDir: dir, cipher: null, relayUrl: '' })
+    const transport = await startIrohTransport({ userDataDir: dir, keyStore: null, relayUrl: '' })
     if (transport === null) throw new Error('binding did not load')
     open.push(transport)
     return transport

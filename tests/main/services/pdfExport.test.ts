@@ -77,6 +77,7 @@ import {
   renderCapturePdf
 } from '@main/services/pdfExport'
 import type { Capture, TrustedTime } from '@shared/types'
+import type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import { TRUSTED_TIME_LABELS, TRUSTED_TIME_UNNAMED_TSA } from '@shared/trustedTimeDisclosure'
 
@@ -98,8 +99,17 @@ function rowValue(rows: [string, string][], label: string): string | undefined {
 
 // Renders the cover rows for a capture whose DB mirror holds `mirror` and whose
 // manifest resolves to `resolved`, and returns the Trusted time row.
-function trustedTimeRow(mirror: TrustedTime | undefined, resolved: TrustedTimeResult): string {
-  const rows = buildPdfMetadataRows({ ...CAPTURE, trustedTimeStatus: mirror }, resolved, null)
+function trustedTimeRow(
+  mirror: TrustedTime | undefined,
+  resolved: TrustedTimeResult,
+  limit: EntryTimeLimit | null = null
+): string {
+  const rows = buildPdfMetadataRows(
+    { ...CAPTURE, trustedTimeStatus: mirror },
+    resolved,
+    null,
+    limit
+  )
   const row = rowValue(rows, 'Trusted time')
   expect(row).toBeDefined()
   return row as string
@@ -210,10 +220,44 @@ describe('buildPdfMetadataRows — trusted time (#509)', () => {
       {
         trustedTime: 'none'
       },
+      null,
       null
     )
 
     expect(rows.filter(([label]) => label === 'Trusted time')).toHaveLength(1)
+  })
+})
+
+describe('buildPdfMetadataRows — the time limit of a Capture with no token (#798)', () => {
+  const LIMIT: EntryTimeLimit = {
+    stampedAt: '2026-08-17T09:00:04.000Z',
+    tsaName: 'freetsa.org',
+    stampIndex: 2
+  }
+
+  it.each(['pending', 'none'] as const)('follows the %s label and statement', (trustedTime) => {
+    const without = trustedTimeRow(undefined, { trustedTime })
+    const row = trustedTimeRow(undefined, { trustedTime }, LIMIT)
+
+    expect(row.startsWith(`${without}. `)).toBe(true)
+    // The rendering in the operator's own time zone depends on the machine.
+    expect(row.slice(without.length).replace(/Z \([^)]*\)/, 'Z (LOCAL)')).toBe(
+      ". This Capture's Manifest Entry was signed no earlier than 2026-08-17T09:00:04.000Z " +
+        '(LOCAL), the time freetsa.org states in the token of Manifest Entry #2. This dates the ' +
+        'entry, not the moment the page loaded. The token is not in this PDF, and this PDF has ' +
+        "not checked the authority's signature. VERIFY.md, in an Evidence Package exported from " +
+        'this Case, gives that check.'
+    )
+  })
+
+  it('is not printed for a stamped Capture', () => {
+    const stamped: TrustedTimeResult = {
+      trustedTime: 'rfc3161',
+      tsaName: 'freetsa.org',
+      stampedAt: '2026-08-17T10:00:04.000Z'
+    }
+
+    expect(trustedTimeRow(undefined, stamped, LIMIT)).toBe(trustedTimeRow(undefined, stamped))
   })
 })
 
@@ -222,6 +266,7 @@ describe('buildPdfMetadataRows — integrity check (#1662)', () => {
     buildPdfMetadataRows(
       { ...CAPTURE, lastVerifiedStatus: status as Capture['lastVerifiedStatus'], lastVerifiedAt },
       { trustedTime: 'none' },
+      null,
       null
     )
 
@@ -250,14 +295,14 @@ describe('buildPdfMetadataRows — integrity check (#1662)', () => {
   })
 
   it('has no row for a Capture that was never checked', () => {
-    const rows = buildPdfMetadataRows(CAPTURE, { trustedTime: 'none' }, null)
+    const rows = buildPdfMetadataRows(CAPTURE, { trustedTime: 'none' }, null, null)
     expect(rowValue(rows, 'Integrity check')).toBeUndefined()
   })
 })
 
 describe('buildPdfMetadataRows — what the PDF is', () => {
   it('ends with what the PDF was printed from and what the hash above covers', () => {
-    const rows = buildPdfMetadataRows(CAPTURE, { trustedTime: 'none' }, null)
+    const rows = buildPdfMetadataRows(CAPTURE, { trustedTime: 'none' }, null, null)
 
     expect(rows.at(-1)).toEqual([
       'About this PDF',
@@ -270,7 +315,7 @@ describe('buildPdfMetadataRows — what the PDF is', () => {
   })
 
   it('names the hash as the Content Hash of the Capture', () => {
-    const rows = buildPdfMetadataRows(CAPTURE, { trustedTime: 'none' }, null)
+    const rows = buildPdfMetadataRows(CAPTURE, { trustedTime: 'none' }, null, null)
 
     expect(rowValue(rows, 'Content Hash (SHA-256)')).toBe(CAPTURE.hash)
     expect(rowValue(rows, 'SHA-256')).toBeUndefined()
@@ -282,6 +327,7 @@ describe('buildPdfMetadataRows — extension version (#726)', () => {
     const rows = buildPdfMetadataRows(
       { ...CAPTURE, extensionVersion: '1.0.1-beta.26' },
       { trustedTime: 'none' },
+      null,
       null
     )
 
@@ -300,7 +346,7 @@ describe('buildPdfMetadataRows — the Persona of a background Capture (#543)', 
   }
 
   it('prints the label it is given after the Method, and the Operator beside it', () => {
-    const rows = buildPdfMetadataRows(background, { trustedTime: 'none' }, 'Harbor Desk')
+    const rows = buildPdfMetadataRows(background, { trustedTime: 'none' }, 'Harbor Desk', null)
     const method = rows.findIndex(([label]) => label === 'Method')
 
     expect(rows[method]).toEqual(['Method', 'background'])
@@ -310,7 +356,7 @@ describe('buildPdfMetadataRows — the Persona of a background Capture (#543)', 
   })
 
   it('prints no Persona row without a label, whatever the Capture row says', () => {
-    const rows = buildPdfMetadataRows(background, { trustedTime: 'none' }, null)
+    const rows = buildPdfMetadataRows(background, { trustedTime: 'none' }, null, null)
 
     expect(rowValue(rows, 'Persona')).toBeUndefined()
     expect(JSON.stringify(rows)).not.toContain('Forged Desk')
@@ -342,6 +388,7 @@ describe('renderCapturePdf — cover injection (#509)', () => {
       { ...CAPTURE, trustedTimeStatus: 'rfc3161' },
       '/tmp/does-not-need-to-exist.mhtml',
       { trustedTime: 'none' },
+      null,
       null
     )
 
@@ -356,7 +403,8 @@ describe('renderCapturePdf — cover injection (#509)', () => {
       { ...CAPTURE, method: 'background' },
       '/tmp/cap.mhtml',
       { trustedTime: 'none' },
-      'Harbor Desk'
+      'Harbor Desk',
+      null
     )
 
     expect(injectedCoverScript()).toContain('["Persona","Harbor Desk, persona session used"]')
@@ -371,6 +419,7 @@ describe('renderCapturePdf — cover injection (#509)', () => {
         tsaName: 'tsa.example.net',
         stampedAt: '2026-08-17T10:00:04.000Z'
       },
+      null,
       null
     )
 
@@ -380,7 +429,7 @@ describe('renderCapturePdf — cover injection (#509)', () => {
   })
 
   it('heads the PDF in sentence case, as report.html heads itself', async () => {
-    await renderCapturePdf(CAPTURE, '/tmp/cap.mhtml', { trustedTime: 'none' }, null)
+    await renderCapturePdf(CAPTURE, '/tmp/cap.mhtml', { trustedTime: 'none' }, null, null)
 
     const script = injectedCoverScript()
     expect(script).toContain("'Capture report'")
@@ -393,7 +442,7 @@ describe('renderCapturePdf — cover injection (#509)', () => {
     )
 
     await expect(
-      renderCapturePdf(CAPTURE, '/tmp/cap.mhtml', { trustedTime: 'none' }, null)
+      renderCapturePdf(CAPTURE, '/tmp/cap.mhtml', { trustedTime: 'none' }, null, null)
     ).rejects.toThrow(/^Could not add the details header to the PDF: Uncaught$/)
   })
 })
@@ -477,7 +526,8 @@ describe('renderCapturePdf — network isolation (#2340)', () => {
     loadURL.mockResolvedValue(undefined)
   })
 
-  const render = (path: string) => renderCapturePdf(CAPTURE, path, { trustedTime: 'none' }, null)
+  const render = (path: string) =>
+    renderCapturePdf(CAPTURE, path, { trustedTime: 'none' }, null, null)
 
   /** Asks the installed filter about one request, as Chromium would. */
   function isCancelled(url: string): boolean {

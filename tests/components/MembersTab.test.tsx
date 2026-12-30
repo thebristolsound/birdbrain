@@ -3,13 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import type { ArchiveExportResult } from '@shared/ipc'
 import type {
   BirdbrainSettings,
   SharingMembers,
   SharingSyncOutcome,
   SyncState
 } from '@shared/types'
+import { useCaseExports } from '@renderer/components/export/useCaseExport'
 import { MembersTab } from '@renderer/components/sharing/MembersTab'
+import { notify } from '@renderer/lib/notify'
 import { fakeBridge } from '../renderer/fakeBridge'
 import {
   AR,
@@ -159,7 +162,77 @@ describe('the Members tab whole-tab states', () => {
     expect(within(card).getByText('A Case Archive is a one-time copy, not a sync.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Export Case Archive…' }))
-    await waitFor(() => expect(bridge.exportArchive).toHaveBeenCalledWith(CASE_ID))
+    await waitFor(() => expect(bridge.exportArchive).toHaveBeenCalledWith(CASE_ID, undefined))
+  })
+
+  describe('the archive export of the unavailable card', () => {
+    const ARCHIVE_PATH = '/home/ar/Operation Nightjar.birdbrain'
+
+    // The running exports outlive the component, so each test starts with none.
+    beforeEach(() => useCaseExports.setState({ pending: {}, failed: {} }))
+
+    async function exportButton() {
+      setup({ available: false })
+      return screen.findByRole<HTMLButtonElement>('button', { name: 'Export Case Archive…' })
+    }
+
+    it('says where the archive was saved', async () => {
+      const saved = vi.spyOn(notify, 'success').mockReturnValue(undefined)
+      const button = await exportButton()
+      bridge.exportArchive.mockResolvedValue({ canceled: false, filePath: ARCHIVE_PATH })
+      fireEvent.click(button)
+
+      await waitFor(() =>
+        expect(saved).toHaveBeenCalledExactlyOnceWith(
+          'Case Archive saved',
+          expect.objectContaining({
+            description: ARCHIVE_PATH,
+            action: expect.objectContaining({ label: 'Show in folder' })
+          })
+        )
+      )
+    })
+
+    it('keeps the running export with the Case, for the Case menu to show', async () => {
+      const button = await exportButton()
+      let finish: (result: ArchiveExportResult) => void = () => undefined
+      bridge.exportArchive.mockReturnValue(
+        new Promise<ArchiveExportResult>((resolve) => (finish = resolve))
+      )
+      fireEvent.click(button)
+
+      await waitFor(() => expect(useCaseExports.getState().pending[CASE_ID]).toBeDefined())
+      expect(button.disabled).toBe(true)
+
+      finish({ canceled: true })
+      await waitFor(() => expect(button.disabled).toBe(false))
+      expect(useCaseExports.getState().pending).toEqual({})
+    })
+
+    it('says nothing when the save dialog is cancelled', async () => {
+      const saved = vi.spyOn(notify, 'success').mockReturnValue(undefined)
+      const button = await exportButton()
+      bridge.exportArchive.mockResolvedValue({ canceled: true })
+      fireEvent.click(button)
+
+      await waitFor(() => expect(bridge.exportArchive).toHaveBeenCalledOnce())
+      await waitFor(() => expect(button.disabled).toBe(false))
+      expect(saved).not.toHaveBeenCalled()
+      expect(useCaseExports.getState()).toEqual({ pending: {}, failed: {} })
+    })
+
+    it('keeps a failure for the Case menu to show', async () => {
+      const button = await exportButton()
+      bridge.exportArchive.mockRejectedValue(new Error('disk full'))
+      fireEvent.click(button)
+
+      await waitFor(() =>
+        expect(useCaseExports.getState().failed).toEqual({
+          [CASE_ID]: { message: 'disk full', encrypted: false }
+        })
+      )
+      await waitFor(() => expect(button.disabled).toBe(false))
+    })
   })
 
   it('shows the network notice whenever the Egress is not Direct', async () => {

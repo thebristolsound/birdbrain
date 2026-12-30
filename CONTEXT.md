@@ -43,7 +43,7 @@ A signed-in browser identity, the Operator's own or a pseudonym, registered inst
 _Avoid_: alias, sock account, profile, identity, account.
 
 **Case Archive**:
-A portable `.birdbrain` file containing one Case's rows and files, chain-verified on import before any data is written.
+A portable `.birdbrain` file containing one Case's rows and files, chain-verified on import before any data is written. The Operator can encrypt one with a passphrase, which makes a `.birdbrain.age` file that holds the same archive ([`ADR-0071`](docs/adr/0071-a-case-archive-can-be-encrypted-with-a-passphrase-in-the-age-format.md)).
 _Avoid_: backup, dump, case file.
 
 ### Acquisition
@@ -435,7 +435,7 @@ _Avoid_: risky change, core change, forensic change.
 
 - "service" was used loosely for everything in `src/main/services/` - resolved: prefer **Capture Lifecycle** / **Selector Lifecycle** when referring to the orchestrating modules; keep "service" only for thin wrappers around external systems (for example the TSA or the Wayback Machine).
 
-- "timestamp" conflates two incompatible claims: `Capture.timestamp` is the observation time asserted by the capturing machine's clock, while a **Timestamp Token** is a third party's attestation. Say "capture time" for the former and "trusted timestamp" or "stamped at" for the latter. Treating them as interchangeable is the most damaging slip available in this domain.
+- "timestamp" conflates two incompatible claims: `Capture.timestamp` is the observation time asserted by the capturing machine's clock, while a **Timestamp Token** is a third party's attestation. Say "capture time" for the former and "trusted timestamp" or "stamped at" for the latter. Treating them as interchangeable is the most damaging slip available in this domain. For a page the extension uploads, the capture time is the moment the Birdbrain app had received the whole request, read once from the app's own clock. The app does not store, sign or show the time the extension sends. Captures from builds before #931, and any Duplicate of one, keep the time their extension sent.
 
 - "verify" means four operations that establish four different things: verifying a **Capture** (bytes plus chain position), verifying the **Manifest** chain, **Package Verification** of an export, and the runbook's `openssl ts -verify` of a **Timestamp Token**. Never write "verified" unqualified in user-facing text or a commit message - name which one.
 

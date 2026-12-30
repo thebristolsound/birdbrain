@@ -826,10 +826,10 @@ export interface KeptSignIn {
   lastUsedAt: string | null
 }
 
-// Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
-// does not protect the partition's cookie store, which the build writes
-// unencrypted either way (ADR-0030). False means the import UI requires
-// acknowledgement before loading anything.
+// Whether `safeStorage` encrypts with a key of the operating system (#414,
+// osKeyStore.ts). That key does not protect the partition's cookie store, which
+// the build writes unencrypted either way (ADR-0030). False means the import UI
+// requires acknowledgement before loading anything.
 export interface PersonaStorageState {
   encryptionAvailable: boolean
 }
@@ -1316,6 +1316,10 @@ export const LOG_CODES = [
   // chain alone, and the launch's mirror rebuild carries on over the other
   // Cases. Logged once per Case until a walk of it succeeds again.
   'trustedTime.shared_case_walk_failed',
+  // A Case's own `manifest.jsonl` exists but could not be read. The status rebuild at start and
+  // the retry loop's lists of uploaded Exhibits and sync receipts pass over that Case, whose
+  // stored trusted-time status stays as it was. Logged once per Case until it reads again.
+  'trustedTime.local_chain_unreadable',
   // A <webview> was refused at attach because its partition or its src fell
   // outside the policy (#401). Both guests the app mounts are inside it, so this
   // entry means a bug or an attempt, and either is worth having in the log.
@@ -1402,6 +1406,9 @@ export const LOG_CODES = [
   // carries the same signal the Settings/Diagnostics indicator shows live.
   'signingKey.unprotected_key_acknowledged',
   'signingKey.generation_declined',
+  // The OS credential store has a newer key than the one that wraps the signing key (#588).
+  // The key loaded, and its file is left as it was.
+  'signingKey.re_encrypt_suggested',
   // A settings.json that exists and will not read or parse at all (#1169).
   // Distinct from settings.schema_invalid, which fires when the JSON parsed and
   // the schema rejected it: there the stored timestamping preference is still
@@ -1446,6 +1453,10 @@ export const LOG_CODES = [
   // the entry would name it by (ADR-0059).
   'exhibits.renumber_unconfirmed_id',
   'exhibits.thumbnail_unconfirmed_id',
+  // An Exhibit stays committed without a Derived File its commit should have made (#1190). Written
+  // when reading the file, or storing or signing the output, threw, and when the Operator is told
+  // that text or metadata was not recorded for any reason but a PDF without text.
+  'exhibits.derivation_failed',
   // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
   // startup for one Case (#2538). The note stays until the next launch tries again; the first
   // share and a Case Archive still leave it out.
@@ -1727,7 +1738,7 @@ export const EXPORT_CLASSES = ['evidence', 'working-copy'] as const
 export type ExportClass = (typeof EXPORT_CLASSES)[number]
 
 export interface ExportOptions {
-  format: 'html' | 'pdf' | 'zip'
+  format: 'zip'
   exportClass: ExportClass
   include: {
     captures: boolean
@@ -1811,9 +1822,11 @@ export interface DeletedCaptureSite {
   count: number
 }
 
-// The Captures with a recorded deletion in the Case's Manifest. Separate from the
+// The Captures with a recorded deletion in any chain an export of the Case carries: its Manifest,
+// each other member's chain and each chain kept from an earlier Case (#2438). Separate from the
 // `unreconciledChainCaptureCount` in evidence.json, which leaves these Captures out.
-// `unreadable` is its own state so that a Manifest the read could not open never reads as zero.
+// `unreadable` is its own state so that a chain that is missing, or that the read could not open
+// or parse, never reads as zero or as a partial count.
 export type DeletedCaptureSummary =
   { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
 
@@ -1845,6 +1858,10 @@ export interface ExportContentsSummary {
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  // Whether an Evidence Package or a Case Archive of the Case carries a Manifest besides this
+  // installation's: another member's, or one kept from an earlier Case (#2438). The dialog then
+  // says that the deleted Captures' entries are in the Manifests of the export, not in one.
+  carriesOtherManifests: boolean
   annotations: AnnotationSummary
   contents: ExportContentsSummary
   // Whether the scope holds any Exhibit, a Capture or a committed file. An export with none has
@@ -2558,10 +2575,51 @@ export interface DerivedFileVerification {
 
 // --- Staging Pool (ADR-0024, #1148) ----------------------------------------
 
+// Why a derivation of a committed file was not stored and signed (#1190).
+export type DerivationRefusal =
+  // No verified `exhibit` entry of this installation gives the file that was read.
+  | 'exhibit-unconfirmed'
+  | 'already-recorded'
+  | 'operator_name_required'
+  // The file: it opens only with a password, is not one the reader can open, is over the limit,
+  // no longer has the hash its `exhibit` entry gives, or is gone.
+  | 'password'
+  | 'damaged'
+  | 'too-large'
+  | 'changed'
+  | 'missing'
+  // The process reading it took too long, or ended without an answer.
+  | 'timeout'
+  | 'crashed'
+  // What was read: nothing, less than the file holds, or characters the stored format cannot hold.
+  | 'no-text'
+  | 'incomplete'
+  | 'unstorable'
+  // An image (#47): no EXIF data could be read and it may hold some, or it is not clear which
+  // values are meant, as when one field has two.
+  | 'unreadable'
+  | 'ambiguous'
+  // Something threw. The log has a line for it.
+  | 'failed'
+
+export type DerivationOutcome =
+  | { derivation: string; status: 'recorded' }
+  | { derivation: string; status: 'not-recorded'; reason: DerivationRefusal }
+
 // One pooled file's commit outcome. Refusals are outcomes, never throws, so a
 // batch commit reports each file rather than stopping at the first.
 export type StagingCommitOutcome =
-  | { stagingId: string; status: 'committed'; exhibitId: string; exhibitNumber: number }
+  | {
+      stagingId: string
+      status: 'committed'
+      exhibitId: string
+      exhibitNumber: number
+      // What was computed from the file after its commit, and whether it was signed. Present for a
+      // PDF, and for an image unless it was read in full, in one way only, and states no camera,
+      // date taken or location. Absent for any other file. One that was not recorded leaves the
+      // file committed.
+      derivations?: DerivationOutcome[]
+    }
   // `changed`: the bytes on disk no longer hash to the arrival hash (X13).
   // `missing`: the pooled file is gone. `not_found`: no such row in this Case.
   // `operator_name_required`: no operator name is set, so no `exhibit` entry can be

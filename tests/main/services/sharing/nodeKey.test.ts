@@ -7,18 +7,19 @@ import {
   NODE_KEY_BYTES,
   NODE_KEY_FILENAME,
   NodeKeyUnreadableError,
-  loadOrCreateNodeKey,
-  type KeyCipher
+  loadOrCreateNodeKey
 } from '@main/services/sharing/nodeKey'
+import { createOsKeyStore } from '@main/services/osKeyStore'
+import { fakeSafeStorage } from '../../../helpers/fakeSafeStorage'
 
 // The transport's node key (#1809): one per installation, kept across
 // restarts so the node id every roster records stays this installation's.
 
 // A credential store that reverses the text, standing in for safeStorage.
-const reversing: KeyCipher = {
-  isEncryptionAvailable: () => true,
-  encryptString: (plain) => Buffer.from([...plain].reverse().join('')),
-  decryptString: (encrypted) => [...encrypted.toString()].reverse().join('')
+const reversing = createOsKeyStore(fakeSafeStorage('v11'), 'linux')
+
+const locked = async (): Promise<never> => {
+  throw new Error('keychain locked')
 }
 
 describe('node key (#1809)', () => {
@@ -35,99 +36,110 @@ describe('node key (#1809)', () => {
 
   const fresh = (name: string): string => mkdtempSync(join(root, `${name}-`))
 
-  it('writes a 32-byte key once and reads the same key back', () => {
+  it('writes a 32-byte key once and reads the same key back', async () => {
     dir = fresh('a')
-    const first = loadOrCreateNodeKey(dir, null)
+    const first = await loadOrCreateNodeKey(dir, null)
     expect(first).toHaveLength(NODE_KEY_BYTES)
-    expect(Buffer.from(loadOrCreateNodeKey(dir, null))).toEqual(Buffer.from(first))
+    expect(Buffer.from(await loadOrCreateNodeKey(dir, null))).toEqual(Buffer.from(first))
     if (process.platform !== 'win32') {
       expect(statSync(join(dir, NODE_KEY_FILENAME)).mode & 0o777).toBe(0o600)
     }
   })
 
-  it('makes a different key in a fresh user-data directory', () => {
-    const a = loadOrCreateNodeKey(fresh('a'), null)
-    const b = loadOrCreateNodeKey(fresh('b'), null)
+  it('makes a different key in a fresh user-data directory', async () => {
+    const a = await loadOrCreateNodeKey(fresh('a'), null)
+    const b = await loadOrCreateNodeKey(fresh('b'), null)
     expect(Buffer.from(a)).not.toEqual(Buffer.from(b))
   })
 
-  it('gives the same node id across restarts and a different one in a fresh directory', () => {
+  it('gives the same node id across restarts and a different one in a fresh directory', async () => {
     const binding = irohBinding()
     if (binding === null) return
     const idOf = (key: Uint8Array): string =>
       binding.SecretKey.fromBytes(Array.from(key)).public().toString()
     dir = fresh('a')
-    const id = idOf(loadOrCreateNodeKey(dir, null))
-    expect(idOf(loadOrCreateNodeKey(dir, null))).toBe(id)
-    expect(idOf(loadOrCreateNodeKey(fresh('b'), null))).not.toBe(id)
+    const id = idOf(await loadOrCreateNodeKey(dir, null))
+    expect(idOf(await loadOrCreateNodeKey(dir, null))).toBe(id)
+    expect(idOf(await loadOrCreateNodeKey(fresh('b'), null))).not.toBe(id)
   })
 
-  it('wraps the key with the credential store when one is available', () => {
+  it('wraps the key with the credential store when one is available', async () => {
     dir = fresh('a')
-    const key = loadOrCreateNodeKey(dir, reversing)
+    const key = await loadOrCreateNodeKey(dir, reversing)
     const stored = readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8')
     expect(stored.startsWith('enc:')).toBe(true)
     expect(stored).not.toContain(Buffer.from(key).toString('base64'))
-    expect(Buffer.from(loadOrCreateNodeKey(dir, reversing))).toEqual(Buffer.from(key))
+    expect(Buffer.from(await loadOrCreateNodeKey(dir, reversing))).toEqual(Buffer.from(key))
   })
 
-  it('stores the key unwrapped when no credential store is available', () => {
+  it('stores the key unwrapped when no credential store is available', async () => {
     dir = fresh('a')
-    const unavailable: KeyCipher = { ...reversing, isEncryptionAvailable: () => false }
-    const key = loadOrCreateNodeKey(dir, unavailable)
+    const unavailable = createOsKeyStore(
+      fakeSafeStorage('v11', { isAsyncEncryptionAvailable: async () => false }),
+      'linux'
+    )
+    const key = await loadOrCreateNodeKey(dir, unavailable)
     expect(readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8')).toBe(
       Buffer.from(key).toString('base64')
     )
   })
 
-  it('never replaces a wrapped key it cannot unwrap', () => {
+  it('never replaces a wrapped key it cannot unwrap', async () => {
     dir = fresh('a')
-    loadOrCreateNodeKey(dir, reversing)
+    await loadOrCreateNodeKey(dir, reversing)
     const before = readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8')
-    expect(() => loadOrCreateNodeKey(dir, null)).toThrow(NodeKeyUnreadableError)
-    const refusing: KeyCipher = {
-      ...reversing,
-      decryptString: () => {
-        throw new Error('keychain locked')
-      }
-    }
-    expect(() => loadOrCreateNodeKey(dir, refusing)).toThrow('keychain locked')
+    await expect(loadOrCreateNodeKey(dir, null)).rejects.toThrow(NodeKeyUnreadableError)
+    const refusing = createOsKeyStore(
+      fakeSafeStorage('v11', { decryptStringAsync: locked }),
+      'linux'
+    )
+    await expect(loadOrCreateNodeKey(dir, refusing)).rejects.toThrow('keychain locked')
     expect(readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8')).toBe(before)
   })
 
-  it('refuses a key file that does not hold 32 bytes of base64', () => {
+  it('refuses a key file that does not hold 32 bytes of base64', async () => {
     dir = fresh('a')
     for (const text of ['', 'AAAA', 'not base64 at all!', Buffer.alloc(33).toString('base64')]) {
       writeFileSync(join(dir, NODE_KEY_FILENAME), text)
-      expect(() => loadOrCreateNodeKey(dir, null)).toThrow(NodeKeyUnreadableError)
+      await expect(loadOrCreateNodeKey(dir, null)).rejects.toThrow(NodeKeyUnreadableError)
     }
   })
 
-  it('stores the key unwrapped when the credential store refuses to wrap it', () => {
+  it('stores the key unwrapped when the credential store refuses to wrap it', async () => {
     const dir = fresh('a')
-    const refusing: KeyCipher = {
-      ...reversing,
-      encryptString: () => {
-        throw new Error('keychain locked')
-      }
-    }
-    const key = loadOrCreateNodeKey(dir, refusing)
+    const refusing = createOsKeyStore(
+      fakeSafeStorage('v11', { encryptStringAsync: locked }),
+      'linux'
+    )
+    const key = await loadOrCreateNodeKey(dir, refusing)
     expect(readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8')).toBe(
       Buffer.from(key).toString('base64')
     )
   })
 
-  it('wraps a key stored unwrapped once a credential store is available', () => {
+  it('wraps a key stored unwrapped once a credential store is available', async () => {
     const dir = fresh('a')
-    const key = loadOrCreateNodeKey(dir, null)
-    expect(Buffer.from(loadOrCreateNodeKey(dir, reversing))).toEqual(Buffer.from(key))
+    const key = await loadOrCreateNodeKey(dir, null)
+    expect(Buffer.from(await loadOrCreateNodeKey(dir, reversing))).toEqual(Buffer.from(key))
     expect(readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8').startsWith('enc:')).toBe(true)
-    expect(Buffer.from(loadOrCreateNodeKey(dir, reversing))).toEqual(Buffer.from(key))
+    expect(Buffer.from(await loadOrCreateNodeKey(dir, reversing))).toEqual(Buffer.from(key))
   })
 
-  it('leaves no partial file beside the key', () => {
+  it('counts the key fixed in Chromium on Linux as no credential store (#588)', async () => {
     const dir = fresh('a')
-    loadOrCreateNodeKey(dir, null)
+    const fixedKey = createOsKeyStore(fakeSafeStorage('v10'), 'linux')
+    const key = await loadOrCreateNodeKey(dir, fixedKey)
+    expect(readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8')).toBe(
+      Buffer.from(key).toString('base64')
+    )
+    expect(Buffer.from(await loadOrCreateNodeKey(dir, reversing))).toEqual(Buffer.from(key))
+    expect(readFileSync(join(dir, NODE_KEY_FILENAME), 'utf-8').startsWith('enc:')).toBe(true)
+    await expect(loadOrCreateNodeKey(dir, fixedKey)).rejects.toThrow(NodeKeyUnreadableError)
+  })
+
+  it('leaves no partial file beside the key', async () => {
+    const dir = fresh('a')
+    await loadOrCreateNodeKey(dir, null)
     expect(readdirSync(dir)).toEqual([NODE_KEY_FILENAME])
   })
 })

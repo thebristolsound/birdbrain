@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'fs'
 import { createHash } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -7,6 +15,7 @@ import * as captureRepo from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import {
   exhibitCitationResolver,
+  listCaseMembers,
   type ExhibitCitationResolver
 } from '@main/services/db/caseMemberRepo'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
@@ -47,7 +56,9 @@ import {
   initManifest,
   MIN_READER_SCHEMA_VERSION,
   packageHash as computePackageHash,
+  readChainFileSnapshots,
   readEntries,
+  readEntriesStrict,
   readManifestSnapshot,
   readSharedCaseSnapshot,
   rollbackManifestEntry
@@ -55,21 +66,23 @@ import {
 import { buildTrustedTimeIndex } from '@main/services/trustedTime'
 import type {
   ArtifactAccumulator,
+  ChainFileSnapshot,
   ExportVerificationResult,
   HashedZipSource,
   ManifestSnapshot,
   SharedCaseSnapshot
 } from '@main/services/manifest'
-import { writeChunks, writeStoredZip } from '@main/services/zip'
-import { documentChunks, documentFile, readPackageFile } from '@main/services/packageFile'
+import { writeStoredZip } from '@main/services/zip'
+import { documentFile, readPackageFile } from '@main/services/packageFile'
 import { getTsaTrustBundle } from '@main/services/tsaTrust'
 import {
   buildTrustedTimeIndexFromEntries,
+  entryTimeLimitsFromEntries,
   extractTimestampTokenCertificatesPem,
   SHARED_CASE_SCHEMA_VERSION,
   verifyManifestChainText
 } from '@shared/verify'
-import type { SharedCaseMember } from '@shared/verify'
+import type { EntryTimeLimit, SharedCaseMember } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 import {
   decidePackageContents,
@@ -327,6 +340,54 @@ export function resolveExportTrustedTime(
 }
 
 /**
+ * The time each exported Capture with no token of its own had its Manifest
+ * Entry signed no earlier than (#798), keyed by row id. Each chain is read on
+ * its own: the limit comes from the chain that holds the Capture's entry, and a
+ * token in another member's chain gives none. The local chain is verified over
+ * this same snapshot, and the rest are the chains the Shared Case walk
+ * verified; one that did not verify gives no limit. A Duplicate is left out,
+ * and so is an id more than one `capture` entry carries, because nothing here
+ * says which of them is the Capture's own.
+ */
+export function resolveExportTimeLimits(
+  captures: Capture[],
+  trustedTime: Map<string, TrustedTimeResult>,
+  manifest: ManifestSnapshot,
+  sharedCase: SharedCaseSnapshot,
+  chainIdOf: (id: string) => string
+): Map<string, EntryTimeLimit> {
+  const unstamped = captures.filter(
+    ({ id, method }) => method !== 'duplicate' && trustedTime.get(id)?.trustedTime !== 'rfc3161'
+  )
+  if (unstamped.length === 0) return new Map()
+  const localVerified = verifyManifestChainText(manifest.jsonl.toString('utf-8'), {
+    publicKeyPem: getPublicKeyPem()
+  }).valid
+  const { verification } = sharedCase
+  const chains = [
+    { entries: manifest.entries, verified: localVerified },
+    ...[...(verification?.entries ?? [])]
+      .filter(([id]) => id !== verification?.localInstallationId)
+      .map(([, entries]) => ({ entries, verified: true }))
+  ]
+  const byChainId = new Map<string, Array<EntryTimeLimit | undefined>>()
+  for (const { entries, verified } of chains) {
+    const limits = verified ? entryTimeLimitsFromEntries<Record<string, unknown>>(entries) : null
+    for (const entry of entries) {
+      if (entry.type !== 'capture' || typeof entry.captureId !== 'string') continue
+      const named = byChainId.get(entry.captureId) ?? []
+      byChainId.set(entry.captureId, [...named, limits?.get(entry)])
+    }
+  }
+  return new Map(
+    unstamped.flatMap(({ id }): Array<[string, EntryTimeLimit]> => {
+      const [limit, ...others] = byChainId.get(chainIdOf(id)) ?? []
+      return limit && others.length === 0 ? [[id, limit]] : []
+    })
+  )
+}
+
+/**
  * Pairs each capture with its trusted-time resolution for certification.html,
  * which accepts no capture without one (#1110). resolveExportTrustedTime sets an
  * entry for every capture it is given, and generateReport gives it the list it
@@ -335,14 +396,15 @@ export function resolveExportTrustedTime(
  */
 export function pairCapturesWithTrustedTime(
   captures: Capture[],
-  byCaptureId: Map<string, TrustedTimeResult>
+  byCaptureId: Map<string, TrustedTimeResult>,
+  timeLimits: Map<string, EntryTimeLimit>
 ): CertificationCaptureInput[] {
   return captures.map((capture) => {
     const trustedTime = byCaptureId.get(capture.id)
     if (trustedTime === undefined) {
       throw new Error(`certification: no trusted time resolved for capture ${capture.id}`)
     }
-    return { capture, trustedTime }
+    return { capture, trustedTime, timeLimit: timeLimits.get(capture.id) }
   })
 }
 
@@ -476,6 +538,7 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   const scope = scopeExhibits(allCaptures, allExhibits, captureIds)
   const { captures } = scope
   const caseDir = join(getStorageRoot(), caseId)
+  const chains = readOtherChains(caseDir)
   const index = buildTrustedTimeIndex(caseDir, allExhibits)
   const annotated = annotatedAmong(caseId, captures)
   const hasArrived = annotated.length > 0 ? arrivedCaptures(caseId) : () => false
@@ -489,9 +552,11 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     selectNotes(listedNotes, withPins, captureIds ? noteScope : null).notes.length
   return {
     ...resolveExportTrustedTime(captures, index).preflight,
-    // Never scoped to the selection: every export that carries the Manifest
-    // carries all of it (ADR-0009), deleted Captures' entries included.
-    deletedCaptures: readDeletedCaptures(caseDir),
+    // Never scoped to the selection: every export that carries the Manifest carries
+    // all of it (ADR-0009) and every other chain, deleted Captures' entries included.
+    deletedCaptures: readDeletedCaptures(caseId, caseDir, chains),
+    // A chain that could not be opened is still one the Case directory holds.
+    carriesOtherManifests: chains === null || chains.length > 0,
     annotations: {
       ...summarizeAnnotations(layers.map(({ authors }) => authors)),
       pagesLeftOutCount: pagesLeftOut(captures, partlyHidden(layers, new Set())).size
@@ -724,19 +789,120 @@ function pagesLeftOut(captures: Capture[], hidden: ReadonlySet<string>): Set<str
   return new Set(held.map(({ id }) => id))
 }
 
-// Creating a Case writes no Case directory, and pooling a file writes only the
-// Staging Pool into it, with no Manifest Entry (ADR-0024). Neither leaves a
-// Manifest or a deletion to count. readManifestSnapshot returns no
-// entries for a missing file, which would count as no deletions, so any other
-// Case directory without its Manifest, an empty one included, is unreadable
-// instead. A read that throws fails the whole preflight, which the dialog shows
-// as a failed read.
-function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
-  if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
-    const unwritten = !existsSync(caseDir) || readdirSync(caseDir).join() === STAGING_SUBDIRECTORY
-    return unwritten ? { status: 'read', count: 0, sites: [] } : { status: 'unreadable' }
+// Files a system file browser can write into a folder it shows, in lower case: the names match
+// whatever their letter case.
+const SYSTEM_FILES: ReadonlySet<string> = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
+
+// Whether a directory holds nothing but system files and directories that hold nothing else. A
+// symbolic link is neither, so it counts as an item and is not followed. `except` names one
+// directory directly inside `dir` to pass over. Throws when a directory cannot be listed.
+function holdsNothing(dir: string, except?: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).every((item) =>
+    item.isDirectory()
+      ? item.name === except || holdsNothing(join(dir, item.name))
+      : item.isFile() && SYSTEM_FILES.has(item.name.toLowerCase())
+  )
+}
+
+// Whether a Case directory is absent, or holds only the Staging Pool, empty directories and system
+// files. A Case that never had a Manifest looks like this: creating it writes no directory, pooling
+// a file writes only the Staging Pool (ADR-0024), and a failed first commit leaves an empty one.
+// It does not prove there never was a Manifest: deleting every Capture leaves an empty
+// `.pending-delete`, which counts as an empty directory by the ruling on #2444.
+function holdsNoCaseFiles(caseDir: string): boolean {
+  try {
+    if (!lstatSync(caseDir, { throwIfNoEntry: false })) return true
+    return holdsNothing(caseDir, STAGING_SUBDIRECTORY)
+  } catch {
+    return false
   }
-  return { status: 'read', ...resolveDeletedCaptures(readManifestSnapshot(caseDir).entries) }
+}
+
+// Whether a roster names a member whose chain the Case directory does not hold. The rosters are
+// `case_members`, for this Case, and the `member-add` entries of every chain, for this Case and for
+// each earlier one it was copied from. A chain the Manifest records a merge from is named too: that
+// is how the loss of the Owner's own chain shows, since the roster entries go with it. A revoked
+// member's chain is still asked for when the chain that revokes them, the Owner's, holds an earlier
+// merge of it. One the Owner never merged is not, as in package verification: sync stores nothing
+// of it after the revocation, so another member's merge of it asks for no file either.
+//
+// The chain an installation wrote for a Case is a file of its own, or entries of that Case at the
+// start of the chain that continues it: a copied Case's Owner writes on from the earlier Owner's.
+function lacksNamedChain(
+  caseId: string,
+  own: Record<string, unknown>[],
+  chains: ChainFileSnapshot[],
+  others: Record<string, unknown>[][]
+): boolean {
+  const key = (inCase: unknown, installationId: unknown): string =>
+    JSON.stringify([inCase, installationId])
+  const held = new Set([
+    key(caseId, getInstallationId()),
+    ...[...others, own].flat().map((entry) => key(entry.caseId, entry.operatorId)),
+    ...chains.map((chain) => key(chain.sourceCaseId ?? caseId, chain.installationId))
+  ])
+  const named = new Set(
+    listCaseMembers(caseId)
+      .filter(({ revokedAtIndex }) => revokedAtIndex === null)
+      .map(({ installationId }) => key(caseId, installationId))
+  )
+  const mergedBy = ({ type, caseId: inCase, heads }: Record<string, unknown>): string[] =>
+    type === 'merge' && Array.isArray(heads)
+      ? heads.map((head) => key(inCase, head?.installationId))
+      : []
+  for (const chain of [...others, own]) {
+    const merged = new Set<string>()
+    for (const entry of chain) {
+      const member = key(entry.caseId, entry.memberInstallationId)
+      if (entry.type === 'member-add') named.add(member)
+      if (entry.type === 'member-revoke' && !merged.has(member)) named.delete(member)
+      for (const head of mergedBy(entry)) merged.add(head)
+    }
+  }
+  for (const head of own.flatMap(mergedBy)) named.add(head)
+  return [...named].some((chain) => !held.has(chain))
+}
+
+// Each other member's chain and each chain kept from an earlier Case, or null when one of them
+// cannot be opened.
+function readOtherChains(caseDir: string): ChainFileSnapshot[] | null {
+  try {
+    return readChainFileSnapshots(caseDir)
+  } catch {
+    return null
+  }
+}
+
+// The deletions of every chain an Evidence Package or a Case Archive carries: the Manifest, each
+// other member's chain and each chain kept from an earlier Case (#2438). By the ruling on #2438,
+// one chain that cannot be opened, holds a line that is not a JSON object, or is missing though a
+// roster names its member leaves the whole count unreadable, never a partial number.
+//
+// readManifestSnapshot returns no entries for a missing file, which would count as no deletions,
+// so a missing Manifest reads as zero only where the Case directory holds no Case files, and as
+// unreadable anywhere else. So a Case whose Captures were all deleted, and which then loses only its
+// Manifest, can read as zero. A read of the Manifest that throws fails the whole preflight, which
+// the dialog shows as a failed read.
+function readDeletedCaptures(
+  caseId: string,
+  caseDir: string,
+  chains: ChainFileSnapshot[] | null
+): DeletedCaptureSummary {
+  if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
+    return holdsNoCaseFiles(caseDir)
+      ? { status: 'read', count: 0, sites: [] }
+      : { status: 'unreadable' }
+  }
+  const own = readEntriesStrict(readManifestSnapshot(caseDir).jsonl.toString('utf-8'))
+  if (chains === null) return { status: 'unreadable' }
+  const others = chains.flatMap(({ jsonl }) => {
+    const entries = readEntriesStrict(jsonl.toString('utf-8'))
+    return entries === null ? [] : [entries]
+  })
+  if (own === null || others.length < chains.length) return { status: 'unreadable' }
+  if (lacksNamedChain(caseId, own, chains, others)) return { status: 'unreadable' }
+  // The Manifest last, so its entry answers where two chains hold one for the same Capture.
+  return { status: 'read', ...resolveDeletedCaptures([...others.flat(), ...own]) }
 }
 
 function siteOf(url: unknown): string | null {
@@ -749,31 +915,40 @@ function siteOf(url: unknown): string | null {
 }
 
 /**
- * The Captures the Manifest records a deletion for, and the sites their
- * entries name (#608). The count is distinct Capture ids across `deletion`
- * entries. Each one's site is the host of the address in its last `capture`
- * entry, the one resolveEntrySignatures also reads; a Capture with no such entry, or
- * no address a host can be read from, counts under a null site, so the sites
- * always add up to the count. Only hosts leave this function: the dialog shows
- * no full address.
+ * The Captures the given chains record a deletion for, and the sites their
+ * entries name (#608). The count is distinct Captures across `deletion` entries,
+ * where one id in two Cases is two Captures and one id in two chains of a Case is
+ * one (#2438). Each one's site is the host of the address in its Case's last
+ * `capture` entry, the one resolveEntrySignatures also reads; for a Capture a copied
+ * Case brought with it, whose entry names the earlier Case, the last of any Case. A
+ * Capture with no such entry, or no address a host can be read from, counts under a
+ * null site, so the sites always add up to the count. Only hosts leave this
+ * function: the dialog shows no full address.
  */
 export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
   count: number
   sites: DeletedCaptureSite[]
 } {
-  const deleted = new Set<string>()
-  for (const { type, captureId } of entries) {
-    if (type === 'deletion' && typeof captureId === 'string') deleted.add(captureId)
+  const inCase = (caseId: unknown, captureId: string): string => JSON.stringify([caseId, captureId])
+  const deleted = new Map<string, string>()
+  for (const { type, captureId, caseId } of entries) {
+    if (type === 'deletion' && typeof captureId === 'string') {
+      deleted.set(inCase(caseId, captureId), captureId)
+    }
   }
-  const siteByCapture = new Map<string, string | null>()
-  for (const { type, captureId, url } of entries) {
-    if (type === 'capture' && typeof captureId === 'string' && deleted.has(captureId)) {
-      siteByCapture.set(captureId, siteOf(url))
+  const deletedIds = new Set(deleted.values())
+  const siteInCase = new Map<string, string | null>()
+  const siteInAnyCase = new Map<string, string | null>()
+  for (const { type, captureId, caseId, url } of entries) {
+    if (type === 'capture' && typeof captureId === 'string' && deletedIds.has(captureId)) {
+      const site = siteOf(url)
+      siteInCase.set(inCase(caseId, captureId), site)
+      siteInAnyCase.set(captureId, site)
     }
   }
   const counts = new Map<string | null, number>()
-  for (const id of deleted) {
-    const site = siteByCapture.get(id) ?? null
+  for (const [key, id] of deleted) {
+    const site = (siteInCase.has(key) ? siteInCase.get(key) : siteInAnyCase.get(id)) ?? null
     counts.set(site, (counts.get(site) ?? 0) + 1)
   }
   const sites = [...counts].map(([site, count]) => ({ site, count }))
@@ -1024,11 +1199,6 @@ async function writeExport(
   }
 
   const workingCopy = options.exportClass === 'working-copy'
-  // A Working Copy has no standalone report to fall back to — its whole output
-  // is the marked zip — so any other format is a caller error, not a variant.
-  if (workingCopy && options.format !== 'zip') {
-    throw new Error('A Working Copy export is always a zip package')
-  }
 
   const caseData = caseRepo.getCase(caseId)
   if (!caseData) throw new Error(`Case not found: ${caseId}`)
@@ -1094,6 +1264,7 @@ async function writeExport(
     chainIdByCaptureId: new Map(),
     entriesUnderCarriedKeys: false,
     trustedTimeByCaptureId: new Map(),
+    timeLimitByCaptureId: new Map(),
     entrySignatureByCaptureId: new Map(),
     captureEngineByCaptureId: new Map(),
     linkSourceByCaptureId: new Map(),
@@ -1247,24 +1418,23 @@ async function writeExport(
     caseEntries
   )
   const chainIdOf = (id: string): string => chainNames.get(id)?.id ?? id
-  // Only a zip signs its selection; the documents may still use the inferred names (ADR-0059).
-  const signedSelection =
-    scoped && options.format === 'zip'
-      ? confirmedSelection(join(getStorageRoot(), caseId), manifest, sharedCase, [
-          ...captures.map(({ id, caseId: rowCaseId, title, url }) => ({
-            id,
-            caseId: rowCaseId,
-            name: title || url,
-            citation: data.exhibitCitationByCaptureId.get(id)
-          })),
-          ...scope.fileExhibits.map((exhibit) => ({
-            id: exhibit.id,
-            caseId: exhibit.caseId,
-            name: exhibit.name,
-            citation: cite(exhibit)
-          }))
-        ])
-      : undefined
+  // The entry signs confirmed ids; the documents may still use the inferred names (ADR-0059).
+  const signedSelection = scoped
+    ? confirmedSelection(join(getStorageRoot(), caseId), manifest, sharedCase, [
+        ...captures.map(({ id, caseId: rowCaseId, title, url }) => ({
+          id,
+          caseId: rowCaseId,
+          name: title || url,
+          citation: data.exhibitCitationByCaptureId.get(id)
+        })),
+        ...scope.fileExhibits.map((exhibit) => ({
+          id: exhibit.id,
+          caseId: exhibit.caseId,
+          name: exhibit.name,
+          citation: cite(exhibit)
+        }))
+      ])
+    : undefined
   // An exclusion names the Exhibit by the id its chain carries.
   const inScope = new Set([...captures, ...scope.fileExhibits].map(({ id }) => chainIdOf(id)))
   data.sharedCase = resolveExportSharedCase(sharedCase, (id) => inScope.has(id))
@@ -1289,19 +1459,16 @@ async function writeExport(
   // report reproduces, which comes from data.screenshots, filled only when it
   // is on.
   const contents = decidePackageContents({
-    form:
-      options.format !== 'zip'
-        ? { kind: 'report' }
-        : workingCopy
-          ? {
-              kind: 'working-copy',
-              pageArchives: options.include.captures,
-              pagesHeldBack: hidden,
-              // The copy the report would reproduce: annotation-burned when
-              // the option says so.
-              operatorScreenshots: data.screenshots
-            }
-          : { kind: 'evidence-package', screenshots: options.include.screenshots },
+    form: workingCopy
+      ? {
+          kind: 'working-copy',
+          pageArchives: options.include.captures,
+          pagesHeldBack: hidden,
+          // The copy the report would reproduce: annotation-burned when
+          // the option says so.
+          operatorScreenshots: data.screenshots
+        }
+      : { kind: 'evidence-package', screenshots: options.include.screenshots },
     entries: caseEntries,
     chainNames,
     captures,
@@ -1326,9 +1493,8 @@ async function writeExport(
           pageArchive: pageArchive?.path ?? null,
           screenshot: screenshot?.path ?? null,
           timestampToken: timestampTokenPath,
-          // Recorded regardless of format: the exhibit reproduces the image
-          // either way, so it must be able to label it with the digest of
-          // what it shows.
+          // The digest of the image the exhibit reproduces, so that the report
+          // can label the image with the digest of what it shows.
           screenshotDigest: screenshotDigests.get(capture.id) ?? screenshot?.sha256 ?? null
         }
       ]
@@ -1340,6 +1506,13 @@ async function writeExport(
   const trustedTime = resolveExportTrustedTime(captures, trustedTimeByHash)
   data.preflight = trustedTime.preflight
   data.trustedTimeByCaptureId = trustedTime.byCaptureId
+  data.timeLimitByCaptureId = resolveExportTimeLimits(
+    captures,
+    trustedTime.byCaptureId,
+    manifest,
+    sharedCase,
+    chainIdOf
+  )
   data.entrySignatureByCaptureId = resolveEntrySignatures(captures, caseEntries, chainIdOf)
   data.captureEngineByCaptureId = resolveExportCaptureEngine(manifest, sharedCase)
   data.linkSourceByCaptureId = resolveExportLinkSources(manifest, sharedCase)
@@ -1365,102 +1538,96 @@ async function writeExport(
     manifest.entries
   )
 
-  if (options.format === 'zip') {
-    const packageMeta: PackageMeta = {
-      caseNumber: caseData.caseNumber,
-      isDemo: caseData.isDemo,
-      purposeOrAuthority: options.purposeOrAuthority,
-      notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
-      pinNotesLeftOut,
-      pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
-      deletedCaptureIds: new Set(
-        (notes ?? []).flatMap(({ captureId }) =>
-          captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
-        )
+  const packageMeta: PackageMeta = {
+    caseNumber: caseData.caseNumber,
+    isDemo: caseData.isDemo,
+    purposeOrAuthority: options.purposeOrAuthority,
+    notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
+    pinNotesLeftOut,
+    pagesLeftOut: options.include.captures ? pagesLeftOut(captures, hidden) : new Set(),
+    deletedCaptureIds: new Set(
+      (notes ?? []).flatMap(({ captureId }) =>
+        captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
       )
-    }
-    let zip: EvidenceZipResult
-    if (workingCopy) {
-      // No report, no certification: the Working Copy deliberately carries no
-      // evidentiary documents at all (#399, ADR-0010).
-      onProgress?.('Packaging working copy...', 90)
-      zip = buildWorkingCopyZip(caseId, data, packageMeta, contents)
-    } else {
-      onProgress?.('Generating report...', 80)
-      const report = documentFile(buildReportParts(data, options))
-      onProgress?.('Packaging evidence...', 90)
-      zip = buildEvidenceZip(caseId, data, report, manifest, sharedCase, packageMeta, contents)
-    }
-    const { entries, packageHash, verificationResult } = zip
-
-    // Record the export as a signed, hash-chained audit entry (#124) — for
-    // BOTH classes: a Working Copy extraction must not go silent on the audit
-    // trail, it is recorded and marked as one (#399). Ordering is deliberate:
-    // the entries (and thus packageHash) are built from the manifest tail
-    // BEFORE this append, so packageHash does not — and must not — cover this
-    // entry. The bundled manifest.jsonl copy therefore lags the live case
-    // manifest by exactly this one entry; the entry itself ships beside it as
-    // export-entry.json, so a reviewer can still reconcile the two files.
-    //
-    // Write-ahead + rollback (#398): the entry is appended BEFORE the zip is
-    // written so its signed line can be packaged. If the append throws, nothing
-    // has been written; if the zip write then fails, the manifest is truncated
-    // back to its anchor so it never records an export that produced no
-    // package. Everything between the snapshot read above and this append is
-    // synchronous, so the entry's prevHash is the bundled chain head — the link
-    // the verifier checks before trusting the entry's scope.
-    const caseDir = join(getStorageRoot(), caseId)
-    // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
-    // One that has a record and no directory has lost it: the export fails, rather than sign a new
-    // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
-    if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
-    initManifest(caseDir)
-    const appended = appendManifestEntry(caseDir, {
-      type: 'export',
-      caseId,
-      timestamp: data.exportTimestamp,
-      operatorId: data.installationId,
-      operatorName: data.operatorName,
-      toolVersion: resolveToolVersion(),
-      packageHash,
-      verificationResult,
-      // Omitted — never ''/[]/null — on case-scoped exports so their entries
-      // stay byte-identical to pre-scope ones (#398, ADR-0009).
-      //
-      // The list carries the Exhibit ids in scope, of every kind (#1156, D3):
-      // a Capture's Exhibit id IS its capture id, so the field's name, shape
-      // and meaning are unchanged and a capture-only selection produces the
-      // same entry it always did. It is the package's only signed statement of
-      // what it encloses, so an Exhibit left out has to be accounted for here
-      // or the verifier has nothing to read its absence from. Each id is the
-      // one the Exhibit's own entry carries, which is the id the verifier
-      // matches it against (#1657), and a confirmed one (ADR-0059).
-      ...(signedSelection ? { scope: 'selection' as const, captureIds: signedSelection } : {}),
-      // Omitted — never 'evidence'/null — on evidence exports, the same
-      // omit-when-absent discipline as `scope` (#399, ADR-0010).
-      ...(workingCopy ? { exportClass: 'working-copy' as const } : {})
-    })
-    try {
-      // The signed line itself, unshifted exactly like evidence.json: outside
-      // `artifacts` and outside packageHash, which was computed before the
-      // entry existed — covering it would be circular. This is the package's
-      // trusted statement of its own scope: the verifier checks its signature,
-      // its prevHash against the bundled chain head, and its recomputed
-      // entryHash before trusting captureIds (#398).
-      //
-      // Not shipped in a Working Copy: with no bundled manifest or signing key
-      // the line proves nothing there, and shipping evidence-shaped material
-      // in a non-evidentiary export is exactly what the class split forbids.
-      if (!workingCopy)
-        entries.unshift({ name: PACKAGE_ROOT_FILES.exportEntry, data: appended.line })
-      writeStoredZip(options.outputPath, entries)
-    } catch (err) {
-      rollbackManifestEntry(caseDir, appended.anchorBytes)
-      throw err
-    }
+    )
+  }
+  let zip: EvidenceZipResult
+  if (workingCopy) {
+    // No report, no certification: the Working Copy deliberately carries no
+    // evidentiary documents at all (#399, ADR-0010).
+    onProgress?.('Packaging working copy...', 90)
+    zip = buildWorkingCopyZip(caseId, data, packageMeta, contents)
   } else {
     onProgress?.('Generating report...', 80)
-    writeChunks(options.outputPath, documentChunks(buildReportParts(data, options)))
+    const report = documentFile(buildReportParts(data, options))
+    onProgress?.('Packaging evidence...', 90)
+    zip = buildEvidenceZip(caseId, data, report, manifest, sharedCase, packageMeta, contents)
+  }
+  const { entries, packageHash, verificationResult } = zip
+
+  // Record the export as a signed, hash-chained audit entry (#124) — for
+  // BOTH classes: a Working Copy extraction must not go silent on the audit
+  // trail, it is recorded and marked as one (#399). Ordering is deliberate:
+  // the entries (and thus packageHash) are built from the manifest tail
+  // BEFORE this append, so packageHash does not — and must not — cover this
+  // entry. The bundled manifest.jsonl copy therefore lags the live case
+  // manifest by exactly this one entry; the entry itself ships beside it as
+  // export-entry.json, so a reviewer can still reconcile the two files.
+  //
+  // Write-ahead + rollback (#398): the entry is appended BEFORE the zip is
+  // written so its signed line can be packaged. If the append throws, nothing
+  // has been written; if the zip write then fails, the manifest is truncated
+  // back to its anchor so it never records an export that produced no
+  // package. Everything between the snapshot read above and this append is
+  // synchronous, so the entry's prevHash is the bundled chain head — the link
+  // the verifier checks before trusting the entry's scope.
+  const caseDir = join(getStorageRoot(), caseId)
+  // Creating a Case writes no Case directory, so one with no stored record gets it here (#2475).
+  // One that has a record and no directory has lost it: the export fails, rather than sign a new
+  // chain in place of the lost one. hasStoredRecord says what it reads and what it cannot see.
+  if (!caseRepo.hasStoredRecord(caseId)) ensureCaseDir(caseId)
+  initManifest(caseDir)
+  const appended = appendManifestEntry(caseDir, {
+    type: 'export',
+    caseId,
+    timestamp: data.exportTimestamp,
+    operatorId: data.installationId,
+    operatorName: data.operatorName,
+    toolVersion: resolveToolVersion(),
+    packageHash,
+    verificationResult,
+    // Omitted — never ''/[]/null — on case-scoped exports so their entries
+    // stay byte-identical to pre-scope ones (#398, ADR-0009).
+    //
+    // The list carries the Exhibit ids in scope, of every kind (#1156, D3):
+    // a Capture's Exhibit id IS its capture id, so the field's name, shape
+    // and meaning are unchanged and a capture-only selection produces the
+    // same entry it always did. It is the package's only signed statement of
+    // what it encloses, so an Exhibit left out has to be accounted for here
+    // or the verifier has nothing to read its absence from. Each id is the
+    // one the Exhibit's own entry carries, which is the id the verifier
+    // matches it against (#1657), and a confirmed one (ADR-0059).
+    ...(signedSelection ? { scope: 'selection' as const, captureIds: signedSelection } : {}),
+    // Omitted — never 'evidence'/null — on evidence exports, the same
+    // omit-when-absent discipline as `scope` (#399, ADR-0010).
+    ...(workingCopy ? { exportClass: 'working-copy' as const } : {})
+  })
+  try {
+    // The signed line itself, unshifted exactly like evidence.json: outside
+    // `artifacts` and outside packageHash, which was computed before the
+    // entry existed — covering it would be circular. This is the package's
+    // trusted statement of its own scope: the verifier checks its signature,
+    // its prevHash against the bundled chain head, and its recomputed
+    // entryHash before trusting captureIds (#398).
+    //
+    // Not shipped in a Working Copy: with no bundled manifest or signing key
+    // the line proves nothing there, and shipping evidence-shaped material
+    // in a non-evidentiary export is exactly what the class split forbids.
+    if (!workingCopy) entries.unshift({ name: PACKAGE_ROOT_FILES.exportEntry, data: appended.line })
+    writeStoredZip(options.outputPath, entries)
+  } catch (err) {
+    rollbackManifestEntry(caseDir, appended.anchorBytes)
+    throw err
   }
   onProgress?.('Complete', 100)
 }
@@ -1692,7 +1859,7 @@ async function verifyFileExhibits(
  * WORKING-COPY.json in a Working Copy.
  */
 function describeDerivedFiles(decided: readonly DerivedFileContents[]): ExportDerivedFile[] {
-  return decided.map(({ file, verification, anchoring, enclosed }) => ({
+  return decided.map(({ file, anchoring, enclosed }) => ({
     id: file.id,
     derivation: file.derivation,
     toolVersion: file.toolVersion,
@@ -1700,8 +1867,7 @@ function describeDerivedFiles(decided: readonly DerivedFileContents[]): ExportDe
     storedPath: file.path,
     anchoring,
     packagedPath: enclosed?.path ?? null,
-    manifestIndex: file.manifestSeq,
-    ...(verification !== undefined ? { verification } : {})
+    manifestIndex: file.manifestSeq
   }))
 }
 
@@ -2013,7 +2179,11 @@ function buildEvidenceZip(
         operatorOrganization: data.operatorOrganization,
         tsaUrl: data.tsaUrl,
         tsaEnabled: data.tsaEnabled,
-        captures: pairCapturesWithTrustedTime(data.captures, data.trustedTimeByCaptureId),
+        captures: pairCapturesWithTrustedTime(
+          data.captures,
+          data.trustedTimeByCaptureId,
+          data.timeLimitByCaptureId
+        ),
         entrySignatureByCaptureId: data.entrySignatureByCaptureId,
         // Numbered Captures only, the rule report.html cites by.
         exhibitCitationByCaptureId: new Map(

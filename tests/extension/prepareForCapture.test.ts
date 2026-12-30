@@ -282,6 +282,22 @@ describe('PREPARE_FOR_CAPTURE (#379)', () => {
     expect(document.documentElement.outerHTML).toBe(baseline)
   })
 
+  it('strips the same nodes but leaves the selection when told to keep it (#2890)', async () => {
+    setPageHtml(PAGE_HTML)
+    const baseline = document.documentElement.outerHTML
+    dispatch({ type: 'CHECK_SELECTORS', selectors: SELECTOR_GROUPS })
+    showToast({ status: 'capturing' })
+    await raiseSelectionBar()
+    window.getSelection()!.selectAllChildren(document.querySelectorAll('p')[1])
+
+    removeInjectedBirdbrainUi(true)
+    expect(document.documentElement.outerHTML).toBe(baseline)
+    expect(window.getSelection()!.toString()).toBe('Unrelated text.')
+
+    removeInjectedBirdbrainUi()
+    expect(window.getSelection()!.rangeCount).toBe(0)
+  })
+
   it('strips a toast host a pre-marker extension version left, in the fallback', () => {
     // After an extension update the old content script is orphaned and its toast
     // host stays in the tab; that host was built with the id and no marker.

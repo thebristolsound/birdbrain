@@ -33,7 +33,7 @@ import {
   readManifestSnapshot,
   readSharedCaseSnapshot
 } from '@main/services/manifest'
-import { generateReport } from '@main/services/export'
+import { generateReport, getExportPreflight } from '@main/services/export'
 import { readCommittedReport } from '@main/services/toolReportReading'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import {
@@ -51,6 +51,7 @@ import {
   initInstallationId,
   resetInstallationId
 } from '@main/services/installationId'
+import { signedFileLookup } from '@main/services/signedFiles'
 import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { readStoredZip } from '@main/services/zipRead'
@@ -69,6 +70,7 @@ import { followByHand, type HandReading } from '../../helpers/imprintByHand'
 import { HAS_JQ } from '../../helpers/jq'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
+import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
 import { chainText } from '../../helpers/unsignedChain'
@@ -487,6 +489,8 @@ describe('Shared Case export, import and fork (#1511)', () => {
   // it was made in this Case, by this installation or by the peer. Sync brings a member's rows under
   // their own id.
   describe('the report of a Capture this Operator annotated', () => {
+    const PAGE = '<html>Page</html>'
+    const PAGE_HASH = createHash('sha256').update(PAGE).digest('hex')
     let captureId: string
 
     beforeEach(async () => {
@@ -494,13 +498,14 @@ describe('Shared Case export, import and fork (#1511)', () => {
         caseId,
         url: 'https://example.com/page',
         title: 'Page',
-        hash: 'a'.repeat(64),
+        hash: PAGE_HASH,
         timestamp: TIME,
         exhibitNumber: 9
       }).id
       const white = { r: 255, g: 255, b: 255 }
       const path = defaultCaptureStore.artifactPaths(caseId, captureId, 'png').abs
       mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(defaultCaptureStore.artifactPaths(caseId, captureId, 'mhtml').abs, PAGE)
       await sharp({ create: { width: 100, height: 100, channels: 3, background: white } })
         .png()
         .toFile(path)
@@ -520,8 +525,8 @@ describe('Shared Case export, import and fork (#1511)', () => {
         caseId,
         url: 'https://example.com/page',
         timestamp: TIME,
-        contentHash: 'a'.repeat(64),
-        sizeBytes: 1,
+        contentHash: PAGE_HASH,
+        sizeBytes: PAGE.length,
         ...by,
         schemaVersion: 2
       })
@@ -546,14 +551,16 @@ describe('Shared Case export, import and fork (#1511)', () => {
     const cases = Object.entries(replicas)
 
     async function namedAuthors(): Promise<string[]> {
-      const outputPath = join(tempDir, 'report.html')
+      const outputPath = join(tempDir, 'annotated.zip')
       const { include, ...rest } = options(outputPath)
       await generateReport(
         caseId,
-        { ...rest, format: 'html', include: { ...include, annotations: 'burned' } },
+        { ...rest, include: { ...include, annotations: 'burned' } },
         lifecycle
       )
-      return legendRows(readFileSync(outputPath, 'utf-8')).map(([, , author]) => author)
+      return legendRows(
+        readStoredZip(readFileSync(outputPath)).get('report.html')!.toString('utf-8')
+      ).map(([, , author]) => author)
     }
 
     // The roster rows hold this installation as Casey where it is the Owner, else as Robin.
@@ -942,6 +949,16 @@ describe('Shared Case export, import and fork (#1511)', () => {
     ])
     const derived = (await verifyCaseDerivedFiles(newCaseId)).get(forked.id)
     expect(derived?.map((d) => d.status)).toEqual(['verified'])
+    // Orphan cleanup reads the lineage chain too, and trusts none that does not verify (#1190).
+    const forkDir = join(getStorageRoot(), newCaseId)
+    const answers = (): string[] =>
+      [`derived/${peerDoc}.png`, 'documents/stray.txt'].map(signedFileLookup(forkDir, newCaseId))
+    expect(answers()).toEqual(['signed', 'unsigned'])
+    const lineage = join(forkDir, lineageChainPath(caseId, PEER_ID))
+    const chain = readFileSync(lineage, 'utf-8')
+    writeFileSync(lineage, chain.replace(`derived/${peerDoc}`, 'derived/other'))
+    expect(answers()).toEqual(['unknown', 'unknown'])
+    writeFileSync(lineage, chain)
 
     const { dir, zip } = await exportPackage(newCaseId)
     const evidence = JSON.parse(zip.get('evidence.json')!.toString('utf-8'))
@@ -1057,6 +1074,167 @@ describe('Shared Case export, import and fork (#1511)', () => {
       'RP'
     ])
     expect(inspectCaseArchive(out).verification.overallValid).toBe(true)
+  })
+
+  // #2438: the Export dialog's count, over chains the package verifier passes. The chains the app
+  // writes and imports name their Cases as export.test.ts's hand-written ones do.
+  describe('the count of deleted Captures', () => {
+    const deletedCapture = (
+      chain: Chain,
+      captureId: string,
+      site: string,
+      by: ReturnType<typeof operator>
+    ): void => {
+      const common = { captureId, caseId, timestamp: TIME, contentHash: 'a'.repeat(64), ...by }
+      chain.append({
+        type: 'capture',
+        url: `https://${site}/page`,
+        sizeBytes: 1,
+        ...common,
+        schemaVersion: 2
+      })
+      chain.append({ type: 'deletion', ...common, schemaVersion: 2 })
+    }
+    const both = {
+      status: 'read',
+      count: 2,
+      sites: [
+        { site: 'local.example', count: 1 },
+        { site: 'peer.example', count: 1 }
+      ]
+    }
+    const walkOutcomes = () =>
+      readSharedCaseSnapshot(caseDir(), readManifestSnapshot(caseDir())).verification!.findings.map(
+        ({ outcome }) => outcome
+      )
+    const replicas = {
+      Owner: () =>
+        ownerReplica(
+          (owner) => deletedCapture(owner, 'cap-local', 'local.example', LOCAL()),
+          (peer) => deletedCapture(peer, 'cap-peer', 'peer.example', PEER)
+        ),
+      member: () =>
+        memberReplica(
+          (owner) => deletedCapture(owner, 'cap-peer', 'peer.example', PEER),
+          (local) => deletedCapture(local, 'cap-local', 'local.example', LOCAL())
+        )
+    }
+
+    it.each(Object.entries(replicas))(
+      "covers both members' chains for the %s, and still does in a copy of the Case",
+      async (_, replica) => {
+        replica()
+        expect(getExportPreflight(caseId)).toMatchObject({
+          deletedCaptures: both,
+          carriesOtherManifests: true
+        })
+        const { dir, zip } = await exportPackage()
+        expect(failures(dir)).toEqual([])
+        expect(zip.get(memberChainPath(PEER_ID))!.toString('utf-8')).toContain('"deletion"')
+
+        const out = join(tempDir, 'copied.birdbrain')
+        await exportCaseArchive(caseId, out)
+        const { newCaseId } = await importCaseArchive(out)
+        expect(getExportPreflight(newCaseId)).toMatchObject({
+          deletedCaptures: both,
+          carriesOtherManifests: true
+        })
+
+        // The copy keeps the chain that is not the earlier Owner's beside its own.
+        rmSync(join(caseDir(newCaseId), 'lineage'), { recursive: true })
+        expect(getExportPreflight(newCaseId).deletedCaptures).toEqual({ status: 'unreadable' })
+        rmSync(join(caseDir(), memberChainPath(PEER_ID)))
+        expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+      }
+    )
+
+    // The Owner, a peer, merged the third member's chain and then revoked them. This installation
+    // merged only the Owner's chain, so nothing in its Manifest names the third member.
+    it("misses a revoked member's chain on a member's copy, as the package verifier does", async () => {
+      const THIRD_KEY = keyPair()
+      const THIRD = operator('installation-third-0001', 'Sam Third')
+      const third = new Chain(signWith(THIRD_KEY))
+      deletedCapture(third, 'cap-third', 'third.example', THIRD)
+      memberReplica((owner) => {
+        owner.append(memberAdd(THIRD.operatorId, THIRD_KEY.publicKey, 'ST', 'Sam', 'member', PEER))
+        owner.append({
+          type: 'merge',
+          caseId,
+          heads: [{ ...third.head(THIRD.operatorId), entriesReceived: third.lines.length }],
+          timestamp: TIME,
+          ...PEER,
+          schemaVersion: 4
+        })
+        owner.append({
+          type: 'member-revoke',
+          caseId,
+          memberInstallationId: THIRD.operatorId,
+          timestamp: TIME,
+          ...PEER,
+          schemaVersion: 4
+        })
+      })
+      const path = join(caseDir(), memberChainPath(THIRD.operatorId))
+      writeFileSync(path, third.jsonl)
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'third.example', count: 1 }]
+      })
+      expect(walkOutcomes()).toEqual([])
+
+      rmSync(path)
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+      expect(walkOutcomes()).toContain('member-chain-missing')
+    })
+
+    // A copy of a Case that was shared, shared again: on a member's installation the earlier
+    // Owner's chain is the start of the new Owner's.
+    it("reads the earlier Owner's chain inside another member's", async () => {
+      const inEarlier = { caseId: 'earlier-case' }
+      let sign = signWith(EARLIER_KEY)
+      const owner = new Chain((hash) => sign(hash))
+      owner.append({
+        ...memberAdd(EARLIER.operatorId, EARLIER_KEY.publicKey, 'ZE', 'Zoe', 'owner', EARLIER),
+        ...inEarlier
+      })
+      const common = { captureId: 'cap-earlier', ...inEarlier, timestamp: TIME, ...EARLIER }
+      const contentHash = 'a'.repeat(64)
+      const url = 'https://earlier.example/page'
+      owner.append({
+        type: 'capture',
+        url,
+        sizeBytes: 1,
+        contentHash,
+        ...common,
+        schemaVersion: 2
+      })
+      owner.append({ type: 'deletion', contentHash, ...common, schemaVersion: 2 })
+      sign = signWith(PEER_KEY)
+      owner.append(earlierImport(PEER, 'd'.repeat(64)))
+      owner.append(memberAdd(PEER_ID, PEER_KEY.publicKey, 'CO', 'Robin', 'owner', PEER))
+      owner.append(memberAdd(localId, getPublicKeyPem(), 'RP', 'Casey', 'member', PEER))
+      const local = new Chain(signEntryHash)
+      document(local, LOCAL(), null, 1)
+      local.append({
+        type: 'merge',
+        caseId,
+        heads: [{ ...owner.head(PEER_ID), entriesReceived: owner.lines.length }],
+        timestamp: TIME,
+        ...LOCAL(),
+        schemaVersion: 4
+      })
+      writeFileSync(join(caseDir(), 'manifest.jsonl'), local.jsonl)
+      writeFileSync(join(caseDir(), memberChainPath(PEER_ID)), owner.jsonl)
+      roster(PEER_ID, PEER_KEY.publicKey, localId, getPublicKeyPem())
+
+      expect(walkOutcomes()).toEqual([])
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'earlier.example', count: 1 }]
+      })
+    })
   })
 
   it('refuses a Case Archive whose Owner chain was edited', async () => {
@@ -1611,6 +1789,202 @@ describe('Shared Case export, import and fork (#1511)', () => {
       `entries 0 to ${last}: ${owner.lines.length} signed entr(ies) verified under the key ` +
         `import entry ${last + 1} carries (SHA-256 ${fingerprint})`
     )
+  })
+
+  // #798: a Capture with no token takes its time limit from the chain that holds its entry.
+  describe('the time limit of a Capture with no token', () => {
+    const AUTHOR = { installationId: PEER_ID, memberCode: 'RP' }
+    const PAGE = Buffer.from('MIME-Version: 1.0\r\n\r\nan unstamped page')
+    const hash = createHash('sha256').update(PAGE).digest('hex')
+
+    // A Capture its author never stamped, with its bytes on disk.
+    function captured(
+      chain: Chain,
+      by: ReturnType<typeof operator>,
+      author: typeof AUTHOR | null
+    ): string {
+      const id = `${by.operatorId}-capture`
+      const { abs, rel } = defaultCaptureStore.artifactPaths(caseId, id, 'mhtml')
+      mkdirSync(dirname(abs), { recursive: true })
+      writeFileSync(abs, PAGE)
+      insertCapture({
+        id,
+        caseId,
+        url: `https://example.com/${by.operatorId}`,
+        title: id,
+        hash,
+        timestamp: TIME,
+        format: 'mhtml',
+        mhtmlPath: rel,
+        sizeBytes: PAGE.length,
+        exhibitNumber: 9
+      })
+      if (author) {
+        getDb()
+          .prepare('UPDATE exhibits SET author_installation_id = ?, member_code = ? WHERE id = ?')
+          .run(author.installationId, author.memberCode, id)
+      }
+      chain.append({
+        type: 'capture',
+        captureId: id,
+        caseId,
+        url: `https://example.com/${by.operatorId}`,
+        timestamp: TIME,
+        contentHash: hash,
+        sizeBytes: PAGE.length,
+        ...by,
+        schemaVersion: 2
+      })
+      return id
+    }
+
+    // A document of its own and a token over it, and the index of the token's entry.
+    function stamp(
+      chain: Chain,
+      by: ReturnType<typeof operator>,
+      author: typeof AUTHOR | null,
+      genTime: string,
+      tsaDnsName: string
+    ): number {
+      const content = `%PDF stamped by ${by.operatorId}`
+      document(chain, by, author, 8, content)
+      const imprint = createHash('sha256').update(content).digest('hex')
+      chain.append({
+        type: 'timestamp',
+        caseId,
+        captureContentHash: imprint,
+        subject: 'content',
+        timestamp: TIME,
+        tsaToken: buildSyntheticToken({
+          contentHash: imprint,
+          genTime: new Date(genTime),
+          tsaDnsName
+        }).toString('base64'),
+        ...by,
+        schemaVersion: 4
+      })
+      return chain.lines.length - 1
+    }
+
+    /** What the report and the package check say of the limit of each named Capture. */
+    async function limits(ids: string[]) {
+      const { dir, zip } = await exportPackage()
+      const result = verifyEvidencePackage(dir)
+      expect(result.checks.filter(({ status }) => status === 'fail')).toEqual([])
+      const pattern =
+        /signed no earlier than (\S+), the time (\S+) states in the token of Manifest Entry #(\d+)\./
+      const read = (text: string | undefined): string | null =>
+        pattern
+          .exec(text ?? '')
+          ?.slice(1)
+          .join(' ') ?? null
+      const sheets = zip
+        .get('report.html')!
+        .toString('utf-8')
+        .split('<section class="sheet exhibit">')
+      return ids.map((id) => {
+        const sheet = sheets.slice(1).find((s) => s.split('</section>')[0].includes(id))
+        expect(sheet, id).toBeDefined()
+        const row = result.checks.find(({ name }) => name === `capture ${id} timestamp`)
+        expect(row?.status, id).toBe('skip')
+        return { report: read(sheet?.split('</section>')[0]), check: read(row?.reason) }
+      })
+    }
+
+    it("gives none from another member's token", async () => {
+      let own = ''
+      ownerReplica(
+        (owner) => (own = captured(owner, LOCAL(), null)),
+        (peer) => stamp(peer, PEER, AUTHOR, '2026-01-01T00:00:00Z', 'peer.example.com')
+      )
+      expect(await limits([own])).toEqual([{ report: null, check: null }])
+    })
+
+    it("gives a member's Capture none from the exporter's token", async () => {
+      let theirs = ''
+      ownerReplica(
+        (owner) => stamp(owner, LOCAL(), null, '2026-01-01T00:00:00Z', 'own.example.com'),
+        (peer) => (theirs = captured(peer, PEER, AUTHOR))
+      )
+      expect(await limits([theirs])).toEqual([{ report: null, check: null }])
+    })
+
+    // Each of the two members holds a Capture and then a token, so whichever chain is read
+    // first, its token stands before the other member's Capture and must not reach it.
+    it("gives a member's Capture none from a third member's token", async () => {
+      const key = keyPair()
+      const id = 'installation-third-0001'
+      const third = operator(id, 'Terry Third')
+      const author = { installationId: id, memberCode: 'TT' }
+      const ids: string[] = []
+      ownerReplica(
+        (owner) => {
+          const chain = new Chain(signWith(key))
+          ids.push(captured(chain, third, author))
+          stamp(chain, third, author, '2026-03-03T00:00:00Z', 'third.example.com')
+          owner.append(memberAdd(id, key.publicKey, 'TT', 'Terry', 'member', LOCAL()))
+          owner.append({
+            type: 'merge',
+            caseId,
+            heads: [{ ...chain.head(id), entriesReceived: chain.lines.length }],
+            timestamp: TIME,
+            ...LOCAL(),
+            schemaVersion: 4
+          })
+          writeFileSync(join(caseDir(), memberChainPath(id)), chain.jsonl)
+          upsertCaseMember({
+            caseId,
+            installationId: id,
+            publicKeyPem: key.publicKey,
+            memberCode: 'TT',
+            operatorName: 'Terry',
+            nodeId: 'node',
+            role: 'member',
+            addedAtIndex: owner.lines.length - 2,
+            revokedAtIndex: null
+          })
+        },
+        (peer) => {
+          ids.push(captured(peer, PEER, AUTHOR))
+          stamp(peer, PEER, AUTHOR, '2026-02-02T00:00:00Z', 'peer.example.com')
+        }
+      )
+      expect(await limits(ids)).toEqual([
+        { report: null, check: null },
+        { report: null, check: null }
+      ])
+      expect(
+        [...(readCaseChains(caseDir()).shared().verification?.entries.keys() ?? [])].sort()
+      ).toEqual([localId, PEER_ID, id].sort())
+    })
+
+    it('gives each Capture the limit of its own chain, over one Content Hash', async () => {
+      let own = ''
+      let theirs = ''
+      let ownStamp = 0
+      let theirStamp = 0
+      ownerReplica(
+        (owner) => {
+          ownStamp = stamp(owner, LOCAL(), null, '2026-01-01T00:00:00Z', 'own.example.com')
+          own = captured(owner, LOCAL(), null)
+        },
+        (peer) => {
+          theirStamp = stamp(peer, PEER, AUTHOR, '2026-02-02T00:00:00Z', 'peer.example.com')
+          theirs = captured(peer, PEER, AUTHOR)
+        }
+      )
+      expect(ownStamp).not.toBe(theirStamp)
+      expect(await limits([own, theirs])).toEqual([
+        {
+          report: `2026-01-01T00:00:00Z own.example.com ${ownStamp}`,
+          check: `2026-01-01T00:00:00.000Z own.example.com ${ownStamp}`
+        },
+        {
+          report: `2026-02-02T00:00:00Z peer.example.com ${theirStamp}`,
+          check: `2026-02-02T00:00:00.000Z peer.example.com ${theirStamp}`
+        }
+      ])
+    })
   })
 
   // #1517: each member stamps their own Exhibits, so two members who add the

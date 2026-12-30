@@ -731,7 +731,7 @@ function pagesLeftOut(captures: Capture[], hidden: ReadonlySet<string>): Set<str
   return new Set(held.map(({ id }) => id))
 }
 
-// Files a system file browser writes into any folder it shows, in lower case: the names match
+// Files a system file browser can write into a folder it shows, in lower case: the names match
 // whatever their letter case.
 const SYSTEM_FILES: ReadonlySet<string> = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 
@@ -746,10 +746,12 @@ function holdsNothing(dir: string, except?: string): boolean {
   )
 }
 
-// Whether a Case directory with no Manifest never had one, as far as its contents show. Creating
-// a Case writes no directory, pooling a file writes only the Staging Pool (ADR-0024), a failed
-// first commit leaves an empty directory, and a system file browser adds its own files (#2444).
-function neverHeldManifest(caseDir: string): boolean {
+// Whether a Case directory is absent, or holds only the Staging Pool, empty directories and system
+// files. A Case that never had a Manifest looks like this: creating it writes no directory, pooling
+// a file writes only the Staging Pool (ADR-0024), and a failed first commit leaves an empty one.
+// It does not prove there never was a Manifest: deleting every Capture leaves an empty
+// `.pending-delete`, which counts as an empty directory by the ruling on #2444.
+function holdsNoCaseFiles(caseDir: string): boolean {
   try {
     if (!lstatSync(caseDir, { throwIfNoEntry: false })) return true
     return holdsNothing(caseDir, STAGING_SUBDIRECTORY)
@@ -759,12 +761,13 @@ function neverHeldManifest(caseDir: string): boolean {
 }
 
 // readManifestSnapshot returns no entries for a missing file, which would count as no deletions,
-// so a missing Manifest reads as zero only where the Case directory shows no sign of one, and as
-// unreadable anywhere else. A read of the Manifest that throws fails the whole preflight, which
+// so a missing Manifest reads as zero only where the Case directory holds no Case files, and as
+// unreadable anywhere else. So a Case whose Captures were all deleted, and which then loses only its
+// Manifest, can read as zero. A read of the Manifest that throws fails the whole preflight, which
 // the dialog shows as a failed read.
 function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
   if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
-    return neverHeldManifest(caseDir)
+    return holdsNoCaseFiles(caseDir)
       ? { status: 'read', count: 0, sites: [] }
       : { status: 'unreadable' }
   }

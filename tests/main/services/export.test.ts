@@ -772,6 +772,18 @@ describe('export', () => {
       }
     })
 
+    // The ruling counts a folder of empty folders as empty, the one a delete leaves included.
+    it('counts none when every Capture was deleted and then the Manifest was lost', async () => {
+      const { capture } = await ingest(id, 'page')
+      await captureLifecycle.delete(capture.id, 'operator')
+      expect(getExportPreflight(id).deletedCaptures).toMatchObject({ status: 'read', count: 1 })
+
+      rmSync(join(caseDir, 'manifest.jsonl'))
+
+      expect(readdirSync(caseDir)).toEqual(['.pending-delete'])
+      expect(getExportPreflight(id).deletedCaptures).toEqual(none)
+    })
+
     it('reads the Manifest when there is one, whatever else the folder holds', async () => {
       const { capture } = await ingest(id, 'page', 'https://a.example/page')
       await captureLifecycle.delete(capture.id, 'operator')

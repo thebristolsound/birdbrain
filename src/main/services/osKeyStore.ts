@@ -7,8 +7,7 @@
 // it: `v10` for the fixed key, another for a key of the operating system. On Windows and macOS
 // `v10` is the operating system's own key.
 //
-// This module imports nothing from Electron: signingKey.ts imports it, and is itself loaded for
-// every unit test before a test file can mock Electron.
+// The caller passes in `safeStorage` and the platform, so that a test can stand in for both.
 
 const LINUX_FIXED_KEY_PREFIX = 'v10'
 

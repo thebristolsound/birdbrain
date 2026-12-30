@@ -44,11 +44,12 @@ The first two steps are built. No screen exports with a passphrase yet.
 ## How an encrypted archive is imported
 
 - **It is known by its first line**, `age-encryption.org/v1`, and never by its name. Until someone
-  enters the passphrase, Birdbrain says only that the file is encrypted.
+  enters the passphrase, Birdbrain says only that the file is encrypted. The text form that
+  `age -a` writes starts with another line, and Birdbrain does not recognise it.
 - **The passphrase opens the ordinary report.** The archive inside goes through the same checks as
   an unencrypted one, with the same choice to import an archive that fails them.
 - **A file that does not decrypt has no such choice.** Birdbrain has no report to judge and no Case
-  to import. The dialog says what went wrong and takes another passphrase.
+  to import. The dialog says what went wrong. It takes another passphrase only where one could help.
 - **The import decrypts the file again.** It reads the file once and decrypts it once, then checks
   and imports those bytes. The decrypted archive is never written to the disk. The import dialog
   keeps the passphrase in memory from the check to the import, and drops it when it closes.
@@ -96,6 +97,9 @@ The ruling gives no reasons. These are this record's own.
 - The signed `archive-export` entry does not say that the file was encrypted. Recording that needs a
   change to the manifest schema.
 - Some changes to the header, such as to its salt, work factor or wrapped key, cannot be told from a
-  wrong passphrase. Birdbrain therefore reports every failure to open the header the same way: the
+  wrong passphrase. Birdbrain therefore names both causes when the header does not open: the
   passphrase is wrong, or the file is damaged. A file cut off within the 16 bytes after the header
   is reported that way too. Any other change after the header is reported as damage.
+- A header that names a recipient's key, or a work factor above the package's limit of 20, opens
+  with no passphrase. Birdbrain says that the file is damaged or is not locked in a way that it can
+  open. It also refuses an archive that was encrypted twice, and says so.

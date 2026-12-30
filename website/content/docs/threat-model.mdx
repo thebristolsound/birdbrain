@@ -158,13 +158,15 @@ in the entry are right.
 The default RFC 3161 endpoint is DigiCert's unauthenticated service
 `http://timestamp.digicert.com`. The legal-defense rationale:
 
-- **Ubiquitous trust anchor.** The DigiCert Trusted Root G4 (and the Assured ID
-  root that cross-signs it) is present out of the box in essentially every OS,
-  browser, and document-verification trust store an opposing expert or a court is
-  likely to use. Verification with stock `openssl ts -verify` succeeds offline
-  against a root the verifier already trusts, with no special configuration and no
-  "trust us" step. (Confirmed: see `tests/fixtures/timestamp/README.md`, where a
-  real DigiCert token returns `Verification: OK` against only the bundled root.)
+- **A published trust anchor.** Tokens chain to DigiCert Trusted Root G4, a root
+  whose fingerprint DigiCert publishes. Browser trust has no part in checking a
+  timestamp: Chrome and the regular Firefox release stopped accepting new website
+  certificates under this root in 2026, and that does not change whether a token
+  verifies. A verifier confirms the root by its fingerprint, against the published
+  value or a copy their operating system already holds, and then runs stock
+  `openssl ts -verify` offline. (Confirmed: see
+  `tests/fixtures/timestamp/README.md`, where a real DigiCert token returns
+  `Verification: OK` against only the bundled root.)
 - **No account, no key, works out of the box.** The endpoint is unauthenticated,
   so timestamping functions on first run with nothing to provision and no
   credential that could be argued to compromise independence.

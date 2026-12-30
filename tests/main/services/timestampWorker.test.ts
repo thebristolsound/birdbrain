@@ -432,10 +432,6 @@ describe('timestampWorker', () => {
     )
   })
 
-  // #1169. The privacy property the opt-out exists for is negative — that
-  // nothing leaves the process — so every test below injects a requester that
-  // fails the test by being called at all, rather than asserting on what it
-  // returned.
   describe("when one Case's manifest.jsonl cannot be read", () => {
     let otherId: string
     let otherDir: string
@@ -557,6 +553,10 @@ describe('timestampWorker', () => {
     })
   })
 
+  // #1169. The privacy property the opt-out exists for is negative — that
+  // nothing leaves the process — so every test below injects a requester that
+  // fails the test by being called at all, rather than asserting on what it
+  // returned.
   describe('with trusted timestamping declined (tsaEnabled=false)', () => {
     function refusingRequester() {
       return vi.fn(async () => {

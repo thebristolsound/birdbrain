@@ -235,7 +235,7 @@ process.on('uncaughtException', (err) => {
   markCrashed(sessionLogDir())
   dialog.showErrorBox(
     'Birdbrain encountered a fatal error',
-    'The app must close. A diagnostic log has been saved — you can attach it to a bug report from Settings → Diagnostics after restarting.'
+    'The app must close. If a diagnostic log could be saved, you can attach it to a bug report from Settings → Diagnostics after restarting.'
   )
   // app.exit, NOT app.quit — and this is load-bearing, not a style choice.
   // app.quit() emits 'before-quit', which calls markCleanExit() and deletes
@@ -288,7 +288,7 @@ app.on('render-process-gone', (_event, contents, details) => {
           buttons: ['Reload', 'Ignore'],
           defaultId: 0,
           title: 'Birdbrain stopped responding',
-          message: 'The window crashed. Reloading recovers it — your captures are unaffected.'
+          message: 'The window crashed. Try reloading it. Stored Captures are unaffected.'
         })
       }
     : { response: 1 }
@@ -935,9 +935,8 @@ if (!gotSingleInstanceLock) {
       // throw during startup — otherwise the startup crash the feature exists
       // to capture is the one case it cannot capture. initInstallationId does
       // uncaught synchronous fs reads/writes under userData; if that throws
-      // before the logger exists, the uncaughtException handler shows a
-      // dialog claiming a diagnostic log was saved while logger is still the
-      // no-op singleton and nothing was written.
+      // before the logger exists, logger is still the no-op singleton and
+      // nothing is written.
       //
       // detectInstallFormat, not process.platform: SessionRecord promises the
       // package format, and on Linux the AppImage/deb/archive distinction is
@@ -1364,17 +1363,18 @@ if (!gotSingleInstanceLock) {
         app.exit(0)
         return
       }
+      // Conditional, because flushSync swallows a failed write.
+      const logLine = `If a log could be saved, it is in ${sessionLogDir()}.`
       // A refused migration is the one startup failure where the state of the
       // user's data is knowable and reassuring: nothing was written. Saying so
       // is the difference between "wait for a fix" and "restore from a backup".
       if (err instanceof PreMigrationSnapshotError) {
         dialog.showErrorBox(
           'Birdbrain could not snapshot your database',
-          'The database upgrade was NOT started, so none of your cases, captures or notes ' +
-            'have been changed. ' +
-            'Birdbrain takes a snapshot before upgrading its database, and this time it could not — ' +
-            'usually a full disk or a read-only data folder. Free some space and start Birdbrain again. ' +
-            'A diagnostic log has been saved in the logs folder of your Birdbrain data directory.'
+          'The database upgrade did not start, so it changed nothing. ' +
+            'Birdbrain could not save a copy of the database first. ' +
+            'Check that the disk has free space and that the data folder is writable, ' +
+            `then start Birdbrain again. ${logLine}`
         )
       } else if (err instanceof CaptureServerBindError) {
         // The generic dialog would send an operator to the log for a cause the
@@ -1388,22 +1388,17 @@ if (!gotSingleInstanceLock) {
         // or a Birdbrain running against its own data directory.
         const detail =
           err.code === 'EADDRINUSE'
-            ? `Another program is already using port ${err.port}, so the Chrome extension would ` +
-              'have no way to send captures to this copy of Birdbrain. Close whatever is holding ' +
-              'the port — including any Birdbrain running against its own data directory — then ' +
+            ? `Another program is using port ${err.port}, which the Chrome extension sends ` +
+              'Captures to. It may be another Birdbrain with its own data folder. Close it, then ' +
               'start Birdbrain again.'
             : `Birdbrain could not listen on port ${err.port} (${err.code ?? 'unknown error'}), ` +
-              'so the Chrome extension would have no way to send captures to this copy of ' +
-              'Birdbrain. A local firewall or security tool blocking the port is the usual cause.'
-        dialog.showErrorBox(
-          'Birdbrain could not start its capture server',
-          `${detail} ` +
-            'A diagnostic log has been saved in the logs folder of your Birdbrain data directory.'
-        )
+              'which the Chrome extension sends Captures to. Check that no security tool or ' +
+              'system setting blocks the port, then start Birdbrain again.'
+        dialog.showErrorBox('Birdbrain could not start its capture server', `${detail} ${logLine}`)
       } else {
         dialog.showErrorBox(
           'Birdbrain could not start',
-          'A diagnostic log has been saved. You can attach it to a bug report — see the logs folder in your Birdbrain data directory.'
+          `${logLine} You can attach it to a bug report.`
         )
       }
       // Same reasoning as the uncaughtException handler above: mark the crash,

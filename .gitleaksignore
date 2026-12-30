@@ -107,3 +107,11 @@ fc4a365e1be2cc7f7b4134e4084ae97c47c5cc68:docs/design-handoff/2026-09-14-birdbrai
 # "fixture token", written as a literal in the branch's first commit. The test
 # computes it since, so only that one commit matches.
 f5ea76cbc99d7e1e2f9348e29a73c7715fe83e82:tests/shared/verify/manifestEntryKnownAnswers.test.ts:generic-api-key:80
+#
+# PR #2798 (commit 05e14acb): two PEM header markers in the assertions of a
+# unit test, one for a private key and one for a public key two lines below,
+# which the private-key rule reads as one key. Confirmed by hand: there is no
+# key material between them, only test code, so it is not a key. A later commit
+# on the branch builds the private marker from pieces so the squash merge does
+# not match the rule again.
+05e14acbc058dd9df03b50a25781f1a45f8b89cb:tests/main/services/signingKey.test.ts:private-key:196

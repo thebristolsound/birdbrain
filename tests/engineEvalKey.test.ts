@@ -1,26 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import type { RuleId } from '@shared/investigation'
 import { answerKey, type AnswerKey } from '../scripts/engine-eval/answerKey'
+import { VARIANTS } from '../scripts/engine-eval/caseRecord'
 import { STARTING_SUBJECTS, type RunKey } from '../scripts/engine-eval/inquiries'
 import {
   PAGE_IDS,
   PLANTED,
+  type EvalVariant,
   type PageId,
   type PlantedSpan,
   type SubjectId
 } from '../scripts/engine-eval/planted'
 import { seedOf } from '../scripts/engine-eval/seed'
-import { VARIANT_A } from '../scripts/engine-eval/variantA'
 
-const variant = VARIANT_A
-const key = answerKey(variant)
-const seed = seedOf(variant)
 const RUNS = Object.keys(STARTING_SUBJECTS) as RunKey[]
 // The rules that join people. The other two join documents.
 const PEOPLE_RULES: RuleId[] = ['same-field', 'shared-identifier']
-const rows = [...key.joints, ...key.absences, ...key.gaps]
 
-describe('the answer key', () => {
+/** What a key says of each row apart from the names in it. */
+const shape = ({ joints, absences, gaps }: AnswerKey): unknown[] => [
+  joints.map((row) => [row.key, row.runs, row.reach, row.supported]),
+  absences.map((row) => [row.key, row.runs, row.why]),
+  gaps.map((row) => [row.key, row.runs, row.kind])
+]
+
+it('gives the same rows for both variants', () => {
+  expect(shape(answerKey(VARIANTS.b))).toEqual(shape(answerKey(VARIANTS.a)))
+})
+
+describe.each(['a', 'b'] as const)('the answer key of variant %s', (id) => {
+  const variant: EvalVariant = VARIANTS[id]
+  const key = answerKey(variant)
+  const seed = seedOf(variant)
+  const rows = [...key.joints, ...key.absences, ...key.gaps]
+
   it('answers every row of the plan but A3, each by a key of its own', () => {
     expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length)
     expect([...new Set(rows.flatMap(({ fixtures }) => fixtures))].sort()).toEqual(
@@ -72,11 +85,6 @@ describe('the answer key', () => {
     const named = (each: AnswerKey): string[] => JSON.stringify(each).match(/"name":"[^"]*"/g)!
     expect(named(other)).toHaveLength(named(key).length)
     for (const name of named(other)) expect(name).toMatch(/"name":"Other /)
-    const shape = ({ joints, absences, gaps }: AnswerKey): unknown[] => [
-      joints.map((row) => [row.key, row.runs, row.reach, row.supported]),
-      absences.map((row) => [row.key, row.runs, row.why]),
-      gaps.map((row) => [row.key, row.runs, row.kind])
-    ]
     expect(shape(other)).toEqual(shape(key))
   })
 

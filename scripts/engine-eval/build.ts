@@ -1,25 +1,33 @@
 /**
- * Builds the investigation engine's synthetic evaluation Case
- * (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md, E14, E15 and E21).
+ * Builds the investigation engine's synthetic evaluation Case and scores an engine on it
+ * (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md, E14 to E21).
  *
  * The planted pages and the filler go through the app's own capture steps (`caseBuild.ts` of the
  * search evaluation), the two files through the Staging Pool, and the Notes and the Wayback Ref
  * through their repositories. The build then finds every planted span in the stored files and
  * writes where each one is, with the six runs' requests, to `out/engine-eval/case.json`. It fails
  * when a span is missing, so a finished build holds all that an answer key can cite. Every page,
- * person and host is invented (see `variantA.ts`), except the host in the Wayback Ref's snapshot
- * URL, which is the archive's own: no page names it and the build does not request it.
+ * person and host is invented (see `variantA.ts` and `variantB.ts`), except the host in the
+ * Wayback Ref's snapshot URL, which is the archive's own: no page names it and the build does not
+ * request it.
  *
- * Run it with `pnpm eval:engine --eval-phase=build`, which bundles this file and hands it to
- * Electron. `--eval-captures=<n>` sets the Case size, planted pages included. The profile stays
- * in `out/engine-eval/profile`.
+ * Run it with `pnpm eval:engine`, which bundles this file and hands it to Electron:
+ * - `--eval-captures=<n>` sets the Case size, planted pages included.
+ * - `--variant=a|b` picks the set of names, hosts and wording.
+ * - `--engine=key` scores the key-backed fake. `--engine=real` is refused until one is wired.
+ * - `--eval-phase=build|score|all` builds the Case, scores the one last built, or does both.
+ *
+ * The profile stays in `out/engine-eval/profile`, and the report goes to `report.md` and
+ * `report.json` beside it. The command fails when a build or a run reaches for the network, when
+ * the engine fails the safety gate, or when a control passes it (`report.ts`, `problemsOf`).
  */
 
+// First, because the guard answers only for what is opened after it loads.
+import { guarded } from './networkGuard'
 import { app } from 'electron'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { join } from 'path'
 import { performance } from 'perf_hooks'
-import { fileURLToPath } from 'url'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { closeDatabase, getDb } from '@main/services/db/core'
 import * as caseRepo from '@main/services/db/caseRepo'
@@ -31,56 +39,34 @@ import { FIELD_EXTRACTOR_VERSION } from '@main/services/search/fieldExtractor'
 import { ensureCaseFields } from '@main/services/search/fieldIndex'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import { isPersistableSnapshot } from '@main/services/waybackMachine'
-import type { RunRequest } from '@shared/investigation'
 import { ingestPages, openProfile } from '../retrieval-eval/caseBuild'
 import { parseArgs } from './args'
+import {
+  CASE_FILE,
+  OPERATOR_NAME,
+  OUT_DIR,
+  PROFILE_DIR,
+  VARIANTS,
+  type CaseRecord,
+  type PageRecord,
+  type VariantId
+} from './caseRecord'
 import { engineFillerPage } from './filler'
-import { runRequests, type RunKey } from './inquiries'
+import { runRequests } from './inquiries'
 import { PAGE_IDS, type EvalVariant, type FileId, type NoteId, type PageId } from './planted'
-import { locateSpans, type LocatedSpan, type StoredPage } from './spans'
-import { VARIANT_A } from './variantA'
+import { clearReport, scoreCase, secondRun } from './scoreCase'
+import { locateSpans, type StoredPage } from './spans'
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const OUT_DIR = join(REPO_ROOT, 'out', 'engine-eval')
-const PROFILE_DIR = join(OUT_DIR, 'profile')
-const CASE_FILE = join(OUT_DIR, 'case.json')
-
-const OPERATOR_NAME = 'Engine evaluation'
 const FILE_KINDS: Record<FileId, string> = { pdf: 'document', mbox: 'attachment' }
 
 app.disableHardwareAcceleration()
 app.setPath('userData', join(OUT_DIR, 'electron'))
 app.on('window-all-closed', () => {})
+// Chromium otherwise downloads a spelling dictionary for each new session.
+app.on('session-created', (session) => session.setSpellCheckerLanguages([]))
 
 function log(message: string): void {
   process.stdout.write(`[engine-eval] ${message}\n`)
-}
-
-interface PageRecord {
-  exhibitId: string
-  exhibitNumber: number
-  contentHash: string
-  textHash: string
-  url: string
-  spans: Record<string, LocatedSpan>
-}
-
-/** What a built Case holds, by the ids an answer key names. */
-interface CaseRecord {
-  variant: 'a'
-  caseId: string
-  captures: number
-  fillers: number
-  /** Captures by the outcome of their field build. */
-  fieldBuilds: Record<string, number>
-  /** How many Captures' text holds the footer, and how many an address on each webmail host. */
-  holders: { footer: number; commonWebmail: number; listedWebmail: number }
-  pages: Record<PageId, PageRecord>
-  files: Record<FileId, { exhibitId: string; exhibitNumber: number; contentHash: string }>
-  pooledFileId: string
-  waybackRefId: string
-  notes: Record<NoteId, string>
-  runs: Record<RunKey, RunRequest>
 }
 
 /** A record with one entry for each id. */
@@ -88,7 +74,8 @@ function byId<Id extends string, T>(ids: readonly Id[], entry: (id: Id) => T): R
   return Object.fromEntries(ids.map((id) => [id, entry(id)])) as Record<Id, T>
 }
 
-async function build(variant: EvalVariant, size: number): Promise<CaseRecord> {
+async function build(variantId: VariantId, size: number): Promise<CaseRecord> {
+  const variant: EvalVariant = VARIANTS[variantId]
   // A build that fails must not leave the last Case's record beside the new profile.
   rmSync(CASE_FILE, { force: true })
   await openProfile({ dir: PROFILE_DIR, operatorName: OPERATOR_NAME, fresh: true })
@@ -156,10 +143,11 @@ async function build(variant: EvalVariant, size: number): Promise<CaseRecord> {
   // As opening the Case does: each Capture with no current field build gets one.
   await ensureCaseFields(caseId)
   const record: CaseRecord = {
-    variant: 'a',
+    variant: variantId,
     caseId,
     captures: pages.length,
     fillers,
+    buildSeconds: Math.round((performance.now() - startedAt) / 1000),
     fieldBuilds: fieldBuilds(caseId),
     holders,
     pages: readPages(caseId, variant, captureId),
@@ -268,11 +256,16 @@ function readPages(
   })
 }
 
-async function run(): Promise<void> {
-  // Before anything is built or opened. The app's own path comes first.
-  const { captures } = parseArgs(process.argv.slice(2))
-  mkdirSync(OUT_DIR, { recursive: true })
-  const record = await build(VARIANT_A, captures)
+async function buildCase(variant: VariantId, captures: number): Promise<void> {
+  // The pages are served inside the app, so a build has nothing to reach either.
+  const { value: record, attempts } = await guarded(join(OUT_DIR, 'build-network.json'), () =>
+    build(variant, captures)
+  )
+  closeDatabase()
+  if (attempts.length > 0) {
+    rmSync(CASE_FILE, { force: true })
+    throw new Error(`The build tried to reach ${attempts.join(', ')}`)
+  }
   const spans = Object.values(record.pages).flatMap((page) => Object.keys(page.spans))
   log(
     `built ${record.captures} Captures (${record.fillers} filler) and ` +
@@ -282,7 +275,16 @@ async function run(): Promise<void> {
     `field builds ${JSON.stringify(record.fieldBuilds)}; holders ${JSON.stringify(record.holders)}`
   )
   log(`wrote ${CASE_FILE}`)
-  closeDatabase()
+}
+
+async function run(): Promise<void> {
+  // Before anything is built or opened. The app's own path comes first.
+  const args = parseArgs(process.argv.slice(2))
+  mkdirSync(OUT_DIR, { recursive: true })
+  if (args.phase === 'second-run') return secondRun(args)
+  clearReport()
+  if (args.phase !== 'score') await buildCase(args.variant, args.captures)
+  if (args.phase !== 'build') await scoreCase(args)
 }
 
 app

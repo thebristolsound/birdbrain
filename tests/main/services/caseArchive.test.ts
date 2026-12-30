@@ -576,7 +576,8 @@ describe('caseArchive export', () => {
     expect(existsSync(out)).toBe(false)
   })
 
-  describe('with a passphrase (#418)', () => {
+  // A key derivation takes about ten seconds on a busy CI runner, and the first test needs two.
+  describe('with a passphrase (#418)', { timeout: 60_000 }, () => {
     const PASSPHRASE = '  brass anchor  tidal maple '
     const manifestPath = (): string => join(getStorageRoot(), caseId, 'manifest.jsonl')
 

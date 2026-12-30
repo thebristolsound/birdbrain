@@ -18,7 +18,8 @@ const withByteChanged = (bytes: Buffer, at: number): Buffer => {
   return changed
 }
 
-describe('archiveEncryption', () => {
+// Most tests here derive a key, which takes about ten seconds on a busy CI runner.
+describe('archiveEncryption', { timeout: 60_000 }, () => {
   let encrypted: Buffer
   // The header ends with the line that starts `--- `; the encrypted contents follow it.
   let contentsStart: number

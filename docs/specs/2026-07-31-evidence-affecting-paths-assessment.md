@@ -519,10 +519,10 @@ independent of the Operator who holds it.
 |---|---|---|
 | `src/main/services/export.ts` | blocking | Evidence-package export: hashing, evidence.json, verification, burn-in |
 | `src/main/services/pdfExport.ts` | blocking | PDF disclosure rendering |
-| `src/main/services/captureMethodFacts.ts` | blocking | Finds the signed entry of one Capture over a chain it verifies, and gives the Capture details panel its method facts and the single-Capture PDF its Persona label. A defect here puts another Capture's Persona, or an edited one, on the PDF. Added 2026-12-30 with #543 |
+| `src/main/services/captureMethodFacts.ts` | blocking | Finds the signed entry of one Capture over a chain it verifies, and gives the Capture details panel its method facts and the single-Capture PDF its Persona label and its time limit (#798). A defect here puts another Capture's Persona, or an edited one, on the PDF, or states a limit from the wrong chain. Added 2026-12-30 with #543 |
 | `src/main/services/reportHtml.ts` | blocking | Forensic report renderer inside packages |
 | `src/main/services/certification.ts` | blocking | Export certification document |
-| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, and the phrase for timestamping switched off, which only the first two print. Added 2026-12-29 with ticket W3.4 of #2361 |
+| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, the phrase for timestamping switched off, which only the first two print, and the sentence that states a time limit (#798), which the package verifier prints too. Added 2026-12-29 with ticket W3.4 of #2361 |
 | `src/shared/operatorStatement.ts` | blocking | The statement `report.html` makes in the Operator's name, in both its forms, and the line that names the Operator, which the report's cover prints too. The Export dialog shows the same words. Added 2026-12-30 with #2594 |
 | `src/main/services/verifyRunbook.ts` | blocking | By-hand verification runbook shipped in packages |
 | `src/main/services/verifyScript.ts` | blocking | `verify.sh`, the runbook's executable form, shipped in packages and hashed into `packageHash`. Added 2026-09-19 with #1156: it binds exhibit and derived-file bytes to the chain, so a defect here reports a tampered package as verified |

@@ -14,6 +14,7 @@ import {
   getTagsForCapture,
   getTagsForNote,
   listTags,
+  mergeTags,
   updateTag
 } from '@main/services/db/tagRepo'
 import { listCaptures } from '@main/services/db/captureRepo'
@@ -230,6 +231,34 @@ describe('a tag name used again in a Shared Case', () => {
 
       expect(await importedTags(archive)).toEqual({ note: ['Evidence'], capture: ['Evidence'] })
       expect(deletedTagIds()).toEqual([own.id])
+    })
+
+    // Merging two spellings leaves the deleted one beside the live one, and the archive lists tags
+    // in the order of their ids. The deleted tag has the lower id, so the import meets it first.
+    async function mergedSpellings(): Promise<{ kept: Tag; archive: string }> {
+      const [deleted, kept] = [
+        createTag({ name: 'evidence' }),
+        createTag({ name: 'Evidence' })
+      ].sort((a, b) => (a.id < b.id ? -1 : 1))
+      const caseId = await taggedCase(deleted.id)
+      mergeTags({ sourceId: deleted.id, targetId: kept.id })
+      return { kept, archive: await exported(caseId) }
+    }
+
+    it('keeps the live tag of a merged pair that differs in letter case', async () => {
+      const { kept, archive } = await mergedSpellings()
+
+      await activate(member)
+      expect(await importedTags(archive)).toEqual({ note: [kept.name], capture: [kept.name] })
+    })
+
+    it('keeps it where the importing installation holds a live tag of that name', async () => {
+      const { archive } = await mergedSpellings()
+
+      await activate(member)
+      const held = createTag({ name: 'EVIDENCE' })
+      expect(await importedTags(archive)).toEqual({ note: ['EVIDENCE'], capture: ['EVIDENCE'] })
+      expect(listTags().map(({ id }) => id)).toEqual([held.id])
     })
   })
 })

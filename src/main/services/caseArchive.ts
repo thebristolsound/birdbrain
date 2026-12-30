@@ -1413,7 +1413,9 @@ function insertImportedRows(
   // names already seen earlier in this same archive batch (an archive can carry
   // Foo and foo — neither is persisted, so only pendingByName catches them).
   // Only a tag of the same author merges, so two members' `Evidence` tags stay
-  // two rows, as they were in the source Case.
+  // two rows, as they were in the source Case. A deleted tag never merges: its
+  // deleted applications would take the place of the live ones on the same note
+  // or Capture. It keeps a row of its own, as the source Case held it.
   const tagIdMap: Record<string, string> = {}
   const tagRowsToInsert: Record<string, unknown>[] = []
   const pendingByName = new Map<string, string>()
@@ -1421,8 +1423,11 @@ function insertImportedRows(
     const oldId = tag.id as string
     const name = tag.name as string
     const author = (tag.author_installation_id as string | null | undefined) ?? null
+    const deleted = (tag.deleted_at ?? null) !== null
     const normalized = JSON.stringify([author ?? '', name.toLowerCase()])
-    const hit = tagRepo.findTagIdByNameInsensitive(name, author) ?? pendingByName.get(normalized)
+    const hit = deleted
+      ? undefined
+      : (tagRepo.findTagIdByNameInsensitive(name, author) ?? pendingByName.get(normalized))
     if (hit) {
       tagIdMap[oldId] = hit
       continue
@@ -1430,7 +1435,7 @@ function insertImportedRows(
     const newId = tagRepo.tagIdExists(oldId) ? randomUUID() : oldId
     tagRowsToInsert.push({ ...tag, id: newId })
     tagIdMap[oldId] = newId
-    pendingByName.set(normalized, newId)
+    if (!deleted) pendingByName.set(normalized, newId)
   }
   const mapTag = (id: string): string => tagIdMap[id] ?? id
 

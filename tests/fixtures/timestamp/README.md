@@ -42,9 +42,8 @@ openssl ts -verify -token_in \
 
 Both were confirmed `Verification: OK` on OpenSSL 3.5.4. Intermediates are taken
 from the certificates embedded in the token; only the self-signed root anchor is
-supplied. The DigiCert Trusted Root G4 anchor is also present in OS/browser/court
-trust stores, which is why `-CAfile` can be omitted in favour of the system
-bundle in a real forensic workflow.
+supplied. Always pass that root with `-CAfile`: without it, the first command prints
+`Verification: FAILED` on OpenSSL 3.0.13, even where the system bundle holds the root.
 
 ## Note on TSA identity
 

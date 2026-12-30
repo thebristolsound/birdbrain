@@ -25,7 +25,6 @@ import {
   authorChainOf,
   entryReachesMembers,
   getManifestHead,
-  readCaptureEntryAt,
   readCaseChains,
   readManifestSnapshot,
   readSharedCaseSnapshot,
@@ -324,9 +323,12 @@ export interface AdmissionRequest {
   // session. Empty and absent both mean "not named".
   caseId?: string
   url: string
-  // Empty falls back to the URL, and to the time of admission.
+  // Empty falls back to the URL.
   title: string
-  timestamp: string
+  // The app's clock when the Capture Server had the whole request: the capture time the entry
+  // signs and the row keeps (#931). Never a time the caller sent. A `Date`, so that text from a
+  // request does not fit.
+  receivedAt: Date
   stream: ReadableStream<Uint8Array>
   textContent: string
   headers: Record<string, string>
@@ -2100,13 +2102,9 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       const { route, url } = request
       const source: CaptureSource = route === 'attach' ? 'manual' : route
       const now = (): string => new Date().toISOString()
-      // Both resolved at entry, as the upload route did before admission moved
-      // here: the fallback timestamp is the value the manifest entry signs, so
-      // it must not drift with how long the policy checks or the screenshot
-      // read take, and `durationMs` on the stored event has always covered
-      // that work too.
+      // Read at entry: `durationMs` on the stored event covers the policy checks and the
+      // screenshot read too.
       const startTime = Date.now()
-      const timestamp = request.timestamp || now()
       try {
         const screened = screenAdmission(source, url, request)
         if ('refusal' in screened) return { ok: false, refusal: screened.refusal }
@@ -2128,7 +2126,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           caseId,
           url,
           title: request.title || url,
-          timestamp,
+          timestamp: request.receivedAt.toISOString(),
           stream: request.stream,
           textContent: request.textContent,
           headers: request.headers,
@@ -2312,14 +2310,24 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         // Re-anchor from the SIGNED entry, never from the captures row: the row
         // mirrors these fields but Settings → Database can hand-edit it, and
         // re-signing an edited mirror would launder it onto the chain.
-        const entryRead =
-          source.manifestIndex !== undefined
-            ? readCaptureEntryAt(caseDir, source.manifestIndex)
-            : undefined
-        if (!entryRead) {
+        // It is read from the chain its author signed (#1511), as verifyCapture
+        // reads it: in a Shared Case another member's index counts along that
+        // member's chain. That chain is verified over the SAME snapshot the entry
+        // is read from, so the verify above cannot vouch for values a rewrite
+        // slipped in between the two reads.
+        const { manifestIndex } = source
+        const { chain, entries, imports } = authorChainOf(readCaseChains(caseDir), {
+          authorInstallationId: getExhibit(source.id)?.authorInstallationId ?? null,
+          manifestIndex: manifestIndex ?? null,
+          contentHash: source.hash
+        })
+        const entryRead = ManifestEntrySchema.safeParse(
+          entries.find(({ index }) => index === manifestIndex)
+        )
+        if (!chain.valid || !entryRead.success || entryRead.data.type !== 'capture') {
           return { status: 'rejected', reason: 'not_verified', detail: 'entry-unreadable' }
         }
-        const { entry: sourceEntry } = entryRead
+        const sourceEntry = entryRead.data
         // The row's manifestIndex is as hand-editable as the fields above, and
         // duplicates share content hashes by design — so an edited index can
         // land on a DIFFERENT capture's same-hash entry, whose url/timestamp/
@@ -2329,7 +2337,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           !entryDescribesRow(
             { caseId: sourceEntry.caseId, rowId: sourceEntry.captureId },
             source,
-            entryRead,
+            { entries, imports },
             caseDir
           )
         ) {

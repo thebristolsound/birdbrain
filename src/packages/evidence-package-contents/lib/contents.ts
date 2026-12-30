@@ -38,9 +38,10 @@ import {
  *   archives when `pageArchives` is set, except those of the Captures whose
  *   row id is in `pagesHeldBack`, which are not read (#2615). For a screenshot
  *   it encloses the copy the operator works with, which `operatorScreenshots`
- *   supplies by Capture row id and which may have annotations burned in.
- * - A `report` is the standalone HTML document: it encloses nothing, and
- *   nothing is read for it.
+ *   supplies by Capture row id and which may have annotations burned in. For
+ *   an image Exhibit whose row id is in `redactedImages` it encloses the copy
+ *   given there, or nothing for a null, and never the Exhibit's own file or a
+ *   Derived File of it, whatever its derivation: neither is read (#1195).
  */
 export type ExportForm =
   | { kind: 'evidence-package'; screenshots: boolean }
@@ -49,8 +50,8 @@ export type ExportForm =
       pageArchives: boolean
       pagesHeldBack: ReadonlySet<string>
       operatorScreenshots: ReadonlyMap<string, PackageFile>
+      redactedImages: ReadonlyMap<string, PackageFile | null>
     }
-  | { kind: 'report' }
 
 export interface PackageContentsInput {
   form: ExportForm
@@ -136,11 +137,15 @@ export interface CaptureContents {
 export interface FileExhibitContents {
   /**
    * Null when the Exhibit has no stored path, or when its bytes could not be
-   * read where that does not fail the export (see ExportForm).
+   * read where that does not fail the export (see ExportForm). The redacted
+   * copy, for an image a Working Copy holds one of.
    */
   enclosed: EnclosedFile | null
   timestampTokenPath: string | null
-  /** One for each Derived File row of the Exhibit, in the order given. */
+  /**
+   * One for each Derived File row of the Exhibit, in the order given. None for
+   * an image in `redactedImages`.
+   */
   derivedFiles: readonly DerivedFileContents[]
 }
 
@@ -286,6 +291,15 @@ function signedFileUnread(owner: string, noun: string, path: string): Error {
   )
 }
 
+/**
+ * Where a Working Copy puts the redacted copy of an image: beside where the
+ * image itself would sit, under a name that says what it is and never that of
+ * the image. Not in the Package Layout, for the reason a Working Copy's
+ * screenshot path is not.
+ */
+const redactedImagePath = (directory: string, chainId: string): string =>
+  `${directory ? `${directory}/` : ''}${chainId}-redacted.png`
+
 const NO_CAPTURE_FILES = {
   pageArchive: null,
   screenshot: null,
@@ -321,7 +335,6 @@ function anchoringOf(verification: DerivedFileVerification | undefined): Derived
 
 export function decidePackageContents(input: PackageContentsInput): PackageContents {
   const { form, entries, chainNames, captures, fileExhibits, source } = input
-  const encloses = form.kind !== 'report'
   const chainIdOf = (rowId: string): string => chainNames.get(rowId)?.id ?? rowId
 
   const tokens =
@@ -351,7 +364,7 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
     return (input.derivedFiles.get(parentRowId) ?? []).map((file) => {
       const verification = verifications.get(file.id)
       const anchoring = anchoringOf(verification)
-      const content = encloses && anchoring !== 'no-entry' ? source.storedFile(file.path) : null
+      const content = anchoring !== 'no-entry' ? source.storedFile(file.path) : null
       const path = derivedFilePackagePath(parentDirectory, file.path)
       if (content === null && anchoring !== 'no-entry' && form.kind === 'evidence-package') {
         throw signedFileUnread(owner, `${file.derivation} Derived File`, path)
@@ -443,9 +456,7 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
     const ownFiles =
       form.kind === 'evidence-package'
         ? evidenceFilesOf(capture, form.screenshots)
-        : form.kind === 'working-copy'
-          ? workingCopyFilesOf(capture, form)
-          : NO_CAPTURE_FILES
+        : workingCopyFilesOf(capture, form)
     const derivedFiles = derivedFilesOf(
       capture.id,
       exhibitPackageDirectory('capture', capture.mhtmlPath ?? null),
@@ -462,9 +473,24 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
 
   const exhibitEntries = entriesByChainId(entries, 'exhibit')
   const byFileExhibit = new Map<string, FileExhibitContents>()
+  const redactedImages =
+    form.kind === 'working-copy' ? form.redactedImages : new Map<string, PackageFile | null>()
   for (const exhibit of fileExhibits) {
+    const copy = redactedImages.get(exhibit.id)
+    if (copy !== undefined) {
+      const enclosed = copy && {
+        path: redactedImagePath(
+          exhibitPackageDirectory(exhibit.kind, chainNames.get(exhibit.id)?.path ?? exhibit.path),
+          chainIdOf(exhibit.id)
+        ),
+        content: copy
+      }
+      byFileExhibit.set(exhibit.id, { enclosed, timestampTokenPath: null, derivedFiles: [] })
+      if (enclosed) files.push(enclosed)
+      continue
+    }
     const owner = `Exhibit ${chainIdOf(exhibit.id)}`
-    const content = encloses && exhibit.path ? source.storedFile(exhibit.path) : null
+    const content = exhibit.path ? source.storedFile(exhibit.path) : null
     const signedPath = exhibitEntries.get(chainIdOf(exhibit.id))?.path
     if (content === null && typeof signedPath === 'string' && form.kind === 'evidence-package') {
       throw signedFileUnread(owner, `${exhibit.kind} file`, exhibitPackagePath(signedPath))

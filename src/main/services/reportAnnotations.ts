@@ -1,4 +1,4 @@
-import { burnAnnotations, type DrawnLayer } from '@main/services/burnAnnotations'
+import { burnAnnotations, uprightPng, type DrawnLayer } from '@main/services/burnAnnotations'
 import { assertDrawable, kindOf } from '@main/services/renderAnnotationsSvg'
 import type { AuthorAnnotations } from '@main/services/annotations'
 import { ANNOTATION_GROUPS, groupOf, type AnnotationGroup } from '@shared/annotationGroups'
@@ -19,7 +19,7 @@ import type {
 import type { PackageFile } from '../../packages/evidence-package-contents/index'
 
 // What an export draws on one Capture's screenshot, and what its documents say about it (#2549,
-// #2550).
+// #2550); and the Redactions a Working Copy draws on an uploaded image (#1195).
 
 /** How many of each kind one author has in the image. */
 export interface DrawnByAuthor {
@@ -67,6 +67,10 @@ const UNREADABLE_LAYER = 'This version of Birdbrain cannot read the stored annot
 
 // The drawing engine's own message names its internals, and this one is printed in the report.
 const DRAWING_FAILED = 'Birdbrain could not draw on the screenshot file.'
+
+const IMAGE_LEFT_OUT =
+  'The image is left out, because a Redaction on it could not be drawn and the image would show ' +
+  'what the Redaction hides.'
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -275,24 +279,106 @@ export async function annotateScreenshot(
   )
   const why = image
     ? 'The annotations on this Capture could not be drawn, so they are left out.'
-    : 'The image is left out, because a Redaction on it could not be drawn and the image would show what the Redaction hides.'
+    : IMAGE_LEFT_OUT
   return {
     image,
     annotations: { drawn, legend: [], leftOut: [`${why} ${undrawn.reason}`, ...leftOut] }
   }
 }
 
+// Nothing but a Redaction is drawn on an uploaded image: no export shows its other annotations.
+const REDACTIONS_ONLY: ReadonlySet<AnnotationGroup> = new Set(
+  ANNOTATION_GROUPS.filter((group) => group !== 'redactions')
+)
+
+const IMAGE_DRAWING_FAILED = 'Birdbrain could not draw on the image file.'
+const DRAWN_ON_ANOTHER_SIZE =
+  'A Redaction was drawn on an image of another size, so its place is not known.'
+
+/** Whether an uploaded image has a Redaction, or an annotation that could be one. */
+export const imageMayHoldRedaction = (authors: readonly AuthorAnnotations[]): boolean =>
+  mayHoldRedaction(authors, REDACTIONS_ONLY)
+
+/** Why the Redactions of an uploaded image cannot be drawn, as far as its annotations tell. */
+export const undrawnOnImage = (authors: readonly AuthorAnnotations[]): UndrawnAnnotation | null =>
+  planAnnotations(authors, '', REDACTIONS_ONLY).undrawn
+
+/** What stands in a Working Copy for an uploaded image with a Redaction. */
+export interface RedactedImage {
+  /** Null when the image is left out, or its stored file is gone. */
+  copy: Buffer | null
+  /** How many Redactions the copy has. */
+  redactions: number
+  /** Why the image is left out, as a sentence, or null when it is not. */
+  leftOut: string | null
+}
+
 /**
- * What the export dialog says about the annotations on the Captures it would export (#2550), but
- * for the saved pages left out, whose count depends on the files the Case holds.
+ * Draws the Redactions of an uploaded image into a PNG copy of it. Asked of an image for which
+ * `imageMayHoldRedaction` is true, whose stored file is `stored`, or null when there is none.
+ *
+ * When one cannot be drawn and the Operator has not agreed to go without the image, the answer says
+ * why. When they have, the image is left out: a copy with the others drawn would show what this one
+ * hides. A box drawn on an image of another size counts as one, since a program that turns a photo
+ * the other way than this one would put it elsewhere.
+ */
+export async function redactImage(
+  stored: Pick<PackageFile, 'bytes'> | null,
+  authors: readonly AuthorAnnotations[],
+  agreed: UndrawnAgreement | undefined
+): Promise<{ undrawn: UndrawnAnnotation } | RedactedImage> {
+  if (!stored) return { copy: null, redactions: 0, leftOut: null }
+  const { drawn, layers, undrawn } = planAnnotations(authors, '', REDACTIONS_ONLY)
+  let reason = undrawn?.reason
+  if (reason === undefined) {
+    // Outside the `try`, as in annotateScreenshot: a file that changed on disk stops the export.
+    const bytes = stored.bytes()
+    try {
+      const { png, width, height } = await uprightPng(bytes)
+      const placed = authors.every(
+        ({ shapes, drawnOn }) =>
+          !shapes?.some((shape) => kindOf(shape) === 'redact') ||
+          (drawnOn?.width === width && drawnOn.height === height)
+      )
+      if (placed) {
+        const redactions = drawn.reduce((sum, { counts }) => sum + (counts.redact ?? 0), 0)
+        return { copy: await burnAnnotations(png, ...layers), redactions, leftOut: null }
+      }
+      reason = DRAWN_ON_ANOTHER_SIZE
+    } catch {
+      reason = IMAGE_DRAWING_FAILED
+    }
+  }
+  const why = { reason, redaction: true }
+  if (!covers(agreed, why)) return { undrawn: why }
+  return { copy: null, redactions: 0, leftOut: `${IMAGE_LEFT_OUT} ${reason}` }
+}
+
+/** The Redactions stored. A copy is one with what it copies, as the image draws it. */
+const countRedactions = (authors: readonly AuthorAnnotations[]): number =>
+  new Set(
+    authors
+      .flatMap(({ shapes }) => shapes ?? [])
+      .filter((shape): shape is object => kindOf(shape) === 'redact')
+      .map(contentOf)
+  ).size
+
+/**
+ * What the export dialog says about the annotations on the Captures it would export (#2550) and
+ * the Redactions on its uploaded images (#1195), but for the saved pages left out, whose count
+ * depends on the files the Case holds.
  */
 export function summarizeAnnotations(
-  captures: Iterable<AuthorAnnotations[]>
+  captures: Iterable<AuthorAnnotations[]>,
+  images: readonly AuthorAnnotations[][]
 ): Omit<AnnotationSummary, 'pagesLeftOutCount'> {
   const summary: Omit<AnnotationSummary, 'pagesLeftOutCount'> = {
     captureCount: 0,
     groups: { boxes: 0, highlights: 0, labels: 0, strokes: 0, pins: 0, redactions: 0 },
     redactedCaptureCount: 0,
+    imageRedactions: images.reduce((sum, authors) => sum + countRedactions(authors), 0),
+    redactedImageCount: images.filter((authors) => countRedactions(authors) > 0).length,
+    originalImagesLeftOutCount: images.filter(imageMayHoldRedaction).length,
     unverifiedAuthors: []
   }
   const unverified = new Set<string>()
@@ -306,13 +392,7 @@ export function summarizeAnnotations(
       }
     }
     summary.groups.pins += legend.length
-    // A copy is one with what it copies, as the image draws it.
-    const redactions = new Set(
-      authors
-        .flatMap(({ shapes }) => shapes ?? [])
-        .filter((shape): shape is object => kindOf(shape) === 'redact')
-        .map(contentOf)
-    ).size
+    const redactions = countRedactions(authors)
     summary.groups.redactions += redactions
     if (redactions > 0) summary.redactedCaptureCount++
     if (authors.some(({ shapes, pins }) => shapes?.length !== 0 || pins.length > 0)) {

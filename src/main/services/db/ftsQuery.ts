@@ -2,7 +2,10 @@
 // `example.com` or `alice@example.org` is a syntax error rather than a search
 // (#1590). The query is split the way FTS5's own lexer splits it, and only a
 // word FTS5 rejects is rewritten, as an exact phrase: one holding a character
-// outside FTS5's query alphabet, or a hyphen inside a word. Everything else
+// outside FTS5's query alphabet, a hyphen inside a word, a colon that follows
+// no column name (`localhost:3000`) or two plus signs together (`C++`). A word
+// that starts or ends with one `+` is rewritten too, although FTS5 can read it:
+// `kestrel +442071234567` would ask for the two side by side. Everything else
 // passes through byte for byte, so plain words, quoted phrases, operators,
 // column filters, NEAR groups and parentheses keep their meaning, and a
 // malformed query such as `foo AND` still fails.
@@ -45,16 +48,39 @@ function phrase(text: string): string {
   return `"${text.replace(/"/g, '""')}"`
 }
 
+// Whether a word made only of bareword and operator characters is text to look
+// up rather than query syntax. `body` is the word without its column filter.
+// `joined` says that a `+` at one end of it touches a quoted string.
+function isLiteral(body: string, columns: string, joined: boolean): boolean {
+  // `acme-title:fraud` is `acme` with a column exclusion, and `acme*title:fraud`
+  // is a prefix and a column filter. A phrase would drop both, so FTS5 gets the
+  // word as written, even where it refuses it.
+  if (new RegExp(`[-*](?:${columns}):`, 'i').test(body)) return false
+  // With the filter off, a colon left in the word follows no column name FTS5
+  // could use, and FTS5 refuses `++` anywhere.
+  if (body.includes(':') || body.includes('++')) return true
+  // `foo+bar` and `foo+"bar"` are phrases already. Quoting a `+` that touches a
+  // string would turn that phrase into a search for both parts anywhere.
+  return !joined && (body.startsWith('+') || body.endsWith('+'))
+}
+
 // FTS5 reads `-` only as the start of a column exclusion such as
 // `-title:acme`. Between two bareword characters and not followed by a column
 // name and `:`, it is a hyphenated word (`well-known`, `2026-10-11`), which
-// FTS5 rejects.
-function prepareWord(word: string, columns: string): string {
-  const hyphenated = new RegExp(`${BW}-(?!(?:${columns}):)${BW}`, 'i')
-  if (READABLE_WORD.test(word) && !hyphenated.test(word)) return word
+// FTS5 rejects. `before` and `after` are the characters around the word.
+function prepareWord(word: string, columns: string, before: string, after: string): string {
   // Keep a leading column filter and a trailing prefix `*` as syntax, and
   // search the rest as a phrase: `title:example.com*` -> `title:"example.com"*`.
   const filter = new RegExp(`^(?:-?(?:${columns}))?:`, 'i').exec(word)?.[0] ?? ''
+  const hyphenated = new RegExp(`${BW}-(?!(?:${columns}):)${BW}`, 'i')
+  const joined = (before === '"' && word.startsWith('+')) || (after === '"' && word.endsWith('+'))
+  if (
+    READABLE_WORD.test(word) &&
+    !hyphenated.test(word) &&
+    !isLiteral(word.slice(filter.length), columns, joined)
+  ) {
+    return word
+  }
   const star = word.endsWith('*') ? '*' : ''
   const body = word.slice(filter.length, word.length - star.length)
   // Left as written, so FTS5 still refuses them: a body starting with `-` or
@@ -94,7 +120,7 @@ export function toFtsMatchQuery(query: string, columns: readonly string[]): stri
     } else {
       let end = i
       while (end < query.length && !isBoundary(query[end])) end++
-      append(prepareWord(query.slice(i, end), names))
+      append(prepareWord(query.slice(i, end), names, query.charAt(i - 1), query.charAt(end)))
       i = end
     }
   }

@@ -152,8 +152,8 @@ const caseSteps = (demoCase: boolean): TourStep[] => [
     route: 'notes',
     title: 'Notes link to evidence',
     body:
-      'Type @ to mention a capture or selector, # for a tag. Mentions become live links in ' +
-      'both directions.',
+      'Type @ to mention a capture, note or file, # for a selector or tag. Mentions become ' +
+      'live links in both directions.',
     kbd: '@ #',
     kbdNote: 'work in any note',
     effect: 'open-note-composer'

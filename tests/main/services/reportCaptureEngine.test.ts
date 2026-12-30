@@ -22,6 +22,7 @@ import {
 } from '@main/services/reportHtml'
 import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
 import type { Capture, ExhibitVerification, ExportOptions, HashVerification } from '@shared/types'
+import { chainAnchorsFromEntries } from '@shared/verify'
 import type { SharedCaseVerifyResult } from '@shared/verify'
 import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSignedChain } from '../../helpers/egressPackage'
@@ -858,7 +859,8 @@ describe('report.html capture engine fields over a chain that does not verify', 
         valid: true,
         trustedTimes: new Map(),
         captureHashesByIndex: new Map(),
-        captureEntriesByIndex: new Map()
+        captureEntriesByIndex: new Map(),
+        anchoring: chainAnchorsFromEntries([])
       },
       memberChains: new Map(),
       members: [],
@@ -969,7 +971,8 @@ describe('report.html on a link Capture', () => {
           valid: true,
           trustedTimes: new Map(),
           captureHashesByIndex: new Map(),
-          captureEntriesByIndex: new Map()
+          captureEntriesByIndex: new Map(),
+          anchoring: chainAnchorsFromEntries([])
         },
         memberChains: new Map(),
         members: [],

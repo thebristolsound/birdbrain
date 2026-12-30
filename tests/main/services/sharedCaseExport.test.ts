@@ -1961,7 +1961,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
         'RFC 3161 token, so this package makes no trusted-time claim'
       )
       expect(run.output).toContain("RFC 3161 token over any Exhibit's content")
-      expect(run.output).toContain('1 of its 1 receipt token(s) over merge entries')
+      expect(run.output).toContain('1 of its 1 token(s) over chain entries verified. One')
 
       expect(runRunbookBlocks(receiptBlocks(zip), { cwd: dir }).stderr).toBe('')
       expectReceiptBlock(zip, dir, {
@@ -1981,7 +1981,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
         `merge entry 1 of ${PEER_ID}: receipt timestamp entry 2 verifies to tsa-root.pem over ` +
           `the Entry Hash ${peer.hashes[1]}`
       )
-      expect(run.output).toContain('2 of its 2 receipt token(s) over merge entries')
+      expect(run.output).toContain('2 of its 2 token(s) over chain entries verified. One')
       expectReceiptBlock(zip, dir, {
         passes: true,
         lines: ['receipt OK: merge #3 of manifest.jsonl', `receipt OK: merge #1 of ${peerChain}`]
@@ -1989,45 +1989,159 @@ describe('Shared Case export, import and fork (#1511)', () => {
     })
 
     // The package's chains are read together for the content tokens, so a
-    // receipt must not find its merge in another member's chain: the Owner's
-    // merge hash in the member's receipt names nothing in the member's chain.
-    it.skipIf(!RUNS)('matches a receipt only to a merge of its own chain', async () => {
+    // stamp must not find its entry in another member's chain: the Owner's
+    // merge hash in the member's stamp names nothing in the member's chain.
+    it.skipIf(!RUNS)('matches a stamp only to an entry of its own chain', async () => {
       const replica = ownerReplica()
       const { owner } = peerReceipt(replica, replica.owner.hashes[3])
       const { dir, zip } = await exportPackage()
-      expect(failures(dir)).toEqual([])
-      expect(
-        verifyEvidencePackage(dir).checks.filter((check) => check.name.includes('receipt'))
-      ).toMatchObject([{ name: `receipt timestamp 2 in the chain of ${PEER_ID}`, status: 'skip' }])
+      expect(failures(dir)).toEqual([
+        {
+          name: `chain anchor 2 in the chain of ${PEER_ID}`,
+          status: 'fail',
+          reason: `names no earlier entry of its chain (hash ${owner.hashes[3].slice(0, 12)})`
+        }
+      ])
 
       const run = runVerifyScript(dir)
-      expect(run.status, run.output).toBe(0)
+      expect(run.status, run.output).toBe(1)
       expect(run.output).toContain(
-        `receipt timestamp entry 2 of ${PEER_ID} names no merge entry in its chain (hash ` +
-          `${owner.hashes[3]}), so nothing states what it attests`
+        `FAIL [step 6] timestamp entry 2 of ${PEER_ID} names no earlier entry of its chain ` +
+          `(hash ${owner.hashes[3]}), so nothing states what it attests`
       )
       expect(run.output).not.toContain('merge entry 3')
       expectReceiptBlock(zip, dir, {
         passes: false,
-        lines: [`RECEIPT NAMES NO MERGE: entry 2 of ${peerChain}`]
+        lines: [`STAMP NAMES NO ENTRY: entry 2 of ${peerChain}`]
       })
     })
 
-    it.skipIf(!RUNS)('notes a receipt stamp naming no merge entry of its chain', async () => {
+    it.skipIf(!RUNS)('fails a stamp naming no entry of its chain', async () => {
       const over = 'f'.repeat(64)
       receiptReplica(() => tsa!, { over })
       const { dir, zip } = await exportPackage()
 
-      const run = runVerifyScript(dir)
-      expect(run.status, run.output).toBe(0)
-      expect(run.output).toContain(
-        `receipt timestamp entry 4 names no merge entry in its chain (hash ${over}), so ` +
-          'nothing states what it attests'
-      )
-      expect(run.output).not.toContain('receipt token(s) over merge entries')
+      const conformance = checkConformance(dir)
+      expect(conformance).toMatchObject({ binary: 'fail', script: 'fail', scriptSteps: [6] })
+      expect(failLines(conformance.scriptOutput)).toEqual([
+        `FAIL [step 6] timestamp entry 4 names no earlier entry of its chain (hash ${over}), ` +
+          'so nothing states what it attests'
+      ])
       expectReceiptBlock(zip, dir, {
         passes: false,
-        lines: ['RECEIPT NAMES NO MERGE: entry 4 of manifest.jsonl']
+        lines: ['STAMP NAMES NO ENTRY: entry 4 of manifest.jsonl']
+      })
+    })
+
+    // #586: a stamp over an entry that is no merge is a chain anchor. No build
+    // writes one yet, and a member on a later release can hand one to this.
+    describe('chain anchors', () => {
+      // The member's chain gone on, past the head the Owner merged, with a
+      // `timestamping` entry (index 1) and an anchor (index 2) over it.
+      function peerAnchor(issuer: () => LocalTsa, tokenless = false) {
+        const replica = receiptReplica(() => tsa!)
+        const { peer } = replica
+        peer.append({
+          type: 'timestamping',
+          caseId,
+          enabled: true,
+          timestamp: TIME,
+          ...PEER,
+          schemaVersion: 8
+        })
+        const token = tokenless ? null : issuer().issueToken(peer.hashes[1])
+        peer.append(receiptStamp(peer.hashes[1], token, PEER))
+        writeFileSync(join(caseDir(), memberChainPath(PEER_ID)), peer.jsonl)
+        return replica
+      }
+
+      it.skipIf(!RUNS)("verifies an anchor in a member's chain beside a receipt", async () => {
+        const { owner, peer } = peerAnchor(() => tsa!)
+        const { dir, zip } = await exportPackage()
+        const conformance = checkConformance(dir)
+        expect(conformance, conformance.scriptOutput).toMatchObject({
+          binary: 'pass',
+          script: 'pass'
+        })
+        const lines = conformance.scriptOutput
+        expect(lines).toContain(
+          `merge entry 3: receipt timestamp entry 4 verifies to tsa-root.pem over the Entry Hash ` +
+            `${owner.hashes[3]} - a receipt of what its chain's writer held, not a trusted time ` +
+            'for any Exhibit'
+        )
+        expect(lines).toContain(
+          `entry 1 of ${PEER_ID}: chain anchor entry 2 verifies to tsa-root.pem over the ` +
+            `Entry Hash ${peer.hashes[1]} - a time by which the chain up to that entry existed, ` +
+            'not a trusted time for any Exhibit'
+        )
+        expect(lines).toContain('2 of its 2 token(s) over chain entries verified. One')
+        expect(lines).not.toContain('over merge entries')
+        expectReceiptBlock(zip, dir, {
+          passes: true,
+          lines: [
+            'receipt OK: merge #3 of manifest.jsonl',
+            `chain anchor OK: entry #1 of ${peerChain}`
+          ]
+        })
+      })
+
+      it.skipIf(!RUNS)('fails an anchor from another authority, naming its entry', async () => {
+        const { peer } = peerAnchor(() => otherTsa!)
+        const { dir, zip } = await exportPackage()
+        // Structurally sound: the binary's check is the imprint, not the signer.
+        expect(failures(dir)).toEqual([])
+        const run = runVerifyScript(dir)
+        expect(run.status, run.output).toBe(1)
+        expect(run.output).toContain(
+          `FAIL [step 6] entry 1 of ${PEER_ID}: chain anchor entry 2 does not verify to ` +
+            'tsa-root.pem'
+        )
+        expectReceiptBlock(zip, dir, {
+          passes: false,
+          lines: [
+            'receipt OK: merge #3 of manifest.jsonl',
+            `CHAIN ANCHOR FAIL: entry #1 of ${peerChain}`
+          ]
+        })
+
+        // The recipe VERIFY.md states below the block, run as printed: the token verifies to
+        // its own authority's root, and to no other.
+        const recipe = /`(jq -r '[^`]*<entryHash>[^`]*' <chain>)`/.exec(
+          zip.get('VERIFY.md')!.toString('utf-8')
+        )![1]
+        const token = join(tempDir, 'anchor.tst')
+        const decode = `${recipe} | openssl base64 -d -A`
+          .replace('<entryHash>', peer.hashes[1])
+          .replace('<chain>', peerChain)
+        writeFileSync(token, execFileSync('sh', ['-c', decode], { cwd: dir }))
+        const verifiesTo = (issuer: LocalTsa): boolean => {
+          const root = join(tempDir, 'root.pem')
+          writeFileSync(root, issuer.rootPem)
+          const over = ['-digest', peer.hashes[1], '-in', token, '-token_in']
+          const chain = ['-CAfile', root, '-untrusted', 'tsa-intermediates.pem']
+          return (
+            spawnSync('openssl', ['ts', '-verify', ...over, ...chain], { cwd: dir }).status === 0
+          )
+        }
+        expect(verifiesTo(otherTsa!)).toBe(true)
+        expect(verifiesTo(tsa!)).toBe(false)
+      })
+
+      it.skipIf(!RUNS)('fails an anchor that carries no token', async () => {
+        peerAnchor(() => tsa!, true)
+        const { dir, zip } = await exportPackage()
+        const conformance = checkConformance(dir)
+        expect(conformance).toMatchObject({ binary: 'fail', script: 'fail', scriptSteps: [6] })
+        expect(failLines(conformance.scriptOutput)).toEqual([
+          `FAIL [step 6] entry 1 of ${PEER_ID}: its chain anchor entry 2 carries no token`
+        ])
+        expectReceiptBlock(zip, dir, {
+          passes: false,
+          lines: [
+            'receipt OK: merge #3 of manifest.jsonl',
+            `STAMP HAS NO TOKEN: entry 2 of ${peerChain}`
+          ]
+        })
       })
     })
 

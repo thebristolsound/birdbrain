@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readdirSync, rmSync } from 'fs'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AnnotationShape, ExportOptions } from '@shared/types'
 import type { AnnotationGroup } from '@shared/annotationGroups'
@@ -149,9 +149,12 @@ describe('the annotations an export draws', () => {
     held.save(captureId, [...SHAPES, held.ownPin(captureId, 'The note', 48, 60)])
     // The time of the export, in UTC and in local time.
     const exportedAt = (html: string) => html.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z( \([^)]*\))?/g, '')
-    expect(exportedAt(await held.exportHtml({ withoutAnnotations: [] }))).toBe(
-      exportedAt(await held.exportHtml())
-    )
+    // Each export appends an entry, so the Manifest is put back for both to report the same head.
+    const manifestPath = join(getStorageRoot(), held.caseId, 'manifest.jsonl')
+    const manifest = readFileSync(manifestPath)
+    const noneOff = await held.exportHtml({ withoutAnnotations: [] })
+    writeFileSync(manifestPath, manifest)
+    expect(exportedAt(noneOff)).toBe(exportedAt(await held.exportHtml()))
   })
 
   it('switches a member’s annotations with this installation’s', async () => {

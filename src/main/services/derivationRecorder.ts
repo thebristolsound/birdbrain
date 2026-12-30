@@ -183,44 +183,67 @@ async function recordOne(recording: Recording, output: DerivedOutput): Promise<D
   return { derivation, status: 'recorded' }
 }
 
+/** An Exhibit, and what was computed from it. */
+export interface DerivedFrom {
+  exhibitId: string
+  /** The SHA-256 of the bytes the outputs were computed from. */
+  contentHash: string
+  outputs: DerivedOutput[]
+}
+
 /**
  * Stores each output beside its Exhibit and signs one `derivation` entry for it, in the order
- * given. `contentHash` is the SHA-256 of the bytes the outputs were computed from: when it is not
- * the one in the Exhibit's verified entry, nothing is stored or signed. Never rejects. An output
- * that fails says so, leaves no file and no entry, and does not stop the ones after it.
+ * given, and answers for each Exhibit in turn. When `contentHash` is not the one in an Exhibit's
+ * verified entry, nothing is stored or signed for that Exhibit. The chain is verified once for all
+ * of them. Never rejects. An output that fails says so, leaves no file and no entry, and does not
+ * stop the ones after it.
  */
 export async function recordDerivations(
   caseId: string,
-  parent: { exhibitId: string; contentHash: string },
-  outputs: DerivedOutput[],
+  parents: DerivedFrom[],
   store: CaptureStore = defaultCaptureStore
-): Promise<DerivationOutcome[]> {
-  const { exhibitId, contentHash } = parent
-  const refuseAll = (reason: DerivationRefusal): DerivationOutcome[] =>
+): Promise<DerivationOutcome[][]> {
+  const refuse = ({ outputs }: DerivedFrom, reason: DerivationRefusal): DerivationOutcome[] =>
     outputs.map(({ derivation }) => ({ derivation, status: 'not-recorded', reason }))
-  const failed = (err: unknown): void => {
+  const failed = (exhibitId: string, err: unknown): void => {
     logger.error('exhibits', 'exhibits.derivation_failed', { exhibitId: ident(exhibitId) }, err)
   }
   try {
     return await withManifestSlot(store.caseDir(caseId), async () => {
       const operatorName = trimmedOperatorName()
-      if (!operatorName) return refuseAll('operator_name_required')
-      const exhibit = signedExhibits(caseId, [exhibitId], store).get(exhibitId)
-      if (exhibit?.contentHash !== contentHash) return refuseAll('exhibit-unconfirmed')
-      const recording = { caseId, exhibitId, exhibit, operatorName, store }
-      const outcomes: DerivationOutcome[] = []
-      for (const output of outputs) {
-        try {
-          outcomes.push(await recordOne(recording, output))
-        } catch (err) {
-          failed(err)
-          outcomes.push({ derivation: output.derivation, status: 'not-recorded', reason: 'failed' })
+      if (!operatorName) return parents.map((from) => refuse(from, 'operator_name_required'))
+      const signed = signedExhibits(
+        caseId,
+        parents.map(({ exhibitId }) => exhibitId),
+        store
+      )
+      const answers: DerivationOutcome[][] = []
+      for (const from of parents) {
+        const { exhibitId, contentHash, outputs } = from
+        const exhibit = signed.get(exhibitId)
+        if (exhibit?.contentHash !== contentHash) {
+          answers.push(refuse(from, 'exhibit-unconfirmed'))
+          continue
         }
+        const recording = { caseId, exhibitId, exhibit, operatorName, store }
+        const outcomes: DerivationOutcome[] = []
+        for (const output of outputs) {
+          try {
+            outcomes.push(await recordOne(recording, output))
+          } catch (err) {
+            failed(exhibitId, err)
+            const { derivation } = output
+            outcomes.push({ derivation, status: 'not-recorded', reason: 'failed' })
+          }
+        }
+        answers.push(outcomes)
       }
-      return outcomes
+      return answers
     })
   } catch (err) {
-    failed(err)
-    return refuseAll('failed')
+    return parents.map((from) => {
+      failed(from.exhibitId, err)
+      return refuse(from, 'failed')
+    })
   }
 }

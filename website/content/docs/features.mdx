@@ -334,11 +334,11 @@ prove and what they do not.
   not show. For a TIFF with several pages, the tab shows only the first page that states a camera, a
   date taken, or a location, and does not say which page that is. It reads up to 1,000 pages. The
   location shows in degrees, minutes, and seconds, and as the decimal degrees Birdbrain works out
-  from them. No map loads. The tab reads the stored file each time, up to 100 MB, and adds nothing
-  to the case or its evidence record. It says when it found no EXIF data. When it could not read
-  any, because the file is damaged or in a form Birdbrain does not read, it says that instead, and
-  the file may still hold some. It does not read XMP or IPTC metadata, which can hold a date or a
-  location too.
+  from them. No map loads. The tab reads the stored file each time, up to 100 MB, and opening it
+  adds nothing to the case or its evidence record. It says when it found no EXIF data. When it could
+  not read any, because the file is damaged or in a form Birdbrain does not read, it says that
+  instead, and the file may still hold some. It does not read XMP or IPTC metadata, which can hold a
+  date or a location too.
 - An image added to the evidence record takes the same annotations as a capture's screenshot,
   except redaction boxes: press **Annotate** or `E` in its Image tab. A photo is annotated the way
   up it displays. The stored file and its hash do not change. What you write on a pin there is a
@@ -355,16 +355,31 @@ prove and what they do not.
   annotations and text outside a page's visible area, and does not recognize text in a scan.
   Search, selectors, and Extracted Data do not cover this text yet.
 - When you commit a PDF, Birdbrain also stores its text and its metadata as two files beside it, and
-  signs a manifest entry for each. An evidence package that includes the PDF holds these files, and
-  its verification checks them. The text file is UTF-8, with a form feed between pages. It leaves
-  out form values, annotations, text in images, and text outside a page's visible area, and its
-  entry lists these under `leavesOut`. The metadata file is JSON. Each entry names the PDF and its
-  hash, the version of the PDF reader, and `completeness` as `not-established`, because the reader
-  does not report every fault. When the reader reports a fault that can leave a file incomplete,
-  Birdbrain does not sign that file, and a notice says why. The PDF stays committed, and Birdbrain
-  does not try again. For a scan it signs the metadata only. It makes no files for a PDF committed
-  in an earlier release, or for one that a teammate or an archive brought. That PDF comes with the
-  files made when it was committed, if there are any.
+  signs a manifest entry for each. For a JPEG, PNG, WebP, or TIFF image that states a camera, a date
+  taken, or a location in its EXIF data, it stores one more file and signs an entry for that. An
+  evidence package that includes the PDF or the image holds these files, and its verification checks
+  them. The text file is UTF-8, with a form feed between pages. It leaves out form values,
+  annotations, text in images, and text outside a page's visible area, and its entry lists these
+  under `leavesOut`. The metadata file is JSON, and so is the EXIF file. The EXIF file holds the
+  camera, the date taken with its time zone, and the location, each as the image writes it: the
+  location as fractions, and a date even when it does not exist. It holds no other EXIF data, and
+  its entry lists what it leaves out. Each entry names the PDF or the image and its hash, the
+  version of the reader, and `completeness` as `not-established`, because the reader does not report
+  every fault. The entry of an EXIF file also gives `accuracy` as `not-checked`. When the reader
+  reports a fault that can leave a file incomplete, Birdbrain does not sign that file, and a notice
+  says why. It also signs nothing when the EXIF data it reads can be taken in more than one way,
+  such as when one field has two different values, or when only different tables hold the date and
+  its time zone. The same holds when it could read no EXIF data from an image that may hold some. An
+  image can have more than one EXIF block, and a TIFF more than one page. Birdbrain takes the first
+  block, or the first page that states one of the three, and does not compare it with the others. An
+  EXIF block can also hold a separate table for a thumbnail, with its own camera and date, and
+  Birdbrain does not use or compare that one either. The PDF or the image stays committed, and
+  Birdbrain does not try again. For a scan it signs the metadata only. For an image in which it
+  finds no EXIF data it signs nothing more, and shows no notice. The same holds for an image whose
+  EXIF data it reads in full and in one way only, and which states none of the three. It makes no
+  files for a PDF or an image committed in an earlier release, or for one that a teammate or an
+  archive brought. That PDF or image comes with the files made when it was committed, if there are
+  any.
 - The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
   each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a

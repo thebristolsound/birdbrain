@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { readExif } from '../index'
-import type { ExifReading } from '../types'
+import { readExif as readFile } from '../index'
+import type { ExifReading, ExifResult } from '../types'
 import {
   jpegWith,
   makeExif,
@@ -13,7 +13,18 @@ import {
   type ExifValue
 } from '../../../../tests/helpers/makeExif'
 
-const FULL: ExifReading = {
+type Recorded = 'fields' | 'tiffPage'
+type Shown = Omit<ExifReading, Recorded>
+
+// What the Data screen shows of a reading. The last group here is about the rest of it.
+function readExif(file: Buffer): Shown | Exclude<ExifResult, ExifReading> {
+  const result = readFile(file)
+  if (result.status !== 'read') return result
+  const { status, make, model, taken, location, partial } = result
+  return { status, make, model, taken, location, partial }
+}
+
+const FULL: Shown = {
   status: 'read',
   make: 'Acme',
   model: 'Model One',
@@ -30,7 +41,7 @@ const FULL: ExifReading = {
 const read = (tables: ExifTables, bigEndian = false) =>
   readExif(jpegWith(makeExif(tables, bigEndian)))
 
-function reading(tables: ExifTables): ExifReading {
+function reading(tables: ExifTables): Shown {
   const result = read(tables)
   if (result.status !== 'read') throw new Error(`not read: ${result.status}`)
   return result
@@ -463,5 +474,247 @@ describe('readExif', () => {
       }
     }
     expect([...statuses].sort()).toEqual(['none', 'read', 'unreadable'])
+  })
+
+  // What a commit signs, so each value is the file's own and nothing is worked out.
+  describe('the fields as the file writes them', () => {
+    const fieldsOf = (file: Buffer): ExifReading['fields'] => {
+      const result = readFile(file)
+      if (result.status !== 'read') throw new Error(`not read: ${result.status}`)
+      return result.fields
+    }
+    const written = (tables: ExifTables) => fieldsOf(jpegWith(makeExif(tables)))
+    const ALL = {
+      Make: 'Acme',
+      Model: 'Model One',
+      DateTimeOriginal: '2024:05:01 10:20:30',
+      OffsetTimeOriginal: '+02:00',
+      GPSLatitudeRef: 'N',
+      GPSLatitude: PHOTO.gps[TAG.latitude],
+      GPSLongitudeRef: 'W',
+      GPSLongitude: PHOTO.gps[TAG.longitude]
+    }
+
+    it.each([false, true])('gives all of them, big-endian %s', (big) => {
+      expect(fieldsOf(jpegWith(makeExif(PHOTO, big)))).toEqual(ALL)
+    })
+
+    it('leaves out a field the file does not have, and no other', () => {
+      expect(written({ image: PHOTO.image })).toEqual({ Make: 'Acme', Model: 'Model One' })
+      expect(written({ gps: { [TAG.latitudeRef]: 'N' } })).toEqual({ GPSLatitudeRef: 'N' })
+      expect(written({ image: {} })).toEqual({})
+    })
+
+    it('keeps padding, a blank value and a date that does not exist', () => {
+      const image = { [TAG.make]: 'Acme  ', [TAG.model]: '' }
+      const photo = { [TAG.taken]: '0000:00:00 00:00:00', [TAG.offset]: '   :  ' }
+      expect(written({ image, photo })).toEqual({
+        Make: 'Acme  ',
+        Model: '',
+        DateTimeOriginal: '0000:00:00 00:00:00',
+        OffsetTimeOriginal: '   :  '
+      })
+    })
+
+    it('keeps the fractions of a location, also those with no value', () => {
+      const latitude: ExifValue = [
+        [1, 3],
+        [0, 0],
+        [4_294_967_295, 0]
+      ]
+      expect(written({ gps: { ...PHOTO.gps, [TAG.latitude]: latitude } })).toMatchObject({
+        GPSLatitude: latitude
+      })
+    })
+
+    it('keeps text in UTF-8, with its byte order mark, and ends it at a null byte', () => {
+      expect(written({ image: { [TAG.make]: '\ufeffКодак\0junk' } })).toEqual({
+        Make: '\ufeffКодак'
+      })
+    })
+
+    const number: ExifValue = { type: 3, count: 1, bytes: Buffer.from([7, 0]) }
+    it.each<[string, ExifTables]>([
+      [
+        'bytes that are no text',
+        { image: { [TAG.make]: { type: 2, count: 5, bytes: Buffer.from('Caf\xe9\0', 'latin1') } } }
+      ],
+      ['a camera of another type', { image: { ...PHOTO.image, [TAG.model]: number } }],
+      ['degrees alone', { gps: { ...PHOTO.gps, [TAG.latitude]: [[51, 1]] } }],
+      ['a location of another type', { gps: { ...PHOTO.gps, [TAG.longitude]: number } }],
+      [
+        'a location of a type EXIF does not have',
+        { gps: { [TAG.latitude]: { ...number, type: 13 } } }
+      ]
+    ])('gives none when one of them has %s', (_, tables) => {
+      expect(written(tables)).toBe('unreadable')
+    })
+
+    it('gives none when the data ends inside a location', () => {
+      const whole = makeExif({ image: PHOTO.image, gps: PHOTO.gps })
+      const file = jpegWith(whole.subarray(0, -1))
+      expect(readFile(file)).toMatchObject({ location: 'incomplete', fields: 'unreadable' })
+    })
+
+    it('keeps the camera for the screen when the data ends inside the last entry', () => {
+      const gps = { [TAG.latitudeRef]: 'N', [TAG.longitudeRef]: 'W' }
+      const whole = makeExif({ image: PHOTO.image, gps })
+      // Half of the last entry, and the four bytes that end the table, are gone.
+      const cut = whole.subarray(0, -6 - 4)
+      expect(readFile(jpegWith(cut))).toMatchObject({
+        make: 'Acme',
+        location: 'incomplete',
+        fields: 'unreadable'
+      })
+    })
+
+    it('gives none when one of two values cannot be read', () => {
+      const photo = { [TAG.taken]: '2024:05:01 10:20:30' }
+      expect(written({ image: { [TAG.taken]: number }, photo })).toBe('unreadable')
+    })
+
+    // The model under the tag of the make, so the table has two of them.
+    const twice = (tables: ExifTables, from: number, to: number): Buffer => {
+      const block = makeExif(tables)
+      const tag = (value: number) => Buffer.from([value & 0xff, value >> 8])
+      const at = block.indexOf(tag(from), 10)
+      tag(to).copy(block, at)
+      return jpegWith(block)
+    }
+
+    it('gives none when the file has two values for one of them', () => {
+      expect(fieldsOf(twice({ image: PHOTO.image }, TAG.model, TAG.make))).toBe('ambiguous')
+      const same = { [TAG.make]: 'Acme', [TAG.model]: 'Acme' }
+      expect(fieldsOf(twice({ image: same }, TAG.model, TAG.make))).toEqual({ Make: 'Acme' })
+    })
+
+    it('does not join the date of one table to the time zone of another', () => {
+      const image = { [TAG.taken]: '2020:01:01 00:00:00', [TAG.offset]: '+09:00' }
+      const photo = { [TAG.taken]: '2024:05:01 10:20:30' }
+      expect(written({ image, photo })).toBe('ambiguous')
+      const agreed = { [TAG.taken]: image[TAG.taken] }
+      expect(written({ image, photo: agreed })).toEqual({
+        DateTimeOriginal: '2020:01:01 00:00:00',
+        OffsetTimeOriginal: '+09:00'
+      })
+      expect(written({ photo: { [TAG.offset]: '+09:00' } })).toEqual({
+        OffsetTimeOriginal: '+09:00'
+      })
+    })
+
+    it.each([
+      ['a JPEG', jpegWith],
+      ['a TIFF', (tiff: Buffer) => tiff]
+    ])('does not join them either when each table of %s has only one', (_, file) => {
+      const date = { [TAG.taken]: '2024:05:01 10:20:30' }
+      const zone = { [TAG.offset]: '+09:00' }
+      expect(fieldsOf(file(makeExif({ image: date, photo: zone })))).toBe('ambiguous')
+      expect(fieldsOf(file(makeExif({ image: zone, photo: date })))).toBe('ambiguous')
+    })
+
+    it('gives none when the file links to two tables for a location', () => {
+      const tables = { image: { [TAG.photo]: { type: 4, count: 1, bytes: Buffer.alloc(4, 1) } } }
+      expect(fieldsOf(twice({ ...tables, gps: PHOTO.gps }, TAG.photo, TAG.gps))).toBe('ambiguous')
+    })
+
+    it('takes two links to one table for one link', () => {
+      const file = twice({ photo: {}, gps: PHOTO.gps }, TAG.photo, TAG.gps)
+      const last = file.lastIndexOf(Buffer.from([0x25, 0x88, 4, 0]))
+      const first = file.indexOf(Buffer.from([0x25, 0x88, 4, 0]))
+      expect(first).toBeLessThan(last)
+      expect(fieldsOf(file)).toBe('ambiguous')
+      file.copy(file, first, last, last + 12)
+      const { GPSLatitudeRef, GPSLatitude, GPSLongitudeRef, GPSLongitude } = ALL
+      expect(fieldsOf(file)).toEqual({ GPSLatitudeRef, GPSLatitude, GPSLongitudeRef, GPSLongitude })
+    })
+
+    // A later page is read from a copy whose bytes 4 to 7 link to it, which the file does not say.
+    describe.each([false, true])('with an offset into the header, big-endian %s', (big) => {
+      const number = (value: number): Buffer => {
+        const bytes = Buffer.alloc(4)
+        if (big) bytes.writeUInt32BE(value)
+        else bytes.writeUInt32LE(value)
+        return bytes
+      }
+      // The entry of the first tag with this type and count, made to point into the header.
+      const pointed = (file: Buffer, tag: number, type: number, count: number, to: number) => {
+        const entry = Buffer.alloc(4)
+        if (big) entry.writeUInt32BE(tag * 0x10000 + type)
+        else entry.writeUInt32LE(type * 0x10000 + tag)
+        const at = file.indexOf(Buffer.concat([entry, number(count)]))
+        expect(at).toBeGreaterThan(0)
+        number(to).copy(file, at + 8)
+        return file
+      }
+
+      it.each([1, 4, 7])('gives no location from offset %i', (to) => {
+        for (const pages of [[PHOTO], [{ image: {} }, PHOTO]]) {
+          const file = pointed(tiffWith(pages, big), TAG.latitude, 5, 3, to)
+          expect(readFile(file)).toMatchObject({
+            make: 'Acme',
+            location: 'incomplete',
+            fields: 'unreadable',
+            tiffPage: pages.length
+          })
+        }
+      })
+
+      it('gives no text from it', () => {
+        const file = pointed(tiffWith([{ image: {} }, PHOTO], big), TAG.model, 2, 10, 4)
+        expect(readFile(file)).toMatchObject({ model: null, partial: true, fields: 'unreadable' })
+      })
+
+      it.each([
+        ['EXIF', TAG.photo, { taken: null }],
+        ['GPS', TAG.gps, { location: null }]
+      ])('reads no %s table from it', (_name, tag, lost) => {
+        const file = pointed(tiffWith([{ image: {} }, PHOTO], big), tag, 4, 1, 4)
+        expect(readFile(file)).toMatchObject({ ...lost, partial: true })
+      })
+
+      it('follows no link that is not a whole number in its entry', () => {
+        // One fraction, which exif-reader works out from the eight bytes it points to.
+        const link: ExifValue = { type: 5, count: 1, bytes: Buffer.concat([number(8), number(1)]) }
+        const image = { ...PHOTO.image, [TAG.gps]: link }
+        expect(readFile(tiffWith([{ image: {} }, { image }], big))).toMatchObject({
+          make: 'Acme',
+          partial: true
+        })
+      })
+    })
+
+    it('gives none of a later page when an earlier one is not clear', () => {
+      const first = twice({ image: { [TAG.make]: 'Acme', [TAG.model]: '' } }, TAG.model, TAG.make)
+      expect(readFile(first)).toMatchObject({ make: null, fields: 'ambiguous' })
+      const pages = [{ image: { [TAG.make]: 'Acme', [TAG.model]: '' } }, PHOTO]
+      const file = tiffWith(pages)
+      Buffer.from([TAG.make & 0xff, TAG.make >> 8]).copy(file, 8 + 2 + 12)
+      expect(readFile(file)).toMatchObject({ ...FULL, fields: 'ambiguous', tiffPage: 2 })
+      const alone = tiffWith(pages.slice(0, 1))
+      Buffer.from([TAG.make & 0xff, TAG.make >> 8]).copy(alone, 8 + 2 + 12)
+      expect(readFile(alone)).toMatchObject({ status: 'read', make: null, fields: 'ambiguous' })
+    })
+
+    it('never gives some of them as all of them from a file that is cut off', () => {
+      let whole = 0
+      for (const file of [jpegWith(block), pngWith(block), webpWith(block), block]) {
+        for (let end = 0; end <= file.length; end += 1) {
+          const result = readFile(file.subarray(0, end))
+          if (result.status !== 'read' || result.partial || typeof result.fields === 'string') {
+            continue
+          }
+          expect(result.fields).toEqual(ALL)
+          whole += 1
+        }
+      }
+      expect(whole).toBeGreaterThanOrEqual(4)
+    })
+
+    it('names the page of a TIFF that they come from', () => {
+      const picture: ExifTables = { image: { [TAG.orientation]: number } }
+      expect(readFile(tiffWith([picture, PHOTO]))).toMatchObject({ fields: ALL, tiffPage: 2 })
+      expect(readFile(makeExif(PHOTO))).toMatchObject({ fields: ALL, tiffPage: 1 })
+      expect(readFile(jpegWith(block))).toMatchObject({ tiffPage: null })
+    })
   })
 })

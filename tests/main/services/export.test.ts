@@ -3589,6 +3589,40 @@ describe('export', () => {
     })
   })
 
+  it.each(['evidence', 'working-copy'] as const)(
+    'writes no file of class %s when the last line of the Manifest cannot be read',
+    async (exportClass) => {
+      await ingest(caseId, '<html>unreadable tail</html>')
+      const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+      const unreadable = `${readFileSync(manifestPath, 'utf-8')}not json\n`
+      writeFileSync(manifestPath, unreadable)
+      const before = readdirSync(tempDir)
+
+      await expect(
+        generateReport(
+          caseId,
+          {
+            format: 'zip',
+            include: {
+              captures: true,
+              screenshots: false,
+              auditTrail: exportClass === 'evidence',
+              notes: false,
+              annotations: 'none'
+            },
+            exportClass,
+            outputPath: join(tempDir, 'unreadable-tail.zip')
+          },
+          captureLifecycle
+        )
+      ).rejects.toThrow('is not valid JSON')
+
+      // Neither the zip nor the partial file it is written as.
+      expect(readdirSync(tempDir)).toEqual(before)
+      expect(readFileSync(manifestPath, 'utf-8')).toBe(unreadable)
+    }
+  )
+
   it('qualifies the attestation statement rather than claiming it for every capture', async () => {
     await ingest(caseId, '<html>scope</html>')
     const outputPath = join(tempDir, 'scope.zip')

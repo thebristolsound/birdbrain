@@ -24,6 +24,7 @@ import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
 import type { Capture, ExhibitVerification, ExportOptions, HashVerification } from '@shared/types'
 import { chainAnchorsFromEntries } from '@shared/verify'
 import type { SharedCaseVerifyResult } from '@shared/verify'
+import { packageFileOf } from '../../../src/packages/evidence-package-contents/index'
 import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSignedChain } from '../../helpers/egressPackage'
 import {
@@ -1896,6 +1897,46 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     const unread = words(captureReport({ status: 'missing' }))
     expect(unread).toContain(UNREAD)
     expect(unread).not.toContain('stored as an HTML page by an older version')
+  })
+
+  it('says that a file is not enclosed only when the package holds no copy of it', () => {
+    const NOT_ENCLOSED =
+      'Stored file not available The stored bytes of this exhibit could not be read when this ' +
+      'package was assembled.'
+    expect(words(exhibitSheets(fileReport({ packagedPath: null })))).toContain(NOT_ENCLOSED)
+    expect(words(fileReport({}))).not.toContain('Stored file not available')
+  })
+
+  it.each([
+    ['in the Evidence Package', 'screenshots/shot.png'],
+    ['held by the tool', null]
+  ])('says that the original of an annotated image is %s', (where, screenshot) => {
+    const html = captureReport(
+      {},
+      {},
+      {
+        screenshots: new Map([[ENGINE_CAPTURE_ID, packageFileOf(Buffer.from('image'))]]),
+        annotations: new Map([
+          [
+            ENGINE_CAPTURE_ID,
+            {
+              drawn: [{ author: 'Casey Operator', self: true, counts: { rect: 1 } }],
+              legend: [],
+              leftOut: []
+            }
+          ]
+        ]),
+        packagedPaths: new Map([
+          [
+            ENGINE_CAPTURE_ID,
+            { pageArchive: null, screenshot, timestampToken: null, screenshotDigest: HASH }
+          ]
+        ])
+      }
+    )
+    expect(words(exhibitSheets(html))).toContain(
+      `1 annotation and 0 Redactions were drawn for this report. The original is ${where}.`
+    )
   })
 
   it('says on the sheet of an absent Capture why its row is kept', () => {

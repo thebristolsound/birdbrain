@@ -276,8 +276,8 @@ const DUPLICATE_SENTENCE =
   'of the trusted-time counts below and listed separately.'
 
 // Printed only for a package holding a `launched` Capture with a Persona (#1833, ruling 47). It
-// reads the Capture rows, as DUPLICATE_SENTENCE does: they are the only record of a Capture's
-// method and Persona this document receives, and the sentence quotes no label from them.
+// reads the Capture rows, as DUPLICATE_SENTENCE does, and quotes no label from them. Of the Persona
+// sentences only BACKGROUND_PERSONA_SENTENCE comes from the signed entries.
 const LAUNCHED_PERSONA_SENTENCE =
   'A capture whose method is launched and whose manifest entry names a Persona was captured ' +
   "in the Persona's launched browser."

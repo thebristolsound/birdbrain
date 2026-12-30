@@ -180,6 +180,18 @@ export interface ManifestSnapshot {
 // path must NOT use this; getManifestHead is the strict dialect (see its
 // comment).
 export function readEntries(jsonl: string): Record<string, unknown>[] {
+  return parseLines(jsonl).map((entry) => entry ?? {})
+}
+
+// The entries of a chain, or null when any line of it is not a JSON object: for a reader that must
+// say so (#2438) where readEntries would pass over the line.
+export function readEntriesStrict(jsonl: string): Record<string, unknown>[] | null {
+  const entries = parseLines(jsonl)
+  return entries.every((entry) => entry !== null) ? entries : null
+}
+
+// Each non-blank line as the JSON object it holds, or null when it holds none.
+function parseLines(jsonl: string): Array<Record<string, unknown> | null> {
   return jsonl
     .split('\n')
     .filter((line) => line.trim().length > 0)
@@ -188,9 +200,9 @@ export function readEntries(jsonl: string): Record<string, unknown>[] {
         const value: unknown = JSON.parse(line)
         return value !== null && typeof value === 'object' && !Array.isArray(value)
           ? (value as Record<string, unknown>)
-          : {}
+          : null
       } catch {
-        return {}
+        return null
       }
     })
 }

@@ -1,7 +1,8 @@
 import type { DerivationRefusal, StagingCommitOutcome } from '@shared/types'
 import { NO_OPERATOR_NAME } from '@shared/constants'
 
-// What a commit says of the PDFs whose text or metadata was not stored and signed (#1190).
+// What a commit says of the PDFs whose text or metadata was not stored and signed (#1190), and of
+// the images whose EXIF data was not (#47).
 
 const REASONS: Record<DerivationRefusal, string> = {
   'exhibit-unconfirmed': 'The Manifest could not confirm the committed file.',
@@ -17,10 +18,17 @@ const REASONS: Record<DerivationRefusal, string> = {
   'no-text': 'No text was read, as from a scan.',
   incomplete: 'The reader could not read all of it, so it was left unsigned.',
   unstorable: 'The text has characters that the stored file cannot keep.',
+  unreadable: 'No EXIF data could be read, and the file may hold some.',
+  ambiguous: 'The EXIF data can be read in more than one way.',
   failed: 'An error stopped it, and the log names it.'
 }
 
-const NAMES: Record<string, string> = { text: 'text', 'pdf-metadata': 'metadata' }
+const EXIF = 'exif'
+const NAMES: Record<string, string> = {
+  text: 'text',
+  'pdf-metadata': 'metadata',
+  [EXIF]: 'EXIF data'
+}
 
 const NAMED = 3
 
@@ -44,7 +52,9 @@ export function derivationNotice(
   const lacking = outcomes.flatMap((outcome) => {
     if (outcome.status !== 'committed') return []
     const missing = (outcome.derivations ?? []).filter((d) => d.status === 'not-recorded')
-    return missing.length > 0 ? [{ name: nameOf(outcome) ?? 'the PDF', missing }] : []
+    if (missing.length === 0) return []
+    const kind = missing[0].derivation === EXIF ? 'image' : 'PDF'
+    return [{ name: nameOf(outcome) ?? `the ${kind}`, kind, missing }]
   })
   if (lacking.length === 0) return null
 
@@ -56,19 +66,27 @@ export function derivationNotice(
   }
   const failed = [...byReason.keys()].some((reason) => reason !== 'no-text')
   if (lacking.length === 1) {
-    const [{ name, missing }] = lacking
+    const [{ name, kind, missing }] = lacking
     const what = missing.map((d) => NAMES[d.derivation] ?? d.derivation).join(' and ')
     const why = [...byReason.keys()].map((reason) => REASONS[reason]).join(' ')
     return {
       title: `The ${what} of ${name} ${missing.length === 1 ? 'was' : 'were'} not recorded`,
-      description: `${why} The PDF is committed.`,
+      description: `${why} The ${kind} is committed.`,
       failed
     }
   }
   const why = [...byReason].map(([reason, names]) => `${nameList(names)}: ${REASONS[reason]}`)
+  const count = lacking.length
+  const kinds = new Set(lacking.map(({ kind }) => kind))
+  const [what, files] =
+    kinds.size > 1
+      ? [`Data read from ${count} files`, 'files']
+      : kinds.has('PDF')
+        ? [`Text or metadata of ${count} PDFs`, 'PDFs']
+        : [`EXIF data of ${count} images`, 'images']
   return {
-    title: `Text or metadata of ${lacking.length} PDFs was not recorded`,
-    description: `${why.join(' ')} The PDFs are committed.`,
+    title: `${what} was not recorded`,
+    description: `${why.join(' ')} The ${files} are committed.`,
     failed
   }
 }

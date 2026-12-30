@@ -261,6 +261,71 @@ describe('what a commit says of a PDF whose text or metadata was not recorded', 
   })
 })
 
+// #47. An image without EXIF data has no derivations, so it adds nothing to a notice.
+describe('what a commit says of an image whose EXIF data was not recorded', () => {
+  const committed = (id: string, derivation: string, reason: string) => ({
+    stagingId: id,
+    status: 'committed',
+    exhibitId: `exhibit-${id}`,
+    exhibitNumber: 1,
+    derivations: [{ derivation, status: 'not-recorded', reason }]
+  })
+
+  async function commit(outcomes: unknown[], names: string[]) {
+    fakeBridge({ staging: { commit: vi.fn(async () => ({ outcomes })) } })
+    const client = new QueryClient()
+    const rows = names.map((name, i) => ({ id: `s${i + 1}`, name }))
+    client.setQueryData(queryKeys.exhibitInventory('case1'), { caseId: 'case1', rows })
+    const { result } = setup(client)
+    result.current.commit.mutate(['s1'])
+    await waitFor(() => expect(result.current.commit.isSuccess).toBe(true))
+    expect(notifyInfo).not.toHaveBeenCalled()
+    return notifyWarn.mock.lastCall
+  }
+
+  it.each([
+    ['unreadable', 'No EXIF data could be read, and the file may hold some.'],
+    ['ambiguous', 'The EXIF data can be read in more than one way.'],
+    ['incomplete', 'The reader could not read all of it, so it was left unsigned.']
+  ])('names the image and why: %s', async (reason, why) => {
+    expect(await commit([committed('s1', 'exif', reason)], ['a.jpg'])).toEqual([
+      'The EXIF data of a.jpg was not recorded',
+      { description: `${why} The image is committed.`, code: 'exhibits.derivation_failed' }
+    ])
+  })
+
+  it('does without the name', async () => {
+    expect(await commit([committed('s1', 'exif', 'crashed')], [])).toMatchObject([
+      'The EXIF data of the image was not recorded',
+      {}
+    ])
+  })
+
+  it('gives one notice for several images', async () => {
+    const outcomes = [committed('s1', 'exif', 'crashed'), committed('s2', 'exif', 'unreadable')]
+    expect(await commit(outcomes, ['a.jpg', 'b.png'])).toMatchObject([
+      'EXIF data of 2 images was not recorded',
+      {
+        description:
+          'a.jpg: The reader stopped before it was done. ' +
+          'b.png: No EXIF data could be read, and the file may hold some. The images are committed.'
+      }
+    ])
+  })
+
+  it('gives one notice for a PDF and an image, a warning when only the PDF is a scan', async () => {
+    const outcomes = [committed('s1', 'text', 'no-text'), committed('s2', 'exif', 'timeout')]
+    expect(await commit(outcomes, ['scan.pdf', 'a.jpg'])).toMatchObject([
+      'Data read from 2 files was not recorded',
+      {
+        description:
+          'scan.pdf: No text was read, as from a scan. ' +
+          'a.jpg: The reader did not finish in time and was stopped. The files are committed.'
+      }
+    ])
+  })
+})
+
 describe('useStagingMutations and the tool report reading', () => {
   it('reads again each row a commit found changed, missing or gone, and no other', async () => {
     const commit = vi.fn(async () => ({

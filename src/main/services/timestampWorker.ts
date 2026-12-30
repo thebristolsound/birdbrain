@@ -7,6 +7,7 @@ import { appendManifestEntry, initManifest, withManifestSlot } from '@main/servi
 import {
   buildTrustedTimeIndex,
   pendingReceiptStamp,
+  readCaseChain,
   reconcileCaptureTrustedTime,
   reconcileAllMirrors,
   resolveReceiptStamps,
@@ -214,7 +215,8 @@ export function createTimestampWorker(deps: TimestampWorkerDeps = {}): Timestamp
 
   // Anchored non-Capture Exhibits of this installation with no `timestamp`
   // entry over their hash, one manifest pass per Case. Another member's are
-  // its author's to stamp (#1811).
+  // its author's to stamp (#1811). A Case whose manifest cannot be read is
+  // passed over until a later tick reads it.
   function listPendingExhibits(): string[] {
     const pending: string[] = []
     for (const c of caseRepo.listCases()) {
@@ -226,7 +228,10 @@ export function createTimestampWorker(deps: TimestampWorkerDeps = {}): Timestamp
       )
       // Most Cases hold Captures only; no manifest read for those.
       if (candidates.length === 0) continue
-      const index = buildTrustedTimeIndex(join(getStorageRoot(), c.id), candidates)
+      const index = readCaseChain(c.id, () =>
+        buildTrustedTimeIndex(join(getStorageRoot(), c.id), candidates)
+      )
+      if (!index) continue
       for (const exhibit of candidates) {
         if (index.get(exhibit.contentHash)?.trustedTime === 'rfc3161') continue
         pending.push(exhibit.id)
@@ -290,12 +295,13 @@ export function createTimestampWorker(deps: TimestampWorkerDeps = {}): Timestamp
   }
 
   // The newest unstamped `merge` of each Shared Case, read off its chain. A
-  // Case with no roster has no sync session and so no `merge` to stamp.
+  // Case with no roster has no sync session and so no `merge` to stamp. A Case
+  // whose manifest cannot be read is passed over, as above.
   function listPendingReceiptStamps(): Array<{ caseId: string; mergeIndex: number }> {
     const pending: Array<{ caseId: string; mergeIndex: number }> = []
     for (const c of caseRepo.listCases()) {
       if (listCaseMembers(c.id).length === 0) continue
-      const receipt = pendingReceiptStamp(join(getStorageRoot(), c.id))
+      const receipt = readCaseChain(c.id, () => pendingReceiptStamp(join(getStorageRoot(), c.id)))
       if (receipt) pending.push({ caseId: c.id, mergeIndex: receipt.mergeIndex })
     }
     return pending

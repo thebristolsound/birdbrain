@@ -521,10 +521,6 @@
       "ce44e7e53d32f192b0a50ded303db5572c351f8cf99d9aa04729ff496cf630ee 62 pages/00000000-0000-4000-8000-000200000001_thumb.jpg"
     ]
   },
-  "report-html": {
-    "sha256": "1d7a1234e4fac39e4b520e6132cdcd010b0b2a25ba972f2d4e89e52e7c4409d4",
-    "bytes": 61858
-  },
   "shared-case-exclude": {
     "zipSha256": "9ef37ece23846445e51f3bbdb15a223cff8749ecf772d765fb166d9c330b6959",
     "packageHash": "6922b413b194a95ab3ec1b9965fc122c96db0c7d0944c4cbb3d6c3222349a19e",

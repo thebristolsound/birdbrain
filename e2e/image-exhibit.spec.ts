@@ -274,7 +274,7 @@ test.describe('Image Exhibit', () => {
   })
 
   // The unit tests call the EXIF reader in-process (#47). Here the app forks its process for it.
-  test('states the camera, date and location of a photo, and stores nothing', async ({
+  test('states the camera, date and location of a photo, and signs a file of them at its commit', async ({
     electronApp,
     page
   }) => {
@@ -320,11 +320,40 @@ test.describe('Image Exhibit', () => {
     await showExif('undated.jpg')
     await expect(exif).toContainText('recorded, not a valid date')
 
+    const signed = async () => {
+      const files = await caseFiles(page, caseId)
+      const manifest = await readFile(files.find((f) => f.name === 'manifest.jsonl')!.path, 'utf-8')
+      const entries = manifest
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+      return { files, entries: entries.filter(({ type }) => type === 'derivation') }
+    }
+    const toasts = page.locator('[data-sonner-toast]')
+    // The toast that creating the Case raised lasts six seconds, longer than a fast machine takes here.
+    await expect(toasts).toHaveCount(0, { timeout: 10000 })
+    await commitAll(page, ['plain.jpg'])
     await commitAll(page, ['photo.jpg'])
+    await expect.poll(async () => (await signed()).entries.length).toBe(1)
+    await expect(toasts).toHaveCount(0)
+    await commitAll(page, ['broken.jpg'])
+    await expect(toasts).toContainText('The EXIF data of broken.jpg was not recorded')
+    await expect(toasts).toContainText('The image is committed.')
     await openNode(page, 'kind:image')
     await expect(row(page, 'photo.jpg')).toBeVisible()
-    const before = await caseFiles(page, caseId)
-    expect(before.some(({ name }) => name === 'manifest.jsonl')).toBe(true)
+
+    const { files: before, entries } = await signed()
+    expect(entries).toMatchObject([{ derivation: 'exif' }])
+    const derived = before.filter(({ name }) => name.endsWith('_exif.json'))
+    expect(derived.map(({ digest }) => digest)).toEqual([entries[0].outputHash])
+    expect(JSON.parse(await readFile(derived[0].path, 'utf-8'))).toMatchObject({
+      format: 'birdbrain-exif',
+      fields: {
+        Make: 'Acme',
+        DateTimeOriginal: '2024:05:01 10:20:30',
+        OffsetTimeOriginal: '+02:00'
+      }
+    })
     await showExif('photo.jpg')
     for (const text of stated) await expect(exif).toContainText(text)
     expect(await caseFiles(page, caseId)).toEqual(before)

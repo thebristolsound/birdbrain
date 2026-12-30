@@ -52,7 +52,6 @@ const redaction = (id: string, x: number, y: number, size: number): AnnotationSh
 })
 
 const NOTE = 'This image differs from the original on purpose:'
-const HELD = 'The original is held by the tool.'
 const PACKAGED = 'The original is in the Evidence Package.'
 
 describe('the report of a Capture that several members annotated', () => {
@@ -75,7 +74,7 @@ describe('the report of a Capture that several members annotated', () => {
     expect([at(10, 20), at(60, 20), at(45, 20)]).toEqual([RED, GREEN, WHITE])
     const text = textOf(html)
     expect(text).toContain(
-      `${NOTE} 2 annotations and 0 Redactions were drawn for this report. ${HELD}`
+      `${NOTE} 2 annotations and 0 Redactions were drawn for this report. ${PACKAGED}`
     )
     expect(text).toContain('Drawn: Test Operator, 1 rectangle; J. Lind, 1 rectangle.')
 

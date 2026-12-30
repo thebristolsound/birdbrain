@@ -18,6 +18,7 @@ import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { listCaptures } from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
+import { deleteRow } from '@main/services/db/dbAdmin'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { createNote } from '@main/services/db/noteRepo'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
@@ -64,7 +65,11 @@ import { companionRequest } from '../../helpers/companionAdmission'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
-import { downgradeToVersion10, downgradeToVersion11 } from '../../helpers/archiveDerivedFiles'
+import {
+  downgradeToVersion10,
+  downgradeToVersion11,
+  rewriteArchive
+} from '../../helpers/archiveDerivedFiles'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
 // sessions share the cores, and a timeout here turns a local preflight into a false fail.
@@ -754,6 +759,34 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
       expect(text.includes(remapped.rowExhibitId), path).toBe(false)
     }
   })
+
+  // Settings > Database leaves the Exhibit of the Capture it deletes, and an archive from before
+  // schema 6 carries no Exhibits, so the clash shows only among the Exhibits held here.
+  it.skipIf(!RUNS)(
+    'passes both verifiers when an archive with no Exhibits brings back a deleted Capture',
+    async () => {
+      const first = await importFromAnotherInstallation()
+      const [held] = listCaptures(first.caseId)
+      expect(deleteRow('captures', { id: held.id })).toBe(true)
+      const archive = join(tempDir, 'source.birdbrain')
+      rewriteArchive(archive, (entries, header) => {
+        const data = JSON.parse(entries.get('data.json')!.toString())
+        delete data.exhibits
+        entries.set('data.json', Buffer.from(JSON.stringify(data)))
+        header.schemaVersion = 5
+      })
+
+      const { newCaseId } = await importCaseArchive(archive)
+
+      const dir = await exportPackage(newCaseId, 'brought-back')
+      expectInAppPass(dir)
+      const run = runVerifyScript(dir)
+      expect(run.status, run.output).toBe(0)
+      expect(run.output).toContain('verify.sh: PASS')
+      // Known answer: the package names the Capture by the id its chain signed.
+      expect(packageFiles(dir).has(capturePagePath(held.id))).toBe(true)
+    }
+  )
 
   // #1472: report.html and certification.html read each renamed row's entry
   // signature under the id its chain carries, so the renamed Case's package

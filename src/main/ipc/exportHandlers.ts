@@ -28,22 +28,17 @@ export function exportHandlers({
       // stops (#2550).
       const undrawn = findUndrawnAnnotations(caseId, options)
       if (undrawn.length > 0) return { canceled: false, undrawn }
-      const isZip = options.format === 'zip'
       // The save dialog is the last text the operator reads before the file
       // lands on disk, so it names the class (#399).
       const isWorkingCopy = options.exportClass === 'working-copy'
       const { canceled, filePath } = await dialog.showSaveDialog({
-        defaultPath:
-          options.outputPath ||
-          (isZip ? (isWorkingCopy ? 'working-copy.zip' : 'evidence.zip') : 'report.html'),
-        filters: isZip
-          ? [
-              {
-                name: isWorkingCopy ? 'Working Copy (non-evidentiary)' : 'Evidence Package',
-                extensions: ['zip']
-              }
-            ]
-          : [{ name: 'HTML', extensions: ['html'] }]
+        defaultPath: options.outputPath || (isWorkingCopy ? 'working-copy.zip' : 'evidence.zip'),
+        filters: [
+          {
+            name: isWorkingCopy ? 'Working Copy (non-evidentiary)' : 'Evidence Package',
+            extensions: ['zip']
+          }
+        ]
       })
       if (canceled || !filePath) return { canceled: true }
       try {

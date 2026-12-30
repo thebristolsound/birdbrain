@@ -65,9 +65,9 @@ export function createTag(params: CreateTagParams): Tag {
     // A tag this installation deleted in a Shared Case keeps its name on its
     // tombstone. Naming it again restores that tag, with the colour now asked
     // for: a member on a release from before migration 55 refuses a second row
-    // of one author with that name. An archive import can add a further
-    // tombstone with the name, so the one held longest is restored: the tag
-    // this installation deleted, not the copy an import brought after it.
+    // of one author with that name. Several tombstones can hold the name: an
+    // archive import adds one, and so does a tag renamed to the name of a
+    // deleted tag and then deleted. The one held longest is restored.
     const tombstone = getDb()
       .prepare(
         `SELECT id FROM tags
@@ -226,8 +226,8 @@ export function getTagCountsForCaptures(captureIds: string[]): Record<string, nu
  * source, in one transaction. Only this installation's rows move, because
  * only their author can sign the rows that result (#1512): another member's
  * applications of the source stay theirs, and another member's tag cannot be
- * the source at all. Both tags must already exist, so the per-author name
- * index is never in play and no write precedes the lookups (#811).
+ * the source at all. Both tags must already exist, so the name index is never
+ * in play and no write precedes the lookups (#811).
  *
  * The self-merge guard is load-bearing, not defensive: without it the
  * re-point would no-op and the delete would destroy the tag and every link
@@ -289,10 +289,10 @@ export function removeTagFromCapture(params: CaptureTagParams): void {
 }
 
 /**
- * Create-or-reuse by name (#391, ruling R15). `tags.name` is unique per author
- * and `createTag` is create-only, so a caller that names an existing local tag
- * gets a TagNameTakenError rather than the tag it asked for (#811). Both
- * lookups read this installation's tags only, the ones `createTag` refuses.
+ * Create-or-reuse by name (#391, ruling R15). `tags.name` is unique among this
+ * installation's own live tags (migration 55) and `createTag` is create-only,
+ * so a caller that names one of them gets a TagNameTakenError rather than the
+ * tag it asked for (#811). Both lookups read those tags only.
  *
  * The exact-name lookup runs before the case-insensitive one for the reason
  * PR #835's review gave for the extension path: `Evidence` and `evidence` can

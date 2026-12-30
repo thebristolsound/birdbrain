@@ -270,6 +270,33 @@ describe('Capture Lifecycle: the launched route', () => {
     )
   })
 
+  it('signs the status the page answered with, under the id the engine named, and the row mirrors both', async () => {
+    const request = launchedRequest(caseId, { httpStatus: 404 })
+    const outcome = await buildLifecycle().admit(request)
+    expect(outcome.ok && outcome.capture.id).toBe(request.captureId)
+    expect(getCapture(request.captureId)).toMatchObject({ httpStatus: 404 })
+    expect(entries().find((e) => e.type === 'capture')).toMatchObject({
+      captureId: request.captureId,
+      httpStatus: 404
+    })
+  })
+
+  it('stores the PDF the browser printed, and signs its hash', async () => {
+    const pdf = Buffer.from('%PDF-1.7 launched bytes')
+    const request = launchedRequest(caseId, { pdf })
+    request.inventory = {
+      ...request.inventory,
+      pdf: { present: true, afterCollection: true }
+    }
+    const outcome = await buildLifecycle().admit(request)
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    const pdfHash = createHash('sha256').update(pdf).digest('hex')
+    expect(getCapture(outcome.capture.id)).toMatchObject({ pdfHash })
+    expect(readFileSync(join(caseDir(), `${outcome.capture.id}.pdf`)).equals(pdf)).toBe(true)
+    expect(entries().find((e) => e.type === 'capture')).toMatchObject({ pdfHash })
+  })
+
   it('signs why the entry carries no Bound TLS Details', async () => {
     expect((await buildLifecycle().admit(launchedRequest(caseId))).ok).toBe(true)
     const entry = entries().find((e) => e.type === 'capture')

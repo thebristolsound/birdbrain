@@ -39,7 +39,11 @@ import {
   passphraseProblem,
   type ArchivePassphrase
 } from '@renderer/components/export/ArchiveEncryption'
-import { AnnotationChoices, PagesLeftOut } from '@renderer/components/export/AnnotationChoices'
+import {
+  AnnotationChoices,
+  OriginalImagesLeftOut,
+  PagesLeftOut
+} from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
 import { formatBytes } from '@renderer/components/data/dataTableModel'
 import { UndrawnPrompt, undrawnQuestion } from '@renderer/components/export/UndrawnPrompt'
@@ -422,9 +426,17 @@ export function ExportDialog({
       : typedPassphrase
 
   const workingCopy = selection.exportClass === 'working-copy'
-  // Read apart from the Screenshots choice, since the export leaves the pages out either way.
-  const leavesPagesOut =
-    workingCopy && selection.include.captures && !withoutAnnotations.has('redactions')
+  // Read apart from the Screenshots choice, since the export leaves the pages out and redacts the
+  // uploaded images either way.
+  const redacts = workingCopy && !withoutAnnotations.has('redactions')
+  const leavesPagesOut = redacts && selection.include.captures
+  // The uploaded images a Working Copy redacts, or null when they could not be counted.
+  const originalImagesLeftOut =
+    !workingCopy || preflightPending
+      ? 0
+      : preflightFailed
+        ? null
+        : preflight.annotations.originalImagesLeftOutCount
   const activePreset = detectPreset(selection)
   const details = itemDetails(
     selection,
@@ -526,7 +538,7 @@ export function ExportDialog({
           } else {
             // Nobody is left to ask, so the export stays stopped, and the question is not.
             notify.error(
-              `Export stopped: no file was written. ${undrawnQuestion(stoppedAt.length)} Open Export to choose.`
+              `Export stopped: no file was written. ${undrawnQuestion(stoppedAt)} Open Export to choose.`
             )
           }
           return
@@ -907,9 +919,9 @@ export function ExportDialog({
                       )}
                     </div>
 
-                    {/* Annotations are drawn into screenshots, so there is nothing to choose
-                        without them. */}
-                    {selection.include.screenshots && (
+                    {/* Without screenshots there is nothing to draw into but the uploaded images
+                        a Working Copy redacts. */}
+                    {(selection.include.screenshots || originalImagesLeftOut !== 0) && (
                       <AnnotationChoices
                         summary={preflight?.annotations}
                         total={preflight?.captureCount}
@@ -917,6 +929,7 @@ export function ExportDialog({
                         onSwitch={switchAnnotations}
                         workingCopy={workingCopy}
                         sharedCase={caseData?.sharedAt !== undefined}
+                        screenshots={selection.include.screenshots}
                       />
                     )}
                     {leavesPagesOut && !preflightPending && (
@@ -924,6 +937,7 @@ export function ExportDialog({
                         count={preflightFailed ? null : preflight.annotations.pagesLeftOutCount}
                       />
                     )}
+                    {redacts && <OriginalImagesLeftOut count={originalImagesLeftOut} />}
 
                     {/* Pinned Wayback snapshots: what the report will carry as
                         corroboration references, stated before the operator exports

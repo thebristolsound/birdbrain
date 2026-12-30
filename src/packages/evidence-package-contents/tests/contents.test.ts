@@ -126,7 +126,8 @@ const WORKING_COPY: ExportForm = {
   kind: 'working-copy',
   pageArchives: false,
   pagesHeldBack: new Set(),
-  operatorScreenshots: new Map()
+  operatorScreenshots: new Map(),
+  redactedImages: new Map()
 }
 
 /**
@@ -536,7 +537,10 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: false,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['row-id', packageFileOf(Buffer.from('annotated pixels'))]])
+          operatorScreenshots: new Map([
+            ['row-id', packageFileOf(Buffer.from('annotated pixels'))]
+          ]),
+          redactedImages: new Map()
         },
         captures: [capture('row-id', 'page')],
         chainNames: new Map([['row-id', { id: 'chain-id', path: null }]]),
@@ -562,7 +566,8 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: false,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.alloc(0))]])
+          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.alloc(0))]]),
+          redactedImages: new Map()
         },
         captures: [page]
       })
@@ -581,6 +586,54 @@ describe("a Capture's own files in a Working Copy", () => {
     expect(source.asked).toEqual([])
   })
 
+  it('encloses the redacted copy of an image, and neither reads nor encloses its own files', () => {
+    const image = (id: string) => ({
+      ...document(id, 'photo', `${CASE}/images/${id}.jpg`),
+      kind: 'image'
+    })
+    const derived = (id: string) => derivedFile(`${id}-x`, id, `${CASE}/images/${id}_x.json`)
+    const source = memorySource({
+      [`${CASE}/images/img-1.jpg`]: 'photo',
+      [`${CASE}/images/img-1_x.json`]: 'where it was taken',
+      [`${CASE}/images/img-2.jpg`]: 'photo',
+      [`${CASE}/images/img-3.jpg`]: 'photo',
+      [`${CASE}/images/img-3_x.json`]: 'where it was taken'
+    })
+    const ids = ['img-1', 'img-2', 'img-3']
+    const over = {
+      fileExhibits: ids.map(image),
+      chainNames: new Map([['img-1', { id: 'chain-id', path: `${CASE}/images/chain-id.jpg` }]]),
+      derivedFiles: new Map(ids.map((id) => [id, [derived(id)]])),
+      derivedVerifications: new Map(ids.map((id) => [id, [verified(`${id}-x`)]]))
+    }
+    const contents = decidePackageContents(
+      input({
+        ...over,
+        form: {
+          ...WORKING_COPY,
+          redactedImages: new Map([
+            ['img-1', packageFileOf(Buffer.from('a box over it'))],
+            ['img-2', null]
+          ])
+        },
+        source
+      })
+    )
+
+    expect(contents.files).toEqual([
+      { path: 'images/chain-id-redacted.png', content: holding('a box over it') },
+      { path: 'images/img-3.jpg', content: holding('photo') },
+      { path: 'images/img-3_x.json', content: holding('where it was taken') }
+    ])
+    expect(contents.ofFileExhibit('img-1')).toEqual({
+      enclosed: contents.files[0],
+      timestampTokenPath: null,
+      derivedFiles: []
+    })
+    expect(contents.ofFileExhibit('img-2')).toMatchObject({ enclosed: null, derivedFiles: [] })
+    expect(source.asked).toEqual([`${CASE}/images/img-3.jpg`, `${CASE}/images/img-3_x.json`])
+  })
+
   it("writes each Capture's files and Derived Files together, then the other Exhibits", () => {
     const second = capture('cap-2', 'second page')
     const contents = decidePackageContents(
@@ -589,7 +642,8 @@ describe("a Capture's own files in a Working Copy", () => {
           kind: 'working-copy',
           pageArchives: true,
           pagesHeldBack: new Set(),
-          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.from('pixels'))]])
+          operatorScreenshots: new Map([['cap-1', packageFileOf(Buffer.from('pixels'))]]),
+          redactedImages: new Map()
         },
         captures: [page, second],
         fileExhibits: [document('doc-1', 'statement')],

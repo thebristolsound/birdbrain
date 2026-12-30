@@ -1,11 +1,20 @@
 import type { UndrawnCapture } from '@shared/types'
 import { Button } from '@renderer/components/ui'
 import { RedactionIcon } from '@renderer/components/captures/annotation/RedactionIcon'
-import { captureCount } from '@renderer/components/export/captureCount'
+import { captureCount, imageCount } from '@renderer/components/export/captureCount'
 
-// The approved wording (#2550).
-export const undrawnQuestion = (count: number): string =>
-  `Couldn't draw annotations on ${captureCount(count)}. Export without them?`
+const isImage = ({ image }: UndrawnCapture): boolean => image === true
+
+// The approved wording (#2550). Not approved yet: the uploaded images (#1195).
+export function undrawnQuestion(undrawn: readonly UndrawnCapture[]): string {
+  const images = undrawn.filter(isImage).length
+  const captures = undrawn.length - images
+  const what = [
+    ...(captures > 0 ? [captureCount(captures)] : []),
+    ...(images > 0 ? [imageCount(images)] : [])
+  ]
+  return `Couldn't draw annotations on ${what.join(' and ')}. Export without them?`
+}
 
 // Not approved yet: what the approved question leaves to be said when a Redaction is among them.
 function redactionLine(count: number, workingCopy: boolean, pageArchives: boolean): string {
@@ -19,6 +28,12 @@ function redactionLine(count: number, workingCopy: boolean, pageArchives: boolea
     ? `1 Capture has a Redaction that cannot be drawn. Its image would show what the Redaction hides, so it is left out of ${where}.`
     : `${count} Captures have a Redaction that cannot be drawn. Their images would show what the Redactions hide, so they are left out of ${where}.`
 }
+
+// Not approved yet (#1195). Only a Working Copy draws on an uploaded image.
+const imageLine = (count: number): string =>
+  count === 1
+    ? `${imageCount(count)} has a Redaction that cannot be drawn. The image and the files Birdbrain made from it are left out of the Working Copy.`
+    : `${imageCount(count)} have a Redaction that cannot be drawn. The images and the files Birdbrain made from them are left out of the Working Copy.`
 
 interface UndrawnPromptProps {
   captures: UndrawnCapture[]
@@ -37,14 +52,19 @@ export function UndrawnPrompt({
   onCancel,
   onContinue
 }: UndrawnPromptProps) {
-  const redacted = captures.filter(({ redaction }) => redaction).length
+  const images = captures.filter(isImage).length
+  const redacted = captures.filter((undrawn) => undrawn.redaction && !isImage(undrawn)).length
+  const lines = [
+    ...(redacted > 0 ? [redactionLine(redacted, workingCopy, pageArchives)] : []),
+    ...(images > 0 ? [imageLine(images)] : [])
+  ]
   return (
     <div className="flex min-h-0 flex-col" data-testid="export-undrawn">
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-6">
         <h2 className="mb-3 text-sm font-semibold text-text-primary">
-          {undrawnQuestion(captures.length)}
+          {undrawnQuestion(captures)}
         </h2>
-        {redacted > 0 && (
+        {lines.length > 0 && (
           <p
             className="mb-3 flex gap-2 text-sm text-danger-fg"
             data-testid="export-undrawn-redactions"
@@ -52,7 +72,7 @@ export function UndrawnPrompt({
             <span className="mt-0.5 shrink-0">
               <RedactionIcon />
             </span>
-            {redactionLine(redacted, workingCopy, pageArchives)}
+            {lines.join(' ')}
           </p>
         )}
         <ul className="mb-4 overflow-hidden rounded-md border border-border">

@@ -155,8 +155,7 @@ describe('the Members tab whole-tab states', () => {
     expect(within(card).getByText('Sharing is not available on this computer')).toBeTruthy()
     expect(
       within(card).getByText(
-        'Birdbrain’s peer-to-peer library did not load here. It has no build for Intel Macs yet. ' +
-          'Everything else in this Case works.'
+        'Birdbrain’s peer-to-peer library did not load here. Everything else in this Case works.'
       )
     ).toBeTruthy()
     expect(within(card).getByText('A Case Archive is a one-time copy, not a sync.')).toBeTruthy()

@@ -141,7 +141,7 @@ describe('sanitizeHtml', () => {
     expect(
       sanitizeHtml(`<a href="https://ledger.example.org/a">Ledger</a>${SVG_SELECT_IN_TABLE}`)
     ).toEqual({
-      text: 'Ledgerx',
+      text: 'Ledger x',
       attrs: { href: ['https://ledger.example.org/a'], src: [], action: [], mailto: [] }
     })
   })
@@ -158,7 +158,7 @@ describe('sanitizeHtml', () => {
     const copied = (paragraphs: number): number =>
       elementsCopiedByConcat(() => {
         const { text } = sanitizeHtml('<p>word</p>'.repeat(paragraphs))
-        expect(text).toHaveLength(4 * paragraphs)
+        expect(text).toHaveLength(5 * paragraphs - 1)
       })
     expect(copied(4000)).toBeLessThanOrEqual(2 * copied(2000))
   })
@@ -190,11 +190,69 @@ describe('sanitizeHtml', () => {
     [
       'that is conditional and holds a link and an email',
       '<p>hi</p><!--[if IE]><a href="https://bad.example/ie">ie@bad.example</a><![endif]--><a href="https://ledger.example.org/a">Ledger</a>',
-      'hiLedger',
+      'hi Ledger',
       { ...noAttrs, href: ['https://ledger.example.org/a'] }
     ],
     ['alone on the page', '<!--only@bad.example-->', '', noAttrs]
   ])('leaves out a comment %s', (_, html, text, attrs) => {
     expect(sanitizeHtml(html)).toEqual({ text, attrs })
+  })
+
+  // (q) values that a page shows apart were joined into one that is not on it
+  it.each([
+    ['<table><tr><th>1.2.3.4</th><td>5</td><td>6</td></tr><tr><td>7</td></tr></table>', 4],
+    ['<p>1.2.3.4</p><p>5</p>', 2],
+    ['1.2.3.4<br>5', 2],
+    ['1.2.3.4<hr>5', 2],
+    ['1.2.3.4<div>5</div>6', 3],
+    ['<ul><li>1.2.3.4</li><li>5</li></ul>', 2],
+    ['<dl><dt>1.2.3.4</dt><dd>5</dd></dl>', 2],
+    ['<h2>1.2.3.4</h2><h3>5</h3>', 2],
+    ['<select><option>1.2.3.4</option><option>5</option></select>', 2],
+    ['1.2.3.4<button>5</button>6', 3],
+    ['1.2.3.4<textarea>5</textarea>6', 3],
+    ['1.2.3.4<input>5', 2],
+    ['<details><summary>1.2.3.4</summary>5</details>', 2]
+  ])('keeps apart the text the page shows apart in %s', (html, pieces) => {
+    const { text } = sanitizeHtml(html)
+    expect(text.split(' ')).toHaveLength(pieces)
+    expect(text.split(' ')[0]).toBe('1.2.3.4')
+  })
+
+  // One element to a case, so a name dropped from the list fails its own.
+  it.each(
+    [
+      'address article aside blockquote center dd details dialog dir div dl dt fieldset figcaption',
+      'figure footer form h1 h2 h3 h4 h5 h6 header hgroup legend li listing main menu nav ol p pre',
+      'search section summary ul xmp',
+      'button marquee meter optgroup option progress select textarea'
+    ].flatMap((names) => names.split(' '))
+  )('puts a space on each side of <%s>', (name) => {
+    expect(sanitizeHtml(`1.2.3.4<${name}>5</${name}>6`).text).toBe('1.2.3.4 5 6')
+  })
+
+  // An element that holds the rest of the page, a table, and what only a table may hold
+  it.each([
+    ['plaintext', '1.2.3.4<plaintext>5'],
+    ['table', '1.2.3.4<table></table>5'],
+    ['caption', '<table><caption>1.2.3.4</caption><caption>5</caption></table>'],
+    ['td', '<table><tr><td>1.2.3.4</td><td>5</td></tr></table>'],
+    ['th', '<table><tr><th>1.2.3.4</th><th>5</th></tr></table>'],
+    ['a row', '<table><tr><td>1.2.3.4</td></tr><tr><td>5</td></tr></table>'],
+    [
+      'a row group',
+      '<table><thead><tr><td>1.2.3.4</td></tr></thead><tbody><tr><td>5</td></tr></tbody></table>'
+    ]
+  ])('puts one space between two values parted by %s', (_, html) => {
+    expect(sanitizeHtml(html).text).toBe('1.2.3.4 5')
+  })
+
+  it.each([
+    ['185.220.<b>101.5</b>', '185.220.101.5'],
+    ['<a>wren</a><span>@desk</span>.exam<wbr>ple.net', 'wren@desk.example.net'],
+    ['<p>one <i>t</i>wo</p>', 'one two'],
+    ['185.220.<input type="HIDDEN" value="x">101.5', '185.220.101.5']
+  ])('keeps whole the text that the page shows whole in %s', (html, text) => {
+    expect(sanitizeHtml(html).text).toBe(text)
   })
 })

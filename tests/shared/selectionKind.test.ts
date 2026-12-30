@@ -243,6 +243,60 @@ describe('selectionToTagName', () => {
     expect(selectionToTagName(input)).toBe(expected)
   })
 
+  // Letters outside a-z are letters: three people named in three alphabets
+  // must not share the fallback Tag.
+  it.each([
+    ['Иванов', 'иванов'],
+    ['محمد', 'محمد'],
+    ['王小明', '王小明'],
+    ['राम शर्मा', 'राम-शर्मा'],
+    ['Müller', 'müller'],
+    ['São Paulo', 'são-paulo'],
+    ['José Pérez', 'josé-pérez']
+  ])('keeps the letters of %s', (input, expected) => {
+    expect(selectionToTagName(input)).toBe(expected)
+  })
+
+  it('gives one name for an accent typed as one character or as two', () => {
+    expect(selectionToTagName('Mu\u0308ller')).toBe('m\u00fcller')
+    expect(selectionToTagName('Mu\u0308ller')).toBe(selectionToTagName('M\u00fcller'))
+  })
+
+  // Lowercasing the Turkish capital leaves a combining dot over the i, which
+  // draws the same as a plain i.
+  it.each([
+    ['one character', '\u0130brahim'],
+    ['a letter and a dot', 'I\u0307brahim']
+  ])('gives a plain i for a dotted capital typed as %s', (_label, input) => {
+    expect(selectionToTagName(input)).toBe('ibrahim')
+  })
+
+  it.each([
+    ['a heart emoji', '\u2764\ufe0f\u2764\ufe0f\u2764\ufe0f'],
+    ['a joined emoji', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}'],
+    ['blank Hangul fillers', '\u3164\u3164\u3164'],
+    ['an accent on no letter', '- \u0301 -']
+  ])('falls back when %s leaves no visible letter or digit', (_label, input) => {
+    expect(selectionToTagName(input)).toBe('tagged')
+  })
+
+  it('leaves no invisible character in a name', () => {
+    expect(selectionToTagName('\u2764\ufe0f Müller \u2764\ufe0f Bank')).toBe('müller-bank')
+    // A soft hyphen a page put there for line breaking, and an Arabic
+    // direction mark, both of which a copied name can carry.
+    expect(selectionToTagName('Mül\u00adler')).toBe('müller')
+    expect(selectionToTagName('\u200fمح\u200fمد')).toBe('محمد')
+  })
+
+  it('cuts a long name between characters in any alphabet', () => {
+    expect(selectionToTagName('Александр Константинович')).toBe('александр-константинов')
+    // The 22nd place holds the joining hyphen.
+    expect(selectionToTagName('абвгдежзийклмнопрстуф хц')).toBe('абвгдежзийклмнопрстуф')
+    // Each of these letters is two UTF-16 units; a cut by units would keep 11.
+    const cut = selectionToTagName('\u{20bb7}'.repeat(30))
+    expect(cut).toBe('\u{20bb7}'.repeat(22))
+  })
+
   it('never ends on the hyphen a truncation landed in', () => {
     const name = selectionToTagName('alpha bravo charlie delta echo')
     expect(name.endsWith('-')).toBe(false)

@@ -44,6 +44,23 @@ export const storedPdfQueryOptions = (caseId: string, id: string) =>
     gcTime: 0
   })
 
+// The earlier versions that PDF holds and the files packed in it (#1191), with the settings above.
+export const storedPdfVersionsQueryOptions = (caseId: string, id: string) =>
+  queryOptions({
+    queryKey: queryKeys.storedPdfVersions(caseId, id),
+    queryFn: () => birdbrain.exhibits.readPdfVersions(caseId, id),
+    staleTime: 0,
+    gcTime: 0
+  })
+
+export const storedPdfFilesQueryOptions = (caseId: string, id: string) =>
+  queryOptions({
+    queryKey: queryKeys.storedPdfFiles(caseId, id),
+    queryFn: () => birdbrain.exhibits.readPdfFiles(caseId, id),
+    staleTime: 0,
+    gcTime: 0
+  })
+
 // The camera, date and location in a stored image (#47), kept no longer than the image above, so
 // that they too are what the file holds now.
 export const storedExifQueryOptions = (caseId: string, id: string) =>

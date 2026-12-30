@@ -212,15 +212,18 @@ function fitsOnlyCompanionCopy({
  * `chainVerified` is the caller's verdict on the chain the entries were read
  * from, and resolveExportCaptureEngine in export.ts reaches it by verifying that
  * same read. Where a Capture has more than one entry, the last one wins, as in
- * resolveEntrySignatures in export.ts.
+ * resolveEntrySignatures in export.ts. `sourceEntries` are the entries a
+ * Duplicate's source is looked up in: in a Shared Case a member can duplicate
+ * another member's Capture, whose entry is on that member's chain.
  */
 export function resolveCaptureEngineFacts(
   entries: Record<string, unknown>[],
-  chainVerified: boolean
+  chainVerified: boolean,
+  sourceEntries: Record<string, unknown>[] = entries
 ): Map<string, CaptureEngineEntry> {
   const byCaptureId = new Map<string, CaptureEngineEntry>()
   const origins = new Map<string, { method?: string; duplicateOf?: string; contentHash: string }>()
-  for (const raw of entries) {
+  for (const raw of sourceEntries) {
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
     if (parsed.success && parsed.data.type === 'capture') {
@@ -843,20 +846,6 @@ function describeExhibitNumbers(views: Array<{ number: number; citation: string 
   }
   if (known.length <= 8) return ` (Exhibits ${known.map((v) => v.number).join(', ')})`
   return ` (Exhibits ${first}–${last}, with gaps; see the exhibit index)`
-}
-
-/**
- * Whether this is the report of an Evidence Package whose Case held no evidence, the one package
- * for which VERIFY.md and verify.sh recompute the Package Hash. A null head is not enough: both
- * stop before that check in a Shared Case package, and in one whose index lists an exhibit.
- */
-function heldNoEvidence(data: ReportData): boolean {
-  return (
-    data.manifestHead === null &&
-    !data.sharedCase &&
-    data.captures.length === 0 &&
-    data.fileExhibits.length === 0
-  )
 }
 
 const NO_ARTIFACTS: PackagedArtifacts = {
@@ -1748,20 +1737,13 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
     package was built, not who signed a token retained from earlier`
     }.</li>
   </ol>
-  <p>Where a package carries a signed export entry, Birdbrain's own verifier makes one further
-  check${
-    heldNoEvidence(data)
-      ? ''
-      : ' that neither <code>VERIFY.md</code> nor <code>verify.sh</code> performs'
-  }: it hashes the
-  canonical, path-sorted artifact list in <code>evidence.json</code> and compares it to the
-  package hash in that entry.${
-    heldNoEvidence(data)
-      ? ` This package is of a Case that held no evidence, so
-  <code>VERIFY.md</code> and <code>verify.sh</code> make this check too.`
-      : ''
-  } A package built before export entries existed has none, and its
-  index is bound to no signed statement.</p>
+  <p>Where a package carries a signed export entry, <code>VERIFY.md</code>, <code>verify.sh</code>
+  and Birdbrain's own verifier each make one further check: they hash the canonical, path-sorted
+  artifact list in <code>evidence.json</code> and compare it to the package hash in that entry.
+  <code>VERIFY.md</code> and <code>verify.sh</code> can stop before this check in a package that
+  they have already failed, and they cannot make it where the path of a file holds a control
+  character, U+007F or U+FFFD. Neither then reports a pass. A package built before export entries
+  existed has none, and its index is bound to no signed statement.</p>
   <p><code>report.html</code>, <code>certification.html</code>${
     options.include.notes
       ? `, <code>VERIFY.md</code> and
@@ -1769,7 +1751,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       : ' and <code>VERIFY.md</code>'
   } are documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks them
   only against the index, which is not signed. Only the package hash in the signed export entry
-  binds them, which Birdbrain's own verifier checks and no step above recomputes.</p>
+  binds them, through the further check above.</p>
   ${
     data.tsaTrustAnchorBundled
       ? ''

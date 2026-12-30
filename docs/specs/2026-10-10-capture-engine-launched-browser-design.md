@@ -676,7 +676,11 @@ overlap (:34-35).
    listed as in flight. A new document request that has not committed is in flight too, and the
    MHTML and screenshot are of the committed document. If a new document commits before every
    artifact is taken, the engine abandons the Capture and says so, instead of mixing artifacts from
-   two documents. That the stream keeps order across a tab's CDP sessions is open question P11.
+   two documents. It does the same when a same-document navigation changes the page's address after
+   the cut, because the application can show another view there while the Capture is signed under the
+   address at the cut. The whole address counts, fragment included. For a passive Capture this
+   address check ends once the page's text and title are read, because nothing more is taken from the
+   page. That the stream keeps order across a tab's CDP sessions is open question P11.
 6. **Writing.** The engine writes the WARC once per Capture from the frozen recording, with the
    writer and record layout of the first slice. The recording continues; the next Capture of the
    same navigation overlaps this one, and each stays complete alone (ADR-0035:34-35).
@@ -1204,7 +1208,7 @@ Details, the WARC and PDF hashes, and the inventory come from CE-5.
 | The WebRTC check finds a candidate while the Egress is not Direct | Closes the browser before showing it | Message to the Operator |
 | A tab's `Network.enable`, `Network.setCacheDisabled`, or `Target.setAutoAttach` fails or does not answer within the setup bound ([Attach before request](#attach-before-request), step 2) | Marks the tab unrecorded; the tab has already resumed, because the resume is sent with the setup commands | A clicked Capture carries no Transaction Record and the inventory gives the reason; a passive Capture is skipped |
 | The document request is missing from the recording | No Transaction Record, no Bound TLS Details | Inventory reason |
-| A new document commits while a Capture is being taken | Abandons the Capture | Capture activity feed and panel |
+| A new document commits while a Capture is being taken, or the page's address changes between the cut and the last read of the page | Abandons the Capture | Capture activity feed, and the panel for a clicked Capture |
 | A body over budget, no longer held, or not fetched | Exchange kept without body | Inventory, as in the first slice |
 | A response from the cache or the back-forward cache | No exchange or a partial one | Inventory reason |
 | A response a service worker served | Exchange kept, without the server address | Inventory count of such exchanges (schema 7 ruling) |

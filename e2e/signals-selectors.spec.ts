@@ -1,4 +1,6 @@
+import type { Locator } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
+import { SIGNAL_COVERAGE_CAPTURES } from '@shared/constants'
 import { createCase, seedCapture, serverToken } from './fixtures/seed'
 
 // Selectors on the Signals screen, driven through the UI the way an analyst
@@ -112,6 +114,57 @@ test.describe('Selectors on the Signals screen', () => {
     await page.getByTestId('delete-selector-confirm').click()
     await expect(acmeRow).toHaveCount(0)
     await expect(regexRow).toBeVisible()
+  })
+
+  // The coverage strip is at its widest once the case has as many captures as it draws cells.
+  test('a full coverage strip leaves room for the name and the count at the minimum window size', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(90000)
+    const caseId = await createCase(page, 'Selectors Small Window E2E')
+    const token = await serverToken(page)
+    for (let i = 0; i < SIGNAL_COVERAGE_CAPTURES; i++) {
+      await seedCapture(page, caseId, token, { slug: `page-${i}`, text: 'harbour fees' })
+    }
+    // The outer size, as the Operator sets it: a content size under the minimum is refused.
+    await electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setSize(900, 600)
+    )
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900)
+
+    await page.getByRole('button', { name: 'Signals', exact: true }).click()
+    await page.waitForURL(/#\/cases\/.+\/signals/)
+    for (const [field, value] of [
+      ['add-selector-input', 'harbour fees'],
+      ['add-tag-input', 'port-notices']
+    ]) {
+      await page.getByTestId(field).fill(value)
+      await page.getByTestId(field).press('Enter')
+    }
+
+    const widthOf = async (locator: Locator) => (await locator.boundingBox())!.width
+    for (const name of ['harbour fees', 'port-notices']) {
+      const row = page.getByRole('row', { name, exact: true })
+      const cells = row.getByTestId('coverage-strip').locator('[data-covered]')
+      await expect(cells).toHaveCount(SIGNAL_COVERAGE_CAPTURES)
+      expect(await widthOf(cells.first())).toBeGreaterThan(1)
+
+      // Neither name is cut short, and the count ends inside its row.
+      const text = row.getByText(name, { exact: true }).first()
+      expect(await text.evaluate((el) => el.clientWidth - el.scrollWidth)).toBe(0)
+      expect(await widthOf(text)).toBeGreaterThan(80)
+      const rowBox = (await row.boundingBox())!
+      const countBox = (await row.getByTestId('signal-count').boundingBox())!
+      expect(countBox.x + countBox.width).toBeLessThan(rowBox.x + rowBox.width)
+
+      // Double-click edits in the same place, so the field needs the same room.
+      await row.getByTestId('signal-name-block').dblclick()
+      const field = row.getByRole('textbox')
+      expect(await widthOf(field)).toBeGreaterThan(80)
+      await field.press('Escape')
+      await expect(field).toHaveCount(0)
+    }
   })
 
   test('an invalid regex is refused with an inline error and saves nothing', async ({ page }) => {

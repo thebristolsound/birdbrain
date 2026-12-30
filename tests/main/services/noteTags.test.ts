@@ -323,6 +323,17 @@ describe('applyTagToNote', () => {
     expect(listTags()).toHaveLength(1)
   })
 
+  it('gives two people named outside a-z a tag each', () => {
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    for (const text of ['Иванов', '王小明']) {
+      applyTagToNote({ noteId: note.id, name: selectionToTagName(text) })
+    }
+
+    expect(new Set(getTagsForNote(note.id).map((t) => t.name))).toEqual(
+      new Set(['иванов', '王小明'])
+    )
+  })
+
   it('is idempotent: applying the same name twice leaves one link and one tag', () => {
     const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
     applyTagToNote({ noteId: note.id, name: 'repeat' })

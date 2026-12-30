@@ -16,7 +16,10 @@ import {
   TAB_RECORDING_BUDGET
 } from '@main/services/launchedBrowser/tabRecording'
 import { readWarc } from '../../../../src/packages/transaction-record/warcReader'
-import { writeTransactionRecord } from '../../../../src/packages/transaction-record/writer'
+import {
+  writeTransactionRecord,
+  type WriterInput
+} from '../../../../src/packages/transaction-record/writer'
 import { recordTexts } from '../../../helpers/transactionRecordText'
 
 // The Capture sequence over a fake page session (#1832; spec, "The Capture sequence"). The live
@@ -1029,6 +1032,91 @@ describe('captureTab', () => {
     })
     await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
     expect(page.sent).not.toContain('Page.printToPDF')
+  })
+
+  // A chat app that shows another conversation without loading a page.
+  describe('the page shows another view, with no new document', () => {
+    const ALICE = 'http://a.test/chat#alice'
+    const BOB = 'http://a.test/chat#bob'
+    const showView = (page: FakePage, url: string): void =>
+      page.emit('Page.navigatedWithinDocument', { frameId: TAB, url })
+
+    function setUpChat(view = BOB) {
+      const set = setUp()
+      loadDocument(set.page, ALICE)
+      return {
+        ...set,
+        // The view changes while the browser works on `method`, which then answers as ever.
+        changeDuring: (method: string, only = ''): void => {
+          const reply = set.page.replies.get(method)!
+          set.page.replies.set(method, (params) => {
+            if (String(params.expression ?? '').includes(only)) showView(set.page, view)
+            return reply(params)
+          })
+        },
+        changeDuringWrite: async (input: WriterInput) => {
+          showView(set.page, view)
+          return writeTransactionRecord(input)
+        }
+      }
+    }
+
+    describe.each([
+      ['clicked', {}],
+      ['passive', { passive: true }]
+    ])('during a %s Capture', (_kind, mode) => {
+      it.each([
+        ['layout metrics', 'Page.getLayoutMetrics', ''],
+        ['screenshot', 'Page.captureScreenshot', ''],
+        ['MHTML', 'Page.captureSnapshot', ''],
+        ['text and title', 'Runtime.evaluate', 'innerText']
+      ])('abandons it when that happens during the %s', async (_name, method, only) => {
+        const { input, changeDuring } = setUpChat()
+        changeDuring(method, only)
+        await expect(captureTab(input(mode))).rejects.toBeInstanceOf(CaptureAbandoned)
+      })
+
+      it('abandons it at once when the command does not answer', async () => {
+        const { page, input } = setUpChat()
+        page.replies.set('Page.captureSnapshot', () => {
+          showView(page, BOB)
+          return UNANSWERED()
+        })
+        const startedAt = Date.now()
+        await expect(
+          captureTab(input({ ...mode, timings: { ...TIMINGS, artifactMs: 5_000 } }))
+        ).rejects.toBeInstanceOf(CaptureAbandoned)
+        expect(Date.now() - startedAt).toBeLessThan(2_500)
+      })
+
+      it('takes it when the page rewrites its history without changing its address', async () => {
+        const { input, changeDuring } = setUpChat(ALICE)
+        changeDuring('Page.captureScreenshot')
+        expect((await captureTab(input(mode))).url).toBe(ALICE)
+      })
+    })
+
+    it('abandons a clicked Capture when that happens during the print', async () => {
+      const { input, changeDuring } = setUpChat()
+      changeDuring('Page.printToPDF')
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+    })
+
+    it('abandons a clicked Capture when that happens as its record is written', async () => {
+      const { page, input, changeDuringWrite } = setUpChat()
+      await expect(captureTab(input({ write: changeDuringWrite }))).rejects.toBeInstanceOf(
+        CaptureAbandoned
+      )
+      expect(page.sent).not.toContain('Page.printToPDF')
+    })
+
+    it('keeps a passive Capture then, because nothing more is read from the page', async () => {
+      const { recording, input, changeDuringWrite } = setUpChat()
+      const artifacts = await captureTab(input({ passive: true, write: changeDuringWrite }))
+      expect(recording.pageUrl()).toBe(BOB)
+      expect(artifacts).toMatchObject({ url: ALICE, title: 'Page title', text: 'Page text' })
+      expect(artifacts.transactionRecord).toBeDefined()
+    })
   })
 
   it('fails when a script in the isolated world throws', async () => {

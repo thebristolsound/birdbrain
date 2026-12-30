@@ -100,12 +100,29 @@ describe('the Iroh binding loader (#1809)', () => {
     expect(isSharingAvailable(createBindingLoader(() => net.binding()))).toBe(true)
   })
 
-  // 1.1.0 ships every desktop build but darwin-x64, where the loader reads null.
-  const intelMac = process.platform === 'darwin' && process.arch === 'x64'
-  it.skipIf(intelMac)("loads this platform's real binding", () => {
+  it("loads this platform's real binding", () => {
     const binding = irohBinding()
     expect(binding).not.toBeNull()
     expect(typeof binding?.Endpoint.builder).toBe('function')
+  })
+
+  // An invite carries the Owner's ticket, and the two installations can run
+  // different releases. The ticket is the one 1.2.0 printed for this key and
+  // relay in a probe on 2026-12-29.
+  it('reads and writes a ticket as version 1.2.0 of the binding did', () => {
+    const binding = irohBinding()
+    if (binding === null) throw new Error('the real binding did not load')
+    const { EndpointAddr, EndpointTicket, SecretKey } = binding
+    const ticket =
+      'endpointadievmrsoqv3jkz2cnul2rqv4ttnaiskw4nac25pquqkgmwjo6dtoaiaenuhi5dqom5c6l3von3tc' +
+      'ljrfzzgk3dbpexg4mbonfzg62bonruw42zof4'
+    const relay = 'https://usw1-1.relay.n0.iroh.link./'
+    const id = SecretKey.fromBytes(key(0x11)).public()
+    const addr = EndpointTicket.fromString(ticket).endpointAddr()
+    expect(addr.id().toString()).toBe(id.toString())
+    expect(addr.relayUrl()).toBe(relay)
+    expect(addr.directAddresses()).toEqual([])
+    expect(EndpointTicket.fromAddr(new EndpointAddr(id, relay, [])).toString()).toBe(ticket)
   })
 })
 
@@ -129,9 +146,9 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
     const transport = await start(1)
     expect(net.binds).toEqual([
       {
-        secretKey: Array.from(key(1)),
+        secretKey: Uint8Array.from(key(1)),
         relayMode: { kind: 'default' },
-        alpns: [Array.from(Buffer.from(SYNC_ALPN))],
+        alpns: [Uint8Array.from(Buffer.from(SYNC_ALPN))],
         preset: 'minimal'
       }
     ])
@@ -211,8 +228,9 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
     for (const t of [...dialers, listener]) await t.close()
   })
 
-  // The messages are the ones @number0/iroh 1.2.0 rejected an incoming
-  // connection with, and one it has not been seen to use.
+  // The messages are the ones @number0/iroh 1.2.0 and 2.0.0 rejected an
+  // incoming connection with, and one neither has been seen to use. The wrong
+  // ALPN reads as the third from a 1.2.0 peer and the fourth from a 2.0.0 one.
   it.each([
     ['timed out', 'TIMED_OUT'],
     [
@@ -223,6 +241,10 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
     [
       'TransportError(Error { code: Code::crypto(78), frame: None, reason: "peer doesn\'t ' +
         'support any known protocol", crypto: Some(NoApplicationProtocol) })',
+      'CONNECTION_LOST'
+    ],
+    [
+      "the cryptographic handshake failed: error 120: peer doesn't support any known protocol",
       'CONNECTION_LOST'
     ],
     ['something new', 'TRANSPORT_FAILED']
@@ -423,6 +445,9 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
 
 // The strings are what the 1.2.0 binding printed in a probe against n0's
 // relays on 2026-10-30; the first is a peer closing its connection normally.
+// In a probe on 2026-12-29, 2.0.0 printed the same shape for a peer closing
+// with and without an error, a timeout, a local close, a stopped stream, a
+// reset stream and a finished one.
 describe('naming why the Iroh binding ended a stream', () => {
   it.each([
     [

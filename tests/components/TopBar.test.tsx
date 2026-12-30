@@ -28,7 +28,9 @@ function matchRoute({ to, fuzzy }: { to: string; fuzzy?: boolean }) {
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
   useRouter: () => ({ history: { back: vi.fn() } }),
-  useMatchRoute: () => matchRoute,
+  // A new function each time, as the router's own is once the address changes.
+  useMatchRoute: () => (to: Parameters<typeof matchRoute>[0]) => matchRoute(to),
+  useRouterState: () => routerState.pathname,
   // The panel in the popover asks which Case is on screen; the screens these tests open it on
   // have none.
   useParams: () => ({})
@@ -57,7 +59,12 @@ function renderAt(pathname: string) {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return { ...render(<TopBar />, { wrapper: Wrapper }), client }
+  const view = render(<TopBar />, { wrapper: Wrapper })
+  const goTo = (to: string) => {
+    routerState.pathname = to
+    view.rerender(<TopBar />)
+  }
+  return { ...view, client, goTo }
 }
 
 let getCase: ReturnType<typeof vi.fn>
@@ -85,6 +92,18 @@ describe('the case chrome', () => {
       expect(screen.getByTestId('topbar-case-name').textContent).toContain('Operation Kestrel')
     )
     expect(screen.getByTestId('global-search-input')).toBeTruthy()
+  })
+
+  it('keeps a typed search between the screens of a Case, and drops it on another Case', () => {
+    const { goTo } = renderAt('/cases/case1/overview')
+    const field = () => screen.getByTestId('global-search-input') as HTMLInputElement
+    fireEvent.change(field(), { target: { value: 'kestrel' } })
+
+    goTo('/cases/case1/notes')
+    expect(field().value).toBe('kestrel')
+    goTo('/cases/case2/notes')
+    expect(field().value).toBe('')
+    expect(screen.queryByTestId('global-search-results')).toBeNull()
   })
 
   // The status group, then the capture control (LaunchControl.test.tsx): Launch browser and the

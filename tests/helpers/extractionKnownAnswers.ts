@@ -6,7 +6,8 @@ import type { ExtractedDatum } from '@main/services/dataExtractor'
 // with extractData(extractHtmlFromMhtml(fixture)) at commit 3d9ef9a9. The page of
 // unusual hosts came later (#2459): the hosts whose rows the ioc-extractor and tldts
 // updates of #2455 could change, pinned at 1a1ad529 with the wrong rows as they were. Its two
-// hosts with '--' have read whole since patches/ioc-extractor@8.2.1.patch keeps such a name.
+// hosts with '--' have read whole since patches/ioc-extractor@8.2.1.patch keeps such a name. The
+// page of adjacent elements holds rows written by hand from the page itself.
 export const FIXTURE_KNOWN_ANSWERS: Record<string, string[]> = {
   'cnn-pope-synthetic.mhtml': [
     'Infrastructure|Domain Reference|cnn.com',
@@ -32,6 +33,27 @@ export const FIXTURE_KNOWN_ANSWERS: Record<string, string[]> = {
     // Wrong: the page holds this after one more label, 'q' 63 times. The whole host is 267
     // characters, too long for a row, and the scan matched from its second label.
     `Infrastructure|Domain Reference|${['r', 's', 't'].map((letter) => letter.repeat(63)).join('.')}.example.net`
+  ],
+  // No whitespace between its tags: each cell, paragraph, line and list item holds one value,
+  // and the last paragraph holds two values that inline elements and <wbr> split.
+  'adjacent-elements-synthetic.mhtml': [
+    'Cryptocurrency|Bitcoin Address|1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa',
+    'Infrastructure|Domain Reference|depot.example.net',
+    'Infrastructure|Domain Reference|desk.example.net',
+    'Infrastructure|Domain Reference|ledger.example.net',
+    'Infrastructure|Domain Reference|mirror.example.net',
+    'Infrastructure|Domain Reference|post.example.net',
+    'Infrastructure|Email Address|boris@post.example.net',
+    'Infrastructure|Email Address|carol@post.example.net',
+    'Infrastructure|Email Address|finch@desk.example.net',
+    'Infrastructure|Email Address|wren@desk.example.net',
+    'Infrastructure|IPv4 Address|1.0.0.1',
+    'Infrastructure|IPv4 Address|1.1.1.1',
+    'Infrastructure|IPv4 Address|208.67.222.222',
+    'Infrastructure|IPv4 Address|8.8.4.4',
+    'Infrastructure|IPv4 Address|8.8.8.8',
+    'Infrastructure|IPv4 Address|9.9.9.9',
+    'Infrastructure|MD5 Hash|d41d8cd98f00b204e9800998ecf8427e'
   ]
 }
 

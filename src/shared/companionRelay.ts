@@ -61,7 +61,7 @@ export const RELAY_SCRIPTS: ReadonlyMap<string, string> = new Map([
   ['465e148293992545a90603c885cf1fbfe716a4a809f0382d6182c908b5458ea5', 'device pixel ratio'],
   ['c5c4aa78e1eec03701552549fa179bc23adfda37f20a54684676f13af0ce0cb2', 'content type'],
   ['b443ba1f6332d4884c6c38e7df41e13c2efd83761e93cf6ea261353c0e95dd71', 'finished loads'],
-  ['9f6dfc5331ab764123f62afbd1c60d2a98a88da0972c30509955c0150fb5550a', 'Birdbrain nodes'],
+  ['b3a956b6558344525d945b93031c1cf6696b92fdffe823e61d0d6bb1e3721b06', 'Birdbrain nodes'],
   ['76e212837cd1c547729e10f6c19e81b148e069dab190837a921798d6e1157639', 'page text'],
   ['ad98e9a1dfcb2011ed4da514769699edd278d7e7ae43f167bcdffd3fe696f63f', 'scroll step'],
   ['bb58f7e72347b94fa8c7c308cbf4a5582d4ac7bedce1382437847f4f32ced490', 'scroll reset']

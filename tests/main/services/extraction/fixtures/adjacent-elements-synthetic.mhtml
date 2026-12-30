@@ -1,0 +1,26 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://www.example.net/adjacent-elements
+Subject: Adjacent Elements
+Date: Wed, 30 Dec 2026 10:00:00 -0000
+MIME-Version: 1.0
+Content-Type: multipart/related;
+	type="text/html";
+	boundary="----=_NextPart_000_0001"
+
+
+------=_NextPart_000_0001
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://www.example.net/adjacent-elements
+
+<!DOCTYPE html><html lang=3D"en"><head><meta charset=3D"UTF-8"><title>Adjac=
+ent Elements - Synthetic Log</title></head><body><h1>Synthetic log</h1><h2>=
+mirror.example.net</h2><h2>depot.example.net</h2><table><tr><th>Host</th><t=
+h>Hits</th><th>Contact</th></tr><tr><td>8.8.4.4</td><td>4</td><td>wren@desk=
+.example.net</td></tr><tr><td>9.9.9.9</td><td>12</td><td>finch@desk.example=
+.net</td></tr></table><p>boris@post.example.net</p><p>carol@post.example.ne=
+t</p><div>1.1.1.1<br>1.0.0.1<br>8.8.8.8</div><ul><li>1A1zP1eP5QGefi2DMPTfTL=
+5SLmv7DivfNa</li><li>d41d8cd98f00b204e9800998ecf8427e</li></ul><p>Split by =
+inline elements only: 208.67.<b>222.222</b> and led<wbr>ger.exam<i>ple</i>.=
+net</p></body></html>
+------=_NextPart_000_0001--

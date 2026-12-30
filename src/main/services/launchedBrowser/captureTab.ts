@@ -23,7 +23,8 @@ import type { CutRecording, TabRecording } from '@main/services/launchedBrowser/
 // order: the tab brought to the front when it is behind another, Scroll-to-load when the Operator
 // asked, bounded network quiet, the cut, the screenshot, MHTML, the page text, the Transaction
 // Record, the PDF last. Every page read runs in an isolated world. A new document committing before
-// every artifact is taken abandons the Capture.
+// every artifact is taken abandons the Capture, and so does a page whose address changes between the
+// cut and its last read.
 
 export const CAPTURE_TIMINGS = {
   networkIdleMs: NETWORK_IDLE_MS,
@@ -245,16 +246,21 @@ async function recordOf(
  * the front. Throws `TabNotInFront`, before anything is taken, for a tab that stays hidden, or that a
  * passive Capture finds hidden, and for one hidden by the cut when its screenshot is not answered in
  * time; what `atCut` throws, and `PageNotRecorded` for a passive Capture, by the cut;
- * `CaptureAbandoned` when a new document committed before every artifact was taken; any other throw
- * means an artifact the Capture cannot do without (the screenshot, MHTML, the text) failed, or may be
- * wrong.
+ * `CaptureAbandoned` when a new document committed before every artifact was taken, or when the
+ * page's address changed between the cut and the last read of the page; any other throw means an
+ * artifact the Capture cannot do without (the screenshot, MHTML, the text) failed, or may be wrong.
  */
 export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArtifacts> {
   const { session, recording, tabId } = input
   const timings = { ...CAPTURE_TIMINGS, ...input.timings }
   const startedOn = recording.navigationId()
+  // The cut, from then until nothing more is read from the page. An application can show another view
+  // with no new document, and the Capture is signed under the address at the cut. Addresses are
+  // compared whole, because it can do that by changing only the fragment.
+  let heldTo: CutRecording | undefined
   const unchanged = (): void => {
     if (recording.navigationId() !== startedOn) throw new CaptureAbandoned()
+    if (heldTo && recording.pageUrl() !== heldTo.pageUrl) throw new CaptureAbandoned()
   }
   // A command the browser cannot answer for a page that has gone, such as a snapshot during a
   // navigation, abandons the Capture at once instead of running out its bound, and a command that
@@ -384,6 +390,7 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
 
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()
+  heldTo = cut
   const recordedAt = new Date().toISOString()
   const openAtCut = [...(sentScreenshots.get(session)?.open ?? [])]
   // One limit for a hidden tab's two commands together. A visible tab's have the artifact bound each.
@@ -410,14 +417,18 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   const text = typeof read?.text === 'string' ? read.text : undefined
   const title = typeof read?.title === 'string' ? read.title : ''
   unchanged()
+  // A passive Capture reads nothing more from the page. Its record can take seconds to collect, and a
+  // view that changes meanwhile does not queue the page again.
+  if (input.passive) heldTo = undefined
 
   const { record, httpStatus } = await recordOf(cut, input, timings, recordedAt)
   unchanged()
 
   // `Page.printToPDF`, last, because printing fires `beforeprint` and starts requests. A print
   // that fails records the PDF absent as `failed`, as the background renderer's does, unless a
-  // new document committed during it, which abandons the whole Capture. A passive Capture prints
-  // nothing in a page the Operator may be reading (spec, "Passive capture").
+  // new document committed or the page's address changed during it, which abandons the whole
+  // Capture. A passive Capture prints nothing in a page the Operator may be reading (spec, "Passive
+  // capture").
   const pdf: PdfOutcome = input.passive
     ? { present: false, reason: 'not-taken-passive' }
     : await printPdf(screenshotRecord.contentHeight, {

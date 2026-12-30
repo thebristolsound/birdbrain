@@ -24,6 +24,10 @@ export const queryKeys = {
     ['captures', 'matchingSelectors', caseId] as const,
   captureCounts: ['captureCounts'] as const,
   captureFavorites: (caseId: string) => ['captures', 'favorites', caseId] as const,
+  // Prefixes over every query text. The field search is not under the first: its second element is
+  // 'fields', not the Case.
+  searchAll: (caseId: string) => ['search', caseId] as const,
+  fieldSearchAll: (caseId: string) => ['search', 'fields', caseId] as const,
   search: (caseId: string, query: string) => ['search', caseId, query] as const,
   fieldSearch: (caseId: string, query: string) => ['search', 'fields', caseId, query] as const,
   // Prefix over every tag read. A write to a tag itself (create, update, delete,
@@ -93,6 +97,9 @@ export const queryKeys = {
     ['exhibits', 'verification', caseId, exhibitId] as const,
   storedImage: (caseId: string, id: string) => ['exhibits', 'image', caseId, id] as const,
   storedPdf: (caseId: string, id: string) => ['exhibits', 'pdf', caseId, id] as const,
+  storedPdfVersions: (caseId: string, id: string) =>
+    ['exhibits', 'pdf-versions', caseId, id] as const,
+  storedPdfFiles: (caseId: string, id: string) => ['exhibits', 'pdf-files', caseId, id] as const,
   storedExif: (caseId: string, id: string) => ['exhibits', 'exif', caseId, id] as const,
   // A committed attachment read as a tool report (#2299), as `stagingToolReport` is below.
   exhibitToolReport: (caseId: string, exhibitId: string) =>

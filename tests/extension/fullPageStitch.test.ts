@@ -7,6 +7,7 @@
 // The size-limit tests below pin when a screenshot is reported as cut short, the
 // height it reached, and that the image itself is stitched from the slices kept.
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { installCustomHighlights } from './customHighlights'
 
 type SendResponse = (response?: unknown) => void
 type Listener = (message: unknown, sender: unknown, sendResponse: SendResponse) => unknown
@@ -21,19 +22,22 @@ const BITMAP_W = Math.round(VIEWPORT_W * DPR)
 const BITMAP_H = Math.round(VIEWPORT_H * DPR)
 
 const scrollRequests: number[] = []
+const scrollBehaviors: Array<ScrollBehavior | undefined> = []
 const drawCalls: number[][] = []
 let canvasDims: { w: number; h: number } | null = null
 let scrollY = 0
 const HEADER_H = 60
 let header: HTMLElement | null = null
 let pageHeight = PAGE_H
-// How far short of the place asked for a scroll past the top ends, as smooth scrolling can. An
-// instant scroll always arrives.
+// How far short of the place asked for a scroll past the top ends, as CSS scroll snapping can.
 let scrollShortBy = 0
+// Whether the page's CSS sets `scroll-behavior: smooth`.
+let smoothPage = false
 // Called before each frame with its number from 0; answering false fails the frame.
 let onFrame: (frame: number) => boolean = () => true
 let frames = 0
 let frameError = 'Frame failed'
+const NOT_ALLOWED = "Error: Either the '<all_urls>' or 'activeTab' permission is required."
 
 function dispatchAsync(message: unknown): Promise<unknown> {
   return new Promise((resolve) => {
@@ -62,6 +66,7 @@ async function dispatchWithoutPauses(message: unknown): Promise<unknown> {
 }
 
 beforeAll(async () => {
+  installCustomHighlights()
   vi.stubGlobal('chrome', {
     runtime: {
       onMessage: { addListener: (fn: Listener) => listeners.push(fn) },
@@ -103,24 +108,38 @@ beforeAll(async () => {
     get: () => pageHeight + (header?.style.position === 'relative' ? HEADER_H : 0)
   })
   // Browser semantics: scroll requests past the end clamp to the last viewport
-  window.scrollTo = ((x: number | ScrollToOptions, atY?: number) => {
-    const y = typeof x === 'object' ? x.top! : atY!
-    scrollRequests.push(y)
-    const short = typeof x === 'object' && x.behavior === 'instant' ? 0 : scrollShortBy
+  const scroll = (y: number, behavior: ScrollBehavior | undefined): void => {
+    scrollBehaviors.push(behavior)
     const end = document.documentElement.scrollHeight - VIEWPORT_H
-    scrollY = Math.max(0, Math.min(y - short, end))
+    const target = Math.max(0, Math.min(y - scrollShortBy, end))
+    // jsdom does not animate. On a smooth page, a scroll that does not ask to be instant is
+    // still under way when the capture reads the position.
+    scrollY = smoothPage && behavior !== 'instant' ? (scrollY + target) / 2 : target
+  }
+  type ScrollArgs = [ScrollToOptions] | [number, number]
+  const parse = (args: ScrollArgs): ScrollToOptions =>
+    args.length === 1 ? args[0] : { left: args[0], top: args[1] }
+  window.scrollTo = ((...args: ScrollArgs) => {
+    const { top = 0, behavior } = parse(args)
+    scrollRequests.push(top)
+    scroll(top, behavior)
   }) as typeof window.scrollTo
-  window.scrollBy = () => {}
+  window.scrollBy = ((...args: ScrollArgs) => {
+    const { top = 0, behavior } = parse(args)
+    scroll(scrollY + top, behavior)
+  }) as typeof window.scrollBy
   await import('../../extension/src/content')
 })
 
 beforeEach(() => {
   scrollRequests.length = 0
+  scrollBehaviors.length = 0
   drawCalls.length = 0
   canvasDims = null
   scrollY = 0
   pageHeight = PAGE_H
   scrollShortBy = 0
+  smoothPage = false
   header?.remove()
   header = null
   onFrame = () => true
@@ -323,7 +342,7 @@ describe('a page that an earlier copy of the script still scrolls', () => {
   })
 
   it('is stored whole on a page that scrolls smoothly', async () => {
-    scrollShortBy = 100
+    smoothPage = true
 
     expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
     expect(places()).toEqual(WHOLE_PAGE)
@@ -390,7 +409,7 @@ describe.each([
   // As for a Tag or a Quote from the selection bar, which gives the extension no such permission.
   it('asks only once when the extension may not photograph the tab', async () => {
     onFrame = () => false
-    frameError = "Error: Either the '<all_urls>' or 'activeTab' permission is required."
+    frameError = NOT_ALLOWED
 
     expect(await dispatchWithoutPauses(request)).toEqual({
       error: 'Error: No frame of the full-page screenshot could be taken'
@@ -476,5 +495,43 @@ describe.each([
     }
 
     expect(await dispatchWithoutPauses(request)).toEqual({ screenshot: SCREENSHOT })
+  })
+})
+
+// A page whose CSS asks for smooth scrolling animates every scroll that does not say otherwise, so
+// the offset was read, and the frame taken, on the way to the place asked for.
+describe.each([
+  // Three frames and the return to the start. The scrolling route adds three scrolls: one step
+  // down to load the page, one to the top before the first frame, and a second return to the
+  // start. A frame Chrome does not allow is asked for once, so a failed capture has one frame, and
+  // the scrolling route's outer `catch` returns to the start once more. The step down is taken once:
+  // its time limit is long enough to start it on a busy machine and shorter than its pause of 500 ms.
+  { route: 'full-page', request: FULL_PAGE, scrolls: 4, scrollsOnFailure: 2 },
+  {
+    route: 'scrolling',
+    request: { ...SCROLLING, scrollTimeoutMs: 200 },
+    scrolls: 7,
+    scrollsOnFailure: 6
+  }
+])('a smooth-scrolling page on the $route route', ({ request, scrolls, scrollsOnFailure }) => {
+  beforeEach(() => {
+    smoothPage = true
+    scrollY = 300
+  })
+
+  it('is stitched where a plain page is, and left where the operator had it', async () => {
+    expect(await dispatchAsync(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(canvasDims).toEqual({ w: BITMAP_W, h: Math.round(PAGE_H * DPR) })
+    expect(drawCalls.map((c) => c[5])).toEqual([0, BITMAP_H, Math.round(1300 * DPR)])
+    expect(scrollY).toBe(300)
+    expect(scrollBehaviors).toEqual(Array(scrolls).fill('instant'))
+  })
+
+  it('is left where the operator had it when no frame could be taken', async () => {
+    onFrame = () => false
+    frameError = NOT_ALLOWED
+    expect(await dispatchAsync(request)).toHaveProperty('error')
+    expect(scrollY).toBe(300)
+    expect(scrollBehaviors).toEqual(Array(scrollsOnFailure).fill('instant'))
   })
 })

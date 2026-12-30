@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -17,7 +17,7 @@ import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
 import { ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
 import { IpcFailure } from '@main/ipcWrap'
-import type { AnnotationGroup } from '@shared/annotationGroups'
+import { pinsIncluded, type AnnotationGroup } from '@shared/annotationGroups'
 import {
   acceptedEntries,
   acquiredIds,
@@ -113,9 +113,11 @@ import type {
   DerivedFile,
   Exhibit,
   ExhibitVerification,
+  ExportContentsSummary,
   ExportDialogPreflight,
   ExportOptions,
   ExportPreflight,
+  FileTally,
   HashVerification,
   AnnotationPin,
   Note,
@@ -468,16 +470,22 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   // toolbar: an unstamped capture the operator did not select is not going to
   // export, so counting it would warn about evidence the package will not
   // contain (PR #842 review).
-  const all = captureRepo.listCaptures(caseId)
-  const captures = captureIds ? all.filter((c) => captureIds.includes(c.id)) : all
+  const allCaptures = captureRepo.listCaptures(caseId)
+  const allExhibits = listExhibits(caseId)
+  const scope = scopeExhibits(allCaptures, allExhibits, captureIds)
+  const { captures } = scope
   const caseDir = join(getStorageRoot(), caseId)
-  const index = buildTrustedTimeIndex(caseDir, listExhibits(caseId))
+  const index = buildTrustedTimeIndex(caseDir, allExhibits)
   const annotated = annotatedAmong(caseId, captures)
   const hasArrived = annotated.length > 0 ? arrivedCaptures(caseId) : () => false
   const layers = annotated.map(({ id }) => ({
     id,
     authors: getAnnotationsByAuthor(id, hasArrived(id))
   }))
+  const listedNotes = noteRepo.listShownNotes(caseId)
+  const noteScope = resolveNoteScope(caseId, allCaptures, allExhibits, scope)
+  const countNotes = (withPins: boolean): number =>
+    selectNotes(listedNotes, withPins, captureIds ? noteScope : null).notes.length
   return {
     ...resolveExportTrustedTime(captures, index).preflight,
     // Never scoped to the selection: every export that carries the Manifest
@@ -486,6 +494,45 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     annotations: {
       ...summarizeAnnotations(layers.map(({ authors }) => authors)),
       pagesLeftOutCount: pagesLeftOut(captures, partlyHidden(layers, new Set())).size
+    },
+    contents: {
+      ...tallyCaptureFiles(captures),
+      noteCount: { withPins: countNotes(true), withoutPins: countNotes(false) }
+    }
+  }
+}
+
+type CaptureFileTallies = Pick<ExportContentsSummary, 'pageArchives' | 'screenshots'> // layout-exempt: field names
+
+/**
+ * The page archives and screenshots an export of these Captures would hold, for the dialog to
+ * state (#1555). A file is looked for and measured, and never read. So a screenshot is told from
+ * another by its recorded hash, and one with no recorded hash is counted on its own.
+ */
+function tallyCaptureFiles(captures: Capture[]): CaptureFileTallies {
+  const sizeOf = ({ caseId, id }: Capture, type: 'mhtml' | 'png'): number | undefined =>
+    statSync(defaultCaptureStore.artifactPaths(caseId, id, type).abs, { throwIfNoEntry: false })
+      ?.size
+  const tally = (sizes: number[]): FileTally => ({
+    files: sizes.length,
+    bytes: sizes.reduce((sum, size) => sum + size, 0)
+  })
+  const recorded = new Map<string, number>()
+  const unrecorded: number[] = []
+  let captureCount = 0
+  for (const capture of captures) {
+    const size = sizeOf(capture, 'png')
+    if (size === undefined) continue
+    captureCount++
+    if (capture.screenshotHash) recorded.set(capture.screenshotHash, size)
+    else unrecorded.push(size)
+  }
+  return {
+    pageArchives: tally(captures.flatMap((capture) => sizeOf(capture, 'mhtml') ?? [])),
+    screenshots: {
+      captureCount,
+      stored: tally([...recorded.values(), ...unrecorded]),
+      recorded: tally([...recorded.values()])
     }
   }
 }
@@ -830,25 +877,55 @@ export function pinNoteTravelsWithSelection(
 /** What the legend prints for a pin whose note the selection keeps back, after its number. */
 export const PIN_NOTE_LEFT_OUT = '(note left out: it mentions a Capture outside this selection)'
 
-/**
- * A pin's note leaves the app only with its pin (storage design, "One rule for a pin's note";
- * #2540). Pins are included when the screenshots are, with annotations burned in and the `Pins and
- * notes` switch on (#2550). A pin whose Capture was deleted can no longer be shown, and its Note
- * follows the Notes choice alone, as an ordinary Note does.
- */
-export function pinsIncluded({
-  include,
-  withoutAnnotations
-}: Pick<ExportOptions, 'include' | 'withoutAnnotations'>): boolean {
-  return (
-    include.screenshots &&
-    include.annotations === 'burned' &&
-    !(withoutAnnotations ?? []).includes('pins')
-  )
-}
-
 export function isPinNote(note: Note): boolean {
   return note.pin !== undefined && !note.pin.captureDeleted
+}
+
+/** What `noteTravelsWithSelection` reads to tell a note's pointers in the selection from others. */
+interface NoteScope {
+  selectedIds: ReadonlySet<string>
+  caseIds: ReadonlySet<string>
+  pinnedOn: ReadonlyMap<string, string>
+}
+
+function resolveNoteScope(
+  caseId: string,
+  allCaptures: Capture[],
+  allExhibits: Exhibit[],
+  scope: ExportScope
+): NoteScope {
+  return {
+    selectedIds: new Set([...scope.captures, ...scope.fileExhibits].map(({ id }) => id)),
+    caseIds: new Set([...allCaptures, ...allExhibits].map(({ id }) => id)),
+    pinnedOn: new Map(casePins(caseId).map((pin) => [pin.id, pin.captureId]))
+  }
+}
+
+/**
+ * The Notes an export's notes.md holds, and how many it leaves out on each ground. The one rule of
+ * the export and of the count its dialog states first (#1555).
+ *
+ * A pin's note leaves only with its pin (#2540): with pins off, notes.md holds the other Notes
+ * and says how many pin notes it leaves out. Notes are scoped with the Exhibits on a selection
+ * export (#985): `noteTravelsWithSelection` holds the rule and its grounds. `selection` is null
+ * for the whole Case.
+ */
+function selectNotes(
+  listed: Note[],
+  withPins: boolean,
+  selection: NoteScope | null
+): { notes: Note[]; pinNotesLeftOut: number; omittedNoteCount: number } {
+  const caseNotes = withPins ? listed : listed.filter((note) => !isPinNote(note))
+  const notes = selection
+    ? caseNotes.filter((note) =>
+        noteTravelsWithSelection(note, selection.selectedIds, selection.caseIds, selection.pinnedOn)
+      )
+    : caseNotes
+  return {
+    notes,
+    pinNotesLeftOut: listed.length - caseNotes.length,
+    omittedNoteCount: caseNotes.length - notes.length
+  }
 }
 
 // The pins of each of `captures`, in the order given: the report sorts them by snapshot time and
@@ -950,30 +1027,15 @@ async function writeExport(
   // still written then, so "no notes existed" stays distinguishable from
   // "notes were excluded".
   //
-  // Scoped with the Exhibits on a selection export (#985): `noteTravelsWithSelection`
-  // holds the rule and its grounds.
-  //
-  // A pin's note leaves only with its pin (#2540): with pins off, notes.md holds the other Notes
-  // and says how many pin notes it leaves out. A pin whose Note is not written yet is listed by its
-  // own text, as the Notes screen lists it and the legend prints it.
-  const listedNotes = options.include.notes ? noteRepo.listShownNotes(caseId) : null
-  const withPins = pinsIncluded(options)
-  const caseNotes =
-    listedNotes !== null && !withPins ? listedNotes.filter((note) => !isPinNote(note)) : listedNotes
-  const pinNotesLeftOut =
-    listedNotes !== null && caseNotes !== null ? listedNotes.length - caseNotes.length : 0
-  const caseIds = new Set([...allCaptures, ...allExhibits].map(({ id }) => id))
-  const selectedIds = new Set([...captures, ...scope.fileExhibits].map(({ id }) => id))
-  const pinnedOn = new Map(casePins(caseId).map((pin) => [pin.id, pin.captureId]))
-  const notes =
-    caseNotes !== null && scoped
-      ? caseNotes.filter((note) => noteTravelsWithSelection(note, selectedIds, caseIds, pinnedOn))
-      : caseNotes
-  // Stated rather than left to be counted, exactly as the excluded-Exhibit count
-  // is: without it a notes.md holding three of the Case's ten notes reads as the
-  // operator's complete work product.
-  const omittedNoteCount =
-    caseNotes !== null && notes !== null ? caseNotes.length - notes.length : 0
+  // `selectNotes` holds the rule. A pin whose Note is not written yet is listed by its own text, as
+  // the Notes screen lists it and the legend prints it. The counts of Notes left out are stated
+  // rather than left to be counted, exactly as the excluded-Exhibit count is: without them a
+  // notes.md holding three of the Case's ten notes reads as the operator's complete work product.
+  const noteScope = resolveNoteScope(caseId, allCaptures, allExhibits, scope)
+  const { selectedIds, caseIds, pinnedOn } = noteScope
+  const { notes, pinNotesLeftOut, omittedNoteCount } = options.include.notes
+    ? selectNotes(noteRepo.listShownNotes(caseId), pinsIncluded(options), scoped ? noteScope : null)
+    : { notes: null, pinNotesLeftOut: 0, omittedNoteCount: 0 }
 
   // Build export data
   const data: ExportData = {
@@ -1420,23 +1482,35 @@ function resolveScopedExhibits(
   allExhibits: Exhibit[],
   captureIds?: string[]
 ): ExportScope {
+  if (captureIds?.length === 0) {
+    throw new Error('Selection-scoped export requires at least one exhibit')
+  }
+  const scope = scopeExhibits(allCaptures, allExhibits, captureIds)
+  const found = new Set([...scope.captures, ...scope.fileExhibits].map(({ id }) => id))
+  const missing = [...new Set(captureIds)].filter((id) => !found.has(id))
+  if (missing.length > 0) {
+    throw new Error(`Selected exhibits not found in this case: ${missing.join(', ')}`)
+  }
+  return scope
+}
+
+/**
+ * The Exhibits a selection covers, without the refusals above: the preflight counts an empty
+ * selection as nothing and passes over an id the Case no longer holds.
+ */
+function scopeExhibits(
+  allCaptures: Capture[],
+  allExhibits: Exhibit[],
+  captureIds?: string[]
+): ExportScope {
   const committed = allExhibits.filter((exhibit) => exhibit.kind !== 'capture')
   if (captureIds === undefined) {
     return { captures: allCaptures, fileExhibits: committed, excludedExhibitCount: 0 }
   }
-  if (captureIds.length === 0) {
-    throw new Error('Selection-scoped export requires at least one exhibit')
-  }
   const selected = new Set(captureIds)
-  const captures = allCaptures.filter((c) => selected.has(c.id))
   const fileExhibits = committed.filter((exhibit) => selected.has(exhibit.id))
-  const found = new Set([...captures.map((c) => c.id), ...fileExhibits.map((e) => e.id)])
-  if (found.size !== selected.size) {
-    const missing = [...selected].filter((id) => !found.has(id))
-    throw new Error(`Selected exhibits not found in this case: ${missing.join(', ')}`)
-  }
   return {
-    captures,
+    captures: allCaptures.filter((c) => selected.has(c.id)),
     fileExhibits,
     excludedExhibitCount: committed.length - fileExhibits.length
   }

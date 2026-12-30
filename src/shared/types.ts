@@ -1811,11 +1811,36 @@ export interface DeletedCaptureSite {
 export type DeletedCaptureSummary =
   { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
 
+export interface FileTally {
+  files: number
+  bytes: number
+}
+
+// What an export of this scope would hold, for the export dialog to state beside each item
+// (#1555). Only files on disk are counted.
+export interface ExportContentsSummary {
+  pageArchives: FileTally
+  screenshots: {
+    // The Captures with a screenshot. A Working Copy holds an image for each.
+    captureCount: number
+    // An Evidence Package holds one file for the screenshots with the same bytes. `stored` is of
+    // all of them, told apart by recorded hash: one with no recorded hash is counted on its own,
+    // so `stored` is above what the package holds when its bytes are also another screenshot's.
+    // `recorded` is of those with a recorded hash, which the package holds with Screenshots off
+    // as well (#1986).
+    stored: FileTally
+    recorded: FileTally
+  }
+  // The Notes notes.md would hold, with the pins in the export and without them (#2540).
+  noteCount: { withPins: number; withoutPins: number }
+}
+
 // What the export dialog reads before anything is written. The package path resolves only the
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
   annotations: AnnotationSummary
+  contents: ExportContentsSummary
 }
 
 export interface HashVerification {

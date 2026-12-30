@@ -213,7 +213,8 @@ async function ingest(
   caseId: string,
   payload: string,
   url = 'https://example.com',
-  title = 'Test'
+  title = 'Test',
+  screenshot?: Buffer
 ) {
   const stream = Readable.from([Buffer.from(payload)])
   return ingestMhtmlCapture({
@@ -230,7 +231,8 @@ async function ingest(
     extensionVersion: '',
     operatorId: 'op',
     operatorName: 'Test Operator',
-    toolVersion: '0.1.0'
+    toolVersion: '0.1.0',
+    screenshot
   })
 }
 
@@ -2283,6 +2285,122 @@ describe('export', () => {
     })
   })
 
+  // The figures the export dialog shows beside its items (#1555), against what each package holds.
+  describe('the contents in the preflight', () => {
+    const pages = ['a page', 'a longer page', 'the longest page here']
+    const shared = Buffer.from('one screenshot of two pages')
+    const alone = Buffer.from('a screenshot of its own')
+
+    async function seedCaptures(): Promise<string[]> {
+      const ids: string[] = []
+      for (const [index, screenshot] of [shared, shared, alone].entries()) {
+        const url = `https://example.com/${index}`
+        ids.push((await ingest(caseId, pages[index], url, url, screenshot)).capture.id)
+      }
+      return ids
+    }
+
+    const sizeOf = (...parts: Array<string | Buffer>) =>
+      parts.reduce((sum, part) => sum + Buffer.byteLength(part), 0)
+
+    async function packaged(
+      exportClass: ExportOptions['exportClass'],
+      screenshots: boolean,
+      captureIds?: string[]
+    ) {
+      const outputPath = join(tempDir, `contents-${Math.random().toString(36).slice(2)}.zip`)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots,
+            auditTrail: false,
+            notes: false,
+            annotations: 'burned'
+          },
+          exportClass,
+          outputPath,
+          ...(captureIds ? { captureIds } : {})
+        },
+        captureLifecycle
+      )
+      const entries = [...readStoredZipEntries(outputPath)]
+      const tally = (extension: string) => {
+        const held = entries.filter(([name]) => name.endsWith(extension))
+        return { files: held.length, bytes: sizeOf(...held.map(([, bytes]) => bytes)) }
+      }
+      return { pageArchives: tally('.mhtml'), screenshots: tally('.png') }
+    }
+
+    it('counts the files of the whole Case, and a shared screenshot once', async () => {
+      await seedCaptures()
+
+      const { contents } = getExportPreflight(caseId)
+
+      expect(contents.pageArchives).toEqual({ files: 3, bytes: sizeOf(...pages) })
+      expect(contents.screenshots).toEqual({
+        captureCount: 3,
+        stored: { files: 2, bytes: sizeOf(shared, alone) },
+        recorded: { files: 2, bytes: sizeOf(shared, alone) }
+      })
+      expect(await packaged('evidence', true)).toEqual({
+        pageArchives: contents.pageArchives,
+        screenshots: contents.screenshots.stored
+      })
+      const copy = await packaged('working-copy', true)
+      expect(copy.pageArchives).toEqual(contents.pageArchives)
+      expect(copy.screenshots.files).toBe(contents.screenshots.captureCount)
+    })
+
+    it('counts only the files of a selection', async () => {
+      const [first, , third] = await seedCaptures()
+
+      const { contents } = getExportPreflight(caseId, [third])
+
+      expect(contents.pageArchives).toEqual({ files: 1, bytes: sizeOf(pages[2]) })
+      expect(contents.screenshots.captureCount).toBe(1)
+      expect(contents.screenshots.stored).toEqual({ files: 1, bytes: sizeOf(alone) })
+      expect(await packaged('evidence', true, [third])).toEqual({
+        pageArchives: contents.pageArchives,
+        screenshots: contents.screenshots.stored
+      })
+      expect(getExportPreflight(caseId, [first]).contents.screenshots.stored).toEqual({
+        files: 1,
+        bytes: sizeOf(shared)
+      })
+    })
+
+    it('counts no file that is not on disk', async () => {
+      const [first, , third] = await seedCaptures()
+      rmSync(defaultCaptureStore.artifactPaths(caseId, first, 'mhtml').abs)
+      rmSync(defaultCaptureStore.artifactPaths(caseId, first, 'png').abs)
+      rmSync(defaultCaptureStore.artifactPaths(caseId, third, 'png').abs)
+
+      const { contents } = getExportPreflight(caseId)
+
+      expect(contents.pageArchives).toEqual({ files: 2, bytes: sizeOf(pages[1], pages[2]) })
+      expect(contents.screenshots.captureCount).toBe(1)
+      expect(contents.screenshots.stored).toEqual({ files: 1, bytes: sizeOf(shared) })
+    })
+
+    // A Capture from before screenshots were signed: the package holds its image only when asked.
+    it('tells a screenshot with no recorded hash from those a signed entry records', async () => {
+      await seedCaptures()
+      const { capture } = await ingest(caseId, 'an old page')
+      const unsigned = Buffer.from('a screenshot nothing signed')
+      writeFileSync(defaultCaptureStore.artifactPaths(caseId, capture.id, 'png').abs, unsigned)
+
+      const { screenshots } = getExportPreflight(caseId).contents
+
+      expect(screenshots.stored).toEqual({ files: 3, bytes: sizeOf(shared, alone, unsigned) })
+      expect(screenshots.recorded).toEqual({ files: 2, bytes: sizeOf(shared, alone) })
+      expect((await packaged('evidence', true)).screenshots).toEqual(screenshots.stored)
+      expect((await packaged('evidence', false)).screenshots).toEqual(screenshots.recorded)
+    })
+  })
+
   it('reports un-stamped captures in preflight and the HTML summary without blocking export', async () => {
     await ingest(caseId, '<html><body>Needs trusted time</body></html>', 'https://example.com', 'T')
 
@@ -3866,6 +3984,31 @@ describe('export', () => {
       expect(notesMd).not.toContain('Pin notes left out')
       expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
       expect(noteOfPin(report, 2)).toBe('Compare with @Elsewhere')
+    })
+
+    // The export dialog states the count before the export (#1555).
+    it('counts in the preflight the notes that notes.md holds', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const imageId = await pinnedImage()
+      upsertExhibitPin({ captureId: imageId, body: 'Moored at the pier' })
+      createNote({ caseId, captureId: other.id, title: 'Elsewhere', body: 'On the other page' })
+      createNote({ caseId, title: 'Unattached', body: 'On no page' })
+      const held = async (include: Partial<ExportOptions['include']>, captureIds?: string[]) =>
+        Number(
+          (await exported(include, captureIds)).notesMd?.match(/^Exported .* (\d+) notes?\./m)?.[1]
+        )
+
+      const expected = [
+        [undefined, { withPins: 6, withoutPins: 3 }],
+        [[selected.id], { withPins: 2, withoutPins: 1 }],
+        [[selected.id, imageId], { withPins: 3, withoutPins: 1 }]
+      ] as const
+      for (const [scope, counts] of expected) {
+        const captureIds = scope && [...scope]
+        expect(getExportPreflight(caseId, captureIds).contents.noteCount).toEqual(counts)
+        expect(await held({}, captureIds)).toBe(counts.withPins)
+        expect(await held({ screenshots: false }, captureIds)).toBe(counts.withoutPins)
+      }
     })
 
     // Text quoted in a note must not read as the start of another note (#2189).

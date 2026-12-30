@@ -516,10 +516,12 @@ capture's content hash, and reads from the token the TSA
 identity and stamped time. The **canonical**, court-facing verification is stock
 `openssl ts -verify` against the TSA chain (decision D5 / #113); Birdbrain never
 hand-rolls CMS signature cryptography. The `verify.sh` script in an evidence
-package runs that check when the package encloses the TSA's root certificate,
-as it does when the default TSA is the one set at export. This keeps the
-authoritative check in a
-ubiquitous, independently-audited tool rather than in Birdbrain's own code.
+package runs that check on each token it needs that names a service whose root
+certificate the package encloses. A package encloses the root of each service
+Birdbrain knows that a token in its chains names, whichever TSA is set at export.
+The versions from v1.0.1-beta.22 to v1.0.1-beta.27 went by the TSA set at export
+instead. This keeps the authoritative check in a ubiquitous, independently-audited
+tool rather than in Birdbrain's own code.
 
 ### What the documents in older packages overstate
 

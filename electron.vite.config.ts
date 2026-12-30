@@ -11,7 +11,9 @@ export default defineConfig({
   main: {
     // `cborg` publishes an `import` condition only, so the CommonJS main bundle
     // cannot `require` it from node_modules; it is bundled in instead.
-    plugins: [externalizeDepsPlugin({ exclude: ['cborg'] })],
+    // `age-encryption` is ES modules only, and is bundled in with it so that the
+    // app does not depend on `require` loading an ES module.
+    plugins: [externalizeDepsPlugin({ exclude: ['cborg', 'age-encryption'] })],
     resolve: {
       alias: {
         '@main': resolve('src/main'),

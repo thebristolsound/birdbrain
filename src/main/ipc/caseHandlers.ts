@@ -11,6 +11,7 @@ import {
   inspectCaseArchive,
   importCaseArchive
 } from '@main/services/caseArchive'
+import { isUsablePassphrase } from '@main/services/archiveEncryption'
 import { deleteDemoCase } from '@main/services/demoCase'
 import { withManifestSlot } from '@main/services/manifest'
 import type { SessionService } from '@main/services/session'
@@ -147,17 +148,33 @@ export function caseHandlers({
       }
     },
 
-    'cases:exportArchive': async (caller, caseId) => {
+    'cases:exportArchive': async (caller, caseId, passphrase) => {
       const caseData = caseRepo.getCase(caseId)
       if (!caseData) throw new IpcFailure('Case not found', 'NOT_FOUND')
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        defaultPath: `${safeFilename(caseData.name, 'case')}.birdbrain`,
-        filters: [{ name: 'Birdbrain Case Archive', extensions: ['birdbrain'] }]
-      })
-      if (canceled || !filePath) return { canceled: true }
-      await exportCaseArchive(caseId, filePath, (step, percent) =>
-        caller.send('event:archiveProgress', { caseId, step, percent })
+      // Only a passphrase left out means an unencrypted archive. Any other value that is not one
+      // is refused, so a request to encrypt never ends in a readable file.
+      const encrypt = passphrase !== undefined
+      if (encrypt && !isUsablePassphrase(passphrase)) {
+        throw new IpcFailure('Enter a passphrase to encrypt the Case Archive.', 'EMPTY_PASSPHRASE')
+      }
+      const name = `${safeFilename(caseData.name, 'case')}.birdbrain`
+      const { canceled, filePath } = await dialog.showSaveDialog(
+        encrypt
+          ? {
+              defaultPath: `${name}.age`,
+              filters: [{ name: 'Encrypted Birdbrain Case Archive', extensions: ['age'] }]
+            }
+          : {
+              defaultPath: name,
+              filters: [{ name: 'Birdbrain Case Archive', extensions: ['birdbrain'] }]
+            }
       )
+      if (canceled || !filePath) return { canceled: true }
+      const onProgress = (step: string, percent: number): void =>
+        caller.send('event:archiveProgress', { caseId, step, percent })
+      await (encrypt
+        ? exportCaseArchive(caseId, filePath, onProgress, passphrase)
+        : exportCaseArchive(caseId, filePath, onProgress))
       // Permit reveal for this freshly-written archive only (same invariant as export:generate).
       remember(filePath)
       return { canceled: false, filePath }

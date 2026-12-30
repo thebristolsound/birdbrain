@@ -2017,6 +2017,18 @@ describe('a file asked for from a Mention', () => {
     expect(screen.getByTestId('artifact-tabs')).toBeTruthy()
   })
 
+  it('closes the annotation editor when the image open in it is asked for as a file', async () => {
+    seedFiles()
+    useAppStore.getState().openImageExhibit('file-b')
+    renderExplorer()
+    await waitFor(() => expect(useAppStore.getState().imageRequest).toBeNull())
+    expect(screen.queryByTestId('artifact-tabs')).toBeNull()
+
+    act(() => useAppStore.getState().openFileExhibit('file-b'))
+    expect(await screen.findByTestId('artifact-tabs')).toBeTruthy()
+    expect(selected('file-b')).toBe('true')
+  })
+
   it('drops a request for a file this Case does not hold', async () => {
     seedFiles()
     useAppStore.getState().openFileExhibit('gone')

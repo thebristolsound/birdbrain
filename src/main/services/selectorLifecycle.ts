@@ -76,11 +76,15 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
       deps.emitRematched({ passId, selectorIds, caseId, status })
     }
 
-    if (captures.length === 0) {
-      setImmediate(() => emit('done'))
-      return passId
-    }
+    // Only a rescan is recorded (#1136), and it has one Selector: the other passes run without the
+    // Operator asking. The row is written before anything is scheduled, so a failed write fails the
+    // call and no pass runs. A pass that does not reach its end leaves the row without an end time.
+    const recorded = origin === 'rescan'
+    if (recorded) selectorRepo.startSelectorRescan(passId, selectors[0])
+    let capturesChecked = 0
+    let newMatches = 0
 
+    // A Case with no Captures is one chunk with nothing in it.
     const processChunk = (index: number): void => {
       try {
         const current = selectors.filter((s) => semanticsEditsOf(s.id) === scheduledAt.get(s.id))
@@ -101,13 +105,21 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
 
         if (captureTexts.length > 0) {
           for (const sel of current) {
-            selectorRepo.matchSelectorAgainstCaptures(sel.id, captureTexts, origin)
+            newMatches += selectorRepo.matchSelectorAgainstCaptures(sel.id, captureTexts, origin)
           }
         }
+        capturesChecked += captureTexts.length
 
         if (end < captures.length) {
           setImmediate(() => processChunk(end))
         } else {
+          if (recorded) {
+            selectorRepo.finishSelectorRescan(passId, {
+              capturesChecked,
+              capturesSkipped: captures.length - capturesChecked,
+              newMatches
+            })
+          }
           emit('done')
         }
       } catch (err) {

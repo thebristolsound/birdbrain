@@ -41,9 +41,12 @@ import {
 import {
   collectSelectorMatchesForCase,
   createSelector,
+  finishSelectorRescan,
+  getLatestSelectorRescan,
   getSelectorMatchCounts,
   listSelectors,
-  matchSelectorAgainstCaptures
+  matchSelectorAgainstCaptures,
+  startSelectorRescan
 } from '@main/services/db/selectorRepo'
 import { createNote, getNote, listNotes, updateNote } from '@main/services/db/noteRepo'
 import { insertWithheldFlag, listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
@@ -1346,6 +1349,29 @@ describe('caseArchive import', () => {
   })
 
   // #1069. Back-dated, so a match the import stamped with its own time would show.
+  // The record stays on this computer (#1136): an archive holds no key or value for it.
+  it('carries nothing about a rescan the Operator started', async () => {
+    const [selector] = listSelectors(caseId)
+    const before = collectCaseData(caseId)
+    startSelectorRescan('rescan-pass-id', selector)
+    finishSelectorRescan('rescan-pass-id', {
+      capturesChecked: 2,
+      capturesSkipped: 0,
+      newMatches: 0
+    })
+    expect(getLatestSelectorRescan(selector.id)?.finished).not.toBeNull()
+
+    expect(collectCaseData(caseId)).toEqual(before)
+    const path = join(tempDir, 'rescanned.birdbrain')
+    await exportCaseArchive(caseId, path)
+    for (const [name, bytes] of readStoredZip(readFileSync(path))) {
+      expect(bytes.toString('utf-8'), name).not.toMatch(/rescan/i)
+    }
+
+    const { newCaseId } = await importCaseArchive(path)
+    expect(getLatestSelectorRescan(listSelectors(newCaseId)[0].id)).toBeNull()
+  })
+
   describe('selector match provenance', () => {
     const FOUND_AT = '2026-04-06T09:30:00.000Z'
     let withMatch: string

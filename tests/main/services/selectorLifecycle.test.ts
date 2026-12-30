@@ -9,6 +9,7 @@ import {
   getSelector,
   getSelectorMatchCounts,
   getCapturesMatchingSelectors,
+  getLatestSelectorRescan,
   listSelectors
 } from '@main/services/db/selectorRepo'
 import { initStorage } from '@main/services/storage'
@@ -751,6 +752,286 @@ describe('selectorLifecycle', () => {
 
       expect(passId).toEqual(expect.any(String))
       expect(events[1]).toEqual({ passId, selectorIds: [sel.id], caseId: c.id, status: 'error' })
+    })
+  })
+
+  // #1136: a rescan the Operator starts leaves a row, whether or not it finds anything.
+  describe('the record of a rescan', () => {
+    const FOUND_BEFORE = '2026-01-05T00:00:00.000Z'
+
+    const rescanRows = (): Array<Record<string, unknown>> =>
+      getDb().prepare('SELECT * FROM selector_rescans ORDER BY rowid').all() as Array<
+        Record<string, unknown>
+      >
+
+    const UNFINISHED = {
+      ended_at: null,
+      captures_checked: null,
+      captures_skipped: null,
+      new_matches: null
+    }
+
+    function capture(caseId: string, slug: string, textContent?: string): string {
+      return insertCapture({
+        caseId,
+        url: `https://${slug}`,
+        title: slug,
+        hash: 'a'.repeat(64),
+        timestamp: '2026-01-01T00:00:00.000Z',
+        textContent
+      }).id
+    }
+
+    // A Selector whose create-time pass has ended.
+    async function selectorIn(caseId: string, pattern = 'alpha'): Promise<string> {
+      const sel = lifecycle.createSelector({ caseId, pattern })
+      await waitFor(events, 1)
+      return sel.id
+    }
+
+    it('writes the row before the first chunk runs, with no end time and no counts', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      const capId = capture(c.id, 'a', 'alpha here')
+
+      const before = new Date().toISOString()
+      const passId = lifecycle.rescanSelector(id)
+
+      expect(rescanRows()).toEqual([
+        {
+          id: passId,
+          selector_id: id,
+          pattern: 'alpha',
+          is_regex: 0,
+          started_at: expect.any(String),
+          ...UNFINISHED
+        }
+      ])
+      expect((rescanRows()[0].started_at as string) >= before).toBe(true)
+      expect(getCapturesMatchingSelectors(c.id, [id])).toEqual([])
+      expect(getLatestSelectorRescan(id)).toEqual({
+        startedAt: rescanRows()[0].started_at,
+        finished: null
+      })
+
+      await waitFor(events, 2)
+      expect(getCapturesMatchingSelectors(c.id, [id])).toEqual([capId])
+    })
+
+    it('has completed the row by the time it reports done', async () => {
+      const c = createCase({ name: 'C' })
+      let atDone: unknown
+      const own = createSelectorLifecycle({
+        emitRematched: ({ passId }) => {
+          atDone = getDb().prepare('SELECT * FROM selector_rescans WHERE id = ?').get(passId)
+          events.push({ passId, selectorIds: [], caseId: c.id, status: 'done' })
+        }
+      })
+      const id = await selectorIn(c.id)
+      capture(c.id, 'a', 'alpha here')
+
+      own.rescanSelector(id)
+      await waitFor(events, 2)
+
+      expect(atDone).toMatchObject({
+        ended_at: expect.any(String),
+        captures_checked: 1,
+        captures_skipped: 0,
+        new_matches: 1
+      })
+    })
+
+    it('records a rescan that found nothing', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      capture(c.id, 'a', 'nothing to see')
+
+      lifecycle.rescanSelector(id)
+      await waitFor(events, 2)
+
+      expect(getLatestSelectorRescan(id)).toEqual({
+        startedAt: expect.any(String),
+        finished: {
+          endedAt: expect.any(String),
+          capturesChecked: 1,
+          capturesSkipped: 0,
+          newMatches: 0
+        }
+      })
+    })
+
+    it('counts only the matches it inserted, and leaves an earlier one as it was', async () => {
+      const c = createCase({ name: 'C' })
+      const old = capture(c.id, 'old', 'alpha here')
+      const id = await selectorIn(c.id)
+      getDb().prepare('UPDATE selector_matches SET matched_at = ?').run(FOUND_BEFORE)
+      capture(c.id, 'new', 'alpha too')
+      capture(c.id, 'other', 'beta')
+      capture(c.id, 'no-text')
+
+      lifecycle.rescanSelector(id)
+      await waitFor(events, 2)
+
+      expect(rescanRows()).toMatchObject([
+        { captures_checked: 3, captures_skipped: 1, new_matches: 1 }
+      ])
+      expect(
+        getDb()
+          .prepare('SELECT matched_at, match_origin FROM selector_matches WHERE capture_id = ?')
+          .get(old)
+      ).toEqual({ matched_at: FOUND_BEFORE, match_origin: 'create' })
+    })
+
+    it('adds up the counts of every chunk', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      for (let i = 0; i < 120; i++) {
+        capture(c.id, `c${i}`, i % 4 === 0 ? undefined : i % 4 === 1 ? 'alpha' : 'beta')
+      }
+
+      lifecycle.rescanSelector(id)
+      await waitFor(events, 2)
+
+      expect(rescanRows()).toMatchObject([
+        { captures_checked: 90, captures_skipped: 30, new_matches: 30 }
+      ])
+    })
+
+    it('completes with three zeros in a Case with no Captures', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+
+      lifecycle.rescanSelector(id)
+      expect(rescanRows()).toMatchObject([UNFINISHED])
+      await waitFor(events, 2)
+
+      expect(events[1].status).toBe('done')
+      expect(rescanRows()).toMatchObject([
+        {
+          ended_at: expect.any(String),
+          captures_checked: 0,
+          captures_skipped: 0,
+          new_matches: 0
+        }
+      ])
+    })
+
+    it('leaves the row without an end time when the pattern is edited during the pass', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      for (let i = 0; i < 120; i++) capture(c.id, `c${i}`, 'alpha and beta')
+
+      lifecycle.rescanSelector(id)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      lifecycle.updateSelector({ id, pattern: 'beta' })
+      await waitFor(events, 3)
+
+      expect(events.slice(1).map(({ status }) => status)).toEqual(['error', 'done'])
+      expect(rescanRows()).toMatchObject([{ pattern: 'alpha', ...UNFINISHED }])
+    })
+
+    it('leaves the row without an end time when the pass throws', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      capture(c.id, 'a', 'alpha here')
+      getDb().exec('DROP TABLE selector_matches')
+
+      lifecycle.rescanSelector(id)
+      await waitFor(events, 2)
+
+      expect(events[1].status).toBe('error')
+      expect(rescanRows()).toMatchObject([UNFINISHED])
+    })
+
+    it.each([
+      ['with Captures', true],
+      ['with none', false]
+    ])('reports an error when the end cannot be written, in a Case %s', async (_, seeded) => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      if (seeded) capture(c.id, 'a', 'alpha here')
+      getDb().exec(
+        `CREATE TRIGGER refuse_end BEFORE UPDATE ON selector_rescans
+         BEGIN SELECT RAISE(ABORT, 'refused'); END`
+      )
+
+      const passId = lifecycle.rescanSelector(id)
+      await waitFor(events, 2)
+
+      expect(events[1]).toEqual({ passId, selectorIds: [id], caseId: c.id, status: 'error' })
+      expect(rescanRows()).toMatchObject([UNFINISHED])
+    })
+
+    it('fails, and runs no pass, when the row cannot be written', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      capture(c.id, 'a', 'alpha here')
+      getDb().exec(
+        `CREATE TRIGGER refuse_start BEFORE INSERT ON selector_rescans
+         BEGIN SELECT RAISE(ABORT, 'refused'); END`
+      )
+
+      expect(() => lifecycle.rescanSelector(id)).toThrow('refused')
+
+      for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(events).toHaveLength(1)
+      expect(getCapturesMatchingSelectors(c.id, [id])).toEqual([])
+    })
+
+    it('writes no row for the passes of create, bulk create and update', async () => {
+      const c = createCase({ name: 'C' })
+      capture(c.id, 'a', 'alpha here')
+      const id = await selectorIn(c.id)
+      lifecycle.bulkCreateSelectors({
+        caseId: c.id,
+        selectors: [{ pattern: 'beta', isRegex: false }]
+      })
+      await waitFor(events, 2)
+      lifecycle.updateSelector({ id, pattern: 'here' })
+      await waitFor(events, 3)
+
+      expect(events.map(({ status }) => status)).toEqual(['done', 'done', 'done'])
+      expect(rescanRows()).toEqual([])
+      expect(getLatestSelectorRescan(id)).toBeNull()
+    })
+
+    it('reads the latest rescan of the Selector asked for, and keeps the earlier rows', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      lifecycle.rescanSelector(id)
+      await waitFor(events, 2)
+      capture(c.id, 'a', 'alpha here')
+      lifecycle.rescanSelector(id)
+      await waitFor(events, 3)
+      const other = lifecycle.createSelector({ caseId: c.id, pattern: 'beta' })
+      await waitFor(events, 4)
+      // A clock set back between the two does not make the first the latest.
+      getDb().prepare("UPDATE selector_rescans SET started_at = '2030-01-01' WHERE rowid = 1").run()
+
+      expect(rescanRows()).toHaveLength(2)
+      expect(getLatestSelectorRescan(id)?.finished).toMatchObject({
+        capturesChecked: 1,
+        newMatches: 1
+      })
+      expect(getLatestSelectorRescan(other.id)).toBeNull()
+    })
+
+    // The panel shows the present pattern, and an older one's rescan says nothing about it.
+    it('reads no rescan that ran with another pattern or mode', async () => {
+      const c = createCase({ name: 'C' })
+      const id = await selectorIn(c.id)
+      lifecycle.rescanSelector(id)
+      await waitFor(events, 2)
+
+      lifecycle.updateSelector({ id, label: 'Renamed' })
+      expect(getLatestSelectorRescan(id)).not.toBeNull()
+      lifecycle.updateSelector({ id, isRegex: true })
+      await waitFor(events, 3)
+      expect(getLatestSelectorRescan(id)).toBeNull()
+      lifecycle.updateSelector({ id, isRegex: false, pattern: 'beta' })
+      await waitFor(events, 4)
+      expect(getLatestSelectorRescan(id)).toBeNull()
+      expect(rescanRows()).toHaveLength(1)
     })
   })
 

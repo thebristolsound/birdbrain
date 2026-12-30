@@ -164,8 +164,12 @@ describe('readPdfVersions (#1191)', () => {
   })
 
   it('does not take a name in a string or an inner dictionary for the link to an earlier save', async () => {
-    const trailer = '/Note (a \\) (b) /Prev 9 \\( ) /ID [<00> <00>] /X << /Prev 9 >> /Y [/Prev 9]'
-    expect(await read(makePdf({ pages: [textPage('x')], trailer }))).toEqual(NONE)
+    for (const trailer of [
+      '/Note (a \\) (b) /Prev 9 \\( ) /ID [<00> <00>] /X << /Prev 9 >> /Y [/Prev 9]',
+      '/Note (a (b) /Prev 9)'
+    ]) {
+      expect(await read(makePdf({ pages: [textPage('x')], trailer })), trailer).toEqual(NONE)
+    }
   })
 
   describe('encryption', () => {

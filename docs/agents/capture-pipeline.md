@@ -196,6 +196,18 @@ parallel:
 only) and attached only when the cached URL still matches the captured URL — no headers rather
 than the wrong page's headers. The cache is cleared on navigation start and tab close.
 
+### Pages without a content script
+
+Chrome runs `content.js` when a page loads, so a page that was open before the extension was
+installed, updated or reloaded has none that the background can reach. The background starts it
+there with `chrome.scripting.executeScript` when a capture or a toast needs it, after it strips
+the elements an earlier copy added to the page. It does not put back a fixed page element that a
+capture cut off by a reload left moved (#2895). `content.js` listens only once in each page, because Chrome
+can run it in the same page as well. An earlier copy that a reload cut off in the middle of a capture
+can still be scrolling the page, so a copy the background started takes a slice again when the page
+moved under it, and gives up on the full page when that goes on. Where the script cannot run, how the capture ended shows on
+the toolbar icon of that tab, as a badge and a tooltip.
+
 ### Capture-UI suppression
 
 Birdbrain injects UI into the page it captures: the progress toast (`extension/src/toast.ts`) and
@@ -208,8 +220,8 @@ around every capture:
 - Each piece of in-page UI registers a teardown (`registerCaptureUiTeardown`). One
   `suppressCaptureUi()` call removes all of it; new in-page UI registers there rather than being
   added to each capture path. It must also be added to `removeInjectedBirdbrainUi()`
-  (`extension/src/captureHygiene.ts`), the background's fallback strip for a tab whose content
-  script is orphaned or cannot clear itself: that function is serialised into the page by
+  (`extension/src/captureHygiene.ts`), the background's strip before it starts a content script, and
+  its fallback for a tab where none can start or the one there cannot clear itself: that function is serialised into the page by
   `chrome.scripting.executeScript` and cannot reach the registry, so the two lists are kept in
   step by hand.
 - The background wraps a capture in `withSuppression()`: it strips the UI before any frame or DOM

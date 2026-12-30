@@ -33,7 +33,7 @@ import {
   readManifestSnapshot,
   readSharedCaseSnapshot
 } from '@main/services/manifest'
-import { generateReport } from '@main/services/export'
+import { generateReport, getExportPreflight } from '@main/services/export'
 import { readCommittedReport, readExhibitReport } from '@main/services/toolReportReading'
 import { recordToolReports } from '@main/services/toolReportRecording'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
@@ -1147,6 +1147,167 @@ describe('Shared Case export, import and fork (#1511)', () => {
       'RP'
     ])
     expect(inspectCaseArchive(out).verification.overallValid).toBe(true)
+  })
+
+  // #2438: the Export dialog's count, over chains the package verifier passes. The chains the app
+  // writes and imports name their Cases as export.test.ts's hand-written ones do.
+  describe('the count of deleted Captures', () => {
+    const deletedCapture = (
+      chain: Chain,
+      captureId: string,
+      site: string,
+      by: ReturnType<typeof operator>
+    ): void => {
+      const common = { captureId, caseId, timestamp: TIME, contentHash: 'a'.repeat(64), ...by }
+      chain.append({
+        type: 'capture',
+        url: `https://${site}/page`,
+        sizeBytes: 1,
+        ...common,
+        schemaVersion: 2
+      })
+      chain.append({ type: 'deletion', ...common, schemaVersion: 2 })
+    }
+    const both = {
+      status: 'read',
+      count: 2,
+      sites: [
+        { site: 'local.example', count: 1 },
+        { site: 'peer.example', count: 1 }
+      ]
+    }
+    const walkOutcomes = () =>
+      readSharedCaseSnapshot(caseDir(), readManifestSnapshot(caseDir())).verification!.findings.map(
+        ({ outcome }) => outcome
+      )
+    const replicas = {
+      Owner: () =>
+        ownerReplica(
+          (owner) => deletedCapture(owner, 'cap-local', 'local.example', LOCAL()),
+          (peer) => deletedCapture(peer, 'cap-peer', 'peer.example', PEER)
+        ),
+      member: () =>
+        memberReplica(
+          (owner) => deletedCapture(owner, 'cap-peer', 'peer.example', PEER),
+          (local) => deletedCapture(local, 'cap-local', 'local.example', LOCAL())
+        )
+    }
+
+    it.each(Object.entries(replicas))(
+      "covers both members' chains for the %s, and still does in a copy of the Case",
+      async (_, replica) => {
+        replica()
+        expect(getExportPreflight(caseId)).toMatchObject({
+          deletedCaptures: both,
+          carriesOtherManifests: true
+        })
+        const { dir, zip } = await exportPackage()
+        expect(failures(dir)).toEqual([])
+        expect(zip.get(memberChainPath(PEER_ID))!.toString('utf-8')).toContain('"deletion"')
+
+        const out = join(tempDir, 'copied.birdbrain')
+        await exportCaseArchive(caseId, out)
+        const { newCaseId } = await importCaseArchive(out)
+        expect(getExportPreflight(newCaseId)).toMatchObject({
+          deletedCaptures: both,
+          carriesOtherManifests: true
+        })
+
+        // The copy keeps the chain that is not the earlier Owner's beside its own.
+        rmSync(join(caseDir(newCaseId), 'lineage'), { recursive: true })
+        expect(getExportPreflight(newCaseId).deletedCaptures).toEqual({ status: 'unreadable' })
+        rmSync(join(caseDir(), memberChainPath(PEER_ID)))
+        expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+      }
+    )
+
+    // The Owner, a peer, merged the third member's chain and then revoked them. This installation
+    // merged only the Owner's chain, so nothing in its Manifest names the third member.
+    it("misses a revoked member's chain on a member's copy, as the package verifier does", async () => {
+      const THIRD_KEY = keyPair()
+      const THIRD = operator('installation-third-0001', 'Sam Third')
+      const third = new Chain(signWith(THIRD_KEY))
+      deletedCapture(third, 'cap-third', 'third.example', THIRD)
+      memberReplica((owner) => {
+        owner.append(memberAdd(THIRD.operatorId, THIRD_KEY.publicKey, 'ST', 'Sam', 'member', PEER))
+        owner.append({
+          type: 'merge',
+          caseId,
+          heads: [{ ...third.head(THIRD.operatorId), entriesReceived: third.lines.length }],
+          timestamp: TIME,
+          ...PEER,
+          schemaVersion: 4
+        })
+        owner.append({
+          type: 'member-revoke',
+          caseId,
+          memberInstallationId: THIRD.operatorId,
+          timestamp: TIME,
+          ...PEER,
+          schemaVersion: 4
+        })
+      })
+      const path = join(caseDir(), memberChainPath(THIRD.operatorId))
+      writeFileSync(path, third.jsonl)
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'third.example', count: 1 }]
+      })
+      expect(walkOutcomes()).toEqual([])
+
+      rmSync(path)
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+      expect(walkOutcomes()).toContain('member-chain-missing')
+    })
+
+    // A copy of a Case that was shared, shared again: on a member's installation the earlier
+    // Owner's chain is the start of the new Owner's.
+    it("reads the earlier Owner's chain inside another member's", async () => {
+      const inEarlier = { caseId: 'earlier-case' }
+      let sign = signWith(EARLIER_KEY)
+      const owner = new Chain((hash) => sign(hash))
+      owner.append({
+        ...memberAdd(EARLIER.operatorId, EARLIER_KEY.publicKey, 'ZE', 'Zoe', 'owner', EARLIER),
+        ...inEarlier
+      })
+      const common = { captureId: 'cap-earlier', ...inEarlier, timestamp: TIME, ...EARLIER }
+      const contentHash = 'a'.repeat(64)
+      const url = 'https://earlier.example/page'
+      owner.append({
+        type: 'capture',
+        url,
+        sizeBytes: 1,
+        contentHash,
+        ...common,
+        schemaVersion: 2
+      })
+      owner.append({ type: 'deletion', contentHash, ...common, schemaVersion: 2 })
+      sign = signWith(PEER_KEY)
+      owner.append(earlierImport(PEER, 'd'.repeat(64)))
+      owner.append(memberAdd(PEER_ID, PEER_KEY.publicKey, 'CO', 'Robin', 'owner', PEER))
+      owner.append(memberAdd(localId, getPublicKeyPem(), 'RP', 'Casey', 'member', PEER))
+      const local = new Chain(signEntryHash)
+      document(local, LOCAL(), null, 1)
+      local.append({
+        type: 'merge',
+        caseId,
+        heads: [{ ...owner.head(PEER_ID), entriesReceived: owner.lines.length }],
+        timestamp: TIME,
+        ...LOCAL(),
+        schemaVersion: 4
+      })
+      writeFileSync(join(caseDir(), 'manifest.jsonl'), local.jsonl)
+      writeFileSync(join(caseDir(), memberChainPath(PEER_ID)), owner.jsonl)
+      roster(PEER_ID, PEER_KEY.publicKey, localId, getPublicKeyPem())
+
+      expect(walkOutcomes()).toEqual([])
+      expect(getExportPreflight(caseId).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'earlier.example', count: 1 }]
+      })
+    })
   })
 
   it('refuses a Case Archive whose Owner chain was edited', async () => {

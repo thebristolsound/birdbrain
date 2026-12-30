@@ -1824,9 +1824,11 @@ export interface DeletedCaptureSite {
   count: number
 }
 
-// The Captures with a recorded deletion in the Case's Manifest. Separate from the
+// The Captures with a recorded deletion in any chain an export of the Case carries: its Manifest,
+// each other member's chain and each chain kept from an earlier Case (#2438). Separate from the
 // `unreconciledChainCaptureCount` in evidence.json, which leaves these Captures out.
-// `unreadable` is its own state so that a Manifest the read could not open never reads as zero.
+// `unreadable` is its own state so that a chain that is missing, or that the read could not open
+// or parse, never reads as zero or as a partial count.
 export type DeletedCaptureSummary =
   { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
 
@@ -1858,6 +1860,10 @@ export interface ExportContentsSummary {
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  // Whether an Evidence Package or a Case Archive of the Case carries a Manifest besides this
+  // installation's: another member's, or one kept from an earlier Case (#2438). The dialog then
+  // says that the deleted Captures' entries are in the Manifests of the export, not in one.
+  carriesOtherManifests: boolean
   annotations: AnnotationSummary
   contents: ExportContentsSummary
   // Whether the scope holds any Exhibit, a Capture or a committed file. An export with none has

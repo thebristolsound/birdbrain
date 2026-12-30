@@ -401,12 +401,12 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
     cleanup()
   })
 
-  it('says the archive is encrypted, claims nothing about its contents, and asks for the passphrase', () => {
+  it('says the file is encrypted, claims nothing about its contents, and asks for the passphrase', () => {
     render(<ImportCaseDialog report={LOCKED} onClose={vi.fn()} />)
 
-    expect(screen.getByTestId('archive-encrypted').textContent).toContain(
-      'nothing about its contents has been checked'
-    )
+    const notice = screen.getByTestId('archive-encrypted').textContent
+    expect(notice).toContain('This file is encrypted')
+    expect(notice).toContain('nothing about its contents has been checked')
     expect(document.activeElement).toBe(field())
     expect(field().type).toBe('password')
     expect(openButton().disabled).toBe(true)
@@ -492,9 +492,15 @@ describe('ImportCaseDialog with an encrypted archive (#418)', () => {
     ],
     [
       'an archive encrypted twice',
-      refused('The passphrase is right, but the file inside is encrypted again.', 'encrypted-again')
+      refused('Birdbrain cannot import this file because it is encrypted twice.', 'encrypted-again')
     ],
-    ['a file that no passphrase opens', refused('This file is damaged.', 'unsupported-lock')]
+    [
+      'a file that no passphrase opens',
+      refused(
+        'Birdbrain cannot open this file: it is damaged, or it is locked in a way that Birdbrain does not support.',
+        'unsupported-lock'
+      )
+    ]
   ])('gives only the reason for %s, and a way to close', async (_, error) => {
     openEncryptedSpy.mockRejectedValue(error)
     const onClose = vi.fn()

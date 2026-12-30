@@ -431,7 +431,7 @@ test.describe('Case archive encrypted with a passphrase (#418)', () => {
       await stubOpenDialog(electronApp, archivePath)
       await page.getByTestId('import-case-btn').click()
       const dialog = page.getByRole('dialog', { name: 'Import Case Archive' })
-      await expect(dialog.getByText('This Case Archive is encrypted')).toBeVisible()
+      await expect(dialog.getByText('This file is encrypted')).toBeVisible()
       await expect(dialog.getByText('Encrypted Import Case')).toHaveCount(0)
 
       const field = dialog.getByLabel('Passphrase')

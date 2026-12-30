@@ -36,13 +36,12 @@ type ArchiveDecryptProblem =
   | 'encrypted-again'
 
 const PROBLEM_MESSAGES: Record<ArchiveDecryptProblem, string> = {
-  'not-opened': 'This Case Archive is encrypted. Enter its passphrase to open it.',
+  'not-opened': 'This file is encrypted. Enter its passphrase to open it.',
   'passphrase-or-header': 'The passphrase is wrong, or the file is damaged.',
   'unsupported-lock':
-    'This file is damaged, or it is not locked with a passphrase in a way that Birdbrain can open.',
+    'Birdbrain cannot open this file: it is damaged, or it is locked in a way that Birdbrain does not support.',
   contents: 'The passphrase is right, but the file is damaged.',
-  'encrypted-again':
-    'The passphrase is right, but the file inside is encrypted again. Birdbrain cannot import it.'
+  'encrypted-again': 'Birdbrain cannot import this file because it is encrypted twice.'
 }
 
 // Running out of memory says nothing about the passphrase or the file, so it is not one of the

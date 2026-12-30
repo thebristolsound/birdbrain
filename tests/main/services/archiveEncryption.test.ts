@@ -89,16 +89,15 @@ describe('archiveEncryption', { timeout: 60_000 }, () => {
     ])
     await expect(decryptArchive(file, PASSPHRASE)).rejects.toMatchObject({
       message:
-        'This file is damaged, or it is not locked with a passphrase in a way that Birdbrain can open.',
+        'Birdbrain cannot open this file: it is damaged, or it is locked in a way that Birdbrain does not support.',
       problem: 'unsupported-lock'
     })
   })
 
-  it('says that a file encrypted twice is encrypted again inside', async () => {
+  it('says that a file is encrypted twice', async () => {
     const twice = await encryptArchive(encrypted, PASSPHRASE)
     await expect(decryptArchive(twice, PASSPHRASE)).rejects.toMatchObject({
-      message:
-        'The passphrase is right, but the file inside is encrypted again. Birdbrain cannot import it.',
+      message: 'Birdbrain cannot import this file because it is encrypted twice.',
       problem: 'encrypted-again'
     })
   })

@@ -2410,7 +2410,7 @@ describe('caseArchive import', () => {
       await lock()
       const notOpened = {
         problem: 'not-opened',
-        message: 'This Case Archive is encrypted. Enter its passphrase to open it.'
+        message: 'This file is encrypted. Enter its passphrase to open it.'
       }
       expect(() => inspectCaseArchive(lockedPath)).toThrow(expect.objectContaining(notOpened))
       await expect(importCaseArchive(lockedPath, { overrideTamper: true })).rejects.toMatchObject(

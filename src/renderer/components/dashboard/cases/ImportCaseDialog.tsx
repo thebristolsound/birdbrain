@@ -155,7 +155,7 @@ function PassphraseStep({
         >
           <div className="mb-2 flex items-center gap-2 font-medium">
             <Lock className="h-4 w-4 shrink-0" strokeWidth={1.8} />
-            This Case Archive is encrypted
+            This file is encrypted
           </div>
           <p className="text-xs text-text-secondary">
             Birdbrain has not opened it, so nothing about its contents has been checked. Enter its

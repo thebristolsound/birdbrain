@@ -374,11 +374,12 @@ prove and what they do not.
   block, or the first page that states one of the three, and does not compare it with the others. An
   EXIF block can also hold a separate table for a thumbnail, with its own camera and date, and
   Birdbrain does not use or compare that one either. The PDF or the image stays committed, and
-  Birdbrain does not try again. For a scan it signs the metadata only. For an image with no EXIF
-  data it signs nothing more, and shows no notice. The same holds for an image whose EXIF data it
-  reads in full and in one way only, and which states none of the three. It makes no files for a PDF
-  or an image committed in an earlier release, or for one that a teammate or an archive brought.
-  That PDF or image comes with the files made when it was committed, if there are any.
+  Birdbrain does not try again. For a scan it signs the metadata only. For an image in which it
+  finds no EXIF data it signs nothing more, and shows no notice. The same holds for an image whose
+  EXIF data it reads in full and in one way only, and which states none of the three. It makes no
+  files for a PDF or an image committed in an earlier release, or for one that a teammate or an
+  archive brought. That PDF or image comes with the files made when it was committed, if there are
+  any.
 - The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
   each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a

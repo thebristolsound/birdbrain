@@ -17,6 +17,7 @@ vi.mock('@renderer/lib/notify', () => ({
 
 import { useNoteEditor } from '@renderer/components/notes/useNoteEditor'
 import { useMentionSources } from '@renderer/components/notes/mention/useMentionSources'
+import { LEDGER_PDF } from '../renderer/dataFixtures'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubResizeObserver } from './resizeObserverStub'
 
@@ -81,6 +82,7 @@ function selectorsFor(caseId: string): Selector[] {
 
 let editor: Editor | null = null
 let loaded = false
+let filesHeld = 0
 
 // Held rather than reached for through window.birdbrain, which is typed as the
 // real bridge and so carries no call history on its methods.
@@ -99,6 +101,7 @@ function Harness() {
   const sources = useMentionSources('case1')
   editor = instance
   loaded = sources.loaded.capture && sources.loaded.tag && sources.loaded.selector
+  filesHeld = sources.sources.files.length
   return <EditorContent editor={instance} />
 }
 
@@ -140,6 +143,7 @@ beforeEach(() => {
   stubResizeObserver()
   editor = null
   loaded = false
+  filesHeld = 0
   listCaptures = vi.fn(async (caseId: string) => capturesFor(caseId))
   listNotes = vi.fn(async () => [])
   listSelectors = vi.fn(async (caseId: string) => selectorsFor(caseId))
@@ -173,6 +177,27 @@ describe('the @ and # autocompletes', () => {
     // A capture in another case matching the same query, which the popup would
     // offer if the list query were asked for the wrong case or for none.
     expect(screen.queryByTestId('mention-option-capture-cap9')).toBeNull()
+  })
+
+  // #1192: a space ends the query, so a file's number has to find it with nothing after it.
+  it('offers a file first when its number is typed, among Captures that hold the digit', async () => {
+    listCaptures.mockResolvedValue(
+      Array.from({ length: 10 }, (_, i) => ({
+        ...capture,
+        id: `cap-${i + 30}`,
+        exhibitCitation: `${i + 30}`
+      }))
+    )
+    Object.assign(window.birdbrain.exhibits, {
+      inventory: vi.fn(async () => ({ caseId: 'case1', rows: [LEDGER_PDF] }))
+    })
+    const instance = await mountEditor()
+    await waitFor(() => expect(filesHeld).toBe(1))
+
+    await type(instance, '@3')
+
+    const [first] = await screen.findAllByRole('option')
+    expect(first.textContent).toBe('3 · ledger.pdffile')
   })
 
   it('offers selectors and tags behind #', async () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   EMPTY_MENTION_SOURCES,
+  MAX_MENTION_ROWS,
   committedFiles,
   mentionDisplayText,
   noteLabel,
@@ -124,11 +125,45 @@ describe('a committed file in Mentions', () => {
     ])
   })
 
-  it.each(['ledger', '3 ·'])('finds a file by %s, and stores its name alone', (query) => {
+  it.each(['ledger', '3'])('finds a file by %s, and stores its name alone', (query) => {
     const [row, ...rest] = rankMentionCandidates({ sigil: '@', query, sources })
     expect(rest).toEqual([])
     expect(row).toMatchObject({ targetId: 'file-a', label: 'ledger.pdf', meta: 'file' })
     expect(mentionDisplayText(row)).toBe('3 · ledger.pdf')
+  })
+
+  // 44 Captures and one file, whose number and name are part of many Captures' own.
+  const crowded = (cite: (n: number) => string): MentionSources => ({
+    ...EMPTY_MENTION_SOURCES,
+    captures: Array.from({ length: 45 }, (_, i) => i + 1)
+      .filter((n) => n !== 3)
+      .map((n) => ({
+        id: `cap-${n}`,
+        title: `Bank statement page ${n}`,
+        url: `https://x.example/${n}`,
+        exhibitCitation: cite(n)
+      })),
+    files: [{ id: 'file-3', name: 'statement march.pdf', citation: cite(3), kind: 'document' }]
+  })
+  const offeredFor = (query: string, from: MentionSources) =>
+    rankMentionCandidates({ sigil: '@', query, sources: from }).map((r) => r.targetId)
+
+  it.each([
+    ['its number', '3', (n: number) => `${n}`],
+    ['its whole citation', 'nk-3', (n: number) => `NK-${n}`],
+    ['its number without the prefix', '3', (n: number) => `NK-${n}`]
+  ])('puts a file first when %s is typed, in a Case with many Captures', (_, query, cite) => {
+    const offered = offeredFor(query, crowded(cite))
+    expect(offered).toHaveLength(MAX_MENTION_ROWS)
+    expect(offered[0]).toBe('file-3')
+  })
+
+  it('keeps the last row for a file when Captures would fill the list', () => {
+    const sources = crowded((n) => `${n}`)
+    const captures = ['cap-1', 'cap-2', 'cap-4', 'cap-5', 'cap-6']
+    expect(offeredFor('statement', sources)).toEqual([...captures, 'file-3'])
+    // With nothing typed, the list is as it was before files joined it.
+    expect(offeredFor('', sources)).toEqual([...captures, 'cap-7'])
   })
 
   it('resolves to the current name, and is missing only once the inventory was read', () => {

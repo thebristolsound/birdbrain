@@ -485,9 +485,39 @@ function createCandidate(sigil: MentionSigil, query: string): MentionCandidate {
 }
 
 /**
+ * Whether the query is the whole of a row's name or citation. A bare number is the whole of
+ * `NK-3` too, since the member's prefix is all that a number leaves out.
+ */
+function isExactMatch({ label, citation }: MentionCandidate, needle: string): boolean {
+  if (label.toLowerCase() === needle) return true
+  const cited = citation?.toLowerCase()
+  return cited === needle || (/^\d+$/.test(needle) && !!cited?.endsWith(`-${needle}`))
+}
+
+/**
+ * The rows the popup has room for.
+ *
+ * With nothing typed they are the first in kind order. A query puts its exact matches first, then
+ * gives the last row to a file that would otherwise be cut. Captures and notes come before files,
+ * and a query cannot hold a space, so in a large Case a file's number or name could fill the
+ * popup with other rows and leave no way to narrow it (#1192).
+ */
+function rowsToShow(matches: MentionCandidate[], needle: string): MentionCandidate[] {
+  if (!needle) return matches.slice(0, MAX_MENTION_ROWS)
+  const ordered = [
+    ...matches.filter((row) => isExactMatch(row, needle)),
+    ...matches.filter((row) => !isExactMatch(row, needle))
+  ]
+  const shown = ordered.slice(0, MAX_MENTION_ROWS)
+  if (shown.some((row) => row.targetType === 'exhibit')) return shown
+  const file = ordered.slice(MAX_MENTION_ROWS).find((row) => row.targetType === 'exhibit')
+  return file ? [...shown.slice(0, -1), file] : shown
+}
+
+/**
  * The popup's rows for a query.
  *
- * Filter, order primary kind first, then cap. The design source caps the
+ * Filter, order, then cap; `rowsToShow` has the order. The design source caps the
  * primary kind *before* filtering, which hides a matching capture behind eight
  * that do not match — a fixture artefact of its four-row seed data that would
  * be a real defect against a real case. See the PR.
@@ -505,7 +535,7 @@ export function rankMentionCandidates({
   const matches = rows
     .filter((row) => !(row.targetType === 'note' && row.targetId === excludeNoteId))
     .filter((row) => !needle || mentionDisplayText(row).toLowerCase().includes(needle))
-  const shown = matches.slice(0, MAX_MENTION_ROWS)
+  const shown = rowsToShow(matches, needle)
   // Checked against every match, not only the rows shown: an exact hit below
   // the cap is still an existing entity, and creating it again is a duplicate.
   const exists = matches.some((row) => row.label.toLowerCase() === needle)

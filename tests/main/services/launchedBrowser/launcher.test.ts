@@ -938,6 +938,45 @@ describe('launchBrowser: attaching', () => {
     await settle()
     expect(failures).toEqual([])
   })
+
+  // The pinned Chrome refuses a command for a session that has ended, as `respond` does here.
+  it.each<[string, TargetInfo, string]>([
+    ['worker', targetInfo('gone', 'service_worker', 'chrome-extension://x/sw.js'), ''],
+    ['tab', targetInfo('gone', 'page', ''), ''],
+    ['frame of the first tab', targetInfo('gone', 'iframe', 'https://a.test/'), 'session-1']
+  ])('neither resumes nor reports a held %s that detaches during the checks', async (...row) => {
+    const [, target, parentSessionId] = row
+    const failures: string[] = []
+    const fake = fakeBrowser({
+      respond: ({ method, sessionId }) =>
+        method === 'Runtime.runIfWaitingForDebugger' && sessionId === 'session-2'
+          ? { error: { message: 'Session with given id not found.' } }
+          : undefined
+    })
+    const checkFirstTab = async (): Promise<void> => {
+      fake.browser.attach(target, { parentSessionId })
+      fake.browser.attach(targetInfo('stays', 'page', ''))
+      await settle()
+      const detached = { sessionId: 'session-2', targetId: 'gone' }
+      fake.browser.event('Target.detachedFromTarget', detached, parentSessionId)
+      await settle()
+    }
+    await launchBrowser(
+      {
+        browser: CHROME,
+        egress: DIRECT,
+        sessionDataPath: sessionData,
+        hooks: { checkFirstTab, onTargetSetupFailed: ({ targetId }) => failures.push(targetId) }
+      },
+      { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
+    )
+    await settle()
+    expect(failures).toEqual([])
+    // The other held tab is still resumed.
+    expect(
+      fake.browser.methods().filter((name) => name.startsWith('Runtime.runIfWaitingForDebugger'))
+    ).toEqual(['Runtime.runIfWaitingForDebugger@session-3'])
+  })
 })
 
 describe('launchBrowser: extension targets (D14)', () => {

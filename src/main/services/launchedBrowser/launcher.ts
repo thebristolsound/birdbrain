@@ -676,6 +676,13 @@ export async function launchBrowser(
     return session.send('Runtime.runIfWaitingForDebugger', {})
   }
 
+  // A held target that goes before the checks pass has nothing left to resume. A resume sent to its
+  // ended session is refused, which would read as a failed setup.
+  function dropHeld({ sessionId }: CdpEventMap['Target.detachedFromTarget']): void {
+    const index = held.findIndex(({ session }) => session.sessionId === sessionId)
+    if (index !== -1) held.splice(index, 1)
+  }
+
   // The setup of a recorded target, in the spec's order ("Attach before request", step 2):
   // `Network.enable`, `Network.setCacheDisabled` (D6), `Page.enable` on a page (the commit
   // signal), `Target.setAutoAttach`, then the resume, all written together so the resume never
@@ -701,6 +708,7 @@ export async function launchBrowser(
     hooks.onRecordedSession?.(session, target, { tabId, setup, firstTab: isFirstTab })
     if (attaches) {
       session.on('Target.attachedToTarget', (params) => onAttached(params, tabId))
+      session.on('Target.detachedFromTarget', dropHeld)
     }
     const enabled = session.send('Network.enable', NETWORK_LIMITS)
     const cacheDisabled = session.send('Network.setCacheDisabled', { cacheDisabled: true })
@@ -788,6 +796,7 @@ export async function launchBrowser(
   }
 
   client.on('Target.attachedToTarget', (params) => onAttached(params, null))
+  client.on('Target.detachedFromTarget', dropHeld)
   client.on('Target.targetCreated', trackTab)
   client.on('Target.targetInfoChanged', trackTab)
   client.on('Target.targetDestroyed', ({ targetId }) => {

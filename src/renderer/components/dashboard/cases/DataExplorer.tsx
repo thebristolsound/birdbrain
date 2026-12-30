@@ -540,6 +540,19 @@ export function DataExplorer() {
     },
     [rows, selectNode]
   )
+  // A file mentioned in a note (#1192), taken as an image request is, but only selected.
+  const fileRequest = useAppStore((s) => s.fileRequest)
+  const takeFileRequest = useAppStore((s) => s.takeFileRequest)
+  useEffect(() => {
+    if (fileRequest === null || !inventory) return
+    const held = inventory.rows.some((row) => row.entity === 'exhibit' && row.id === fileRequest)
+    if (!held && inventoryFetching) return
+    takeFileRequest()
+    if (!held) return
+    setQuery('')
+    setAnnotatingId(null)
+    showRow(fileRequest)
+  }, [fileRequest, inventory, inventoryFetching, takeFileRequest, showRow])
 
   const selectIndicatorSubcategory = useCallback(
     (category: string, subcategory: string) => {

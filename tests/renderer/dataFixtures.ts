@@ -76,6 +76,19 @@ export const THUMB_A: InventoryDerivedFileRow = {
   exists: true
 }
 
+// A committed file, which INVENTORY leaves out: only the tests about files add it.
+export const LEDGER_PDF: InventoryExhibitRow = {
+  ...CAPTURE_A,
+  id: 'file-a',
+  kind: 'document',
+  origin: 'manual-upload',
+  exhibitNumber: 3,
+  citation: '3',
+  name: 'ledger.pdf',
+  contentHash: 'cd'.repeat(32),
+  path: 'case1/documents/file-a.pdf'
+}
+
 export const STAGED_PDF: InventoryStagedRow = {
   rowType: 'staged',
   entity: 'staged-file',

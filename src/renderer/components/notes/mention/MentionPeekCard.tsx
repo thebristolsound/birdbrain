@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ExternalLink, Pin } from 'lucide-react'
 import type { MentionTargetType } from '@shared/noteDoc'
+import { mentionKindName } from '@renderer/components/notes/mention/mentionModel'
 import { iconForKind } from '@renderer/components/notes/mention/MentionSuggestionList'
 
 /** The card's width in the Mention Grammar exploration. */
@@ -93,7 +94,7 @@ export function MentionPeekCard({
     <div
       id={id}
       role="group"
-      aria-label={`${targetType} preview`}
+      aria-label={`${mentionKindName(targetType)} preview`}
       data-testid="mention-peek"
       data-placement={placement}
       style={{

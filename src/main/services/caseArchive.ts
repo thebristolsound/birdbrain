@@ -208,7 +208,11 @@ import type {
 // 18 since annotations on image Exhibits (#2552, schema v49): data.json carries
 // `exhibitAnnotations` and `exhibitAnnotationPins`. A Birdbrain from before them
 // drops both keys without a word, so the gate refuses and asks for an update.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 18
+// 19 since a note can mention a committed file (#1192): a note's body_doc may
+// carry a Mention of type `exhibit`. A Birdbrain from before it rejects the
+// type in parseNoteDoc and abandons the import with a schema error, as at 3, so
+// the gate refuses and asks for an update.
+export const CASE_ARCHIVE_SCHEMA_VERSION = 19
 
 export interface CaseArchiveData {
   case: Record<string, unknown>
@@ -1360,10 +1364,14 @@ function insertImportedRows(
 
   const idsOf = (...tables: Record<string, unknown>[][]): Set<unknown> =>
     new Set(tables.flatMap((rows) => rows.map((row) => row.id)))
+  // Every Exhibit the Case holds after the import, which gives one to each Capture. The rows, not the
+  // files in the zip: a file whose bytes were gone at export still travels as its row (#1192).
+  const exhibitIds = idsOf(data.captures, data.exhibits ?? [])
   const carriedIds = {
     // Settings > Database deletes a Capture's row and leaves its Exhibit. The import gives that
     // Exhibit an id no other Case's Exhibit has, and the notes on the Capture follow it (#1827).
-    capture: idsOf(data.captures, data.exhibits ?? []),
+    capture: exhibitIds,
+    exhibit: exhibitIds,
     selector: idsOf(data.selectors),
     // A pin's Note has the pin's id, and writeImportedPinNotes writes the ones the archive lacks.
     note: idsOf(data.notes, data.annotationPins, data.exhibitAnnotationPins ?? [])

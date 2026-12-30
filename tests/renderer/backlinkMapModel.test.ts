@@ -13,6 +13,7 @@ import {
   noteRow,
   rowsFor,
   truncateLabel,
+  MAP_LEGEND_TYPES,
   MAP_ROWS,
   NODE_CAP,
   type BacklinkMapInput,
@@ -169,6 +170,18 @@ describe('computeBacklinkMap', () => {
 
     expect(byKey['ent:capture:cap1']).toBe('Acme homepage')
     expect(byKey['ent:tag:gone']).toBe('(missing tag)')
+  })
+
+  it('names a mentioned file, and calls one the case no longer holds a missing file', () => {
+    const edges = [edge('n1', 'exhibit', 'file1'), edge('n1', 'exhibit', 'gone')]
+    const full = (files: Record<string, string> | null) =>
+      build({ notes: [note('n1')], edges, labels: { exhibit: files } })
+        .nodes.filter((n) => n.type === 'exhibit')
+        .map((n) => n.full)
+
+    expect(full({ file1: 'ledger.pdf' })).toEqual(['ledger.pdf', '(missing file)'])
+    expect(full(null)).toEqual(['(reading file…)', '(reading file…)'])
+    expect(MAP_LEGEND_TYPES).toContain('exhibit')
   })
 
   // #683: a target is missing only from a list that was read.
@@ -487,6 +500,7 @@ describe('computeBacklinkMap', () => {
       notes: [note('n1')],
       edges: [
         edge('n1', 'capture', 'cap1'),
+        edge('n1', 'exhibit', 'file1'),
         edge('n1', 'selector', 'sel1'),
         edge('n1', 'tag', 'tag1')
       ]
@@ -496,6 +510,7 @@ describe('computeBacklinkMap', () => {
     expect(dots).toEqual({
       note: 'var(--color-accent)',
       capture: '#f59e0b',
+      exhibit: 'var(--color-hue-teal-fg)',
       selector: '#0ea5e9',
       tag: '#ec4899'
     })

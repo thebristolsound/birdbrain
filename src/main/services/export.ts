@@ -763,9 +763,10 @@ export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
  * A Capture Mention in the note's body is a third pointer, read the same way:
  * it prints the Capture's label into notes.md, so one naming a Case Capture
  * outside the selection withholds the note on the same ground. So does a Mention
- * of a pin's Note, whose label names the Capture or image the pin is on (#2540).
+ * of a committed file, which prints the file's name (#1192), and one of a pin's
+ * Note, whose label names the Capture or image the pin is on (#2540).
  *
- * An anchor or Mention naming a Capture the Case no longer holds is ignored
+ * An anchor or Mention naming an Exhibit the Case no longer holds is ignored
  * rather than treated as outside the selection. `anchor_json` and `body_doc`
  * are plain TEXT that keep the deleted id, so a stale one is a dangling
  * pointer, not a statement about the selection. `notes.capture_id` is
@@ -798,37 +799,56 @@ export function noteTravelsWithSelection(
   return pointers.every((id) => id === undefined || !caseIds.has(id) || selectedIds.has(id))
 }
 
-// The Captures and images a note's Mentions name: a Capture Mention's own, and for a Mention of a
-// pin's Note the one the pin is on.
+// The Captures and files a note's Mentions name: a Capture or file Mention's own, and for a Mention
+// of a pin's Note the one the pin is on. A switch with no default, so that a new Mention type fails
+// to compile here until its rule is written.
 function mentionedExhibits(
   bodyDoc: string | undefined,
   pinnedOn: ReadonlyMap<string, string>
 ): Array<string | undefined> {
   if (!bodyDoc) return []
-  return extractNoteMentions(bodyDoc).map(({ targetType, targetId }) =>
-    targetType === 'capture' ? targetId : targetType === 'note' ? pinnedOn.get(targetId) : undefined
-  )
-}
-
-/**
- * Whether a pin's note may leave with a selection export (storage design 2026-12-17, "One rule for
- * a pin's note"; #2540): it has no Mention of a Capture of the Case outside the selection, nor of a
- * pin on one. The legend and notes.md apply the same test, so neither prints what the other leaves
- * out. The pin's own Capture is selected, or the pin would not be printed.
- */
-export function pinNoteTravelsWithSelection(
-  pin: Pick<AnnotationPin, 'bodyDoc'>,
-  selectedIds: ReadonlySet<string>,
-  caseIds: ReadonlySet<string>,
-  pinnedOn: ReadonlyMap<string, string>
-): boolean {
-  return mentionedExhibits(pin.bodyDoc ?? undefined, pinnedOn).every(
-    (id) => id === undefined || !caseIds.has(id) || selectedIds.has(id)
-  )
+  return extractNoteMentions(bodyDoc).map(({ targetType, targetId }): string | undefined => {
+    switch (targetType) {
+      case 'capture':
+      case 'exhibit':
+        return targetId
+      case 'note':
+        return pinnedOn.get(targetId)
+      case 'selector':
+      case 'tag':
+        return undefined
+    }
+  })
 }
 
 /** What the legend prints for a pin whose note the selection keeps back, after its number. */
 export const PIN_NOTE_LEFT_OUT = '(note left out: it mentions a Capture outside this selection)'
+
+/** The same, when every Exhibit it mentions outside the selection is a file (#1192). */
+export const PIN_NOTE_LEFT_OUT_FILE = '(note left out: it mentions a file outside this selection)'
+
+/**
+ * What the legend prints in place of a pin's note that may not leave with a selection export, or
+ * null when the note travels (storage design 2026-12-17, "One rule for a pin's note"; #2540). The
+ * note is kept back when it mentions a Capture or file of the Case outside the selection, or a pin
+ * on one. notes.md applies the same test, so neither prints what the other leaves out. The pin's
+ * own Capture is selected, or the pin would not be printed.
+ */
+function pinNoteLeftOut(
+  pin: Pick<AnnotationPin, 'bodyDoc'>,
+  selectedIds: ReadonlySet<string>,
+  caseIds: ReadonlySet<string>,
+  captureIds: ReadonlySet<string>,
+  pinnedOn: ReadonlyMap<string, string>
+): string | null {
+  const outside = mentionedExhibits(pin.bodyDoc ?? undefined, pinnedOn).filter(
+    (id) => id !== undefined && caseIds.has(id) && !selectedIds.has(id)
+  )
+  if (outside.length === 0) return null
+  return outside.some((id) => id !== undefined && captureIds.has(id))
+    ? PIN_NOTE_LEFT_OUT
+    : PIN_NOTE_LEFT_OUT_FILE
+}
 
 /**
  * A pin's note leaves the app only with its pin (storage design, "One rule for a pin's note";
@@ -962,7 +982,8 @@ async function writeExport(
     listedNotes !== null && !withPins ? listedNotes.filter((note) => !isPinNote(note)) : listedNotes
   const pinNotesLeftOut =
     listedNotes !== null && caseNotes !== null ? listedNotes.length - caseNotes.length : 0
-  const caseIds = new Set([...allCaptures, ...allExhibits].map(({ id }) => id))
+  const caseCaptureIds = new Set(allCaptures.map(({ id }) => id))
+  const caseIds = new Set([...caseCaptureIds, ...allExhibits.map(({ id }) => id)])
   const selectedIds = new Set([...captures, ...scope.fileExhibits].map(({ id }) => id))
   const pinnedOn = new Map(casePins(caseId).map((pin) => [pin.id, pin.captureId]))
   const notes =
@@ -1085,15 +1106,16 @@ async function writeExport(
   // for a Capture this export covers.
   const hasArrived = annotatedCaptures.length > 0 ? arrivedCaptures(caseId) : () => false
   const undrawnCaptures: UndrawnCapture[] = []
-  // A pin's note that mentions a Capture this selection leaves out is kept back, as in notes.md,
-  // and the pin keeps its number (#2540).
+  // A pin's note that mentions a Capture or file this selection leaves out is kept back, as in
+  // notes.md, and the pin keeps its number (#2540).
   const withAllowedPinNotes = (author: AuthorAnnotations): AuthorAnnotations => ({
     ...author,
-    pins: author.pins.map((pin) =>
-      !scoped || pinNoteTravelsWithSelection(pin, selectedIds, caseIds, pinnedOn)
-        ? pin
-        : { ...pin, body: PIN_NOTE_LEFT_OUT }
-    )
+    pins: author.pins.map((pin) => {
+      const leftOut = scoped
+        ? pinNoteLeftOut(pin, selectedIds, caseIds, caseCaptureIds, pinnedOn)
+        : null
+      return leftOut === null ? pin : { ...pin, body: leftOut }
+    })
   })
 
   if (options.include.screenshots) {

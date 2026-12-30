@@ -71,6 +71,9 @@ interface AppState {
   caseSearchRequest: { query: string } | null
   // An image Exhibit to open in its editor on the Data screen, which takes it (#2540).
   imageRequest: string | null
+  // A file a note mentions, to select on the Data screen, which takes it (#1192). Apart from
+  // `imageRequest`, since an image reached this way does not open in its editor.
+  fileRequest: string | null
   // The Case the launched browser's start dialog is open for, or null while it is closed or
   // open with no Case named.
   startDialogCaseId: string | null
@@ -144,6 +147,8 @@ interface AppState {
   takeCaseSearchRequest: () => void
   openImageExhibit: (exhibitId: string) => void
   takeImageRequest: () => void
+  openFileExhibit: (exhibitId: string) => void
+  takeFileRequest: () => void
   openStartDialog: (caseId: string) => void
   openStartDialogPicker: () => void
   closeStartDialog: () => void
@@ -253,6 +258,7 @@ export const useAppStore = create<AppState>((set) => ({
   pinSearch: null,
   caseSearchRequest: null,
   imageRequest: null,
+  fileRequest: null,
   startDialogCaseId: null,
   startDialogPicking: false,
   captureSessionPanelHidden: false,
@@ -290,6 +296,8 @@ export const useAppStore = create<AppState>((set) => ({
   takeCaseSearchRequest: () => set({ caseSearchRequest: null }),
   openImageExhibit: (exhibitId) => set({ imageRequest: exhibitId }),
   takeImageRequest: () => set({ imageRequest: null }),
+  openFileExhibit: (exhibitId) => set({ fileRequest: exhibitId }),
+  takeFileRequest: () => set({ fileRequest: null }),
   openStartDialog: (caseId) => set({ startDialogCaseId: caseId, startDialogPicking: false }),
   openStartDialogPicker: () => set({ startDialogCaseId: null, startDialogPicking: true }),
   closeStartDialog: () => set({ startDialogCaseId: null, startDialogPicking: false }),

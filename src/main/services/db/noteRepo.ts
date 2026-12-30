@@ -13,6 +13,7 @@ import {
   noteDocToText,
   parseNoteDoc,
   remapMentionTargetIds,
+  type MentionTargetType,
   type NoteMention
 } from '@shared/noteDoc'
 import { assertMentionsInCase, rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
@@ -578,21 +579,22 @@ export function collectNotesForCase(caseId: string): Record<string, unknown>[] {
     )
 }
 
+// What a Mention can name, except a tag: an import merges tags by name (`mapTag`).
+type ArchivedTargetType = Exclude<MentionTargetType, 'tag'>
+
 // Required, so that a caller cannot leave a missing target under its archived id (#690).
 export type NoteImportCtx = ImportCtx & {
   // Whether the archive carries what a Mention or anchor names, by its archived id. A pin's Note
   // has the pin's id (#2540), so a pin counts as a note, and a Capture's Exhibit as the Capture.
-  carries: (type: NoteTarget, archivedId: string) => boolean
+  carries: (type: ArchivedTargetType, archivedId: string) => boolean
 }
-
-type NoteTarget = 'capture' | 'selector' | 'note'
 
 // Returns the id the notes' Mentions and anchors have here for an archived one, so that other rows
 // that name the same missing item can name it alike.
 export function importNoteRows(
   rows: Record<string, unknown>[],
   ctx: NoteImportCtx
-): (type: NoteTarget, archivedId: string) => string {
+): (type: ArchivedTargetType, archivedId: string) => string {
   const insert = getDb().prepare(
     `INSERT INTO notes (id, case_id, capture_id, title, body, body_doc, anchor_kind, anchor_json, source_url, screenshot_path, created_at, updated_at,
        author_installation_id, version, deleted_at, row_signature)
@@ -613,7 +615,7 @@ export function importNoteRows(
   // import (#690). One id per target for the whole import, so notes that name one missing item
   // still name one. The ids stay out of the import's id map, which lists what the archive carries.
   const missing = new Map<string, string>()
-  const mapTarget = (type: NoteTarget, archivedId: string): string => {
+  const mapTarget = (type: ArchivedTargetType, archivedId: string): string => {
     // An empty id names nothing: it stays empty, so that validation refuses it.
     if (archivedId === '' || ctx.carries(type, archivedId)) return ctx.mapId(archivedId)
     const key = `${type}:${archivedId}`
@@ -624,8 +626,8 @@ export function importNoteRows(
   for (const n of rows) {
     // Mention target ids are remapped BEFORE the document is parsed and
     // stored, the same way the anchor and the capture_id column are below:
-    // capture/selector/note targets follow mapTarget (the collision remap, or
-    // a new id for a target the archive does not carry),
+    // capture/exhibit/selector/note targets follow mapTarget (the collision
+    // remap, or a new id for a target the archive does not carry),
     // tag targets follow ctx.mapTag — tags merge by case-insensitive name on
     // import, so mapId never covers them, and a miss would leave references
     // pointing at pre-merge tag ids that silently resolve broken. The

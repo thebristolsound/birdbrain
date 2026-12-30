@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ChevronRight, Link as LinkIcon } from 'lucide-react'
 import { useScreenEntrance } from '@renderer/lib/motion/entrance'
 import type { NoteReferenceEdge } from '@shared/types'
+import { mentionKindName } from '@renderer/components/notes/mention/mentionModel'
 import {
   computeBacklinkMap,
   nodeTypeColor,
@@ -189,12 +190,13 @@ export function BacklinkMap({ notes, edges, labels, onOpenNote, onAllNotes }: Ba
         <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 font-body text-[10px] text-text-faint">
           {MAP_LEGEND_TYPES.map((type) => {
             const off = !!typesOff[type]
+            const name = mentionKindName(type)
             return (
               <button
                 key={type}
                 data-testid={`overview-map-legend-${type}`}
                 aria-pressed={off}
-                title={off ? `Show ${type} nodes` : `Hide ${type} nodes`}
+                title={off ? `Show ${name} nodes` : `Hide ${name} nodes`}
                 onClick={() => toggleType(type)}
                 className={`inline-flex items-center gap-1 text-[10px] text-text-faint ${
                   off ? 'line-through opacity-[.55]' : ''
@@ -204,7 +206,7 @@ export function BacklinkMap({ notes, edges, labels, onOpenNote, onAllNotes }: Ba
                   className="h-1.5 w-1.5 rounded-full"
                   style={{ background: off ? 'var(--color-border-strong)' : nodeTypeColor(type) }}
                 />
-                {type}
+                {name}
               </button>
             )
           })}

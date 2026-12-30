@@ -44,7 +44,7 @@ import {
   listSelectors,
   matchSelectorAgainstCaptures
 } from '@main/services/db/selectorRepo'
-import { createNote, getNote, listNotes } from '@main/services/db/noteRepo'
+import { createNote, getNote, listNotes, updateNote } from '@main/services/db/noteRepo'
 import { insertWithheldFlag, listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import { getDb } from '@main/services/db/core'
@@ -87,7 +87,7 @@ import { getExhibitSearchBuild } from '@main/services/db/searchFieldRepo'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import { insertDerivedFile, listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
-import { listExhibits } from '@main/services/db/exhibitRepo'
+import { deleteExhibit, getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import {
   deletePinOf,
   getAnnotationsOf,
@@ -391,8 +391,10 @@ describe('caseArchive export', () => {
   // 17 since manifest schema 8 (#2378): a pre-17 build reports a schema-8 entry in an imported
   // part of the chain as tampering (#1199, shape 1).
   // 18 since annotations on image Exhibits (#2552): a pre-18 build drops both tables.
-  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 18 since annotations on image Exhibits travel', () => {
-    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(18)
+  // 19 since a note can mention a file (#1192): a pre-19 build rejects the Mention's type and
+  // abandons the import.
+  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 19 since a note can mention a file', () => {
+    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(19)
   })
 
   // #2538: the record of a deleted pin travels marked deleted, so its number stays retired.
@@ -1508,6 +1510,84 @@ describe('caseArchive import', () => {
     expect(referencesForNote(note.id)).toMatchObject([{ targetId: pin.id, resolved: true }])
   })
 
+  // The archive carries a file when it holds the file's Exhibit row (#1192). A row can be missing in
+  // a Shared Case, where a note can arrive before the file it mentions.
+  it.each([
+    ['before', true],
+    ['after', false]
+  ])(
+    "an imported note's Mention of a file names none of another Case's files when an archive that holds the missing one is imported %s it",
+    async (_order, holderFirst) => {
+      const commitPdf = async (name: string): Promise<string> => {
+        const pdf = join(tempDir, name)
+        writeFileSync(pdf, `%PDF-1.7\n% ${name}\n%%EOF\n`)
+        const [staged] = await uploadToStaging(caseId, [pdf])
+        const {
+          outcomes: [outcome]
+        } = await commitStagedFiles(caseId, [staged.id])
+        if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+        return outcome.exhibitId
+      }
+      const carriedId = await commitPdf('ledger.pdf')
+      const noBytesId = await commitPdf('no-bytes.pdf')
+      const missingId = await commitPdf('missing.pdf')
+      const holderPath = join(tempDir, 'holder.birdbrain')
+      await exportCaseArchive(caseId, holderPath)
+
+      const file = (targetId: string) => ({
+        type: 'mention',
+        attrs: { targetType: 'exhibit', targetId, label: 'stored label' }
+      })
+      const targets = [carriedId, noBytesId, missingId, mhtmlCaptureId, missingId]
+      createNote({
+        caseId,
+        title: 'Files',
+        bodyDoc: JSON.stringify({
+          type: 'doc',
+          content: [{ type: 'paragraph', content: targets.map(file) }]
+        })
+      })
+      rmSync(join(getStorageRoot(), getExhibit(noBytesId)!.path!))
+      expect(deleteExhibit(missingId)).toBe(true)
+      const path = join(tempDir, 'files.birdbrain')
+      await exportCaseArchive(caseId, path)
+      const carriedNames = [...readStoredZip(readFileSync(path)).keys()].join()
+      expect(carriedNames).toContain(carriedId)
+      expect(carriedNames).not.toContain(noBytesId)
+
+      const importHolder = async () => (await importCaseArchive(holderPath)).newCaseId
+      const early = holderFirst ? await importHolder() : undefined
+      // Twice, beside the original.
+      const imported = [await importCaseArchive(path), await importCaseArchive(path)]
+      const holder = early ?? (await importHolder())
+
+      expect(getExhibit(missingId)?.caseId).toBe(holder)
+      const missing = imported.map(({ newCaseId }) => {
+        const idOf = (name: string) => listExhibits(newCaseId).find((e) => e.name === name)!.id
+        const note = listNotes(newCaseId).find((n) => n.title === 'Files')!
+        const references = referencesForNote(note.id)
+        const { targetId } = references[2]
+        expect(references.map((r) => [r.targetId, r.label, r.resolved])).toEqual([
+          [idOf('ledger.pdf'), 'ledger.pdf', true],
+          [idOf('no-bytes.pdf'), 'no-bytes.pdf', true],
+          [targetId, null, false],
+          // A Capture is mentioned as a Capture, so this stays missing, and stays in its own Case.
+          [listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!.id, null, false],
+          [targetId, null, false]
+        ])
+        expect(note.bodyDoc).toContain(
+          `{"targetType":"exhibit","targetId":"${targetId}","label":"stored label"}`
+        )
+        const idMap = readFileSync(join(getStorageRoot(), newCaseId, 'import-id-map.json'), 'utf-8')
+        expect(idMap).toContain(carriedId)
+        expect(idMap).not.toContain(missingId)
+        expect(idMap).not.toContain(targetId)
+        return targetId
+      })
+      expect(new Set([missingId, ...missing]).size).toBe(3)
+    }
+  )
+
   it('refuses an archive whose annotations, pins or tag applications name a Capture it does not carry', async () => {
     const rows: Record<string, (data: Record<string, unknown>) => Record<string, unknown>> = {
       annotations: (data) => ({
@@ -2053,8 +2133,32 @@ describe('caseArchive import', () => {
   // to be the same set of targets — pointing at the IMPORTED rows. The index
   // itself never travels; this is what proves re-extraction reproduced it.
   it('carries note Mentions through import with ids remapped and references re-extracted', async () => {
+    const pdf = join(tempDir, 'ledger.pdf')
+    writeFileSync(pdf, '%PDF-1.7\n% ledger\n%%EOF\n')
+    const [staged] = await uploadToStaging(caseId, [pdf])
+    const {
+      outcomes: [outcome]
+    } = await commitStagedFiles(caseId, [staged.id])
+    if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+    const withFile = JSON.parse(getNote(mentionNoteId)!.bodyDoc!) as {
+      content: Array<{ content: unknown[] }>
+    }
+    withFile.content[0].content.push({
+      type: 'mention',
+      attrs: { targetType: 'exhibit', targetId: outcome.exhibitId, label: 'ledger.pdf' }
+    })
+    updateNote({ id: mentionNoteId, bodyDoc: JSON.stringify(withFile) })
+    archivePath = join(tempDir, 'mentions.birdbrain')
+    await exportCaseArchive(caseId, archivePath)
+
     const before = referencesForNote(mentionNoteId)
-    expect(before.map((r) => r.targetType)).toEqual(['capture', 'selector', 'tag', 'note'])
+    expect(before.map((r) => r.targetType)).toEqual([
+      'capture',
+      'selector',
+      'tag',
+      'note',
+      'exhibit'
+    ])
 
     const { newCaseId } = await importCaseArchive(archivePath)
 
@@ -2063,6 +2167,7 @@ describe('caseArchive import', () => {
     const importedSelector = listSelectors(newCaseId)[0]
     const importedPlainNote = listNotes(newCaseId).find((n) => n.title === 'Note 1')!
     const mergedTag = listTags().find((t) => t.name.toLowerCase() === 'evidence')!
+    const importedFile = listExhibits(newCaseId).find((e) => e.kind !== 'capture')!
 
     const after = referencesForNote(importedMentionNote.id)
     expect(after).toEqual([
@@ -2097,11 +2202,20 @@ describe('caseArchive import', () => {
         targetId: importedPlainNote.id,
         label: 'Note 1',
         resolved: true
+      },
+      {
+        noteId: importedMentionNote.id,
+        ord: 4,
+        targetType: 'exhibit',
+        targetId: importedFile.id,
+        label: 'ledger.pdf',
+        resolved: true
       }
     ])
     // The remap actually happened for the collision-remapped types: the
     // imported references cite the new rows, not the source ones.
     expect(importedCapture.id).not.toBe(mhtmlCaptureId)
+    expect(importedFile.id).not.toBe(outcome.exhibitId)
     expect(after.map((r) => ({ ord: r.ord, targetType: r.targetType, label: r.label }))).toEqual(
       before.map((r) => ({ ord: r.ord, targetType: r.targetType, label: r.label }))
     )
@@ -4128,7 +4242,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
 
     const { newCaseId, report } = await importCaseArchive(archive)
 
-    expect(report.schemaVersion).toBe(18)
+    expect(report.schemaVersion).toBe(CASE_ARCHIVE_SCHEMA_VERSION)
     expect(report.verification.overallValid).toBe(true)
     const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
     expect(image.id).toBe(exhibitId)

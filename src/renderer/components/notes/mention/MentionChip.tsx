@@ -18,6 +18,7 @@ import {
   isMentionTargetType,
   maskMention,
   mentionColor,
+  mentionKindName,
   mentionPeekMeta,
   mentionRoute,
   mentionSelection,
@@ -257,6 +258,9 @@ export function createMentionNodeView(caseId: string) {
         case 'capture':
           store.setSelectedCaptureId(targetId)
           break
+        case 'exhibit':
+          store.openFileExhibit(targetId)
+          break
         case 'note':
           store.setSelectedNoteId(targetId)
           break
@@ -274,7 +278,7 @@ export function createMentionNodeView(caseId: string) {
         // `||`, not `??`: an unresolved node whose stored label is the empty
         // string would otherwise render as a bare sigil. storedLabel is already
         // coalesced to '' above, so `??` never reached the target-type fallback.
-        label={resolution.label || storedLabel || targetType}
+        label={resolution.label || storedLabel || mentionKindName(targetType)}
         broken={broken}
         tagColor={resolution.color}
         onOpen={handleOpen}

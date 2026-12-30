@@ -980,7 +980,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # checks it. That binds the documents with no signed entry of their own
 # (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}). Beside a
 # ${ROOT.manifest} that holds entries, a path that holds a control character,
-# U+007F or U+FFFD leaves that check INCOMPLETE. What exit 0 does NOT mean: in a
+# U+007F or U+FFFD leaves that check INCOMPLETE. A file name that holds U+007F, a
+# line feed or a carriage return can also fail ${stepRef(1, 3, 5)} in a package
+# nobody changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
 # package with no export entry no check here binds those documents beyond the
 # unsigned index, and evidence.json, which that index does not list, is not
 # hashed by any step. Nor does it mean the
@@ -1396,6 +1398,8 @@ ${openStep(5)}
 # recomputes that hash. jq writes three kinds of character in a path in other
 # bytes than Birdbrain does. A genuine package can hold one in the extension of a
 # committed file, so beside entries that is a check not run, never a mismatch.
+# It is this check alone that such a path leaves INCOMPLETE: U+007F, a line feed
+# or a carriage return can still fail ${stepRef(1, 3)} or the content bind below.
 package_hash_matches() {
   if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
     '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then
@@ -2065,7 +2069,8 @@ if [ "$incomplete_count" -gt 0 ]; then
   printf '${ROOT.verifyScript}: INCOMPLETE - nothing failed, but %s check(s) could not be run, in step(s):%s\\n' \\
     "$incomplete_count" "$incomplete_steps"
   printf 'This is not a pass. Read the INCOMPLETE lines above and run those checks by hand\\n'
-  printf 'with the material they name; ${ROOT.verifyRunbook} gives the command for each step.\\n'
+  printf 'with the material they name; ${ROOT.verifyRunbook} gives the command for each step. Where a\\n'
+  printf 'line names birdbrain-verify, no command there can finish that check: run birdbrain-verify.\\n'
   exit 3
 fi
 

@@ -137,8 +137,9 @@ non-zero naming the step that failed — 2 if it could not start, for example
 because a tool it needs or \`${ROOT.manifest}\` is missing, and 3 (\`INCOMPLETE\`) if a
 check could not be run at all, which this package can cause by enclosing no root
 of a timestamp authority, by listing a file whose path the script cannot hash as
-Birdbrain does (see **The Package Hash** below), or, in a Shared Case package, by
-carrying a member chain with an entry from a newer schema than the script reads.
+Birdbrain does, though another check can fail on such a path (see **The Package
+Hash** below), or, in a Shared Case package, by carrying a member chain with an
+entry from a newer schema than the script reads.
 A skipped check is never folded into its \`PASS\`.
 Exit 2 is not a pass: a package with no \`${ROOT.manifest}\` fails verification.
 It exits 4 (\`NO SIGNED ENTRY\`) when nothing failed and no entry is signed, which
@@ -402,10 +403,23 @@ A committed file keeps its own extension, so a path can hold any character.
 \`jq\` does not always write a control character, U+007F or U+FFFD as Birdbrain
 does, so the block does not hash a list with one in a path: it prints
 \`PACKAGE HASH NOT COMPARED\` with that reason. That alone does not show
-tampering. \`${ROOT.verifyScript}\` then prints \`INCOMPLETE\`, and
+tampering. \`${ROOT.verifyScript}\` reports this one check as \`INCOMPLETE\`, and
 \`birdbrain-verify\` compares the hash whatever a path holds. In the package of a
 Case that held no evidence, Birdbrain writes no such path, and
 \`${ROOT.verifyScript}\` fails it.
+
+Three of these characters in the name of a committed file can also fail another
+check of a package that nobody changed, and \`${ROOT.verifyScript}\` then ends in
+\`FAIL\`:
+
+- U+007F, anywhere in the name, fails ${stepRef(3)}. \`jq\` writes it in other bytes than
+  Birdbrain does, so the entry that names the file does not hash to its
+  \`entryHash\`.
+- A line feed or a carriage return in the extension can fail ${stepRef(1, 5)}, because
+  \`sha256sum\` reads or prints such a path in another form.
+
+For such a package, a \`FAIL\` at those steps does not by itself show tampering.
+\`birdbrain-verify\` reads all three characters, so use its result.
 
 **A Case that held no evidence.** Its package holds an empty \`${ROOT.manifest}\`,
 and its export entry is the first entry of the chain, with \`index\` 0 and an

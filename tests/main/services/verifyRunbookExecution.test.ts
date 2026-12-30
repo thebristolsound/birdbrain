@@ -3162,6 +3162,76 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       }
     })
 
+    // Real files, so the signed entry of each names it too. Only the Package Hash is left
+    // INCOMPLETE: U+007F, a line feed and a carriage return fail other steps, as VERIFY.md says.
+    describe('a committed file whose name jq or sha256sum writes in another form', () => {
+      /** Whether this sha256sum marks the path of a carriage return, as coreutils 9 does. */
+      const marksReturn = (): boolean => {
+        const file = join(tempDir, 'marked.a\rb')
+        writeFileSync(file, '')
+        return execFileSync('sha256sum', [file], { encoding: 'utf-8' }).startsWith('\\')
+      }
+      const ROWS: Array<{
+        name: string
+        file: string
+        failed: () => number[]
+        hash?: 'compared'
+      }> = [
+        { name: 'U+0001 in the extension', file: 'x.a\u0001b', failed: () => [] },
+        { name: 'a tab in the extension', file: 'x.a\tb', failed: () => [] },
+        { name: 'U+FFFD in the extension', file: 'x.a\ufffdb', failed: () => [] },
+        { name: 'U+007F in the extension', file: 'x.a\u007fb', failed: () => [3] },
+        {
+          name: 'U+007F before the extension',
+          file: 'x\u007f.txt',
+          failed: () => [3],
+          hash: 'compared'
+        },
+        { name: 'a line feed in the extension', file: 'x.a\nb', failed: () => [1, 5] },
+        {
+          name: 'a carriage return in the extension',
+          file: 'x.a\rb',
+          failed: () => (marksReturn() ? [5] : [])
+        }
+      ]
+      for (const { name, file, failed, hash } of ROWS) {
+        it.skipIf(!RUNS)(`gives each checker's verdict on ${name}`, async () => {
+          const { id } = createCase({ name: 'Odd name', description: '' })
+          const upload = join(tempDir, 'uploads', file)
+          writeFileSync(upload, 'an odd name')
+          const [staged] = await uploadToStaging(id, [upload])
+          await commitStagedFiles(id, [staged.id])
+          const dir = await exportPackage('odd-name', { ofCase: id })
+
+          expect(verifyEvidencePackage(dir).pass).toBe(true)
+          const { status, output } = runVerifyScript(dir)
+          const failures = [...output.matchAll(/^ {3}FAIL \[step (\w+)\]/gm)].map(([, at]) =>
+            Number(at)
+          )
+          expect(failures, output).toEqual(failed())
+          expect(status, output).toBe(failures.length > 0 ? 1 : 3)
+          const block = blockIn(dir, 'sh')
+          if (hash === 'compared') {
+            expect(output).toContain(`   ${FILES_SIGNED}`)
+            expect(output).not.toContain('INCOMPLETE')
+            expect(block).toEqual({ status: 0, stdout: ENTRY_FOLLOWS + FILES_SIGNED })
+          } else {
+            expect(
+              output.match(/^ {3}INCOMPLETE \[step 5\] .*birdbrain-verify compares it$/gm)
+            ).toHaveLength(1)
+            expect(block.status).toBe(1)
+            expect(block.stdout).toContain('PACKAGE HASH NOT COMPARED: evidence.json lists a file')
+          }
+          // The closing lines do not send the reader to a command that cannot finish the check.
+          const closing =
+            'VERIFY.md gives the command for each step. Where a\n' +
+            'line names birdbrain-verify, no command there can finish that check: run ' +
+            'birdbrain-verify.\n'
+          expect(output.endsWith(closing), output).toBe(status === 3)
+        })
+      }
+    })
+
     it.skipIf(!RUNS)('fails what is missing or malformed on either side', () => {
       const dir = corruptedCopy('hash-missing')
       const good = readFileSync(join(dir, 'evidence.json'), 'utf-8')

@@ -5119,8 +5119,11 @@ describe('export', () => {
         '<p>Where a package carries a signed export entry, <code>VERIFY.md</code>, ' +
           "<code>verify.sh</code> and Birdbrain's own verifier each make one further check: they " +
           'hash the canonical, path-sorted artifact list in <code>evidence.json</code> and compare ' +
-          'it to the package hash in that entry. A package built before export entries existed has ' +
-          'none, and its index is bound to no signed statement.</p>'
+          'it to the package hash in that entry. <code>VERIFY.md</code> and <code>verify.sh</code> ' +
+          'can stop before this check in a package that they have already failed, and they cannot ' +
+          'make it where the path of a file holds a control character, U+007F or U+FFFD. Neither ' +
+          'then reports a pass. A package built before export entries existed has none, and its ' +
+          'index is bound to no signed statement.</p>'
       )
     })
 

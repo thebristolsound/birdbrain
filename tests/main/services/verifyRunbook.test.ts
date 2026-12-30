@@ -300,8 +300,19 @@ describe('what the verification documents say a check proves', () => {
         'no `path` prints `INDEX UNREADABLE` from an earlier check instead. None of these is a pass.'
     )
     expect(runbook).toContain(
-      'That alone does not show tampering. `verify.sh` then prints `INCOMPLETE`, and ' +
-        '`birdbrain-verify` compares the hash whatever a path holds.'
+      'That alone does not show tampering. `verify.sh` reports this one check as `INCOMPLETE`, ' +
+        'and `birdbrain-verify` compares the hash whatever a path holds.'
+    )
+    expect(runbook).toContain(
+      'Three of these characters in the name of a committed file can also fail another check of a ' +
+        'package that nobody changed, and `verify.sh` then ends in `FAIL`: - U+007F, anywhere in ' +
+        'the name, fails step 3.'
+    )
+    expect(runbook).toContain(
+      '- A line feed or a carriage return in the extension can fail steps 1 and 5, because ' +
+        '`sha256sum` reads or prints such a path in another form. For such a package, a `FAIL` at ' +
+        'those steps does not by itself show tampering. `birdbrain-verify` reads all three ' +
+        'characters, so use its result.'
     )
     expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
     expect(runbook).toContain(
@@ -411,8 +422,9 @@ describe('what the verification documents say a check proves', () => {
       'naming the step that failed — 2 if it could not start, for example because a tool it ' +
         'needs or `manifest.jsonl` is missing, and 3 (`INCOMPLETE`) if a check could not be run ' +
         'at all, which this package can cause by enclosing no root of a timestamp authority, by ' +
-        'listing a file whose path the script cannot hash as Birdbrain does (see ' +
-        '**The Package Hash** below), or, in a Shared Case package,'
+        'listing a file whose path the script cannot hash as Birdbrain does, though another ' +
+        'check can fail on such a path (see **The Package Hash** below), or, in a Shared Case ' +
+        'package,'
     )
     expect(runbook).toContain(
       'A skipped check is never folded into its `PASS`. Exit 2 is not a pass: a package with no ' +

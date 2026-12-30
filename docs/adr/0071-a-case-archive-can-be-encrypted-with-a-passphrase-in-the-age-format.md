@@ -100,6 +100,8 @@ The ruling gives no reasons. These are this record's own.
   wrong passphrase. Birdbrain therefore names both causes when the header does not open: the
   passphrase is wrong, or the file is damaged. A file cut off within the 16 bytes after the header
   is reported that way too. Any other change after the header is reported as damage.
-- A header that names a recipient's key, or a work factor above the package's limit of 20, opens
-  with no passphrase. Birdbrain says that the file is damaged or is not locked in a way that it can
-  open. It also refuses an archive that was encrypted twice, and says so.
+- No passphrase opens a file whose header names a recipient's key, or a work factor above the
+  package's limit of 20. Birdbrain says that the file is damaged, or is locked in a way that
+  Birdbrain does not support. It also refuses an archive that was encrypted twice, and says so.
+- Decrypting needs free memory for the key and for the whole archive. When there is too little,
+  Birdbrain says so, and blames neither the passphrase nor the file.

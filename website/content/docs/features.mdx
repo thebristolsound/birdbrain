@@ -409,6 +409,8 @@ prove and what they do not.
   you add a browser. Do the same for cookies imported in v1.0.1-beta.27 or an earlier release,
   which did not fill browser profiles. Birdbrain reads the cookie file you choose and keeps no
   copy of it. It stores no password, and turns password saving off in a new Persona profile.
+  The [threat model](/docs/threat-model#personas) says what is kept apart between personas and what
+  still links them.
 - When you restore a database that does not hold one of your personas, Birdbrain keeps that persona's
   sign-in on the computer, so that restoring a newer database brings the persona back signed in.
   In **Settings**, **Personas** lists each kept sign-in with the date it was last used. **Clear**

@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
-import type { EnqueueResult } from '@shared/ipc'
+import type { BackgroundJobView, EnqueueResult } from '@shared/ipc'
 import type {
   Capture,
   ExhibitToolReportResult,
@@ -1961,7 +1961,6 @@ describe('DataExplorer Tool report tab (#2443)', () => {
   })
 })
 
-// From a Mention of the file in a note (#1192).
 // The same tab over a committed attachment (#2299), read through the Exhibit's own channel.
 describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
   const REPORT: InventoryExhibitRow = {
@@ -1973,14 +1972,13 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     // The row's size is not the signed one, and the screen draws no conclusion from it.
     sizeBytes: 40_000_000
   }
+  const CODE = 'https://code.example/h'
   const READING: ExhibitToolReportResult = {
     status: 'report',
     report: {
       ok: true,
       adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
-      records: [
-        { site: 'ExampleCode', address: 'https://code.example/h', identifier: 'h', line: 2 }
-      ]
+      records: [{ site: 'ExampleCode', address: CODE, identifier: 'h', line: 2 }]
     }
   }
   let readToolReport: Mock<() => Promise<ExhibitToolReportResult>>
@@ -2020,6 +2018,55 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select ExampleCode' }))
     expect((screen.getByTestId('tool-report-capture') as HTMLButtonElement).disabled).toBe(false)
     expect(screen.queryByText(/Read as tool report/)).toBeNull()
+  })
+
+  it('marks a committed record whose address already waits in the queue', async () => {
+    const waiting: BackgroundJobView = {
+      jobId: 'j1',
+      batchId: 'b1',
+      caseId: 'case1',
+      url: CODE,
+      state: 'queued',
+      attempts: 0,
+      queuedAt: '2026-12-28T09:00:00.000Z'
+    }
+    Object.assign(window.birdbrain.recapture, { listJobs: vi.fn(async () => [waiting]) })
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+
+    expect(text(await screen.findByTestId('tool-report-queued-0'))).toBe('Queued')
+    expect(screen.queryByRole('checkbox', { name: 'Select ExampleCode' })).toBeNull()
+  })
+
+  it('sends a Capture from a committed record, and keeps the answer off another report', async () => {
+    const reason = 'Points at a loopback address'
+    const enqueue = vi.fn<(params: { urls: string[] }) => Promise<EnqueueResult>>(async () => ({
+      batchId: 'b1',
+      accepted: 0,
+      jobIds: [],
+      rejected: [{ url: CODE, reason }]
+    }))
+    Object.assign(window.birdbrain.recapture, { enqueue })
+    Object.assign(window.birdbrain.egress, quietVpnWarning())
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, REPORT, { ...REPORT, id: 'report-b', name: 'sherlock-2.csv' }]
+    })
+    renderExplorer()
+    await openRow('report-a')
+    await openTab()
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select ExampleCode' }))
+    fireEvent.click(screen.getByTestId('tool-report-capture'))
+
+    expect(text(await screen.findByTestId('tool-report-rejections'))).toBe(`${CODE}: ${reason}`)
+    expect(enqueue.mock.calls.map(([{ urls }]) => urls)).toEqual([[CODE]])
+
+    await openRow('report-b')
+    await openTab()
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(readToolReport).toHaveBeenLastCalledWith('case1', 'report-b')
+    expect(screen.queryByTestId('tool-report-sent')).toBeNull()
   })
 
   it('reads no committed PDF and no Capture', async () => {
@@ -2081,6 +2128,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
   })
 })
 
+// From a Mention of the file in a note (#1192).
 describe('a file asked for from a Mention', () => {
   const PIER: InventoryExhibitRow = { ...LEDGER_PDF, id: 'file-b', kind: 'image', name: 'pier.jpg' }
 

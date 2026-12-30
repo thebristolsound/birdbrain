@@ -428,6 +428,12 @@ prove and what they do not.
   recipient cannot check it.
 - Move a case to another machine as a `.birdbrain` archive. Import verifies the archive first
   and always creates a new case.
+- Encrypt a case archive with a passphrase. Turn on **Encrypt with a passphrase** under **Case
+  Archive** in the export dialog, and type the passphrase twice. Import asks for it. Birdbrain cannot
+  recover a lost passphrase, and without it nobody can open the file. The file is in the public
+  age format, and
+  [Encrypted case archives](/docs/threat-model#encrypted-case-archives) gives the command that opens
+  it without Birdbrain, and what encryption does not show.
 
 ## App
 
@@ -516,7 +522,8 @@ you cannot afford to lose.
   [Network use](#network-use). You can also move a case to another machine as an archive file, which
   makes a one-time copy.
 - Birdbrain does not encrypt the database or capture files at rest. Confidentiality of the
-  stored case relies on your operating system's full-disk encryption.
+  stored case relies on your operating system's full-disk encryption. A passphrase on a case archive
+  protects that file only.
 - The signing key is a file encrypted through the operating system's credential store. On a
   machine without one, Birdbrain asks you to accept storing the key as plain text. Birdbrain
   decides this once, when it creates the key.

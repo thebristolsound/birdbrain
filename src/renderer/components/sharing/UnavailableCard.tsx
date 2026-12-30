@@ -15,7 +15,7 @@ export function UnavailableCard({ caseId }: { caseId: string }) {
         <Button
           variant="outline"
           disabled={exportArchive.isPending}
-          onClick={() => exportArchive.mutate(caseId)}
+          onClick={() => exportArchive.mutate({ caseId })}
         >
           {COPY.exportArchive}
         </Button>

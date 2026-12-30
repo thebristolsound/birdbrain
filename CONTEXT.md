@@ -43,7 +43,7 @@ A signed-in browser identity, the Operator's own or a pseudonym, registered inst
 _Avoid_: alias, sock account, profile, identity, account.
 
 **Case Archive**:
-A portable `.birdbrain` file containing one Case's rows and files, chain-verified on import before any data is written.
+A portable `.birdbrain` file containing one Case's rows and files, chain-verified on import before any data is written. The Operator can encrypt one with a passphrase, which makes a `.birdbrain.age` file that holds the same archive ([`ADR-0071`](docs/adr/0071-a-case-archive-can-be-encrypted-with-a-passphrase-in-the-age-format.md)).
 _Avoid_: backup, dump, case file.
 
 ### Acquisition

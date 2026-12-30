@@ -164,7 +164,7 @@ describe('dataExtractor', () => {
     })
 
     // The scan has to read such a name whole, so that the host check refuses it. A scan that
-    // stops at 63 characters starts again after a hyphen and records 'report.zip'.
+    // stops at 63 characters starts again after a hyphen and records a shorter name.
     it('records no host for a file name with more than 63 characters before its ending', () => {
       const name = `${'north-gate-ledger-'.repeat(4)}report.zip`
       expect(extractData(`<p>Saved as ${name}</p>`)).toEqual([])

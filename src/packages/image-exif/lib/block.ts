@@ -61,13 +61,17 @@ function inWebp(file: Buffer): FoundBlock {
   if (file.toString('latin1', 8, 12) !== 'WEBP') return 'unreadable'
   const fileEnd = 8 + file.readUInt32LE(4)
   let at = 12
+  let end = at
   while (at + 8 <= Math.min(file.length, fileEnd)) {
     const size = file.readUInt32LE(at + 4)
-    const end = at + 8 + size
+    end = at + 8 + size
     if (file.toString('latin1', at, at + 4) === 'EXIF') return file.subarray(at + 8, end)
     at = end + (size % 2)
   }
-  return fileEnd > file.length ? 'unreadable' : 'none'
+  // A wrong chunk length can lead past the EXIF data, so the last chunk must end where the file
+  // says it does, with or without the byte that pads an odd length.
+  const whole = fileEnd <= file.length && (at === fileEnd || end === fileEnd)
+  return whole ? 'none' : 'unreadable'
 }
 
 const FORMATS: { starts: string[]; find: (file: Buffer) => FoundBlock }[] = [

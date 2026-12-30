@@ -21,6 +21,7 @@ export const TAG = {
   photo: 0x8769,
   gps: 0x8825,
   taken: 0x9003,
+  digitized: 0x9004,
   offset: 0x9011,
   latitudeRef: 1,
   latitude: 2,

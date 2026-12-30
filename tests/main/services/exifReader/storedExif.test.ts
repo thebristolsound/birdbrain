@@ -92,7 +92,7 @@ describe('readStoredExif (#47)', () => {
       expect(await readStoredExif(caseId, id, reader)).toMatchObject({
         status: 'read',
         make: 'Acme',
-        taken: { text: '2024:05:01 10:20:30', offset: '+02:00' }
+        taken: { text: '2024:05:01 10:20:30', standard: true, offset: { text: '+02:00' } }
       })
     }
     expect({ files: onDisk(), changes: changes() }).toEqual(before)

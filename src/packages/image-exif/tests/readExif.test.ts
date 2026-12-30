@@ -16,7 +16,7 @@ const FULL: ExifReading = {
   status: 'read',
   make: 'Acme',
   model: 'Model One',
-  taken: { text: '2024:05:01 10:20:30', offset: '+02:00' },
+  taken: { text: '2024:05:01 10:20:30', standard: true, offset: { text: '+02:00' } },
   location: {
     latitude: [51, 28, 40.12],
     latitudeRef: 'N',
@@ -45,13 +45,27 @@ const location = (changes: Record<number, ExifValue | undefined>) => {
   return reading({ gps: Object.fromEntries(gps) as Record<number, ExifValue> }).location
 }
 
+// A WebP whose picture, of odd length, lacks its padding byte.
+function unpaddedWebp(block: Buffer | null): Buffer {
+  const file = webpWith(block)
+  const pad = 12 + 8 + 5
+  const out = Buffer.concat([file.subarray(0, pad), file.subarray(pad + 1)])
+  out.writeUInt32LE(out.length - 8, 4)
+  return out
+}
+
 describe('readExif', () => {
   const block = makeExif(PHOTO)
+  const start = Buffer.from([0xff, 0xd8])
 
   it.each([
     ['a JPEG', jpegWith(block)],
     ['a PNG', pngWith(block)],
     ['a PNG that holds it after the picture', pngWith(block, {}, true)],
+    [
+      'a JPEG with fill bytes before the segment that holds it',
+      Buffer.concat([start, Buffer.from([0xff, 0xff, 0xff]), jpegWith(block).subarray(2)])
+    ],
     ['a WebP', webpWith(block)],
     [
       'a WebP that writes the JPEG header too',
@@ -69,6 +83,11 @@ describe('readExif', () => {
     ['a PNG', pngWith(null)],
     ['a WebP', webpWith(null)],
     [
+      'a WebP with an EXIF chunk after the end it states',
+      Buffer.concat([webpWith(null), webpWith(block).subarray(webpWith(null).length)])
+    ],
+    ['a WebP whose last chunk lacks its padding byte', unpaddedWebp(null)],
+    [
       'a TIFF that describes only its picture',
       makeExif({ image: { [TAG.orientation]: { type: 3, count: 1, bytes: Buffer.from([1, 0]) } } })
     ],
@@ -81,11 +100,20 @@ describe('readExif', () => {
   it('tells EXIF data without these fields from no EXIF data', () => {
     const empty = { make: null, model: null, taken: null, location: null, partial: false }
     expect(read({ image: {} })).toEqual({ status: 'read', ...empty })
-    // A TIFF that links to a table of its own for EXIF data has some.
-    expect(readExif(makeExif({ photo: {} }))).toEqual({ status: 'read', ...empty })
+    // A TIFF that links to a table of its own for EXIF or GPS data has some, and so does one that
+    // holds another date.
+    const otherDates = [TAG.dateTime, TAG.digitized].map((tag) => ({
+      image: { [tag]: '2024:01:01 10:00:00' }
+    }))
+    for (const tables of [{ photo: {} }, { gps: {} }, ...otherDates]) {
+      expect(readExif(makeExif(tables))).toEqual({ status: 'read', ...empty })
+    }
   })
 
   describe('of a damaged file', () => {
+    const overlongWebp = webpWith(block)
+    overlongWebp.writeUInt32LE(overlongWebp.length, 16)
+
     it.each([
       ['a JPEG cut before its picture', jpegWith(null).subarray(0, 40)],
       [
@@ -95,6 +123,8 @@ describe('readExif', () => {
       ['a PNG cut before its end', pngWith(null).subarray(0, -12)],
       ['a PNG cut inside its EXIF data', pngWith(block).subarray(0, 100)],
       ['a WebP shorter than it says', webpWith(null).subarray(0, -6)],
+      ['a WebP with EXIF data and a picture length past its end', overlongWebp],
+      ['a WebP with EXIF data and no padding byte before it', unpaddedWebp(block)],
       ['a file of no known format', Buffer.from('%PDF-1.7 and more')],
       ['a RIFF file that is no WebP', Buffer.from('RIFF\x04\0\0\0WAVE', 'latin1')],
       ['an empty file', Buffer.alloc(0)],
@@ -114,16 +144,17 @@ describe('readExif', () => {
     })
 
     // ImageMagick wrote EXIF data this way before PNG had a chunk for it.
-    it.each(['zTXt', 'tEXt'])(
-      'does not say a PNG with EXIF data as text in %s has none',
-      (type) => {
-        const text = Buffer.from('Raw profile type exif\0\0', 'latin1')
-        expect(readExif(pngWith(null, { [type]: text }))).toEqual({ status: 'unreadable' })
-        expect(readExif(pngWith(block, { [type]: text }))).toEqual(FULL)
-        const other = Buffer.from('Comment\0Raw profile type exif\0', 'latin1')
-        expect(readExif(pngWith(null, { [type]: other }))).toEqual({ status: 'none' })
-      }
-    )
+    it.each([
+      ['zTXt', 'exif'],
+      ['tEXt', 'exif'],
+      ['zTXt', 'APP1']
+    ])('does not say a PNG with EXIF data as text in %s, named %s, has none', (type, name) => {
+      const text = Buffer.from(`Raw profile type ${name}\0\0`, 'latin1')
+      expect(readExif(pngWith(null, { [type]: text }))).toEqual({ status: 'unreadable' })
+      expect(readExif(pngWith(block, { [type]: text }))).toEqual(FULL)
+      const other = Buffer.from('Comment\0Raw profile type exif\0', 'latin1')
+      expect(readExif(pngWith(null, { [type]: other }))).toEqual({ status: 'none' })
+    })
 
     it('keeps what it read when a later table is cut off, and says a part is missing', () => {
       const gpsTable = makeExif({ image: PHOTO.image, photo: PHOTO.photo }).length + 12
@@ -182,9 +213,58 @@ describe('readExif', () => {
   describe('of the date', () => {
     it('gives the date as written, with its offset only when the file has one', () => {
       const text = '2024:02:29 23:59:59'
-      expect(taken(text, '-03:30')).toEqual({ text, offset: '-03:30' })
-      expect(taken(text)).toEqual({ text, offset: null })
-      expect(taken(text, '   :  ')).toEqual({ text, offset: null })
+      expect(taken(text, '-03:30')).toEqual({ text, standard: true, offset: { text: '-03:30' } })
+      expect(taken(text)).toEqual({ text, standard: true, offset: null })
+      expect(taken(text, '   :  ')).toEqual({ text, standard: true, offset: null })
+    })
+
+    describe('with an offset that cannot be read', () => {
+      const text = '2024:01:01 10:00:00'
+      const unreadable = { taken: { text, standard: true, offset: 'unreadable' }, partial: true }
+
+      it('says so when the offset has another type', () => {
+        const offset: ExifValue = { type: 3, count: 1, bytes: Buffer.from([7, 0]) }
+        expect(reading({ photo: { [TAG.taken]: text, [TAG.offset]: offset } })).toMatchObject(
+          unreadable
+        )
+      })
+
+      it('says so when the data ends inside the offset', () => {
+        const dated = makeExif({ photo: { [TAG.taken]: text, [TAG.offset]: '+02:00' } })
+        const cut = dated.subarray(0, dated.indexOf('+02:00') + 3)
+        expect(readExif(jpegWith(cut))).toMatchObject(unreadable)
+      })
+
+      it('says so when the table that could hold it is cut off', () => {
+        const whole = makeExif({ image: { [TAG.taken]: text }, photo: PHOTO.photo })
+        const cut = whole.subarray(0, whole.indexOf(text) + text.length + 5)
+        expect(readExif(jpegWith(cut))).toMatchObject(unreadable)
+      })
+    })
+
+    it.each([
+      ['a JPEG', jpegWith],
+      ['a TIFF', (tiff: Buffer) => tiff]
+    ])('finds the date and its offset in the first table of %s', (_, file) => {
+      const other = { [TAG.taken]: '2020:01:01 00:00:00', [TAG.offset]: '+09:00' }
+      expect(readExif(file(makeExif({ image: PHOTO.photo })))).toMatchObject({
+        taken: FULL.taken,
+        partial: false
+      })
+      // The table for EXIF data goes before it.
+      expect(readExif(file(makeExif({ image: other, photo: PHOTO.photo })))).toMatchObject({
+        taken: FULL.taken
+      })
+    })
+
+    it.each([
+      '2024:05:01 10:20',
+      '2024/05/01 10:20:30',
+      '2024:05:01T10:20:30',
+      '2024:05:01 10:20:30+02:00',
+      'May 2024'
+    ])('gives %j as written, and says it is not in the EXIF layout', (text) => {
+      expect(taken(text)).toEqual({ text, standard: false, offset: null })
     })
 
     it.each([
@@ -195,8 +275,7 @@ describe('readExif', () => {
       '2023:13:01 10:00:00',
       '2023:02:29 10:00:00',
       '2023:02:01 24:00:00',
-      '2023:02:01 10:60:00',
-      '2023-02-01 10:00:00'
+      '2023:02:01 10:60:00'
     ])('says %j is not a valid date', (text) => {
       expect(taken(text, '+02:00')).toBe('invalid')
     })

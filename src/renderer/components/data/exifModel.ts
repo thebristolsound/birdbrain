@@ -1,6 +1,11 @@
 import type { StoredExifResult } from '@shared/ipc'
 import { countText } from '@renderer/components/data/mhtmlPartsModel'
-import type { ExifLocation, ExifReading, GpsAngle } from '../../../packages/image-exif/types'
+import type {
+  ExifDate,
+  ExifLocation,
+  ExifReading,
+  GpsAngle
+} from '../../../packages/image-exif/types'
 
 // The words of the EXIF section in Properties (#47). The data is read from the stored file for
 // this showing, so nothing here says that it is stored, signed or verified.
@@ -12,12 +17,12 @@ export function exifNotice(result: StoredExifResult): string | null {
   switch (result.status) {
     case 'read':
       return exifRows(result).length === 0
-        ? 'The file has EXIF data, but no camera, date or location in it.'
+        ? 'The file has EXIF data, but no camera, date taken or location was found in it. Other dates, such as when the file was changed or digitized, are not shown here.'
         : null
     case 'none':
       return 'No EXIF data was found in this file.'
     case 'unreadable':
-      return "The file's EXIF data could not be read. It may be damaged, cut off, or in a form Birdbrain does not read."
+      return 'EXIF data could not be read from this file. It may be damaged, cut off, or in a form Birdbrain does not read, so it may hold EXIF data that is not shown here.'
     case 'not-found':
       return 'This file is no longer in the Case.'
     case 'missing':
@@ -52,6 +57,16 @@ function locationText({ latitude, latitudeRef, longitude, longitudeRef }: ExifLo
   )
 }
 
+function dateText({ text, standard, offset }: ExifDate): string {
+  const parts = [text]
+  if (offset === 'unreadable') parts.push('time zone could not be read')
+  else if (offset !== null) parts.push(`offset ${offset.text}`)
+  // Text in another layout can hold a time zone of its own.
+  else if (standard) parts.push('no time zone recorded')
+  if (!standard) parts.push('not in the EXIF date format')
+  return parts.join(', ')
+}
+
 /** One row for each field the file records. The date is as the file writes it, never converted. */
 export function exifRows({
   make,
@@ -62,12 +77,8 @@ export function exifRows({
   const rows: [string, string][] = []
   if (make !== null) rows.push(['Camera make', make])
   if (model !== null) rows.push(['Camera model', model])
-  if (taken === 'invalid') {
-    rows.push(['Date taken', 'recorded, not a valid date'])
-  } else if (taken !== null) {
-    const { text, offset } = taken
-    const zone = offset === null ? 'no time zone recorded' : `offset ${offset}`
-    rows.push(['Date taken', `${text}, ${zone}`])
+  if (taken !== null) {
+    rows.push(['Date taken', taken === 'invalid' ? 'recorded, not a valid date' : dateText(taken)])
   }
   if (location === 'incomplete') {
     rows.push(['Location', 'recorded, incomplete or out of range'])

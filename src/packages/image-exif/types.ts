@@ -11,10 +11,12 @@ export interface ExifLocation {
 }
 
 export interface ExifDate {
-  /** The date and time as the file writes them, `YYYY:MM:DD HH:MM:SS`. */
+  /** The date and time as the file writes them. */
   text: string
+  /** Whether that is the EXIF layout, `YYYY:MM:DD HH:MM:SS`. In any other, it is not checked. */
+  standard: boolean
   /** The offset from UTC the file records for that time, or null when it records none. */
-  offset: string | null
+  offset: { text: string } | 'unreadable' | null
 }
 
 /** What an image's EXIF data says of the camera, the date and the place. Null is not recorded. */
@@ -22,6 +24,7 @@ export interface ExifReading {
   status: 'read'
   make: string | null
   model: string | null
+  /** `invalid` is a blank date, or one in the EXIF layout that does not exist. */
   taken: ExifDate | 'invalid' | null
   location: ExifLocation | 'incomplete' | null
   /** Whether a part that could hold one of these fields is there and could not be read. */

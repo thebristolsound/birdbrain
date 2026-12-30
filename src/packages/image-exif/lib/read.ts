@@ -11,6 +11,7 @@ const TAG = {
   GPSLongitudeRef: 3
 }
 type TextField = keyof typeof TAG
+const DIGITIZED = 0x9004
 
 // Longer than a camera names itself. A damaged length can claim the rest of a 100 MB file.
 const MAX_TEXT = 1_000
@@ -52,12 +53,13 @@ function readText(
   return text
 }
 
+// A blank date has the layout's colons and spaces, or nothing.
+const BLANK_DATE = /^[\s:]*$/
 const DATE = /^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)$/
 
-// A blank date, and a day or an hour that does not exist, are not valid.
-function isDate(text: string): boolean {
-  const [, year, month, day, time] = DATE.exec(text) ?? []
-  if (!year || year === '0000') return false
+// Whether a date in the EXIF layout exists: not month 13, 24:00, or all zeros.
+function exists([, year, month, day, time]: RegExpExecArray): boolean {
+  if (year === '0000') return false
   const iso = `${year}-${month}-${day}T${time}.000Z`
   const date = new Date(iso)
   return !Number.isNaN(date.getTime()) && date.toISOString() === iso
@@ -94,48 +96,60 @@ function readBlock(block: Buffer, isTiff: boolean): ExifResult {
     return null
   }
   const photo = linked(ExifTag, parsed.Photo)
+  const photoLost = partial
   const gps = linked(GPSTag, parsed.GPSInfo)
 
-  // Null when the table does not have the field, and when it cannot be read.
-  const text = (table: Table | null, name: TextField): string | null => {
-    if (!table || !(name in table.values)) return null
+  // The field from the first of the tables that has it: undefined when none does, null when it
+  // cannot be read. exif-reader keeps a tag it does not expect in a table under its number.
+  const text = (name: TextField, ...tables: (Table | null)[]): string | null | undefined => {
+    const table = tables.find((one) => one && (name in one.values || TAG[name] in one.values))
+    if (!table) return undefined
     const read = readText(block, start, bigEndian, table.at, TAG[name])
     if (read === null) partial = true
     return read
   }
 
-  const date = (): ExifDate | 'invalid' | null => {
-    const taken = text(photo, 'DateTimeOriginal')
-    if (taken === null) return null
-    const offset = text(photo, 'OffsetTimeOriginal')
+  // A TIFF file can hold the date and its offset in the first table.
+  const offset = (): ExifDate['offset'] => {
+    const recorded = text('OffsetTimeOriginal', photo, image)
+    if (recorded === null || (recorded === undefined && photoLost)) return 'unreadable'
     // A camera that does not know the offset leaves out its digits.
-    return isDate(taken)
-      ? { text: taken, offset: offset !== null && /\w/.test(offset) ? offset : null }
-      : 'invalid'
+    return recorded !== undefined && /\w/.test(recorded) ? { text: recorded } : null
+  }
+
+  const date = (): ExifDate | 'invalid' | null => {
+    const taken = text('DateTimeOriginal', photo, image) ?? null
+    if (taken === null) return null
+    const zone = offset()
+    const parts = DATE.exec(taken)
+    if (parts ? !exists(parts) : BLANK_DATE.test(taken)) return 'invalid'
+    return { text: taken, standard: parts !== null, offset: zone }
   }
 
   const location = (): ExifLocation | 'incomplete' | null => {
     const has = (name: string): boolean => gps !== null && name in gps.values
     if (!['GPSLatitude', 'GPSLatitudeRef', 'GPSLongitude', 'GPSLongitudeRef'].some(has)) return null
     const latitude = angle(gps?.values.GPSLatitude, 90)
-    const latitudeRef = text(gps, 'GPSLatitudeRef')
+    const latitudeRef = text('GPSLatitudeRef', gps)
     const longitude = angle(gps?.values.GPSLongitude, 180)
-    const longitudeRef = text(gps, 'GPSLongitudeRef')
+    const longitudeRef = text('GPSLongitudeRef', gps)
     if (!latitude || (latitudeRef !== 'N' && latitudeRef !== 'S')) return 'incomplete'
     if (!longitude || (longitudeRef !== 'E' && longitudeRef !== 'W')) return 'incomplete'
     return { latitude, latitudeRef, longitude, longitudeRef }
   }
 
   const fields = {
-    make: text(image, 'Make') || null,
-    model: text(image, 'Model') || null,
+    make: text('Make', image) || null,
+    model: text('Model', image) || null,
     taken: date(),
     location: location()
   }
   if (Object.values(fields).every((field) => field === null)) {
     if (partial) return { status: 'unreadable' }
-    // Every TIFF has the first table. Without these fields and links it holds only the picture's.
-    if (isTiff && !photo && !gps) return { status: 'none' }
+    // Every TIFF has the first table. Without these fields, these links, and the dates the file was
+    // changed or digitized, it says no more than what the picture is.
+    const otherDate = 'DateTime' in image.values || DIGITIZED in image.values
+    if (isTiff && !photo && !gps && !otherDate) return { status: 'none' }
   }
   return { status: 'read', ...fields, partial }
 }

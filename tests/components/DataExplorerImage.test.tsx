@@ -5,6 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { StoredExifResult } from '@shared/ipc'
 import type { InventoryExhibitRow, InventoryStagedRow } from '@shared/types'
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
+import { readExif } from '../../src/packages/image-exif/index'
+import type { ExifDate } from '../../src/packages/image-exif/types'
+import { jpegWith, makeExif, TAG } from '../helpers/makeExif'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURE_A, CAPTURES, STAGED_PDF } from '../renderer/dataFixtures'
 import { stubResizeObserver } from './resizeObserverStub'
@@ -222,11 +225,11 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
 
 // What an image says of itself, in Properties (#47).
 describe('DataExplorer, the EXIF data of an image', () => {
-  const READING: StoredExifResult = {
+  const READING = {
     status: 'read',
     make: 'Acme',
     model: 'Model One',
-    taken: { text: '2024:05:01 10:20:30', offset: '+02:00' },
+    taken: { text: '2024:05:01 10:20:30', standard: true, offset: { text: '+02:00' } },
     location: {
       latitude: [51, 28, 40.12],
       latitudeRef: 'N',
@@ -234,7 +237,7 @@ describe('DataExplorer, the EXIF data of an image', () => {
       longitudeRef: 'W'
     },
     partial: false
-  }
+  } satisfies StoredExifResult
   const NOTHING: StoredExifResult = {
     ...READING,
     make: null,
@@ -303,12 +306,59 @@ describe('DataExplorer, the EXIF data of an image', () => {
     ])
   })
 
-  it('leaves out what the file does not record, and says when it records no time zone', async () => {
-    const { rows } = await shown({
-      ...NOTHING,
-      taken: { text: '2024:05:01 10:20:30', offset: null }
-    })
-    expect(rows).toEqual([['Date taken', '2024:05:01 10:20:30, no time zone recorded']])
+  it.each([
+    ['N', 'E', '33.858333, 151.200000'],
+    ['N', 'W', '33.858333, -151.200000'],
+    ['S', 'E', '-33.858333, 151.200000'],
+    ['S', 'W', '-33.858333, -151.200000']
+  ] as const)('gives a location %s and %s as (%s)', async (latitudeRef, longitudeRef, decimal) => {
+    const latitude: [number, number, number] = [33, 51, 30]
+    const longitude: [number, number, number] = [151, 12, 0]
+    const location = { latitude, latitudeRef, longitude, longitudeRef }
+    expect((await shown({ ...NOTHING, location })).rows).toEqual([
+      ['Location', `33° 51′ 30″ ${latitudeRef}, 151° 12′ 0″ ${longitudeRef} (${decimal})`]
+    ])
+  })
+
+  it('keeps six decimals of a second', async () => {
+    const latitude: [number, number, number] = [51, 28, 40.1234567]
+    const { rows } = await shown({ ...READING, location: { ...READING.location, latitude } })
+    expect(rows.at(-1)?.[1]).toContain('51° 28′ 40.123457″ N')
+  })
+
+  it.each<[string, ExifDate]>([
+    [
+      '2024:05:01 10:20:30, no time zone recorded',
+      { text: '2024:05:01 10:20:30', standard: true, offset: null }
+    ],
+    [
+      '2024:05:01 10:20:30, time zone could not be read',
+      { text: '2024:05:01 10:20:30', standard: true, offset: 'unreadable' }
+    ],
+    // Text in another layout can hold a time zone, so none is said to be missing.
+    [
+      '2024-05-01T10:20:30Z, not in the EXIF date format',
+      { text: '2024-05-01T10:20:30Z', standard: false, offset: null }
+    ],
+    [
+      '2024/05/01 10:20, offset +02:00, not in the EXIF date format',
+      { text: '2024/05/01 10:20', standard: false, offset: { text: '+02:00' } }
+    ]
+  ])('leaves out what the file does not record, and gives a date as %j', async (words, taken) => {
+    const { rows } = await shown({ ...NOTHING, taken })
+    expect(rows).toEqual([['Date taken', words]])
+  })
+
+  // From the file's bytes to the words: a file that holds a date is not said to hold none.
+  it.each([
+    ['the file was changed', { image: { [TAG.dateTime]: '2024:01:01 10:00:00' } }],
+    ['the picture was digitized', { photo: { [TAG.digitized]: '2024:01:01 10:00:00' } }]
+  ])('says other dates are not shown when the file has only the date %s', async (_, tables) => {
+    const { text, rows } = await shown(readExif(jpegWith(makeExif(tables))))
+    expect(text).toContain(
+      'no camera, date taken or location was found in it. Other dates, such as when the file was changed or digitized, are not shown here.'
+    )
+    expect(rows).toEqual([])
   })
 
   it('says a date is not valid and a location is incomplete', async () => {
@@ -326,9 +376,9 @@ describe('DataExplorer, the EXIF data of an image', () => {
   })
 
   it.each<[StoredExifResult, string]>([
-    [NOTHING, 'The file has EXIF data, but no camera, date or location in it.'],
+    [NOTHING, 'The file has EXIF data, but no camera, date taken or location was found in it.'],
     [{ status: 'none' }, 'No EXIF data was found in this file.'],
-    [{ status: 'unreadable' }, 'could not be read. It may be damaged'],
+    [{ status: 'unreadable' }, 'EXIF data could not be read from this file. It may be damaged'],
     [{ status: 'not-found' }, 'This file is no longer in the Case.'],
     [{ status: 'missing', path: 'case1/a.jpg' }, 'The stored file is not on disk at case1/a.jpg'],
     [{ status: 'missing', path: null }, 'No stored file is recorded for this row'],

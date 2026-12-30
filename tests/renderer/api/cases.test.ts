@@ -99,6 +99,20 @@ describe('an export with a passphrase (#418)', () => {
       timeout: 5000
     })
   })
+
+  // The dialog stays open after a closed save box, and holds the passphrase itself until then.
+  it('drops the passphrase once a screen that outlived the export closes', async () => {
+    fakeBridge({ cases: { exportArchive: vi.fn(async () => ({ canceled: true })) } })
+    const client = new QueryClient()
+    const { result, unmount } = renderExport(client)
+    await act(() => result.current.mutateAsync({ caseId: 'case-1', passphrase: PASSPHRASE }))
+
+    unmount()
+
+    await vi.waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]), {
+      timeout: 5000
+    })
+  })
 })
 
 describe('recentActivityQueryOptions', () => {

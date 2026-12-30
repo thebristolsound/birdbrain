@@ -162,9 +162,10 @@ export function useCasesMutations() {
   const exportArchive = useMutation({
     mutationFn: ({ caseId, passphrase }: { caseId: string; passphrase?: string }) =>
       birdbrain.cases.exportArchive(caseId, passphrase),
-    // The variables can hold a passphrase, so they go soon after the export and not five minutes
-    // later. Not 0 as below: the dialog can close while its export runs, and React Query would then
-    // look again every few milliseconds until the export ends.
+    // The variables can hold a passphrase, so they go within about a second of the export's end or
+    // of the dialog closing, whichever is later, and not after five minutes. Not 0 as below: the
+    // dialog can close while its export runs, and React Query would then look again every few
+    // milliseconds until the export ends.
     gcTime: 1000,
     meta: { action: 'export case archive' }
   })

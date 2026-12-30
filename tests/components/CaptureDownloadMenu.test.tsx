@@ -114,6 +114,20 @@ describe('CaptureDownloadMenu items', () => {
     expect(error.getAttribute('role')).toBe('alert')
   })
 
+  // jsdom does no layout, so the classes stand for it: an absolute box with no width of its own
+  // shrinks to the trigger's, and the danger tint lets the page show through the text.
+  it('gives the error the width of its text and an opaque background', async () => {
+    downloadCapturePdf.mockRejectedValueOnce(new Error('No PDF was written.'))
+    render(<CaptureDownloadMenu capture={capture} />)
+
+    fireEvent.click(screen.getByTestId('capture-download-menu-btn'))
+    fireEvent.click(screen.getByTestId('download-pdf-btn'))
+
+    const { classList } = await screen.findByTestId('capture-download-error')
+    expect([...classList]).toEqual(expect.arrayContaining(['w-max', 'max-w-64', 'bg-card']))
+    expect(classList).not.toContain('bg-danger-surface')
+  })
+
   it('wraps a long unbroken path in a failed download rather than clipping it', async () => {
     const path = '/home/operator/cases/' + 'a'.repeat(120) + '/capture.pdf'
     downloadCapture.mockRejectedValueOnce(new Error(`EACCES: permission denied, open '${path}'`))

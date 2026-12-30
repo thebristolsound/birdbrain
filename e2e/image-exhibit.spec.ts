@@ -330,6 +330,8 @@ test.describe('Image Exhibit', () => {
       return { files, entries: entries.filter(({ type }) => type === 'derivation') }
     }
     const toasts = page.locator('[data-sonner-toast]')
+    // The toast that creating the Case raised lasts six seconds, longer than a fast machine takes here.
+    await expect(toasts).toHaveCount(0, { timeout: 10000 })
     await commitAll(page, ['plain.jpg'])
     await commitAll(page, ['photo.jpg'])
     await expect.poll(async () => (await signed()).entries.length).toBe(1)

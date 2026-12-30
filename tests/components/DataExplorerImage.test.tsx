@@ -236,7 +236,9 @@ describe('DataExplorer, the EXIF data of an image', () => {
       longitude: [0, 0, 5.31],
       longitudeRef: 'W'
     },
-    partial: false
+    partial: false,
+    fields: {},
+    tiffPage: null
   } satisfies StoredExifResult
   const NOTHING: StoredExifResult = {
     ...READING,

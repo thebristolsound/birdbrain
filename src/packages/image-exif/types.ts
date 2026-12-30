@@ -1,5 +1,28 @@
 // Entry point for the types alone, so code that only shows a reading loads no EXIF library.
 
+/**
+ * The version of the library that reads the tables. A signed `derivation` entry carries it, and
+ * tests/exifLibrary.test.ts holds it to the version installed.
+ */
+export const EXIF_READER_VERSION = '2.0.3'
+
+/** The fields read, by the names the EXIF standard gives them. */
+export const EXIF_FIELDS = [
+  'Make',
+  'Model',
+  'DateTimeOriginal',
+  'OffsetTimeOriginal',
+  'GPSLatitudeRef',
+  'GPSLatitude',
+  'GPSLongitudeRef',
+  'GPSLongitude'
+] as const
+
+export type ExifFraction = [numerator: number, denominator: number]
+
+/** Each field the file has, as it writes it: text up to its first null byte, or three fractions. */
+export type ExifFields = Partial<Record<(typeof EXIF_FIELDS)[number], string | ExifFraction[]>>
+
 /** Degrees, minutes and seconds, each as the file records it. */
 export type GpsAngle = [degrees: number, minutes: number, seconds: number]
 
@@ -32,6 +55,13 @@ export interface ExifReading {
   location: ExifLocation | 'incomplete' | null
   /** Whether a part that could hold one of these fields is there and could not be read. */
   partial: boolean
+  /**
+   * The same fields with nothing worked out, for a stored copy. `unreadable` when one of them
+   * cannot be given as the file writes it, `conflicting` when the file has two values for one.
+   */
+  fields: ExifFields | 'unreadable' | 'conflicting'
+  /** The page of a TIFF file that all of this comes from, counted from 1. Null for other files. */
+  tiffPage: number | null
 }
 
 export type ExifResult =

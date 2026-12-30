@@ -56,8 +56,10 @@ function codedError(message: string, code: string): Error {
 // A reading that lacks a field would show as an image that records none, so it counts as no answer.
 function isResult(result: ExifFileResult | null | undefined): result is ExifFileResult {
   if (result?.status !== 'read') return typeof result?.status === 'string'
-  const { make, model, taken, location, partial } = result
-  return [make, model, taken, location, partial].every((field) => field !== undefined)
+  const { make, model, taken, location, partial, fields, tiffPage } = result
+  return [make, model, taken, location, partial, fields, tiffPage].every(
+    (field) => field !== undefined
+  )
 }
 
 // The result in an answer. Throws the error the process met, or one saying the answer is wrong.

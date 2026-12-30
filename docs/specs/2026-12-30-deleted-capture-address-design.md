@@ -24,7 +24,9 @@ this design tried was safe, so the address keeps shipping there.
 Nothing later in the chain, trusted timestamps included, protects those lines any more. In the trial,
 the exporter changed the recorded address of a Capture that was *not* deleted, after two trusted
 timestamps had fixed the chain, and the package passed. With the deleted line kept, the same change
-failed.
+failed. The exporter could also remove an earlier Capture, or an earlier deletion, and leave no sign
+of it. A Capture after the gap loses any "signed no earlier than" limit from before it, until the next
+trusted timestamp in the chain.
 
 That is no worse than such a Case is today. Birdbrain now puts trusted timestamps over the chain only
 in Shared Cases (`src/main/services/timestampWorker.ts:297`), so an exporter can already sign a Case
@@ -125,6 +127,8 @@ where a line stands.
 **What the exporter can still do under it.** All of these passed, and no rule can stop them:
 
 - Change what their own older lines say: an address, an Operator name, a time.
+- Remove earlier Captures and earlier deletions, with other lines in their place, and leave no sign of
+  it.
 - Hide any one line, by signing a deletion of a Capture that never existed.
 - Remove the `import` or the member list, and show an imported or shared history as their own. The
   lines are then signed with the exporter's key, and not with a made-up key for the other party.
@@ -205,6 +209,7 @@ Before, `manifest.jsonl` was the only file that held the address. After, no file
 | Hide another line and leave the deleted one visible | fail | FAIL |
 | **Limit:** exporter changes the address of a kept Capture at line 0 | cannot be caught | **PASS** |
 | The same change with the deleted line kept | fail | FAIL, link broken |
+| **Limit:** exporter replaces an earlier Capture and its timestamp with made-up lines | cannot be caught | **PASS** |
 | **Limit:** exporter invents a deletion to hide a line | cannot be caught | **PASS** |
 
 | Made-up signed chains, patched chain and member checks | Expected | Result |
@@ -365,7 +370,7 @@ Captures (`src/renderer/components/export/DeletedCapturesNotice.tsx`). Proposed 
 > ☐ **Leave out the entries of deleted Captures**
 > The package shows that 3 entries were left out and when those Captures were deleted. Recipients need
 > a verifier that reads schema 10. For the 41 entries that come before one left out, they have only
-> your word: a trusted timestamp no longer shows that those entries are unchanged.
+> your word: a trusted timestamp no longer shows that those entries are unchanged and complete.
 >
 > 1 other Capture in this Case has one of these addresses. It is not left out.
 
@@ -463,8 +468,9 @@ This text would be added to the ADR if the maintainer accepts the design. It is 
 > sign a false history in that person's name. In an imported or Shared Case, the address still ships.
 >
 > The cost accepted: the lines before a withheld one rest on the exporter's word. No later anchor
-> covers them. That the line belonged to the deleted Capture is also the exporter's word. The report,
-> the certification and every verifier state this. Case Archives and sync always carry the full line.
+> covers them, so an earlier Capture or deletion could be changed or missing without a sign. That the
+> line belonged to the deleted Capture is also the exporter's word. The report, the certification and
+> every verifier state this. Case Archives and sync always carry the full line.
 
 ## Open questions for the maintainer
 
@@ -476,7 +482,8 @@ This text would be added to the ADR if the maintainer accepts the design. It is 
 - Pro: no existing signed entry and no database changes.
 - Con: it does nothing for imported or Shared Cases.
 - Con: in a package that uses it, the exporter could change what any line before the gap says, the
-  address of a kept Capture included, and no later timestamp would show it.
+  address of a kept Capture included, or remove an earlier Capture or deletion, and no later timestamp
+  would show it.
 - Con: it is permanent. Every later verifier has to read it.
 
 **B. No. Build the fallback instead.**

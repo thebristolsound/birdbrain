@@ -47,14 +47,14 @@
 // existing-key branch, so the #414 acknowledgement modal (which fires whenever
 // safeStorage is unavailable, as it is on a headless runner) never opens.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { _electron } from '@playwright/test'
 import { build as bundle } from 'esbuild'
 import { prepareProfile } from './dev-seed/profile.mjs'
 import { startBudget } from './package-smoke-budget.mjs'
+import { startRun } from './package-smoke-exit.mjs'
 import { checkCaptureRecord, unpackPackage } from './package-smoke-manifest.mjs'
 
 // CAPTURE_SERVER_PORT in src/shared/constants.ts; this script cannot import TypeScript.
@@ -69,6 +69,7 @@ const CAPTURE_BUDGET_MS = 90_000
 // clears up. So every wait below also ends with this budget, which leaves 30 s for both.
 const TOTAL_BUDGET_MS = 270_000
 const timeLeft = startBudget(TOTAL_BUDGET_MS)
+const { scratchDir, pass, fail: endFailed } = startRun()
 
 // The app reads the address's text, so a dotted name outside the private suffixes passes its
 // check (src/shared/localAddress.ts). `.test` is reserved (RFC 6761): no public name server
@@ -80,30 +81,9 @@ const { version, build } = JSON.parse(readFileSync(join(root, 'package.json'), '
 const productName = build.productName
 const dist = join(root, build.directories?.output ?? 'dist')
 
-// The throwaway directories: the userData profile and, on Linux, one TMPDIR per
-// launch. process.exit() skips finally blocks, so fail() clears them, not main.
-const scratch = []
-
-function scratchDir(prefix) {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  scratch.push(dir)
-  return dir
-}
-
-function clearScratch() {
-  // Retries: Windows holds a file for a moment after the process that had it open is killed.
-  const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }
-  while (scratch.length) rmSync(scratch.pop(), options)
-}
-
 function fail(message) {
-  console.error(`package-smoke: ${message}`)
-  if (timeLeft() === 1) {
-    console.error(`package-smoke: the whole test used up its ${TOTAL_BUDGET_MS}ms`)
-  }
-  // Last: it can throw, and the reason has to be out by then.
-  clearScratch()
-  process.exit(1)
+  const spent = `\npackage-smoke: the whole test used up its ${TOTAL_BUDGET_MS}ms`
+  endFailed(timeLeft() === 1 ? message + spent : message)
 }
 
 function findArtifact(pattern) {
@@ -412,11 +392,6 @@ async function proveCapture(app, page, { url, requests }, userData) {
 async function captureOnce(command, args, userData, appTmp) {
   const started = Date.now()
   const served = await servePage()
-  // A launch that Playwright gives up on rejects, and so do promises of its own that nothing
-  // handles, which would end this script before it stops the app and clears up.
-  process.on('unhandledRejection', (err) => {
-    console.error(`package-smoke: Playwright also reported: ${String(err).split('\n')[0]}`)
-  })
   console.log(`package-smoke: capture launch ${command}, serving ${served.url}`)
   const app = await _electron
     .launch({
@@ -434,6 +409,7 @@ async function captureOnce(command, args, userData, appTmp) {
       timeout: timeLeft(BUDGET_MS)
     })
     .catch(async (err) => {
+      served.server.close()
       // Playwright is still killing the app at this point.
       await new Promise((r) => setTimeout(r, 3000))
       // Its message carries everything the app printed.
@@ -488,13 +464,9 @@ async function main() {
   if (secondTmp) rmSync(secondTmp, { recursive: true, force: true })
   const captureTmp = process.platform === 'linux' ? scratchDir('birdbrain-smoke-tmp-') : null
   const capture = await captureOnce(command, args, userData, captureTmp)
-  console.log(
-    `package-smoke: pass in ${first.elapsed}ms + ${second.elapsed}ms + ${capture.elapsed}ms; status keys: ${Object.keys(second.status).sort().join(', ')}; database created; extension folder and version stamp present after both launches; Capture ${capture.entry.captureId} of ${capture.url} matches its Manifest entry and the verifier passed the export`
+  pass(
+    `pass in ${first.elapsed}ms + ${second.elapsed}ms + ${capture.elapsed}ms; status keys: ${Object.keys(second.status).sort().join(', ')}; database created; extension folder and version stamp present after both launches; Capture ${capture.entry.captureId} of ${capture.url} matches its Manifest entry and the verifier passed the export`
   )
-  clearScratch()
-  // Explicit: a pipe left open by a grandchild that survived stop() must not turn
-  // a pass into a hung job.
-  process.exit(0)
 }
 
 main().catch((err) => fail(err instanceof Error ? (err.stack ?? err.message) : String(err)))

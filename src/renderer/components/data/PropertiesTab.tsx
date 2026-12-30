@@ -1,5 +1,6 @@
 import type { Capture, InventoryRow } from '@shared/types'
 import {
+  canSaveCopy,
   exhibitLabel,
   formatBytes,
   UNNUMBERED_NO_OPERATOR
@@ -18,6 +19,8 @@ interface PropertiesTabProps {
   // onCopyDigest, so an empty or malformed digest is not announced as copied.
   onCopy?: (value: string, label: string) => void
   onCopyDigest?: (value: string, label: string) => void
+  // The inline route for the menu's Save a copy (#1194), beside the path of the file it copies.
+  onSaveCopy?: (exhibitId: string) => void
 }
 
 interface Prop {
@@ -110,7 +113,8 @@ export function PropertiesTab({
   capture,
   toolReport,
   onCopy,
-  onCopyDigest
+  onCopyDigest,
+  onSaveCopy
 }: PropertiesTabProps) {
   return (
     <dl
@@ -138,6 +142,17 @@ export function PropertiesTab({
                   data-testid={`copy-${prop.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                 >
                   Copy
+                </button>
+              )}
+              {prop.label === 'Relative path' && onSaveCopy && row.entity !== 'staged-file' && (
+                <button
+                  type="button"
+                  className="ml-2 rounded px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent-subtle disabled:pointer-events-none disabled:opacity-40"
+                  disabled={!canSaveCopy(row)}
+                  onClick={() => onSaveCopy(row.id)}
+                  data-testid="save-copy"
+                >
+                  Save a copy…
                 </button>
               )}
             </dd>

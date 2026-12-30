@@ -15,8 +15,9 @@ prove and what they do not.
   final URL, and the browser, user-agent, and extension versions.
 - Use scrolling capture for pages that load content as you scroll. It scrolls for up to two
   minutes and stops when the page stops growing.
-- Select text on a page to create a selector, add a tag, or save a quote. Tagging or quoting a
-  page the case does not hold yet captures it first.
+- Select text on a page to create a selector, add a tag, or save a quote. **Selector** first
+  shows the kind and the exact value the case will store, and creates nothing until you confirm.
+  Tagging or quoting a page the case does not hold yet captures it first.
 - After a capture, a card on the page confirms the hash was recorded, and offers tagging,
   capturing the page again, and a link to the capture in the app.
 - Paste a list of URLs and the desktop app captures them in a hidden window. The app labels these
@@ -122,6 +123,17 @@ prove and what they do not.
   not look for a browser installed through Snap or Flatpak. Finding a browser starts nothing.
   Birdbrain reads a browser's product and version when it launches it, and closes one it does not
   recognize or one older than the oldest version it supports.
+- Some Linux distributions install a launcher program, such as `/usr/bin/chromium` on Arch Linux,
+  that adds switches from a settings file before it starts the browser. On Linux, Birdbrain reads
+  the command line of each browser it starts and closes one that runs with anything Birdbrain did
+  not set, or whose command line it cannot check. The message names the added switches and leaves
+  out what follows the `=` in each. When the browser reports its command line as one text, a word
+  inside an added value that starts with `--` looks like a switch, and the message names it as one.
+  The check runs once the browser has started, so an added extension may run for a moment first.
+  With **Use a loopback port for this Capture Session** on, Birdbrain also refuses a browser that
+  a launcher started and kept running under it, but that browser can stay open when the launcher
+  added nothing or Birdbrain cannot check the command line. The check does not cover extensions,
+  policies, or settings already in a browser profile or on the computer. On Windows, Birdbrain does not check for added switches.
 - In a browser you start with **Launch browser**, capture a tab with **Capture** in
   the Capture Session panel, which names the tab's title and address before you click, or with
   the shortcut Ctrl+Shift+F9 while the browser has focus. When the shortcut finds more than one
@@ -150,6 +162,10 @@ prove and what they do not.
   inside the page keeps the list until the next page loads. Birdbrain reads a page's text only
   while the page is at an address the case does not exclude, and the list saves nothing: a
   capture's selector matches come from the text the capture stores.
+- A tab's row says "Not checked" when Birdbrain did not check its page against the case's
+  selectors: the page was still loading after 60 seconds, its address changed just as Birdbrain
+  read it, the case excludes its address, or the check failed. The row says so until the next page
+  loads in the tab. If you capture the page, the capture still stores its selector matches.
 - The launch dialog asks what the Capture Session captures without a click, which this page
   calls passive capture: **Nothing**, the default, **Pages as they load, in the tab in front**, or
   **Pages a Selector matches**, which takes a page only when its text matches one of the case's
@@ -227,6 +243,10 @@ prove and what they do not.
   answers are not stored, signed, or exported.
 - Write notes in a rich-text editor. `@` links captures, notes, and the case's committed files, and
   `#` links selectors and tags. A file link opens the Data screen with that file selected.
+- Add a tag to an open note with **+ Tag** under its title. The note's capture gets the tag too.
+  Point at a tag you applied and select **×** to take it off the note. The capture keeps its tag,
+  and **Undo** puts the tag back on the note. In a shared case, a tag shows the member codes of the
+  other members who applied it, and only they can remove theirs.
 - Annotate screenshots with rectangles, arrows, highlights, text labels, freehand strokes,
   redaction boxes, and numbered pins. The original screenshot stays unchanged.
 - The report in an export draws the annotations into its copy of each screenshot. In a shared case
@@ -286,6 +306,11 @@ prove and what they do not.
 - The Data screen lists every file in a case with its properties, extracted text, headers,
   TLS details, and manifest entries, and verifies any branch of the tree. Local files can be
   staged and then added to the evidence record or discarded.
+- To get a capture or an added file out of the Data screen, right-click it and choose
+  **Save a copy…**, or press the same button in its Properties tab. Birdbrain checks the stored
+  file against its recorded SHA-256 as it copies, and saves nothing when they differ. **Show in
+  folder** on the notice leads to the copy. Birdbrain does not open the copy, and never shows the
+  stored original in its folder. The manifest records nothing about the copy.
 - An image among those files shows in the Data screen's Image tab, read from the stored file,
   with the zoom and pan of a capture's screenshot. PNG, JPEG, GIF, WebP, and BMP images display.
   For a TIFF, a file over 100 MB, or an image over 100 million pixels, the tab says why it shows
@@ -360,6 +385,9 @@ prove and what they do not.
   verified.
 - Download a single capture as MHTML, a PDF report, or a PNG screenshot.
 - Export a tag's captures as an evidence package, or copy them to the clipboard as Markdown.
+- Export the captures a selector matched as an evidence package, or its matches as CSV. Right-click
+  the selector on the Signals screen and choose **Export…**. The CSV is a list of matches, not an
+  evidence package.
 - Move a case to another machine as a `.birdbrain` archive. Import verifies the archive first
   and always creates a new case.
 
@@ -459,6 +487,9 @@ you cannot afford to lose.
   when the manifest chain verifies at export. For a pasted URL's capture or a recapture, the
   report does not name the persona yet, though the capture's signed manifest entry records it.
 - The extension runs in Chrome and Chromium only.
+- When you capture with the extension, text you selected in an embedded frame from another site can
+  still show as highlighted in the screenshot. A frame on another subdomain, or one the page has
+  sandboxed, usually counts as another site.
 - Data formats may change between beta releases.
 
 ## Network use

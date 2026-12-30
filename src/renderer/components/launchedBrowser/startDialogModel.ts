@@ -16,6 +16,8 @@ export interface LaunchRefusal {
   state?: 1 | 2 | 3 | 4
   title: string
   detail?: string
+  // The section of Settings that mends it, which the card then opens.
+  settings?: 'capture'
 }
 
 const EGRESS_KINDS: Readonly<Record<KnownEgress['kind'], string>> = {
@@ -28,16 +30,17 @@ function egressKindName({ kind }: KnownEgress): string {
   return EGRESS_KINDS[kind]
 }
 
-// "Proxy · Harbor relay", or "Direct".
+// "Proxy · Harbor relay", "Proxy" where the label was left empty, or "Direct".
 export function egressName(egress: KnownEgress): string {
   const kind = egressKindName(egress)
-  return egress.kind === 'direct' ? kind : `${kind} · ${egress.label}`
+  return egress.kind === 'direct' || !egress.label ? kind : `${kind} · ${egress.label}`
 }
 
 export const NO_BROWSER_REFUSAL: LaunchRefusal = {
   state: 1,
   title: 'No supported browser found',
-  detail: 'Choose one in Settings → Capture.'
+  detail: 'Choose one in Settings → Capture.',
+  settings: 'capture'
 }
 
 // Opened with no Case on screen, on an installation that holds none.
@@ -182,7 +185,7 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
   const message = messageOf(error)
   switch (refusalCode(error, 'launchedBrowser:launch')) {
     case 'BROWSER_NOT_FOUND':
-      return { state: 1, title: 'Browser not found', detail: message }
+      return { state: 1, title: 'Browser not found', detail: message, settings: 'capture' }
     case 'BROWSER_UNRECOGNIZED':
     case 'BROWSER_BELOW_FLOOR':
       return { state: 1, title: `Birdbrain closed ${label}`, detail: message }
@@ -202,6 +205,8 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
     case 'BROWSER_ALREADY_RUNNING':
       return { state: 4, title: BUSY_TITLES.open }
     case 'BROWSER_PORT_NOT_OURS':
+    case 'BROWSER_SWITCHES_ADDED':
+    case 'BROWSER_SWITCHES_UNCHECKED':
       return { title: `Birdbrain closed ${label}`, detail: message }
     case 'BROWSER_CONNECTION_MISMATCH':
       return { title: 'The Capture Session uses another connection', detail: message }

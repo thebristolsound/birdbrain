@@ -341,6 +341,24 @@ agent said `Chrome/150.0.0.0` (probe).
 | `--disable-sync` | always (decision D15) | "Disables syncing browser data to a Google Account" (`components/sync/base/command_line_switches.h:10-11`) |
 | `about:blank` as the start URL | always | The first tab makes no request |
 
+**Status, 2026-12-29:** on Linux a launch now checks that the list is the whole list. The maintainer
+ruled on [#2073](https://github.com/thebristolsound/birdbrain/issues/2073) that a program the
+Operator chose may be a launcher that adds switches of its own, and that such a launch is refused.
+After `Browser.getVersion` answers, the engine asks `SystemInfo.getProcessInfo` for the browser
+process and reads `/proc/<pid>/cmdline`. Chrome for Testing 149 and 159 leave their arguments apart
+there when the environment holds no `DBUS_SESSION_BUS_ADDRESS`, and otherwise overwrite them with one
+text, joined by spaces, so the check reads both forms. An argument beyond the list, a repeat
+included, refuses the launch, and the message names each added switch without its value. The order of
+the arguments does not count. In the one text, the ends of an added value that holds a space cannot
+be told: the message names only the words that start with `--`, so such a word inside a value is
+named as if it were a switch. A command line that cannot be read, or that lacks one of the list's
+own arguments, refuses the launch too. In port mode, when a launcher stayed as the browser's parent,
+only an added argument gives this refusal. Otherwise the launch is refused as
+`BROWSER_PORT_NOT_OURS`, as before, and that browser is not told to close, so it may stay open. A
+seeding launch runs the same check before its first cookie. The check runs after the start, so an
+added extension may run briefly, on a Persona's profile too. On Windows nothing is checked until a
+run there has measured how to read the command line, so a launcher's switches go unnoticed there.
+
 **Excluded switches.**
 
 - `--enable-automation` sets the automation flag (`content/child/runtime_features.cc:395`) and is
@@ -364,7 +382,7 @@ agent said `Chrome/150.0.0.0` (probe).
   on.
 
 **Start order.** The engine spawns the browser, waits for `Browser.getVersion` to answer within a
-timeout, sets up attaching (see [Attach before request](#attach-before-request)), runs the Egress
+timeout, on Linux checks the browser's command line, sets up attaching (see [Attach before request](#attach-before-request)), runs the Egress
 checks on the first tab, and only then shows that tab to the Operator. If the browser does not
 answer, the engine kills it and says the browser did not open its debugging connection. An
 enterprise policy can cause that: Chrome starts no debugging connection when its

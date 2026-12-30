@@ -612,6 +612,8 @@ test.describe('README screenshots', () => {
     if (await purposeInput.isVisible().catch(() => false)) {
       await purposeInput.fill('Disclosure under CPS request 2026/114')
     }
+    // Filling the field scrolls the form to it.
+    await page.getByTestId('export-form-scroll').evaluate((el) => el.scrollTo(0, 0))
     await shootBothThemes(page, 'screenshot-export-dialog')
     await page.keyboard.press('Escape')
     await page.waitForTimeout(300)

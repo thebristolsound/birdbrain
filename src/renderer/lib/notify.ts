@@ -15,13 +15,22 @@ export interface NotifyOpts {
   context?: RendererLogPayload['context']
   cause?: unknown
   correlationId?: string
+  // The subtitle line, wrapped like a notice's below.
+  description?: string
 }
 
 // The mock's toast carries a subtitle line and at most one action.
 export interface NotifySuccessOpts {
   description?: string
   action?: { label: string; onClick: () => void }
+  // Tells apart two notices with the same words, when each has an action of its own.
+  key?: string
+  // Shows the whole subtitle, for one that is a sentence. A path stays on one line.
+  wrap?: boolean
 }
+
+// AppToaster cuts a subtitle to one line.
+const WRAPPED = { description: 'whitespace-normal!' }
 
 // A retry loop would otherwise fire dozens of toasts and bury the app, so
 // identical messages collapse onto one sonner id and repeat in place.
@@ -73,6 +82,8 @@ function toastWithReport(kind: 'error' | 'warning', message: string, opts: Notif
   const show = (correlationId?: string): void => {
     const config = {
       id,
+      description: opts.description,
+      classNames: WRAPPED,
       // No correlation id yet means the log write is still in flight. Showing
       // an enabled Report this in that window is worse than showing none: the
       // click opens the dialog with an undefined id, and the later re-render
@@ -91,6 +102,13 @@ function toastWithReport(kind: 'error' | 'warning', message: string, opts: Notif
   })
 }
 
+function noticeConfig(message: string, { description, action, key, wrap }: NotifySuccessOpts) {
+  // The subtitle joins the id because it can name a distinct result (two exports'
+  // paths): keyed on the title alone, the second would overwrite the first.
+  const id = toastId([message, description, key].filter((part) => part !== undefined).join('\n'))
+  return { id, description, action, classNames: wrap ? WRAPPED : undefined }
+}
+
 export const notify = {
   error(message: string, opts: NotifyOpts = {}): void {
     toastWithReport('error', message, opts)
@@ -100,15 +118,12 @@ export const notify = {
     toastWithReport('warning', message, opts)
   },
 
-  success(message: string, { description, action }: NotifySuccessOpts = {}): void {
-    // The subtitle joins the id because it can name a distinct result (two exports'
-    // paths): keyed on the title alone, the second would overwrite the first.
-    const id = toastId(description === undefined ? message : `${message}\n${description}`)
-    toast.success(message, { id, description, action })
+  success(message: string, opts: NotifySuccessOpts = {}): void {
+    toast.success(message, noticeConfig(message, opts))
   },
 
-  info(message: string): void {
-    toast.info(message, { id: toastId(message) })
+  info(message: string, opts: NotifySuccessOpts = {}): void {
+    toast.info(message, noticeConfig(message, opts))
   }
 }
 

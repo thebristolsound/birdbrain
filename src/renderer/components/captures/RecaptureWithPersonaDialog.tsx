@@ -95,14 +95,11 @@ function subtitleFor(count: number, urls: string[], sites: string[]): string {
   return captures
 }
 
-function consequenceFor(label: string, sites: string[]): string {
-  const who =
-    sites.length === 1
-      ? `${sites[0]} receives`
-      : sites.length > 1
-        ? `Each of these ${sites.length} sites receives`
-        : 'Each site receives'
-  return `${who} ${label}’s cookies, and a sent request cannot be taken back.`
+function consequenceFor(label: string): string {
+  return (
+    `Each site, and any site it embeds or redirects to, can receive the cookies ${label} holds ` +
+    'for it. A sent request cannot be taken back.'
+  )
 }
 
 interface Sent {
@@ -212,7 +209,7 @@ function RecaptureWithPersonaContent({
           className="mt-3 flex items-start gap-2 rounded bg-accent-subtle px-2.5 py-2 text-xs text-text-secondary"
         >
           <Info className="mt-px h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-          <span>{consequenceFor(persona.label, sites)}</span>
+          <span>{consequenceFor(persona.label)}</span>
         </p>
       ) : (
         <p data-testid="recapture-persona-none" className="mt-3 text-xs text-text-muted">

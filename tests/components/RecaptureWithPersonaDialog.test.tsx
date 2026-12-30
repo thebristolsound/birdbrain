@@ -131,7 +131,8 @@ describe('RecaptureWithPersonaDialog', () => {
     await choose('Harbor Desk')
 
     expect(screen.getByTestId('recapture-persona-consequence').textContent).toBe(
-      'ferrylog.example receives Harbor Desk’s cookies, and a sent request cannot be taken back.'
+      'Each site, and any site it embeds or redirects to, can receive the cookies Harbor Desk ' +
+        'holds for it. A sent request cannot be taken back.'
     )
     expect(screen.queryByTestId('recapture-persona-none')).toBeNull()
     expect(sendButton().textContent).toBe('Recapture as Harbor Desk')
@@ -349,7 +350,8 @@ describe('RecaptureWithPersonaDialog', () => {
     await waitFor(() => expect(twoSites.textContent).toBe('3 Captures · 2 sites'))
     await choose('Harbor Desk')
     expect(screen.getByTestId('recapture-persona-consequence').textContent).toBe(
-      'Each of these 2 sites receives Harbor Desk’s cookies, and a sent request cannot be taken back.'
+      'Each site, and any site it embeds or redirects to, can receive the cookies Harbor Desk ' +
+        'holds for it. A sent request cannot be taken back.'
     )
   })
 

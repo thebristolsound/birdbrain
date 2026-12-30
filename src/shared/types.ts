@@ -136,6 +136,11 @@ export interface LaunchedBrowserTab {
   // The Active Case Selectors the tab's page matched when the engine last checked it (#2423);
   // absent until a check of the page has answered. Live only: no Persisted Match stands behind it.
   matchesNow?: LaunchedTabSelector[]
+  // The check of the tab's page ended with no answer, whatever the cause (#2433): the page was
+  // still loading at the check's limit, its address changed just as the engine read it, the Case
+  // excludes it, or the check failed. Absent while a check is still to end, and never beside
+  // `matchesNow` or `refusal`.
+  notChecked?: boolean
 }
 
 // A Selector as a tab row names it: by its label, or by its pattern when it has none.
@@ -1806,11 +1811,36 @@ export interface DeletedCaptureSite {
 export type DeletedCaptureSummary =
   { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
 
+export interface FileTally {
+  files: number
+  bytes: number
+}
+
+// What an export of this scope would hold, for the export dialog to state beside each item
+// (#1555). Only files on disk are counted.
+export interface ExportContentsSummary {
+  pageArchives: FileTally
+  screenshots: {
+    // The Captures with a screenshot. A Working Copy holds an image for each.
+    captureCount: number
+    // An Evidence Package holds one file for the screenshots with the same bytes. `stored` is of
+    // all of them, told apart by recorded hash: one with no recorded hash is counted on its own,
+    // so `stored` is above what the package holds when its bytes are also another screenshot's.
+    // `recorded` is of those with a recorded hash, which the package holds with Screenshots off
+    // as well (#1986).
+    stored: FileTally
+    recorded: FileTally
+  }
+  // The Notes notes.md would hold, with the pins in the export and without them (#2540).
+  noteCount: { withPins: number; withoutPins: number }
+}
+
 // What the export dialog reads before anything is written. The package path resolves only the
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
   annotations: AnnotationSummary
+  contents: ExportContentsSummary
 }
 
 export interface HashVerification {
@@ -1931,6 +1961,19 @@ export interface NoteAuthor {
   /** Null when the roster does not hold the author. */
   name: string | null
   hue: RosterHue
+}
+
+/** Another member who applied a tag to a note (#2284). */
+export interface NoteTagMember extends NoteAuthor {
+  /** Their Member Code; null when the roster does not hold them. */
+  code: string | null
+}
+
+/** A tag on a note and who applied it: each member can remove only their own application. */
+export interface NoteTag extends Tag {
+  /** This installation applied it. */
+  own: boolean
+  others: NoteTagMember[]
 }
 
 /**

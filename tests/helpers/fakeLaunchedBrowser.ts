@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
+import type { CommandLine } from '@main/services/launchedBrowser/commandLine'
 import type { CdpResult, TargetInfo } from '@main/services/launchedBrowser/commands'
 
 // A browser process the launcher can spawn without starting one: descriptor 3 parses the
@@ -39,6 +40,9 @@ export interface FakeBrowserOptions {
   exitOnKill?: boolean
   // Fails the spawn as a missing executable does: no pid, then an 'error' event.
   spawnError?: Error
+  // The browser process's arguments, given those of the spawn. Unchanged when absent, as from a
+  // program that is the browser itself.
+  commandLine?: (args: readonly string[]) => string[]
 }
 
 export interface SpawnCall {
@@ -151,7 +155,7 @@ export class FakeBrowserProcess extends EventEmitter {
 
   private defaultReply({ method, sessionId }: SentCommand): FakeReply {
     if (method === 'Browser.getVersion') return { result: FAKE_VERSION }
-    // Port mode's process check: the browser process is the one spawned.
+    // The browser process is the one spawned.
     if (method === 'SystemInfo.getProcessInfo') {
       return { result: { processInfo: [{ type: 'browser', id: this.pid, cpuTime: 0 }] } }
     }
@@ -172,7 +176,14 @@ export function fakeBrowser(options: FakeBrowserOptions = {}) {
     if (options.spawnError) browser.failSpawn(options.spawnError)
     return browser
   }
-  return { browser, spawn, calls }
+  // Stands in for the operating system's record of the browser process, by the id asked for.
+  const readPids: number[] = []
+  const readCommandLine = (pid: number): CommandLine => {
+    readPids.push(pid)
+    const [{ args }] = calls
+    return { args: options.commandLine?.(args) ?? args }
+  }
+  return { browser, spawn, calls, readCommandLine, readPids }
 }
 
 // Lets replies, events and exits scheduled on the event loop arrive.

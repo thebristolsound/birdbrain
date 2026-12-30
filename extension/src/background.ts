@@ -700,10 +700,10 @@ chrome.runtime.onInstalled.addListener(() => {
   })
 })
 
-// The one-click Selector path (R8): create from the selected text, then
-// re-fetch selectors and re-highlight the page. Shared by the context menu and
-// the in-page selection bar so the two stay one behavior; each caller renders
-// the outcome its own way (toast versus inline bar).
+// Creates a Selector from `pattern` as given, then re-fetches selectors and
+// re-highlights the page. The context menu passes the selected text on one click
+// (R8); the in-page selection bar passes the value its confirm step showed (#824).
+// Each caller renders the outcome its own way (toast versus inline bar).
 async function createSelectorFromSelection(
   tabId: number,
   url: string,

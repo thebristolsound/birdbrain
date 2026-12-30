@@ -3,7 +3,7 @@
 // read. Mounting the Dashboard reads a failed list again, so a failure unmounted it, mounted it
 // and read again without end, and the failed state never stayed on screen.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -17,9 +17,6 @@ vi.mock('@renderer/components/layout/TopBar', () => ({ TopBar: () => null }))
 vi.mock('@renderer/components/layout/CommandPalette', () => ({ CommandPalette: () => null }))
 vi.mock('@renderer/components/onboarding/OnboardingTour', () => ({ OnboardingTour: () => null }))
 vi.mock('@renderer/components/onboarding/ShareCoachMark', () => ({ ShareCoachMark: () => null }))
-vi.mock('@renderer/components/launchedBrowser/LeftoverBrowserNotice', () => ({
-  LeftoverBrowserNotice: () => null
-}))
 vi.mock('@renderer/components/launchedBrowser/StartDialog', () => ({ StartDialog: () => null }))
 vi.mock('@renderer/components/launchedBrowser/StopSessionDialog', () => ({
   StopSessionDialog: () => null
@@ -65,4 +62,34 @@ it('keeps the failed Cases read on the dashboard, and after a Retry that fails t
   await settle()
   expect(list).toHaveBeenCalledTimes(reads + 1)
   expect(screen.getByTestId('read-failed')).toBeTruthy()
+})
+
+// The start dialog's "Open Settings" navigates here while Settings is open on another tab.
+it('moves an open Settings to the Capture tab for `section=capture`, and drops the section', async () => {
+  const settings = { captureScreenshots: true, ignoredUrlPatterns: [] }
+  const identity = { operatorName: 'Operator One', operatorRole: '', operatorOrganization: '' }
+  fakeBridge({
+    settings: {
+      get: vi.fn(async () => settings),
+      update: vi.fn(async () => settings),
+      getIdentity: vi.fn(async () => identity)
+    },
+    launchedBrowser: { list: vi.fn(async () => []), chosenRefusal: vi.fn(async () => null) }
+  })
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ['/settings?section=operator'] })
+  })
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  await screen.findByRole('tab', { name: 'Operator', selected: true })
+  await waitFor(() => expect(router.state.location.search).toEqual({}))
+  await act(() => router.navigate({ to: '/settings', search: { section: 'capture' } }))
+  await screen.findByRole('tab', { name: 'Capture', selected: true })
+  await waitFor(() => expect(router.state.location.search).toEqual({}))
 })

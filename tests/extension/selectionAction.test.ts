@@ -271,7 +271,7 @@ beforeEach(() => {
   vi.mocked(createNoteOnUrl).mockClear()
 })
 
-describe('SELECTION_ACTION: selector (R8, one click)', () => {
+describe('SELECTION_ACTION: selector (R8, after the confirm step)', () => {
   it('creates the selector exactly like the context-menu path and re-scans', async () => {
     const response = (await dispatchWithResponse({
       type: 'SELECTION_ACTION',

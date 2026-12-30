@@ -107,7 +107,7 @@ async function launchGuarded({
   const fake = fakeBrowser({ respond })
   const launching = launchBrowser(
     { browser: CHROME, egress: guard.egress, sessionDataPath: sessionData, hooks: guard.hooks },
-    { spawn: fake.spawn }
+    { spawn: fake.spawn, readCommandLine: fake.readCommandLine }
   )
   // Asserted later; marked handled so an early rejection is not reported before then.
   launching.catch(() => {})

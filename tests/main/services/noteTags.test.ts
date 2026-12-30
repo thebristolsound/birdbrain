@@ -1,11 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { initDatabase, closeDatabase, getDb, LATEST_SCHEMA_VERSION } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
+import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
 import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
 import { createNote, deleteNote } from '@main/services/db/noteRepo'
 import {
+  addTagToCapture,
   createTag,
+  deleteTag,
   getNoteTagsForCase,
   getTagsForNote,
   getTagsForCapture,
@@ -14,12 +20,22 @@ import {
   removeTagFromNote,
   findOrCreateTagByName
 } from '@main/services/db/tagRepo'
-import { applyTagToNote, captureForNote, NoteNotFoundError } from '@main/services/noteTags'
+import {
+  applyTagToNote,
+  captureForNote,
+  NoteNotFoundError,
+  removeTagFromNote as removeNoteTag,
+  restoreTagToNote,
+  TagNotFoundError
+} from '@main/services/noteTags'
+import { rowVerifiesAsOwn } from '@main/services/sharing/workingRows'
 import { selectionToTagName } from '@shared/selectionKind'
+import { initStorage } from '@main/services/storage'
 import type { Note } from '@shared/types'
 
 let caseId: string
 let captureId: string
+let storage: string | undefined
 
 beforeEach(async () => {
   await initDatabase(':memory:')
@@ -38,7 +54,42 @@ beforeEach(async () => {
 afterEach(() => {
   vi.restoreAllMocks()
   closeDatabase()
+  if (storage) rmSync(storage, { recursive: true, force: true })
+  storage = undefined
 })
+
+// Another member's row, as a sync round stores it.
+function applyAsMember(noteId: string, tagId: string, author = 'member-1'): void {
+  getDb()
+    .prepare('INSERT INTO note_tags (note_id, tag_id, author_installation_id) VALUES (?, ?, ?)')
+    .run(noteId, tagId, author)
+}
+
+function addToRoster(installationId: string, operatorName: string, memberCode: string): void {
+  upsertCaseMember({
+    caseId,
+    installationId,
+    publicKeyPem: `${installationId}-key`,
+    memberCode,
+    operatorName,
+    nodeId: `${installationId}-node`,
+    role: 'member',
+    addedAtIndex: installationId === 'member-1' ? 1 : 2,
+    revokedAtIndex: null
+  })
+}
+
+// A Shared Case keeps the highest version it gave in its own files, so it needs a storage folder.
+function share(): void {
+  storage = mkdtempSync(join(tmpdir(), 'birdbrain-note-tags-'))
+  initStorage(storage)
+  getDb().prepare("UPDATE cases SET shared_at = '2026-01-01T00:00:00Z' WHERE id = ?").run(caseId)
+}
+
+const rows = (table: 'note_tags' | 'exhibit_tags') =>
+  getDb().prepare(`SELECT rowid AS at, * FROM ${table} ORDER BY rowid`).all() as Array<
+    Record<string, unknown>
+  >
 
 describe('note_tags schema (v32)', () => {
   it('creates the table at the latest schema version with both cascades', () => {
@@ -118,9 +169,13 @@ describe('getNoteTagsForCase (#859)', () => {
     addTagToNote({ noteId: first.id, tagId: evidence.id })
     addTagToNote({ noteId: second.id, tagId: wire.id })
 
+    const own = { own: true, others: [] }
     expect(getNoteTagsForCase(caseId)).toEqual({
-      [first.id]: [evidence, wire],
-      [second.id]: [wire]
+      [first.id]: [
+        { ...evidence, ...own },
+        { ...wire, ...own }
+      ],
+      [second.id]: [{ ...wire, ...own }]
     })
   })
 
@@ -143,11 +198,30 @@ describe('getNoteTagsForCase (#859)', () => {
     const note = createNote({ caseId, title: 'N', body: 'text' })
     const tag = createTag({ name: 'evidence' })
     addTagToNote({ noteId: note.id, tagId: tag.id })
-    getDb()
-      .prepare('INSERT INTO note_tags (note_id, tag_id, author_installation_id) VALUES (?, ?, ?)')
-      .run(note.id, tag.id, 'member-1')
+    applyAsMember(note.id, tag.id)
 
     expect(getNoteTagsForCase(caseId)[note.id].map((t) => t.name)).toEqual(['evidence'])
+  })
+
+  it('says who applied each tag, with two members on one note (#2284)', () => {
+    addToRoster('member-1', 'Dana Kerr', 'DK')
+    addToRoster('member-2', 'J. Lind', 'JL')
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    const [both, mine, theirs] = ['both', 'mine', 'theirs'].map((name) => createTag({ name }))
+    for (const tag of [both, mine]) addTagToNote({ noteId: note.id, tagId: tag.id })
+    applyAsMember(note.id, both.id, 'member-2')
+    applyAsMember(note.id, both.id)
+    applyAsMember(note.id, theirs.id)
+    applyAsMember(note.id, theirs.id, 'left-the-roster')
+
+    const dana = { name: 'Dana Kerr', code: 'DK', hue: 1 }
+    expect(
+      getNoteTagsForCase(caseId)[note.id].map(({ name, own, others }) => ({ name, own, others }))
+    ).toEqual([
+      { name: 'both', own: true, others: [dana, { name: 'J. Lind', code: 'JL', hue: 2 }] },
+      { name: 'mine', own: true, others: [] },
+      { name: 'theirs', own: false, others: [dana, { name: null, code: null, hue: 3 }] }
+    ])
   })
 
   it.each(['notes', 'note_tags', 'tags'])('leaves out a row deleted in %s', (table) => {
@@ -270,6 +344,28 @@ describe('applyTagToNote', () => {
     expect(listTags()).toEqual([])
   })
 
+  it("applies a listed tag by its id, so a member's tag gets no second one (#2284)", () => {
+    const theirs = createTag({ name: 'evidence' })
+    getDb().prepare("UPDATE tags SET author_installation_id = 'member-1'").run()
+    const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
+
+    const result = applyTagToNote({ noteId: note.id, tagId: theirs.id })
+    expect(result).toEqual({ tag: { ...theirs, color: null }, captureId })
+    expect(getTagsForNote(note.id).map((t) => t.id)).toEqual([theirs.id])
+    expect(getTagsForCapture(captureId).map((t) => t.id)).toEqual([theirs.id])
+    expect(listTags()).toHaveLength(1)
+  })
+
+  it('refuses the id of a tag that is gone, and writes nothing', () => {
+    const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    deleteTag(tag.id)
+
+    expect(() => applyTagToNote({ noteId: note.id, tagId: tag.id })).toThrow(TagNotFoundError)
+    expect(rows('note_tags')).toEqual([])
+    expect(rows('exhibit_tags')).toEqual([])
+  })
+
   it('names the missing note rather than failing on a foreign key', () => {
     expect(() => applyTagToNote({ noteId: 'no-such-note', name: 'x' })).toThrow(NoteNotFoundError)
     // This one throws before the first write, so it says nothing about the
@@ -321,6 +417,168 @@ describe('applyTagToNote', () => {
     expect(() => applyTagToNote({ noteId: note.id, name: 'half-applied' })).toThrow(/FOREIGN KEY/i)
     expect(listTags()).toEqual([])
     expect(getTagsForNote(note.id)).toEqual([])
+  })
+})
+
+describe('removeTagFromNote (#2284)', () => {
+  it("leaves the Capture's tag and names the Capture that keeps it", () => {
+    const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
+    const { tag } = applyTagToNote({ noteId: note.id, name: 'evidence' })
+    const onCapture = rows('exhibit_tags')
+
+    expect(removeNoteTag({ noteId: note.id, tagId: tag.id })).toEqual({
+      removed: true,
+      others: [],
+      captureId,
+      captureDeleted: false
+    })
+    expect(getTagsForNote(note.id)).toEqual([])
+    expect(rows('exhibit_tags')).toEqual(onCapture)
+  })
+
+  it('names no Capture when the Capture does not carry the tag, or there is none', () => {
+    const tag = createTag({ name: 'evidence' })
+    for (const linked of [captureId, undefined]) {
+      const note = createNote({ caseId, captureId: linked, title: 'N', body: 'text' })
+      addTagToNote({ noteId: note.id, tagId: tag.id })
+      expect(removeNoteTag({ noteId: note.id, tagId: tag.id })).toEqual({
+        removed: true,
+        others: [],
+        captureId: undefined,
+        captureDeleted: false
+      })
+    }
+  })
+
+  it('says when the Capture the note names was deleted', () => {
+    share()
+    const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
+    const { tag } = applyTagToNote({ noteId: note.id, name: 'evidence' })
+    deleteCapture(captureId)
+
+    expect(removeNoteTag({ noteId: note.id, tagId: tag.id })).toMatchObject({
+      removed: true,
+      captureId: undefined,
+      captureDeleted: true
+    })
+  })
+
+  it("takes away only this Operator's application, and names who still applies the tag", () => {
+    addToRoster('member-1', 'Dana Kerr', 'DK')
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    addTagToNote({ noteId: note.id, tagId: tag.id })
+    applyAsMember(note.id, tag.id)
+    const theirs = rows('note_tags')[1]
+
+    const others = [{ name: 'Dana Kerr', code: 'DK', hue: 1 }]
+    expect(removeNoteTag({ noteId: note.id, tagId: tag.id })).toMatchObject({
+      removed: true,
+      others
+    })
+    expect(rows('note_tags')).toEqual([theirs])
+    // Nothing of this Operator's is left, so a second call removes nothing and says so.
+    expect(removeNoteTag({ noteId: note.id, tagId: tag.id })).toMatchObject({
+      removed: false,
+      others
+    })
+    expect(rows('note_tags')).toEqual([theirs])
+  })
+
+  it('does not name a member who took their own application off', () => {
+    addToRoster('member-1', 'Dana Kerr', 'DK')
+    const note = createNote({ caseId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    addTagToNote({ noteId: note.id, tagId: tag.id })
+    applyAsMember(note.id, tag.id)
+    // Their removal reaches this installation as a tombstone.
+    getDb()
+      .prepare(
+        "UPDATE note_tags SET deleted_at = '2026-01-02T00:00:00Z' WHERE author_installation_id = 'member-1'"
+      )
+      .run()
+
+    expect(removeNoteTag({ noteId: note.id, tagId: tag.id })).toMatchObject({
+      removed: true,
+      others: []
+    })
+  })
+
+  it('refuses a note that is gone', () => {
+    const tag = createTag({ name: 'evidence' })
+    expect(() => removeNoteTag({ noteId: 'no-such-note', tagId: tag.id })).toThrow(
+      NoteNotFoundError
+    )
+  })
+})
+
+describe('restoreTagToNote (#2284)', () => {
+  it('restores the same row in a Shared Case, signed again, and leaves the Capture alone', () => {
+    share()
+    const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    addTagToNote({ noteId: note.id, tagId: tag.id })
+    const [applied] = rows('note_tags')
+    removeNoteTag({ noteId: note.id, tagId: tag.id })
+    const [removed] = rows('note_tags')
+    expect(removed.deleted_at).not.toBeNull()
+
+    restoreTagToNote({ noteId: note.id, tagId: tag.id })
+    const after = rows('note_tags')
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({
+      at: applied.at,
+      author_installation_id: null,
+      deleted_at: null
+    })
+    expect(after[0].version).toBeGreaterThan(removed.version as number)
+    expect(after[0].row_signature).not.toBe(removed.row_signature)
+    expect(rowVerifiesAsOwn('note_tags', { note_id: note.id, tag_id: tag.id })).toBe(true)
+    expect(rows('exhibit_tags')).toEqual([])
+  })
+
+  it('inserts the row again in a Case nobody shared', () => {
+    const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    addTagToNote({ noteId: note.id, tagId: tag.id })
+    removeNoteTag({ noteId: note.id, tagId: tag.id })
+    expect(rows('note_tags')).toEqual([])
+
+    restoreTagToNote({ noteId: note.id, tagId: tag.id })
+    expect(rows('note_tags')).toMatchObject([
+      { note_id: note.id, tag_id: tag.id, author_installation_id: null, deleted_at: null }
+    ])
+    expect(rowVerifiesAsOwn('note_tags', { note_id: note.id, tag_id: tag.id })).toBe(true)
+    expect(rows('exhibit_tags')).toEqual([])
+  })
+
+  it('leaves a tag that is on the Capture as it is', () => {
+    const note = createNote({ caseId, captureId, title: 'N', body: 'text' })
+    const tag = createTag({ name: 'evidence' })
+    addTagToNote({ noteId: note.id, tagId: tag.id })
+    addTagToCapture({ captureId, tagId: tag.id })
+    const onCapture = rows('exhibit_tags')
+    removeNoteTag({ noteId: note.id, tagId: tag.id })
+    restoreTagToNote({ noteId: note.id, tagId: tag.id })
+    expect(rows('exhibit_tags')).toEqual(onCapture)
+  })
+
+  it.each([false, true])('creates nothing when the note or the tag is gone (shared: %s)', (s) => {
+    if (s) share()
+    const [first, second] = ['A', 'B'].map((title) => createNote({ caseId, title, body: 'text' }))
+    const [kept, gone] = ['kept', 'gone'].map((name) => createTag({ name }))
+    addTagToNote({ noteId: first.id, tagId: kept.id })
+    addTagToNote({ noteId: second.id, tagId: gone.id })
+    removeNoteTag({ noteId: first.id, tagId: kept.id })
+    removeNoteTag({ noteId: second.id, tagId: gone.id })
+    deleteNote(first.id)
+    deleteTag(gone.id)
+    const before = rows('note_tags')
+
+    expect(() => restoreTagToNote({ noteId: first.id, tagId: kept.id })).toThrow(NoteNotFoundError)
+    expect(() => restoreTagToNote({ noteId: second.id, tagId: gone.id })).toThrow(TagNotFoundError)
+    expect(rows('note_tags')).toEqual(before)
+    expect(listTags().map((t) => t.name)).toEqual(['kept'])
   })
 })
 

@@ -122,7 +122,11 @@ export function registerIpcHandlers(deps: {
   // The startup recovery window's channels (#1739) refuse once the app has started.
   registerHandlers(closedDbRecoveryHandlers())
   registerHandlers(
-    exhibitHandlers({ dialog, enqueueExhibitTimestamp: deps.enqueueExhibitTimestamp })
+    exhibitHandlers({
+      dialog,
+      rememberRevealOnly: revealFiles.rememberRevealOnly,
+      enqueueExhibitTimestamp: deps.enqueueExhibitTimestamp
+    })
   )
   registerHandlers(sharingHandlers({ sharingService }))
   registerHandlers(

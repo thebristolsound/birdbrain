@@ -610,7 +610,7 @@ const IMAGE_FORMATS: { mimeType: string | null; matches: (head: string) => boole
 
 // The file a row's storage-root-relative path names, with every symbolic link followed. An
 // imported archive supplies the path, so a row is not trusted to stay inside the storage root.
-async function storedFile(path: string, store: CaptureStore): Promise<string> {
+export async function storedFile(path: string, store: CaptureStore): Promise<string> {
   const root = await realpath(store.resolveAbsolute(''))
   const file = await realpath(store.resolveAbsolute(path))
   const rel = relative(root, file)

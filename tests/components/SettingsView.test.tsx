@@ -92,4 +92,16 @@ describe('SettingsView on the Egress section', () => {
     view.rerender(<SettingsView section="egress" />)
     expect(await screen.findByRole('tab', { name: 'Network', selected: true })).toBeDefined()
   })
+
+  // The start dialog's "Open Settings", which the top bar can raise over any Settings tab.
+  it('comes back to the Capture tab, on the control that chooses a browser', async () => {
+    const onSectionShown = vi.fn()
+    const view = renderView({ section: 'operator' })
+    expect(await screen.findByRole('tab', { name: 'Operator', selected: true })).toBeDefined()
+    view.rerender(<SettingsView section="capture" onSectionShown={onSectionShown} />)
+    expect(await screen.findByRole('tab', { name: 'Capture', selected: true })).toBeDefined()
+    const choose = await screen.findByRole('button', { name: 'Choose an executable…' })
+    await waitFor(() => expect(document.activeElement).toBe(choose))
+    expect(onSectionShown).toHaveBeenCalledOnce()
+  })
 })

@@ -33,7 +33,6 @@ import { useNewCaseShortcut } from '@renderer/hooks/useNewCaseShortcut'
 import { CommandPalette } from '@renderer/components/layout/CommandPalette'
 import { OnboardingTour } from '@renderer/components/onboarding/OnboardingTour'
 import { ShareCoachMark } from '@renderer/components/onboarding/ShareCoachMark'
-import { LeftoverBrowserNotice } from '@renderer/components/launchedBrowser/LeftoverBrowserNotice'
 import { StartDialog } from '@renderer/components/launchedBrowser/StartDialog'
 import { StopSessionDialog } from '@renderer/components/launchedBrowser/StopSessionDialog'
 import { TabPicker } from '@renderer/components/launchedBrowser/TabPicker'
@@ -99,8 +98,9 @@ const rootRoute = createRootRoute({
     const [reportCorrelationId, setReportCorrelationId] = useState<string | undefined>(undefined)
 
     // The single wiring point between every "Report this" trigger — the toast
-    // action in notify.ts/mainLogBridge.ts, the DiagnosticsPanel button, and
-    // the CommandPalette entry — and the one ReportProblemDialog instance
+    // action in notify.ts/mainLogBridge.ts, the DiagnosticsPanel button, the
+    // CommandPalette entry, the CrashRecoveryPrompt button, and the
+    // StartDialog's refusal card — and the one ReportProblemDialog instance
     // mounted here. Each trigger just dispatches this event; only this
     // listener owns open/correlationId state.
     useEffect(() => {
@@ -148,7 +148,6 @@ const rootRoute = createRootRoute({
           </div>
           <CommandPalette />
           <OnboardingTour />
-          <LeftoverBrowserNotice />
           <StartDialog />
           <StopSessionDialog />
           <TabPicker inPopOut={false} />
@@ -208,13 +207,16 @@ const indexRoute = createRoute({
 })
 
 // Settings. `section=egress` opens on the Egress setting, which "Set up a proxy" links to in
-// the VPN warning and in the launch dialog; `section=operator` opens on the operator name.
+// the VPN warning and in the launch dialog; `section=operator` opens on the operator name;
+// `section=capture` opens on the launched browsers, for the launch dialog that found none.
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
   validateSearch: (search: Record<string, unknown>): { section?: SettingsSection } => ({
     section:
-      search.section === 'egress' || search.section === 'operator' ? search.section : undefined
+      search.section === 'capture' || search.section === 'egress' || search.section === 'operator'
+        ? search.section
+        : undefined
   }),
   component: function SettingsPage() {
     const { section } = settingsRoute.useSearch()

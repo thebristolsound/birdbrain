@@ -19,7 +19,12 @@ import {
   tourSteps,
   type TourChapter
 } from '@renderer/components/onboarding/tourSteps'
-import { MENTION_KINDS, mentionKindName } from '@renderer/components/notes/mention/mentionModel'
+import {
+  MENTION_KINDS,
+  MENTION_SIGIL,
+  mentionKindName
+} from '@renderer/components/notes/mention/mentionModel'
+import type { MentionTargetType } from '@shared/noteDoc'
 
 /** Every anchor the app emits, and the only values a step may target. */
 const EMITTED_ANCHORS = new Set([
@@ -96,15 +101,17 @@ describe('tourSteps', () => {
     }
   })
 
-  // Read from the mention list's own kinds, so moving or adding one fails here.
+  // Looks for every Mention kind, listed or not, so moving, adding or removing one in the
+  // mention list fails here.
   it('names the kinds that @ and # each list in a note', () => {
     const body = tourSteps('case').find((s) => s.target === 'noteeditor')?.body ?? ''
     const [, afterAt, afterHash] = body.match(/@([^#.]*)#([^.]*)\./) ?? []
-    const kinds = Object.values(MENTION_KINDS).flat().map(mentionKindName)
-    const named = (words = '') => kinds.filter((kind) => new RegExp(`\\b${kind}\\b`).test(words))
+    const kinds = (Object.keys(MENTION_SIGIL) as MentionTargetType[]).map(mentionKindName)
+    const named = (words = '') =>
+      kinds.filter((kind) => new RegExp(`\\b${kind}\\b`).test(words)).sort()
 
-    expect(named(afterAt)).toEqual(MENTION_KINDS['@'].map(mentionKindName))
-    expect(named(afterHash)).toEqual(MENTION_KINDS['#'].map(mentionKindName))
+    expect(named(afterAt)).toEqual(MENTION_KINDS['@'].map(mentionKindName).sort())
+    expect(named(afterHash)).toEqual(MENTION_KINDS['#'].map(mentionKindName).sort())
   })
 
   it.each([

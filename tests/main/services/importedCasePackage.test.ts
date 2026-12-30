@@ -183,7 +183,7 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
     await initDatabase(':memory:')
     initStorage(join(dir, 'captures'))
     resetSigningKey()
-    initSigningKey(dir, { confirmUnprotectedKey: () => true })
+    await initSigningKey(dir, { confirmUnprotectedKey: () => true })
     resetInstallationId()
     initInstallationId(dir)
     initSettings(dir)

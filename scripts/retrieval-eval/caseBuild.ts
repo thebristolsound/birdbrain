@@ -37,8 +37,7 @@ export async function openProfile(opts: {
   initInstallationId(dir)
   // A throwaway profile under out/, so there is nothing for the OS credential
   // store to protect and the run stays non-interactive.
-  initSigningKey(dir, {
-    isEncryptionAvailable: () => false,
+  await initSigningKey(dir, {
     confirmUnprotectedKey: () => true
   })
   initStorage(join(dir, 'captures'))

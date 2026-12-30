@@ -15,7 +15,7 @@ import { initSigningKey } from '@main/services/signingKey'
 // refuses when there is no GUI to ask through, #414) would otherwise fail
 // every test file that touches the capture/manifest path.
 const dir = mkdtempSync(join(tmpdir(), 'birdbrain-test-signkey-'))
-initSigningKey(dir, {
+await initSigningKey(dir, {
   confirmUnprotectedKey: () => true
 })
 // One directory per test file, so it goes when the file's tests are done.

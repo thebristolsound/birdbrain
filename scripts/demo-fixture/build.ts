@@ -214,8 +214,7 @@ async function build(): Promise<void> {
   // The key is generated into a temp directory that is deleted below, so the
   // usual at-rest protection prompt has nothing to protect; declining the OS
   // credential store keeps the build non-interactive on a CI runner.
-  initSigningKey(userData, {
-    isEncryptionAvailable: () => false,
+  await initSigningKey(userData, {
     confirmUnprotectedKey: () => true
   })
   initStorage(join(userData, 'captures'))

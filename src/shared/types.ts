@@ -822,10 +822,10 @@ export interface KeptSignIn {
   lastUsedAt: string | null
 }
 
-// Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
-// does not protect the partition's cookie store, which the build writes
-// unencrypted either way (ADR-0030). False means the import UI requires
-// acknowledgement before loading anything.
+// Whether `safeStorage` encrypts with a key of the operating system (#414,
+// osKeyStore.ts). That key does not protect the partition's cookie store, which
+// the build writes unencrypted either way (ADR-0030). False means the import UI
+// requires acknowledgement before loading anything.
 export interface PersonaStorageState {
   encryptionAvailable: boolean
 }
@@ -1396,6 +1396,9 @@ export const LOG_CODES = [
   // carries the same signal the Settings/Diagnostics indicator shows live.
   'signingKey.unprotected_key_acknowledged',
   'signingKey.generation_declined',
+  // The OS credential store has a newer key than the one that wraps the signing key (#588).
+  // The key loaded, and its file is left as it was.
+  'signingKey.re_encrypt_suggested',
   // A settings.json that exists and will not read or parse at all (#1169).
   // Distinct from settings.schema_invalid, which fires when the JSON parsed and
   // the schema rejected it: there the stored timestamping preference is still

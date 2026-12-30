@@ -17,11 +17,11 @@ import { join } from 'node:path'
 // Seeding it takes initSigningKey's existing-key branch, so the #414 gate never fires. That gate
 // matters most under Playwright: its Electron loader calls app.commandLine.appendSwitch(
 // 'password-store', 'basic') before this app's main script (playwright-core/lib/server/electron/
-// loader.js), pinning Chromium's os_crypt to basic_text, so safeStorage.isEncryptionAvailable() is
-// false in every e2e run regardless of the machine's real credential store, and appendSwitch beats
-// argv, so no --password-store arg can override it. Without a key on disk the gate fires on a
-// native modal that has no window and nothing to click it, and startup hangs until firstWindow()
-// times out.
+// loader.js), so on Linux safeStorage encrypts with the key fixed in Chromium's source (prefix v10)
+// in every e2e run regardless of the machine's real credential store, and osKeyStore.ts counts that
+// as no key store. appendSwitch beats argv, so no --password-store arg can override it. Without a
+// key on disk the gate fires on a native modal that has no window and nothing to click it, and
+// startup hangs until firstWindow() times out.
 //
 // The cost is that e2e no longer exercises key *generation*; the gate and the generation path are
 // covered by tests/main/services/signingKey.test.ts. Generated per profile, never committed: a

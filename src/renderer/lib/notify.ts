@@ -267,6 +267,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest. See Settings → Diagnostics.",
   'signingKey.generation_declined': 'Birdbrain quit: the signing key warning was not acknowledged.',
+  'signingKey.re_encrypt_suggested':
+    'The OS credential store has a newer key than the one protecting the signing key',
   'settings.unreadable_timestamping_fail_closed':
     "Couldn't read saved settings. Timestamping stays off unless switched on, and only Shared Case sync is sent unless an Egress is chosen.",
   'settings.unreadable_write_refused':

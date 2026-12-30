@@ -45,7 +45,12 @@ import {
   importSelectorRows,
   importSelectorMatchRows
 } from '@main/services/db/selectorRepo'
-import { createNote, collectNotesForCase, importNoteRows } from '@main/services/db/noteRepo'
+import {
+  createNote,
+  collectNotesForCase,
+  importNoteRows,
+  type NoteImportCtx
+} from '@main/services/db/noteRepo'
 import {
   createWaybackRef,
   collectWaybackRefsForCase,
@@ -92,9 +97,10 @@ type Row = Record<string, unknown>
 const NEW_CASE = 'imported-case-id'
 const mapId = (id: string): string => `X-${id}`
 const mapTag = (id: string): string => id
-const ctx: ImportCtx = {
+const ctx: NoteImportCtx = {
   newCaseId: NEW_CASE,
   mapId,
+  carries: () => true,
   mapTag,
   getText: (oldId) => `text-of-${oldId}`
 }

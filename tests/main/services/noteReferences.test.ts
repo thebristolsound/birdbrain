@@ -9,14 +9,15 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import type { JSONContent } from '@tiptap/core'
-import { initDatabase, closeDatabase, getDb, type ImportCtx } from '@main/services/db/core'
+import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import {
   createNote,
   updateNote,
   deleteNote,
   getNote,
-  importNoteRows
+  importNoteRows,
+  type NoteImportCtx
 } from '@main/services/db/noteRepo'
 import {
   MentionCaseMismatchError,
@@ -611,17 +612,18 @@ describe('note references index', () => {
   })
 
   describe('archive import', () => {
-    function ctx(overrides: Partial<ImportCtx> = {}): ImportCtx {
+    function ctx(overrides: Partial<NoteImportCtx> = {}): NoteImportCtx {
       return {
         newCaseId: caseId,
         mapId: (id) => id,
+        carries: () => true,
         mapTag: (id) => id,
         getText: () => '',
         ...overrides
       }
     }
 
-    function importRows(rows: Array<Record<string, unknown>>, c: ImportCtx): void {
+    function importRows(rows: Array<Record<string, unknown>>, c: NoteImportCtx): void {
       importNoteRows(
         rows.map((r) => ({ created_at: 'x', updated_at: 'x', body: '', ...r })),
         c
@@ -691,6 +693,60 @@ describe('note references index', () => {
       expect(referencesForNote('first')).toMatchObject([
         { targetType: 'note', targetId: 'second', label: 'Second', resolved: true }
       ])
+    })
+
+    // #690: what the archive does not carry. Its archived id could name a row another Case holds,
+    // now or after a later import, so the Mention gets an id that names none.
+    it.each<[MentionTargetType, (inCase: string) => string]>([
+      ['capture', (inCase) => capture(inCase, 'Foreign').id],
+      ['selector', (inCase) => createSelector({ caseId: inCase, pattern: 'foreign' }).id],
+      ['note', (inCase) => createNote({ caseId: inCase, title: 'Foreign' }).id]
+    ])('leaves a missing %s unresolved when another Case holds its id', (type, insertIn) => {
+      const held = insertIn(createCase({ name: 'Elsewhere', description: '' }).id)
+
+      importRows(
+        [{ id: 'imported-4', body_doc: docOf(mention(type, held, 'Stored label')) }],
+        ctx({ carries: () => false })
+      )
+
+      const [reference] = referencesForNote('imported-4')
+      expect(reference).toMatchObject({ targetType: type, resolved: false, label: null })
+      expect(reference.targetId).not.toBe(held)
+      expect(getNote('imported-4')!.bodyDoc).toBe(
+        docOf(mention(type, reference.targetId, 'Stored label'))
+      )
+    })
+
+    it('gives one missing item one new id across the Mentions and anchors of every note', () => {
+      const missing = docOf(mention('capture', 'gone'), mention('capture', 'also-gone'))
+      importRows(
+        [
+          { id: 'first', body_doc: missing },
+          {
+            id: 'second',
+            body_doc: missing,
+            anchor_json: JSON.stringify({ kind: 'capture', captureId: 'gone' })
+          }
+        ],
+        ctx({ carries: () => false })
+      )
+
+      const [gone, alsoGone] = referencesForNote('first').map((r) => r.targetId)
+      expect(['gone', 'also-gone']).not.toContain(gone)
+      expect(alsoGone).not.toBe(gone)
+      expect(referencesForNote('second').map((r) => r.targetId)).toEqual([gone, alsoGone])
+      expect(getNote('second')!.anchor).toEqual({ kind: 'capture', captureId: gone })
+    })
+
+    // An empty id names no missing item: a new id for it would import a Mention that validation
+    // refuses.
+    it('still refuses a Mention with an empty target id', () => {
+      expect(() =>
+        importRows(
+          [{ id: 'imported-5', body_doc: docOf(mention('capture', '')) }],
+          ctx({ carries: () => false })
+        )
+      ).toThrow(/targetId is not a non-empty string/)
     })
 
     // Fail-closed: parseNoteDoc's attr validation is inherited by import, and

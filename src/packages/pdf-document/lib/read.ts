@@ -64,7 +64,10 @@ function written(value: unknown): string {
   return String(value)
 }
 
-type ReadMeta = { metadata: Omit<PdfMetadata, 'fieldsLeftOut'>; facts: PdfFacts }
+type ReadMeta = {
+  metadata: Omit<PdfMetadata, 'fieldsLeftOut' | 'damaged'>
+  facts: PdfFacts
+}
 
 async function readMeta(
   pdf: PdfDocument,
@@ -185,6 +188,7 @@ async function readAlone(bytes: Uint8Array, limits: PdfLimits): Promise<PdfResul
       }
     }
     const meta = await readMeta(pdf, limits)
+    const damaged = damageSince()
     return {
       status: 'read',
       pageCount,
@@ -193,7 +197,7 @@ async function readAlone(bytes: Uint8Array, limits: PdfLimits): Promise<PdfResul
       missingCharacterMaps: [...missingCharacterMaps],
       repaired,
       incompletePages,
-      metadata: meta && { ...meta.metadata, fieldsLeftOut },
+      metadata: meta && { ...meta.metadata, fieldsLeftOut, damaged },
       facts: meta?.facts ?? null
     }
   } finally {

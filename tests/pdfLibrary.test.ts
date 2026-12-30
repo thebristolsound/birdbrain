@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { UNPDF_VERSION } from '../src/packages/pdf-document/types'
 
 const REPO = join(__dirname, '..')
 const read = (path: string): string => readFileSync(join(REPO, path), 'utf8')
@@ -20,6 +21,12 @@ describe('the PDF library', () => {
       /^ {6}unpdf:\n {8}specifier: (\S+)\n {8}version: ([^(\s]+)/m
     )
     expect(importer?.slice(1)).toEqual([dependencies.unpdf, dependencies.unpdf])
+  })
+
+  // A signed `derivation` entry says which version read the PDF.
+  it('is the version its package states in signed entries', () => {
+    const installed = JSON.parse(read('node_modules/unpdf/package.json')) as { version: string }
+    expect([dependencies.unpdf, installed.version]).toEqual([UNPDF_VERSION, UNPDF_VERSION])
   })
 
   // unpdf names both as optional peers, so pnpm would link either into the shipped app.

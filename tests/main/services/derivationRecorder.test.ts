@@ -1,0 +1,236 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
+import { tmpdir } from 'os'
+import { dirname, join } from 'path'
+import { ensureCaseDir, initStorage } from '@main/services/storage'
+import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
+import { createCase } from '@main/services/db/caseRepo'
+import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
+import { getExhibit } from '@main/services/db/exhibitRepo'
+import {
+  recordDerivations,
+  signedExhibit,
+  type DerivedOutput
+} from '@main/services/derivationRecorder'
+import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
+import {
+  initManifest,
+  readManifestSnapshot,
+  verifyManifestChain,
+  withManifestSlot
+} from '@main/services/manifest'
+import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import { initSettings, updateSettings } from '@main/services/settings'
+import { sha256 } from '../../helpers/makePdf'
+
+const disk = vi.hoisted(() => ({ truncateFails: false }))
+
+vi.mock('fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('fs')>()
+  const truncateSync: typeof fs.truncateSync = (...args) => {
+    if (disk.truncateFails) throw new Error('EIO')
+    fs.truncateSync(...args)
+  }
+  return { ...fs, truncateSync }
+})
+
+const FILE = Buffer.from('any file')
+
+const output = (derivation: string, fileName = `${derivation}.txt`): DerivedOutput => ({
+  derivation,
+  fileName,
+  bytes: Buffer.from(`${derivation} bytes`),
+  parameters: { reader: '1.0', pages: 2 }
+})
+
+describe('recordDerivations (#1190)', () => {
+  let tempDir: string
+  let storageRoot: string
+  let caseId: string
+  let exhibitId: string
+  let folder: string
+
+  const caseDir = (): string => join(storageRoot, caseId)
+  const manifest = (): string => readFileSync(join(caseDir(), 'manifest.jsonl'), 'utf-8')
+  const inFolder = (): string[] => readdirSync(folder).sort()
+  const record = (outputs: DerivedOutput[], contentHash = sha256(FILE)) =>
+    recordDerivations(caseId, { exhibitId, contentHash }, outputs)
+
+  const refuseRow = (): unknown =>
+    getDb().exec(
+      `CREATE TRIGGER refuse BEFORE INSERT ON derived_files WHEN NEW.derivation = 'one'
+       BEGIN SELECT RAISE(ABORT, 'refused'); END`
+    )
+
+  // Nothing but the committed file and its entry is left behind.
+  function expectUntouched(before: string): void {
+    expect(manifest()).toBe(before)
+    expect(listDerivedFilesForCase(caseId)).toEqual([])
+    expect(inFolder()).toEqual([`${exhibitId}.bin`])
+  }
+
+  beforeEach(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-recorder-'))
+    storageRoot = join(tempDir, 'captures')
+    mkdirSync(storageRoot)
+    initStorage(storageRoot)
+    await initDatabase(':memory:')
+    initSettings(tempDir)
+    updateSettings({ operatorName: 'Test Operator' })
+    resetInstallationId()
+    initInstallationId(tempDir)
+    caseId = createCase({ name: 'Files' }).id
+    ensureCaseDir(caseId)
+    initManifest(caseDir())
+    const source = join(tempDir, 'a.bin')
+    writeFileSync(source, FILE)
+    const [pooled] = await uploadToStaging(caseId, [source])
+    const { outcomes } = await commitStagedFiles(caseId, [pooled.id])
+    if (outcomes[0].status !== 'committed') throw new Error('not committed')
+    exhibitId = outcomes[0].exhibitId
+    folder = dirname(join(storageRoot, getExhibit(exhibitId)!.path!))
+  })
+
+  afterEach(() => {
+    disk.truncateFails = false
+    closeDatabase()
+    resetInstallationId()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it('stores each output beside the Exhibit and signs one entry for it, in order', async () => {
+    expect(await record([output('one'), output('two')])).toEqual([
+      { derivation: 'one', status: 'recorded' },
+      { derivation: 'two', status: 'recorded' }
+    ])
+    const { entries } = readManifestSnapshot(caseDir())
+    expect(entries.slice(1)).toMatchObject(
+      ['one', 'two'].map((derivation) => ({
+        type: 'derivation',
+        parentExhibitId: exhibitId,
+        parentContentHash: sha256(FILE),
+        derivation,
+        derivationParameters: { reader: '1.0', pages: 2 },
+        outputHash: sha256(Buffer.from(`${derivation} bytes`))
+      }))
+    )
+    expect(readFileSync(join(folder, 'one.txt'), 'utf-8')).toBe('one bytes')
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
+  })
+
+  it('refuses a second record of a derivation, and one without a row too', async () => {
+    await record([output('one')])
+    const before = manifest()
+    const refusal = [{ derivation: 'one', status: 'not-recorded', reason: 'already-recorded' }]
+    expect(await record([output('one', 'other.txt')])).toEqual(refusal)
+    // As a crash between the entry and its row would leave it.
+    getDb().prepare('DELETE FROM derived_files').run()
+    rmSync(join(folder, 'one.txt'))
+    expect(await record([output('one')])).toEqual(refusal)
+    expect(await record([output('one', 'other.txt')])).toEqual(refusal)
+    expect(manifest()).toBe(before)
+    expect(inFolder()).toEqual([`${exhibitId}.bin`])
+  })
+
+  it('records nothing when the bytes read were not the ones the signed entry names', async () => {
+    const before = manifest()
+    expect(await record([output('one')], sha256(Buffer.from('other')))).toEqual([
+      { derivation: 'one', status: 'not-recorded', reason: 'exhibit-unconfirmed' }
+    ])
+    expectUntouched(before)
+  })
+
+  it('records nothing without an operator name', async () => {
+    updateSettings({ operatorName: ' ' })
+    const before = manifest()
+    expect(await record([output('one')])).toEqual([
+      { derivation: 'one', status: 'not-recorded', reason: 'operator_name_required' }
+    ])
+    expectUntouched(before)
+  })
+
+  it('takes the entry back off the chain and the file away when the row fails', async () => {
+    refuseRow()
+    const before = manifest()
+    expect(await record([output('one')])).toEqual([
+      { derivation: 'one', status: 'not-recorded', reason: 'failed' }
+    ])
+    expectUntouched(before)
+    // One that fails does not stop the ones after it.
+    expect(await record([output('one'), output('two')])).toMatchObject([
+      { status: 'not-recorded' },
+      { status: 'recorded' }
+    ])
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
+  })
+
+  it('leaves a file alone that already has the name', async () => {
+    writeFileSync(join(folder, 'one.txt'), 'someone else wrote this')
+    const before = manifest()
+    expect(await record([output('one')])).toMatchObject([{ reason: 'failed' }])
+    expect(manifest()).toBe(before)
+    expect(readFileSync(join(folder, 'one.txt'), 'utf-8')).toBe('someone else wrote this')
+  })
+
+  it('takes a file name and no path', async () => {
+    const before = manifest()
+    expect(await record([output('one', '../one.txt')])).toMatchObject([{ reason: 'failed' }])
+    expect(existsSync(join(folder, '..', 'one.txt'))).toBe(false)
+    expectUntouched(before)
+  })
+
+  it('waits for its turn on the Case, and then looks at the Exhibit again', async () => {
+    let release = (): void => {}
+    const held = withManifestSlot(caseDir(), () => new Promise<void>((done) => (release = done)))
+    const recording = record([output('one')])
+    await Promise.resolve()
+    getDb().prepare('DELETE FROM exhibits WHERE id = ?').run(exhibitId)
+    const before = manifest()
+    release()
+    await held
+    expect(await recording).toMatchObject([{ reason: 'exhibit-unconfirmed' }])
+    expectUntouched(before)
+  })
+
+  it('keeps the file when its entry could not be taken back off the chain', async () => {
+    refuseRow()
+    disk.truncateFails = true
+    expect(await record([output('one')])).toMatchObject([{ reason: 'failed' }])
+    expect(readManifestSnapshot(caseDir()).entries.at(-1)).toMatchObject({ derivation: 'one' })
+    expect(readFileSync(join(folder, 'one.txt'), 'utf-8')).toBe('one bytes')
+  })
+
+  describe('signedExhibit', () => {
+    it('gives the hash and path of the signed entry, not those of the row', () => {
+      const { path } = getExhibit(exhibitId)!
+      getDb().prepare("UPDATE exhibits SET content_hash = 'x', path = 'y'").run()
+      expect(signedExhibit(caseId, exhibitId)).toEqual({ contentHash: sha256(FILE), path })
+    })
+
+    it.each([
+      ['an unknown Exhibit', "UPDATE exhibits SET id = 'other'"],
+      ['another member', "UPDATE exhibits SET author_installation_id = 'peer'"],
+      ['a row that names no entry', 'UPDATE exhibits SET manifest_seq = NULL'],
+      ['a row that names another entry', 'UPDATE exhibits SET manifest_seq = 7']
+    ])('gives nothing for %s', (_name, change) => {
+      getDb().prepare(change).run()
+      expect(signedExhibit(caseId, exhibitId)).toBeNull()
+    })
+
+    it('gives nothing on a chain that does not verify', () => {
+      writeFileSync(
+        join(caseDir(), 'manifest.jsonl'),
+        manifest().replace('Test Operator', 'Someone')
+      )
+      expect(signedExhibit(caseId, exhibitId)).toBeNull()
+    })
+  })
+})

@@ -44,7 +44,8 @@ const READING: PdfReading = {
     fieldsLeftOut: false,
     language: 'en-GB',
     xmp: '<x:xmpmeta>packet</x:xmpmeta>',
-    cut: false
+    cut: false,
+    damaged: false
   },
   facts: {
     pdfVersion: '1.7',
@@ -192,7 +193,14 @@ describe('DataExplorer, a PDF (#1190)', () => {
 
   // The library does not report every property or packet it could not take.
   it('says no metadata was read, not that the file has none, apart from a failed reading', async () => {
-    const none = { info: [], fieldsLeftOut: false, language: null, xmp: null, cut: false }
+    const none = {
+      info: [],
+      fieldsLeftOut: false,
+      language: null,
+      xmp: null,
+      cut: false,
+      damaged: false
+    }
     await open({ ...READING, metadata: none })
     const stated = (await screen.findByTestId('pdf-stated')).textContent
     expect(stated).toContain('No properties were read')
@@ -266,6 +274,11 @@ describe('DataExplorer, a PDF (#1190)', () => {
       'metadata cut short',
       { metadata: { ...READING.metadata!, cut: true } },
       'The metadata is longer than this tab reads'
+    ],
+    [
+      'damage in the metadata',
+      { metadata: { ...READING.metadata!, damaged: true } },
+      'The metadata may be incomplete'
     ]
   ])('says so on %s', async (_name, change, text) => {
     await open({ ...READING, ...change })

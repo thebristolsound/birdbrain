@@ -354,6 +354,15 @@ prove and what they do not.
   which letters it shows, can remove or change text without a warning. The tab leaves out
   annotations and text outside a page's visible area, and does not recognize text in a scan.
   Search, selectors, and Extracted Data do not cover this text yet.
+- When you commit a PDF, Birdbrain also stores its text and its metadata as two files beside it, and
+  signs a manifest entry for each. An evidence package holds both, and its verification checks them.
+  The text file is UTF-8, with a form feed between pages. The metadata file is JSON. Each entry
+  names the PDF and its hash, the version of the PDF reader, and `completeness` as
+  `not-established`, because the reader does not find every fault. Birdbrain signs no file that it
+  knows to lack something, and a notice then says why. The PDF stays committed, and Birdbrain does
+  not try again. For a scan it signs the metadata only. It makes no files for a PDF committed in an
+  earlier release, or for one that a teammate or an archive brought. That PDF comes with the files
+  made when it was committed, if there are any.
 - The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
   each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a

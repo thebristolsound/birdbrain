@@ -66,7 +66,11 @@ const sentMessages: Array<{
   card?: CaptureCardDetails
 }> = []
 let rejectPrepare = false
-const executeScriptCalls: Array<{ target: { tabId: number }; func: () => unknown }> = []
+const executeScriptCalls: Array<{
+  target: { tabId: number }
+  func: () => unknown
+  args?: unknown[]
+}> = []
 // One pending saveAsMHTML callback per in-flight capture, in start order —
 // resolving one lets that capture finish while the other stays mid-frame
 const mhtmlCallbacks: Array<(blob: Blob) => void> = []
@@ -238,7 +242,8 @@ beforeAll(async () => {
     action: {
       setIcon: () => Promise.resolve(),
       setBadgeText: () => {},
-      setBadgeBackgroundColor: () => {}
+      setBadgeBackgroundColor: () => {},
+      setTitle: () => {}
     },
     contextMenus: {
       create: () => {},
@@ -321,8 +326,9 @@ describe('one capture per tab (#379, #963)', () => {
     dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
     await flush()
 
+    // The strip before a new content script is started keeps the selection (#2890) and is not it.
     const fallbackCalls = executeScriptCalls.filter(
-      (call) => call.func === removeInjectedBirdbrainUi
+      (call) => call.func === removeInjectedBirdbrainUi && !call.args
     )
     expect(fallbackCalls).toHaveLength(1)
     expect(fallbackCalls[0].target.tabId).toBe(TAB.id)

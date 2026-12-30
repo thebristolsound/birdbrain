@@ -1,6 +1,8 @@
 // This function is also passed to chrome.scripting.executeScript, so its body
 // must stay self-contained and may not close over module state.
-export function removeInjectedBirdbrainUi(): void {
+// `keepSelection` leaves the operator's selection alone, for the start of a new content script
+// (#2890), which holds the selection itself while a capture runs. No capture may rely on it.
+export function removeInjectedBirdbrainUi(keepSelection = false): void {
   // The capture toast host (#981), matched on toast.ts's TOAST_SELECTOR for
   // the same reason as the selection bar below; kept in step by hand.
   document
@@ -33,6 +35,7 @@ export function removeInjectedBirdbrainUi(): void {
     // reusing the extension's id prefix would still be removed
     .querySelectorAll('style[data-birdbrain-highlight="true"], div[id^="birdbrain-styles-"]')
     .forEach((node) => node.remove())
+  if (keepSelection) return
   // The operator's selection highlight (#993), which selectionBar.ts holds and puts back on
   // release. This strip runs when that script is orphaned, and never gets the release, or when a
   // teardown in it failed. Nothing is held here, so the selection is emptied, a caret included.

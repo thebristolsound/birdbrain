@@ -543,7 +543,9 @@ function captureFailureResponse(err: unknown): { error: string; suppressionFaile
   return err instanceof CaptureUiSuppressionError ? { error, suppressionFailed: true } : { error }
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+type MessageListener = Parameters<typeof chrome.runtime.onMessage.addListener>[0]
+
+const onMessage: MessageListener = (message, _sender, sendResponse) => {
   if (message.type === 'CAPTURE_FULL_PAGE') {
     const maxBytes: number = message.maxBytes || MAX_SCREENSHOT_BITMAP_BYTES
     captureFullPage(maxBytes).then(
@@ -626,6 +628,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   return true // Keep channel open for async response
-})
+}
 
-initSelectionBar()
+// The worker starts this script in a page that has none (#2890), and on a page still loading Chrome
+// then runs it as well. A second copy would answer every message twice and raise a second selection
+// bar. Compared to true because an element with this id is also a property of the window.
+const world = globalThis as { birdbrainContentScriptStarted?: unknown }
+if (world.birdbrainContentScriptStarted !== true) {
+  world.birdbrainContentScriptStarted = true
+  chrome.runtime.onMessage.addListener(onMessage)
+  initSelectionBar()
+}

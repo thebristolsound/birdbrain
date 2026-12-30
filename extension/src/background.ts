@@ -317,7 +317,7 @@ function releaseCaptureUiWhenIdle(tabId: number): Promise<void> {
 // idle it no longer describes anything.
 function sendToastWhenCaptureIdle(tabId: number, message: Record<string, unknown>): void {
   if (captureSuppression.isCollectingFrames(tabId)) return
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  deliverToast(tabId, message).catch(() => {})
 }
 
 // How a capture ended is the operator's only signal that it succeeded or
@@ -334,7 +334,7 @@ function sendCaptureOutcomeToast(tabId: number, message: Record<string, unknown>
   // Anything already held belongs to a capture that settled earlier and is
   // left for the flush below, so a failure is not overwritten by a later
   // capture's success.
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  void deliverOutcomeToast(tabId, message)
 }
 
 function flushHeldToast(tabId: number): void {
@@ -342,17 +342,112 @@ function flushHeldToast(tabId: number): void {
   const message = heldToastByTab.get(tabId)
   if (!message) return
   heldToastByTab.delete(tabId)
-  chrome.tabs.sendMessage(tabId, message).catch(() => {})
+  void deliverOutcomeToast(tabId, message)
+}
+
+// --- Pages without a content script (#2890) ---
+//
+// Chrome runs content.js when a page loads. A page that was open before the extension was
+// installed, updated or reloaded has none that this worker can reach, so it could show no toast
+// and take no full-page screenshot until the operator refreshed it. The worker starts the script
+// there when a capture or a toast needs it.
+
+/** What tabs.sendMessage rejects with when nothing in the page listens. */
+const NO_RECEIVER = /Receiving end does not exist/
+
+const contentScriptStarts = new Map<number, Promise<void>>()
+
+// Shared by every message that waits for the same page, so that they reach it in the order sent.
+function startContentScript(tabId: number): Promise<void> {
+  const running = contentScriptStarts.get(tabId)
+  if (running) return running
+  const target = { tabId }
+  const start = (async () => {
+    // What an earlier copy of the script left in the page goes first: the new copy's own teardown
+    // does not know the earlier copy's style host. The selection stays, for the new copy to hold.
+    await chrome.scripting.executeScript({ target, func: removeInjectedBirdbrainUi, args: [true] })
+    await chrome.scripting.executeScript({ target, files: ['content.js'] })
+  })().finally(() => contentScriptStarts.delete(tabId))
+  contentScriptStarts.set(tabId, start)
+  return start
+}
+
+/**
+ * Sends a message to a tab's content script, and starts the script first where the page has none.
+ * `stillWanted` is asked again after a start, because a capture can open meanwhile; the message is
+ * then not sent, and the answer is false.
+ */
+async function sendStartingScript(
+  tabId: number,
+  message: Record<string, unknown>,
+  stillWanted: () => boolean = () => true
+): Promise<{ sent: boolean; response?: unknown }> {
+  const starting = contentScriptStarts.get(tabId)
+  if (!starting) {
+    try {
+      return { sent: true, response: await chrome.tabs.sendMessage(tabId, message) }
+    } catch (err) {
+      if (!NO_RECEIVER.test(String(err))) throw err
+    }
+  }
+  await startContentScript(tabId)
+  if (!stillWanted()) return { sent: false }
+  return { sent: true, response: await chrome.tabs.sendMessage(tabId, message) }
+}
+
+/** False when a capture began to collect frames first, and the toast was not shown. */
+async function deliverToast(tabId: number, message: Record<string, unknown>): Promise<boolean> {
+  const { sent } = await sendStartingScript(
+    tabId,
+    message,
+    () => !captureSuppression.isCollectingFrames(tabId)
+  )
+  return sent
+}
+
+async function deliverOutcomeToast(tabId: number, message: Record<string, unknown>): Promise<void> {
+  let shown: boolean
+  try {
+    shown = await deliverToast(tabId, message)
+  } catch {
+    showOutcomeOnIcon(tabId, message)
+    return
+  }
+  if (shown) clearIconOutcome(tabId)
+  // One held since this one was sent is newer, and stays.
+  else if (!heldToastByTab.has(tabId)) heldToastByTab.set(tabId, message)
+}
+
+// Where a page cannot show how a capture ended, the toolbar icon does, for that tab alone: a badge,
+// and the text as its tooltip. Chrome drops both when the tab goes to another page.
+function showOutcomeOnIcon(tabId: number, message: Record<string, unknown>): void {
+  const card = message.card as CaptureCardDetails | undefined
+  const title = [card && `Captured to ${card.caseName}`, message.message].filter(Boolean).join('. ')
+  const succeeded = message.status === 'success'
+  // Each rejects when the tab has closed, and then there is no icon to show it on.
+  void Promise.all([
+    chrome.action.setBadgeText({ tabId, text: succeeded ? '✓' : '!' }),
+    chrome.action.setBadgeBackgroundColor({ tabId, color: succeeded ? '#22c55e' : '#f59e0b' }),
+    chrome.action.setTitle({ tabId, title })
+  ]).catch(() => {})
+}
+
+function clearIconOutcome(tabId: number): void {
+  void Promise.all([
+    chrome.action.setBadgeText({ tabId }),
+    chrome.action.setTitle({ tabId, title: chrome.runtime.getManifest().name })
+  ]).catch(() => {})
 }
 
 async function prepareTabForCapture(tabId: number): Promise<void> {
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { type: 'PREPARE_FOR_CAPTURE' })
+    const { response } = (await sendStartingScript(tabId, { type: 'PREPARE_FOR_CAPTURE' })) as {
+      response?: { ok?: boolean; failures?: string[] }
+    }
     if (response?.ok === true) return
     console.warn('[Birdbrain] In-page suppression incomplete:', response?.failures)
-  } catch {
-    // An extension reload can orphan an old content script: its DOM remains but
-    // the new service worker cannot message it.
+  } catch (err) {
+    console.warn('[Birdbrain] No content script to prepare the page:', String(err))
   }
   // Reached when the content script is unreachable or could not clear its own
   // UI. Execute the cleanup from the current extension before collecting

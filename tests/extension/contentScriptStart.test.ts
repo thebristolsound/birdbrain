@@ -67,7 +67,7 @@ const UPLOAD_RESULT: CaptureUploadResult = {
   hash: 'deadbeef',
   status: 'ok',
   source: 'manual',
-  screenshotStatus: 'stored'
+  screenshotStatus: 'saved'
 }
 
 async function flush(): Promise<void> {
@@ -93,7 +93,7 @@ beforeAll(async () => {
   vi.mocked(createSelector).mockRejectedValue({ status: 404, detail: 'gone' })
 
   const listenable = { addListener: () => {} }
-  const setOnIcon = (details: { tabId?: number }): Promise<void> => {
+  const setOnIcon = (details: { tabId?: number; text?: string }): Promise<void> => {
     if (details.tabId === TAB.id) icon = { ...icon, ...details }
     return Promise.resolve()
   }
@@ -145,7 +145,7 @@ beforeAll(async () => {
     action: {
       setIcon: () => Promise.resolve(),
       setBadgeText: ({ tabId, text }: { tabId?: number; text?: string }) =>
-        setOnIcon({ tabId, ...{ text } }),
+        setOnIcon({ tabId, text }),
       setBadgeBackgroundColor: setOnIcon,
       setTitle: setOnIcon
     },
@@ -185,5 +185,119 @@ describe('a page with its content script', () => {
       'UPDATE_CAPTURE_TOAST'
     ])
     expect(await storedScreenshot()).toBe('full-page')
+  })
+})
+
+describe('a page with no content script (#2890)', () => {
+  beforeEach(() => {
+    page.hasScript = false
+  })
+
+  it('gets the script once, and three captures in a row each show both toasts', async () => {
+    for (let i = 0; i < 3; i++) await captureFromMenu()
+
+    expect(starts()).toBe(1)
+    expect(toasts.map((toast) => `${toast.type} ${toast.status ?? ''}`)).toEqual(
+      Array(3).fill(['SHOW_CAPTURE_TOAST ', 'UPDATE_CAPTURE_TOAST success']).flat()
+    )
+  })
+
+  it('is cleared of an earlier copy, gets the script, and only then is archived', async () => {
+    await captureFromMenu()
+
+    expect(events.slice(0, 5)).toEqual([
+      'strip, selection kept',
+      'run content.js',
+      'PREPARE_FOR_CAPTURE',
+      'archive',
+      'CAPTURE_FULL_PAGE'
+    ])
+  })
+
+  it('is stored with a full-page screenshot, not the visible area', async () => {
+    await captureFromMenu()
+
+    expect(await storedScreenshot()).toBe('full-page')
+  })
+
+  it('shows why a click captured nothing', async () => {
+    vi.mocked(getStatus).mockResolvedValue({ ...STATUS, activeCase: null })
+    await captureFromMenu()
+
+    expect(sendMhtmlCapture).not.toHaveBeenCalled()
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Not captured — no case is active in Birdbrain'
+    ])
+  })
+
+  it('shows toasts in the order they were sent while the script starts', async () => {
+    let finishStart = (): void => {}
+    page.holdStart = new Promise((resolve) => (finishStart = resolve))
+    const selector = menuListener!(
+      { menuItemId: 'birdbrain-create-selector', selectionText: 'Marisol' },
+      TAB
+    )
+    await flush()
+    finishStart()
+    await selector
+    await flush()
+
+    expect(starts()).toBe(1)
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Creating selector...',
+      'Creating selector...',
+      'Case not found'
+    ])
+  })
+
+  it('holds a refusal whose script start a capture overtook, out of that capture', async () => {
+    let finishStart = (): void => {}
+    page.holdStart = new Promise((resolve) => (finishStart = resolve))
+    vi.mocked(getStatus).mockResolvedValueOnce({ ...STATUS, activeCase: null })
+    await captureFromMenu()
+    await captureFromMenu()
+    finishStart()
+    await flush()
+
+    expect(starts()).toBe(1)
+    const refusal = events.indexOf('UPDATE_CAPTURE_TOAST')
+    expect(events.indexOf('CAPTURE_FULL_PAGE')).toBeGreaterThan(-1)
+    expect(refusal).toBeGreaterThan(events.indexOf('CAPTURE_FULL_PAGE'))
+    expect(toasts.filter((toast) => toast.status === 'error')).toHaveLength(1)
+    expect(toasts.at(-1)?.status).toBe('success')
+  })
+})
+
+describe('a page that takes no content script (#2890)', () => {
+  beforeEach(() => {
+    Object.assign(page, { hasScript: false, takesScript: false })
+  })
+
+  it('is still captured, and the toolbar icon names the case and the smaller screenshot', async () => {
+    await captureFromMenu()
+
+    expect(await storedScreenshot()).toBe('visible')
+    expect(events).toContain('strip')
+    expect(icon).toMatchObject({
+      text: '!',
+      title:
+        'Captured to Case A. Captured (full-page screenshot failed; visible part of the page only)'
+    })
+  })
+
+  it('has a failure named on the toolbar icon', async () => {
+    vi.mocked(sendMhtmlCapture).mockRejectedValueOnce({ status: 404, detail: 'gone' })
+    await captureFromMenu()
+
+    expect(icon).toMatchObject({ text: '!', title: 'Case not found' })
+  })
+
+  it('loses the icon message once a page there shows its own', async () => {
+    await captureFromMenu()
+    page.takesScript = true
+    await captureFromMenu()
+
+    expect(toasts.at(-1)?.status).toBe('success')
+    expect(icon).toMatchObject({ text: undefined, title: 'Birdbrain Capture' })
   })
 })

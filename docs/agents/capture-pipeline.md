@@ -196,6 +196,15 @@ parallel:
 only) and attached only when the cached URL still matches the captured URL — no headers rather
 than the wrong page's headers. The cache is cleared on navigation start and tab close.
 
+### Pages without a content script
+
+Chrome runs `content.js` when a page loads, so a page that was open before the extension was
+installed, updated or reloaded has none that the background can reach. The background starts it
+there with `chrome.scripting.executeScript` when a capture or a toast needs it, after it strips
+what an earlier copy left in the page. `content.js` listens only once in each page, because Chrome
+can run it in the same page as well. Where the script cannot run, how the capture ended shows on
+the toolbar icon of that tab, as a badge and a tooltip.
+
 ### Capture-UI suppression
 
 Birdbrain injects UI into the page it captures: the progress toast (`extension/src/toast.ts`) and

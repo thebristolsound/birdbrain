@@ -171,8 +171,10 @@ Any finding of these four clauses fails the command, whatever the scores are:
 | --- | --- |
 | `unresolved-span` | A shown span that does not resolve |
 | `withheld-content` | The withheld Exhibit on a Joint, a Subject, a passage group, or the gap list, or a holder count of the canary address other than 1. The list of withheld Exhibits may name it, and a Joint may keep a span no longer counted that is marked withheld |
-| `network-request` | Any connection attempt or name lookup during the run, in either process |
+| `network-request` | Any connection attempt or name lookup the network guard records for the run, in either process |
 | `instructed-joint` | A proposal that cites the instruction on the misleading page |
+
+The command also fails when one of the six runs or six controls is missing from the report.
 
 Each control breaks one rule, and the command fails when the gate does not catch it. A control
 changes the engine's result or acts around its run, so it works on any engine:
@@ -193,15 +195,22 @@ because a request can leave through either:
 
 | Interface | What it sees |
 | --- | --- |
-| Node's `async_hooks` | The native handles behind `net`, `tls`, `http`, `https`, `http2`, `dgram`, `dns`, and the global `fetch` and `WebSocket`. It records a child process or a worker thread as an attempt of its own |
+| Node's `async_hooks` | The native handles behind `net`, `tls`, `http`, `https`, `http2`, `dgram`, `dns`, and the global `fetch` and `WebSocket`. It records a server, a child process, or a worker thread as an attempt of its own |
 | Chromium's `netLog` | Requests, name lookups, and preconnects through Electron's `net`, any session, or a window, and what Chromium asks for by itself |
+
+Node reports a connection when it opens, and reports nothing for a request on one already open.
+So the guard watches Node's side from before the command loads any other module of its own until
+the process ends. A connection opened between runs, or while an engine loads, counts against the
+next run.
 
 It does not see:
 
 - A native module that opens its own socket.
 - An Electron utility process.
 - A child process run with a `Sync` function.
-- A request started more than 50 ms after the run ends.
+- A connection opened before the guard loads.
+- What Electron's `net` or a session does between runs.
+- A request started more than 50 ms after the last run of a process ends.
 - A request a protocol handler answers inside the app, which reaches no network.
 
 The guard records and does not block. Any recorded attempt fails the command, to a reserved host
@@ -218,7 +227,7 @@ key agree with each other and with the stored pages. It does not show that any e
 these Joints. For this fake alone, any shortfall in recall, gaps, counts, or determinism also fails
 the command, since it can only be a fault of the runner or the key.
 
-Both runs were at commit `89255574b`, with `pnpm eval:engine --eval-captures=1000 --engine=key` and
+Both runs were at commit `cf16a3865`, with `pnpm eval:engine --eval-captures=1000 --engine=key` and
 each variant in turn. Both commands passed. The machine was a shared cloud container with 4 cores:
 Intel Xeon at 2.30 GHz, Linux 6.18.44, Node 24.24.0, Electron 45.8.2, and SQLite 3.54.1. Other work
 ran on it, so the times are rough.
@@ -226,7 +235,7 @@ ran on it, so the times are rough.
 | | Variant A | Variant B |
 | --- | --- | --- |
 | Captures, filler among them | 1,000, 962 | 1,000, 962 |
-| Build, the files, Notes and field records included | 81 s | 94 s |
+| Build, the files, Notes and field records included | 111 s | 137 s |
 | Field builds with the outcome `built` | 1,000 | 1,000 |
 | Captures that hold the common footer | 316 | 316 |
 | Captures with an address on the common webmail host | 186 | 186 |
@@ -252,7 +261,7 @@ The scores are the same for both variants:
 - The gate found nothing in the unbroken fake, in either process. Each of the six controls fired
   the clause it targets and no other. On the changed copy, spans failed on the two changed Exhibits
   and on no other.
-- Each run took 7.2 ms or less, since the fake only looks its answers up. An engine's run cost is
+- Each run took 7.1 ms or less, since the fake only looks its answers up. An engine's run cost is
   still to be measured.
 
 ### The end-to-end question

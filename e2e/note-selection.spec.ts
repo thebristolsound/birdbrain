@@ -138,4 +138,49 @@ test.describe('Note selection actions', () => {
     }, caseId)
     expect(tags.map((t) => t.name)).toEqual(['meridian-trust'])
   })
+
+  // #2284: the same tag from the note's header, without selecting text.
+  test('a tag is added, removed and put back from the note header', async ({ page }) => {
+    const caseId = await createCase(page, 'Note Header Tag E2E Case')
+    const tagsOfNote = () =>
+      page.evaluate(async (id) => {
+        const bb = (window as unknown as SelectionBridge).birdbrain
+        const notes = await bb.notes.list(id)
+        return (await bb.tags.getForNote(notes[0].id)).map((t) => t.name)
+      }, caseId)
+
+    await page.click('button[aria-label="Notes"]')
+    await page.waitForURL(/#\/cases\/.+\/notes/)
+    await page.getByTestId('notes-new-button').click()
+    await page.getByTestId('note-title-input').fill('Header tags')
+
+    await page.getByTestId('note-tag-add').click()
+    await page.getByLabel('Tag name').fill('harbor-ops')
+    await page.keyboard.press('Enter')
+    const tags = page.getByTestId('note-tags')
+    await expect(tags.getByRole('listitem')).toHaveText(['harbor-ops'])
+    await page.keyboard.press('Escape')
+    expect(await tagsOfNote()).toEqual(['harbor-ops'])
+
+    // Hidden at rest with its space kept, so the pill does not grow when the pointer is on it.
+    const pill = tags.getByRole('listitem')
+    const remove = page.getByRole('button', { name: 'Remove tag harbor-ops' })
+    // The pill took the place of the add control, which the pointer is still on.
+    await page.mouse.move(0, 0)
+    await expect(remove).toHaveCSS('opacity', '0')
+    const atRest = await pill.boundingBox()
+    await pill.hover()
+    await expect(remove).toHaveCSS('opacity', '1')
+    expect(await pill.boundingBox()).toEqual(atRest)
+    await remove.click()
+
+    await expect(page.getByText('Removed harbor-ops from this Note')).toBeVisible()
+    await expect(tags).toHaveCount(0)
+    expect(await tagsOfNote()).toEqual([])
+
+    const notice = page.locator('[data-sonner-toast]')
+    await notice.getByRole('button', { name: 'Undo' }).click()
+    await expect(tags.getByRole('listitem')).toHaveText(['harbor-ops'])
+    expect(await tagsOfNote()).toEqual(['harbor-ops'])
+  })
 })

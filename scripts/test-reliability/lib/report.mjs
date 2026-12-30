@@ -1,6 +1,7 @@
 // The probe's output: a Markdown summary (terminal and the CI job summary), GitHub workflow
 // annotations on the lines a finding names, and JSON.
 
+import { PLACEHOLDER, mutationCommand } from './gaps.mjs'
 import { describeMutant } from './mutants.mjs'
 
 export const READING_GUIDE =
@@ -101,13 +102,57 @@ const mutationSection = (mutation) => {
   return lines
 }
 
-export const renderMarkdown = ({ commit, base, revert, mutation, e2e }) => {
+// First under the title: the counts line below reads like a result whether or not a mutant ran
+// on the file whose tests matter most.
+const gapsSection = (gaps) => {
+  if (!gaps || gaps.length === 0) return []
+  const missed = gaps.filter(({ sites }) => sites > 0)
+  const noSite = gaps.filter(({ sites }) => sites === 0)
+  const lines = ['### Evidence-affecting files not fully probed', '']
+  if (missed.length > 0) {
+    lines.push(
+      'No mutant ran on some changed lines of these `blocking`-tier files, so this report does ' +
+        'not show that a test pins them.',
+      '',
+      '| File | Mutation sites | Probed |',
+      '| --- | --- | --- |',
+      ...missed.map(({ path, sites, ran }) => `| \`${path}\` | ${sites} | ${ran} |`),
+      '',
+      'To test those lines, run:',
+      '',
+      '```bash',
+      ...missed.map(mutationCommand),
+      '```',
+      '',
+      'The tests named are the ones this branch adds or edits. A survivor can still be caught by ' +
+        'a test the command leaves out.'
+    )
+    if (missed.some(({ tests }) => tests.length === 0)) {
+      lines.push(
+        '',
+        `Replace \`${PLACEHOLDER}\` with the tests that pin the file: this branch touches none ` +
+          'that import it.'
+      )
+    }
+  }
+  if (noSite.length > 0) {
+    if (missed.length > 0) lines.push('')
+    lines.push(
+      'The probe has no edit for any changed line of: ' +
+        `${noSite.map(({ path }) => `\`${path}\``).join(', ')}.`
+    )
+  }
+  return [...lines, '']
+}
+
+export const renderMarkdown = ({ commit, base, revert, mutation, gaps, e2e }) => {
   const lines = [
     '## Test reliability probe',
     '',
     `Commit \`${commit}\`, merge base \`${base}\`. Advisory: this does not block a merge. ` +
       `[How to read it](${READING_GUIDE}).`,
     '',
+    ...gapsSection(gaps),
     ...revertSection(revert),
     '',
     ...mutationSection(mutation)

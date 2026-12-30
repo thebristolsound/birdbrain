@@ -193,5 +193,11 @@ export const mutationProbe = async ({
     }
     files.push({ path, outcome: 'probed', tests })
   }
-  return { candidates: candidates.length, selected: selected.length, results, files }
+  return {
+    candidates: candidates.length,
+    selected: selected.length,
+    results,
+    files,
+    sites: candidates.map(({ path, line, start, operator }) => ({ path, line, start, operator }))
+  }
 }

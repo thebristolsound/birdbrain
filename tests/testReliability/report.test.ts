@@ -163,6 +163,49 @@ describe('renderMarkdown', () => {
   })
 })
 
+describe('renderMarkdown for evidence-affecting files', () => {
+  const report = (gaps: unknown[]) =>
+    renderMarkdown({ ...header, revert: null, mutation: null, gaps })
+  const missed = {
+    path: 'src/a.ts',
+    sites: 28,
+    ran: 6,
+    ranges: [
+      [12, 20],
+      [88, 88]
+    ],
+    tests: ['tests/a.test.ts', 'tests/b.test.ts']
+  }
+
+  it('leads with the files, how much was probed, and a command for the rest', () => {
+    const markdown = report([missed])
+    expect(markdown.indexOf('not fully probed')).toBeLessThan(markdown.indexOf('### Revert probe'))
+    expect(markdown).toContain('| `src/a.ts` | 28 | 6 |')
+    expect(markdown).toContain(
+      '```bash\npnpm test:mutation --mutate ' +
+        "'src/a.ts:12-20,src/a.ts:88-88' --tests tests/a.test.ts,tests/b.test.ts\n```"
+    )
+    expect(markdown).not.toContain('TEST_FILES')
+    expect(markdown).not.toContain('has no edit')
+  })
+
+  it('leaves a placeholder, and says so, when the branch touches no test of the file', () => {
+    const markdown = report([{ ...missed, tests: [] }])
+    expect(markdown).toContain('--tests TEST_FILES\n')
+    expect(markdown).toContain('Replace `TEST_FILES` with the tests that pin the file')
+  })
+
+  it('names a file no edit fits, without a command', () => {
+    const markdown = report([{ path: 'src/b.ts', sites: 0, ran: 0, ranges: [], tests: [] }])
+    expect(markdown).toContain('The probe has no edit for any changed line of: `src/b.ts`.')
+    expect(markdown).not.toContain('pnpm test:mutation')
+  })
+
+  it('says nothing when there is no gap', () => {
+    expect(report([])).not.toContain('Evidence-affecting')
+  })
+})
+
 describe('renderAnnotations', () => {
   it('writes one warning per finding, escaping what the workflow command syntax reserves', () => {
     expect(

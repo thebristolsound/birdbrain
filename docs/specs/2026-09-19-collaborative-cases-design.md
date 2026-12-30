@@ -321,7 +321,8 @@ is that member's, the tag becomes this copy's own: it merges into this copy's li
 or takes a new id and this copy's signature. Kept under its author with a new id, it could never
 reach another member, because only that author can sign it, and an application of it in a Shared Case
 would fail the deferred key at every session. Whoever applied the tag in the archive stays the
-author of that application.
+author of that application. When one author applied both of two joined tags to the same record and
+took one of them off, the live application stays.
 
 A Case whose chain holds an `archive-export` at any depth signs no older row at the first share.
 Before sync, a teammate collaborated by importing the Owner's archive, and an import keeps each row

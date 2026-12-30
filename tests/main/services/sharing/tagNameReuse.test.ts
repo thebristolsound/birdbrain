@@ -17,6 +17,8 @@ import {
   getTagsForNote,
   listTags,
   mergeTags,
+  removeTagFromCapture,
+  removeTagFromNote,
   updateTag
 } from '@main/services/db/tagRepo'
 import { listCaptures } from '@main/services/db/captureRepo'
@@ -118,6 +120,36 @@ describe('a tag name used again in a Shared Case', () => {
     return path
   }
 
+  // A new tag of the active installation whose id sorts on one side of another tag's. An archive
+  // lists a note's or a Capture's tags in the order of their ids.
+  function tagSorted(side: 'before' | 'after', other: Tag, name: string): Tag {
+    for (;;) {
+      const tag = createTag({ name })
+      if (tag.id < other.id === (side === 'before')) return tag
+      getDb().prepare('DELETE FROM tags WHERE id = ?').run(tag.id)
+    }
+  }
+
+  // Puts the tag on the note and the Capture and takes it off both, which leaves two deleted
+  // applications in a Shared Case.
+  function putOnAndTakeOff(tagId: string, noteId: string, captureId: string): void {
+    addTagToNote({ noteId, tagId })
+    addTagToCapture({ captureId, tagId })
+    removeTagFromNote({ noteId, tagId })
+    removeTagFromCapture({ captureId, tagId })
+  }
+
+  // The live tags on the imported note and on the imported Capture.
+  async function importedTags(path: string): Promise<{ note: string[]; capture: string[] }> {
+    const { newCaseId } = await importCaseArchive(path)
+    const [note] = listNotes(newCaseId)
+    const [capture] = listCaptures(newCaseId)
+    return {
+      note: names(getTagsForNote(note.id)),
+      capture: names(getTagsForCapture(capture.id))
+    }
+  }
+
   describe('between two members', () => {
     beforeEach(shareBothCases)
 
@@ -213,17 +245,6 @@ describe('a tag name used again in a Shared Case', () => {
   })
 
   describe('through a Case Archive', () => {
-    // The live tags on the imported note and on the imported Capture.
-    async function importedTags(path: string): Promise<{ note: string[]; capture: string[] }> {
-      const { newCaseId } = await importCaseArchive(path)
-      const [note] = listNotes(newCaseId)
-      const [capture] = listCaptures(newCaseId)
-      return {
-        note: names(getTagsForNote(note.id)),
-        capture: names(getTagsForCapture(capture.id))
-      }
-    }
-
     const deletedTagIds = (): string[] =>
       (
         getDb()
@@ -293,6 +314,23 @@ describe('a tag name used again in a Shared Case', () => {
       expect(await importedTags(archive)).toEqual({ note: ['EVIDENCE'], capture: ['EVIDENCE'] })
       expect(listTags().map(({ id }) => id)).toEqual([held.id])
     })
+
+    // The two spellings become one tag, so the two applications of each record become one too.
+    it.each(['before', 'after'] as const)(
+      'keeps the live one of two spellings when the one taken off sorts %s it',
+      async (side) => {
+        const kept = createTag({ name: 'Evidence' })
+        const caseId = await taggedCase(kept.id)
+        const takenOff = tagSorted(side, kept, 'evidence')
+        putOnAndTakeOff(takenOff.id, listNotes(caseId)[0].id, listCaptures(caseId)[0].id)
+        const archive = await exported(caseId)
+
+        await activate(member)
+        const held = createTag({ name: 'EVIDENCE' })
+        expect(await importedTags(archive)).toEqual({ note: ['EVIDENCE'], capture: ['EVIDENCE'] })
+        expect(listTags().map(({ id }) => id)).toEqual([held.id])
+      }
+    )
   })
 
   describe('through a Case Archive and then a sync', () => {
@@ -448,6 +486,30 @@ describe('a tag name used again in a Shared Case', () => {
         [expect.objectContaining({ id, own: true, others: [expect.anything()] })]
       ])
     })
+
+    // Here the joined tag also brings the member's deleted applications, on the records that carry
+    // the member's own tag.
+    it.each(['before', 'after'] as const)(
+      "keeps the member's own tag where another member's, taken off and joined to it, sorts %s it",
+      async (side) => {
+        const { tag } = await memberBackup()
+        const [{ id: noteId }] = listNotes(CASE_ID)
+        const { captureId } = await addCapture(CASE_ID, member, 1)
+        putOnAndTakeOff(tag.id, noteId, captureId)
+        const own = tagSorted(side === 'before' ? 'after' : 'before', tag, 'Evidence')
+        addTagToNote({ noteId, tagId: own.id })
+        addTagToCapture({ captureId, tagId: own.id })
+        const backup = await exported(CASE_ID)
+        await ownerChanges(() => deleteTag(tag.id))
+
+        const { newCaseId } = await importCaseArchive(backup)
+        const [capture] = listCaptures(newCaseId)
+        expect(getTagsForCapture(capture.id).map(({ id }) => id)).toEqual([own.id])
+        expect(Object.values(getNoteTagsForCase(newCaseId))).toEqual([
+          [expect.objectContaining({ id: own.id, own: true, others: [expect.anything()] })]
+        ])
+      }
+    )
 
     // A member's backup names the Owner as the author of a tag the Owner holds as its own.
     it("finds the author's own tag in a backup another member made", async () => {

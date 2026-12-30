@@ -644,6 +644,14 @@ export function importTagRows(rows: Record<string, unknown>[]): void {
   }
 }
 
+// The import can map two archived tags to one, and then two applications of one
+// author on one record share a key. INSERT OR IGNORE keeps the first of them, so
+// the live ones come first: a deleted one must not take a tag off the record.
+function liveRowsFirst(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const isDeleted = (row: Record<string, unknown>): boolean => (row.deleted_at ?? null) !== null
+  return [...rows.filter((row) => !isDeleted(row)), ...rows.filter(isDeleted)]
+}
+
 // Reads `capture_id` because that is the key every .birdbrain payload carries
 // (see collectCaptureTagsForCase); writes `exhibit_id`, which is the same id.
 // Must run AFTER importCaptureRows: each application must name an Exhibit
@@ -656,7 +664,7 @@ export function importCaptureTagRows(rows: Record<string, unknown>[], ctx: Impor
      ) VALUES (?, ?, ?, ?, ?, ?)`
   )
   const inCase = importedRowCheck('exhibits', ctx, 'An archived tag application')
-  for (const ct of rows) {
+  for (const ct of liveRowsFirst(rows)) {
     const exhibitId = ctx.mapId(ct.capture_id as string)
     assertLiveReference('exhibit_tags', { exhibit_id: exhibitId }, 'An archived tag application')
     inCase(exhibitId, 'Exhibit')
@@ -673,7 +681,7 @@ export function importNoteTagRows(rows: Record<string, unknown>[], ctx: ImportCt
      ) VALUES (?, ?, ?, ?, ?, ?)`
   )
   const inCase = importedRowCheck('notes', ctx, 'An archived tag application')
-  for (const nt of rows) {
+  for (const nt of liveRowsFirst(rows)) {
     const noteId = ctx.mapId(nt.note_id as string)
     inCase(noteId, 'Note')
     insert.run(noteId, ctx.mapTag(nt.tag_id as string), ...syncColumnValues(nt))

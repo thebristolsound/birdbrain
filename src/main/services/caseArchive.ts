@@ -1414,9 +1414,9 @@ function insertImportedRows(
   // names already seen earlier in this same archive batch (an archive can carry
   // Foo and foo — neither is persisted, so only pendingByName catches them).
   // Only a tag of the same author merges, so two members' `Evidence` tags stay
-  // two rows, as they were in the source Case. A deleted tag never merges: its
-  // deleted applications would take the place of the live ones on the same note
-  // or Capture. It keeps a row of its own. One with no author takes a new id even
+  // two rows, as they were in the source Case. A deleted tag never merges:
+  // another member's live application stays on it, and would put the live tag on
+  // that record. It keeps a row of its own. One with no author takes a new id even
   // where the archived one is free, since it reads as this installation's row
   // here: under that id it would refuse the exporter's row, should a sync bring it.
   // A live tag of another author whose id is taken becomes this installation's

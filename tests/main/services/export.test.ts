@@ -3526,7 +3526,7 @@ describe('export', () => {
         .toString('utf-8')
         .match(/<h2>Operator statement<\/h2>([\s\S]*?)<\/section>/)!
       const [statement, operator, ...rest] = [...section.matchAll(/<p>([\s\S]*?)<\/p>/g)].map(
-        ([, paragraph]) => folded(paragraph.replace(/<[^>]+>/g, ''))
+        ([, paragraph]) => folded(paragraph.replace(/<\/?strong>/g, ''))
       )
       expect(rest).toEqual([])
       return { statement, operator }

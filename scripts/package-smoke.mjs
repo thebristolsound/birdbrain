@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global window */
+/* global AbortSignal, window */
 // Launch smoke for the artifact electron-builder just wrote under dist/.
 //
 // The pre-ship gate (docs/agents/pre-ship-validation.md, section 3)
@@ -54,6 +54,7 @@ import { tmpdir } from 'node:os'
 import { _electron } from '@playwright/test'
 import { build as bundle } from 'esbuild'
 import { prepareProfile } from './dev-seed/profile.mjs'
+import { startBudget } from './package-smoke-budget.mjs'
 import { checkCaptureRecord, unpackPackage } from './package-smoke-manifest.mjs'
 
 // CAPTURE_SERVER_PORT in src/shared/constants.ts; this script cannot import TypeScript.
@@ -61,8 +62,13 @@ const PORT = 19845
 const STATUS_URL = `http://127.0.0.1:${PORT}/api/status`
 const BUDGET_MS = 90_000
 const POLL_MS = 500
+const ANSWER_MS = 10_000
 // From the window opening to the verifier's answer.
 const CAPTURE_BUDGET_MS = 90_000
+// The workflows stop this script's step after 5 minutes, and then nothing here prints a reason or
+// clears up. So every wait below also ends with this budget, which leaves 30 s for both.
+const TOTAL_BUDGET_MS = 270_000
+const timeLeft = startBudget(TOTAL_BUDGET_MS)
 
 // The app reads the address's text, so a dotted name outside the private suffixes passes its
 // check (src/shared/localAddress.ts). `.test` is reserved (RFC 6761): no public name server
@@ -91,8 +97,12 @@ function clearScratch() {
 }
 
 function fail(message) {
-  clearScratch()
   console.error(`package-smoke: ${message}`)
+  if (timeLeft() === 1) {
+    console.error(`package-smoke: the whole test used up its ${TOTAL_BUDGET_MS}ms`)
+  }
+  // Last: it can throw, and the reason has to be out by then.
+  clearScratch()
   process.exit(1)
 }
 
@@ -105,13 +115,14 @@ function findArtifact(pattern) {
   return join(dist, hit)
 }
 
+// `false` means that something holds the port and does not answer, which is not a free port.
 async function statusAnswers() {
   try {
-    const res = await fetch(STATUS_URL)
+    const res = await fetch(STATUS_URL, { signal: AbortSignal.timeout(timeLeft(ANSWER_MS)) })
     if (!res.ok) return null
     return await res.json()
-  } catch {
-    return null
+  } catch (err) {
+    return err.name === 'TimeoutError' ? false : null
   }
 }
 
@@ -131,7 +142,8 @@ function prepareLaunch() {
   if (process.platform === 'win32') {
     const installer = findArtifact(new RegExp(`^${escapeRegExp(productName)}-Setup-${v}\\.exe$`))
     console.log(`package-smoke: silent install ${installer}`)
-    const install = spawnSync(installer, ['/S'], { stdio: 'inherit' })
+    const install = spawnSync(installer, ['/S'], { stdio: 'inherit', timeout: timeLeft() })
+    if (install.error) fail(`the installer did not finish: ${install.error.message}`)
     if (install.status !== 0) fail(`installer exited ${install.status}`)
     // A one-click NSIS build launches the app when it finishes, silent or not
     // (runAfterFinish defaults to true). That instance would own the port and
@@ -180,6 +192,7 @@ async function stop(child) {
 async function launchOnce(command, args, userData, label, appTmp) {
   const output = []
   const started = Date.now()
+  const budget = timeLeft(BUDGET_MS)
   console.log(`package-smoke: ${label} launch ${command} ${args.join(' ')}`)
   const child = spawn(command, [...args, `--user-data-dir=${userData}`], {
     env: { ...process.env, BIRDBRAIN_USER_DATA: userData, ...(appTmp ? { TMPDIR: appTmp } : {}) },
@@ -196,7 +209,7 @@ async function launchOnce(command, args, userData, label, appTmp) {
   })
 
   let status = null
-  while (Date.now() - started < BUDGET_MS) {
+  while (Date.now() - started < budget) {
     if (exited) break
     status = await statusAnswers()
     if (status) break
@@ -212,12 +225,15 @@ async function launchOnce(command, args, userData, label, appTmp) {
         .filter((n) => n.startsWith('appimage_extracted_'))
         .map((n) => join(appTmp, n))
     : []
+  // Read here: after stop() every launch has exited.
+  const exitedEarly = exited
   await stop(child)
   return {
     label,
+    budget,
     status,
     output,
-    exited,
+    exited: exitedEarly,
     elapsed,
     dbExists,
     extensionCopied,
@@ -227,7 +243,8 @@ async function launchOnce(command, args, userData, label, appTmp) {
 }
 
 function assertLaunchPassed(run, userData) {
-  const { label, status, output, exited, elapsed, dbExists, extensionCopied, stampExists } = run
+  const { label, budget, status, output, exited, elapsed, dbExists, extensionCopied, stampExists } =
+    run
   if (status && dbExists && extensionCopied && stampExists) return
   console.error(`--- app output (${label} launch, tail) ---`)
   console.error(output.join('').split('\n').slice(-40).join('\n'))
@@ -236,7 +253,7 @@ function assertLaunchPassed(run, userData) {
       `${label} launch: app exited early (code ${exited.code}, signal ${exited.signal}) after ${elapsed}ms`
     )
   }
-  if (!status) fail(`${label} launch: no answer from ${STATUS_URL} within ${BUDGET_MS}ms`)
+  if (!status) fail(`${label} launch: no answer from ${STATUS_URL} within ${budget}ms`)
   if (!dbExists) {
     fail(`${label} launch: server answered but ${join(userData, 'birdbrain.db')} was never created`)
   }
@@ -274,12 +291,12 @@ function assertRanFromDifferentDirectories(first, second) {
 // The port the previous launch held is released by the OS asynchronously, and a
 // launch that bound nothing would otherwise be "proved" by that instance's own answer.
 async function waitForPortFree() {
-  const deadline = Date.now() + 15_000
+  const deadline = Date.now() + timeLeft(15_000)
   while (Date.now() < deadline) {
-    if (!(await statusAnswers())) return
+    if ((await statusAnswers()) === null) return
     await new Promise((r) => setTimeout(r, POLL_MS))
   }
-  fail(`${STATUS_URL} still answers after the previous launch was stopped`)
+  fail(`${STATUS_URL} is still held after the previous launch was stopped`)
 }
 
 async function servePage() {
@@ -370,7 +387,7 @@ async function verifyPackage(packagePath, dir, captureId) {
   unpackPackage(packagePath, unpacked)
   const { status, stdout, stderr } = spawnSync(process.execPath, [verifier, unpacked], {
     encoding: 'utf8',
-    timeout: 30_000
+    timeout: timeLeft(30_000)
   })
   if (status !== 0 || !stdout.includes('RESULT: PASS') || !stdout.includes(captureId)) {
     throw new Error(`the verifier did not pass the package (exit ${status}):\n${stdout}${stderr}`)
@@ -395,6 +412,11 @@ async function proveCapture(app, page, { url, requests }, userData) {
 async function captureOnce(command, args, userData, appTmp) {
   const started = Date.now()
   const served = await servePage()
+  // A launch that Playwright gives up on rejects, and so do promises of its own that nothing
+  // handles, which would end this script before it stops the app and clears up.
+  process.on('unhandledRejection', (err) => {
+    console.error(`package-smoke: Playwright also reported: ${String(err).split('\n')[0]}`)
+  })
   console.log(`package-smoke: capture launch ${command}, serving ${served.url}`)
   const app = await _electron
     .launch({
@@ -409,21 +431,23 @@ async function captureOnce(command, args, userData, appTmp) {
         BIRDBRAIN_USER_DATA: userData,
         ...(appTmp ? { TMPDIR: appTmp, APPIMAGE_EXTRACT_AND_RUN: '1' } : {})
       },
-      timeout: BUDGET_MS
+      timeout: timeLeft(BUDGET_MS)
     })
-    // Its message carries everything the app printed.
-    .catch((err) => Promise.reject(new Error(`capture launch: ${tail(err.message)}`)))
+    .catch(async (err) => {
+      // Playwright is still killing the app at this point.
+      await new Promise((r) => setTimeout(r, 3000))
+      // Its message carries everything the app printed.
+      throw new Error(`capture launch: ${tail(err.message)}`)
+    })
   const child = app.process()
   const output = []
   for (const stream of [child.stdout, child.stderr]) {
     stream.on('data', (chunk) => output.push(chunk.toString()))
   }
+  const budget = timeLeft(CAPTURE_BUDGET_MS)
   let timer
   const deadline = new Promise((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`not finished within ${CAPTURE_BUDGET_MS}ms`)),
-      CAPTURE_BUDGET_MS
-    )
+    timer = setTimeout(() => reject(new Error(`not finished within ${budget}ms`)), budget)
   })
   try {
     const page = await Promise.race([app.firstWindow(), deadline])
@@ -441,8 +465,8 @@ async function captureOnce(command, args, userData, appTmp) {
 }
 
 async function main() {
-  if (await statusAnswers()) {
-    fail(`something already answers on ${STATUS_URL}; the probe would prove nothing`)
+  if ((await statusAnswers()) !== null) {
+    fail(`something already holds ${STATUS_URL}; the probe would prove nothing`)
   }
 
   const { command, args } = prepareLaunch()

@@ -837,13 +837,14 @@ describe('ipcHandlers — captures', () => {
 
       expectOk(await invoke(IPC_CHANNELS.CAPTURES_DOWNLOAD_PDF, cap.id))
 
-      const [capture, , trustedTime] = renderCapturePdf.mock.calls.at(-1) as [
+      const [capture, , trustedTime, personaLabel] = renderCapturePdf.mock.calls.at(-1) as [
         Capture,
         string,
-        TrustedTimeResult
+        TrustedTimeResult,
+        string | null
       ]
       expect(capture.trustedTimeStatus).toBe(mirror)
-      return { id: cap.id, rows: buildPdfMetadataRows(capture, trustedTime) }
+      return { id: cap.id, rows: buildPdfMetadataRows(capture, trustedTime, personaLabel) }
     }
 
     // Appends a timestamp entry for CONTENT_HASH, so the manifest answers
@@ -886,6 +887,40 @@ describe('ipcHandlers — captures', () => {
       expect(trustedTimeRow(rows)).toContain('RFC 3161 token retained')
       expect(trustedTimeRow(rows)).toContain('tsa.example.net')
       expect(trustedTimeRow(rows)).toContain('2026-04-05T12:00:04.000Z')
+    })
+
+    // #543: a missing chain holds no token and no Persona. One that is there and cannot be read,
+    // here a directory at its path, stops the export with a plain message.
+    it('writes the PDF for a case with no chain file', async () => {
+      rmSync(join(storage.getStorageRoot(), caseId, 'manifest.jsonl'))
+
+      const { rows } = await exportPdfCover('none')
+
+      expect(trustedTimeRow(rows)).toBe(
+        'Local clock only: no RFC 3161 token is retained for this capture'
+      )
+      expect(rows.map(([label]) => label)).not.toContain('Persona')
+    })
+
+    it("writes no PDF and says why when this installation's own chain cannot be read", async () => {
+      const chain = join(storage.getStorageRoot(), caseId, 'manifest.jsonl')
+      rmSync(chain)
+      mkdirSync(chain)
+      const cap = seedCapture({ format: 'mhtml', hash: CONTENT_HASH })
+      writeFileSync(defaultCaptureStore.artifactPaths(caseId, cap.id, 'mhtml').abs, 'mhtml-bytes')
+      const filePath = join(userDataPath, 'unreadable.pdf')
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+      renderCapturePdf.mockClear()
+
+      expect(await invoke(IPC_CHANNELS.CAPTURES_DOWNLOAD_PDF, cap.id)).toEqual({
+        ok: false,
+        code: 'PDF_PERSONA_UNREADABLE',
+        error:
+          "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
+          'tell whether this Capture was taken under a Persona.'
+      })
+      expect(renderCapturePdf).not.toHaveBeenCalled()
+      expect(existsSync(filePath)).toBe(false)
     })
 
     // #520: the other half of the constraint. Reading the axis from the manifest

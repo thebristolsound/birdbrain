@@ -61,16 +61,17 @@ export class CaptureAbandoned extends Error {
   }
 }
 
-// A tab behind another in its window (`document.visibilityState` is `hidden`). The full-page
-// screenshot of such a tab may not answer: on Chromium 154 in the probe (P2), and on Chrome for
-// Testing 149 in this step's suite. So a clicked Capture that starts on a hidden tab brings the tab
-// to the front first, once (maintainer's ruling of 2026-12-04, #1832), and is refused before anything
-// is taken when the tab stays hidden. A passive Capture brings no tab forward, so one of a hidden tab
-// is refused at once. A tab hidden by the cut is refused when its screenshot does not answer in time.
+// A tab its page reports as hidden (`document.visibilityState`): one behind another in its window,
+// or one in a minimized window. The full-page screenshot of a tab behind another may not answer: on
+// Chromium 154 in the probe (P2), and on Chrome for Testing 149 in this step's suite. So a clicked
+// Capture that starts on a hidden tab brings the tab to the front first, once (maintainer's ruling of
+// 2026-12-04, #1832), and is refused before anything is taken when the tab stays hidden. A passive
+// Capture brings no tab forward, so one of a hidden tab is refused at once. A tab hidden by the cut
+// is refused when its screenshot does not answer in time.
 export class TabNotInFront extends Error {
   readonly code = 'TAB_NOT_IN_FRONT'
   constructor() {
-    super('This tab is behind another in its window. Bring it to the front, then capture.')
+    super('This tab is not visible. Bring it to the front, then capture.')
     this.name = 'TabNotInFront'
   }
 }
@@ -239,10 +240,10 @@ async function recordOf(
 }
 
 /**
- * Takes one clicked or passive Capture of the tab. A clicked Capture first brings a tab behind
- * another to the front. Throws `TabNotInFront`, before anything is taken, for a tab that stays behind
- * another, or that a passive Capture finds there, and for one hidden by the cut when its screenshot is
- * not answered in time; what `atCut` throws, and `PageNotRecorded` for a passive Capture, by the cut;
+ * Takes one clicked or passive Capture of the tab. A clicked Capture first brings a hidden tab to
+ * the front. Throws `TabNotInFront`, before anything is taken, for a tab that stays hidden, or that a
+ * passive Capture finds hidden, and for one hidden by the cut when its screenshot is not answered in
+ * time; what `atCut` throws, and `PageNotRecorded` for a passive Capture, by the cut;
  * `CaptureAbandoned` when a new document committed before every artifact was taken; any other throw
  * means an artifact the Capture cannot do without (the screenshot, MHTML, the text) failed, or may be
  * wrong.

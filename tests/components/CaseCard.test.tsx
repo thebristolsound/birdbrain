@@ -89,9 +89,9 @@ describe('the Case card', () => {
     expect(screen.queryByTestId('case-shared-badge')).toBeNull()
   })
 
-  it('lets Recording outrank the badge while the role line still says the Case is shared', async () => {
+  it('lets Session running outrank the badge while the role line still says the Case is shared', async () => {
     renderCard(SHARED, members(), { isRecording: true })
-    expect(screen.getByText('Recording')).toBeTruthy()
+    expect(screen.getByText('Session running')).toBeTruthy()
     const line = await screen.findByTestId('case-role-line')
     expect(line.textContent).toBe('ARYou own · 4 members')
     expect(screen.queryByTestId('case-shared-badge')).toBeNull()

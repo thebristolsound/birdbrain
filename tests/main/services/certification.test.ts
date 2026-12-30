@@ -1585,7 +1585,10 @@ describe('certification from a literal input', () => {
       personaLabel: 'Harbor Desk'
     }
     const token: TrustedTimeResult = { trustedTime: 'none' }
-    const certify = (captures: Capture[]): string =>
+    const certify = (
+      captures: Capture[],
+      over: { holdsBackgroundPersona?: boolean } = {}
+    ): string =>
       buildCertification(
         {
           caseName: 'KAT Case',
@@ -1609,7 +1612,8 @@ describe('certification from a literal input', () => {
           entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>(
             captures.map(({ id }) => [id, 'signed'])
           ),
-          exhibitCitationByCaptureId: new Map()
+          exhibitCitationByCaptureId: new Map(),
+          ...over
         },
         '1.0.0'
       )
@@ -1654,6 +1658,47 @@ describe('certification from a literal input', () => {
         expect(html, method).not.toContain(LAUNCHED_PERSONA_SENTENCE)
         expect(html, method).toBe(certify([{ ...withoutPersona, method }]))
       }
+    })
+
+    // #543: this one is printed for what the signed entries say, which the export reads, and
+    // never for the Capture rows this document receives.
+    describe('and a background Capture', () => {
+      const background: Capture = { ...launched, id: 'cap-kat-b', method: 'background' }
+      const held = { holdsBackgroundPersona: true }
+
+      it('says it was captured with a persona session, without the label', () => {
+        const html = certify([background], held)
+        expect(html).toContain(`${TSA_SENTENCE_END} ${BACKGROUND_PERSONA_SENTENCE}</p>`)
+        expect(html).not.toContain('Harbor Desk')
+        expect(html).not.toContain('launched browser')
+      })
+
+      it('prints the sentence once, after the launched ones and before the Duplicate one', () => {
+        const passive: Capture = { ...launched, id: 'cap-kat-p', method: 'launched-passive' }
+        const duplicate: Capture = {
+          ...background,
+          id: 'cap-kat-d',
+          method: 'duplicate',
+          duplicateOfCaptureId: background.id
+        }
+        const html = certify(
+          [background, { ...background, id: 'cap-kat-c' }, launched, passive, duplicate],
+          held
+        )
+        expect(html).toContain(
+          `${TSA_SENTENCE_END} ${LAUNCHED_PERSONA_SENTENCE} ${LAUNCHED_PASSIVE_PERSONA_SENTENCE} ` +
+            `${BACKGROUND_PERSONA_SENTENCE} ${DUPLICATE_SENTENCE}</p>`
+        )
+        expect(html.split(BACKGROUND_PERSONA_SENTENCE)).toHaveLength(2)
+      })
+
+      it('omits the sentence when only the Capture row names a Persona', () => {
+        for (const over of [{}, { holdsBackgroundPersona: false }]) {
+          const html = certify([background], over)
+          expect(html).not.toContain(BACKGROUND_PERSONA_SENTENCE)
+          expect(html).toContain(`${TSA_SENTENCE_END}</p>`)
+        }
+      })
     })
 
     // #600, ruling 47: a Capture nobody clicked to take is named on this document, with a
@@ -1726,3 +1771,6 @@ const LAUNCHED_PASSIVE_PERSONA_SENTENCE =
 const LAUNCHED_PASSIVE_SENTENCE =
   'A capture whose method is launched-passive and whose manifest entry names no Persona was ' +
   'taken without a click in the launched browser.'
+
+const BACKGROUND_PERSONA_SENTENCE =
+  'A capture whose method is background and whose manifest entry names a Persona was captured with that persona session used.'

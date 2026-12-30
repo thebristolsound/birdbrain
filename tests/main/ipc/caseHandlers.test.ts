@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
+import { logger } from '@main/services/logger'
 import type { IpcCaller } from '@main/ipc/handlers'
 
 // Case handlers called from their table with fakes: the ones that use a port (a
@@ -112,6 +113,68 @@ describe('caseHandlers', () => {
         percent: 50
       })
       expect(remember).toHaveBeenCalledWith('/out/harbor.birdbrain')
+    })
+
+    describe('with a passphrase (#418)', () => {
+      const PASSPHRASE = '  brass anchor  tidal maple '
+
+      it('offers an age file and hands the passphrase to the export as it was typed', async () => {
+        const { showSaveDialog, caller, handlers } = setup()
+        caseRepo.getCase.mockReturnValue({ id: 'case-1', name: 'Harbor' })
+
+        await handlers['cases:exportArchive'](caller, 'case-1', PASSPHRASE)
+        expect(showSaveDialog).toHaveBeenCalledWith({
+          defaultPath: 'Harbor.birdbrain.age',
+          filters: [{ name: 'Encrypted Birdbrain Case Archive', extensions: ['age'] }]
+        })
+        expect(archive.exportCaseArchive).toHaveBeenCalledWith(
+          'case-1',
+          '/out/harbor.birdbrain',
+          expect.any(Function),
+          PASSPHRASE
+        )
+      })
+
+      // `null` stands for a window the compiler did not check. It must not mean "unencrypted".
+      it.each(['', null])('refuses %j before any dialog opens', async (value) => {
+        const { showSaveDialog, caller, handlers } = setup()
+        caseRepo.getCase.mockReturnValue({ id: 'case-1', name: 'Harbor' })
+
+        const call = handlers['cases:exportArchive'](caller, 'case-1', value as string)
+        await expect(call).rejects.toBeInstanceOf(IpcFailure)
+        await expect(call).rejects.toMatchObject({ code: 'EMPTY_PASSPHRASE' })
+        expect(showSaveDialog).not.toHaveBeenCalled()
+        expect(archive.exportCaseArchive).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['succeeds', async () => undefined],
+        ['fails', async () => Promise.reject(new Error('disk full'))]
+      ])('puts it in no log line, event or answer when the export %s', async (_, run) => {
+        const levels = (['info', 'warn', 'error'] as const).map((level) =>
+          vi.spyOn(logger, level).mockReturnValue('')
+        )
+        const { send, remember, caller, handlers } = setup()
+        caseRepo.getCase.mockReturnValue({ id: 'case-1', name: 'Harbor' })
+        archive.exportCaseArchive.mockImplementationOnce(
+          async (_caseId: string, _path: string, onProgress: Progress) => {
+            onProgress('Packing', 50)
+            await run()
+          }
+        )
+
+        let answer: string
+        try {
+          answer = JSON.stringify(
+            await handlers['cases:exportArchive'](caller, 'case-1', PASSPHRASE)
+          )
+        } catch (err) {
+          answer = String((err as Error).stack)
+        }
+        const said = [...levels, send, remember].flatMap((spy) => spy.mock.calls)
+        expect(JSON.stringify(said)).not.toContain(PASSPHRASE.trim())
+        expect(answer).not.toContain(PASSPHRASE.trim())
+      })
     })
 
     it('does not permit revealing an archive whose export failed', async () => {

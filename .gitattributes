@@ -16,3 +16,5 @@ tests/fixtures/captureRow/** -text
 # The planned known-answer tests hash them as stored.
 src/packages/tool-report/tests/fixtures/*.csv -text
 src/packages/tool-report/tests/fixtures/*.json -text
+# tests/main/services/archiveEncryption.test.ts decrypts this file as the age tool wrote it.
+tests/fixtures/age/*.age -text

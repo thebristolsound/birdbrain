@@ -99,7 +99,7 @@ function rowValue(rows: [string, string][], label: string): string | undefined {
 // Renders the cover rows for a capture whose DB mirror holds `mirror` and whose
 // manifest resolves to `resolved`, and returns the Trusted time row.
 function trustedTimeRow(mirror: TrustedTime | undefined, resolved: TrustedTimeResult): string {
-  const rows = buildPdfMetadataRows({ ...CAPTURE, trustedTimeStatus: mirror }, resolved)
+  const rows = buildPdfMetadataRows({ ...CAPTURE, trustedTimeStatus: mirror }, resolved, null)
   const row = rowValue(rows, 'Trusted time')
   expect(row).toBeDefined()
   return row as string
@@ -205,7 +205,8 @@ describe('buildPdfMetadataRows — trusted time (#509)', () => {
       { ...CAPTURE, trustedTimeStatus: undefined },
       {
         trustedTime: 'none'
-      }
+      },
+      null
     )
 
     expect(rows.filter(([label]) => label === 'Trusted time')).toHaveLength(1)
@@ -216,7 +217,8 @@ describe('buildPdfMetadataRows — verification (#1662)', () => {
   it('names a stored tampered status as changed since capture', () => {
     const rows = buildPdfMetadataRows(
       { ...CAPTURE, lastVerifiedStatus: 'tampered', lastVerifiedAt: '2026-08-18T09:00:00.000Z' },
-      { trustedTime: 'none' }
+      { trustedTime: 'none' },
+      null
     )
     const row = rowValue(rows, 'Verification')
 
@@ -231,7 +233,8 @@ describe('buildPdfMetadataRows — verification (#1662)', () => {
     for (const status of ['verified', 'missing', 'chain-broken', 'legacy'] as const) {
       const rows = buildPdfMetadataRows(
         { ...CAPTURE, lastVerifiedStatus: status, lastVerifiedAt: '2026-08-18T09:00:00.000Z' },
-        { trustedTime: 'none' }
+        { trustedTime: 'none' },
+        null
       )
       expect(rowValue(rows, 'Verification')?.startsWith(`${status}; checked at 2026-08-18T`)).toBe(
         true
@@ -242,7 +245,8 @@ describe('buildPdfMetadataRows — verification (#1662)', () => {
   it('prints every other stored status unchanged', () => {
     const rows = buildPdfMetadataRows(
       { ...CAPTURE, lastVerifiedStatus: 'missing' },
-      { trustedTime: 'none' }
+      { trustedTime: 'none' },
+      null
     )
 
     expect(rowValue(rows, 'Verification')).toBe('missing')
@@ -253,10 +257,39 @@ describe('buildPdfMetadataRows — extension version (#726)', () => {
   it('prints the release string the capture recorded, unchanged', () => {
     const rows = buildPdfMetadataRows(
       { ...CAPTURE, extensionVersion: '1.0.1-beta.26' },
-      { trustedTime: 'none' }
+      { trustedTime: 'none' },
+      null
     )
 
     expect(rowValue(rows, 'Extension version')).toBe('1.0.1-beta.26')
+  })
+})
+
+describe('buildPdfMetadataRows — the Persona of a background Capture (#543)', () => {
+  // The row holds another label, as Settings -> Database can make it.
+  const background: Capture = {
+    ...CAPTURE,
+    method: 'background',
+    personaId: 'p-forged',
+    personaLabel: 'Forged Desk',
+    operatorName: 'Test Operator'
+  }
+
+  it('prints the label it is given after the Method, and the Operator beside it', () => {
+    const rows = buildPdfMetadataRows(background, { trustedTime: 'none' }, 'Harbor Desk')
+    const method = rows.findIndex(([label]) => label === 'Method')
+
+    expect(rows[method]).toEqual(['Method', 'background'])
+    expect(rows[method + 1]).toEqual(['Persona', 'Harbor Desk, persona session used'])
+    expect(rowValue(rows, 'Operator')).toBe('Test Operator')
+    expect(JSON.stringify(rows)).not.toContain('Forged Desk')
+  })
+
+  it('prints no Persona row without a label, whatever the Capture row says', () => {
+    const rows = buildPdfMetadataRows(background, { trustedTime: 'none' }, null)
+
+    expect(rowValue(rows, 'Persona')).toBeUndefined()
+    expect(JSON.stringify(rows)).not.toContain('Forged Desk')
   })
 })
 
@@ -284,7 +317,8 @@ describe('renderCapturePdf — cover injection (#509)', () => {
     const pdf = await renderCapturePdf(
       { ...CAPTURE, trustedTimeStatus: 'rfc3161' },
       '/tmp/does-not-need-to-exist.mhtml',
-      { trustedTime: 'none' }
+      { trustedTime: 'none' },
+      null
     )
 
     expect(pdf.toString()).toBe('%PDF-1.4')
@@ -293,12 +327,28 @@ describe('renderCapturePdf — cover injection (#509)', () => {
     expect(script).not.toContain('rfc3161')
   })
 
+  it('injects the Persona it is given (#543)', async () => {
+    await renderCapturePdf(
+      { ...CAPTURE, method: 'background' },
+      '/tmp/cap.mhtml',
+      { trustedTime: 'none' },
+      'Harbor Desk'
+    )
+
+    expect(injectedCoverScript()).toContain('["Persona","Harbor Desk, persona session used"]')
+  })
+
   it('injects the retained token details when the manifest holds one', async () => {
-    await renderCapturePdf({ ...CAPTURE, trustedTimeStatus: 'none' }, '/tmp/cap.mhtml', {
-      trustedTime: 'rfc3161',
-      tsaName: 'tsa.example.net',
-      stampedAt: '2026-08-17T10:00:04.000Z'
-    })
+    await renderCapturePdf(
+      { ...CAPTURE, trustedTimeStatus: 'none' },
+      '/tmp/cap.mhtml',
+      {
+        trustedTime: 'rfc3161',
+        tsaName: 'tsa.example.net',
+        stampedAt: '2026-08-17T10:00:04.000Z'
+      },
+      null
+    )
 
     const script = injectedCoverScript()
     expect(script).toContain('RFC 3161 token retained')
@@ -385,7 +435,7 @@ describe('renderCapturePdf — network isolation (#2340)', () => {
     loadURL.mockResolvedValue(undefined)
   })
 
-  const render = (path: string) => renderCapturePdf(CAPTURE, path, { trustedTime: 'none' })
+  const render = (path: string) => renderCapturePdf(CAPTURE, path, { trustedTime: 'none' }, null)
 
   /** Asks the installed filter about one request, as Chromium would. */
   function isCancelled(url: string): boolean {

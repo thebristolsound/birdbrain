@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -46,6 +46,8 @@ const getStorageRoot = vi.hoisted(() => vi.fn(() => '/storage'))
 const resolveTrustedTime = vi.hoisted(() => vi.fn())
 const readCaptureLinks = vi.hoisted(() => vi.fn())
 const readCaptureMethodFacts = vi.hoisted(() => vi.fn())
+const readBackgroundPersonaLabel = vi.hoisted(() => vi.fn())
+const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
 // No Capture of these tests was deleted, unless a test says otherwise.
 const captureDeletion = vi.hoisted(() => vi.fn((): { deletedBy: string | null } | null => null))
 
@@ -61,7 +63,11 @@ vi.mock('@main/services/serverToken', () => ({ getServerToken }))
 vi.mock('@main/services/storage', () => ({ getStorageRoot }))
 vi.mock('@main/services/trustedTime', () => ({ resolveTrustedTime }))
 vi.mock('@main/services/captureLinks', () => ({ readCaptureLinks }))
-vi.mock('@main/services/captureMethodFacts', () => ({ readCaptureMethodFacts }))
+vi.mock('@main/services/captureMethodFacts', () => ({
+  readCaptureMethodFacts,
+  readBackgroundPersonaLabel
+}))
+vi.mock('@main/services/logger', () => ({ logger }))
 vi.mock('@main/services/sharing/captureDeletedBy', () => ({ captureDeletion }))
 
 const { captureHandlers } = await import('@main/ipc/captureHandlers')
@@ -227,7 +233,7 @@ describe('captureHandlers', () => {
     await expect(handlers['captures:download'](caller, 'cap-1')).resolves.toBeNull()
   })
 
-  it('renders and writes a PDF with manifest-resolved trusted time on captures:downloadPdf', async () => {
+  it('renders and writes a PDF with the trusted time and Persona the manifest holds on captures:downloadPdf', async () => {
     const { handlers } = setup()
     const mhtmlPath = join(outDir, 'cap-1.mhtml')
     writeFileSync(mhtmlPath, 'mhtml-bytes')
@@ -235,14 +241,60 @@ describe('captureHandlers', () => {
     defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
     exhibitRepo.getExhibit.mockReturnValue({ authorInstallationId: 'inst-alice' })
     resolveTrustedTime.mockReturnValue({ status: 'rfc3161' })
+    readBackgroundPersonaLabel.mockReturnValue('Harbor Desk')
     renderCapturePdf.mockResolvedValue(Buffer.from('%PDF-1.7'))
 
     const saved = await handlers['captures:downloadPdf'](caller, 'cap-1')
     expect(saved).toBe(join(outDir, 'saved.out'))
     expect(resolveTrustedTime).toHaveBeenCalledWith('/storage/case-1', 'abc123', 'inst-alice')
-    expect(renderCapturePdf).toHaveBeenCalledWith(SAMPLE_CAPTURE, mhtmlPath, { status: 'rfc3161' })
+    expect(readBackgroundPersonaLabel).toHaveBeenCalledWith(SAMPLE_CAPTURE)
+    expect(renderCapturePdf).toHaveBeenCalledWith(
+      SAMPLE_CAPTURE,
+      mhtmlPath,
+      { status: 'rfc3161' },
+      'Harbor Desk'
+    )
     expect(readFileSync(saved!, 'utf-8')).toBe('%PDF-1.7')
   })
+
+  it.each([
+    ['the trusted time', resolveTrustedTime],
+    ['the Persona', readBackgroundPersonaLabel]
+  ])(
+    'writes no PDF, says why and logs the cause on captures:downloadPdf when the signed records cannot be read for %s',
+    async (_, read) => {
+      const { handlers } = setup()
+      const mhtmlPath = join(outDir, 'cap-1.mhtml')
+      writeFileSync(mhtmlPath, 'mhtml-bytes')
+      captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+      defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
+      const cause = Object.assign(new Error('EISDIR: illegal operation on a directory, read'), {
+        code: 'EISDIR'
+      })
+      read.mockImplementation(() => {
+        throw cause
+      })
+
+      const failure = await Promise.resolve(
+        handlers['captures:downloadPdf'](caller, 'cap-1')
+      ).catch((err: unknown) => err)
+      expect(failure).toBeInstanceOf(IpcFailure)
+      expect(failure).toMatchObject({
+        code: 'PDF_PERSONA_UNREADABLE',
+        message:
+          "No PDF was written. Birdbrain could not read the Case's signed records, so it cannot " +
+          'tell whether this Capture was taken under a Persona.'
+      })
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        'ipc',
+        'ipc.request_refused',
+        { channel: 'captures:downloadPdf', captureId: 'cap-1' },
+        cause
+      )
+      expect(renderCapturePdf).not.toHaveBeenCalled()
+      expect(existsSync(join(outDir, 'saved.out'))).toBe(false)
+    }
+  )
 
   it('resolves trusted time from the manifest with the recorded author on captures:trustedTime', () => {
     const { handlers } = setup()

@@ -1982,6 +1982,16 @@ export interface SelectorMatchExportRow {
   captureTimestamp: string
 }
 
+/** An item of a Case's to-do list (#41). It stays on this computer. */
+export interface Todo {
+  id: string
+  caseId: string
+  text: string
+  createdAt: string
+  /** When it was ticked, or null while it is open. */
+  completedAt: string | null
+}
+
 export interface Note {
   id: string
   caseId: string

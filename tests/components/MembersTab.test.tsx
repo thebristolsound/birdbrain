@@ -276,8 +276,8 @@ describe('the members list', () => {
     expect((await screen.findByTestId('members-count')).textContent).toBe('Members · 4')
     expect(
       screen.getByText(
-        'One person on two computers is two members, with two Member Codes. Selectors, the ' +
-          'Staging Pool and TSA settings are not synced.'
+        'One person on two computers is two members, with two Member Codes. Selectors, to-do ' +
+          'items, the Staging Pool and TSA settings are not synced.'
       )
     ).toBeTruthy()
   })

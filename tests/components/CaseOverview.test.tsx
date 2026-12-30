@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { Capture, Case, Note, Selector, Tag } from '@shared/types'
+import type { CreateTodoParams, UpdateTodoParams } from '@shared/ipc'
+import type { Capture, Case, Note, Selector, Tag, Todo } from '@shared/types'
 
 vi.mock('@renderer/hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 
@@ -96,6 +97,47 @@ const REFERENCE_EDGES = [
   { noteId: 'n1', targetType: 'note' as const, targetId: 'n2', mentionCount: 1 }
 ]
 
+const todo = (id: string, text: string, completedAt: string | null = null): Todo => ({
+  id,
+  caseId: 'case1',
+  text,
+  createdAt: '2026-08-04T00:00:00.000Z',
+  completedAt
+})
+
+/** The to-do channels over a list in memory, which lists the items in the order they are held. */
+function todoBridge(...stored: Todo[]) {
+  let items = stored
+  return {
+    list: vi.fn<(caseId: string) => Promise<Todo[]>>(async () => items),
+    create: vi.fn(async ({ text }: CreateTodoParams) => {
+      const item = todo(`added-${items.length}`, text)
+      items = [...items, item]
+      return item
+    }),
+    update: vi.fn(async ({ id, text, completed }: UpdateTodoParams) => {
+      items = items.map((item) =>
+        item.id !== id
+          ? item
+          : {
+              ...item,
+              text: text ?? item.text,
+              completedAt:
+                completed === undefined
+                  ? item.completedAt
+                  : completed
+                    ? '2026-08-05T00:00:00.000Z'
+                    : null
+            }
+      )
+      return items.find((item) => item.id === id)!
+    }),
+    delete: vi.fn(async (id: string) => {
+      items = items.filter((item) => item.id !== id)
+    })
+  }
+}
+
 let updateSelector: ReturnType<typeof vi.fn>
 
 function seedBridge(over: Record<string, unknown> = {}) {
@@ -121,6 +163,7 @@ function seedBridge(over: Record<string, unknown> = {}) {
       referenceEdges: vi.fn(async () => REFERENCE_EDGES),
       create: vi.fn(async () => NOTES[0])
     },
+    todos: todoBridge(todo('todo1', 'Call the registrar')),
     ...over
   })
 }
@@ -393,7 +436,8 @@ describe('CaseOverview', () => {
       expect(cardOf(blockTestId).queryAllByRole('textbox')).toHaveLength(0)
     }
     expect(screen.getAllByRole('textbox')).toEqual([
-      screen.getByTestId('overview-quick-note-input')
+      screen.getByTestId('overview-quick-note-input'),
+      screen.getByRole('textbox', { name: 'Add a to-do item' })
     ])
     expect(updateSelector).not.toHaveBeenCalled()
   })
@@ -464,6 +508,195 @@ describe('CaseOverview', () => {
   })
 })
 
+describe('the to-do list (#41)', () => {
+  const REGISTRAR = 'Call the registrar'
+  const MOORING = 'Check the mooring'
+
+  /** The overview over a list of these items, once it shows them. */
+  async function renderTodos(...stored: Todo[]) {
+    const todos = todoBridge(...stored)
+    seedBridge({ todos })
+    renderOverview()
+    const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Add a to-do item' })
+    const list = () => within(screen.getByTestId('overview-todos'))
+    const button = (name: string) => list().getByRole('button', { name })
+    const box = (name: string) => list().getByRole<HTMLInputElement>('checkbox', { name })
+    const items = () =>
+      list()
+        .queryAllByRole('checkbox')
+        .map((el) => el.getAttribute('aria-label'))
+    /** Opens an item's text for editing and returns the field. */
+    const edit = (name: string) => {
+      fireEvent.click(button(`Edit ${name}`))
+      return list().getByRole<HTMLInputElement>('textbox', { name: `Edit ${name}` })
+    }
+    return { todos, field, button, box, items, edit }
+  }
+
+  const submit = (field: HTMLInputElement) => fireEvent.submit(field.form!)
+
+  it('says so when the list is empty', async () => {
+    const { items } = await renderTodos()
+    expect(screen.getByText('No to-do items yet.')).toBeTruthy()
+    expect(items()).toEqual([])
+  })
+
+  it('shows the items in the order main lists them, for this Case', async () => {
+    const { todos, items, box } = await renderTodos(
+      todo('b', MOORING),
+      todo('a', REGISTRAR, '2026-08-05T00:00:00.000Z')
+    )
+    expect(items()).toEqual([MOORING, REGISTRAR])
+    expect(box(MOORING).checked).toBe(false)
+    expect(box(REGISTRAR).checked).toBe(true)
+    expect(todos.list).toHaveBeenCalledWith('case1')
+    expect(screen.queryByText('No to-do items yet.')).toBeNull()
+  })
+
+  it('adds the typed line to this Case on Enter, and clears the field', async () => {
+    const { todos, field, items } = await renderTodos()
+    fireEvent.change(field, { target: { value: ` ${REGISTRAR} ` } })
+    submit(field)
+
+    await waitFor(() => expect(items()).toEqual([REGISTRAR]))
+    expect(todos.create).toHaveBeenCalledExactlyOnceWith({ caseId: 'case1', text: REGISTRAR })
+    expect(field.value).toBe('')
+  })
+
+  it('brings the added item into view, which a long list can hold below its fold', async () => {
+    const scrolled: unknown[] = []
+    // jsdom has no layout, so it has no scrollIntoView to spy on.
+    HTMLElement.prototype.scrollIntoView = function () {
+      scrolled.push(this.textContent)
+    }
+    try {
+      const { field } = await renderTodos(todo('a', REGISTRAR))
+      expect(scrolled).toEqual([])
+      fireEvent.change(field, { target: { value: MOORING } })
+      submit(field)
+      await waitFor(() => expect(scrolled).toEqual([MOORING]))
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
+  })
+
+  it('adds nothing from a blank line', async () => {
+    const { todos, field } = await renderTodos()
+    fireEvent.change(field, { target: { value: '   ' } })
+    submit(field)
+    expect(todos.create).not.toHaveBeenCalled()
+  })
+
+  it('keeps the text when the add fails', async () => {
+    const { todos, field } = await renderTodos()
+    todos.create.mockRejectedValueOnce(new Error('database is locked'))
+    fireEvent.change(field, { target: { value: REGISTRAR } })
+    submit(field)
+
+    await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    expect(field.value).toBe(REGISTRAR)
+  })
+
+  it('ticks and unticks an item', async () => {
+    const { todos, box } = await renderTodos(todo('a', REGISTRAR), todo('b', MOORING))
+    fireEvent.click(box(REGISTRAR))
+    await waitFor(() => expect(box(REGISTRAR).checked).toBe(true))
+    expect(todos.update).toHaveBeenLastCalledWith({ id: 'a', completed: true })
+    expect(box(MOORING).checked).toBe(false)
+
+    fireEvent.click(box(REGISTRAR))
+    await waitFor(() => expect(box(REGISTRAR).checked).toBe(false))
+    expect(todos.update).toHaveBeenLastCalledWith({ id: 'a', completed: false })
+  })
+
+  it('shows the item unticked again when the tick fails', async () => {
+    const { todos, box } = await renderTodos(todo('a', REGISTRAR))
+    todos.update.mockRejectedValueOnce(new Error('database is locked'))
+    fireEvent.click(box(REGISTRAR))
+    await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(box(REGISTRAR).checked).toBe(false))
+  })
+
+  it('edits the text in place, and gives the focus back after Enter', async () => {
+    const { todos, edit, button } = await renderTodos(todo('a', REGISTRAR))
+    const input = edit(REGISTRAR)
+    expect(input.value).toBe(REGISTRAR)
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.change(input, { target: { value: ` ${MOORING} ` } })
+    submit(input)
+    await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())
+    expect(todos.update).toHaveBeenCalledExactlyOnceWith({ id: 'a', text: MOORING })
+    expect(document.activeElement).toBe(button(`Edit ${MOORING}`))
+  })
+
+  it('saves the edit when the field is left, and leaves the focus where it went', async () => {
+    const { todos, edit, button, field } = await renderTodos(todo('a', REGISTRAR))
+    const input = edit(REGISTRAR)
+    fireEvent.change(input, { target: { value: MOORING } })
+    field.focus()
+
+    await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())
+    expect(todos.update).toHaveBeenCalledExactlyOnceWith({ id: 'a', text: MOORING })
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('writes nothing on Escape, or from an unchanged or empty value', async () => {
+    const { todos, edit, button } = await renderTodos(todo('a', REGISTRAR))
+    const cancelled = edit(REGISTRAR)
+    fireEvent.change(cancelled, { target: { value: MOORING } })
+    fireEvent.keyDown(cancelled, { key: 'Escape' })
+    expect(document.activeElement).toBe(button(`Edit ${REGISTRAR}`))
+
+    submit(edit(REGISTRAR))
+    expect(button(`Edit ${REGISTRAR}`)).toBeTruthy()
+
+    const emptied = edit(REGISTRAR)
+    fireEvent.change(emptied, { target: { value: '  ' } })
+    fireEvent.blur(emptied)
+    expect(button(`Edit ${REGISTRAR}`).textContent).toBe(REGISTRAR)
+
+    expect(todos.update).not.toHaveBeenCalled()
+  })
+
+  it('keeps the edit open with its text when the save fails', async () => {
+    const { todos, edit, button } = await renderTodos(todo('a', REGISTRAR))
+    todos.update.mockRejectedValueOnce(new Error('database is locked'))
+    const input = edit(REGISTRAR)
+    fireEvent.change(input, { target: { value: MOORING } })
+    submit(input)
+    await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    expect(input.isConnected).toBe(true)
+    expect(input.value).toBe(MOORING)
+
+    submit(input)
+    await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())
+    expect(todos.update).toHaveBeenCalledTimes(2)
+  })
+
+  it('deletes one item, and puts the focus it held in the add field', async () => {
+    const { todos, button, items, field } = await renderTodos(
+      todo('a', REGISTRAR),
+      todo('b', MOORING)
+    )
+    button(`Delete ${REGISTRAR}`).focus()
+    fireEvent.click(button(`Delete ${REGISTRAR}`))
+
+    await waitFor(() => expect(items()).toEqual([MOORING]))
+    expect(todos.delete).toHaveBeenCalledExactlyOnceWith('a')
+    await waitFor(() => expect(document.activeElement).toBe(field))
+  })
+
+  it('drops an item that is gone when a change to it is refused', async () => {
+    const { todos, box, items } = await renderTodos(todo('a', REGISTRAR))
+    todos.update.mockRejectedValueOnce(new Error('This to-do item no longer exists'))
+    todos.list.mockResolvedValue([])
+    fireEvent.click(box(REGISTRAR))
+    await waitFor(() => expect(items()).toEqual([]))
+    expect(screen.getByText('No to-do items yet.')).toBeTruthy()
+  })
+})
+
 describe('CaseOverview when a read fails (#683)', () => {
   const locked = () =>
     vi.fn(async () => {
@@ -478,12 +711,16 @@ describe('CaseOverview when a read fails (#683)', () => {
     'No selectors defined yet.',
     'No Tags applied in this Case yet.',
     'No notes yet.',
+    'No to-do items yet.',
     'No notes in this case yet.',
     'No Mentions to map yet.'
   ]
 
   /** Fails one read of the seeded bridge and leaves the others working. */
-  function failRead(namespace: 'captures' | 'selectors' | 'tags' | 'notes', method: string) {
+  function failRead(
+    namespace: 'captures' | 'selectors' | 'tags' | 'notes' | 'todos',
+    method: string
+  ) {
     const target = window.birdbrain[namespace] as unknown as Record<string, unknown>
     const working = target[method]
     target[method] = locked()
@@ -512,7 +749,8 @@ describe('CaseOverview when a read fails (#683)', () => {
     ['tags', 'usageCountsForCase', 'tag counts', 1, []],
     ['tags', 'countForCase', 'the tag count', 1, ['tags']],
     ['notes', 'list', 'notes', 2, ['notes']],
-    ['notes', 'referenceEdges', 'note mentions', 1, []]
+    ['notes', 'referenceEdges', 'note mentions', 1, []],
+    ['todos', 'list', 'to-do items', 1, []]
   ] as const)(
     'shows a failed %s.%s read in the cards that need it, with no empty text and no 0',
     async (namespace, method, what, cards, unreadTiles) => {

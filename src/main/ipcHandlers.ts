@@ -38,6 +38,7 @@ import { sessionHandlers } from '@main/ipc/sessionHandlers'
 import { sharingHandlers } from '@main/ipc/sharingHandlers'
 import { systemHandlers, type SystemPorts } from '@main/ipc/systemHandlers'
 import { tagHandlers } from '@main/ipc/tagHandlers'
+import { todoHandlers } from '@main/ipc/todoHandlers'
 import { waybackHandlers } from '@main/ipc/waybackHandlers'
 
 export type { PopOutWindowControls }
@@ -129,6 +130,7 @@ export function registerIpcHandlers(deps: {
     })
   )
   registerHandlers(noteHandlers({ captureLifecycle }))
+  registerHandlers(todoHandlers())
   registerHandlers(waybackHandlers())
   registerHandlers(recaptureHandlers({ recaptureService }))
   registerHandlers(exportHandlers({ dialog, captureLifecycle, remember: revealFiles.remember }))

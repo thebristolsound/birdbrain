@@ -374,6 +374,43 @@ describe('mutationProbe', () => {
     expect(workspace.tree.get('src/a.ts')).toBe(SOURCE)
   })
 
+  it('counts a site as covered only when the tests ran against its mutant', async () => {
+    const lines = Array.from({ length: 5 }, (_, i) => `export const f${i} = (a, b) => a === b`)
+    const files = { 'src/a.ts': lines.join('\n'), 'src/lonely.ts': SOURCE, 'src/text.ts': "'b'\n" }
+    const workspace = memoryWorkspace(files)
+    let left = 1000
+    const run = async ({ mode, files: [path] }: RunArgs): Promise<RunResult> => {
+      if (mode === 'related') {
+        return path === 'src/lonely.ts'
+          ? { ok: true, report: { success: true, files: [] } }
+          : result([])
+      }
+      const text = workspace.tree.get('src/a.ts')!
+      if (text.includes('f0 = (a, b) => a !== b')) return result([])
+      if (text.includes('f1 = (a, b) => a !== b')) return result([], false)
+      left = 0
+      return { ok: false, timedOut: true, report: null }
+    }
+    const outcome = await mutationProbe({
+      changes: sourceChanges([
+        { path: 'src/lonely.ts', status: 'A', addedLines: new Set([1]) },
+        { path: 'src/a.ts', status: 'M', addedLines: new Set([1, 2, 3, 4, 5]) },
+        { path: 'src/text.ts', status: 'M', addedLines: new Set([1]) },
+        { path: 'src/cut.ts', status: 'M', addedLines: new Set() }
+      ]),
+      read: (path: string) => workspace.tree.get(path) ?? '',
+      workspace,
+      run,
+      maxMutants: 10,
+      budget: { remainingMs: () => left }
+    })
+    expect(outcome.coverage).toEqual([
+      { path: 'src/lonely.ts', sites: 1, missedLines: [1] },
+      { path: 'src/a.ts', sites: 5, missedLines: [3, 4, 5] },
+      { path: 'src/text.ts', sites: 0, missedLines: [] }
+    ])
+  })
+
   it('reports a mutant every test survives', async () => {
     const workspace = memoryWorkspace({ 'src/a.ts': SOURCE })
     const outcome = await mutationProbe({

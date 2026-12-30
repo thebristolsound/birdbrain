@@ -169,7 +169,7 @@ describe('renderMarkdown for evidence-affecting files', () => {
   const missed = {
     path: 'src/a.ts',
     sites: 28,
-    ran: 6,
+    probed: 6,
     ranges: [
       [12, 20],
       [88, 88]
@@ -189,6 +189,19 @@ describe('renderMarkdown for evidence-affecting files', () => {
     expect(markdown).not.toContain('has no edit')
   })
 
+  it('prints one command for the files that share a set of tests', () => {
+    const markdown = report([
+      missed,
+      { ...missed, path: 'src/b.ts', ranges: [[5, 9]] },
+      { ...missed, path: 'src/c.ts', ranges: [[1, 2]], tests: ['tests/c.test.ts'] }
+    ])
+    expect(markdown.split('\n').filter((line: string) => line.startsWith('pnpm'))).toEqual([
+      "pnpm test:mutation --mutate 'src/a.ts:12-20,src/a.ts:88-88,src/b.ts:5-9' " +
+        '--tests tests/a.test.ts,tests/b.test.ts',
+      "pnpm test:mutation --mutate 'src/c.ts:1-2' --tests tests/c.test.ts"
+    ])
+  })
+
   it('leaves a placeholder, and says so, when the branch touches no test of the file', () => {
     const markdown = report([{ ...missed, tests: [] }])
     expect(markdown).toContain('--tests TEST_FILES\n')
@@ -196,7 +209,7 @@ describe('renderMarkdown for evidence-affecting files', () => {
   })
 
   it('names a file no edit fits, without a command', () => {
-    const markdown = report([{ path: 'src/b.ts', sites: 0, ran: 0, ranges: [], tests: [] }])
+    const markdown = report([{ path: 'src/b.ts', sites: 0, probed: 0, ranges: [], tests: [] }])
     expect(markdown).toContain('The probe has no edit for any changed line of: `src/b.ts`.')
     expect(markdown).not.toContain('pnpm test:mutation')
   })

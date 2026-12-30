@@ -196,12 +196,11 @@ applies it (ADR-0064). If the gate fires:
 2. Extend a known-answer test covering the changed behaviour, or justify its absence in a
    sentence of the PR description. Silence is not an option; "no KAT needed because X" is. The
    reviewer pre-pass reads a missing test or justification as a blocking finding.
-3. Check that the tests can fail: run
-   `pnpm test:mutation --mutate '<file>:<from>-<to>' --tests <test files>` over the changed lines
-   of each blocking-tier file, against the tests that pin them. A line range and one or two test
-   files take about a minute. Add the assertion a `Survived` or `NoCoverage` mutant shows is
-   missing, or say in the PR why no input can expose it ("Mutation baseline" in
-   `docs/agents/testing.md`).
+3. Check that those tests can fail. Before the first push, run
+   `pnpm test:mutation --mutate '<file>:<from>-<to>' --tests <test files>` once over the changed
+   lines that carry the evidence rule, and add the assertion a surviving mutant shows is missing
+   ("Mutation baseline" in `docs/agents/testing.md`). After a later push, repeat it only for such
+   lines that push changed.
 4. The PR body owes no Evidence impact section.
 5. Everything you write — gate artifacts, the PR body, commit messages, reply text — asserts
    only actions **you** took and states you observed **after** taking them. Never write a present-tense claim about a state another actor owns (a label the

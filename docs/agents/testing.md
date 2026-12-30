@@ -102,7 +102,7 @@ A surviving mutant is not always a gap. An equivalent mutant changes nothing any
 
 The probe samples at most 40 mutants (`--max-mutants`), spread evenly over the changed lines. Both experiments share one time budget, 15 minutes by default (`--budget <seconds>`): each test run is stopped when the budget runs out, and the report counts a mutant it stopped as not run for time. `--no-revert` and `--no-mutate` turn off one experiment, `--json` prints the result as JSON, `--summary <file>` appends the Markdown report to a file, and `--annotations` prints workflow annotations.
 
-When mutation sites in a changed `blocking`-tier file (`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`) got no mutant, because of the cap, the budget or a baseline that could not run, the report opens with that file, how many of its sites were probed, and a `pnpm test:mutation` command for the lines that were missed. Stryker also makes edits the probe does not, such as removing a `.slice()` or `.filter()`. On the commit of #2582 whose reviewers found a rule no test pinned, the probe ran 6 of 428 sites; the command over that rule's 15 lines took 59 seconds and showed that the `.slice()` could go with the tests still green.
+When the cap, the budget or a baseline that could not run left mutation sites in a changed `blocking`-tier file (`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`) untested, the report opens with that file, how many of its sites were probed, and a `pnpm test:mutation` command for the missed lines. "Mutation baseline" below says how to read that command's result.
 
 The probe does not run end-to-end specs, because each mutant would need a fresh `pnpm build`. The `test-reliability-reviewer` agent (`.claude/agents/test-reliability-reviewer.md`) reads changed specs and unit tests against their titles, and uses the probe's report as evidence.
 
@@ -120,6 +120,8 @@ The default scope is `src/packages/`, scored against the tests under `src/packag
 pnpm test:mutation --mutate src/shared/safeFilename.ts --tests tests/shared
 pnpm test:mutation --mutate 'src/shared/noteDoc.ts:40-90' --tests tests/shared/noteDoc.test.ts
 ```
+
+**On changed lines.** A line range answers for one function what the probe samples across a branch, and Stryker makes edits the probe does not, such as removing a `.slice()` or a `.filter()`. On the commit of #2582 whose reviewers found a rule no test pinned, the probe had run 6 of 428 sites; a run over that rule's 15 lines, against one test file, took 59 seconds and showed that a `.slice()` could go with the tests still green. `Survived` means the tests ran the line and passed with the edit in place, and `NoCoverage` means none of them ran it. Both speak only for the tests you named, so look for another test that covers the line before you call it a gap. Expect the time to grow with the lines and the test files: a run over hundreds of lines takes many minutes.
 
 `--mutate` is Stryker's own flag and takes globs and line ranges. `--tests` belongs to the script: the directories or test files, comma-separated, that the mutants are scored against. Within them, a mutant reruns only the test files that import the mutated file. Keep `--tests` narrow. With all of `tests/` in scope, `src/shared/safeFilename.ts` (28 lines) pulled in the IPC and component suites and took seven minutes. A narrow scope also asks the stricter question: whether the module's own tests pin it.
 

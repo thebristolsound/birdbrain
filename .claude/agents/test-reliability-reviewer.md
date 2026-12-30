@@ -54,12 +54,11 @@ every file it edits. Its two experiments:
   line is pinned. Repeat it only to check that one particular test can fail. Spend your other
   edits on what the list marks not run or skipped, or does not name.
 
-When the report opens with **Evidence-affecting files not fully probed**, run each command it
-prints, in the scratch worktree, before section 3. Each scores the missed lines against the tests
-the PR touched, usually in a minute or two. Put the right test files in place of `TEST_FILES`.
-Judge each `Survived` and `NoCoverage` entry as you judge a surviving mutant, and check that no
-other test catches it before you call it a gap: the command ran only the tests it names. A file
-whose command you did not run goes in the report as not checked.
+When the report opens with **Evidence-affecting files not fully probed**, run its commands in
+your tree before section 3 and judge what they find as you judge a surviving mutant
+("Mutation baseline" in `docs/agents/testing.md`). Spend at most ten minutes on them. When they
+name more than about 150 lines, cut the ranges to the lines that hash, sign, verify or decide
+what a record or a report says. List the ranges you left out as not checked.
 
 The probe does not run end-to-end specs, and it samples at most 40 mutants. Both gaps are
 yours to cover in the next section.

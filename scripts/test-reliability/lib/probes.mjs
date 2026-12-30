@@ -139,6 +139,8 @@ export const mutationProbe = async ({
   const overBudget = () => budget.remainingMs() <= 0
   const results = []
   const files = []
+  // The mutants the tests ran against, whatever the tests then said.
+  const probed = new Set()
   for (const [path, mutants] of byPath) {
     if (overBudget()) {
       files.push({ path, outcome: 'budget' })
@@ -190,6 +192,7 @@ export const mutationProbe = async ({
       }
       const outcome = result.timedOut ? 'timeout' : result.ok ? 'survived' : 'killed'
       results.push({ ...mutant, outcome, tests: tests.length })
+      probed.add(mutant)
     }
     files.push({ path, outcome: 'probed', tests })
   }
@@ -198,6 +201,12 @@ export const mutationProbe = async ({
     selected: selected.length,
     results,
     files,
-    sites: candidates.map(({ path, line, start, operator }) => ({ path, line, start, operator }))
+    coverage: changes.sources
+      .filter(({ addedLines }) => addedLines.size > 0)
+      .map(({ path }) => {
+        const sites = candidates.filter((mutant) => mutant.path === path)
+        const missed = sites.filter((mutant) => !probed.has(mutant))
+        return { path, sites: sites.length, missedLines: missed.map(({ line }) => line) }
+      })
   }
 }

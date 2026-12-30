@@ -1,7 +1,6 @@
 // The probe's output: a Markdown summary (terminal and the CI job summary), GitHub workflow
 // annotations on the lines a finding names, and JSON.
 
-import { PLACEHOLDER, mutationCommand } from './gaps.mjs'
 import { describeMutant } from './mutants.mjs'
 
 export const READING_GUIDE =
@@ -102,30 +101,45 @@ const mutationSection = (mutation) => {
   return lines
 }
 
+// Stands in for the tests when the branch touches none that import the file.
+const PLACEHOLDER = 'TEST_FILES'
+
+// One command per set of tests: each starts Stryker afresh, and it tests a file against only the
+// tests that import it.
+const mutationCommands = (gaps) => {
+  const targets = new Map()
+  for (const { path, ranges, tests } of gaps) {
+    const key = tests.length > 0 ? tests.join(',') : PLACEHOLDER
+    const files = ranges.map(([from, to]) => `${path}:${from}-${to}`)
+    targets.set(key, [...(targets.get(key) ?? []), ...files])
+  }
+  return [...targets].map(
+    ([tests, files]) => `pnpm test:mutation --mutate '${files.join(',')}' --tests ${tests}`
+  )
+}
+
 // First under the title: the counts line below reads like a result whether or not a mutant ran
 // on the file whose tests matter most.
 const gapsSection = (gaps) => {
   if (!gaps || gaps.length === 0) return []
   const missed = gaps.filter(({ sites }) => sites > 0)
   const noSite = gaps.filter(({ sites }) => sites === 0)
-  const lines = ['### Evidence-affecting files not fully probed', '']
+  const lines = ['### Evidence-affecting files not fully probed']
   if (missed.length > 0) {
     lines.push(
+      '',
       'No mutant ran on some changed lines of these `blocking`-tier files, so this report does ' +
         'not show that a test pins them.',
       '',
       '| File | Mutation sites | Probed |',
       '| --- | --- | --- |',
-      ...missed.map(({ path, sites, ran }) => `| \`${path}\` | ${sites} | ${ran} |`),
+      ...missed.map(({ path, sites, probed }) => `| \`${path}\` | ${sites} | ${probed} |`),
       '',
-      'To test those lines, run:',
+      'To test those lines against the tests this branch adds or edits, run:',
       '',
       '```bash',
-      ...missed.map(mutationCommand),
-      '```',
-      '',
-      'The tests named are the ones this branch adds or edits. A survivor can still be caught by ' +
-        'a test the command leaves out.'
+      ...mutationCommands(missed),
+      '```'
     )
     if (missed.some(({ tests }) => tests.length === 0)) {
       lines.push(
@@ -136,11 +150,8 @@ const gapsSection = (gaps) => {
     }
   }
   if (noSite.length > 0) {
-    if (missed.length > 0) lines.push('')
-    lines.push(
-      'The probe has no edit for any changed line of: ' +
-        `${noSite.map(({ path }) => `\`${path}\``).join(', ')}.`
-    )
+    const paths = noSite.map(({ path }) => `\`${path}\``).join(', ')
+    lines.push('', `The probe has no edit for any changed line of: ${paths}.`)
   }
   return [...lines, '']
 }

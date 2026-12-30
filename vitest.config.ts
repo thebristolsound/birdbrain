@@ -79,6 +79,7 @@ export default defineConfig({
         // unit runner lacks; their handlers are tested directly.
         'src/main/services/extraction/process.ts',
         'src/main/services/mhtmlPartsProcess.ts',
+        'src/main/services/pdfReader/process.ts',
         'src/renderer/main.tsx',
         'src/renderer/routeTree.gen.ts',
         'src/packages/**/tests/**',

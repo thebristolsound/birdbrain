@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
+import type { PdfReader } from '@main/services/pdfReader/processClient'
 
 const caseRepo = vi.hoisted(() => ({ getCase: vi.fn() }))
 const exhibits = vi.hoisted(() => ({
@@ -21,11 +22,13 @@ const exhibitCopy = vi.hoisted(() => ({
   suggestedCopyName: vi.fn()
 }))
 const readToolReport = vi.hoisted(() => vi.fn())
+const readStoredPdf = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/exhibits', () => exhibits)
 vi.mock('@main/services/exhibitCopy', () => exhibitCopy)
 vi.mock('@main/services/staging', () => staging)
+vi.mock('@main/services/pdfReader/storedPdf', () => ({ readStoredPdf }))
 vi.mock('../../../src/packages/tool-report/index', () => ({ readToolReport }))
 
 const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
@@ -33,7 +36,7 @@ const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
 const caller: IpcCaller = { send: vi.fn() }
 
 describe('exhibitHandlers', () => {
-  function setup() {
+  function setup(pdfReader?: PdfReader) {
     const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
     const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: '' }))
     const enqueueExhibitTimestamp = vi.fn()
@@ -41,7 +44,8 @@ describe('exhibitHandlers', () => {
     const handlers = exhibitHandlers({
       dialog: { showOpenDialog, showSaveDialog },
       rememberRevealOnly,
-      enqueueExhibitTimestamp
+      enqueueExhibitTimestamp,
+      pdfReader
     })
     return {
       showOpenDialog,
@@ -176,5 +180,16 @@ describe('exhibitHandlers', () => {
       expect(showSaveDialog).not.toHaveBeenCalled()
       expect(rememberRevealOnly).not.toHaveBeenCalled()
     })
+  })
+
+  it('reads a PDF through the reader it was given, and fails with none (#1190)', async () => {
+    const pdfReader = { read: vi.fn() }
+    readStoredPdf.mockResolvedValueOnce({ status: 'damaged' })
+    const read = setup(pdfReader).handlers['exhibits:readPdf']
+    await expect(read(caller, 'case-1', 'doc-1')).resolves.toEqual({ status: 'damaged' })
+    expect(readStoredPdf).toHaveBeenCalledExactlyOnceWith('case-1', 'doc-1', pdfReader)
+
+    const without = setup().handlers['exhibits:readPdf']
+    await expect(without(caller, 'case-1', 'doc-1')).rejects.toThrow('No PDF reader')
   })
 })

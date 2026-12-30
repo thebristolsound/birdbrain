@@ -110,6 +110,15 @@ module.exports = {
       to: { pathNot: `^${R}/tool-report/(?!tests/)` }
     },
     {
+      name: 'unpdf-behind-its-package',
+      comment:
+        'The PDF library is reached only through src/packages/pdf-document/ (#1190), so it can ' +
+        'be replaced in one place, and so no process but the PDF reader loads it by accident.',
+      severity: 'error',
+      from: { pathNot: `^${R}/pdf-document/` },
+      to: { path: '(^|/)node_modules/unpdf/' }
+    },
+    {
       name: 'not-to-unresolvable',
       comment:
         'Every import resolves to a file, a package or a Node built-in. The rules above match on ' +

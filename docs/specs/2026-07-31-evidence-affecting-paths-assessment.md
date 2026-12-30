@@ -236,6 +236,13 @@ encrypted bytes an export writes, and turns them back. The archive inside, its `
 signed `archive-export` entry come from the already-listed `caseArchive.ts` and do not change. No
 entry or glob names the new file, so without the row an edit touching only it would match no entry.
 
+On the same day `src/packages/pdf-document/**` and `src/main/services/pdfReader/**` were added to
+the Capture lifecycle table at blocking tier, in the change that creates them (#1190). They read an
+uploaded PDF's text and metadata for the Data screen's PDF tab, and nothing they return is stored
+or signed yet. The second step of #1190 is to record that reading in a signed `derivation` entry,
+so the rows come first, as they did for `src/packages/tool-report/**`. Neither folder matched an
+entry before these rows.
+
 ### Known gap: carve-outs are caught by review, not by a check
 
 Nothing detects a file being split out of an include-list path. The rename-detection-off rule
@@ -473,6 +480,8 @@ independent of the Operator who holds it.
 | `src/main/services/safeRegex.ts` | blocking | Regex evaluation deciding those persisted matches (follows the selector cluster call below) |
 | `src/main/services/selectorMatch.ts` | blocking | The Selector matcher: decides which Selectors a Capture's text matches, and so which persisted matches the Selector repo writes (follows the selector cluster call below). Added 2026-11-03 |
 | `src/packages/tool-report/**` | blocking | Reads a Maigret or Sherlock report's bytes into records through one adapter per format, or refuses the file, and encodes a record list into the stored form the OSINT tool adapter design anchors in a signed `derivation` entry (ADR-0061). A wrong field mapping or a changed stored form is a wrong statement about what a report held (#2405). Added 2026-12-06 |
+| `src/packages/pdf-document/**` | blocking | Reads a PDF's text by page and its metadata, names the pages and character maps its library reports a loss for, and says when it reports a damaged file or a property left out. Such a report dropped without a word is a wrong statement about what a document says, and so is a claim that the text is whole, since the library does not report every loss (#1190). Added 2026-12-29 |
+| `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read (#1190). Added 2026-12-29 |
 
 ### Annotation, redaction, notes-to-evidence binding
 

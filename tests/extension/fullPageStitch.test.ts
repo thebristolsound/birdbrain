@@ -28,7 +28,7 @@ let scrollY = 0
 const HEADER_H = 60
 let header: HTMLElement | null = null
 let pageHeight = PAGE_H
-// How far short of the place asked for a scroll past the top ends, as smooth scrolling can.
+// How far short of the place asked for a scroll past the top ends, as CSS scroll snapping can.
 let scrollShortBy = 0
 // Whether the page's CSS sets `scroll-behavior: smooth`.
 let smoothPage = false
@@ -284,7 +284,9 @@ describe.each([
 // A page whose CSS asks for smooth scrolling animates every scroll that does not say otherwise, so
 // the offset was read, and the frame taken, on the way to the place asked for.
 describe.each([
-  // The scrolling route also makes one step to load the page, and a second return to the start.
+  // Three frames and the return to the start. The scrolling route adds three scrolls: one step
+  // down to load the page, one to the top before the first frame, and a second return to the
+  // start. When the capture fails, its outer `catch` returns to the start once more.
   { route: 'full-page', request: FULL_PAGE, scrolls: 4, scrollsOnFailure: 4 },
   { route: 'scrolling', request: SCROLLING, scrolls: 7, scrollsOnFailure: 8 }
 ])('a smooth-scrolling page on the $route route', ({ request, scrolls, scrollsOnFailure }) => {

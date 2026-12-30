@@ -19,6 +19,7 @@ import { createCase, deleteCase } from '@main/services/db/caseRepo'
 import { cleanOrphans, findOrphans } from '@main/services/db/dbAdmin'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
+import { recordDerivations } from '@main/services/derivationRecorder'
 import { restoreDerivedFiles } from '@main/services/derivedFileRecovery'
 import * as exhibitService from '@main/services/exhibits'
 import { generateReport } from '@main/services/export'
@@ -138,6 +139,26 @@ describe('recording a committed tool report (#2299)', () => {
   }
   let readOriginal: typeof toolReport.readToolReport
 
+  // An entry for a reading of the Exhibit, with no row: a stored list, unless `change` says
+  // otherwise.
+  const signReading = (id: string, change: object = {}): number =>
+    appendManifestEntry(caseDir(), {
+      type: 'derivation',
+      caseId,
+      parentExhibitId: id,
+      parentContentHash: sha256(MAIGRET),
+      derivation: 'transform:maigret-ndjson.v1',
+      derivationToolVersion: '9.0.0',
+      derivationParameters: {},
+      outputHash: RECORDS_SHA256,
+      outputPath: join(caseId, 'attachments', 'list.json'),
+      timestamp: '2027-01-01T00:00:00.000Z',
+      operatorId: getInstallationId(),
+      operatorName: 'Test Operator',
+      toolVersion: '9.0.0',
+      ...change
+    }).index
+
   const refuseRow = (): unknown =>
     getDb().exec(
       `CREATE TRIGGER refuse BEFORE INSERT ON derived_files
@@ -236,6 +257,17 @@ describe('recording a committed tool report (#2299)', () => {
     expect(await record(id)).toEqual({ status: 'unrecorded', reason: 'already-recorded' })
     expect(manifest()).toBe(before)
     expect(readdirSync(join(caseDir(), 'attachments'))).toHaveLength(2)
+  })
+
+  it('signs once for two requests that start together', async () => {
+    const id = await commit()
+    const answers = await Promise.all([record(id), record(id)])
+    expect(answers).toHaveLength(2)
+    expect(answers).toContainEqual(RECORDED)
+    expect(answers).toContainEqual({ status: 'unrecorded', reason: 'already-recorded' })
+    expect(entries('derivation')).toHaveLength(1)
+    expect(listDerivedFilesForCase(caseId)).toHaveLength(1)
+    expect(readFileSync(outputOf(id), 'utf-8')).toBe(RECORDS)
   })
 
   it('answers for each file of one commit, and checks the chain no more often for many', async () => {
@@ -407,6 +439,16 @@ describe('recording a committed tool report (#2299)', () => {
       expect(entries('derivation')).toHaveLength(1)
     })
 
+    it('before the row, puts it back for a Working Copy, which stays marked', async () => {
+      const id = await lostRow()
+      const unpacked = await exportPackage({ exportClass: 'working-copy' })
+      const [name, ...more] = packagedLists(unpacked)
+      expect(more).toEqual([])
+      expect(readFileSync(join(unpacked, 'attachments', name), 'utf-8')).toBe(RECORDS)
+      expect(verifyEvidencePackage(unpacked).pass).toBe(false)
+      expect(listDerivedFilesForCase(caseId)).toMatchObject([{ exhibitId: id, manifestSeq: 1 }])
+    })
+
     it('puts no row back for an Exhibit the export leaves out', async () => {
       await lostRow()
       const other = await commit(SHERLOCK, 'other.csv')
@@ -428,22 +470,48 @@ describe('recording a committed tool report (#2299)', () => {
       expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_unrecovered'])
     })
 
-    it('puts no row back for an entry of other bytes, or on a chain that does not verify', async () => {
-      const id = await lostRow()
-      const [reading] = entries('derivation')
-      const chained = ['index', 'entryHash', 'signature', 'prevHash']
-      const rest = Object.fromEntries(Object.entries(reading).filter(([k]) => !chained.includes(k)))
-      const wrong = `${dirname(reading.outputPath as string)}/other.json`
-      writeFileSync(stored(wrong), RECORDS)
-      appendManifestEntry(caseDir(), {
-        ...rest,
-        outputPath: wrong,
-        parentContentHash: 'f'.repeat(64)
-      } as never)
-      vi.spyOn(logger, 'warn').mockReturnValue('')
+    // Each entry is signed, names the Exhibit's own id, and gives the hash of the file it names.
+    it.each<[string, (other: string) => object]>([
+      ['is for other bytes of the Exhibit', () => ({ parentContentHash: 'f'.repeat(64) })],
+      ['names another Case', () => ({ caseId: 'another-case' })],
+      [
+        'names a file in another folder',
+        () => {
+          const outputPath = join(caseId, 'documents', 'list.json')
+          mkdirSync(dirname(stored(outputPath)), { recursive: true })
+          writeFileSync(stored(outputPath), RECORDS)
+          return { outputPath }
+        }
+      ],
+      [
+        'names the file of another Exhibit',
+        (other) => ({ outputPath: getExhibit(other)!.path!, outputHash: sha256(SHERLOCK) })
+      ]
+    ])('puts no row back for an entry that %s', async (_name, change) => {
+      const id = await commit()
+      const other = await commit(SHERLOCK, 'other.csv')
+      writeFileSync(join(caseDir(), 'attachments', 'list.json'), RECORDS)
+      signReading(id, change(other))
+      const logged = vi.spyOn(logger, 'warn').mockReturnValue('')
       const row = getExhibit(id)!
-      expect(restoreDerivedFiles(caseId, [row])).toEqual([recordsPath(getInstallationId(), id)])
-      getDb().prepare('DELETE FROM derived_files').run()
+      expect(restoreDerivedFiles(caseId, [row])).toEqual([])
+      expect(listDerivedFilesForCase(caseId)).toEqual([])
+      expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_unrecovered'])
+      signReading(id)
+      expect(restoreDerivedFiles(caseId, [row])).toEqual(['attachments/list.json'])
+    })
+
+    it('puts back one row for two entries of one file, from the newest', async () => {
+      const id = await commit()
+      writeFileSync(join(caseDir(), 'attachments', 'list.json'), RECORDS)
+      signReading(id)
+      const newest = signReading(id)
+      expect(restoreDerivedFiles(caseId, [getExhibit(id)!])).toEqual(['attachments/list.json'])
+      expect(listDerivedFilesForCase(caseId)).toMatchObject([{ manifestSeq: newest }])
+    })
+
+    it('puts no row back on a chain that does not verify', async () => {
+      const row = getExhibit(await lostRow())!
       writeFileSync(
         join(caseDir(), 'manifest.jsonl'),
         manifest().replace('Test Operator', 'Someone')
@@ -486,21 +554,7 @@ describe('recording a committed tool report (#2299)', () => {
       const sign = (derivation: string, name: string, text: string): void => {
         const outputPath = join(caseId, 'attachments', name)
         writeFileSync(stored(outputPath), text)
-        appendManifestEntry(caseDir(), {
-          type: 'derivation',
-          caseId,
-          parentExhibitId: id,
-          parentContentHash: sha256(MAIGRET),
-          derivation,
-          derivationToolVersion: '9.0.0',
-          derivationParameters: {},
-          outputHash: sha256(text),
-          outputPath,
-          timestamp: '2027-01-01T00:00:00.000Z',
-          operatorId: getInstallationId(),
-          operatorName: 'Test Operator',
-          toolVersion: '9.0.0'
-        })
+        signReading(id, { derivation, outputHash: sha256(text), outputPath })
       }
       const unreadable = { status: 'refused', reason: 'list-unreadable' }
       sign('transform:maigret-ndjson.v7', 'a.json', RECORDS)
@@ -597,6 +651,69 @@ describe('recording a committed tool report (#2299)', () => {
         expect(verifyEvidencePackage(await exportPackage()).pass).toBe(true)
       }
     )
+
+    // The recorder's own check (ADR-0059), whatever its caller read before.
+    it.each<[string, (id: string) => unknown, boolean?]>([
+      ['the map that renames it is gone', () => rmSync(join(caseDir(), 'import-id-map.json'))],
+      [
+        'the map that renames it was edited',
+        (id) =>
+          writeFileSync(
+            join(caseDir(), 'import-id-map.json'),
+            readFileSync(join(caseDir(), 'import-id-map.json'), 'utf-8').replace(id, 'edited')
+          )
+      ],
+      [
+        'it was renamed to the id of another entry',
+        (id) =>
+          appendManifestEntry(caseDir(), {
+            type: 'exhibit',
+            exhibitId: id,
+            caseId,
+            kind: 'attachment',
+            origin: 'manual-upload',
+            name: 'other.json',
+            exhibitNumber: 9,
+            path: join(caseId, 'attachments', 'other.json'),
+            contentHash: 'a'.repeat(64),
+            sizeBytes: 1,
+            timestamp: '2027-01-01T00:00:00.000Z',
+            operatorId: getInstallationId(),
+            operatorName: 'Test Operator',
+            toolVersion: '9.0.0'
+          })
+      ],
+      [
+        'its row is in another Case',
+        () =>
+          getDb()
+            .prepare('UPDATE exhibits SET case_id = ? WHERE case_id = ?')
+            .run(createCase({ name: 'Other' }).id, caseId),
+        true
+      ]
+    ])(
+      'signs nothing for an imported Exhibit when %s',
+      async (_name, change, asAnother = false) => {
+        const source = await commit()
+        caseId = await reimport(asAnother)
+        const [{ id }] = listExhibits(caseId)
+        expect(id === source).toBe(asAnother)
+        change(id)
+        const before = manifest()
+        const from = {
+          exhibitId: id,
+          contentHash: sha256(MAIGRET),
+          outputs: [
+            { derivation: 'one', fileName: 'one.json', bytes: Buffer.from('one'), parameters: {} }
+          ]
+        }
+        expect(await recordDerivations(caseId, [from], undefined, { imported: true })).toEqual([
+          [{ derivation: 'one', status: 'not-recorded', reason: 'exhibit-unconfirmed' }]
+        ])
+        expect(manifest()).toBe(before)
+        expect(existsSync(join(caseDir(), 'attachments', 'one.json'))).toBe(false)
+      }
+    )
   })
 
   describe('orphan cleanup', () => {
@@ -673,7 +790,7 @@ describe('recording a committed tool report (#2299)', () => {
     })
 
     // The rows were once listed before the export's first wait, and its snapshot taken after.
-    it('packs a reading, and other entries, that arrive while it prepares', async () => {
+    it('packs a reading that arrives while it prepares', async () => {
       await commit()
       vi.mocked(exhibitService.verifyExhibit).mockImplementationOnce(async (inCase, exhibitId) => {
         expect(await record(exhibitId)).toEqual(RECORDED)
@@ -685,11 +802,27 @@ describe('recording a committed tool report (#2299)', () => {
       expect(verifyEvidencePackage(unpacked).pass).toBe(true)
     })
 
-    it('refuses a package when a recorded list is gone or changed after its row', async () => {
+    it('writes no package when a recorded list is gone', async () => {
       const id = await commit()
       await record(id)
       rmSync(outputOf(id))
       await expect(exportPackage()).rejects.toThrow()
+    })
+
+    // As for any other stored file that no longer has its signed hash.
+    it('packs a recorded list that was changed, and the package fails verification', async () => {
+      const id = await commit()
+      await record(id)
+      const changed = RECORDS.replace('ExampleForum', 'ExampleOther')
+      writeFileSync(outputOf(id), changed)
+      const unpacked = await exportPackage()
+      const [name] = packagedLists(unpacked)
+      expect(readFileSync(join(unpacked, 'attachments', name), 'utf-8')).toBe(changed)
+      const { pass, checks } = verifyEvidencePackage(unpacked)
+      expect(pass).toBe(false)
+      expect(checks.filter(({ status }) => status === 'fail')).toMatchObject([
+        { name: `derivation transform:maigret-ndjson.v1 of ${id}` }
+      ])
     })
   })
 })

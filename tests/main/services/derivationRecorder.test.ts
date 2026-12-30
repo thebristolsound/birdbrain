@@ -424,6 +424,8 @@ describe('recordDerivations (#1190)', () => {
       expect(signedExhibit()).toBeDefined()
       pointAt(append(change))
       expect(signedExhibit()).toBeUndefined()
+      // No import brought this entry, so accepting imported Exhibits does not accept it either.
+      expect(signedExhibits(caseId, [exhibitId], undefined, { imported: true }).size).toBe(0)
     })
 
     it('gives nothing on a chain that does not verify', () => {

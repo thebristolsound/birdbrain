@@ -257,7 +257,7 @@ describe('a tab or a Capture Session that changes before the cut', () => {
     const refused = {
       state: 'refused',
       targetId: TAB,
-      message: 'This tab is behind another in its window. Bring it to the front, then capture.'
+      message: 'This tab is not visible. Bring it to the front, then capture.'
     }
     expect(await captures.capture(TAB, { scrollToLoad: false })).toEqual(refused)
     expect(warn).not.toHaveBeenCalled()

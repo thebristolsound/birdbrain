@@ -387,14 +387,14 @@ describe('what a commit says of tool reports', () => {
     [
       'not recorded for want of an Operator name',
       READ.unnamed,
-      'info',
+      'warn',
       'Committed a.json',
       'Recognized as a tool report, not recorded: set an Operator name in Settings.'
     ],
     [
       'damaged',
       READ.unread('invalid-record'),
-      'info',
+      'warn',
       'Committed a.json',
       'Recognized as a tool report, not recorded: ' +
         'the adapter that claims this file could not read line 3.'
@@ -456,7 +456,7 @@ describe('what a commit says of tool reports', () => {
     ]
     expect((await commit(files)).notices).toEqual([
       [
-        'info',
+        'warn',
         'Committed 4 files',
         '1 read as a tool report, with 1 record. ' +
           '1 could not be checked for automatic report reading. ' +
@@ -487,6 +487,14 @@ describe('what a commit says of tool reports', () => {
         `The reader stopped before it was done. The image is committed. ${counted}`
       ]
     ])
+  })
+
+  it('warns of a report not recorded beside a PDF that has no text', async () => {
+    const pdf = committed('a', {
+      derivations: [{ derivation: 'text', status: 'not-recorded', reason: 'no-text' }]
+    })
+    const [[kind, title]] = (await commit([pdf, file('c', READ.unnamed)])).notices
+    expect([kind, title]).toEqual(['warn', 'The text of a.json was not recorded'])
   })
 
   it('reads the tab of each file it looked at again', async () => {

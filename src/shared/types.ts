@@ -1449,11 +1449,12 @@ export const LOG_CODES = [
   'exhibits.thumbnail_unconfirmed_id',
   // An Exhibit stays committed without a Derived File its commit should have made (#1190). Written
   // when reading the file, or storing or signing the output, threw, and when the Operator is told
-  // that text or metadata was not recorded for any reason but a PDF without text.
+  // that text or metadata was not recorded for any reason but a PDF without text, or that a
+  // recognized tool report was not (#2299).
   'exhibits.derivation_failed',
   // A signed entry names a Derived File no row records, and the row was not restored: the file is
-  // gone or changed, or the entry does not bind to the Exhibit (#2299). Written before an export
-  // and when a reading is asked for again.
+  // gone or changed, or the entry does not bind to the Exhibit (#2299). Written before an export,
+  // and when the recorder is asked again for a reading that is signed, which no screen does.
   'exhibits.derivation_unrecovered',
   // The check for a tool report on commit did not run to an answer, or left out a
   // file over the size limit (#2299). `errorCode` says which.

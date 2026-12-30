@@ -64,7 +64,7 @@ function ofOneFile(name: string, reading: Reading): CommitNotice {
       }
     case 'not-recorded':
       return {
-        level: 'info',
+        level: 'warn',
         title: `Committed ${name}`,
         description: `Recognized ${NOT_RECORDED} ${reading.why}`
       }
@@ -134,16 +134,19 @@ export function commitNotice(
   }
   if (committed.length === 1) return ofOneFile(readings[0].name, readings[0].reading)
   const reports = ofManyFiles(readings, committed.length)
+  // ADR-0061, ruling 9: a report that was recognized and not recorded is a warning.
+  const lacksReport = readings.some(({ reading }) => reading.kind === 'not-recorded')
   // What a PDF or an image lacks comes first and as it stands, with the reports after it.
   if (unrecorded) {
     return {
-      level: unrecorded.failed ? 'warn' : 'info',
+      level: unrecorded.failed || lacksReport ? 'warn' : 'info',
       title: unrecorded.title,
       description: `${unrecorded.description} ${reports}`
     }
   }
+  const allRecorded = readings.every(({ reading }) => reading.kind === 'recorded')
   return {
-    level: readings.every(({ reading }) => reading.kind === 'recorded') ? 'success' : 'info',
+    level: lacksReport ? 'warn' : allRecorded ? 'success' : 'info',
     title: `Committed ${committed.length} files`,
     description: reports
   }

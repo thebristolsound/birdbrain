@@ -312,9 +312,16 @@ member's copy refuses each of these rows, and an application that lands without 
 fails the deferred key, so signed, any of them would roll back every member's session rows, as
 above.
 
-The import itself signs one kind of tag: a tag with no author that it gives a new id, because the
-archived signature covers the old id and no other copy holds the new one. Such a tag gets a new id
-when its own is taken on this copy, and always when it is deleted.
+The import itself signs one kind of tag: a tag of this copy's own that it gives a new id, because
+the archived signature covers the old id and no other copy holds the new one. A tag with no author
+gets a new id when its own is taken on this copy, and always when it is deleted. A live tag of
+another member merges into that member's live tag of the same name. When there is none and the
+archived id is taken, because that member has since deleted or renamed the tag or because this copy
+is that member's, the tag becomes this copy's own: it merges into this copy's live tag of that name,
+or takes a new id and this copy's signature. Kept under its author with a new id, it could never
+reach another member, because only that author can sign it, and an application of it in a Shared Case
+would fail the deferred key at every session. Whoever applied the tag in the archive stays the
+author of that application.
 
 A Case whose chain holds an `archive-export` at any depth signs no older row at the first share.
 Before sync, a teammate collaborated by importing the Owner's archive, and an import keeps each row

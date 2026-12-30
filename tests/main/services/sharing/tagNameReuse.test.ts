@@ -11,6 +11,7 @@ import {
   createTag,
   deleteTag,
   findOrCreateTagByName,
+  getNoteTagsForCase,
   getTag,
   getTagsForCapture,
   getTagsForNote,
@@ -86,11 +87,11 @@ describe('a tag name used again in a Shared Case', () => {
     }
   }
 
-  // One sync of the member from the Owner, which leaves the member active.
-  async function sync(caseId: string) {
-    await activate(owner)
-    const source = recordSource(caseId, owner)
-    await activate(member)
+  // One sync, of the member from the Owner unless told otherwise, which leaves the receiver active.
+  async function sync(caseId: string, from = owner, to = member) {
+    await activate(from)
+    const source = recordSource(caseId, from)
+    await activate(to)
     return pull(caseId, source)
   }
 
@@ -367,6 +368,95 @@ describe('a tag name used again in a Shared Case', () => {
       expect(getTagsForNote(note).map(({ id, name }) => [id, name])).toEqual([
         [restored.id, 'Evidence']
       ])
+    })
+
+    // The Owner's tag on a note the member received, and the member's backup of the Case.
+    async function memberBackup(): Promise<{ tag: Tag; backup: string }> {
+      const tag = createTag({ name: 'Evidence', color: '#ff0000' })
+      taggedNote(CASE_ID, 'First', tag.id)
+      expect((await sync(CASE_ID)).errors).toEqual([])
+      return { tag, backup: await exported(CASE_ID) }
+    }
+
+    // The Owner's change of the tag, received by the member.
+    async function ownerChanges(change: () => unknown): Promise<void> {
+      await activate(owner)
+      change()
+      expect((await sync(CASE_ID)).errors).toEqual([])
+    }
+
+    const authorOf = (id: string): unknown =>
+      getDb().prepare('SELECT author_installation_id FROM tags WHERE id = ?').pluck().get(id)
+
+    // The Owner's tag holds its id here, and only the Owner could sign a copy under a new one as the
+    // Owner's, so the copy is the member's.
+    it.each([
+      ['deleted', (id: string) => deleteTag(id)],
+      ['renamed', (id: string) => updateTag({ id, name: 'Cleared' })]
+    ])("carries another member's tag from a backup made before it was %s", async (_c, change) => {
+      const { tag, backup } = await memberBackup()
+      await ownerChanges(() => change(tag.id))
+
+      const { newCaseId } = await importCaseArchive(backup)
+      const [imported] = listTags().filter(({ name }) => name === 'Evidence')
+      expect(imported).toMatchObject({ name: 'Evidence', color: '#ff0000' })
+      expect(imported.id).not.toBe(tag.id)
+      // The Owner still reads as the one who put it on the imported note.
+      expect(Object.values(getNoteTagsForCase(newCaseId))).toEqual([
+        [expect.objectContaining({ id: imported.id, own: false, others: [expect.anything()] })]
+      ])
+
+      const note = taggedNote(CASE_ID, 'Second', imported.id)
+      const { captureId } = await addCapture(CASE_ID, member, 1)
+      addTagToCapture({ captureId, tagId: imported.id })
+      expect((await sync(CASE_ID, member, owner)).errors).toEqual([])
+      expect(getTagsForNote(note)).toEqual([imported])
+      expect(getTagsForCapture(captureId)).toEqual([imported])
+      expect(authorOf(imported.id)).toBe(member.installationId)
+
+      await activate(member)
+      createNote({ caseId: CASE_ID, title: 'Later' })
+      expect((await sync(CASE_ID, member, owner)).errors).toEqual([])
+      expect(listNotes(CASE_ID).map(({ title }) => title)).toContain('Later')
+    })
+
+    it("joins another member's tag to this installation's live tag of that name", async () => {
+      const { tag, backup } = await memberBackup()
+      const own = createTag({ name: 'evidence', color: '#0000ff' })
+      await ownerChanges(() => deleteTag(tag.id))
+
+      const { newCaseId } = await importCaseArchive(backup)
+      const [note] = listNotes(newCaseId)
+      expect(getTagsForNote(note.id)).toEqual([own])
+      expect(listTags()).toEqual([own])
+    })
+
+    // Both tags need a new id, and this installation can hold one live tag of the name.
+    it("joins another member's tag to this installation's own from the same backup", async () => {
+      const { tag } = await memberBackup()
+      const own = createTag({ name: 'Evidence' })
+      const [{ id: noteId }] = listNotes(CASE_ID)
+      addTagToNote({ noteId, tagId: own.id })
+      const backup = await exported(CASE_ID)
+      deleteTag(own.id)
+      await ownerChanges(() => deleteTag(tag.id))
+
+      const { newCaseId } = await importCaseArchive(backup)
+      expect(names(listTags())).toEqual(['Evidence'])
+      const [{ id }] = listTags()
+      expect(Object.values(getNoteTagsForCase(newCaseId))).toEqual([
+        [expect.objectContaining({ id, own: true, others: [expect.anything()] })]
+      ])
+    })
+
+    // A member's backup names the Owner as the author of a tag the Owner holds as its own.
+    it("finds the author's own tag in a backup another member made", async () => {
+      const { tag, backup } = await memberBackup()
+      await activate(owner)
+      const { newCaseId } = await importCaseArchive(backup)
+      const [note] = listNotes(newCaseId)
+      expect(getTagsForNote(note.id)).toEqual([tag])
+      expect(listTags()).toEqual([tag])
     })
   })
 })

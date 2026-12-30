@@ -259,8 +259,8 @@ export.
 On the same day `src/main/services/derivationRecorder.ts` and `src/main/services/signedFiles.ts`
 were added to the Capture lifecycle table at blocking tier, in the change that creates them
 (#1190). The first stores what was computed from an Exhibit at its commit and signs a `derivation`
-entry for it. The second says which files of a Case a signed entry names, so that Clean Orphans
-leaves them. The rows for `src/main/services/pdfReader/**` and `operatorName.ts` changed with it: a
+entry for it. The second says which files of a Case an `exhibit` or `derivation` entry names, so that
+Clean Orphans leaves them. The rows for `src/main/services/pdfReader/**` and `operatorName.ts` changed with it: a
 PDF's text and metadata are signed from this change on. Neither new file matched an entry before
 these rows.
 
@@ -502,7 +502,7 @@ independent of the Operator who holds it.
 | `src/main/services/selectorMatch.ts` | blocking | The Selector matcher: decides which Selectors a Capture's text matches, and so which persisted matches the Selector repo writes (follows the selector cluster call below). Added 2026-11-03 |
 | `src/packages/tool-report/**` | blocking | Reads a Maigret or Sherlock report's bytes into records through one adapter per format, or refuses the file, and encodes a record list into the stored form the OSINT tool adapter design anchors in a signed `derivation` entry (ADR-0061). A wrong field mapping or a changed stored form is a wrong statement about what a report held (#2405). Added 2026-12-06 |
 | `src/main/services/derivationRecorder.ts` | blocking | The one recorder of a derivation at commit (#1190): finds the verified `exhibit` entry this installation signed, refuses bytes that were not computed from the file that entry names, stores the output beside the Exhibit, and signs a `derivation` entry for it. A defect here signs a statement about the wrong file, or an entry whose file is not there. Added 2026-12-30 |
-| `src/main/services/signedFiles.ts` | blocking | Names the files of a Case that a signed entry names, for Clean Orphans, which deletes without a record (#1190). A name left out here lets it delete a file the Manifest still names. Added 2026-12-30 |
+| `src/main/services/signedFiles.ts` | blocking | Says whether an `exhibit` or `derivation` entry of a Case names a file, for Clean Orphans, which deletes without a record (#1190). It answers that it cannot tell when the Manifest is missing, empty, cut short or does not verify, and Clean Orphans then keeps the file. A wrong `unsigned` lets it delete a file the Manifest still names. It does not cover the files of a `capture` entry, which gives an id and hashes and no path. Added 2026-12-30 |
 | `src/packages/pdf-document/**` | blocking | Reads a PDF's text by page and its metadata, names the pages and character maps its library reports a loss for, and says when it reports a damaged file or a property left out. Such a report dropped without a word is a wrong statement about what a document says, and so is a claim that the text is whole, since the library does not report every loss (#1190). Added 2026-12-29 |
 | `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read. At a commit it checks them against the signed `exhibit` entry instead, decides whether the text and metadata are whole enough to sign, and lays out both stored files (#1190). Added 2026-12-29 |
 | `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing (#47). Added 2026-12-30 |

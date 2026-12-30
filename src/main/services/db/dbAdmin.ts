@@ -25,7 +25,7 @@ import {
   removeCaseDependentsSigned,
   rewriteLocalRow
 } from '@main/services/sharing/workingRows'
-import { signedFilePaths } from '@main/services/signedFiles'
+import { signedFileLookup, type SignedAnswer } from '@main/services/signedFiles'
 import { inCasePath } from '../../../packages/evidence-package-layout/index'
 import { buildCsv } from '@main/services/csvEscape'
 import { parseNoteAnchor } from '@shared/noteAnchor'
@@ -666,13 +666,13 @@ export function findOrphans(): OrphanReport {
   const db = getDb()
   const dbOrphans: OrphanReport['dbOrphans'] = []
   const fileOrphans: string[] = []
-  const unreadManifests: string[] = []
+  const unsettledCases: string[] = []
 
   let storageRoot: string
   try {
     storageRoot = getStorageRoot()
   } catch {
-    return { dbOrphans, fileOrphans, unreadManifests }
+    return { dbOrphans, fileOrphans, unsettledCases }
   }
 
   const captures = db
@@ -776,13 +776,14 @@ export function findOrphans(): OrphanReport {
         if (!captureIds.has(parsed.captureId) && !knownPaths.has(rel)) unrecorded.push(rel)
       }
       if (unrecorded.length === 0) continue
-      const signed = signedFilePaths(casePath)
-      if (signed) fileOrphans.push(...unrecorded.filter((rel) => !signed.has(inCasePath(rel))))
-      else unreadManifests.push(caseDir)
+      const answer = signedFileLookup(casePath, caseDir)
+      const answers = unrecorded.map((rel) => answer(inCasePath(rel)))
+      fileOrphans.push(...unrecorded.filter((_, i) => answers[i] === 'unsigned'))
+      if (answers.includes('unknown')) unsettledCases.push(caseDir)
     }
   }
 
-  return { dbOrphans, fileOrphans, unreadManifests }
+  return { dbOrphans, fileOrphans, unsettledCases }
 }
 
 export function cleanOrphans(report: Pick<OrphanReport, 'dbOrphans' | 'fileOrphans'>): {
@@ -835,18 +836,17 @@ export function cleanOrphans(report: Pick<OrphanReport, 'dbOrphans' | 'fileOrpha
 
   const resolvedRoot = resolve(storageRoot) + sep
   // Read once for each Case: nothing signs an entry while this runs.
-  const signedByCase = new Map<string, Set<string> | null>()
+  const lookups = new Map<string, (path: string) => SignedAnswer>()
   for (const relPath of report.fileOrphans) {
     const absPath = resolve(defaultCaptureStore.resolveAbsolute(relPath))
     if (!absPath.startsWith(resolvedRoot)) continue
     const inRoot = absPath.slice(resolvedRoot.length)
     const [caseDir] = inRoot.split(sep)
     if (sharedCaseIds.has(caseDir)) continue
-    if (!signedByCase.has(caseDir)) {
-      signedByCase.set(caseDir, signedFilePaths(join(storageRoot, caseDir)))
-    }
-    // Kept when a signed entry names it, and when the entries cannot be read.
-    if (signedByCase.get(caseDir)?.has(inCasePath(inRoot)) !== false) continue
+    const answer = lookups.get(caseDir) ?? signedFileLookup(join(storageRoot, caseDir), caseDir)
+    lookups.set(caseDir, answer)
+    // Kept when a signed entry names it, and when nothing settles whether one does.
+    if (answer(inCasePath(inRoot)) !== 'unsigned') continue
     if (existsSync(absPath)) {
       unlinkSync(absPath)
       filesRemoved++

@@ -116,7 +116,7 @@ describe('DbUtilities confirm labels (#1538)', () => {
     const findOrphans = vi.fn().mockResolvedValue({
       dbOrphans: [],
       fileOrphans: ['case-1/orphan.html'],
-      unreadManifests: []
+      unsettledCases: []
     })
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
     renderUtilities()
@@ -144,7 +144,7 @@ describe('DbUtilities confirm labels (#1538)', () => {
         }
       ],
       fileOrphans: ['case-1/orphan.html', 'case-1/orphan.png'],
-      unreadManifests: []
+      unsettledCases: []
     })
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
     renderUtilities()
@@ -159,12 +159,15 @@ describe('DbUtilities confirm labels (#1538)', () => {
   })
 
   it.each([
-    [['case-1'], 'No orphans found. 1 Case holds files that no record names'],
+    [
+      ['case-1'],
+      'No orphans found. 1 Case holds files that no record names, and the Manifest does not settle whether a signed entry named them. Those files are not listed.'
+    ],
     [['case-1', 'case-2'], 'No orphans found. 2 Cases hold files that no record names']
-  ])('says which files a scan could not judge (#1190): %o', async (unreadManifests, text) => {
+  ])('says which files a scan could not judge (#1190): %o', async (unsettledCases, text) => {
     const findOrphans = vi
       .fn()
-      .mockResolvedValue({ dbOrphans: [], fileOrphans: [], unreadManifests })
+      .mockResolvedValue({ dbOrphans: [], fileOrphans: [], unsettledCases })
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
     renderUtilities()
     fireEvent.click(screen.getByRole('button', { name: 'Scan' }))

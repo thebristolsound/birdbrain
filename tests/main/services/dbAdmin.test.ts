@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -33,6 +34,8 @@ import { rowVerifiesAsOwn, signLocalRow } from '@main/services/sharing/workingRo
 import { deletePin, saveAnnotations, upsertPin } from '@main/services/annotations'
 import { addTagToCapture, addTagToNote, createTag } from '@main/services/db/tagRepo'
 import { insertDerivedFile } from '@main/services/db/derivedFileRepo'
+import { insertExhibit } from '@main/services/db/exhibitRepo'
+import { appendManifestEntry } from '@main/services/manifest'
 import {
   getDbStats,
   getTableRows,
@@ -891,8 +894,21 @@ describe('dbAdmin', () => {
           contentHash: 'c'.repeat(64),
           path: recorded,
           createdAt: '2026-01-01T00:00:00.000Z',
-          manifestSeq: 0
+          manifestSeq: 1
         })
+        const at = { timestamp: '2026-01-01T00:00:00.000Z', operatorId: 'op', operatorName: 'Op' }
+        for (const captureId of ['source-capture-id', parent]) {
+          appendManifestEntry(join(tempDir, caseId), {
+            type: 'capture',
+            captureId,
+            caseId,
+            url: 'https://example.com/renamed',
+            contentHash: 'h',
+            sizeBytes: 1,
+            toolVersion: '0.1.0',
+            ...at
+          })
+        }
 
         expect(findOrphans().fileOrphans).toEqual([stray])
       } finally {
@@ -915,11 +931,82 @@ describe('dbAdmin', () => {
         writeFileSync(join(tempDir, rel), 'bytes')
         return rel
       })
-    const line = (entry: object): string => `${JSON.stringify(entry)}\n`
-    const manifest = (text: string, name = 'manifest.jsonl', dir = caseId): void =>
-      writeFileSync(join(tempDir, dir, name), text)
-    const names = (outputPath: string, parentExhibitId = 'doc-1'): string =>
-      line({ type: 'derivation', parentExhibitId, outputPath })
+    const there = (files: string[]): boolean[] => files.map((rel) => existsSync(join(tempDir, rel)))
+    const chainPath = (name = 'manifest.jsonl'): string => join(tempDir, caseId, name)
+    const who = {
+      timestamp: '2026-04-05T12:00:00.000Z',
+      operatorId: 'op-1',
+      operatorName: 'Test Operator',
+      toolVersion: '0.1.0'
+    }
+    const contentHash = 'a'.repeat(64)
+    const sign = {
+      exhibit: (exhibitId = 'doc-1', path = `${caseId}/documents/${exhibitId}.pdf`, dir = caseId) =>
+        appendManifestEntry(join(tempDir, dir), {
+          type: 'exhibit',
+          exhibitId,
+          caseId: dir,
+          kind: 'document',
+          origin: 'manual-upload',
+          name: 'a.pdf',
+          exhibitNumber: 1,
+          path,
+          contentHash,
+          sizeBytes: 5,
+          ...who
+        }),
+      derivation: (outputPath: string, parentExhibitId = 'doc-1', dir = caseId) =>
+        appendManifestEntry(join(tempDir, dir), {
+          type: 'derivation',
+          caseId: dir,
+          parentExhibitId,
+          parentContentHash: contentHash,
+          derivation: 'text',
+          derivationToolVersion: '0.1.0',
+          derivationParameters: {},
+          outputHash: contentHash,
+          outputPath,
+          ...who
+        }),
+      capture: (captureId: string) =>
+        appendManifestEntry(join(tempDir, caseId), {
+          type: 'capture',
+          captureId,
+          caseId,
+          url: 'https://example.com',
+          contentHash,
+          sizeBytes: 5,
+          ...who
+        }),
+      deletion: (captureId: string) =>
+        appendManifestEntry(join(tempDir, caseId), {
+          type: 'deletion',
+          captureId,
+          caseId,
+          contentHash,
+          ...who
+        })
+    }
+    const recordExhibit = (manifestSeq: number, id = 'doc-1'): unknown =>
+      insertExhibit({
+        id,
+        caseId,
+        kind: 'document',
+        origin: 'manual-upload',
+        name: 'a.pdf',
+        contentHash,
+        path: join(caseId, 'documents', `${id}.pdf`),
+        committedAt: who.timestamp,
+        manifestSeq
+      })
+
+    // Nothing is listed, the Case is named, and an edited or older report deletes nothing.
+    function expectUnsettled(files: string[]): void {
+      const report = findOrphans()
+      expect(report).toEqual({ dbOrphans: [], fileOrphans: [], unsettledCases: [caseId] })
+      expect(cleanOrphans({ ...report, fileOrphans: files }).filesRemoved).toBe(0)
+      expect(there(files)).toEqual(files.map(() => true))
+    }
 
     beforeEach(() => {
       tempDir = mkdtempSync(join(tmpdir(), 'bb-db-admin-signed-'))
@@ -933,48 +1020,110 @@ describe('dbAdmin', () => {
     })
 
     it('never lists or deletes one, and still cleans a file nothing names', () => {
-      const [text, original, stray] = put(caseId, signed, 'doc-1.pdf', 'stray.txt')
-      manifest(
-        // An imported Case keeps the source Case's id, and a Windows one its separator.
-        names(`source-case\\documents\\${signed}`) +
-          line({ type: 'exhibit', path: `${caseId}/documents/doc-1.pdf` })
-      )
+      const files = put(caseId, signed, 'doc-1.pdf', 'stray.txt')
+      sign.exhibit()
+      // An imported Case keeps the source Case's id, and a Windows one its separator.
+      sign.derivation(`source-case\\documents\\${signed}`)
       const report = findOrphans()
-      expect(report).toEqual({ dbOrphans: [], fileOrphans: [stray], unreadManifests: [] })
+      expect(report).toEqual({ dbOrphans: [], fileOrphans: [files[2]], unsettledCases: [] })
       // The report comes back from the renderer, and an entry may have been signed since the scan.
-      const edited = { ...report, fileOrphans: [text, original, stray] }
+      const edited = { ...report, fileOrphans: files }
       expect(cleanOrphans(edited)).toEqual({ dbRecordsRemoved: 0, filesRemoved: 1 })
-      expect([text, original, stray].map((rel) => existsSync(join(tempDir, rel)))).toEqual([
-        true,
-        true,
-        false
-      ])
+      expect(there(files)).toEqual([true, true, false])
     })
 
-    it('reads the other chains of the Case too, and a directory no Case record names', () => {
-      put(caseId, signed)
-      manifest(names(`${caseId}/documents/${signed}`), memberChainPath('peer'))
-      put('no-such-case', signed)
-      manifest(names(`no-such-case/documents/${signed}`), 'manifest.jsonl', 'no-such-case')
+    it('reads a directory no Case record names', () => {
+      const [, stray] = put('no-such-case', signed, 'stray.txt')
+      sign.derivation(`no-such-case/documents/${signed}`, 'doc-1', 'no-such-case')
+      expect(findOrphans()).toMatchObject({ fileOrphans: [stray], unsettledCases: [] })
+    })
+
+    it('lists a Derived File of a Capture whose signed deletion took it', () => {
+      const [text] = put(caseId, 'cap-1_text.txt')
+      sign.capture('cap-1')
+      sign.derivation(text, 'cap-1')
       expect(findOrphans().fileOrphans).toEqual([])
-    })
-
-    it('lists a Derived File of a Capture that a deletion entry covers', () => {
-      const [text] = put(caseId, signed)
-      manifest(names(text) + line({ type: 'deletion', captureId: 'doc-1' }))
+      sign.deletion('cap-1')
       expect(findOrphans().fileOrphans).toEqual([text])
     })
 
     it.each([
-      ['a line that is not JSON', (dir: string) => writeFileSync(dir, '{"type":\n')],
-      ['a Manifest that cannot be opened', (dir: string) => mkdirSync(dir)]
+      ['an Exhibit that is no Capture', () => sign.exhibit()],
+      ['an id no entry gives', () => undefined]
+    ])('keeps a Derived File when a signed deletion names %s', (_name, before) => {
+      const files = put(caseId, signed)
+      before()
+      sign.derivation(files[0])
+      sign.deletion('doc-1')
+      expect(findOrphans()).toMatchObject({ fileOrphans: [], unsettledCases: [] })
+      expect(cleanOrphans({ dbOrphans: [], fileOrphans: files }).filesRemoved).toBe(0)
+    })
+
+    it.each([
+      ['the Manifest', 'manifest.jsonl'],
+      ['a chain beside it', memberChainPath('peer')]
+    ])('deletes nothing on an unsigned deletion line in %s', (_name, chain) => {
+      const files = put(caseId, signed, 'cap-1_text.txt', 'stray.txt')
+      sign.capture('cap-1')
+      sign.derivation(files[1], 'cap-1')
+      sign.exhibit()
+      sign.derivation(files[0])
+      const line = (captureId: string): string =>
+        `${JSON.stringify({ type: 'deletion', captureId })}\n`
+      appendFileSync(chainPath(chain), line('doc-1') + line('cap-1'))
+      expectUnsettled(files)
+    })
+
+    it.each<[string, (path: string) => void]>([
+      ['a line that is not JSON', (path) => appendFileSync(path, '{"type":\n')],
+      [
+        'a line that was changed',
+        (path) =>
+          writeFileSync(path, readFileSync(path, 'utf-8').replace('_text.txt', '_other.txt'))
+      ],
+      ['a Manifest that cannot be opened', (path) => (rmSync(path), mkdirSync(path))],
+      ['no Manifest', (path) => rmSync(path)],
+      ['an empty Manifest', (path) => writeFileSync(path, '')]
     ])('lists and deletes nothing in a Case with %s, and says so', (_name, damage) => {
-      const [stray] = put(caseId, 'stray.txt')
-      damage(join(tempDir, caseId, 'manifest.jsonl'))
+      const files = put(caseId, signed, 'stray.txt')
+      sign.exhibit()
+      sign.derivation(files[0])
+      damage(chainPath())
+      expectUnsettled(files)
+    })
+
+    // The chain that is left verifies, so only what else is there can tell.
+    it('lists and deletes nothing when the Manifest ends before an entry that a row names', () => {
+      const files = put(caseId, 'doc-2_text.txt', 'stray.txt')
+      sign.exhibit()
+      recordExhibit(3, 'doc-3')
+      expectUnsettled(files)
+    })
+
+    it.each([
+      ['its signed entry', false],
+      ['its row', true]
+    ])('keeps a file named for an Exhibit that is there by %s', (_name, byRow) => {
+      const files = put(caseId, signed, 'stray.txt')
+      sign.exhibit(byRow ? 'doc-2' : 'doc-1')
+      if (byRow) recordExhibit(0)
+      expect(findOrphans()).toMatchObject({ fileOrphans: [files[1]], unsettledCases: [caseId] })
+      expect(cleanOrphans({ dbOrphans: [], fileOrphans: files }).filesRemoved).toBe(1)
+      expect(there(files)).toEqual([true, false])
+    })
+
+    // A thumbnail is a Derived File too. A Capture's own files are not covered.
+    it('still cleans pooled files and Capture files in a Case that signed nothing', () => {
+      const strays = [join(caseId, 'staging', 'a.pdf'), join(caseId, 'cap-1.mhtml')]
+      mkdirSync(join(tempDir, caseId, 'staging'))
+      for (const rel of [...strays, join(caseId, 'cap-1_thumb.jpg')]) {
+        writeFileSync(join(tempDir, rel), 'bytes')
+      }
       const report = findOrphans()
-      expect(report).toEqual({ dbOrphans: [], fileOrphans: [], unreadManifests: [caseId] })
-      expect(cleanOrphans({ ...report, fileOrphans: [stray] }).filesRemoved).toBe(0)
-      expect(existsSync(join(tempDir, stray))).toBe(true)
+      expect(report.fileOrphans.sort()).toEqual(strays.sort())
+      expect(report.unsettledCases).toEqual([caseId])
+      recordExhibit(0)
+      expect(findOrphans().fileOrphans).toEqual([strays.find((rel) => rel.includes('staging'))])
     })
   })
 
@@ -1032,7 +1181,7 @@ describe('dbAdmin', () => {
       const noPdf = seedCapture('no-pdf', ['warc.gz'])
 
       const report = findOrphans()
-      expect(report).toEqual({ dbOrphans: [], fileOrphans: [], unreadManifests: [] })
+      expect(report).toEqual({ dbOrphans: [], fileOrphans: [], unsettledCases: [] })
       expect(cleanOrphans(report)).toEqual({ dbRecordsRemoved: 0, filesRemoved: 0 })
 
       expect(getCapture(noRecord)).toBeDefined()

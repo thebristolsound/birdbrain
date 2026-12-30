@@ -1150,9 +1150,9 @@ export interface OrphanReport {
     missingPaths: string[]
   }>
   fileOrphans: string[]
-  // The Cases, by directory, that hold files no record names and whose Manifest, or another chain
-  // beside it, could not be read. A signed entry may name those files, so none is in `fileOrphans`.
-  unreadManifests: string[]
+  // The Cases, by directory, that hold files no record names and whose chains do not settle whether
+  // a signed entry names them. None of those files is in `fileOrphans`.
+  unsettledCases: string[]
 }
 
 // Notes whose stored plain text or references no longer match their document (#662).

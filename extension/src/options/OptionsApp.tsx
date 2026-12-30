@@ -37,22 +37,7 @@ const Lock = () => (
 )
 
 const Logo = () => (
-  <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[5px] bg-accent">
-    <svg
-      className="h-[15px] w-[15px] text-white"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="10" />
-      <circle cx="12" cy="12" r="6" />
-      <circle cx="12" cy="12" r="2" />
-    </svg>
-  </span>
+  <img src="/icons/icon-48.png" alt="" className="h-[26px] w-[26px] shrink-0 rounded-[5px]" />
 )
 
 // ---------- Copy, per state ----------

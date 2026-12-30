@@ -490,7 +490,8 @@ test.describe('Top bar layout', () => {
             ]) {
               // With a count or a notice too, "Egress unknown" leaves the bar up to 18 pixels
               // short here. It was short before the mark said "Session running" as well.
-              if (inset === 138 && width === 1000 && (count > 0 || notice)) continue
+              const short = word === 'Egress unknown' && inset === 138 && width === 1000
+              if (short && (count > 0 || notice)) continue
               const state = `${name}, ${count} stored, notice ${notice}, ${word}, ${inset}, ${width}`
               await expectFit(word, inset, width, state)
               // The name keeps some room.

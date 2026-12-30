@@ -28,10 +28,18 @@ failed. The exporter could also remove an earlier Capture, or an earlier deletio
 of it. A Capture after the gap loses any "signed no earlier than" limit from before it, until the next
 trusted timestamp in the chain.
 
-That is no worse than such a Case is today. Birdbrain now puts trusted timestamps over the chain only
-in Shared Cases (`src/main/services/timestampWorker.ts:297`), so an exporter can already sign a Case
-like this again from its first line, and the chain passes. But a gap gives up, for those older lines,
-what the unmerged work for [#586](https://github.com/thebristolsound/birdbrain/issues/586) would add.
+**How that compares with such a Case today.**
+
+- **Lines before the gap: no worse.** Birdbrain now puts trusted timestamps over the chain only in
+  Shared Cases (`src/main/services/timestampWorker.ts:297`), so an exporter can already sign a Case
+  like this again from its first line, and the chain passes. But a gap gives up, for those older
+  lines, what the unmerged work for
+  [#586](https://github.com/thebristolsound/birdbrain/issues/586) would add.
+- **Lines after the gap: worse.** Today, a line that follows a trusted timestamp was signed no earlier
+  than that time (`src/shared/verify/entryTimeLimits.ts:48`), and the exporter's key does not change
+  this (`website/content/docs/threat-model.mdx:60`). With a gap between the two, the exporter could
+  have signed the line before that timestamp existed. A Capture with no trusted timestamp of its own
+  can then have no trusted time bound at all.
 
 **What it costs to build.** One large and one medium change, two releases before any address stops
 shipping, and a line type that every later verifier must read.
@@ -97,7 +105,8 @@ fixed, because each line's hash covers the hash of the line before it
 
 **What a stand-in does to this.** The hash of the line before is part of the text that is gone. So the
 link over the gap is only what the stand-in's signer says it is. Nothing after the gap fixes
-anything before it any more.
+anything before it any more. For the same reason, a trusted timestamp before the gap no longer shows
+that a line after it was signed later.
 
 **What follows.** Before a gap, an exporter can write whatever their own key can sign. That includes
 `import`, `member-add` and `merge`, the lines that say which key belongs to somebody else. The
@@ -370,7 +379,9 @@ Captures (`src/renderer/components/export/DeletedCapturesNotice.tsx`). Proposed 
 > ☐ **Leave out the entries of deleted Captures**
 > The package shows that 3 entries were left out and when those Captures were deleted. Recipients need
 > a verifier that reads schema 10. For the 41 entries that come before one left out, they have only
-> your word: a trusted timestamp no longer shows that those entries are unchanged and complete.
+> your word: a trusted timestamp no longer shows that those entries are unchanged and complete. An
+> entry that comes after one left out can lose its time limit: a trusted timestamp from before the gap
+> no longer shows that the entry was signed later than that timestamp.
 >
 > 1 other Capture in this Case has one of these addresses. It is not left out.
 
@@ -394,7 +405,7 @@ rules on the lines it built, and stops on any failure.
 | Alternative | Why not |
 | --- | --- |
 | A stand-in in an imported or Shared Case, by any rule on where it stands | [Each one was broken](#the-rule-and-the-rules-that-failed) |
-| Allow a stand-in in any Case, but only when no anchor and no teammate's `merge` has fixed a later line | It would cost no proof, because the exporter could sign those lines again anyway. But once the #586 work lands, each changed Case is anchored every five minutes while timestamping is on, so the choice would seldom be there |
+| Allow a stand-in in any Case, but only when no anchor and no teammate's `merge` has fixed a later line | For the lines before the gap it would cost no proof, because the exporter could sign them again anyway. The lines after it would still lose their time limit. And once the #586 work lands, each changed Case is anchored every five minutes while timestamping is on, so the choice would seldom be there |
 | An unsigned gap | Lines before it can be swapped without a key, and older verifiers call the package broken |
 | Remove the line and renumber | It breaks every later hash and signature, and hides that anything stood there |
 | Sign the statement once, into the Case's own Manifest | Every later package would need the newer verifier, withheld or not |
@@ -468,9 +479,11 @@ This text would be added to the ADR if the maintainer accepts the design. It is 
 > sign a false history in that person's name. In an imported or Shared Case, the address still ships.
 >
 > The cost accepted: the lines before a withheld one rest on the exporter's word. No later anchor
-> covers them, so an earlier Capture or deletion could be changed or missing without a sign. That the
-> line belonged to the deleted Capture is also the exporter's word. The report, the certification and
-> every verifier state this. Case Archives and sync always carry the full line.
+> covers them, so an earlier Capture or deletion could be changed or missing without a sign. The lines
+> after a withheld one lose any "signed no earlier than" limit from a trusted timestamp before it,
+> until the next trusted timestamp in the chain. Without the gap, that limit holds even against the
+> exporter. That the line belonged to the deleted Capture is also the exporter's word. The report, the
+> certification and every verifier state this. Case Archives and sync always carry the full line.
 
 ## Open questions for the maintainer
 
@@ -484,6 +497,8 @@ This text would be added to the ADR if the maintainer accepts the design. It is 
 - Con: in a package that uses it, the exporter could change what any line before the gap says, the
   address of a kept Capture included, or remove an earlier Capture or deletion, and no later timestamp
   would show it.
+- Con: a Capture after the gap can lose its "signed no earlier than" limit. Today that limit holds
+  even against the exporter, so here the package proves less than one from the same Case does now.
 - Con: it is permanent. Every later verifier has to read it.
 
 **B. No. Build the fallback instead.**
@@ -539,12 +554,14 @@ A is recommended because the notice is already in the dialog, and the cost falls
 **A. Accept the loss, and state it in the dialog, both documents and the verifier. (Recommended)**
 
 - Pro: the Operator can always remove a sign-in address from a Case that qualifies.
-- Con: a recipient must read the statement to know that the older lines are less certain.
+- Con: a recipient must read the statement to know that the older lines are less certain, and that a
+  Capture after the gap can have no time limit.
 
 **B. Accept it, and also record the hash of the line before in each new `deletion` entry.**
 
 - Pro: for later deletions, an anchor after the deletion fixes the older lines again, unless the
   statement was already false when it was signed.
+- Con: it does not give the time limit back to a line between the gap and the deletion.
 - Con: it changes a signed entry, which the issue rules out, and every new deletion would then need a
   newer verifier. This was not tried.
 

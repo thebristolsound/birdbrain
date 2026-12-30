@@ -23,6 +23,7 @@ import {
 } from '../../extension/src/selectionBar'
 import type { ActiveCaseSelectors } from '@shared/types'
 import type { CaptureCardDetails, SelectorMatchInfo } from '@shared/schemas'
+import { installCustomHighlights, markedText } from './customHighlights'
 import { installTrustedInput, operatorMouseUp } from './trustedInput'
 
 type SendResponse = (response?: unknown) => void
@@ -150,6 +151,7 @@ beforeAll(async () => {
       y: 100,
       toJSON: () => ({})
     }) as DOMRect
+  installCustomHighlights()
   // Before the import below: the bar registers its mouseup listener once, at import
   installTrustedInput()
   // Side-effecting import: registers the content script's onMessage listener
@@ -202,7 +204,7 @@ describe('PREPARE_FOR_CAPTURE (#379)', () => {
       SelectorMatchInfo[]
     ]
     expect(matches.length).toBeGreaterThan(0)
-    expect(document.querySelectorAll('mark.birdbrain-selector-highlight').length).toBeGreaterThan(0)
+    expect(markedText()).toEqual(['evil@example.com'])
     expect(document.querySelectorAll('style[data-birdbrain-highlight]').length).toBeGreaterThan(0)
 
     // Inject the real capture toast and raise the real selection bar (#393)
@@ -215,10 +217,9 @@ describe('PREPARE_FOR_CAPTURE (#379)', () => {
 
     expect(document.getElementById('birdbrain-capture-toast')).toBeNull()
     expect(document.querySelector(SELECTION_BAR_SELECTOR)).toBeNull()
-    expect(document.querySelectorAll('mark.birdbrain-selector-highlight').length).toBe(0)
+    expect(CSS.highlights.size).toBe(0)
     expect(document.querySelectorAll('style[data-birdbrain-highlight]').length).toBe(0)
-    // The randomized style container host carries a birdbrain- id prefix; only
-    // the page-owned decoy may survive cleanup
+    // Only the page-owned decoy may survive cleanup
     const remaining = Array.from(document.querySelectorAll('[id^="birdbrain-"]'), (n) => n.id)
     expect(remaining).toEqual(['birdbrain-styles-page'])
     // Known answer: what saveAsMHTML would serialise is the original page
@@ -379,15 +380,19 @@ describe('screenshot paths suppress before any frame (#386)', () => {
     dispatch({ type: 'CHECK_SELECTORS', selectors: SELECTOR_GROUPS })
     showToast({ status: 'capturing' })
     expect(document.getElementById('birdbrain-capture-toast')).not.toBeNull()
-    expect(document.querySelectorAll('mark.birdbrain-selector-highlight').length).toBeGreaterThan(0)
+    expect(markedText()).toEqual(['evil@example.com'])
     return baseline
   }
+
+  /** The page a frame shows: its DOM, and the highlights painted over it. */
+  const pageInFrame = (): string =>
+    document.documentElement.outerHTML + [...CSS.highlights.keys()].join()
 
   function recordDomAtEachFrame(): string[] {
     const framesSeen: string[] = []
     sendMessageMock.mockImplementation(async (message: { type: string }) => {
       if (message.type === 'REQUEST_VIEWPORT_CAPTURE') {
-        framesSeen.push(document.documentElement.outerHTML)
+        framesSeen.push(pageInFrame())
       }
       return {}
     })
@@ -417,7 +422,7 @@ describe('screenshot paths suppress before any frame (#386)', () => {
     // script or a concurrent capture's restore can still inject between slices
     sendMessageMock.mockImplementation(async (message: { type: string }) => {
       if (message.type === 'REQUEST_VIEWPORT_CAPTURE') {
-        framesSeen.push(document.documentElement.outerHTML)
+        framesSeen.push(pageInFrame())
         showToast({ status: 'capturing' })
         expect(document.getElementById('birdbrain-capture-toast')).not.toBeNull()
         // An orphaned content script's selection bar: the live bar is latched

@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 //
 // Known-answer test for the page scan: the matches the content script reports
-// and the text it marks, for regex Selectors whose pattern can match nothing.
+// and the text it marks, for regex Selectors whose pattern can match nothing,
+// and the page's own nodes, which the marks leave as they are.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { removeInjectedBirdbrainUi } from '../../extension/src/captureHygiene'
 import type { SelectorMatchInfo } from '@shared/schemas'
+import { installCustomHighlights, markedText } from './customHighlights'
 
 type SendResponse = (response?: unknown) => void
 type Listener = (message: unknown, sender: unknown, sendResponse: SendResponse) => unknown
@@ -36,13 +39,6 @@ function scan(pattern: string): SelectorMatchInfo[] {
   return matches as SelectorMatchInfo[]
 }
 
-function markedText(): string[] {
-  return Array.from(
-    document.querySelectorAll('mark.birdbrain-selector-highlight'),
-    (mark) => mark.textContent ?? ''
-  )
-}
-
 // The scan is synchronous, so a loop that never ends would hold the test runner
 // past any timeout. Searching for empty text over and over is that loop: throw.
 function failOnEndlessEmptySearch(): void {
@@ -67,6 +63,7 @@ beforeAll(async () => {
       sendMessage: vi.fn()
     }
   })
+  installCustomHighlights()
   // Side-effecting import: registers the content script's onMessage listener
   await import('../../extension/src/content')
 })
@@ -121,5 +118,65 @@ describe('CHECK_SELECTORS with a regex that can match nothing', () => {
 
     expect(expected).toHaveLength(2)
     expect(scan('wallet|')).toEqual(expected)
+  })
+})
+
+describe('CHECK_SELECTORS and the page the marks are on', () => {
+  const LIVE_PAGE =
+    '<main><p>Alice has 5 coins</p><p>Sent by alice</p>' +
+    '<svg><text>alice, by hand</text></svg><textarea>note about alice here</textarea></main>'
+
+  function allTextNodes(): Node[] {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    const nodes: Node[] = []
+    while (walker.nextNode()) nodes.push(walker.currentNode)
+    return nodes
+  }
+
+  it('marks matches in place, on the text nodes the page made', () => {
+    document.body.innerHTML = LIVE_PAGE
+    const body = document.body.innerHTML
+    const nodes = allTextNodes()
+
+    expect(scan('alice')).toHaveLength(2)
+
+    expect(markedText()).toEqual(['Alice', 'alice', 'alice', 'alice'])
+    expect(document.body.innerHTML).toBe(body)
+    allTextNodes().forEach((node, i) => expect(node).toBe(nodes[i]))
+    expect(document.querySelector('textarea')!.value).toBe('note about alice here')
+  })
+
+  it('shows what the page writes to a text node it kept', () => {
+    document.body.innerHTML = LIVE_PAGE
+    const kept = document.querySelector('p')!.firstChild!
+    scan('alice')
+
+    kept.nodeValue = 'Alice has 6 coins'
+
+    expect(document.querySelector('p')!.textContent).toBe('Alice has 6 coins')
+    expect(scan('6 coins')).toHaveLength(1)
+    expect(markedText()).toEqual(['6 coins'])
+  })
+
+  it.each([
+    ['the session ends', () => dispatch({ type: 'CLEAR_HIGHLIGHTS' })],
+    ['a Capture begins', () => dispatch({ type: 'PREPARE_FOR_CAPTURE' })],
+    ['the background strips the tab itself', removeInjectedBirdbrainUi]
+  ])('takes every mark and its style off when %s', (_when, clear) => {
+    const baseline = document.documentElement.outerHTML
+    scan('wallet')
+    expect(CSS.highlights.size).toBe(1)
+    expect(document.documentElement.outerHTML).not.toBe(baseline)
+
+    clear()
+
+    expect(CSS.highlights.size).toBe(0)
+    expect(document.documentElement.outerHTML).toBe(baseline)
+  })
+
+  it('still answers for text that is longer in lower case', () => {
+    document.body.innerHTML = '<p>\u0130\u0130\u0130 alice</p>'
+
+    expect(scan('alice').map((match) => match.matchText)).toEqual(['alice'])
   })
 })

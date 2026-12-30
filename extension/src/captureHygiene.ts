@@ -21,14 +21,17 @@ export function removeInjectedBirdbrainUi(): void {
   document
     .querySelectorAll('div[data-birdbrain-ui="selection-bar"]')
     .forEach((node) => node.remove())
+  // The Selector matches content.ts marks, under its HIGHLIGHT_NAME. An older extension version
+  // wrapped each match in a <mark> instead, and one may still be in a tab it left behind.
+  CSS.highlights.delete('birdbrain-selector-highlight')
   document.querySelectorAll('mark.birdbrain-selector-highlight').forEach((mark) => {
     const parent = mark.parentNode
     mark.replaceWith(...Array.from(mark.childNodes))
     parent?.normalize()
   })
   document
-    // The birdbrain-styles-* node is the div shadow style host content.ts
-    // creates. Constraining to div narrows accidental collisions with
+    // The birdbrain-styles-* node is the div shadow style host an older version
+    // of content.ts created. Constraining to div narrows accidental collisions with
     // page-owned elements; it is not an ownership proof — a page-owned div
     // reusing the extension's id prefix would still be removed
     .querySelectorAll('style[data-birdbrain-highlight="true"], div[id^="birdbrain-styles-"]')

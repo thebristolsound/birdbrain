@@ -114,8 +114,9 @@ The capture time is the app's own (#931): the moment the Capture Server had rece
 request, the page included. The server reads its clock once and passes it to admission as
 `receivedAt`; the signed entry and the database row both carry that value. The page uploads of
 `POST /api/tags/apply` and `POST /api/notes` follow the same rule, and a request that waits for
-another on the same page keeps the time it arrived. A capture taken before #931 keeps the time the
-extension sent, which nothing checked.
+another on the same page keeps the time it arrived. A Capture from a build before #931, and any
+Duplicate of one, keeps the time its extension sent, which nothing checked. A Capture that arrives
+from another installation or in an imported archive keeps the time it came with.
 
 ### Middleware stack, in order
 

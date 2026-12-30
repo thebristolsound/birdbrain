@@ -875,9 +875,10 @@ function sharedCaseFields(shared: ExportSharedCase): string {
 }
 
 /**
- * Returns HTML-safe output on both paths. A Capture from a build before #931
- * can hold whatever time its upload sent, so an unparseable value is
- * attacker-controlled text that call sites interpolate directly. Callers must therefore NOT wrap this in esc().
+ * Returns HTML-safe output on both paths, so callers must NOT wrap this in
+ * esc(). The call sites pass a token's time or the export's, both ISO text this
+ * app wrote. A Capture's time can be any text (see isoUtc in reportHtml.ts), so
+ * the escaping stays for a caller that passes one.
  */
 function isoUtc(iso: string): string {
   const d = new Date(iso)

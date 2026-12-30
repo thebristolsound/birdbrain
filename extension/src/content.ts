@@ -61,9 +61,8 @@ function matchSelectors(
           const re = new RegExp(selector.pattern, 'gi')
           let match: RegExpExecArray | null
           while ((match = re.exec(text)) !== null) {
-            // An empty match names nothing on the page, and highlightMatches
-            // would search for its empty text without end. exec does not move
-            // past one by itself, so step over it.
+            // An empty match names nothing on the page. exec does not move past
+            // one by itself, so step over it.
             if (match[0].length === 0) {
               re.lastIndex++
               continue
@@ -109,6 +108,9 @@ function highlightMatches(matches: SelectorMatchInfo[]): void {
   if (matches.length === 0) return
 
   const matchStrings = new Set(matches.map((m) => m.matchText.toLowerCase()))
+  // A plain Selector can match past the end of a text that is longer in lower case, which leaves its
+  // match text empty. The search below would never end on that.
+  matchStrings.delete('')
 
   // Walk text nodes and mark matches. The marks are ranges over the page's own text nodes: a script
   // of the page may hold those nodes and write to them later, so they are never replaced or split.

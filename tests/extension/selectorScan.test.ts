@@ -23,12 +23,12 @@ function dispatch(message: unknown): unknown[] {
   return responses
 }
 
-function scan(pattern: string): SelectorMatchInfo[] {
+function scan(pattern: string, isRegex = true): SelectorMatchInfo[] {
   const selector = {
     id: 'sel-1',
     caseId: 'case-1',
     pattern,
-    isRegex: true,
+    isRegex,
     enabled: true,
     createdAt: '2026-12-01T00:00:00.000Z'
   }
@@ -181,5 +181,12 @@ describe('CHECK_SELECTORS and the page the marks are on', () => {
     document.body.innerHTML = LONGER_IN_LOWER_CASE
 
     expect(scan('alice').map((match) => match.matchText)).toEqual(['alice'])
+  })
+
+  it('ends the scan for a plain Selector whose match text comes out empty', () => {
+    document.body.innerHTML = LONGER_IN_LOWER_CASE
+
+    expect(scan('alice', false)).toHaveLength(1)
+    expect(markedText()).toEqual([])
   })
 })

@@ -10,7 +10,7 @@ import {
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
-import { dirname, join } from 'path'
+import { basename, dirname, join } from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
@@ -470,6 +470,26 @@ describe('recording a committed tool report (#2299)', () => {
       expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_unrecovered'])
     })
 
+    // A package without the file its chain requires could only fail verification.
+    it.each<[string, (file: string) => unknown]>([
+      ['changed', (file) => writeFileSync(file, RECORDS.replace('ExampleForum', 'ExampleOther'))],
+      ['is gone', (file) => rmSync(file)]
+    ])('writes no Evidence Package when the file %s, but a Working Copy', async (_name, change) => {
+      const id = await lostRow()
+      const other = await commit(SHERLOCK, 'other.csv')
+      const file = outputOf(id)
+      change(file)
+      const signed = manifest()
+      await expect(exportPackage()).rejects.toThrow(
+        'and no file was written. A signed record names a file read from it, ' +
+          `attachments/${basename(file)}, which is missing or has changed since.`
+      )
+      expect(manifest()).toBe(signed)
+      expect(listDerivedFilesForCase(caseId)).toEqual([])
+      expect(packagedLists(await exportPackage({ exportClass: 'working-copy' }))).toEqual([])
+      expect(verifyEvidencePackage(await exportPackage({ captureIds: [other] })).pass).toBe(true)
+    })
+
     // Each entry is signed, names the Exhibit's own id, and gives the hash of the file it names.
     it.each<[string, (other: string) => object]>([
       ['is for other bytes of the Exhibit', () => ({ parentContentHash: 'f'.repeat(64) })],
@@ -494,11 +514,11 @@ describe('recording a committed tool report (#2299)', () => {
       signReading(id, change(other))
       const logged = vi.spyOn(logger, 'warn').mockReturnValue('')
       const row = getExhibit(id)!
-      expect(restoreDerivedFiles(caseId, [row])).toEqual([])
+      expect(restoreDerivedFiles(caseId, [row]).restored).toEqual([])
       expect(listDerivedFilesForCase(caseId)).toEqual([])
       expect(logged.mock.calls.map(([, code]) => code)).toEqual(['exhibits.derivation_unrecovered'])
       signReading(id)
-      expect(restoreDerivedFiles(caseId, [row])).toEqual(['attachments/list.json'])
+      expect(restoreDerivedFiles(caseId, [row]).restored).toEqual(['attachments/list.json'])
     })
 
     it('puts back one row for two entries of one file, from the newest', async () => {
@@ -506,7 +526,9 @@ describe('recording a committed tool report (#2299)', () => {
       writeFileSync(join(caseDir(), 'attachments', 'list.json'), RECORDS)
       signReading(id)
       const newest = signReading(id)
-      expect(restoreDerivedFiles(caseId, [getExhibit(id)!])).toEqual(['attachments/list.json'])
+      expect(restoreDerivedFiles(caseId, [getExhibit(id)!]).restored).toEqual([
+        'attachments/list.json'
+      ])
       expect(listDerivedFilesForCase(caseId)).toMatchObject([{ manifestSeq: newest }])
     })
 
@@ -516,7 +538,7 @@ describe('recording a committed tool report (#2299)', () => {
         join(caseDir(), 'manifest.jsonl'),
         manifest().replace('Test Operator', 'Someone')
       )
-      expect(restoreDerivedFiles(caseId, [row])).toEqual([])
+      expect(restoreDerivedFiles(caseId, [row]).restored).toEqual([])
     })
   })
 

@@ -925,7 +925,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
         recording: 'other-member'
       })
       const row = listExhibits(caseId).filter(({ id }) => id === report)
-      expect(restoreDerivedFiles(caseId, row)).toEqual([])
+      expect(restoreDerivedFiles(caseId, row).restored).toEqual([])
     })
   })
 

@@ -1328,7 +1328,7 @@ describe('received evidence (#1811)', () => {
     vi.mocked(fsPromises.readFile).mockImplementation(async (...args) => {
       const bytes = await actual.readFile(...args)
       if (String(args[0]) === join(getStorageRoot(), outputPath)) {
-        restored.push(...restoreDerivedFiles(CASE_ID, listExhibits(CASE_ID)))
+        restored.push(...restoreDerivedFiles(CASE_ID, listExhibits(CASE_ID)).restored)
       }
       return bytes
     })

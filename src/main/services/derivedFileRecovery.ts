@@ -39,9 +39,22 @@ function holds(file: string, sha256: string): boolean {
   }
 }
 
+/** A signed Derived File with no row, whose file is gone or no longer has the signed hash. */
+export interface LostDerivedFile {
+  exhibitId: string
+  /** Where the entry puts it, in the Case. */
+  path: string
+}
+
+export interface DerivedFileRestoration {
+  /** The paths in the Case whose row is back. */
+  restored: string[]
+  lost: LostDerivedFile[]
+}
+
 /**
  * Inserts the database row of each signed Derived File that has none, as a crash between an entry
- * and its row leaves it (#2299), and answers with the paths it restored. Only the chain the
+ * and its row leaves it (#2299), and answers with the paths it restored and the files it found lost. Only the chain the
  * Exhibit's author signed says what was derived from it, and only a file with the signed hash gets
  * a row. A reading that cannot be restored is logged and changes nothing. Captures are left out:
  * the thumbnail backfill restores theirs. Signs nothing and reads no report.
@@ -53,11 +66,12 @@ export function restoreDerivedFiles(
   exhibits: readonly Exhibit[],
   store: CaptureStore = defaultCaptureStore,
   chains: CaseChains = readCaseChains(store.caseDir(caseId))
-): string[] {
+): DerivedFileRestoration {
   const caseDir = store.caseDir(caseId)
   const describes = rowDescriber(caseDir, chains.own)
   const recorded = new Set(listDerivedFilesForCase(caseId).map(({ path }) => inCasePath(path)))
   const restored: string[] = []
+  const lost: LostDerivedFile[] = []
   for (const exhibit of exhibits) {
     if (exhibit.kind === 'capture') continue
     const author = authorChain(chains, exhibit)
@@ -73,13 +87,13 @@ export function restoreDerivedFiles(
       const inCase = inCasePath(entry.outputPath)
       if (recorded.has(inCase)) continue
       const rowPath = join(caseId, ...inCase.split('/'))
-      if (
-        entry.parentContentHash !== contentHash ||
-        !describes({ caseId: entry.caseId, rowId: entry.parentExhibitId }, exhibit) ||
-        dirname(inCase) !== folder ||
-        isRecordedPath(rowPath) ||
-        !holds(store.resolveAbsolute(rowPath), entry.outputHash)
-      ) {
+      const ofExhibit =
+        entry.parentContentHash === contentHash &&
+        describes({ caseId: entry.caseId, rowId: entry.parentExhibitId }, exhibit) &&
+        dirname(inCase) === folder &&
+        !isRecordedPath(rowPath)
+      if (!ofExhibit || !holds(store.resolveAbsolute(rowPath), entry.outputHash)) {
+        if (ofExhibit) lost.push({ exhibitId: exhibit.id, path: inCase })
         logger.warn('exhibits', 'exhibits.derivation_unrecovered', {
           exhibitId: ident(exhibit.id)
         })
@@ -98,5 +112,6 @@ export function restoreDerivedFiles(
       restored.push(inCase)
     }
   }
-  return restored
+  // An older entry can have restored a file that a newer one did not match.
+  return { restored, lost: lost.filter(({ path }) => !recorded.has(path)) }
 }

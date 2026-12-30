@@ -175,7 +175,7 @@ async function recordOne(recording: Recording, output: DerivedOutput): Promise<D
   // it names.
   if (isSigned((e) => e.parentExhibitId === exhibit.signedId && e.derivation === derivation)) {
     const row = getExhibit(exhibitId)
-    const restored = row ? restoreDerivedFiles(caseId, [row], store) : []
+    const restored = row ? restoreDerivedFiles(caseId, [row], store).restored : []
     return restored.includes(inCase)
       ? { derivation, status: 'recorded' }
       : refuse('already-recorded')

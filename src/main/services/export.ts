@@ -1395,7 +1395,18 @@ async function writeExport(
   // the files are found only now, and one whose row was lost gets it back first (#2299).
   const included = new Set([...captures, ...scope.fileExhibits].map(({ id }) => id))
   const chains = readCaseChains(join(getStorageRoot(), caseId))
-  restoreDerivedFiles(caseId, scope.fileExhibits, defaultCaptureStore, chains)
+  const { lost } = restoreDerivedFiles(caseId, scope.fileExhibits, defaultCaptureStore, chains)
+  // No row stands for a lost file, so `decidePackageContents` would not miss it, and the package
+  // would lack a file its own chain requires.
+  const [firstLost] = lost
+  if (firstLost && !workingCopy) {
+    const parent = scope.fileExhibits.find(({ id }) => id === firstLost.exhibitId)!
+    throw new IpcFailure(
+      `The export stopped at "${parent.name}" (Exhibit ${cite(parent)}), and no file was ` +
+        `written. A signed record names a file read from it, ${firstLost.path}, which is missing ` +
+        'or has changed since. Leave this Exhibit out to export the others.'
+    )
+  }
   const derivedByExhibitId = groupDerivedFiles(listDerivedFilesForCase(caseId))
   // NOT gated on the audit-trail toggle, because this decides what the package
   // CONTAINS and not only what it reports: a Derived File the chain does not

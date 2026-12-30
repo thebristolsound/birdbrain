@@ -9,6 +9,8 @@ import { removeInjectedBirdbrainUi } from '../../extension/src/captureHygiene'
 const { BIRDBRAIN_NODES_SCRIPT } = await vi.importActual<{ BIRDBRAIN_NODES_SCRIPT: string }>(
   '@main/services/companionCapture'
 )
+// The strip looks for frames through `chrome.dom`, which jsdom does not have.
+vi.stubGlobal('chrome', {})
 const count = (): unknown => window.eval(BIRDBRAIN_NODES_SCRIPT)
 
 function add(html: string, shadow?: string): void {

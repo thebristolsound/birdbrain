@@ -203,6 +203,11 @@ entry. The capture step of the
 through them, and what the list allows and what ends a session are decided here, in the step
 before. None of the three matched an entry before these rows.
 
+On 2026-12-29 `src/main/services/companionCapture.ts` was added to Acquisition at blocking tier with
+#2380, in the change that creates it. It drives a tab over that relay and returns the artifacts and
+the inventory that a `companion` Capture will sign. Nothing but its tests calls it yet. The file
+matched no entry before its row.
+
 On 2026-12-29 `src/shared/trustedTimeDisclosure.ts` was added to Export, reporting, archive at
 blocking tier with ticket W3.4 of #2361. It holds the labels and the fallback phrases for trusted
 time that `report.html`, `certification.html` and the PDF cover print, and the phrase for
@@ -230,6 +235,45 @@ blocking tier, in the change that creates it (#418). It turns the finished Case 
 encrypted bytes an export writes, and turns them back. The archive inside, its `packageHash` and the
 signed `archive-export` entry come from the already-listed `caseArchive.ts` and do not change. No
 entry or glob names the new file, so without the row an edit touching only it would match no entry.
+
+On the same day `src/packages/pdf-document/**` and `src/main/services/pdfReader/**` were added to
+the Capture lifecycle table at blocking tier, in the change that creates them (#1190). They read an
+uploaded PDF's text and metadata for the Data screen's PDF tab, and nothing they return is stored
+or signed yet. The second step of #1190 is to record that reading in a signed `derivation` entry,
+so the rows come first, as they did for `src/packages/tool-report/**`. Neither folder matched an
+entry before these rows.
+
+On 2026-12-30 `src/packages/image-exif/**` and `src/main/services/exifReader/**` were added to the
+same table at blocking tier, in the change that creates them (#47). They read the camera, date and
+location an uploaded image states, for the Data screen's Properties tab, and nothing they return is
+stored or signed yet. The second step of #47 is to record that reading in a signed `derivation`
+entry, so the rows come first, as they did for the PDF reader. Neither folder matched an entry
+before these rows.
+
+On 2026-12-30 `src/shared/operatorStatement.ts` was added to Export, reporting, archive at blocking
+tier with #2594, in the change that creates it. It holds the statement `report.html` makes in the
+Operator's name and the line that names the Operator, which `reportHtml.ts` held until then. An edit
+there changes what an export says for the Operator, and what the Export dialog shows before the
+export.
+
+On the same day `src/main/services/reportFile.ts` and `src/main/services/toolReportReading.ts` were
+added to the same table at blocking tier, in the change that creates them (#2299). The first holds
+the bounded read that the already-listed `staging.ts` used for a pooled tool report, moved out so
+that a committed report is read the same way. The second checks a committed file against its signed
+entry before the Data screen lists its records. Neither file matched an entry before these rows.
+
+On the same day `src/renderer/components/export/ArchiveEncryption.tsx` was added to Export,
+reporting, archive at blocking tier with #418, in the change that creates it. It decides whether
+the passphrase typed twice in the Export dialog is accepted, as `AnnotationChoices.tsx` holds
+another part of that dialog's choices.
+
+On the same day `src/main/services/derivationRecorder.ts` and `src/main/services/signedFiles.ts`
+were added to the Capture lifecycle table at blocking tier, in the change that creates them
+(#1190). The first stores what was computed from an Exhibit at its commit and signs a `derivation`
+entry for it. The second says which files of a Case an `exhibit` or `derivation` entry names, so that
+Clean Orphans leaves them. The rows for `src/main/services/pdfReader/**` and `operatorName.ts` changed with it: a
+PDF's text and metadata are signed from this change on. Neither new file matched an entry before
+these rows.
 
 ### Known gap: carve-outs are caught by review, not by a check
 
@@ -391,6 +435,7 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/shared/companionRelay.ts` | blocking | The fixed list of commands, parameters and scripts that may cross the Companion relay, the check both ends apply, and the proof on each message. Added 2026-12-28 (#2379) |
 | `src/main/services/companionRelay.ts` | blocking | The app's end of the relay: decides what is sent to a tab of the Operator's browser and accepts what comes back. Added 2026-12-28 (#2379) |
 | `extension/src/relay.ts` | blocking | The Companion's end: holds each command to the list whatever the app asks for, and ends the session when the tab leaves its page or the Operator stops it. Added 2026-12-28 (#2379) |
+| `src/main/services/companionCapture.ts` | blocking | The capture engine over the relay: decides when a page is captured, takes the screenshot, MHTML, page text and PDF, states what is absent, and abandons a Capture whose page changed or held Birdbrain's own interface. Added 2026-12-29 (#2380) |
 | `src/main/services/session.ts` | blocking | Active-case state deciding which case a capture is filed under |
 | `src/main/services/recapture.ts` | blocking | Recapture queue re-acquiring URLs as new evidence |
 | `src/main/services/backgroundJobPool.ts` | blocking | The rules `recapture.ts` applies to decide how many background renders run at once, which jobs share a site and so are not started side by side, and when free memory holds a second render (#2132). Added 2026-11-09 |
@@ -448,7 +493,7 @@ independent of the Operator who holds it.
 |---|---|---|
 | `src/main/services/captureLifecycle.ts` | blocking | Ingest/delete pipeline: hashing, manifest entries, trusted-time reconciliation |
 | `src/main/services/captureRow.ts` | blocking | Maps a signed `capture` entry to the `captures` row the ingest, a Duplicate and the received-row writer insert: which entry field lands in which column, and what each writer states beside the entry. A defect here leaves a row saying something its entry does not. Added 2026-11-16 |
-| `src/main/services/operatorName.ts` | blocking | The operator gate (X47): capture admission, recapture, duplicate, deletion, the Staging Pool commit, the trusted-time worker, the Shared Case pull and the Exhibit backfill refuse to sign an entry when it returns an empty name, so a change here decides whether an entry can name nobody. Added 2026-11-10 (#1332) |
+| `src/main/services/operatorName.ts` | blocking | The operator gate (X47): capture admission, recapture, duplicate, deletion, the Staging Pool commit, the recorder of a derivation at commit, the trusted-time worker, the Shared Case pull and the Exhibit backfill refuse to sign an entry when it returns an empty name, so a change here decides whether an entry can name nobody. Added 2026-11-10 (#1332) |
 | `src/main/services/captureStore.ts` | blocking | Owner of capture artifact bytes on disk |
 | `src/main/services/exhibitNumbering.ts` | blocking | Takes the next Exhibit Number from the signed chain (X45), the number new capture and Exhibit entries record and a citation names. Added 2026-10-01; it shipped off the list with #1660 |
 | `src/main/services/exhibitBackfill.ts` | blocking | Startup backfill that appends signed `renumber` and `derivation` entries and anchors each Derived File's `outputHash`. Added 2026-10-01; it shipped off the list |
@@ -468,6 +513,14 @@ independent of the Operator who holds it.
 | `src/main/services/safeRegex.ts` | blocking | Regex evaluation deciding those persisted matches (follows the selector cluster call below) |
 | `src/main/services/selectorMatch.ts` | blocking | The Selector matcher: decides which Selectors a Capture's text matches, and so which persisted matches the Selector repo writes (follows the selector cluster call below). Added 2026-11-03 |
 | `src/packages/tool-report/**` | blocking | Reads a Maigret or Sherlock report's bytes into records through one adapter per format, or refuses the file, and encodes a record list into the stored form the OSINT tool adapter design anchors in a signed `derivation` entry (ADR-0061). A wrong field mapping or a changed stored form is a wrong statement about what a report held (#2405). Added 2026-12-06 |
+| `src/main/services/derivationRecorder.ts` | blocking | The one recorder of a derivation at commit (#1190): finds the verified `exhibit` entry this installation signed, refuses bytes that were not computed from the file that entry names, stores the output beside the Exhibit, and signs a `derivation` entry for it. A defect here signs a statement about the wrong file, or an entry whose file is not there. Added 2026-12-30 |
+| `src/main/services/signedFiles.ts` | blocking | Says whether an `exhibit` or `derivation` entry of a Case names a file, for Clean Orphans, which deletes without a record (#1190). It answers that it cannot tell when the Manifest is missing, empty, cut short or does not verify, and Clean Orphans then keeps the file. A wrong `unsigned` lets it delete a file the Manifest still names. It does not cover the files of a `capture` entry, which gives an id and hashes and no path. Added 2026-12-30 |
+| `src/packages/pdf-document/**` | blocking | Reads a PDF's text by page and its metadata, names the pages and character maps its library reports a loss for, and says when it reports a damaged file or a property left out. Such a report dropped without a word is a wrong statement about what a document says, and so is a claim that the text is whole, since the library does not report every loss (#1190). Added 2026-12-29 |
+| `src/main/services/pdfReader/**` | blocking | Finds a stored PDF by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has them parsed in a process of its own; it states why a file was not read. At a commit it checks them against the signed `exhibit` entry instead, decides whether the text and metadata are whole enough to sign, and lays out both stored files (#1190). Added 2026-12-29 |
+| `src/packages/image-exif/**` | blocking | Finds the EXIF data in an image file and reads the camera, date and location from it, and tells a file without EXIF data from one it could not read any from. A wrong date, hemisphere or time zone is a wrong statement about what a photo says, and so is a claim that it says nothing (#47). Added 2026-12-30 |
+| `src/main/services/exifReader/**` | blocking | Finds a stored image by its Exhibit or pooled row, checks its bytes against the row's SHA-256, and has its EXIF data read in a process of its own; it states why a file was not read (#47). Added 2026-12-30 |
+| `src/main/services/reportFile.ts` | blocking | The one route from a stored tool report to its bytes: opens the file once, checks its size before it reads a byte, and stops one byte past the size allowed. A read that took another file's bytes, or part of a file, would hand the reader a report nobody stored (#2299). Added 2026-12-30 |
+| `src/main/services/toolReportReading.ts` | blocking | Reads a committed tool report for the preview on the Data screen. It finds the `exhibit` entry on the chain its author signed, and hands over bytes only when they match the size and Content Hash that entry signs, never the row's. A list shown for changed bytes is a wrong statement about what the Exhibit says (#2299). Added 2026-12-30 |
 
 ### Annotation, redaction, notes-to-evidence binding
 
@@ -490,10 +543,11 @@ independent of the Operator who holds it.
 |---|---|---|
 | `src/main/services/export.ts` | blocking | Evidence-package export: hashing, evidence.json, verification, burn-in |
 | `src/main/services/pdfExport.ts` | blocking | PDF disclosure rendering |
-| `src/main/services/captureMethodFacts.ts` | blocking | Finds the signed entry of one Capture over a chain it verifies, and gives the Capture details panel its method facts and the single-Capture PDF its Persona label. A defect here puts another Capture's Persona, or an edited one, on the PDF. Added 2026-12-30 with #543 |
+| `src/main/services/captureMethodFacts.ts` | blocking | Finds the signed entry of one Capture over a chain it verifies, and gives the Capture details panel its method facts and the single-Capture PDF its Persona label and its time limit (#798). A defect here puts another Capture's Persona, or an edited one, on the PDF, or states a limit from the wrong chain. Added 2026-12-30 with #543 |
 | `src/main/services/reportHtml.ts` | blocking | Forensic report renderer inside packages |
 | `src/main/services/certification.ts` | blocking | Export certification document |
-| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, and the phrase for timestamping switched off, which only the first two print. Added 2026-12-29 with ticket W3.4 of #2361 |
+| `src/shared/trustedTimeDisclosure.ts` | blocking | Labels and fallback phrases for trusted time that `report.html`, `certification.html` and the PDF cover print, the phrase for timestamping switched off, which only the first two print, and the sentence that states a time limit (#798), which the package verifier prints too. Added 2026-12-29 with ticket W3.4 of #2361 |
+| `src/shared/operatorStatement.ts` | blocking | The statement `report.html` makes in the Operator's name, in both its forms, and the line that names the Operator, which the report's cover prints too. The Export dialog shows the same words. Added 2026-12-30 with #2594 |
 | `src/main/services/verifyRunbook.ts` | blocking | By-hand verification runbook shipped in packages |
 | `src/main/services/verifyScript.ts` | blocking | `verify.sh`, the runbook's executable form, shipped in packages and hashed into `packageHash`. Added 2026-09-19 with #1156: it binds exhibit and derived-file bytes to the chain, so a defect here reports a tampered package as verified |
 | `src/main/services/verifyProcedure.ts` | blocking | The verification step list: step numbers, titles, citations and jq recipes that `verify.sh`, `VERIFY.md` and the report read. Added 2026-10-03; a defect here misnumbers or misspells a step in every package |
@@ -506,6 +560,7 @@ independent of the Operator who holds it.
 | `src/main/services/csvEscape.ts` | blocking | Escaping behind CSV exports of case data |
 | `src/renderer/components/export/ExportDialog.tsx` | blocking | Export options directly shape the package. Narrowed from `src/renderer/components/export/**` on 2026-08-23. See the tier amendment |
 | `src/renderer/components/export/AnnotationChoices.tsx` | blocking | The switches that choose which annotations the report draws, Redactions among them. Added 2026-12-18 |
+| `src/renderer/components/export/ArchiveEncryption.tsx` | blocking | The switch and the two passphrase fields that encrypt a Case Archive (ADR-0071). A defect here can lock an archive with words the Operator did not mean, which nobody can then open. Added 2026-12-30 with #418 |
 | `src/renderer/components/export/UndrawnPrompt.tsx` | blocking | Names the Captures whose annotations cannot be drawn and asks before the export goes on without them. Added 2026-12-18 |
 
 ### Interpretation surfaces (renderer)

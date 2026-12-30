@@ -82,4 +82,14 @@ export type {
   ReceiptStampReport,
   UnboundReceiptStamp
 } from '@shared/verify/trustedTime'
+export { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
+export type {
+  AnchorCover,
+  ChainAnchor,
+  ChainAnchorReport,
+  TimestampingOffSpan,
+  UnheldAnchor
+} from '@shared/verify/chainAnchors'
+export { entryTimeLimitsFromEntries } from '@shared/verify/entryTimeLimits'
+export type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 export { ManifestEntrySchema } from '@shared/schemas'

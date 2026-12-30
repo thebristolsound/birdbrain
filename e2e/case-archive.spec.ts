@@ -392,8 +392,83 @@ test.describe('Case archive export/import round-trip', () => {
   })
 })
 
-// No screen asks for a passphrase yet, so the test calls the channel the export dialog will use.
+// Closes the app and reads every file of its profile: the database, the settings, the Case's
+// Manifest and the log among them. Closed first, so that no file changes or goes away meanwhile.
+async function expectNotInProfile(app: ElectronApplication, words: string): Promise<void> {
+  await app.close()
+  const profile = await readdir(profileOf(app), { recursive: true, withFileTypes: true })
+  const files = profile.filter((entry) => entry.isFile())
+  expect(files.map((entry) => entry.name)).toContain('manifest.jsonl')
+  for (const file of files) {
+    const bytes = await readFile(join(file.parentPath, file.name))
+    expect(bytes.includes(words), file.name).toBe(false)
+  }
+}
+
 test.describe('Case archive encrypted with a passphrase (#418)', () => {
+  test('goes from the export dialog to a file and back in by its passphrase', async ({
+    electronApp,
+    page
+  }) => {
+    const passphrase = '  brass anchor  tidal maple '
+    const tempDir = await mkdtemp(join(tmpdir(), 'birdbrain-archive-'))
+    // Named as an ordinary archive, since only the first bytes say that a file is encrypted.
+    const archivePath = join(tempDir, 'locked.birdbrain')
+
+    try {
+      const caseId = await createCase(page, 'Encrypted Import Case')
+      await seedCapture(page, caseId, 'https://example.com/locked', 'Locked Capture')
+      await stubSaveDialog(electronApp, archivePath)
+      await page.getByTestId('topbar-case-name').click()
+      await page.getByRole('menuitem', { name: 'Export…', exact: true }).click()
+      const form = page.getByRole('dialog', { name: 'Export Encrypted Import Case' })
+      await form.getByRole('radio', { name: /^Case Archive/ }).check()
+      await form.getByRole('switch', { name: 'Encrypt with a passphrase' }).click()
+      await form.getByLabel('Passphrase', { exact: true }).fill(passphrase)
+      await form.getByLabel('Repeat the passphrase').fill(passphrase.trim())
+      await form.getByTestId('export-submit').click()
+      await expect(form.getByRole('alert')).toHaveText('The two passphrases do not match.')
+      await form.getByLabel('Repeat the passphrase').fill(passphrase)
+      await form.getByTestId('export-submit').click()
+      // The dialog first: as it closes it says the same words as the notice.
+      await expect(form).toHaveCount(0, { timeout: 15000 })
+      await expect(page.getByText('Case Archive saved')).toBeVisible()
+      const written = await readFile(archivePath)
+      expect(written.toString('latin1', 0, 22)).toBe('age-encryption.org/v1\n')
+
+      await page.evaluate(() => {
+        window.location.hash = '/'
+      })
+      await stubOpenDialog(electronApp, archivePath)
+      await page.getByTestId('import-case-btn').click()
+      const dialog = page.getByRole('dialog', { name: 'Import Case Archive' })
+      await expect(dialog.getByText('This file is encrypted')).toBeVisible()
+      await expect(dialog.getByText('Encrypted Import Case')).toHaveCount(0)
+
+      const field = dialog.getByLabel('Passphrase')
+      await expect(field).toBeFocused()
+      await field.fill(passphrase.trim())
+      await field.press('Enter')
+      await expect(dialog.getByRole('alert')).toHaveText(
+        'The passphrase is wrong, or the file is damaged.'
+      )
+      await expect(dialog.getByRole('button', { name: 'Import case' })).toHaveCount(0)
+
+      await field.fill(passphrase)
+      await dialog.getByRole('button', { name: 'Open archive' }).click()
+      await expect(dialog.getByTestId('archive-checks-passed')).toBeVisible()
+      await dialog.getByRole('button', { name: 'Import case' }).click()
+      await page.waitForURL(/#\/cases\/.+\/overview/, { timeout: 15000 })
+      expect(page.url()).not.toContain(caseId)
+      await page.click('button[aria-label="Captures"]')
+      await expect(page.getByText('Locked Capture')).toBeVisible()
+
+      await expectNotInProfile(electronApp, passphrase.trim())
+    } finally {
+      await rm(tempDir, { recursive: true, force: true }).catch(() => {})
+    }
+  })
+
   test('writes an age file that decrypts to an archive the app accepts', async ({
     electronApp,
     page
@@ -427,19 +502,7 @@ test.describe('Case archive encrypted with a passphrase (#418)', () => {
         verification: { overallValid: true }
       })
 
-      // The database, the settings, the Case's Manifest and the log are all in the profile. Closed
-      // first, so that no file changes or goes away while it is read.
-      await electronApp.close()
-      const profile = await readdir(profileOf(electronApp), {
-        recursive: true,
-        withFileTypes: true
-      })
-      const files = profile.filter((entry) => entry.isFile())
-      expect(files.map((entry) => entry.name)).toContain('manifest.jsonl')
-      for (const file of files) {
-        const bytes = await readFile(join(file.parentPath, file.name))
-        expect(bytes.includes(passphrase.trim()), file.name).toBe(false)
-      }
+      await expectNotInProfile(electronApp, passphrase.trim())
     } finally {
       await rm(tempDir, { recursive: true, force: true }).catch(() => {})
     }

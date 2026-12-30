@@ -9,9 +9,10 @@ import { checkFieldHit } from '@main/services/investigation/claimCheck'
 import {
   exportCaseArchive,
   inspectCaseArchive,
+  inspectEncryptedCaseArchive,
   importCaseArchive
 } from '@main/services/caseArchive'
-import { isUsablePassphrase } from '@main/services/archiveEncryption'
+import { ArchiveDecryptError, isUsablePassphrase } from '@main/services/archiveEncryption'
 import { deleteDemoCase } from '@main/services/demoCase'
 import { withManifestSlot } from '@main/services/manifest'
 import type { SessionService } from '@main/services/session'
@@ -45,7 +46,15 @@ type CaseChannel =
   | 'cases:listUnreviewed'
   | 'cases:exportArchive'
   | 'cases:inspectArchive'
+  | 'cases:openEncryptedArchive'
   | 'cases:importArchive'
+
+// A file that does not decrypt is an answer to the passphrase, so it is refused with a code. Any
+// other failure stays the error it was.
+function refuseUnopened(err: unknown): never {
+  if (err instanceof ArchiveDecryptError) throw new IpcFailure(err.message, err.problem)
+  throw err
+}
 
 export function caseHandlers({
   dialog,
@@ -183,19 +192,28 @@ export function caseHandlers({
     'cases:inspectArchive': async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog({
         title: 'Import Case Archive',
-        filters: [{ name: 'Birdbrain Case Archive', extensions: ['birdbrain'] }],
+        filters: [{ name: 'Birdbrain Case Archive', extensions: ['birdbrain', 'age'] }],
         properties: ['openFile']
       })
       if (canceled || filePaths.length === 0) return null
-      return inspectCaseArchive(filePaths[0])
+      const [archivePath] = filePaths
+      try {
+        return inspectCaseArchive(archivePath)
+      } catch (err) {
+        if (err instanceof ArchiveDecryptError) return { archivePath, encrypted: true }
+        throw err
+      }
     },
 
-    'cases:importArchive': async (caller, archivePath, overrideTamper) => {
+    'cases:openEncryptedArchive': (_, archivePath, passphrase) =>
+      inspectEncryptedCaseArchive(archivePath, passphrase).catch(refuseUnopened),
+
+    'cases:importArchive': async (caller, archivePath, overrideTamper, passphrase) => {
       const { newCaseId } = await importCaseArchive(
         archivePath,
-        { overrideTamper },
+        { overrideTamper, passphrase },
         (step, percent) => caller.send('event:archiveProgress', { step, percent })
-      )
+      ).catch(refuseUnopened)
       // Search field records never travel in a Case Archive (ADR-0044), so the
       // import builds them, without holding the import open until it finishes.
       ensureCaseFields(newCaseId).catch((err: unknown) =>

@@ -10,7 +10,6 @@ import type { Selector, Tag } from '@shared/types'
 import { SIGNAL_COVERAGE_CAPTURES } from '@shared/constants'
 import { capturesQueryOptions } from '@renderer/lib/api/captures'
 import {
-  exportSelectorMatches,
   listMatchingCaptureIds,
   selectorCaptureMatrixQueryOptions,
   selectorMatchCountsQueryOptions,
@@ -53,6 +52,13 @@ import {
 const NO_SELECTORS: Selector[] = []
 const NO_TAGS: Tag[] = []
 
+// What the export dialog is open on. Without `captureIds` it is the whole Case.
+interface ExportScope {
+  captureIds?: string[]
+  selector?: { id: string; name: string }
+  startWithFiles?: boolean
+}
+
 const SECTION_HEADING =
   'font-display text-[10px] font-semibold uppercase tracking-[.06em] text-text-faint'
 const COVERAGE_CAPTION = `coverage · ${SIGNAL_COVERAGE_CAPTURES} most recent captures →`
@@ -81,11 +87,11 @@ export function SignalsOverview() {
   const addTagFilter = useAppStore((s) => s.addTagFilter)
 
   const { data: caseData } = useQuery(caseQueryOptions(caseId))
-  const [exportCaptureIds, setExportCaptureIds] = useState<string[] | null>(null)
+  const [exportScope, setExportScope] = useState<ExportScope | null>(null)
   const exportCaseRef = useRef(caseId)
   useEffect(() => {
     exportCaseRef.current = caseId
-    setExportCaptureIds(null)
+    setExportScope(null)
   }, [caseId])
   const selectorsRead = useQuery(selectorsQueryOptions(caseId))
   const matchCountsRead = useQuery(selectorMatchCountsQueryOptions(caseId))
@@ -152,7 +158,6 @@ export function SignalsOverview() {
   // context menu. One dialog for both routes, mounted here rather than in the
   // rail, so the two cannot drift apart.
   const [mergeSource, setMergeSource] = useState<{ id: string; name: string } | null>(null)
-  const [exporting, setExporting] = useState(false)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   // Each list is a grid with one Tab stop: the row last focused, else the
   // selected row, else the first. The arrow keys reach the others.
@@ -281,17 +286,6 @@ export function SignalsOverview() {
     return true
   }
 
-  async function handleExportAll() {
-    setExporting(true)
-    try {
-      await exportSelectorMatches(caseId)
-    } catch (err) {
-      console.error('Export matches failed:', err)
-    } finally {
-      setExporting(false)
-    }
-  }
-
   // The row-menu actions that are the detail rail's buttons, called with the
   // right-clicked signal rather than the selected one. Both kinds narrow the
   // captures list before navigating (#918); they are separate handlers because
@@ -317,21 +311,11 @@ export function SignalsOverview() {
     navigate({ to: '/cases/$caseId/captures', params: { caseId } })
   }
 
-  async function exportSignalMatches(signal: Signal) {
-    try {
-      await exportSelectorMatches(caseId, signal.id)
-    } catch (cause) {
-      // The export is not a mutation, so nothing else reports it: without this
-      // a failed write is indistinguishable from a file the operator never
-      // finds.
-      notify.error("Couldn't export the selector's matches", { cause })
-    }
-  }
-
-  // Read from main on each export: the rows hold only a count and the matches
-  // among the most recent captures. An empty list opens no dialog, because main
-  // refuses to export an empty selection.
-  async function exportSelectorCaptures(signal: Signal) {
+  // Opens on the CSV of the matches, with the packages of the matched Captures
+  // beside it. Those are read from main on each export: the rows hold only a
+  // count and the matches among the most recent captures. An empty list opens
+  // no dialog, because main refuses to export an empty selection.
+  async function exportSelector(signal: Signal) {
     try {
       const captureIds = await listMatchingCaptureIds(caseId, [signal.id])
       if (exportCaseRef.current !== caseId) return
@@ -339,7 +323,11 @@ export function SignalsOverview() {
         notify.info('This selector has no matched captures in this case')
         return
       }
-      setExportCaptureIds(captureIds)
+      setExportScope({
+        captureIds,
+        selector: { id: signal.id, name: signal.name },
+        startWithFiles: true
+      })
     } catch (cause) {
       notify.error("Couldn't export the selector's captures", { cause })
     }
@@ -372,7 +360,7 @@ export function SignalsOverview() {
         await navigator.clipboard.writeText(tagCapturesMarkdown(signal.name, taggedCaptures))
         notify.success('Copied tagged captures as markdown')
       } else {
-        setExportCaptureIds(taggedCaptures.map((capture) => capture.id))
+        setExportScope({ captureIds: taggedCaptures.map((capture) => capture.id) })
       }
     } catch (cause) {
       notify.error("Couldn't export the tag's captures", { cause })
@@ -426,8 +414,7 @@ export function SignalsOverview() {
         onShowMatches={() => showSelectorMatches(signal)}
         onDuplicate={() => duplicateSelector(signal)}
         onCopyPattern={() => void copyValue(signal.sub, 'pattern')}
-        onExportCaptures={() => void exportSelectorCaptures(signal)}
-        onExportMatches={() => void exportSignalMatches(signal)}
+        onExport={() => void exportSelector(signal)}
         onFilterCaptures={() => filterCapturesByTag(signal)}
         onDuplicateTag={() => void duplicateTag(signal)}
         onExportTag={() => void exportTag(signal, false)}
@@ -462,17 +449,17 @@ export function SignalsOverview() {
                 <button
                   type="button"
                   data-testid="export-matches-btn"
-                  onClick={handleExportAll}
-                  disabled={noMatches || exporting}
+                  onClick={() => setExportScope({ startWithFiles: true })}
+                  disabled={noMatches}
                   title={
                     noMatches
                       ? 'No selector matches to export'
-                      : 'Export every selector match in this case to CSV'
+                      : 'Export this case. Opens on the CSV of every selector match.'
                   }
                   className="inline-flex items-center gap-1 text-[10px] font-semibold text-text-muted hover:text-accent disabled:opacity-50"
                 >
                   <ExportIcon className="h-[11px] w-[11px]" strokeWidth={2} />
-                  {exporting ? 'Exporting…' : 'Export all matches (CSV)'}
+                  Export…
                 </button>
                 <span className="text-[10px] text-text-faint">{COVERAGE_CAPTION}</span>
               </div>
@@ -572,15 +559,18 @@ export function SignalsOverview() {
             void updateSelector({ id: signal.id, enabled: !signal.enabled }).then(refreshSelectors)
           }}
           onMerge={(signal) => setMergeSource({ id: signal.id, name: signal.name })}
+          onExport={(signal) => void exportSelector(signal)}
         />
       </div>
 
-      {exportCaptureIds && (
+      {exportScope && (
         <ExportDialog
           caseId={caseId}
           caseName={caseData?.name ?? 'Case'}
-          selectedCaptureIds={exportCaptureIds}
-          onClose={() => setExportCaptureIds(null)}
+          selectedCaptureIds={exportScope.captureIds}
+          selector={exportScope.selector}
+          startWithFiles={exportScope.startWithFiles}
+          onClose={() => setExportScope(null)}
         />
       )}
 

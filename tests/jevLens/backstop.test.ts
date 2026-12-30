@@ -80,6 +80,17 @@ describe('parseIncludeList', () => {
     expect(matchEntry(entries, 'src/shared/trustedTimeDisclosure.ts')?.tier).toBe('blocking')
   })
 
+  it('matches the Operator statement registered on 2026-12-30', () => {
+    const entries: Entry[] = loadIncludeList()
+    expect(matchEntry(entries, 'src/shared/operatorStatement.ts')?.tier).toBe('blocking')
+  })
+
+  it('matches the encryption choice of the Export dialog registered on 2026-12-30', () => {
+    const entries: Entry[] = loadIncludeList()
+    const path = 'src/renderer/components/export/ArchiveEncryption.tsx'
+    expect(matchEntry(entries, path)?.tier).toBe('blocking')
+  })
+
   it('marks both stored-page viewers blocking', () => {
     const entries: Entry[] = loadIncludeList()
     const tierOf = (path: string) => matchEntry(entries, path)?.tier

@@ -9,8 +9,9 @@ authority is DigiCert. It is the reference a brief or an expert declaration can
 cite. Scope: the on-disk audit manifest (hash chain + signatures, #115/#117),
 RFC 3161 trusted timestamping (#120), Shared Cases, where each member's
 installation keeps its own manifest (#1508), Personas, the browser
-identities a capture can load under (#1499, #1833), and the Egress, the network
-path that Birdbrain's traffic takes (#1695).
+identities a capture can load under (#1499, #1833), the Egress, the network
+path that Birdbrain's traffic takes (#1695), and case archives encrypted with a
+passphrase (#418).
 
 ## The two independent axes
 
@@ -36,7 +37,9 @@ capture's trusted time. For a stamped capture, the three documents show that it
 is stamped, the TSA identity when the token names one, and the stamped time. The
 exception is a Duplicate: the Certification lists it by title, URL, and source,
 and does not state its trusted time. For a capture, the verifier shows the state
-and, when the token names one, the TSA, but not the capture's stamped time.
+and, when the token names one, the TSA, but not the capture's stamped time. For a
+capture with no token, each of the four can also state
+[a time limit from an earlier token](#a-time-limit-from-an-earlier-token).
 
 The app's capture view shows both axes. The Chain of custody section of a
 capture reports its trusted time beside the chain status: Timestamped for a
@@ -49,13 +52,74 @@ token yet. It says that the trusted time could not be read when the manifest is
 missing, is empty, or does not list the capture. A capture whose timestamp entry
 alone is damaged reads as pending.
 
+### A time limit from an earlier token
+
+A capture with no token of its own can still follow a token in its manifest
+chain. An Entry Hash covers the entry before it, and so every earlier entry, the
+tokens in them included. An entry that follows a genuine token was therefore
+signed no earlier than the time in that token. The operator's key does not change
+this, because nobody can hash a token before the TSA issues it.
+
+When a token comes first, the report, the Certification, the PDF header, and the
+standalone verifier state the latest time that a token ahead of the capture's
+manifest entry gives, the TSA identity when the token names one, and the number of
+the entry that holds the token. That token can belong to any exhibit in the same
+chain, including a deleted one or one that the export leaves out.
+
+What the limit shows, and what it does not:
+
+- It dates the signed manifest entry. It does not show when the page loaded.
+- It is the earliest that the entry can be. It does not show how long after that
+  time the entry was signed.
+- It rests on the token. The three documents have not checked the TSA's signature,
+  and the verifier checks only that the token matches the hash its entry names.
+  Step 6d of the `VERIFY.md` file in an evidence package gives the full check.
+- It is not a trusted timestamp. The capture's trusted-time state stays `pending`
+  or `none`.
+
+None of the four states a limit for a capture with no earlier token in its chain,
+for a chain that does not verify, or for a Duplicate. In a Shared Case, a token in
+one member's chain gives no limit to a capture in another member's chain. The
+app's capture view shows no limits.
+
 ## What the manifest signature defends against, and what it does not
 
 The per-entry signature over each manifest `entryHash` (#117) raises the bar
-against **casual tampering**. Copying the case directory elsewhere and editing a
-capture, a hash, or a chain link with ordinary tools will fail verification. The
-forged entry no longer carries a signature that validates against the
-installation's public key, and re-hashing one entry breaks every downstream link.
+against **casual tampering**. While a chain holds a signed entry, editing that
+entry or any entry before it, or adding, removing, or reordering entries before
+it, fails verification unless the signing key is used. The changed entry no longer
+carries a signature that validates, and re-hashing one entry breaks every
+downstream link. An edited capture file no longer matches the hash its entry
+records.
+
+At least two edits need no key and can leave a chain that still verifies in the
+app:
+
+- Removing entries from the end, unless another installation's signed entries
+  then lose the `import` entry that vouches for them.
+- Rewriting the chain so that no entry is signed, in the form Birdbrain wrote
+  before per-entry signing.
+
+Such a chain can still verify after the app adds more entries. It can also pass the
+standalone verifier and `verify.sh`, in a Shared Case too. **A pass from either does
+not show that a chain is complete, that every member's chain is there, or that an
+entry with no signature is the original.**
+
+Every evidence package the app exports holds a signed export entry, which covers the
+chain only as it stood at the export. A chain cut short or rewritten before the
+export can pass both, and neither then says that entries are missing. An edit made
+after the export can pass too.
+
+Both report a chain with no signed entry as a result of its own, not as a pass,
+unless the package holds a signed export entry that verifies. When they pass a
+package that has no export entry, both say that entries may have been removed from
+the end of the chain. Entries can be missing without that message.
+
+Anyone who rewrites a whole package can also enclose a key of their own. Compare
+the SHA-256 of `signing-public-key.pem` and the number of entries in each chain with
+values you got from the operator another way. The number can show a cut only if the
+operator noted it before the cut. The key fingerprint that the app shows is computed
+differently and does not match that SHA-256.
 
 It does **not** defend against a determined operator running Birdbrain's own code
 as themselves. Where an OS credential store is available (DPAPI on Windows,
@@ -76,13 +140,18 @@ state (`protected` or `plaintext`), so a declaration can state which case
 applies to the installation that produced the evidence rather than assuming the
 wrapped one. An unprotected key widens the threat above from "an operator who
 controls the running process" to "anyone with file access to the machine".
+Where no credential store could be used, versions from v1.0.1-beta.7 through
+v1.0.1-beta.17 saved the key unprotected without asking. A key saved that way
+stays unprotected in later versions.
 
-**The RFC 3161 token is the independent anchor that constrains this gap.** Because an
+**An RFC 3161 token is the independent anchor that constrains this gap.** Because an
 external TSA issues the timestamp over the content hash, it establishes that
 the captured bytes existed no later than the stamped time, a fact the operator
-cannot back-date or forge, regardless of their control over the local machine.
-Integrity proves the bytes are unchanged; trusted time proves *when* they existed;
-together they are far harder to dispute than either alone.
+cannot back-date or forge while the authority is independent of them. The operator
+chooses the authority, so confirm which one signed the token. The integrity check
+shows whether the bytes match the recorded hash. The token dates that hash only:
+it does not show when the page was captured, or that the URL and the capture time
+in the entry are right.
 
 ## Why DigiCert is the default TSA (decision D6 / #112)
 
@@ -123,16 +192,24 @@ another member's chain, naming the chain states it received.
 For a Shared Case, checking an exported evidence package, with the standalone
 verifier or the `verify.sh` script the package ships, shows three things:
 
-- Each member's chain was not edited without that member's installation key.
+- Each signed entry in a member's chain verifies under the key that applies to it,
+  so it was not changed without that key. That is the key the Case Owner's chain
+  gives for the member or, for an entry before an `import` entry, the key that
+  `import` entry carries.
 - Every `merge` entry names chain states that exist.
 - Every `<Member Code>-<n>` citation resolves to one entry.
 
-It does not show three others:
+It does not show four others:
 
+- That any chain is complete, or that every member's chain is there. Entries removed
+  from the end of a chain can go undetected, unless a `merge` entry left in another
+  chain names one of them.
 - Who sat at a member's machine.
 - That any member's TSA is honest.
-- That a revoked member deleted its copy of the Case. Revoking stops sync with
-  that member; the member keeps what it already holds.
+- That a revoked member deleted its copy of the Case. Revoking stops sync between
+  that member and each installation that has received the revocation. Until another
+  member's installation receives it, that installation can still send the revoked
+  member updates. The revoked member keeps what it already holds.
 
 The integrity check in the app's own ledger covers only this installation's
 chain; it does not establish the first two claims for the other members.
@@ -172,9 +249,13 @@ package's Certification prints the installation id. Two groups that share a
 member can therefore match that member by any of the three.
 
 A member who wants to stay anonymous should set a pseudonym as their operator
-name. That name is installation-wide. Birdbrain writes it into every Manifest
-Entry and into the Certification of every evidence package, from every Case on
-that installation, not only the Shared Case. A pseudonym hides neither the
+name before they add anything to a Case, or share or join one. The name is
+installation-wide. Birdbrain writes the name set at the time into each new
+Manifest Entry and into the Certification of every evidence package, from every
+Case on that installation, not only the Shared Case. An entry already signed
+keeps the name it was signed with, and carries it to teammates and into packages.
+The Owner's `member-add` entry keeps the name the member had when they asked to
+join. A pseudonym hides neither the
 key, the installation id, nor the network addresses: teammates and the relay
 see this machine's network addresses during connection setup, as the
 [network use list](/docs/features#network-use) states.
@@ -371,6 +452,57 @@ address. A Direct capture can leave through a VPN on the computer or its
 network, which the entry does not mention. An extension capture's entry never
 names a proxy or Tor, whatever connection your browser used.
 
+## Encrypted case archives
+
+A case archive holds a whole case, and anyone who gets the file can read it.
+You can encrypt it with a passphrase when you export it. The result is a file in
+the public [age format](https://age-encryption.org/v1), and the archive inside
+it is an ordinary one. Birdbrain never uses the key that signs a case to encrypt
+an archive.
+
+Birdbrain cannot recover a lost passphrase. Without it, nobody can open the
+file.
+
+### Open one with or without Birdbrain
+
+Birdbrain asks for the passphrase when you import the file. To open the file
+without Birdbrain, install the free
+[age tool](https://github.com/FiloSottile/age) and run:
+
+```sh
+age -d -o case.birdbrain case.birdbrain.age
+```
+
+The tool asks for the passphrase and writes an ordinary `.birdbrain` archive,
+which is a ZIP file. If the tool prints an error, delete the file it wrote: it
+can hold the part of the archive that came before the damage.
+
+`verify.sh` and the standalone verifier check evidence packages, not case
+archives. To use them, import the archive and export an evidence package from
+the new case.
+
+### What encryption shows, and what it does not
+
+Encryption hides the contents from people who have the file and not the
+passphrase. That protection has limits:
+
+- **A passphrase that can be guessed protects nothing.** Anyone who has the file
+  can try guesses on their own computer. Use four or more random words, and do
+  not send the passphrase together with the file.
+- **The name and the size of the file stay visible**, and so does the fact that
+  a passphrase locks it. The name that Birdbrain suggests is the name of the
+  case, so change it if that name is sensitive.
+- **Only the file is encrypted.** The case on your computer stays as it was.
+
+Encryption is not evidence of anything. It does not show:
+
+- who made the file, or when. Anyone who has the passphrase can make another file
+  with it.
+- that the evidence inside is true or complete. Importing the archive runs the
+  same checks as for an archive that was not encrypted.
+
+The signed entry for the export does not record that the file was encrypted.
+
 ## Canonical verification path
 
 Birdbrain's own code performs **structural** parsing of a token only, wherever it
@@ -380,8 +512,26 @@ identity and stamped time. The **canonical**, court-facing verification is stock
 `openssl ts -verify` against the TSA chain (decision D5 / #113); Birdbrain never
 hand-rolls CMS signature cryptography. The `verify.sh` script in an evidence
 package runs that check when the package encloses the TSA's root certificate,
-as it does for the default TSA. This keeps the authoritative check in a
+as it does when the default TSA is the one set at export. This keeps the
+authoritative check in a
 ubiquitous, independently-audited tool rather than in Birdbrain's own code.
+
+### What the documents in older packages overstate
+
+A package keeps the documents that its version of Birdbrain wrote. The documents
+in a package from v1.0.1-beta.27 or earlier can hold these statements, which claim
+too much. A newer version does not change a package that was already exported.
+
+| The document says | What holds |
+| --- | --- |
+| Certification, and the report in similar words: "any later alteration of a capture or of the manifest is detectable" | A change by someone who holds the signing key is not, and [at least two edits](#what-the-manifest-signature-defends-against-and-what-it-does-not) need no key. |
+| Certification, and the report in similar words: "Where enabled, the capture content hash was submitted to an RFC 3161 Time-Stamping Authority" | An exhibit has a trusted time only when the package holds its token. For any other exhibit, the hash may never have reached an authority. |
+| Certification: a timestamp asserts "the time at which the exhibit's content digest existed" | A token shows only that the content hash existed no later than the time in it. |
+| Certification and report: a recorded time comes from "the operator's local system clock" | It comes from the clock of the computer that recorded the exhibit. In a Shared Case or an imported Case, that can be another person's computer. |
+| Report: "Nothing in this report needs to be taken on trust" | Who the operator is, when a page was captured, and how the signing key was used still rest on the operator. |
+| Report: "Verified" | When the report was written, the stored page or file matched the hash recorded for it. For a capture with no manifest entry, only the case record held that hash. |
+| `VERIFY.md`: a refusal of the token by a strict parser is "not tampering" | The refusal alone does not show whether the file was changed. Compare the file with the token in its signed entry, and run `openssl ts -verify`. |
+| `verify.sh`: `PASS` | This does not show that a chain is complete or that nobody removed its signatures. It can print this for a chain cut short, for a chain whose signatures were removed, and for another member's chain cut short or replaced with unsigned entries. Check the package again with a standalone verifier built from the source of a release after v1.0.1-beta.27, which catches more of these edits. It can still pass some of them, so a pass from it does not show that a chain is complete either. Compare the key and the number of entries with the operator's too, as [the signature section](#what-the-manifest-signature-defends-against-and-what-it-does-not) says. |
 
 ### Packages from v1.0.1-beta.22 to v1.0.1-beta.27
 
@@ -493,11 +643,14 @@ openssl ts -verify -digest <contentHash> -in timestamps/<token>.tst -token_in \
   -CAfile tsa-root.pem -untrusted tsa-intermediates.pem
 ```
 
-If `tsa-root.pem` is absent, Birdbrain was set to a non-default authority at
-export, and the package holds no root. Get the root of the authority that signed
-the token yourself and pass it as `-CAfile`. Until you do, this check is
-incomplete, not failed. Never use `tsa-intermediates.pem` as `-CAfile`: those
-certificates came out of the tokens you are checking, so they prove nothing.
+If `tsa-root.pem` is absent, the package encloses no anchor. Birdbrain encloses
+one only when its default authority is the one set at export. If `evidence.json`
+still lists the file, it is missing from this copy, and step 1 of `VERIFY.md`
+fails. Either way, obtain the root of the authority that signed the token yourself
+and pass it as `-CAfile`; step 6c of `VERIFY.md` shows how to read which authority
+that is. Until you do, this check is incomplete, not failed. Never use
+`tsa-intermediates.pem` as `-CAfile`: those certificates came out of the tokens
+you are checking, so they prove nothing.
 
 The block exits non-zero, with a message, when no token attests the content hash,
 a chain cannot be read or the list of chains is incomplete. If it prints `no signed token names` and the hash is
@@ -513,5 +666,36 @@ did not change.
 
 A package from before v1.0.1-beta.22 can hold the first token instead of the
 correct one. Such a package can still fail in a corrected verifier, with the
-reason "swapped token", and no check tells that case apart from an altered
-package.
+reason "timestamp token does not match the signed manifest", and no check tells
+that case apart from an altered package.
+
+### Verifiers from v1.0.1-beta.10 to v1.0.1-beta.27
+
+A standalone verifier built from one of these versions can fail a package
+although nothing in it was altered. It reports "escapes package" or "escapes the
+package" for every file the package lists.
+
+These versions compare the path you give with the real path of the folder on the
+disk. They fail a sound package when the two differ:
+
+- The path goes through a symbolic link or a junction.
+- The path holds a Windows short name, such as `RUNNER~1`, or a folder name in
+  other letter case than the folder has.
+
+They also fail every package that lies at the top of a drive, not in a folder.
+
+An altered package can list a path that does leave it, and fails with the same
+reasons, so check it again before you decide. The second check decides. Do it in
+one of two ways:
+
+- Build the standalone verifier with `pnpm build:verifier`, from the source of a
+  release after v1.0.1-beta.27, and run it on the package.
+- Run the verifier you have on the real path of the folder, which the command
+  below prints. Copy a package at the top of a drive to a folder first.
+
+```sh
+node -p "fs.realpathSync.native(process.argv[1])" <package-dir>
+```
+
+If the check still reports one of these reasons, the failure stands. The
+`verify.sh` in a package does not have this fault.

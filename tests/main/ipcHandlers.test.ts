@@ -297,13 +297,20 @@ import {
 } from '@main/services/captureServer'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import { buildPdfMetadataRows } from '@main/services/pdfExport'
+import type { EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import { buildSyntheticToken } from '../helpers/timestampFixtures'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import type { Persona, PersonaImportResult } from '@shared/types'
-import type { StagingFile, StagingToolReportResult } from '@shared/types'
-import { uploadToStaging, type BoundedRead, type ReportFileHandle } from '@main/services/staging'
+import type { ExhibitToolReportResult, StagingFile, StagingToolReportResult } from '@shared/types'
+import {
+  commitStagedFiles,
+  uploadToStaging,
+  type BoundedRead,
+  type ReportFileHandle
+} from '@main/services/staging'
+import { getExhibit } from '@main/services/db/exhibitRepo'
 import { getStagingFile } from '@main/services/db/stagingRepo'
 
 const fakeEvent = {} as IpcMainInvokeEvent
@@ -405,6 +412,7 @@ beforeEach(async () => {
     finishRestore: vi.fn(),
     restartQueue: vi.fn(),
     listJobs: vi.fn(() => []),
+    listBatches: vi.fn(() => []),
     resume: vi.fn(() => ({ resumed: 2 })),
     dismiss: vi.fn(() => ({ dismissed: 1 })),
     cancel: vi.fn(() => ({ cancelled: 3, refused: 1 })),
@@ -837,14 +845,14 @@ describe('ipcHandlers — captures', () => {
 
       expectOk(await invoke(IPC_CHANNELS.CAPTURES_DOWNLOAD_PDF, cap.id))
 
-      const [capture, , trustedTime, personaLabel] = renderCapturePdf.mock.calls.at(-1) as [
-        Capture,
-        string,
-        TrustedTimeResult,
-        string | null
-      ]
+      const [capture, , trustedTime, personaLabel, timeLimit] = renderCapturePdf.mock.calls.at(
+        -1
+      ) as [Capture, string, TrustedTimeResult, string | null, EntryTimeLimit | null]
       expect(capture.trustedTimeStatus).toBe(mirror)
-      return { id: cap.id, rows: buildPdfMetadataRows(capture, trustedTime, personaLabel) }
+      return {
+        id: cap.id,
+        rows: buildPdfMetadataRows(capture, trustedTime, personaLabel, timeLimit)
+      }
     }
 
     // Appends a timestamp entry for CONTENT_HASH, so the manifest answers
@@ -1473,6 +1481,85 @@ describe('ipcHandlers — tool report of a pooled file', () => {
     expect(readFileSync(join(storage.getStorageRoot(), row.path))).toEqual(
       fixture('maigret-0.6.7-ndjson.json')
     )
+  })
+})
+
+// exhibits:readToolReport (#2299): the same file once it is committed, checked against its entry.
+describe('ipcHandlers — tool report of a committed file', () => {
+  const FIXTURES = join(__dirname, '../../src/packages/tool-report/tests/fixtures')
+  const FORUM = 'https://forum.example/members/fixture_handle_01'
+  const CODE = 'https://code.example/fixture_handle_01'
+  const PHOTOS = 'https://photos.example/u/fixture_handle_01'
+  const identifier = 'fixture_handle_01'
+
+  beforeEach(() => settings.updateSettings({ operatorName: 'Test Operator' }))
+
+  async function commit(name: string, fixture: string): Promise<string> {
+    const source = join(userDataPath, name)
+    copyFileSync(join(FIXTURES, fixture), source)
+    const [row] = await uploadToStaging(caseId, [source])
+    const { outcomes } = await commitStagedFiles(caseId, [row.id])
+    if (outcomes[0].status !== 'committed') throw new Error('commit failed')
+    return outcomes[0].exhibitId
+  }
+
+  const readReport = async (exhibitId: unknown): Promise<ExhibitToolReportResult> =>
+    expectOk(await invoke(IPC_CHANNELS.EXHIBITS_READ_TOOL_REPORT, caseId, exhibitId))
+
+  // Known-answer test through the channel, with the records written out by hand.
+  it('reads a committed Maigret and a committed Sherlock report into their three records', async () => {
+    const maigret = await commit('report.json', 'maigret-0.6.7-ndjson.json')
+    const sherlock = await commit('fixture_handle_01.csv', 'sherlock-0.16.2.csv')
+
+    expect(await readReport(maigret)).toEqual({
+      status: 'report',
+      report: {
+        ok: true,
+        adapter: { id: 'maigret-ndjson', version: 1, tool: 'Maigret', identifierKind: 'handle' },
+        records: [
+          { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
+          { site: 'ExampleCode', address: CODE, identifier, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+        ]
+      }
+    })
+    expect(await readReport(sherlock)).toEqual({
+      status: 'report',
+      report: {
+        ok: true,
+        adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+        records: [
+          { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
+          { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+        ]
+      }
+    })
+  })
+
+  it('writes no Manifest Entry and no Derived File', async () => {
+    const exhibitId = await commit('report.json', 'maigret-0.6.7-ndjson.json')
+    const caseDir = join(storage.getStorageRoot(), caseId)
+    const state = () => ({
+      manifest: readFileSync(join(caseDir, MANIFEST_FILENAME), 'utf-8'),
+      derived: getDb().prepare('SELECT * FROM derived_files').all(),
+      files: readdirSync(caseDir, { recursive: true }).sort()
+    })
+    const before = state()
+
+    expect(await readReport(exhibitId)).toMatchObject({ status: 'report', report: { ok: true } })
+
+    expect(state()).toEqual(before)
+    expect(toolReport.encode).not.toHaveBeenCalled()
+  })
+
+  it('refuses changed bytes before anything is parsed', async () => {
+    const exhibitId = await commit('report.json', 'maigret-0.6.7-ndjson.json')
+    const { path } = getExhibit(exhibitId)!
+    copyFileSync(join(FIXTURES, 'sherlock-0.16.2.csv'), join(storage.getStorageRoot(), path!))
+
+    expect(await readReport(exhibitId)).toEqual({ status: 'refused', reason: 'changed' })
+    expect(toolReport.read).not.toHaveBeenCalled()
   })
 })
 

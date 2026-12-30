@@ -113,9 +113,11 @@ describe('DbUtilities confirm labels (#1538)', () => {
   })
 
   it('confirms Clean Orphans with a button named Clean', async () => {
-    const findOrphans = vi
-      .fn()
-      .mockResolvedValue({ dbOrphans: [], fileOrphans: ['case-1/orphan.html'] })
+    const findOrphans = vi.fn().mockResolvedValue({
+      dbOrphans: [],
+      fileOrphans: ['case-1/orphan.html'],
+      unsettledCases: []
+    })
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
     renderUtilities()
     fireEvent.click(screen.getByRole('button', { name: 'Scan' }))
@@ -141,7 +143,8 @@ describe('DbUtilities confirm labels (#1538)', () => {
           missingPaths: ['case-1/page.mhtml']
         }
       ],
-      fileOrphans: ['case-1/orphan.html', 'case-1/orphan.png']
+      fileOrphans: ['case-1/orphan.html', 'case-1/orphan.png'],
+      unsettledCases: []
     })
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
     renderUtilities()
@@ -153,6 +156,23 @@ describe('DbUtilities confirm labels (#1538)', () => {
         'Removes 1 Capture record and 2 files, and writes no deletion entry to the Manifest. This cannot be undone.'
       )
     ).toBeDefined()
+  })
+
+  it.each([
+    [
+      ['case-1'],
+      'No orphans found. 1 Case holds files that no record names, and the Manifest does not settle whether a signed entry named them. Those files are not listed.'
+    ],
+    [['case-1', 'case-2'], 'No orphans found. 2 Cases hold files that no record names']
+  ])('says which files a scan could not judge (#1190): %o', async (unsettledCases, text) => {
+    const findOrphans = vi
+      .fn()
+      .mockResolvedValue({ dbOrphans: [], fileOrphans: [], unsettledCases })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Scan' }))
+    expect(await screen.findByText(text, { exact: false })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Clean' })).toBeNull()
   })
 })
 

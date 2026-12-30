@@ -92,10 +92,13 @@ export const collectChanges = ({ git, base }) => {
       'HEAD'
     ])
   )
-  const changes = { base: baseSha, sources: [], unitTests: [], e2e: [] }
+  const changes = { base: baseSha, sources: [], unitTests: [], e2e: [], other: [] }
   for (const { status, path } of statuses) {
     const kind = classifyPath(path)
-    if (kind === null) continue
+    if (kind === null) {
+      changes.other.push({ path, status })
+      continue
+    }
     const entry = { path, status, addedLines: added.get(path) ?? new Set() }
     if (kind === 'source') changes.sources.push(entry)
     else if (kind === 'unit-test') changes.unitTests.push(entry)

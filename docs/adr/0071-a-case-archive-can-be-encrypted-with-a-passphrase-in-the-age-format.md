@@ -37,10 +37,37 @@ through the `age-encryption` package at an exact version.**
    made the test file.
 6. **A lost passphrase cannot be recovered**, and the export dialog must say so.
 
-It lands in three steps, so that no release makes a file it cannot open: the encryption and an
+It landed in three steps, so that no release makes a file it cannot open: the encryption and an
 optional passphrase in the main process, then import, then the export dialog and the public pages.
-Only the first step is built. No screen sends a passphrase, and Birdbrain cannot yet import an
-encrypted archive.
+
+## How the dialog asks for the passphrase
+
+- **The Case Archive choice of the export dialog has a switch**, off at first. The passphrase is
+  typed twice, and nothing is exported until the two are the same.
+- **A weak passphrase is advised against, not refused.** The dialog asks for four or more random
+  words. Only an empty one stops the export.
+- **The dialog keeps the passphrase in memory** for another try, until the switch goes off or the
+  dialog closes. The request that carries it is dropped within about a second of the export's end or
+  of the dialog closing, whichever is later.
+- **A failed export that was to be encrypted is remembered as one**, without its passphrase, until
+  the failure is dismissed, another export starts or the app closes. If its dialog has closed, the
+  next one opens with the switch on and the fields empty, so that trying again asks for the
+  passphrase and does not write a readable file.
+- **The Members tab exports without a passphrase.** Where sharing is not available on the computer,
+  that tab has a button that exports a Case Archive with no dialog, so it has nowhere to ask for one.
+
+## How an encrypted archive is imported
+
+- **It is known by its first line**, `age-encryption.org/v1`, and never by its name. Until someone
+  enters the passphrase, Birdbrain says only that the file is encrypted. The text form that
+  `age -a` writes starts with another line, and Birdbrain does not recognise it.
+- **The passphrase opens the ordinary report.** The archive inside goes through the same checks as
+  an unencrypted one, with the same choice to import an archive that fails them.
+- **A file that does not decrypt has no such choice.** Birdbrain has no report to judge and no Case
+  to import. The dialog says what went wrong. It takes another passphrase only where one could help.
+- **The import decrypts the file again.** It reads the file once and decrypts it once, then checks
+  and imports those bytes. The decrypted archive is never written to the disk. The import dialog
+  keeps the passphrase in memory from the check to the import, and drops it when it closes.
 
 ## What encryption shows, and what it does not
 
@@ -85,6 +112,11 @@ The ruling gives no reasons. These are this record's own.
 - The signed `archive-export` entry does not say that the file was encrypted. Recording that needs a
   change to the manifest schema.
 - Some changes to the header, such as to its salt, work factor or wrapped key, cannot be told from a
-  wrong passphrase. Birdbrain therefore reports every failure to open the header the same way: the
+  wrong passphrase. Birdbrain therefore names both causes when the header does not open: the
   passphrase is wrong, or the file is damaged. A file cut off within the 16 bytes after the header
   is reported that way too. Any other change after the header is reported as damage.
+- No passphrase opens a file whose header names a recipient's key, or a work factor above the
+  package's limit of 20. Birdbrain says that the file is damaged, or is locked in a way that
+  Birdbrain does not support. It also refuses an archive that was encrypted twice, and says so.
+- Decrypting needs free memory for the key and for the whole archive. When there is too little,
+  Birdbrain says so, and blames neither the passphrase nor the file.

@@ -43,12 +43,12 @@ A signed-in browser identity, the Operator's own or a pseudonym, registered inst
 _Avoid_: alias, sock account, profile, identity, account.
 
 **Case Archive**:
-A portable `.birdbrain` file containing one Case's rows and files, chain-verified on import before any data is written.
+A portable `.birdbrain` file containing one Case's rows and files, chain-verified on import before any data is written. The Operator can encrypt one with a passphrase, which makes a `.birdbrain.age` file that holds the same archive ([`ADR-0071`](docs/adr/0071-a-case-archive-can-be-encrypted-with-a-passphrase-in-the-age-format.md)).
 _Avoid_: backup, dump, case file.
 
 ### Acquisition
 
-Clauses marked _Planned_ describe decisions in [`ADR-0034`](docs/adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) and [`ADR-0035`](docs/adr/0035-one-transaction-record-per-capture.md) that no build implements yet. Until they ship, the extension acquires every operator-witnessed Capture itself. Under **Background Job** and **Batch**, and in the relationship that names them, _Planned_ marks what the [batch capture throughput design](docs/specs/2026-11-09-batch-capture-throughput-design.md) adds and no build implements yet. Under **Media Retrieval**, _Planned_ marks what [`ADR-0063`](docs/adr/0063-a-media-retrieval-is-an-exhibit-and-may-use-an-external-downloader.md) decides and no build implements yet.
+Clauses marked _Planned_ describe decisions in [`ADR-0034`](docs/adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) and [`ADR-0035`](docs/adr/0035-one-transaction-record-per-capture.md) that no build implements yet. Until they ship, the extension acquires every operator-witnessed Capture itself. Under **Media Retrieval**, _Planned_ marks what [`ADR-0063`](docs/adr/0063-a-media-retrieval-is-an-exhibit-and-may-use-an-external-downloader.md) decides and no build implements yet.
 
 **Capture**:
 The primary artifacts taken from one observation of a single web page, stored on disk under its Case directory and indexed in the database: MHTML and, as available, a screenshot today, and for a `background` Capture a Transaction Record, unless recording it failed, and a PDF of the page, printed after everything else, unless the print failed, was over a size limit, or would have shown a page the window navigated to after the save. Legacy Captures may be HTML only. A `background` Capture's Manifest Entry carries an inventory: which artifacts the Capture holds and why any is absent, what the Transaction Record lacks, the Image Source Pinning counts, and the screenshot's size and whether it was scaled down, cut short, or trimmed. A `launched` Capture carries the same inventory, with a Transaction Record when recording began before the page's document request and a PDF unless the print failed; a launched browser pins no image, so its Image Source Pinning counts are zero. A `duplicate` of one carries its source's inventory and copies its Transaction Record and PDF. _Planned:_ Captures acquired by the other Capture Methods carry the inventory and a PDF too.
@@ -79,7 +79,7 @@ _Planned._ A Capture Session in which Birdbrain drives the launched browser over
 _Avoid_: debug mode, remote debugging mode, stealth mode.
 
 **Capture Lifecycle**:
-Operations that mutate an MHTML Capture beyond its database row: admission of a request from any extension route (operator gate, Active Case resolution, exclusion, the manual dedup window, the screenshot cap, the session count, the activity events) and of a clicked Capture from a browser Birdbrain launched (the same operator gate, case and exclusion check, with the exclusion policy applied to both the committed URL and the address at the cut, and no manual dedup window) and of a Background Job (the Case, which must exist when the job is queued and must not be archived, and the exclusion policy, asked as the job is queued, again as it starts, and on the address its render ended on; the queue applies the operator gate when a job is queued, resumed or retried, and the ingest applies it before anything is signed; no manual dedup window), ingestion (parse, hash, store, schedule selector matching), duplication, deletion (manifest entry + DB row + on-disk files, one at a time or as a batch), verification, and case-wide re-extraction. The forensic-bearing path. Legacy HTML Captures (pre-migration v11) appear in deletion and verification but have no manifest entry and no ingest path; new Captures are MHTML-only.
+Operations that mutate an MHTML Capture beyond its database row: admission of a request from any extension route (operator gate, Active Case resolution, exclusion, the manual dedup window, the screenshot cap, the session count, the activity events) and of a clicked Capture from a browser Birdbrain launched (the same operator gate, case and exclusion check, with the exclusion policy applied to both the committed URL and the address at the cut, and no manual dedup window) and of a Background Job (the Case, which must exist when the job is queued and must not be archived, and the exclusion policy, asked as the job is queued, again as it starts, and on the address its render ended on; the queue applies the operator gate when a job is queued, resumed or retried, and the ingest applies it before anything is signed; no manual dedup window) and, _Planned_, of a `companion` Capture (the extension routes' operator gate, Case and exclusion check before the Companion attaches to the tab, with the manual dedup window for a click, and the same but the window again on the address at the cut), ingestion (parse, hash, store, schedule selector matching), duplication, deletion (manifest entry + DB row + on-disk files, one at a time or as a batch), verification, and case-wide re-extraction. The forensic-bearing path. Legacy HTML Captures (pre-migration v11) appear in deletion and verification but have no manifest entry and no ingest path; new Captures are MHTML-only.
 _Avoid_: capture service, capture manager.
 
 **Capture Method**:
@@ -95,11 +95,11 @@ A fresh background Capture of an existing Capture's URL, stored as a linked sibl
 _Avoid_: refresh, re-fetch, update.
 
 **Background Job**:
-One URL the Operator asked Birdbrain to render in the background into a Case, held from the moment it is accepted until it ends: stored as a `background` Capture, skipped by a rule that refuses it, or failed. A Recapture, a pasted URL's Capture and a link Capture each come from a Background Job. Today the queue lives in memory and is lost when the app closes. _Planned:_ a Background Job can also end cancelled, and it has a stored record that survives a restart. That record is the job's state, never evidence: it stays out of the Manifest, and nothing that verifies a Capture reads it.
+One URL the Operator asked Birdbrain to render in the background into a Case, held from the moment it is accepted until it ends: stored as a `background` Capture, skipped, by a rule that refuses it or because its Persona was gone before it started, failed, or cancelled, by the Operator or because its Persona went while it ran. A Recapture, a pasted URL's Capture and a link Capture each come from a Background Job. Its stored record survives a restart. That record is the job's state, never evidence: it stays out of the Manifest, and nothing that verifies a Capture reads it.
 _Avoid_: task, queue item, recapture (for a job that supersedes nothing).
 
 **Batch**:
-_Planned._ The Background Jobs one Operator action queued, always into one Case. A single Recapture from the Capture menu is a Batch of one, and a retried Background Job stays in the Batch that first queued it.
+The Background Jobs one Operator action queued, always into one Case. A single Recapture from the Capture menu is a Batch of one, and a retried Background Job stays in the Batch that first queued it.
 _Avoid_: run, bulk job.
 
 **Duplicate**:
@@ -165,7 +165,7 @@ The hash-chained, operator-attributed audit log written to each Case directory. 
 _Avoid_: audit log, journal, ledger.
 
 **Manifest Entry**:
-One signed line of the Manifest, of type `capture`, `deletion`, `timestamp`, `export`, `archive-export`, `import`, `exhibit`, `derivation`, `renumber`, `member-add`, `member-revoke`, `merge`, or `exclude`.
+One signed line of the Manifest, of type `capture`, `deletion`, `timestamp`, `export`, `archive-export`, `import`, `exhibit`, `derivation`, `renumber`, `member-add`, `member-revoke`, `merge`, `exclude`, or `timestamping`. No build writes a `timestamping` entry yet.
 _Avoid_: manifest record, log line.
 
 **Chain Id**:
@@ -201,7 +201,7 @@ The hash over a canonicalized Manifest Entry together with its predecessor's Ent
 _Avoid_: line hash, record hash.
 
 **Content Hash**:
-The SHA-256 over a Capture's stored bytes. What chain verification re-computes, and one of the two subjects a Timestamp Token can attest to; the other is a `merge` entry's Entry Hash.
+The SHA-256 over a Capture's stored bytes. What chain verification re-computes, and one of the two subjects a Timestamp Token can attest to; the other is the Entry Hash of an earlier entry of the token's own chain.
 _Avoid_: file hash, capture hash.
 
 **Trusted Time**:
@@ -209,7 +209,7 @@ The axis recording whether a Capture's Content Hash is anchored by an RFC 3161 t
 _Avoid_: timestamp status, stamp state.
 
 **Timestamp Token**:
-The RFC 3161 token returned by a TSA, binding an asserted time to a submitted imprint. Its subject is a Content Hash or, with `subject: 'entry'`, the Entry Hash of a `merge` entry: the receipt a receiving member stamps, which dates the receipt and not any Capture.
+The RFC 3161 token returned by a TSA, binding an asserted time to a submitted imprint. Its subject is a Content Hash or, with `subject: 'entry'`, the Entry Hash of an earlier entry of its chain. Over a `merge` entry it is the receipt a receiving member stamps, which dates the receipt and not any Capture. Over any other entry it is a chain anchor, which shows that the chain up to that entry existed by the token's time. No build writes a chain anchor yet.
 _Avoid_: stamp, TSA response.
 
 **TSA**:
@@ -283,11 +283,11 @@ An Annotation that obscures a region. Burned into the reproduced image in `repor
 _Avoid_: blackout, mask, censor.
 
 **Mention**:
-An inline token in a Note's body referencing a Capture, Selector, Tag, or another Note - written with the `@`/`#` grammar and stored as a typed node in the Note document.
+An inline token in a Note's body referencing a Capture, any other Exhibit of the Case (a committed file), a Selector, a Tag, or another Note - written with the `@`/`#` grammar and stored as a typed node in the Note document.
 _Avoid_: link, embed, entity token.
 
 **Backlink**:
-The reverse edge derived from a Mention: the set of Notes whose bodies mention a given Capture, Selector, Tag, or Note. Computed from the references index, never authored directly.
+The reverse edge derived from a Mention: the set of Notes whose bodies mention a given Capture, other Exhibit, Selector, Tag, or Note. Computed from the references index, never authored directly.
 _Avoid_: incoming link, reverse reference.
 
 **Extracted Datum**:
@@ -380,7 +380,7 @@ _Avoid_: risky change, core change, forensic change.
 - A **Capture**'s **Content Hash** may be attested by one **Timestamp Token** from a **TSA**, moving its **Trusted Time** from `pending` to `rfc3161`
 - **Trusted Time** and **Integrity Status** are orthogonal: a byte-perfect **Capture** is integrity-verified whether or not it carries a trusted timestamp
 - A **Recapture** produces a new **Capture** that supersedes an existing one; both remain visible and neither is overwritten
-- A **Background Job** ends with at most one **Capture**; a **Recapture** is the **Capture** of a **Background Job** that supersedes an existing **Capture**. _Planned:_ every **Background Job** in a **Batch** targets the **Batch**'s one **Case**
+- A **Background Job** ends with at most one **Capture**; a **Recapture** is the **Capture** of a **Background Job** that supersedes an existing **Capture**. Every **Background Job** in a **Batch** targets the **Batch**'s one **Case**
 - A **Duplicate** is a new **Capture** that links to its source and shares its **Content Hash**; unlike a **Recapture** it observed nothing
 - A link **Capture** observed its destination afresh, so unlike a **Duplicate** it is a new sighting; it names the **Capture** whose stored page held the link (ADR-0040)
 - A **TLS Cert Chain** and a **Wayback Ref** attach to a **Capture** as corroboration only, and bind nothing about the captured transaction

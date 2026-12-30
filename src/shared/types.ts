@@ -1275,7 +1275,9 @@ export const LOG_CODES = [
   // A queued job waits to start beside a running one because free memory is under the floor
   // (`bytes` free, `count` running). Logged once each time the floor begins to hold one.
   'backgroundRenderer.job_memory_held',
-  // A job's view could not be sent to the window. The job goes on, and its row keeps its state.
+  // A job's view, or the `queued` event of a job just stored, could not be sent to the window, or
+  // the stored rows could not be read back to send their views. The job goes on, and its row keeps
+  // its state.
   'backgroundRenderer.job_view_failed',
   'consentBlocker.filter_engine_failed',
   'selectorLifecycle.retroactive_match_failed',
@@ -1443,6 +1445,10 @@ export const LOG_CODES = [
   // the entry would name it by (ADR-0059).
   'exhibits.renumber_unconfirmed_id',
   'exhibits.thumbnail_unconfirmed_id',
+  // An Exhibit stays committed without a Derived File its commit should have made (#1190). Written
+  // when reading the file, or storing or signing the output, threw, and when the Operator is told
+  // that text or metadata was not recorded for any reason but a PDF without text.
+  'exhibits.derivation_failed',
   // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
   // startup for one Case (#2538). The note stays until the next launch tries again; the first
   // share and a Case Archive still leave it out.
@@ -1844,6 +1850,9 @@ export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
   annotations: AnnotationSummary
   contents: ExportContentsSummary
+  // Whether the scope holds any Exhibit, a Capture or a committed file. An export with none has
+  // nothing to verify, so its report says that no verification ran (#2594).
+  holdsExhibits: boolean
 }
 
 export interface HashVerification {
@@ -2338,6 +2347,13 @@ export interface ArchiveInspectReport {
   verifierTooOld?: { reason: string }
 }
 
+// What inspecting a Case Archive gives when the file is encrypted with a passphrase (ADR-0071).
+// Nobody has opened it yet, so this claims nothing about its contents.
+export interface EncryptedArchive {
+  archivePath: string
+  encrypted: true
+}
+
 // --- Exhibit model (ADR-0023, ADR-0024) -----------------------------------
 
 // There is deliberately no enumeration of Exhibit kinds or origins here. The DB
@@ -2545,10 +2561,45 @@ export interface DerivedFileVerification {
 
 // --- Staging Pool (ADR-0024, #1148) ----------------------------------------
 
+// Why a derivation of a committed file was not stored and signed (#1190).
+export type DerivationRefusal =
+  // No verified `exhibit` entry of this installation gives the file that was read.
+  | 'exhibit-unconfirmed'
+  | 'already-recorded'
+  | 'operator_name_required'
+  // The file: it opens only with a password, is not one the reader can open, is over the limit,
+  // no longer has the hash its `exhibit` entry gives, or is gone.
+  | 'password'
+  | 'damaged'
+  | 'too-large'
+  | 'changed'
+  | 'missing'
+  // The process reading it took too long, or ended without an answer.
+  | 'timeout'
+  | 'crashed'
+  // What was read: nothing, less than the file holds, or characters the stored format cannot hold.
+  | 'no-text'
+  | 'incomplete'
+  | 'unstorable'
+  // Something threw. The log has a line for it.
+  | 'failed'
+
+export type DerivationOutcome =
+  | { derivation: string; status: 'recorded' }
+  | { derivation: string; status: 'not-recorded'; reason: DerivationRefusal }
+
 // One pooled file's commit outcome. Refusals are outcomes, never throws, so a
 // batch commit reports each file rather than stopping at the first.
 export type StagingCommitOutcome =
-  | { stagingId: string; status: 'committed'; exhibitId: string; exhibitNumber: number }
+  | {
+      stagingId: string
+      status: 'committed'
+      exhibitId: string
+      exhibitNumber: number
+      // What was computed from the file after its commit. Absent when nothing is, which is every
+      // file but a PDF. One that was not recorded leaves the file committed.
+      derivations?: DerivationOutcome[]
+    }
   // `changed`: the bytes on disk no longer hash to the arrival hash (X13).
   // `missing`: the pooled file is gone. `not_found`: no such row in this Case.
   // `operator_name_required`: no operator name is set, so no `exhibit` entry can be
@@ -2575,6 +2626,16 @@ export interface StagingDiscardResult {
 // limit is its `size-limit` refusal whichever side refused it.
 export type StagingToolReportResult =
   | { status: 'refused'; reason: 'changed' | 'missing' | 'not_found' }
+  | { status: 'report'; report: ToolReport }
+
+// A committed attachment read as a tool report (#2299), checked against the `exhibit` entry its
+// author signed. `unverified`: no entry on a verified chain stands behind the row. `unsupported`:
+// the chain holds an entry of a newer schema, which is never reported as tampering (X25).
+export type ExhibitToolReportResult =
+  | {
+      status: 'refused'
+      reason: 'changed' | 'missing' | 'not_found' | 'unverified' | 'unsupported'
+    }
   | { status: 'report'; report: ToolReport }
 
 // --- Shared Case sync (#1512) ----------------------------------------------

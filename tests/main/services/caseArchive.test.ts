@@ -45,7 +45,8 @@ import {
   listSelectors,
   matchSelectorAgainstCaptures
 } from '@main/services/db/selectorRepo'
-import { createNote, getNote, listNotes } from '@main/services/db/noteRepo'
+import { createNote, getNote, listNotes, updateNote } from '@main/services/db/noteRepo'
+import { insertWithheldFlag, listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import { getDb } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
@@ -67,10 +68,11 @@ import {
   collectCaseData,
   exportCaseArchive,
   inspectCaseArchive,
+  inspectEncryptedCaseArchive,
   importCaseArchive,
   CASE_ARCHIVE_SCHEMA_VERSION
 } from '@main/services/caseArchive'
-import { decryptArchive } from '@main/services/archiveEncryption'
+import { decryptArchive, encryptArchive } from '@main/services/archiveEncryption'
 import { UNDATED_TAG_CREATED_AT } from '@main/services/db/migrations'
 import { canonicalStringify } from '@shared/verify'
 import type { AnnotationShape } from '@shared/types'
@@ -81,14 +83,14 @@ import {
   verifyCapture
 } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
-import { findOrphans } from '@main/services/db/dbAdmin'
+import { deleteRow, findOrphans } from '@main/services/db/dbAdmin'
 import { deletePin, getAnnotations, upsertPin } from '@main/services/annotations'
 import { ensureCaseFields } from '@main/services/search/fieldIndex'
 import { getExhibitSearchBuild } from '@main/services/db/searchFieldRepo'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import { insertDerivedFile, listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
-import { listExhibits } from '@main/services/db/exhibitRepo'
+import { deleteExhibit, getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import {
   deletePinOf,
   getAnnotationsOf,
@@ -105,6 +107,12 @@ import {
 
 const artifactPath = (caseId: string, captureId: string, type: 'mhtml' | 'html' | 'png' | 'txt') =>
   defaultCaptureStore.artifactPaths(caseId, captureId, type).abs
+
+// The real functions, with the calls to decryptArchive counted.
+vi.mock('@main/services/archiveEncryption', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@main/services/archiveEncryption')>()
+  return { ...actual, decryptArchive: vi.fn(actual.decryptArchive) }
+})
 
 // Reads the archive, mutates one entry's bytes, and rewrites the zip WITHOUT
 // touching package.json — this is what makes it tampered: the recorded
@@ -392,8 +400,10 @@ describe('caseArchive export', () => {
   // 17 since manifest schema 8 (#2378): a pre-17 build reports a schema-8 entry in an imported
   // part of the chain as tampering (#1199, shape 1).
   // 18 since annotations on image Exhibits (#2552): a pre-18 build drops both tables.
-  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 18 since annotations on image Exhibits travel', () => {
-    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(18)
+  // 19 since a note can mention a file (#1192): a pre-19 build rejects the Mention's type and
+  // abandons the import.
+  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 19 since a note can mention a file', () => {
+    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(19)
   })
 
   // #2538: the record of a deleted pin travels marked deleted, so its number stays retired.
@@ -1519,6 +1529,109 @@ describe('caseArchive import', () => {
     }
   )
 
+  // #1827: the MCP server finds the Notes on a withheld Capture by the id in the flag. Settings >
+  // Database leaves the Exhibit of the Capture it deletes, and the flag and the Notes follow that.
+  it.each([
+    ['the Capture list', () => deleteCapture(mhtmlCaptureId), false],
+    ['Settings > Database', () => deleteRow('captures', { id: mhtmlCaptureId }), true]
+  ])(
+    'gives the flag, Mention and anchor of a Capture deleted from %s one id in each import',
+    async (_from, remove, keepsExhibit) => {
+      createNote({
+        caseId,
+        title: 'Anchored',
+        anchor: JSON.stringify({ kind: 'capture', captureId: mhtmlCaptureId })
+      })
+      const flag = { caseId, actedAt: '2026-12-01T00:00:00.000Z', operatorId: 'op' }
+      for (const exhibitId of originalCaptureIds) {
+        insertWithheldFlag({ ...flag, operatorName: 'Operator', exhibitId, action: 'set' })
+      }
+      expect(remove()).toBe(true)
+      const path = join(tempDir, 'withheld.birdbrain')
+      await exportCaseArchive(caseId, path)
+
+      const seen = new Set([mhtmlCaptureId])
+      for (let round = 0; round < 2; round++) {
+        const { newCaseId } = await importCaseArchive(path)
+        const titled = (title: string) => listNotes(newCaseId).find((n) => n.title === title)!
+        const { captureId } = titled('Anchored').anchor!
+        expect(seen).not.toContain(captureId)
+        seen.add(captureId)
+        expect(referencesForNote(titled('Mentions').id)[0].targetId).toBe(captureId)
+        const [kept] = listCaptures(newCaseId)
+        expect(
+          listWithheldFlags(newCaseId)
+            .map((row) => row.exhibitId)
+            .sort()
+        ).toEqual([captureId, kept.id].sort())
+        expect(getCapture(captureId)).toBeUndefined()
+        expect(listExhibits(newCaseId).some((row) => row.id === captureId)).toBe(keepsExhibit)
+      }
+    }
+  )
+
+  // A flag names its Exhibit without the kind, and a note mentions a file by a type of its own.
+  it.each([
+    ['holds', true],
+    ['lacks', false]
+  ])('gives the flag and Mention of a file the archive %s one id', async (_state, held) => {
+    const pdf = join(tempDir, 'withheld.pdf')
+    writeFileSync(pdf, '%PDF-1.7\n% withheld\n%%EOF\n')
+    const [staged] = await uploadToStaging(caseId, [pdf])
+    const {
+      outcomes: [outcome]
+    } = await commitStagedFiles(caseId, [staged.id])
+    if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+    const { exhibitId } = outcome
+    const attrs = { targetType: 'exhibit', targetId: exhibitId, label: 'withheld.pdf' }
+    const content = [{ type: 'paragraph', content: [{ type: 'mention', attrs }] }]
+    createNote({ caseId, title: 'File', bodyDoc: JSON.stringify({ type: 'doc', content }) })
+    insertWithheldFlag({
+      caseId,
+      exhibitId,
+      action: 'set',
+      actedAt: '2026-12-01T00:00:00.000Z',
+      operatorId: 'op',
+      operatorName: 'Operator'
+    })
+    if (!held) expect(deleteExhibit(exhibitId)).toBe(true)
+    const path = join(tempDir, 'withheld-file.birdbrain')
+    await exportCaseArchive(caseId, path)
+
+    const { newCaseId } = await importCaseArchive(path)
+
+    const [flag] = listWithheldFlags(newCaseId)
+    const note = listNotes(newCaseId).find((n) => n.title === 'File')!
+    expect(referencesForNote(note.id)).toMatchObject([
+      { targetType: 'exhibit', targetId: flag.exhibitId, resolved: held }
+    ])
+    expect(flag.exhibitId).not.toBe(exhibitId)
+    expect(getExhibit(flag.exhibitId)?.caseId).toBe(held ? newCaseId : undefined)
+  })
+
+  it.each([null, ''])('gives no new id to a flag that names no Exhibit (%j)', async (id) => {
+    insertWithheldFlag({
+      caseId,
+      exhibitId: mhtmlCaptureId,
+      action: 'set',
+      actedAt: '2026-12-01T00:00:00.000Z',
+      operatorId: 'op',
+      operatorName: 'Operator'
+    })
+    const path = join(tempDir, 'malformed.birdbrain')
+    await exportCaseArchive(caseId, path)
+    rewriteDataJson(path, (data) => ({
+      ...data,
+      withheldFlags: (data.withheldFlags as object[]).map((row) => ({ ...row, exhibit_id: id }))
+    }))
+    if (id === null) {
+      await expect(importCaseArchive(path)).rejects.toThrow(/NOT NULL.*withheld_flags.exhibit_id/)
+      return
+    }
+    const { newCaseId } = await importCaseArchive(path)
+    expect(listWithheldFlags(newCaseId).map((row) => row.exhibitId)).toEqual([id])
+  })
+
   // A pin and its Note keep one id, and an earlier archive carries a pin with no Note, which the
   // import writes after the notes. A Mention of that id names something the archive carries (#690).
   it('resolves a Mention of a pin the archive carries without its Note', async () => {
@@ -1537,6 +1650,84 @@ describe('caseArchive import', () => {
     const note = listNotes(newCaseId).find((n) => n.title === 'On the pin')!
     expect(referencesForNote(note.id)).toMatchObject([{ targetId: pin.id, resolved: true }])
   })
+
+  // The archive carries a file when it holds the file's Exhibit row (#1192). A row can be missing in
+  // a Shared Case, where a note can arrive before the file it mentions.
+  it.each([
+    ['before', true],
+    ['after', false]
+  ])(
+    "an imported note's Mention of a file names none of another Case's files when an archive that holds the missing one is imported %s it",
+    async (_order, holderFirst) => {
+      const commitPdf = async (name: string): Promise<string> => {
+        const pdf = join(tempDir, name)
+        writeFileSync(pdf, `%PDF-1.7\n% ${name}\n%%EOF\n`)
+        const [staged] = await uploadToStaging(caseId, [pdf])
+        const {
+          outcomes: [outcome]
+        } = await commitStagedFiles(caseId, [staged.id])
+        if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+        return outcome.exhibitId
+      }
+      const carriedId = await commitPdf('ledger.pdf')
+      const noBytesId = await commitPdf('no-bytes.pdf')
+      const missingId = await commitPdf('missing.pdf')
+      const holderPath = join(tempDir, 'holder.birdbrain')
+      await exportCaseArchive(caseId, holderPath)
+
+      const file = (targetId: string) => ({
+        type: 'mention',
+        attrs: { targetType: 'exhibit', targetId, label: 'stored label' }
+      })
+      const targets = [carriedId, noBytesId, missingId, mhtmlCaptureId, missingId]
+      createNote({
+        caseId,
+        title: 'Files',
+        bodyDoc: JSON.stringify({
+          type: 'doc',
+          content: [{ type: 'paragraph', content: targets.map(file) }]
+        })
+      })
+      rmSync(join(getStorageRoot(), getExhibit(noBytesId)!.path!))
+      expect(deleteExhibit(missingId)).toBe(true)
+      const path = join(tempDir, 'files.birdbrain')
+      await exportCaseArchive(caseId, path)
+      const carriedNames = [...readStoredZip(readFileSync(path)).keys()].join()
+      expect(carriedNames).toContain(carriedId)
+      expect(carriedNames).not.toContain(noBytesId)
+
+      const importHolder = async () => (await importCaseArchive(holderPath)).newCaseId
+      const early = holderFirst ? await importHolder() : undefined
+      // Twice, beside the original.
+      const imported = [await importCaseArchive(path), await importCaseArchive(path)]
+      const holder = early ?? (await importHolder())
+
+      expect(getExhibit(missingId)?.caseId).toBe(holder)
+      const missing = imported.map(({ newCaseId }) => {
+        const idOf = (name: string) => listExhibits(newCaseId).find((e) => e.name === name)!.id
+        const note = listNotes(newCaseId).find((n) => n.title === 'Files')!
+        const references = referencesForNote(note.id)
+        const { targetId } = references[2]
+        expect(references.map((r) => [r.targetId, r.label, r.resolved])).toEqual([
+          [idOf('ledger.pdf'), 'ledger.pdf', true],
+          [idOf('no-bytes.pdf'), 'no-bytes.pdf', true],
+          [targetId, null, false],
+          // A Capture is mentioned as a Capture, so this stays missing, and stays in its own Case.
+          [listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!.id, null, false],
+          [targetId, null, false]
+        ])
+        expect(note.bodyDoc).toContain(
+          `{"targetType":"exhibit","targetId":"${targetId}","label":"stored label"}`
+        )
+        const idMap = readFileSync(join(getStorageRoot(), newCaseId, 'import-id-map.json'), 'utf-8')
+        expect(idMap).toContain(carriedId)
+        expect(idMap).not.toContain(missingId)
+        expect(idMap).not.toContain(targetId)
+        return targetId
+      })
+      expect(new Set([missingId, ...missing]).size).toBe(3)
+    }
+  )
 
   it('refuses an archive whose annotations, pins or tag applications name a Capture it does not carry', async () => {
     const rows: Record<string, (data: Record<string, unknown>) => Record<string, unknown>> = {
@@ -2083,8 +2274,32 @@ describe('caseArchive import', () => {
   // to be the same set of targets — pointing at the IMPORTED rows. The index
   // itself never travels; this is what proves re-extraction reproduced it.
   it('carries note Mentions through import with ids remapped and references re-extracted', async () => {
+    const pdf = join(tempDir, 'ledger.pdf')
+    writeFileSync(pdf, '%PDF-1.7\n% ledger\n%%EOF\n')
+    const [staged] = await uploadToStaging(caseId, [pdf])
+    const {
+      outcomes: [outcome]
+    } = await commitStagedFiles(caseId, [staged.id])
+    if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+    const withFile = JSON.parse(getNote(mentionNoteId)!.bodyDoc!) as {
+      content: Array<{ content: unknown[] }>
+    }
+    withFile.content[0].content.push({
+      type: 'mention',
+      attrs: { targetType: 'exhibit', targetId: outcome.exhibitId, label: 'ledger.pdf' }
+    })
+    updateNote({ id: mentionNoteId, bodyDoc: JSON.stringify(withFile) })
+    archivePath = join(tempDir, 'mentions.birdbrain')
+    await exportCaseArchive(caseId, archivePath)
+
     const before = referencesForNote(mentionNoteId)
-    expect(before.map((r) => r.targetType)).toEqual(['capture', 'selector', 'tag', 'note'])
+    expect(before.map((r) => r.targetType)).toEqual([
+      'capture',
+      'selector',
+      'tag',
+      'note',
+      'exhibit'
+    ])
 
     const { newCaseId } = await importCaseArchive(archivePath)
 
@@ -2093,6 +2308,7 @@ describe('caseArchive import', () => {
     const importedSelector = listSelectors(newCaseId)[0]
     const importedPlainNote = listNotes(newCaseId).find((n) => n.title === 'Note 1')!
     const mergedTag = listTags().find((t) => t.name.toLowerCase() === 'evidence')!
+    const importedFile = listExhibits(newCaseId).find((e) => e.kind !== 'capture')!
 
     const after = referencesForNote(importedMentionNote.id)
     expect(after).toEqual([
@@ -2127,11 +2343,20 @@ describe('caseArchive import', () => {
         targetId: importedPlainNote.id,
         label: 'Note 1',
         resolved: true
+      },
+      {
+        noteId: importedMentionNote.id,
+        ord: 4,
+        targetType: 'exhibit',
+        targetId: importedFile.id,
+        label: 'ledger.pdf',
+        resolved: true
       }
     ])
     // The remap actually happened for the collision-remapped types: the
     // imported references cite the new rows, not the source ones.
     expect(importedCapture.id).not.toBe(mhtmlCaptureId)
+    expect(importedFile.id).not.toBe(outcome.exhibitId)
     expect(after.map((r) => ({ ord: r.ord, targetType: r.targetType, label: r.label }))).toEqual(
       before.map((r) => ({ ord: r.ord, targetType: r.targetType, label: r.label }))
     )
@@ -2154,6 +2379,157 @@ describe('caseArchive import', () => {
     const last = JSON.parse(lines.at(-1)!)
     expect(last.type).toBe('import')
     expect(last.verificationResult.overallValid).toBe(false)
+  })
+
+  // Most of these derive a key two or three times, at about ten seconds each under coverage.
+  describe('an archive encrypted with a passphrase (#418)', { timeout: 60_000 }, () => {
+    const PASSPHRASE = '  brass anchor  tidal maple '
+    const HEADER_PROBLEM = 'The passphrase is wrong, or the file is damaged.'
+    const CONTENTS_PROBLEM = 'The passphrase is right, but the file is damaged.'
+    let lockedPath: string
+
+    // Named as an ordinary archive on purpose: only the first bytes say what a file is.
+    const lock = async (): Promise<void> => {
+      lockedPath = join(tempDir, 'locked.birdbrain')
+      writeFileSync(lockedPath, await encryptArchive(readFileSync(archivePath), PASSPHRASE))
+    }
+    const flipLastByte = (path: string): void => {
+      const bytes = readFileSync(path)
+      bytes[bytes.length - 1] ^= 0x01
+      writeFileSync(path, bytes)
+    }
+    const caseCount = (): unknown =>
+      getDb().prepare('SELECT COUNT(*) AS n FROM cases').pluck().get()
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      syncBuiltinESMExports()
+    })
+
+    it('is not opened without its passphrase, whatever the file is called', async () => {
+      await lock()
+      const notOpened = {
+        problem: 'not-opened',
+        message: 'This file is encrypted. Enter its passphrase to open it.'
+      }
+      expect(() => inspectCaseArchive(lockedPath)).toThrow(expect.objectContaining(notOpened))
+      await expect(importCaseArchive(lockedPath, { overrideTamper: true })).rejects.toMatchObject(
+        notOpened
+      )
+
+      const plainNamedAge = join(tempDir, 'plain.birdbrain.age')
+      copyFileSync(archivePath, plainNamedAge)
+      expect(inspectCaseArchive(plainNamedAge).caseName).toBe('Import Source Case')
+    })
+
+    it('gives the same report once opened as the archive inside it', async () => {
+      await lock()
+      expect(await inspectEncryptedCaseArchive(lockedPath, PASSPHRASE)).toEqual({
+        ...inspectCaseArchive(archivePath),
+        archivePath: lockedPath
+      })
+    })
+
+    it.each([
+      ['a wrong passphrase', PASSPHRASE.trim(), false, 'passphrase-or-header', HEADER_PROBLEM],
+      ['its last byte changed', PASSPHRASE, true, 'contents', CONTENTS_PROBLEM]
+    ])(
+      'imports nothing with %s, tamper override or not',
+      async (_, passphrase, damaged, problem, message) => {
+        await lock()
+        if (damaged) flipLastByte(lockedPath)
+        const before = { dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }
+
+        await expect(inspectEncryptedCaseArchive(lockedPath, passphrase)).rejects.toMatchObject({
+          problem,
+          message
+        })
+        await expect(
+          importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
+        ).rejects.toMatchObject({ problem, message })
+        expect({ dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }).toEqual(before)
+      }
+    )
+
+    it('imports from one read and one decryption, and writes no decrypted copy', async () => {
+      await lock()
+      const plain = readFileSync(archivePath)
+      rmSync(archivePath)
+      vi.mocked(decryptArchive).mockClear()
+      const writes: Buffer[] = []
+      const realWrite = fs.writeFileSync
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+        writes.push(Buffer.from(data as Buffer))
+        realWrite(file, data, options)
+      })
+      // Gone after the first read, so a second one could not find other bytes to import.
+      const realRead = fs.readFileSync
+      vi.spyOn(fs, 'readFileSync').mockImplementation(((path: string, options: BufferEncoding) => {
+        const bytes = realRead(path, options)
+        if (path === lockedPath) rmSync(lockedPath)
+        return bytes
+      }) as typeof fs.readFileSync)
+      syncBuiltinESMExports()
+
+      const steps: string[] = []
+      const { newCaseId, report } = await importCaseArchive(
+        lockedPath,
+        { passphrase: PASSPHRASE },
+        (step) => steps.push(step)
+      )
+
+      expect(vi.mocked(decryptArchive)).toHaveBeenCalledTimes(1)
+      expect(report.verification.overallValid).toBe(true)
+      expect(listCaptures(newCaseId)).toHaveLength(2)
+      const chain = readEntries(
+        realRead(join(getStorageRoot(), newCaseId, 'manifest.jsonl'), 'utf-8')
+      )
+      const header = JSON.parse(readStoredZip(plain).get('package.json')!.toString('utf-8'))
+      expect(chain.at(-1)).toMatchObject({
+        type: 'import',
+        packageHash: header.packageHash,
+        verificationResult: { overallValid: true }
+      })
+
+      // The decrypted archive is a zip that names package.json. No imported file does.
+      const onDisk = readdirSync(tempDir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => realRead(join(entry.parentPath, entry.name)))
+      expect(writes.length).toBeGreaterThan(0)
+      for (const bytes of [...writes, ...onDisk]) {
+        expect(bytes.includes('package.json')).toBe(false)
+        expect(bytes.includes(PASSPHRASE.trim())).toBe(false)
+      }
+      expect(getDb().serialize().includes(PASSPHRASE.trim())).toBe(false)
+      expect(steps[0]).toBe('Decrypting archive...')
+      expect(steps.join()).not.toContain(PASSPHRASE.trim())
+    })
+
+    it('blocks a tampered archive inside it unless overridden, and records the override', async () => {
+      tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
+      await lock()
+      await expect(importCaseArchive(lockedPath, { passphrase: PASSPHRASE })).rejects.toThrow(
+        /failed verification/i
+      )
+      const { newCaseId } = await importCaseArchive(lockedPath, {
+        passphrase: PASSPHRASE,
+        overrideTamper: true
+      })
+      const chain = readEntries(
+        readFileSync(join(getStorageRoot(), newCaseId, 'manifest.jsonl'), 'utf-8')
+      )
+      expect(chain.at(-1)).toMatchObject({
+        type: 'import',
+        verificationResult: { overallValid: false }
+      })
+    })
+
+    // The file at that path can be replaced after the Operator opened it in the dialog.
+    it('refuses an unencrypted archive that arrives with a passphrase', async () => {
+      await expect(
+        importCaseArchive(archivePath, { passphrase: PASSPHRASE })
+      ).rejects.toMatchObject({ problem: 'unsupported-lock' })
+    })
   })
 
   it('requires an operator name', async () => {
@@ -4158,7 +4534,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
 
     const { newCaseId, report } = await importCaseArchive(archive)
 
-    expect(report.schemaVersion).toBe(18)
+    expect(report.schemaVersion).toBe(CASE_ARCHIVE_SCHEMA_VERSION)
     expect(report.verification.overallValid).toBe(true)
     const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
     expect(image.id).toBe(exhibitId)

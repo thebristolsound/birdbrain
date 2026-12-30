@@ -317,7 +317,7 @@ describe('manifest schema 3 — the schema', () => {
     expect(MANIFEST_SCHEMA_VERSION).toBe(8)
   })
 
-  it('knows exactly the thirteen entry types', () => {
+  it('knows exactly the fourteen entry types', () => {
     // Frozen list: adding a type without deciding how a stale verifier meets it
     // fails here, which is the whole point of the too-old screen below.
     expect([...MANIFEST_ENTRY_TYPES].sort()).toEqual([
@@ -333,7 +333,8 @@ describe('manifest schema 3 — the schema', () => {
       'member-revoke',
       'merge',
       'renumber',
-      'timestamp'
+      'timestamp',
+      'timestamping'
     ])
   })
 
@@ -445,7 +446,7 @@ describe('manifest schema 3 — writing stays readable by a schema-2 verifier', 
     rmSync(caseDir, { recursive: true, force: true })
   })
 
-  it('stamps every entry type this build writes at the minimum reader version', () => {
+  it('stamps every entry type at the minimum reader version', () => {
     // X25's sequencing. The v1/v2 types must never demand a v3 reader: a
     // verifier already in a recipient's hands understands their shape
     // perfectly, and stamping the read ceiling on them would make every capture
@@ -461,8 +462,15 @@ describe('manifest schema 3 — writing stays readable by a schema-2 verifier', 
     // The Shared Case types are schema 4: `merge` from the sync session
     // (#1512), the roster entries from the Owner's writers (#1810).
     const v4Types = new Set(['merge', 'member-add', 'member-revoke', 'exclude'])
+    // The switch record is schema 8, and no build writes it yet (#586).
+    const v8Types = new Set(['timestamping'])
+    const minimum = (type: string): number => {
+      if (v8Types.has(type)) return 8
+      if (v4Types.has(type)) return 4
+      return v3Types.has(type) ? 3 : 2
+    }
     for (const [type, version] of Object.entries(MIN_READER_SCHEMA_VERSION)) {
-      expect(version).toBe(v4Types.has(type) ? 4 : v3Types.has(type) ? 3 : 2)
+      expect(version, type).toBe(minimum(type))
       expect(version).toBeLessThanOrEqual(MANIFEST_SCHEMA_VERSION)
     }
   })

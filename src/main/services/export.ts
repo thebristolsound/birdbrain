@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'fs'
 import { createHash } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -65,11 +73,12 @@ import { documentChunks, documentFile, readPackageFile } from '@main/services/pa
 import { getTsaTrustBundle } from '@main/services/tsaTrust'
 import {
   buildTrustedTimeIndexFromEntries,
+  entryTimeLimitsFromEntries,
   extractTimestampTokenCertificatesPem,
   SHARED_CASE_SCHEMA_VERSION,
   verifyManifestChainText
 } from '@shared/verify'
-import type { SharedCaseMember } from '@shared/verify'
+import type { EntryTimeLimit, SharedCaseMember } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 import {
   decidePackageContents,
@@ -88,6 +97,7 @@ import {
 import { resolveToolVersion } from '@main/services/toolVersion'
 import {
   buildReportParts,
+  holdsCompanionCapture,
   resolveCaptureEngineFacts,
   resolveLinkSources
 } from '@main/services/reportHtml'
@@ -326,6 +336,54 @@ export function resolveExportTrustedTime(
 }
 
 /**
+ * The time each exported Capture with no token of its own had its Manifest
+ * Entry signed no earlier than (#798), keyed by row id. Each chain is read on
+ * its own: the limit comes from the chain that holds the Capture's entry, and a
+ * token in another member's chain gives none. The local chain is verified over
+ * this same snapshot, and the rest are the chains the Shared Case walk
+ * verified; one that did not verify gives no limit. A Duplicate is left out,
+ * and so is an id more than one `capture` entry carries, because nothing here
+ * says which of them is the Capture's own.
+ */
+export function resolveExportTimeLimits(
+  captures: Capture[],
+  trustedTime: Map<string, TrustedTimeResult>,
+  manifest: ManifestSnapshot,
+  sharedCase: SharedCaseSnapshot,
+  chainIdOf: (id: string) => string
+): Map<string, EntryTimeLimit> {
+  const unstamped = captures.filter(
+    ({ id, method }) => method !== 'duplicate' && trustedTime.get(id)?.trustedTime !== 'rfc3161'
+  )
+  if (unstamped.length === 0) return new Map()
+  const localVerified = verifyManifestChainText(manifest.jsonl.toString('utf-8'), {
+    publicKeyPem: getPublicKeyPem()
+  }).valid
+  const { verification } = sharedCase
+  const chains = [
+    { entries: manifest.entries, verified: localVerified },
+    ...[...(verification?.entries ?? [])]
+      .filter(([id]) => id !== verification?.localInstallationId)
+      .map(([, entries]) => ({ entries, verified: true }))
+  ]
+  const byChainId = new Map<string, Array<EntryTimeLimit | undefined>>()
+  for (const { entries, verified } of chains) {
+    const limits = verified ? entryTimeLimitsFromEntries<Record<string, unknown>>(entries) : null
+    for (const entry of entries) {
+      if (entry.type !== 'capture' || typeof entry.captureId !== 'string') continue
+      const named = byChainId.get(entry.captureId) ?? []
+      byChainId.set(entry.captureId, [...named, limits?.get(entry)])
+    }
+  }
+  return new Map(
+    unstamped.flatMap(({ id }): Array<[string, EntryTimeLimit]> => {
+      const [limit, ...others] = byChainId.get(chainIdOf(id)) ?? []
+      return limit && others.length === 0 ? [[id, limit]] : []
+    })
+  )
+}
+
+/**
  * Pairs each capture with its trusted-time resolution for certification.html,
  * which accepts no capture without one (#1110). resolveExportTrustedTime sets an
  * entry for every capture it is given, and generateReport gives it the list it
@@ -334,14 +392,15 @@ export function resolveExportTrustedTime(
  */
 export function pairCapturesWithTrustedTime(
   captures: Capture[],
-  byCaptureId: Map<string, TrustedTimeResult>
+  byCaptureId: Map<string, TrustedTimeResult>,
+  timeLimits: Map<string, EntryTimeLimit>
 ): CertificationCaptureInput[] {
   return captures.map((capture) => {
     const trustedTime = byCaptureId.get(capture.id)
     if (trustedTime === undefined) {
       throw new Error(`certification: no trusted time resolved for capture ${capture.id}`)
     }
-    return { capture, trustedTime }
+    return { capture, trustedTime, timeLimit: timeLimits.get(capture.id) }
   })
 }
 
@@ -498,7 +557,8 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     contents: {
       ...tallyCaptureFiles(captures),
       noteCount: { withPins: countNotes(true), withoutPins: countNotes(false) }
-    }
+    },
+    holdsExhibits: captures.length > 0 || scope.fileExhibits.length > 0
   }
 }
 
@@ -722,17 +782,45 @@ function pagesLeftOut(captures: Capture[], hidden: ReadonlySet<string>): Set<str
   return new Set(held.map(({ id }) => id))
 }
 
-// Creating a Case writes no Case directory, and pooling a file writes only the
-// Staging Pool into it, with no Manifest Entry (ADR-0024). Neither leaves a
-// Manifest or a deletion to count. readManifestSnapshot returns no
-// entries for a missing file, which would count as no deletions, so any other
-// Case directory without its Manifest, an empty one included, is unreadable
-// instead. A read that throws fails the whole preflight, which the dialog shows
-// as a failed read.
+// Files a system file browser can write into a folder it shows, in lower case: the names match
+// whatever their letter case.
+const SYSTEM_FILES: ReadonlySet<string> = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
+
+// Whether a directory holds nothing but system files and directories that hold nothing else. A
+// symbolic link is neither, so it counts as an item and is not followed. `except` names one
+// directory directly inside `dir` to pass over. Throws when a directory cannot be listed.
+function holdsNothing(dir: string, except?: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).every((item) =>
+    item.isDirectory()
+      ? item.name === except || holdsNothing(join(dir, item.name))
+      : item.isFile() && SYSTEM_FILES.has(item.name.toLowerCase())
+  )
+}
+
+// Whether a Case directory is absent, or holds only the Staging Pool, empty directories and system
+// files. A Case that never had a Manifest looks like this: creating it writes no directory, pooling
+// a file writes only the Staging Pool (ADR-0024), and a failed first commit leaves an empty one.
+// It does not prove there never was a Manifest: deleting every Capture leaves an empty
+// `.pending-delete`, which counts as an empty directory by the ruling on #2444.
+function holdsNoCaseFiles(caseDir: string): boolean {
+  try {
+    if (!lstatSync(caseDir, { throwIfNoEntry: false })) return true
+    return holdsNothing(caseDir, STAGING_SUBDIRECTORY)
+  } catch {
+    return false
+  }
+}
+
+// readManifestSnapshot returns no entries for a missing file, which would count as no deletions,
+// so a missing Manifest reads as zero only where the Case directory holds no Case files, and as
+// unreadable anywhere else. So a Case whose Captures were all deleted, and which then loses only its
+// Manifest, can read as zero. A read of the Manifest that throws fails the whole preflight, which
+// the dialog shows as a failed read.
 function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
   if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
-    const unwritten = !existsSync(caseDir) || readdirSync(caseDir).join() === STAGING_SUBDIRECTORY
-    return unwritten ? { status: 'read', count: 0, sites: [] } : { status: 'unreadable' }
+    return holdsNoCaseFiles(caseDir)
+      ? { status: 'read', count: 0, sites: [] }
+      : { status: 'unreadable' }
   }
   return { status: 'read', ...resolveDeletedCaptures(readManifestSnapshot(caseDir).entries) }
 }
@@ -810,9 +898,10 @@ export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
  * A Capture Mention in the note's body is a third pointer, read the same way:
  * it prints the Capture's label into notes.md, so one naming a Case Capture
  * outside the selection withholds the note on the same ground. So does a Mention
- * of a pin's Note, whose label names the Capture or image the pin is on (#2540).
+ * of a committed file, which prints the file's name (#1192), and one of a pin's
+ * Note, whose label names the Capture or image the pin is on (#2540).
  *
- * An anchor or Mention naming a Capture the Case no longer holds is ignored
+ * An anchor or Mention naming an Exhibit the Case no longer holds is ignored
  * rather than treated as outside the selection. `anchor_json` and `body_doc`
  * are plain TEXT that keep the deleted id, so a stale one is a dangling
  * pointer, not a statement about the selection. `notes.capture_id` is
@@ -845,46 +934,69 @@ export function noteTravelsWithSelection(
   return pointers.every((id) => id === undefined || !caseIds.has(id) || selectedIds.has(id))
 }
 
-// The Captures and images a note's Mentions name: a Capture Mention's own, and for a Mention of a
-// pin's Note the one the pin is on.
+// The Captures and files a note's Mentions name: a Capture or file Mention's own, and for a Mention
+// of a pin's Note the one the pin is on. A switch with no default, so that a new Mention type fails
+// to compile here until its rule is written.
 function mentionedExhibits(
   bodyDoc: string | undefined,
   pinnedOn: ReadonlyMap<string, string>
 ): Array<string | undefined> {
   if (!bodyDoc) return []
-  return extractNoteMentions(bodyDoc).map(({ targetType, targetId }) =>
-    targetType === 'capture' ? targetId : targetType === 'note' ? pinnedOn.get(targetId) : undefined
-  )
-}
-
-/**
- * Whether a pin's note may leave with a selection export (storage design 2026-12-17, "One rule for
- * a pin's note"; #2540): it has no Mention of a Capture of the Case outside the selection, nor of a
- * pin on one. The legend and notes.md apply the same test, so neither prints what the other leaves
- * out. The pin's own Capture is selected, or the pin would not be printed.
- */
-export function pinNoteTravelsWithSelection(
-  pin: Pick<AnnotationPin, 'bodyDoc'>,
-  selectedIds: ReadonlySet<string>,
-  caseIds: ReadonlySet<string>,
-  pinnedOn: ReadonlyMap<string, string>
-): boolean {
-  return mentionedExhibits(pin.bodyDoc ?? undefined, pinnedOn).every(
-    (id) => id === undefined || !caseIds.has(id) || selectedIds.has(id)
-  )
+  return extractNoteMentions(bodyDoc).map(({ targetType, targetId }): string | undefined => {
+    switch (targetType) {
+      case 'capture':
+      case 'exhibit':
+        return targetId
+      case 'note':
+        return pinnedOn.get(targetId)
+      case 'selector':
+      case 'tag':
+        return undefined
+    }
+  })
 }
 
 /** What the legend prints for a pin whose note the selection keeps back, after its number. */
 export const PIN_NOTE_LEFT_OUT = '(note left out: it mentions a Capture outside this selection)'
 
+/** The same, when every Exhibit it mentions outside the selection is a file (#1192). */
+export const PIN_NOTE_LEFT_OUT_FILE = '(note left out: it mentions a file outside this selection)'
+
+/**
+ * What the legend prints in place of a pin's note that may not leave with a selection export, or
+ * null when the note travels (storage design 2026-12-17, "One rule for a pin's note"; #2540). The
+ * note is kept back when it mentions a Capture or file of the Case outside the selection, or a pin
+ * on one. notes.md applies the same test, so neither prints what the other leaves out. The pin's
+ * own Capture is selected, or the pin would not be printed.
+ */
+function pinNoteLeftOut(
+  pin: Pick<AnnotationPin, 'bodyDoc'>,
+  selectedIds: ReadonlySet<string>,
+  caseIds: ReadonlySet<string>,
+  captureIds: ReadonlySet<string>,
+  pinnedOn: ReadonlyMap<string, string>
+): string | null {
+  const outside = mentionedExhibits(pin.bodyDoc ?? undefined, pinnedOn).filter(
+    (id) => id !== undefined && caseIds.has(id) && !selectedIds.has(id)
+  )
+  if (outside.length === 0) return null
+  return outside.some((id) => id !== undefined && captureIds.has(id))
+    ? PIN_NOTE_LEFT_OUT
+    : PIN_NOTE_LEFT_OUT_FILE
+}
+
 export function isPinNote(note: Note): boolean {
   return note.pin !== undefined && !note.pin.captureDeleted
 }
 
-/** What `noteTravelsWithSelection` reads to tell a note's pointers in the selection from others. */
+/**
+ * What `noteTravelsWithSelection` reads to tell a note's pointers in the selection from others.
+ * `captureIds` is for `pinNoteLeftOut`, which names a Capture or a file as the cause.
+ */
 interface NoteScope {
   selectedIds: ReadonlySet<string>
   caseIds: ReadonlySet<string>
+  captureIds: ReadonlySet<string>
   pinnedOn: ReadonlyMap<string, string>
 }
 
@@ -897,6 +1009,7 @@ function resolveNoteScope(
   return {
     selectedIds: new Set([...scope.captures, ...scope.fileExhibits].map(({ id }) => id)),
     caseIds: new Set([...allCaptures, ...allExhibits].map(({ id }) => id)),
+    captureIds: new Set(allCaptures.map(({ id }) => id)),
     pinnedOn: new Map(casePins(caseId).map((pin) => [pin.id, pin.captureId]))
   }
 }
@@ -1032,7 +1145,7 @@ async function writeExport(
   // rather than left to be counted, exactly as the excluded-Exhibit count is: without them a
   // notes.md holding three of the Case's ten notes reads as the operator's complete work product.
   const noteScope = resolveNoteScope(caseId, allCaptures, allExhibits, scope)
-  const { selectedIds, caseIds, pinnedOn } = noteScope
+  const { selectedIds, caseIds, captureIds, pinnedOn } = noteScope
   const { notes, pinNotesLeftOut, omittedNoteCount } = options.include.notes
     ? selectNotes(noteRepo.listShownNotes(caseId), pinsIncluded(options), scoped ? noteScope : null)
     : { notes: null, pinNotesLeftOut: 0, omittedNoteCount: 0 }
@@ -1067,6 +1180,7 @@ async function writeExport(
     chainIdByCaptureId: new Map(),
     entriesUnderCarriedKeys: false,
     trustedTimeByCaptureId: new Map(),
+    timeLimitByCaptureId: new Map(),
     entrySignatureByCaptureId: new Map(),
     captureEngineByCaptureId: new Map(),
     linkSourceByCaptureId: new Map(),
@@ -1147,15 +1261,16 @@ async function writeExport(
   // for a Capture this export covers.
   const hasArrived = annotatedCaptures.length > 0 ? arrivedCaptures(caseId) : () => false
   const undrawnCaptures: UndrawnCapture[] = []
-  // A pin's note that mentions a Capture this selection leaves out is kept back, as in notes.md,
-  // and the pin keeps its number (#2540).
+  // A pin's note that mentions a Capture or file this selection leaves out is kept back, as in
+  // notes.md, and the pin keeps its number (#2540).
   const withAllowedPinNotes = (author: AuthorAnnotations): AuthorAnnotations => ({
     ...author,
-    pins: author.pins.map((pin) =>
-      !scoped || pinNoteTravelsWithSelection(pin, selectedIds, caseIds, pinnedOn)
-        ? pin
-        : { ...pin, body: PIN_NOTE_LEFT_OUT }
-    )
+    pins: author.pins.map((pin) => {
+      const leftOut = scoped
+        ? pinNoteLeftOut(pin, selectedIds, caseIds, captureIds, pinnedOn)
+        : null
+      return leftOut === null ? pin : { ...pin, body: leftOut }
+    })
   })
 
   if (options.include.screenshots) {
@@ -1312,6 +1427,13 @@ async function writeExport(
   const trustedTime = resolveExportTrustedTime(captures, trustedTimeByHash)
   data.preflight = trustedTime.preflight
   data.trustedTimeByCaptureId = trustedTime.byCaptureId
+  data.timeLimitByCaptureId = resolveExportTimeLimits(
+    captures,
+    trustedTime.byCaptureId,
+    manifest,
+    sharedCase,
+    chainIdOf
+  )
   data.entrySignatureByCaptureId = resolveEntrySignatures(captures, caseEntries, chainIdOf)
   data.captureEngineByCaptureId = resolveExportCaptureEngine(manifest, sharedCase)
   data.linkSourceByCaptureId = resolveExportLinkSources(manifest, sharedCase)
@@ -1985,7 +2107,11 @@ function buildEvidenceZip(
         operatorOrganization: data.operatorOrganization,
         tsaUrl: data.tsaUrl,
         tsaEnabled: data.tsaEnabled,
-        captures: pairCapturesWithTrustedTime(data.captures, data.trustedTimeByCaptureId),
+        captures: pairCapturesWithTrustedTime(
+          data.captures,
+          data.trustedTimeByCaptureId,
+          data.timeLimitByCaptureId
+        ),
         entrySignatureByCaptureId: data.entrySignatureByCaptureId,
         // Numbered Captures only, the rule report.html cites by.
         exhibitCitationByCaptureId: new Map(
@@ -2008,7 +2134,8 @@ function buildEvidenceZip(
         holdsBackgroundPersona: data.captures.some(({ id }) => {
           const engine = data.captureEngineByCaptureId.get(chainIdOf(id))
           return engine?.chainVerified === true && engine.backgroundPersonaLabel !== undefined
-        })
+        }),
+        holdsCompanionCapture: holdsCompanionCapture(data)
       },
       resolveToolVersion()
     )
@@ -2028,7 +2155,8 @@ function buildEvidenceZip(
         holdsPassiveCapture: data.captures.some(
           ({ id }) =>
             data.captureEngineByCaptureId.get(chainIdOf(id))?.launchedMethod === 'launched-passive'
-        )
+        ),
+        holdsCompanionCapture: holdsCompanionCapture(data)
       }
     )
   )

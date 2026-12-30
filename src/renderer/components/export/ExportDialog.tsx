@@ -1,16 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useIsPresent } from 'motion/react'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ChevronDown, CircleAlert, Clock, X } from 'lucide-react'
+import { Archive, ChevronDown, Circle, CircleAlert, Clock, X } from 'lucide-react'
 import type {
   CaseWaybackRef,
   ExportClass,
   ExportContentsSummary,
+  ExportDialogPreflight,
   ExportOptions,
   UndrawnAgreement,
   UndrawnCapture
 } from '@shared/types'
 import { ANNOTATION_GROUPS, pinsIncluded, type AnnotationGroup } from '@shared/annotationGroups'
+import {
+  OPERATOR_STATEMENT_TITLE,
+  operatorAttribution,
+  operatorStatement
+} from '@shared/operatorStatement'
 import { safeFilename } from '@shared/safeFilename'
 import { presets } from '@renderer/lib/motion'
 import { cn } from '@renderer/lib/utils'
@@ -28,6 +34,11 @@ import {
   DeletedCapturesNotice,
   type DeletedCapturesState
 } from '@renderer/components/export/DeletedCapturesNotice'
+import {
+  ArchiveEncryption,
+  passphraseProblem,
+  type ArchivePassphrase
+} from '@renderer/components/export/ArchiveEncryption'
 import { AnnotationChoices, PagesLeftOut } from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
 import { formatBytes } from '@renderer/components/data/dataTableModel'
@@ -37,6 +48,11 @@ import { notifyExportWritten } from '@renderer/components/export/exportNotice'
 import { useCaseExport } from '@renderer/components/export/useCaseExport'
 import { exportPreflightQueryOptions, useExportMutations } from '@renderer/lib/api/export'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
+import {
+  selectorMatchCountsQueryOptions,
+  useSaveSelectorMatches
+} from '@renderer/lib/api/selectors'
+import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import { waybackCasePinsQueryOptions, useWaybackMutations } from '@renderer/lib/api/wayback'
 import { formatSnapshotDelta } from '@shared/wayback'
@@ -48,10 +64,19 @@ interface ExportDialogProps {
   // gives their count and, for an Evidence Package, the scope row says the full Manifest chain
   // still ships. Absent means the whole Case.
   selectedCaptureIds?: string[]
+  // The Selector whose matched Captures `selectedCaptureIds` holds. It names the export, and
+  // Files then saves this Selector's matches.
+  selector?: { id: string; name: string }
+  // Opens with Files chosen, where Files is offered.
+  startWithFiles?: boolean
   onClose: () => void
 }
 
 type Phase = 'form' | 'exporting' | 'undrawn'
+
+// The Case Archive and Files have no item set, so they are kept apart from `ExportSelection`,
+// which `package` stands for.
+type Choice = 'package' | 'archive' | 'files'
 
 // What the operator has selected: the export class plus the item set. The two
 // travel together because the class decides which items exist at all.
@@ -120,6 +145,9 @@ export function detectPreset(selection: ExportSelection): ExportPresetId | 'cust
   return match ?? 'custom'
 }
 
+// Said when Files has written its file, which carries no such words itself.
+const NOT_A_PACKAGE = 'Not an Evidence Package: no Manifest or Certification.'
+
 const CHOICE_CLASS = 'rounded-lg border px-3 py-2'
 const CHOICE_ON = 'border-accent bg-accent-subtle'
 const CHOICE_OFF = 'border-border hover:bg-elevated'
@@ -132,7 +160,7 @@ function ChoiceText({
   dimmed = false
 }: {
   label: string
-  fileType: string
+  fileType?: string
   description: string
   descriptionId?: string
   dimmed?: boolean
@@ -141,7 +169,7 @@ function ChoiceText({
     <span className="min-w-0">
       <span className={cn('flex items-baseline gap-1.5', dimmed && 'opacity-60')}>
         <span className="text-sm font-medium text-text-primary">{label}</span>
-        <span className="font-mono text-[10px] text-text-muted">{fileType}</span>
+        {fileType && <span className="font-mono text-[10px] text-text-muted">{fileType}</span>}
       </span>
       <span id={descriptionId} className="block text-[11px] leading-snug text-text-muted">
         {description}
@@ -261,12 +289,24 @@ function ChecklistItem({
   )
 }
 
-export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: ExportDialogProps) {
+export function ExportDialog({
+  caseId,
+  caseName,
+  selectedCaptureIds,
+  selector,
+  startWithFiles = false,
+  onClose
+}: ExportDialogProps) {
   const format = 'zip' as const
   const [selection, setSelection] = useState<ExportSelection>(EXPORT_PRESETS.full.selection)
-  // The Case Archive is a third choice beside the two zips. It has no item set, so it is kept
-  // apart from the selection.
-  const [archiveChosen, setArchiveChosen] = useState(false)
+  // Files holds Selector matches, so it is offered for the whole Case and for one Selector.
+  const filesOffered = selector !== undefined || selectedCaptureIds === undefined
+  const [choice, setChoice] = useState<Choice>(startWithFiles && filesOffered ? 'files' : 'package')
+  const packageChosen = choice === 'package'
+  const archiveChosen = choice === 'archive'
+  const filesChosen = choice === 'files'
+  // The Operator closed the last save box of Files, so no file was written.
+  const [saveBoxClosed, setSaveBoxClosed] = useState(false)
   // Whether the Evidence Package holds Operator notes, kept while another choice is selected so
   // that coming back to Evidence Package does not put left-out notes back in.
   const [evidenceNotes, setEvidenceNotes] = useState(true)
@@ -280,11 +320,23 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   // Those agreed to before, kept for an export that stops again at others.
   const [accepted, setAccepted] = useState<UndrawnAgreement[]>([])
   const [archiveRun, setArchiveRun] = useState(false)
+  // The passphrase to encrypt a Case Archive with, null once it is switched off, and undefined
+  // until the Operator uses the switch or a field. It is kept here for another try, and goes when
+  // it is switched off or the dialog closes.
+  const [typedPassphrase, setTypedPassphrase] = useState<ArchivePassphrase | null | undefined>()
+  // What is wrong with it is said when Export is pressed, until it is next changed.
+  const [passphraseChecked, setPassphraseChecked] = useState(false)
+  const passphraseProblemId = useId()
+  const passphraseFields = {
+    first: useRef<HTMLInputElement>(null),
+    second: useRef<HTMLInputElement>(null)
+  }
   const [purposeOrAuthority, setPurposeOrAuthority] = useState('')
   const [showChecklist, setShowChecklist] = useState(false)
   const [progress, setProgress] = useState({ step: 'Preparing export…', percent: 0 })
   const [closing, setClosing] = useState(false)
   const archiveReasonId = useId()
+  const filesReasonId = useId()
   // Parents pass a plain setter, so a run that finishes after Close would otherwise
   // close whichever export window the operator has opened since.
   const mounted = useRef(true)
@@ -341,9 +393,34 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
     (ref) => !selectedCaptureIds || selectedCaptureIds.includes(ref.captureId)
   )
 
+  // The rows the CSV will hold, one for each match. Read again on each opening, since a cached
+  // count can be of matches found or removed since. A failed read leaves the number out.
+  const { data: matchCounts, isError: matchCountsFailed } = useQuery({
+    ...selectorMatchCountsQueryOptions(caseId),
+    enabled: filesOffered,
+    refetchOnMount: 'always'
+  })
+  const matchTotal =
+    !matchCounts || matchCountsFailed
+      ? undefined
+      : selector
+        ? (matchCounts[selector.id] ?? 0)
+        : Object.values(matchCounts).reduce((sum, count) => sum + count, 0)
+  const filesHeld = matchTotal === 0
+
   const { generate } = useExportMutations()
+  const saveMatches = useSaveSelectorMatches()
   // A Case Archive export is kept by its Case, outside this dialog, so it outlives a Close.
   const archive = useCaseExport(caseId)
+  // Null for an archive that is not to be encrypted. The switch is off at first, unless the Case's
+  // last export was to be encrypted and failed, and its dialog has closed: Try again must then ask
+  // for the passphrase, and not write a file that anyone can read.
+  const passphrase =
+    typedPassphrase === undefined
+      ? archive.failedEncrypted
+        ? { first: '', second: '' }
+        : null
+      : typedPassphrase
 
   const workingCopy = selection.exportClass === 'working-copy'
   // Read apart from the Screenshots choice, since the export leaves the pages out either way.
@@ -359,7 +436,8 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   const scopedCount = selectedCaptureIds?.length
   // A Case Archive holds the whole Case, so a selection cannot be exported as one.
   const archiveUnavailable = scopedCount !== undefined
-  const subject = scopedCount !== undefined ? captureCount(scopedCount) : caseName
+  const subject =
+    selector?.name ?? (scopedCount !== undefined ? captureCount(scopedCount) : caseName)
   const title = `Export ${subject}`
 
   // `archiveRun` holds the progress view from the press of Export until this dialog has acted on
@@ -371,10 +449,18 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   // view through the exit animation: the promise settles before the mutation's
   // own success render, which would otherwise flash the form on the way out.
   const phase: Phase =
-    generate.isPending || archiveExporting || closing ? 'exporting' : undrawn ? 'undrawn' : 'form'
+    generate.isPending || saveMatches.isPending || archiveExporting || closing
+      ? 'exporting'
+      : undrawn
+        ? 'undrawn'
+        : 'form'
   const shownProgress = (archiveExporting && archive.progress) || progress
-  const failure = archiveChosen ? archive.archiveError : (generate.error?.message ?? '')
+  const failure = archiveChosen
+    ? archive.archiveError
+    : ((filesChosen ? saveMatches : generate).error?.message ?? '')
   const exportError = failure ? `Error: ${failure}` : ''
+  const shownPassphraseProblem =
+    archiveChosen && passphrase && passphraseChecked ? passphraseProblem(passphrase) : null
 
   useEffect(() => {
     const unsubscribe = window.birdbrain.onExportProgress((event) => {
@@ -384,10 +470,16 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   }, [caseId])
 
   const handleArchiveExport = () => {
+    const problem = passphrase && passphraseProblem(passphrase)
+    if (problem) {
+      setPassphraseChecked(true)
+      passphraseFields[problem.field].current?.focus()
+      return
+    }
     setArchiveRun(true)
     // The completion notice and a failure are the Case's to raise and to keep. This only
     // decides what the dialog does next, if it is still open.
-    void archive.startArchive().then((outcome) => {
+    void archive.startArchive(passphrase?.first).then((outcome) => {
       if (!mounted.current) return
       if (outcome !== 'written') {
         setArchiveRun(false)
@@ -452,8 +544,31 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
       .catch(() => undefined)
   }
 
+  const handleSaveFiles = () => {
+    setSaveBoxClosed(false)
+    setProgress({ step: 'Saving 1 file…', percent: 0 })
+    // The promise, for the reason `startExport` gives.
+    saveMatches
+      .mutateAsync({ caseId, selectorId: selector?.id })
+      .then(({ exported, path }) => {
+        if (exported && path) {
+          notifyExportWritten('Saved 1 file', `${NOT_A_PACKAGE} ${path}`, path, { wrap: true })
+        }
+        if (!mounted.current) return
+        if (!exported) {
+          setSaveBoxClosed(true)
+          return
+        }
+        setProgress({ step: 'Saved 1 file', percent: 100 })
+        setClosing(true)
+        onClose()
+      })
+      .catch(() => undefined)
+  }
+
   const handleExport = () => {
     if (archiveChosen) handleArchiveExport()
+    else if (filesChosen) handleSaveFiles()
     else startExport([])
   }
 
@@ -469,7 +584,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   const applyPreset = (id: ExportPresetId) => {
     const notes = selection.exportClass === 'evidence' ? selection.include.notes : evidenceNotes
     setEvidenceNotes(notes)
-    setArchiveChosen(false)
+    setChoice('package')
     const preset = EXPORT_PRESETS[id].selection
     setSelection(id === 'full' ? { ...preset, include: { ...preset.include, notes } } : preset)
   }
@@ -507,7 +622,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
               </h2>
               <ExportProgress step={shownProgress.step} percent={shownProgress.percent} />
               <p className="mb-4 text-xs text-text-muted" data-testid="export-close-note">
-                {archiveExporting
+                {archiveExporting || filesChosen
                   ? 'The export continues if you close this.'
                   : 'If you close this, the export continues unless it needs to ask about an annotation.'}
               </p>
@@ -555,10 +670,12 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                     Manifest, so the chain note is for an Evidence Package only. */}
                 <p className="mt-1.5 text-xs text-text-muted" data-testid="export-scope-row">
                   {scopedCount !== undefined
-                    ? `Selection from ${caseName}`
+                    ? selector
+                      ? `Selector · ${captureCount(scopedCount)} from ${caseName}`
+                      : `Selection from ${caseName}`
                     : `Whole Case${preflight ? ` · ${captureCount(preflight.captureCount)}` : ''}`}
                 </p>
-                {scopedCount !== undefined && !workingCopy && (
+                {scopedCount !== undefined && !filesChosen && !workingCopy && (
                   <p
                     className="mt-1 text-[11px] text-text-muted"
                     data-testid="export-scope-manifest-note"
@@ -580,7 +697,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
                     <span>
                       Demonstration Case: the Captures it was seeded with are fixture data, not
-                      evidence. An Evidence Package and a Working Copy say so.
+                      evidence.{!filesChosen && ' An Evidence Package and a Working Copy say so.'}
                     </span>
                   </p>
                 )}
@@ -590,7 +707,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                   <div className="space-y-1.5" role="radiogroup" aria-label="Export as">
                     {PRESET_IDS.map((id) => {
                       const { label, fileType, description } = EXPORT_PRESETS[id]
-                      const checked = !archiveChosen && activePreset === id
+                      const checked = packageChosen && activePreset === id
                       return (
                         <div
                           key={id}
@@ -637,12 +754,12 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                           checked={archiveChosen}
                           disabled={archiveUnavailable}
                           aria-describedby={archiveUnavailable ? archiveReasonId : undefined}
-                          onChange={() => setArchiveChosen(true)}
+                          onChange={() => setChoice('archive')}
                           className="mt-0.5"
                         />
                         <ChoiceText
                           label="Case Archive"
-                          fileType=".birdbrain"
+                          fileType={passphrase ? '.birdbrain.age' : '.birdbrain'}
                           description={
                             archiveUnavailable
                               ? 'For the whole Case only. Not available for a selection.'
@@ -652,13 +769,96 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                           dimmed={archiveUnavailable}
                         />
                       </label>
+                      {archiveChosen && (
+                        <ArchiveEncryption
+                          passphrase={passphrase}
+                          onChange={(next) => {
+                            setTypedPassphrase(next)
+                            setPassphraseChecked(false)
+                          }}
+                          problem={
+                            shownPassphraseProblem && {
+                              field: shownPassphraseProblem.field,
+                              messageId: passphraseProblemId
+                            }
+                          }
+                          fieldRefs={passphraseFields}
+                        />
+                      )}
                     </div>
+                    {filesOffered && (
+                      <>
+                        {/* Apart from the packages, so that a file saved here is not taken for
+                            one: below a rule, in a dashed box, and named for what it is not. */}
+                        <div className="flex items-center gap-2.5 py-1 text-[11px] text-text-muted before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                          or
+                        </div>
+                        <div
+                          className={cn(
+                            'rounded-lg border',
+                            filesChosen && !filesHeld
+                              ? 'border-accent'
+                              : 'border-dashed border-border-strong',
+                            !filesChosen && !filesHeld && 'hover:bg-elevated'
+                          )}
+                        >
+                          <label
+                            className={cn(
+                              'flex items-start gap-2 px-3 py-2',
+                              filesHeld ? 'cursor-not-allowed' : 'cursor-pointer'
+                            )}
+                          >
+                            {/* Held, it is not checked even while it is the choice: a checked
+                                radio that is disabled would take the others out of the Tab order. */}
+                            <input
+                              type="radio"
+                              name="export-preset"
+                              checked={filesChosen && !filesHeld}
+                              disabled={filesHeld}
+                              aria-describedby={filesHeld ? filesReasonId : undefined}
+                              onChange={() => {
+                                setSaveBoxClosed(false)
+                                setChoice('files')
+                              }}
+                              className="mt-0.5"
+                            />
+                            <ChoiceText
+                              label="Single files, not an Evidence Package"
+                              description={
+                                !filesHeld
+                                  ? 'No Manifest or Certification, and a recipient cannot check these files.'
+                                  : selector
+                                    ? 'This Selector has no matches to save.'
+                                    : 'This Case has no matches to save.'
+                              }
+                              descriptionId={filesReasonId}
+                              dimmed={filesHeld}
+                            />
+                          </label>
+                          {filesChosen && !filesHeld && (
+                            <div
+                              data-testid="export-files-matches"
+                              className="flex items-center justify-between gap-3 border-t border-border py-1.5 pl-8 pr-3"
+                            >
+                              {/* The one file there is, so it cannot be left out. */}
+                              <label className="flex items-center gap-2 text-sm text-text-secondary">
+                                <input type="checkbox" checked disabled className="rounded" />
+                                {matchTotal === undefined
+                                  ? 'Matches'
+                                  : `Matches · ${matchTotal} ${matchTotal === 1 ? 'row' : 'rows'}`}
+                              </label>
+                              <span className="font-mono text-[10px] text-text-muted">CSV</span>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {/* A Case Archive has no contents to choose, no Certification to carry a purpose
-                    and no Trusted Time statement, so none of the three shows for it. */}
-                {!archiveChosen && (
+                {/* A Case Archive and Files have no contents to choose, no Certification to carry
+                    a purpose and no Trusted Time statement, so none of the three shows for them. */}
+                {packageChosen && (
                   <>
                     {/* Item checklist, collapsed until customised */}
                     <div className="mb-4">
@@ -773,29 +973,61 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                   </>
                 )}
 
-                {/* The last notice above the footer, for every choice, so it is the last thing
-                    read before Export. */}
-                <DeletedCapturesNotice
-                  state={deletedCaptures}
-                  carriesManifest={archiveChosen || !workingCopy}
-                  selection={scopedCount !== undefined}
-                />
+                {/* The last notice in the scrolling form. It says what the Manifest or a Working Copy
+                    does, so Files has none. For an Evidence Package the Operator statement follows
+                    it, in the footer. */}
+                {!filesChosen && (
+                  <DeletedCapturesNotice
+                    state={deletedCaptures}
+                    carriesManifest={archiveChosen || !workingCopy}
+                    selection={scopedCount !== undefined}
+                  />
+                )}
               </div>
 
               <div className="shrink-0 border-t border-border px-6 py-4">
-                {/* Beside the button that retries it, so a failure is never scrolled out of view. */}
-                {exportError && (
+                {packageChosen && !workingCopy && (
+                  <OperatorStatement
+                    preflight={preflight}
+                    preflightFailed={preflightFailed}
+                    verifies={selection.include.auditTrail}
+                  />
+                )}
+                {/* A failure and a passphrase to correct are said beside the button that tries
+                    again, so neither is ever scrolled out of view. A press that a passphrase
+                    stopped started no export, so the last failure does not show beside it. */}
+                {exportError && !shownPassphraseProblem && (
                   <p data-testid="export-error" className="mb-3 flex gap-2 text-sm text-danger-fg">
                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
                     <span className="min-w-0 break-words">{exportError}</span>
+                  </p>
+                )}
+                {shownPassphraseProblem && (
+                  <p
+                    id={passphraseProblemId}
+                    role="alert"
+                    className="mb-3 flex gap-2 text-sm text-danger-fg"
+                  >
+                    <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
+                    <span>{shownPassphraseProblem.message}</span>
+                  </p>
+                )}
+                {filesChosen && saveBoxClosed && (
+                  <p role="status" className="mb-3 text-sm text-text-secondary">
+                    Nothing saved. You closed the save box.
                   </p>
                 )}
                 <div className="flex items-center justify-end gap-2">
                   <Button variant="ghost" size="sm" onClick={onClose}>
                     Cancel
                   </Button>
-                  <Button size="sm" data-testid="export-submit" onClick={handleExport}>
-                    {exportError ? 'Try again' : 'Export'}
+                  <Button
+                    size="sm"
+                    data-testid="export-submit"
+                    disabled={filesChosen && filesHeld}
+                    onClick={handleExport}
+                  >
+                    {exportError ? 'Try again' : filesChosen ? 'Save 1 file' : 'Export'}
                   </Button>
                 </div>
               </div>
@@ -804,6 +1036,64 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
         </AnimatePresence>
       </motion.div>
     </motion.div>
+  )
+}
+
+interface OperatorStatementProps {
+  preflight: ExportDialogPreflight | undefined
+  preflightFailed: boolean
+  // The Integrity verification choice.
+  verifies: boolean
+}
+
+/**
+ * What the report of an Evidence Package will state in the Operator's name (#2594), from the
+ * module the report prints it from. In the footer, so that it is in view beside Export.
+ */
+function OperatorStatement({ preflight, preflightFailed, verifies }: OperatorStatementProps) {
+  const titleId = useId()
+  const { data: settings, isError: settingsFailed } = useQuery(settingsQueryOptions)
+
+  // The export refuses to start without a name, so no report would make the statement.
+  if (settings && !settings.operatorName.trim()) return null
+  if (settingsFailed || preflightFailed) {
+    return (
+      <p
+        data-testid="export-statement-unread"
+        className="mb-3 flex gap-2 text-xs text-text-secondary"
+      >
+        <Circle className="mt-0.5 h-3 w-3 shrink-0 text-warning-fg" strokeWidth={2.5} />
+        <span>
+          Birdbrain could not show the Operator statement. The report still makes it in your name.
+        </span>
+      </p>
+    )
+  }
+  // Which form the report prints is not known yet, so neither is shown.
+  if (!settings || !preflight) return null
+
+  const pieces = operatorStatement({
+    verificationRan: verifies && preflight.holdsExhibits,
+    packaged: true
+  })
+  return (
+    <section aria-labelledby={titleId} className="mb-3 space-y-1 text-xs text-text-secondary">
+      <h3 id={titleId} className="font-semibold text-text-primary">
+        {OPERATOR_STATEMENT_TITLE}
+      </h3>
+      <p>
+        {pieces.map(({ text, strong }) =>
+          strong ? (
+            <strong key={text} className="font-semibold text-text-primary">
+              {text}
+            </strong>
+          ) : (
+            text
+          )
+        )}
+      </p>
+      <p className="break-words">{operatorAttribution(settings)}</p>
+    </section>
   )
 }
 

@@ -5,6 +5,7 @@ import { getExhibit } from '@main/services/db/exhibitRepo'
 import { authorChainOf, readCaseChains } from '@main/services/manifest'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { Capture, CaptureMethod, CaptureMethodFacts, CaptureMethodRead } from '@shared/types'
+import { entryTimeLimitsFromEntries, type EntryTimeLimit } from '@shared/verify/entryTimeLimits'
 import type { CaptureChainEntry } from '@shared/verify/manifestChain'
 
 const FACT_FIELDS = [
@@ -19,7 +20,14 @@ const FACT_FIELDS = [
 ] as const satisfies ReadonlyArray<keyof CaptureMethodFacts>
 
 type SignedEntryRead =
-  | { status: 'signed'; method: CaptureMethod | undefined; entry: CaptureChainEntry }
+  | {
+      status: 'signed'
+      method: CaptureMethod | undefined
+      entry: CaptureChainEntry
+      // The same entry as its line in that chain, and the chain's entries.
+      line: Record<string, unknown>
+      chainEntries: Record<string, unknown>[]
+    }
   | { status: 'no-entry' }
   | { status: 'withheld' }
 
@@ -40,8 +48,10 @@ function readSignedEntry(capture: Capture, store: CaptureStore): SignedEntryRead
   })
   const entry = chain.valid ? chain.captureEntriesByIndex.get(manifestIndex) : undefined
   if (!entry || entry.contentHash !== capture.hash) return { status: 'withheld' }
-  const signed = ManifestEntrySchema.safeParse(entries.find(({ index }) => index === manifestIndex))
+  const line = entries.find(({ index }) => index === manifestIndex)
+  const signed = ManifestEntrySchema.safeParse(line)
   if (
+    !line ||
     !signed.success ||
     signed.data.type !== 'capture' ||
     !entryDescribesRow(
@@ -53,7 +63,7 @@ function readSignedEntry(capture: Capture, store: CaptureStore): SignedEntryRead
   ) {
     return { status: 'withheld' }
   }
-  return { status: 'signed', method: signed.data.method, entry }
+  return { status: 'signed', method: signed.data.method, entry, line, chainEntries: entries }
 }
 
 // How a Capture was taken, as its signed entry records it (#1816), for the details panel and the
@@ -86,4 +96,18 @@ export function readBackgroundPersonaLabel(
   const read = readSignedEntry(capture, store)
   if (read.status !== 'signed' || read.method !== 'background') return null
   return read.entry.personaLabel ?? null
+}
+
+// The time a Capture's Manifest Entry was signed no earlier than (#798), for the single-Capture
+// PDF: the latest time a token ahead of that entry states, in the chain of the installation that
+// recorded the Capture. Null when no token comes before it, wherever `readSignedEntry` finds no
+// entry to date, and for a Duplicate, which the ruling leaves out. The caller asks only for a
+// Capture with no token of its own. A chain file that cannot be read throws.
+export function readCaptureTimeLimit(
+  capture: Capture,
+  store: CaptureStore = defaultCaptureStore
+): EntryTimeLimit | null {
+  const read = readSignedEntry(capture, store)
+  if (read.status !== 'signed' || read.method === 'duplicate') return null
+  return entryTimeLimitsFromEntries(read.chainEntries).get(read.line) ?? null
 }

@@ -185,6 +185,7 @@ function unpack(entries: Map<string, Buffer>, dir: string): void {
 
 interface ManifestLine {
   type: string
+  captureId?: string
   captureContentHash?: string
   tsaToken?: string
   screenshotHash?: string
@@ -195,6 +196,10 @@ const manifestLines = (dir: string): ManifestLine[] =>
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as ManifestLine)
+
+/** The index of the first entry that holds a token. */
+const stampIndex = (dir: string): number =>
+  manifestLines(dir).findIndex(({ type }) => type === 'timestamp')
 
 /**
  * Binds the runbook's angle-bracket placeholders from the package itself: one
@@ -459,18 +464,25 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     writeFileSync(path, JSON.stringify(evidence, null, 2))
   }
 
-  it.skipIf(!RUNS)('executes every shell block of the generated runbook', () => {
+  it.skipIf(!RUNS)('executes every shell block of the generated runbook', async () => {
+    // A capture with no token, after the stamped one, for the time-limit block of step 6 (#798).
+    const { id } = await ingestUnstamped()
+    const dir = await exportPackage('every-block')
     // The VERIFY.md this package ships, so the blocks run are the bytes it encloses.
     const blocks = extractRunbookBlocks(
-      entries.get(PACKAGE_ROOT_FILES.verifyRunbook)!.toString('utf-8')
+      readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
     )
     // A runbook that stopped carrying executable steps would otherwise pass by
     // having nothing to run, which is the failure this file exists to close.
     expect(blocks.length).toBeGreaterThanOrEqual(8)
 
     const result = runRunbookBlocks(blocks, {
-      cwd: packageDir,
-      bindings: bindingsFor(packageDir, entries)
+      cwd: dir,
+      bindings: bindingsFor(dir, entries).map((binding) => ({
+        ...binding,
+        '<captureId>': id,
+        '<entryIndex>': String(stampIndex(dir))
+      }))
     })
 
     expect(
@@ -481,6 +493,218 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // The canonical TSA proof is the one step a binary PASS never covers, so
     // assert it ran rather than trusting the aggregate exit code.
     expect(result.stdout).toContain('Verification: OK')
+    expect(result.stdout).toContain('TIME LIMIT OK: ')
+  })
+
+  // #798: the block that checks the token a time limit rests on.
+  describe("the runbook's time-limit block", () => {
+    interface Limited {
+      dir: string
+      /** The capture with no token, and the index of its entry. */
+      id: string
+      at: number
+      stamp: number
+    }
+
+    async function limited(): Promise<Limited> {
+      const { id } = await ingestUnstamped()
+      const dir = await exportPackage('limited')
+      const at = manifestLines(dir).findIndex(
+        (line) => line.type === 'capture' && line.captureId === id
+      )
+      return { dir, id, at, stamp: stampIndex(dir) }
+    }
+
+    /** The one block, over the capture and the entry a reader would give it. */
+    function block(dir: string, capture: string, stamp: number | string): RunbookBlock[] {
+      const blocks = extractRunbookBlocks(
+        readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      ).filter(({ code }) => code.includes('TIME LIMIT OK'))
+      expect(blocks).toHaveLength(1)
+      expect(blocks[0].placeholders).toEqual(['<captureId>', '<entryIndex>'])
+      return blocks.map((found) => ({
+        ...found,
+        code: found.code.replace('<captureId>', capture).replace('<entryIndex>', String(stamp))
+      }))
+    }
+
+    function editManifest(dir: string, edit: (lines: string[]) => string[]): void {
+      const path = join(dir, 'manifest.jsonl')
+      const lines = readFileSync(path, 'utf-8').trimEnd().split('\n')
+      writeFileSync(path, edit(lines).join('\n') + '\n')
+    }
+
+    const FAILURES: Array<{
+      name: string
+      run: (limit: Limited, shell: 'sh' | 'bash') => { status: number; stdout: string }
+      says: (limit: Limited) => string
+    }> = [
+      {
+        name: 'a token over another hash',
+        run: ({ dir, id, stamp }, shell) => {
+          editManifest(dir, (lines) =>
+            lines.map((line, index) =>
+              index === stamp
+                ? JSON.stringify({
+                    ...JSON.parse(line),
+                    tsaToken: tsa!.issueToken('f'.repeat(64)).toString('base64')
+                  })
+                : line
+            )
+          )
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ stamp }) =>
+          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+      },
+      {
+        name: 'a package with no root',
+        run: ({ dir, id, stamp }, shell) => {
+          rmSync(join(dir, PACKAGE_ROOT_FILES.tsaRoot))
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ stamp }) =>
+          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+      },
+      {
+        name: 'a token that follows the capture',
+        run: ({ dir, stamp }, shell) => runPlain(block(dir, captureId, stamp), dir, shell),
+        says: ({ stamp }) =>
+          `NO TOKEN BEFORE THE CAPTURE: entry ${stamp} of manifest.jsonl holds no token, or does ` +
+          'not come before entry 0\n'
+      },
+      {
+        name: 'an entry that holds no token',
+        run: ({ dir, id }, shell) => runPlain(block(dir, id, 0), dir, shell),
+        says: ({ at }) =>
+          'NO TOKEN BEFORE THE CAPTURE: entry 0 of manifest.jsonl holds no token, or does not ' +
+          `come before entry ${at}\n`
+      },
+      {
+        name: 'a capture no chain holds',
+        run: ({ dir, stamp }, shell) => runPlain(block(dir, 'no-such-capture', stamp), dir, shell),
+        says: () => 'NO CHAIN HOLDS CAPTURE: no-such-capture\n'
+      },
+      {
+        name: 'a chain it cannot read',
+        run: ({ dir, id, stamp }, shell) => {
+          editManifest(dir, (lines) => [...lines, 'not json'])
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ id }) => `CHAIN UNREADABLE: manifest.jsonl\nNO CHAIN HOLDS CAPTURE: ${id}\n`
+      },
+      {
+        name: 'an empty chain',
+        run: ({ dir, id, stamp }, shell) => {
+          writeFileSync(join(dir, 'manifest.jsonl'), '')
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ id }) => `NO CHAIN HOLDS CAPTURE: ${id}\n`
+      },
+      {
+        name: 'a package with no manifest',
+        run: ({ dir, id, stamp }, shell) => {
+          rmSync(join(dir, 'manifest.jsonl'))
+          return runPlain(block(dir, id, stamp), dir, shell)
+        },
+        says: ({ id }) => `CHAIN MISSING: manifest.jsonl\nNO CHAIN HOLDS CAPTURE: ${id}\n`
+      },
+      {
+        name: 'a folder it cannot list',
+        run: ({ dir, id, stamp }, shell) => {
+          const [found] = block(dir, id, stamp)
+          const code = `find() { return 1; }\nopenssl() { return 1; }\n${found.code}`
+          return runPlain([{ ...found, code }], dir, shell)
+        },
+        says: ({ stamp }) =>
+          'CHAINS NOT LISTED: the list of chains is incomplete\n' +
+          `TIME LIMIT FAIL: the token in entry ${stamp} of manifest.jsonl does not verify\n`
+      }
+    ]
+
+    for (const shell of ['sh', 'bash'] as const) {
+      it.skipIf(!RUNS)(`passes under ${shell} and prints the time in the token`, async () => {
+        const { dir, id, at, stamp } = await limited()
+        expect(stamp).toBeGreaterThan(0)
+        const { status, stdout } = runPlain(block(dir, id, stamp), dir, shell)
+
+        expect(status, stdout).toBe(0)
+        const [ok, time, ...rest] = stdout.split('\n')
+        expect(ok).toBe(
+          `TIME LIMIT OK: entry ${at} of manifest.jsonl, for the capture, follows the token in ` +
+            `entry ${stamp}`
+        )
+        expect(rest).toEqual([''])
+        // The time the report states, which the reader compares with this one.
+        const printed = new Date(time.replace('Time stamp: ', ''))
+        const report = readFileSync(join(dir, PACKAGE_ROOT_FILES.report), 'utf-8')
+        expect(report).toContain(
+          `signed no earlier than ${printed.toISOString().replace('.000Z', 'Z')}, the time `
+        )
+        expect(report).toContain(`in the token of Manifest Entry #${stamp}.`)
+      })
+
+      // The token of a deleted capture has no `.tst` file, so the words below the block take it
+      // from its line. They are run here as printed.
+      it.skipIf(!RUNS)(`checks a token of another authority under ${shell}`, async () => {
+        const otherTsa = createLocalTsa()
+        try {
+          const doomed = await ingestUnstamped('<html><body>deleted capture</body></html>')
+          const token = otherTsa.issueToken(doomed.hash).toString('base64')
+          const stamp = appendStamp(token, doomed.hash)
+          await captureLifecycle.delete(doomed.id)
+          const { id } = await ingestUnstamped()
+          const dir = await exportPackage('other-authority')
+          expect(stamp).toBeGreaterThan(stampIndex(dir))
+          expect(readdirSync(join(dir, 'timestamps'))).toHaveLength(1)
+
+          const [found] = block(dir, id, stamp)
+          const { status, stdout } = runPlain([found], dir, shell)
+          expect(status).toBe(1)
+          const named =
+            /^TIME LIMIT FAIL: the token in entry (\d+) of (\S+) does not verify\n$/.exec(stdout)
+          expect(named, stdout).not.toBeNull()
+
+          const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+          const recipe = /`(jq -r '[^`]*<entryIndex>[^`]*' <chain>)`/.exec(runbook)![1]
+          const decode = `${recipe} | openssl base64 -d -A`
+            .replace('<entryIndex>', named![1])
+            .replace('<chain>', named![2])
+          const taken = execFileSync(shell, ['-c', decode], { cwd: dir })
+          expect(taken.toString('base64')).toBe(token)
+          // Step 6c, over the decoded file, reads the certificates of its authority.
+          const decoded = join(tempDir, 'decoded.tst')
+          writeFileSync(decoded, taken)
+          const authority = extractRunbookBlocks(runbook).filter(({ code }) =>
+            code.startsWith('openssl pkcs7 ')
+          )
+          expect(authority).toHaveLength(1)
+          const read = authority.map((command) => ({
+            ...command,
+            code: command.code.replace('timestamps/<token>.tst', decoded)
+          }))
+          expect(read[0].code).not.toBe(authority[0].code)
+          expect(runPlain(read, dir, shell).stdout).toContain('Birdbrain Test')
+
+          const root = join(tempDir, 'other-root.pem')
+          writeFileSync(root, otherTsa.rootPem)
+          const code = found.code.replace('-CAfile tsa-root.pem', `-CAfile ${root}`)
+          expect(code).not.toBe(found.code)
+          const again = runPlain([{ ...found, code }], dir, shell)
+          expect(again.status, again.stdout).toBe(0)
+          expect(again.stdout).toContain('TIME LIMIT OK: ')
+        } finally {
+          otherTsa.dispose()
+        }
+      })
+
+      for (const { name, run, says } of FAILURES) {
+        it.skipIf(!RUNS)(`fails on ${name} under ${shell}`, async () => {
+          const limit = await limited()
+          expect(run(limit, shell)).toEqual({ status: 1, stdout: says(limit) })
+        })
+      }
+    }
   })
 
   it.skipIf(!RUNS)('ships verify.sh and passes it on a good package', () => {
@@ -1975,7 +2199,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'fail',
       steps: [6],
       says: ['no enclosed file holds those bytes'],
-      binaryFails: { name: 'capture', reason: 'swapped token' }
+      binaryFails: {
+        name: 'capture',
+        reason: 'timestamp token does not match the signed manifest'
+      }
     },
     noBindingTokenRow(
       'an exhibit whose only signed token attests another digest',
@@ -3727,23 +3954,17 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         join(process.cwd(), 'website/content/docs/threat-model.mdx')
       ].map((path) => readFileSync(path, 'utf-8'))
       const [runbook, page] = documents.map((text) => text.replace(/\s+/g, ' '))
-      expect(runbook).toContain(
-        'If `tsa-root.pem` is absent, this package encloses no anchor. Birdbrain encloses one ' +
-          'only when its default authority is the one set at export. If `evidence.json` still ' +
-          'lists the file, it is missing from this copy, and step 1 fails.'
-      )
-      expect(runbook).toContain(
-        'as `-CAfile` below; step 6c shows how to read which authority that is.'
-      )
-      expect(page).toContain(
-        'If `tsa-root.pem` is absent, Birdbrain was set to a non-default authority at export'
-      )
       for (const flat of [runbook, page]) {
         expect(flat).toMatch(
-          /(Get|obtain) the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
+          /If `tsa-root\.pem` is absent, (this|the) package encloses no anchor\. Birdbrain encloses one only when its default authority is the one set at export\. If `evidence\.json` still lists the file, it is missing from this copy, and step 1 (of `VERIFY\.md` )?fails\./
         )
+        expect(flat).toMatch(
+          /obtain the root of the authority that signed the token yourself and (pass|use) it as `-CAfile`/
+        )
+        expect(flat).toMatch(/step 6c (of `VERIFY\.md` )?shows how to read which authority that is/)
         expect(flat).toContain('Never use `tsa-intermediates.pem` as `-CAfile`')
       }
+      expect(page).not.toContain('non-default')
       const { status, output } = runVerifyScript(dir)
       expect(status, output).toBe(3)
       expect(output).toContain(
@@ -4669,11 +4890,37 @@ describe("the runbook's receipt block under a plain shell", () => {
       expect(plain.status).not.toBe(0)
     })
 
-    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt naming no merge`, () => {
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a stamp naming no entry`, () => {
       const { receiptIndex } = writeReceiptPackage(dir, { namesNoMerge: true })
       const plain = runPlain([receiptBlock], dir, shell)
       expect(plain.stdout.trim()).toBe(
-        `RECEIPT NAMES NO MERGE: entry ${receiptIndex} of manifest.jsonl`
+        `STAMP NAMES NO ENTRY: entry ${receiptIndex} of manifest.jsonl`
+      )
+      expect(plain.status).not.toBe(0)
+    })
+
+    // #586: a stamp over an entry that is no merge. The token is synthetic, so a sound one
+    // is read and refused by openssl, as the receipts here are.
+    it.skipIf(!RUNS)(`reads a chain anchor under ${shell} as it reads a receipt`, () => {
+      const says = (at: ReturnType<typeof writeReceiptPackage>) => ({
+        sound: `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl`,
+        'wrong-imprint': `CHAIN ANCHOR FAIL: entry #${at.anchoredIndex} of manifest.jsonl`,
+        'foreign-hash': `STAMP NAMES NO ENTRY: entry ${at.anchorIndex} of manifest.jsonl`,
+        'no-token': `STAMP HAS NO TOKEN: entry ${at.anchorIndex} of manifest.jsonl`
+      })
+      for (const anchor of ['sound', 'wrong-imprint', 'foreign-hash', 'no-token'] as const) {
+        const written = writeReceiptPackage(dir, { withoutReceipt: true, anchor })
+        const plain = runPlain([receiptBlock], dir, shell)
+        expect(plain.stdout.trim(), anchor).toBe(says(written)[anchor])
+        expect(plain.status, anchor).not.toBe(0)
+      }
+    })
+
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt with no token`, () => {
+      const { receiptIndex } = writeReceiptPackage(dir, { withoutToken: true })
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout.trim()).toBe(
+        `STAMP HAS NO TOKEN: entry ${receiptIndex} of manifest.jsonl`
       )
       expect(plain.status).not.toBe(0)
     })

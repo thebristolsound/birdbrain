@@ -26,6 +26,7 @@ import type {
 } from '@shared/schemas'
 import {
   canonicalStringify,
+  chainAnchorsFromEntries,
   SHARED_CASE_ENTRY_TYPES,
   verifyManifestChainText,
   verifySharedCaseReplica
@@ -414,7 +415,8 @@ const EMPTY_CHAIN: ChainVerifyResult = {
   valid: true,
   trustedTimes: new Map(),
   captureHashesByIndex: new Map(),
-  captureEntriesByIndex: new Map()
+  captureEntriesByIndex: new Map(),
+  anchoring: chainAnchorsFromEntries([])
 }
 
 export function readCaseChains(caseDir: string): CaseChains {
@@ -1307,7 +1309,8 @@ export function verifyManifestChain(caseDir: string): ChainVerifyResult {
       valid: true,
       trustedTimes: new Map(),
       captureHashesByIndex: new Map(),
-      captureEntriesByIndex: new Map()
+      captureEntriesByIndex: new Map(),
+      anchoring: chainAnchorsFromEntries([])
     }
   }
   const raw = readFileSync(path, 'utf-8')

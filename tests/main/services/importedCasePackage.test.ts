@@ -60,6 +60,7 @@ import {
 } from '../../../src/packages/evidence-package-layout/index'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { HAS_JQ } from '../../helpers/jq'
+import { companionRequest } from '../../helpers/companionAdmission'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
@@ -1330,4 +1331,45 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
       }
     }
   )
+
+  // #2380: the import gives the Capture's row an id no signed entry carries, and a Duplicate made
+  // after it names its source by that row id.
+  it.skipIf(!RUNS)('words an imported companion Capture and a Duplicate of it', async () => {
+    const source = createCase({ name: 'Companion', description: 'imported onto itself' })
+    ensureCaseDir(source.id)
+    initManifest(join(getStorageRoot(), source.id))
+    const admitted = await lifecycle.admit(companionRequest(source.id))
+    if (!admitted.ok) throw new Error(JSON.stringify(admitted))
+    const archive = join(tempDir, 'companion.birdbrain')
+    await exportCaseArchive(source.id, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    const [imported] = listCaptures(newCaseId)
+    expect(imported.id).not.toBe(admitted.capture.id)
+    expect((await lifecycle.duplicate(imported.id)).status).toBe('duplicated')
+
+    const dir = await exportPackage(newCaseId, 'imported-companion')
+    const read = (from: string, name: string): string =>
+      readFileSync(join(from, name), 'utf-8').replace(/\s+/g, ' ')
+    expectInAppPass(dir)
+    expect(read(dir, PACKAGE_ROOT_FILES.verifyRunbook)).toContain('has `method: "companion"`')
+    for (const name of [PACKAGE_ROOT_FILES.report, PACKAGE_ROOT_FILES.certification]) {
+      expect(read(dir, name)).toContain('The method companion names a capture taken through')
+    }
+    const wording = (from: string): number[] =>
+      [
+        'taken through the Companion, so no image was pinned',
+        'printed after the other files were taken',
+        'no network recording ran, because the page had loaded',
+        'offered as a set of sources and pinned',
+        'printed after network collection stopped',
+        'the network recording did not cover this page'
+      ].map((text) => read(from, PACKAGE_ROOT_FILES.report).split(text).length - 1)
+    expect(wording(dir)).toEqual([2, 2, 2, 0, 0, 0])
+
+    // With the source deleted, no row of the Case leads from its row id to its entry.
+    await lifecycle.delete(imported.id)
+    expect(listCaptures(newCaseId)).toHaveLength(1)
+    const alone = await exportPackage(newCaseId, 'companion-duplicate-alone')
+    expect(wording(alone)).toEqual([1, 1, 1, 0, 0, 0])
+  })
 })

@@ -126,9 +126,10 @@ export const mutationProbe = async ({
   budget = createBudget({ budgetMs, now }),
   minTimeoutMs = 60_000
 }) => {
-  const candidates = changes.sources
-    .filter(({ status }) => status !== 'D')
-    .flatMap(({ path, addedLines }) => findMutants({ path, text: read(path), lines: addedLines }))
+  const changed = changes.sources.filter(({ status }) => status !== 'D')
+  const candidates = changed.flatMap(({ path, addedLines }) =>
+    findMutants({ path, text: read(path), lines: addedLines })
+  )
   const selected = selectMutants(candidates, maxMutants)
   const byPath = new Map()
   for (const mutant of selected) {
@@ -139,6 +140,8 @@ export const mutationProbe = async ({
   const overBudget = () => budget.remainingMs() <= 0
   const results = []
   const files = []
+  // The mutants the tests ran against, whatever the tests then said.
+  const probed = new Set()
   for (const [path, mutants] of byPath) {
     if (overBudget()) {
       files.push({ path, outcome: 'budget' })
@@ -188,10 +191,30 @@ export const mutationProbe = async ({
         results.push(...notRun([mutant], 'not-run'))
         continue
       }
+      // A run that ended with no report says nothing about the mutant, so it is not a catch.
+      if (!result.timedOut && !result.report) {
+        results.push(...notRun([mutant], 'no-report'))
+        continue
+      }
       const outcome = result.timedOut ? 'timeout' : result.ok ? 'survived' : 'killed'
       results.push({ ...mutant, outcome, tests: tests.length })
+      probed.add(mutant)
     }
     files.push({ path, outcome: 'probed', tests })
   }
-  return { candidates: candidates.length, selected: selected.length, results, files }
+  return {
+    candidates: candidates.length,
+    selected: selected.length,
+    results,
+    files,
+    coverage: changed.map(({ path }) => {
+      const sites = candidates.filter((mutant) => mutant.path === path)
+      const missed = sites.filter((mutant) => !probed.has(mutant))
+      return {
+        path,
+        sites: sites.length,
+        missed: missed.map(({ line, from, to }) => ({ line, from, to }))
+      }
+    })
+  }
 }

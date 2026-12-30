@@ -8,6 +8,13 @@ export interface TrustedTimeDisclosureInput {
   tsaName?: string
 }
 
+// The part of an EntryTimeLimit (src/shared/verify/entryTimeLimits.ts) the words
+// below read, restated here for the same reason.
+export interface TimeLimitDisclosureInput {
+  tsaName?: string
+  stampIndex: number
+}
+
 // The one home for the trusted-time axis vocabulary that reaches operator-facing
 // artifacts (report.html, certification.html and the per-capture PDF cover).
 // All three render the axis from these strings so the same capture is never
@@ -59,4 +66,18 @@ export function trustedTimeLabel(resolved: TrustedTimeDisclosureInput): string {
 // The party a stamped capture's disclosure attributes the assertion to.
 export function trustedTimeAttestingParty(resolved: TrustedTimeDisclosureInput): string {
   return resolved.tsaName ?? TRUSTED_TIME_UNNAMED_TSA
+}
+
+// What the timestamps ahead of an unstamped Capture say of its Manifest Entry
+// (#798). `statedTime` is the token's time in the caller's own format. The same
+// words in report.html, certification.html, the PDF cover and the package check.
+// It speaks of the entry: a limit never dates the page, and the Capture is still
+// one with no trusted time. Each caller adds, in its own words, that it has not
+// checked the authority's signature.
+export function timeLimitStatement(limit: TimeLimitDisclosureInput, statedTime: string): string {
+  return (
+    `This Capture's Manifest Entry was signed no earlier than ${statedTime}, the time ` +
+    `${limit.tsaName || TRUSTED_TIME_UNNAMED_TSA} states in the token of Manifest Entry ` +
+    `#${limit.stampIndex}. This dates the entry, not the moment the page loaded.`
+  )
 }

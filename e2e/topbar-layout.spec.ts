@@ -416,10 +416,12 @@ test.describe('Top bar layout', () => {
       // Stand in for the pin: opening a Case leaves the Active Case, and the session, as they are.
       await electronApp.evaluate(({ ipcMain }, id) => {
         ipcMain.removeHandler('session:activateCase')
-        ipcMain.handle('session:activateCase', () => ({
-          ok: true,
-          data: { sessionActive: true, activeCaseId: id, captureCount: 0 }
-        }))
+        ipcMain.handle('session:activateCase', (event, asked) => {
+          const data = { sessionActive: true, activeCaseId: id, captureCount: 0 }
+          // Main pushes once for an activation it accepts, and nothing for one the pin refuses.
+          if (asked === id) event.sender.send('event:sessionStateChanged', data)
+          return { ok: true, data }
+        })
       }, activeCaseId)
       // A session update opens its Case, so the measured Case is opened again after each one.
       await expect(async () => {

@@ -160,6 +160,30 @@ const JQ_NEWER_ENTRY = String.raw`.type as $t
     or (($t | type) == "string" and ([${jqStrings(MANIFEST_ENTRY_TYPES)}[] | select(. == $t)] | length) == 0)
   then "type \($t), schema version \(.schemaVersion)" else empty end`
 
+// Every timestamp over a chain entry, one line each, with the earlier entry of
+// its own chain it names, over {chain, e} records in chain order (run with -n).
+// A chain's records are contiguous and start at index 0, so an index of 0 ends
+// the chain before it: a source Case can hold a chain of the same installation.
+// White space comes out of the token and a hash that holds any becomes "-", for
+// the reasons the content stamps' walk gives; "-" also stands for no such entry
+// and for no token.
+const JQ_ENTRY_STAMPS = String.raw`foreach (inputs | select((.e | type) == "object")) as {chain: $c, e: $e} ({};
+    (if .chain != $c or $e.index == 0 then {chain: $c, seen: {}} else . end)
+    | .target = .seen[$e.captureContentHash | tostring]
+    | .seen[$e.entryHash | tostring] =
+        "\($e.index) \(if $e.type == "merge" then "merge" else "entry" end)";
+    . as {$target}
+    | $e
+    | ${VERIFY_RECIPES.entryStampFilter}
+    | [
+        .index,
+        ($target // "- -"),
+        (.captureContentHash | tostring | if . == "" or any(explode[]; . <= 32) then "-" else . end),
+        (.tsaToken // "" | [explode[] | select(. > 32)] | implode | if . == "" then "-" else . end),
+        $c
+      ]
+    | join(" "))`
+
 // Why an entry that carries no signature fails, or "allowed". The comparison
 // is numeric, as the Birdbrain verifier's is: + 0 drops the spelling jq 1.7 and
 // above keep, so 1.0 is version 1.
@@ -714,7 +738,7 @@ walk_case() {
 # Every Case in this package, from this one back through each Case it was
 # forked from, and the accepted entries of every chain but the exporter's into
 # remote.jsonl for ${stepRef(5, 6)}, and with their chain's name into
-# remote-records.jsonl for the receipt walk of ${stepRef(6)}.
+# remote-records.jsonl for the entry stamp walk of ${stepRef(6)}.
 member_chains() {
   mc_owner_key=$SIGNING_KEY_FILE
   mc_owner_name=$MANIFEST_FILE
@@ -920,7 +944,11 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # that signed entry, and so does its RFC 3161 token where the chain holds one,
 # and so do its screenshot, Transaction Record and PDF wherever that entry
 # carries their hashes. Where the chain holds no token for a capture, exit 0
-# says nothing of its time. In a Shared Case package
+# says nothing of its time. Exit 0 also means that every timestamp over a chain
+# entry names an earlier entry of its own chain, and that its token verifies to
+# the enclosed root over that entry's entryHash. Such a token bounds when the
+# chain up to that entry existed, and is no trusted time for a capture. In a
+# Shared Case package
 # it also means that every other member's chain the package carries verifies,
 # to its last line and by that same rule, under the key the member-add for that
 # member in its Case Owner's chain carries, and is empty or holds a signed
@@ -1722,7 +1750,7 @@ ${openStep(6)}
 # from the entry or from which bytes happen to be enclosed. A deleted or
 # out-of-selection capture is never visited, so its token is expected absent
 # without any exclusion list to get wrong.
-# A schema-4 stamp with subject "entry" binds a merge entry's Entry Hash, not
+# A schema-4 stamp with subject "entry" binds a chain entry's Entry Hash, not
 # an Exhibit's content, and the binary excludes it from trusted time. This
 # filter must agree, or the runbook would present a receipt as a capture's
 # timestamp and contradict the binary (#1518 review).
@@ -1801,52 +1829,62 @@ while IFS= read -r line; do
   require_token exhibit "$id" "$(field "$line" '.contentHash')"
 done <"$tmp/exhibits.jsonl"
 
-# Receipt stamps (#1515): a schema-4 stamp with subject "entry" binds a merge
-# entry's Entry Hash, bounding when its chain's writer held what the merge
-# names, and vouches for no Exhibit's bytes. Its token has no enclosed file;
-# the signed line is the only copy, so it is decoded from there. A receipt
-# binds a merge of the chain it sits in, so each chain is read on its own, as
-# the Birdbrain verifier reads them: the exporter's chain unnamed, and every
-# chain ${stepRef('4a')} accepted under its installation id. The merge is found
-# by the hash the stamp names, which ${stepRef(3)} or ${stepRef('4a')} recomputed
-# from the entry's own body. A stamp that names a merge and carries no token
-# is a claim with nothing behind it, and fails as the Birdbrain verifier fails it.
-jq -c '{chain: "", e: .}' "$manifest_entries" >"$tmp/receipt-chains.jsonl"
-cat "$tmp/remote-records.jsonl" >>"$tmp/receipt-chains.jsonl"
-receipt_token_filter='${VERIFY_RECIPES.receiptTokenFilter}'
-jq -r '.chain as $c | .e | '"$receipt_token_filter"' | "\\(.index) \\(.captureContentHash) \\(.tsaToken) \\($c)"' \\
-  "$tmp/receipt-chains.jsonl" >"$tmp/receipt-tokens.txt"
-jq -r '.chain as $c | .e
-  | select(.type == "timestamp" and .subject == "entry" and (has("tsaToken") | not))
-  | "\\(.index) \\(.captureContentHash) - \\($c)"' \\
-  "$tmp/receipt-chains.jsonl" >>"$tmp/receipt-tokens.txt"
+# How a line names one entry stamp and the entry it is over, from stamp_idx,
+# target_idx, target_kind and chain.
+entry_stamp_names() {
+  if [ "$target_kind" = merge ]; then
+    target_name="merge entry $target_idx\${chain:+ of $chain}"
+    stamp_name="receipt timestamp entry $stamp_idx"
+    stamp_meaning="a receipt of what its chain's writer held"
+  else
+    target_name="entry $target_idx\${chain:+ of $chain}"
+    stamp_name="chain anchor entry $stamp_idx"
+    stamp_meaning='a time by which the chain up to that entry existed'
+  fi
+}
 
-: >"$tmp/required-receipts.txt"
-receipt_tokens=0
-while IFS=' ' read -r stamp_idx imprint encoded chain; do
+# Entry stamps: a schema-4 stamp with subject "entry" binds an earlier entry of
+# its own chain by that entry's Entry Hash, and vouches for no Exhibit's bytes.
+# Over a merge entry it is a receipt stamp (#1515), bounding when its chain's
+# writer held what the merge names. Over any other entry it is a chain anchor
+# (#586), bounding when the chain up to that entry existed. Its token has no
+# enclosed file; the signed line is the only copy, so it is decoded from there.
+# Each chain is read on its own, as the Birdbrain verifier reads them: the
+# exporter's chain unnamed, and every chain ${stepRef('4a')} accepted under its
+# installation id. The entry is found by the hash the stamp names, which
+# ${stepRef(3)} or ${stepRef('4a')} recomputed from the entry's own body. A stamp that
+# names no earlier entry of its chain, or carries no token, is a claim with
+# nothing behind it, and fails as the Birdbrain verifier fails it.
+jq -c '{chain: "", e: .}' "$manifest_entries" >"$tmp/entry-chains.jsonl"
+cat "$tmp/remote-records.jsonl" >>"$tmp/entry-chains.jsonl"
+entry_stamps_filter='${JQ_ENTRY_STAMPS}'
+jq -rn "$entry_stamps_filter" "$tmp/entry-chains.jsonl" >"$tmp/entry-stamps.txt" ||
+  unread 'the timestamps over chain entries'
+
+: >"$tmp/required-entry-stamps.txt"
+entry_tokens=0
+while IFS=' ' read -r stamp_idx target_idx target_kind imprint encoded chain; do
   [ -n "$encoded" ] || continue
-  merge_idx=$(jq -rn --arg h "$imprint" --arg c "$chain" \\
-    'first(inputs | select(.chain == $c and .e.type == "merge" and .e.entryHash == $h) | .e.index) // empty' \\
-    "$tmp/receipt-chains.jsonl")
-  if [ -z "$merge_idx" ]; then
-    note "receipt timestamp entry $stamp_idx\${chain:+ of $chain} names no merge entry in its chain (hash $imprint), so nothing states what it attests"
+  if [ "$target_idx" = - ]; then
+    fail "timestamp entry $stamp_idx\${chain:+ of $chain} names no earlier entry of its chain (hash $imprint), so nothing states what it attests"
     continue
   fi
   if [ "$encoded" = - ]; then
-    fail "merge entry $merge_idx\${chain:+ of $chain}: its receipt timestamp entry $stamp_idx carries no token"
+    entry_stamp_names
+    fail "$target_name: its $stamp_name carries no token"
     continue
   fi
-  printf '%s %s %s %s %s\\n' "$stamp_idx" "$merge_idx" "$imprint" "$encoded" "$chain" >>"$tmp/required-receipts.txt"
-  receipt_tokens=$((receipt_tokens + 1))
-done <"$tmp/receipt-tokens.txt"
+  printf '%s %s %s %s %s %s\\n' "$stamp_idx" "$target_idx" "$target_kind" "$imprint" "$encoded" "$chain" >>"$tmp/required-entry-stamps.txt"
+  entry_tokens=$((entry_tokens + 1))
+done <"$tmp/entry-stamps.txt"
 
 # A timestamp entry whose tsaToken is present and not a string is malformed, and
 # the Birdbrain verifier rejects the chain that holds it (#1725). The token
-# walks above skip it, so it fails here, over the chains the receipt walk
+# walks above skip it, so it fails here, over the chains the entry stamp walk
 # reads, whatever the deletions or the selection.
 malformed_token_filter='${VERIFY_RECIPES.malformedTokenFilter}'
 jq -r '.chain as $c | .e | '"$malformed_token_filter"' | "\\(.index) \\($c)"' \\
-  "$tmp/receipt-chains.jsonl" >"$tmp/malformed-tokens.txt"
+  "$tmp/entry-chains.jsonl" >"$tmp/malformed-tokens.txt"
 while IFS=' ' read -r stamp_idx chain; do
   [ -n "$stamp_idx" ] || continue
   fail "timestamp entry $stamp_idx\${chain:+ of $chain}: its tsaToken is present but is not a string, so the entry is malformed"
@@ -1864,12 +1902,12 @@ fi
 
 anchor_named=0
 verified_count=0
-receipts_verified=0
+entry_tokens_verified=0
 
 if [ "$required_tokens" -eq 0 ] && [ "$unattested" -eq 0 ] && [ "$signed_tokens" -gt 0 ]; then
   note "$signed_tokens signed token(s) belong only to deleted or out-of-scope captures, so they are expected absent and need no anchor"
 fi
-if [ "$required_tokens" -eq 0 ] && [ "$receipt_tokens" -eq 0 ]; then
+if [ "$required_tokens" -eq 0 ] && [ "$entry_tokens" -eq 0 ]; then
   if [ "$signed_tokens" -eq 0 ]; then
     note 'the signed manifest carries no RFC 3161 token, so it makes no trusted-time claim'
   fi
@@ -1878,7 +1916,7 @@ elif [ ! -f "$TSA_ROOT" ]; then
   # signed the token, so nothing here says who that was.
   note "$TSA_ROOT is absent, so no anchor is enclosed: Birdbrain encloses one only when its default authority is the one set at export"
   note "obtain the root of the authority that signed the token yourself and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile; ${stepRef('6c')} shows how to read which authority that is"
-  incomplete "$((required_tokens + receipt_tokens)) signed token(s) were not verified: no anchor is enclosed for this script to name"
+  incomplete "$((required_tokens + entry_tokens)) signed token(s) were not verified: no anchor is enclosed for this script to name"
 elif openssl x509 -in "$TSA_ROOT" -noout -subject -issuer -fingerprint -sha256 \\
   >"$tmp/anchor.txt" 2>&1; then
   anchor_subject=$(grep '^subject=' "$tmp/anchor.txt" | cut -d= -f2-)
@@ -1926,36 +1964,35 @@ while IFS=' ' read -r id imprint token_sha; do
   fi
 done <"$tmp/required-tokens.txt"
 
-# Every receipt token: decoded from its signed line and verified to the anchor
-# over the merge entry's Entry Hash, the digest the signed stamp names. The
-# openssl check fails on a token whose imprint is another digest, as it does
-# for a capture's.
-while IFS=' ' read -r stamp_idx merge_idx imprint encoded chain; do
+# Every entry stamp's token: decoded from its signed line and verified to the
+# anchor over the Entry Hash the signed stamp names. The openssl check fails on
+# a token whose imprint is another digest, as it does for a capture's.
+while IFS=' ' read -r stamp_idx target_idx target_kind imprint encoded chain; do
   [ -n "$encoded" ] || continue
-  merge_name="merge entry $merge_idx\${chain:+ of $chain}"
-  if ! printf '%s' "$encoded" | openssl base64 -d -A >"$tmp/receipt-token.der" 2>/dev/null; then
-    fail "$merge_name: its receipt timestamp entry $stamp_idx carries a tsaToken that is not base64"
+  entry_stamp_names
+  if ! printf '%s' "$encoded" | openssl base64 -d -A >"$tmp/entry-token.der" 2>/dev/null; then
+    fail "$target_name: its $stamp_name carries a tsaToken that is not base64"
     continue
   fi
   [ "$anchor_named" -eq 1 ] || continue
   result=0
   if [ -n "$untrusted" ]; then
-    openssl ts -verify -digest "$imprint" -in "$tmp/receipt-token.der" -token_in \\
+    openssl ts -verify -digest "$imprint" -in "$tmp/entry-token.der" -token_in \\
       -CAfile "$TSA_ROOT" -untrusted "$untrusted" >"$tmp/ts.out" 2>&1 || result=$?
   else
-    openssl ts -verify -digest "$imprint" -in "$tmp/receipt-token.der" -token_in \\
+    openssl ts -verify -digest "$imprint" -in "$tmp/entry-token.der" -token_in \\
       -CAfile "$TSA_ROOT" >"$tmp/ts.out" 2>&1 || result=$?
   fi
   if [ "$result" -eq 0 ]; then
-    receipts_verified=$((receipts_verified + 1))
-    note "$merge_name: receipt timestamp entry $stamp_idx verifies to $TSA_ROOT over the Entry Hash $imprint - a receipt of what its chain's writer held, not a trusted time for any Exhibit"
+    entry_tokens_verified=$((entry_tokens_verified + 1))
+    note "$target_name: $stamp_name verifies to $TSA_ROOT over the Entry Hash $imprint - $stamp_meaning, not a trusted time for any Exhibit"
   else
-    fail "$merge_name: receipt timestamp entry $stamp_idx does not verify to $TSA_ROOT over the Entry Hash $imprint"
+    fail "$target_name: $stamp_name does not verify to $TSA_ROOT over the Entry Hash $imprint"
     while IFS= read -r detail; do
       printf '   openssl: %s\\n' "$detail"
     done <"$tmp/ts.out"
   fi
-done <"$tmp/required-receipts.txt"
+done <"$tmp/required-entry-stamps.txt"
 
 # The other direction: a .tst no signed entry accounts for is reported, never
 # verified against a digest of its own choosing.
@@ -2023,12 +2060,13 @@ elif [ "$signed_tokens" -gt 0 ]; then
   printf 'That is an integrity and internal-consistency result only. The signed chain carries\\n'
   printf 'RFC 3161 tokens, but only for captures this package does not enclose, so it makes no\\n'
   printf 'trusted-time claim about its contents for you to check.\\n'
-elif [ "$receipt_tokens" -gt 0 ]; then
+elif [ "$entry_tokens" -gt 0 ]; then
   printf 'That is an integrity and internal-consistency result only. The signed chain carries no\\n'
   printf 'RFC 3161 token over any Exhibit'"'"'s content, so this package makes no trusted-time claim\\n'
-  printf 'about its contents for you to check. %s of its %s receipt token(s) over merge entries\\n' "$receipts_verified" "$receipt_tokens"
-  printf 'verified: a receipt bounds when its writer held what the merge names, not when anything\\n'
-  printf 'was captured, and it becomes a claim only once the ${stepRef('6a')} fingerprint is checked.\\n'
+  printf 'about its contents for you to check. %s of its %s token(s) over chain entries verified. One\\n' "$entry_tokens_verified" "$entry_tokens"
+  printf 'over a merge entry bounds when its writer held what the merge names, and one over another\\n'
+  printf 'entry bounds when the chain up to that entry existed. Neither says when anything was\\n'
+  printf 'captured, and each becomes a claim only once the ${stepRef('6a')} fingerprint is checked.\\n'
 else
   printf 'That is an integrity and internal-consistency result only. The signed chain carries no\\n'
   printf 'RFC 3161 token, so this package makes no trusted-time claim for you to check.\\n'

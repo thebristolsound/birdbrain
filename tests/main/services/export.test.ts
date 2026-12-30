@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import {
+import fs, {
   mkdtempSync,
   mkdirSync,
   readdirSync,
   rmSync,
   readFileSync,
   existsSync,
+  symlinkSync,
   writeFileSync
 } from 'fs'
+import { syncBuiltinESMExports } from 'module'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -52,9 +54,11 @@ import {
   generateReport,
   getExportPreflight,
   resolveDeletedCaptures,
+  resolveExportTimeLimits,
   buildNotesMarkdown,
   noteTravelsWithSelection,
   PIN_NOTE_LEFT_OUT,
+  PIN_NOTE_LEFT_OUT_FILE,
   resolveRequiredReaderSchemaVersion,
   UnconfirmedSelection
 } from '@main/services/export'
@@ -68,6 +72,11 @@ import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
 import { legendRows } from '../../helpers/annotatedCase'
 import {
+  STATEMENT_UNVERIFIED,
+  STATEMENT_VERIFIED,
+  folded
+} from '../../helpers/operatorStatementText'
+import {
   seedMixedKindCase,
   seedUnanchoredDerivedFile,
   type MixedKindCase
@@ -79,6 +88,7 @@ import {
   resetInstallationId
 } from '@main/services/installationId'
 import type { ExportOptions, Note } from '@shared/types'
+import type { SharedCaseVerifyResult, TrustedTimeResult } from '@shared/verify'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import {
   ENGINE_ENTRY_FIELDS_WITHOUT_FILES,
@@ -623,7 +633,8 @@ describe('export', () => {
     expect(evidence.warnings.unreconciledChainCaptureCount).toBe(0)
   })
 
-  it('reports deleted Captures as unreadable, not zero, when the Case directory lost its Manifest', () => {
+  it('reports deleted Captures as unreadable, not zero, when the Case directory lost its Manifest', async () => {
+    await ingest(caseId, 'page')
     rmSync(join(tempDir, 'captures', caseId, 'manifest.jsonl'))
 
     expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
@@ -659,9 +670,133 @@ describe('export', () => {
     expect(await discardStagedFiles(fresh.id, [pooled.id])).toEqual({ discarded: [pooled.id] })
     expect(getExportPreflight(fresh.id).deletedCaptures).toEqual(none)
 
-    // Anything beside the pool makes a missing Manifest unreadable again.
+    // Any other file beside the pool makes a missing Manifest unreadable again.
     writeFileSync(join(caseDir, 'stray.mhtml'), '')
     expect(getExportPreflight(fresh.id).deletedCaptures).toEqual({ status: 'unreadable' })
+  })
+
+  // The maintainer's ruling of 2026-12-27 on #2444: with no Manifest, empty folders and the
+  // files a system file browser writes are nothing to count, and any other item still is.
+  describe('for a Case folder with no Manifest (#2444)', () => {
+    const none = { status: 'read', count: 0, sites: [] }
+    const unreadable = { status: 'unreadable' }
+    let id: string
+    let caseDir: string
+
+    // Writes each path into the Case folder. One that ends in a slash is an empty folder.
+    const hold = (paths: readonly string[]): void => {
+      for (const path of paths) {
+        const target = join(caseDir, path)
+        mkdirSync(path.endsWith('/') ? target : dirname(target), { recursive: true })
+        if (!path.endsWith('/')) writeFileSync(target, 'x')
+      }
+    }
+
+    beforeEach(() => {
+      id = createCase({ name: 'No Manifest' }).id
+      caseDir = ensureCaseDir(id)
+    })
+
+    it.each([
+      ['nothing', []],
+      ['an empty Staging Pool and .DS_Store', ['staging/', '.DS_Store']],
+      ['a pooled file and .DS_Store', ['staging/pooled.pdf', '.DS_Store']],
+      ['an empty folder', ['documents/']],
+      ['a pooled file and an empty folder', ['staging/pooled.pdf', 'documents/']],
+      ['each system file', ['.DS_Store', 'Thumbs.db', 'desktop.ini']],
+      ['system files in another letter case', ['.ds_store', 'THUMBS.DB', 'Desktop.ini']],
+      ['folders that hold only empty folders', ['images/a/b/', 'images/c/']],
+      ['a system file inside nested folders', ['images/a/Thumbs.db', 'images/.DS_Store']],
+      ['an empty folder with the name of a system file', ['.DS_Store/']]
+    ])('counts no deleted Captures when it holds %s', (_, paths) => {
+      hold(paths)
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(none)
+    })
+
+    // The known answer: a Case that lost its Manifest and kept a file is reported, never zero.
+    it.each([
+      ['a file', ['page.mhtml']],
+      ['a file beside the pool and a system file', ['staging/', '.DS_Store', 'page.mhtml']],
+      ['a file inside a folder', ['documents/lease.pdf']],
+      ['a file inside nested folders', ['documents/a/b/lease.pdf', 'documents/.DS_Store']],
+      ['a file parked by a delete', ['.pending-delete/capture/page.mhtml']],
+      ['a file whose name only starts as a system file does', ['.DS_Store.pdf']],
+      ['a file inside a folder with the name of a system file', ['Thumbs.db/lease.pdf']],
+      ['a file in a staging folder that is not the pool', ['documents/staging/lease.pdf']],
+      ['a file with the name of the pool', ['staging']]
+    ])('is unreadable when it holds %s', (_, paths) => {
+      hold(paths)
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    it.each([
+      ['an empty folder', 'link'],
+      ['an empty folder, named as a system file', '.DS_Store'],
+      ['an empty folder, named as the pool', 'staging'],
+      ['an empty folder, inside a folder', 'documents/link']
+    ])('is unreadable when it holds a symbolic link to %s', (_, name) => {
+      const target = join(tempDir, 'link-target')
+      mkdirSync(target)
+      hold(['documents/'])
+      symlinkSync(target, join(caseDir, name), 'junction')
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    it('is unreadable when the Case folder is a symbolic link to nothing', () => {
+      rmSync(caseDir, { recursive: true })
+      symlinkSync(join(tempDir, 'gone'), caseDir, 'junction')
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+    })
+
+    // Permissions cannot stage this: they do not stop root, which the tests can run as.
+    it.each([
+      ['the Case folder', ''],
+      ['a folder inside it', 'documents']
+    ])('is unreadable when %s cannot be listed', (_, refused) => {
+      hold(['documents/'])
+      const real = fs.readdirSync
+      vi.spyOn(fs, 'readdirSync').mockImplementation(((path: string, options: never) => {
+        if (path === join(caseDir, refused)) {
+          throw Object.assign(new Error('EACCES: permission denied, scandir'), { code: 'EACCES' })
+        }
+        return real(path, options)
+      }) as never)
+      syncBuiltinESMExports()
+      try {
+        expect(getExportPreflight(id).deletedCaptures).toEqual(unreadable)
+      } finally {
+        vi.mocked(fs.readdirSync).mockRestore()
+        syncBuiltinESMExports()
+      }
+    })
+
+    // The ruling counts a folder of empty folders as empty, the one a delete leaves included.
+    it('counts none when every Capture was deleted and then the Manifest was lost', async () => {
+      const { capture } = await ingest(id, 'page')
+      await captureLifecycle.delete(capture.id, 'operator')
+      expect(getExportPreflight(id).deletedCaptures).toMatchObject({ status: 'read', count: 1 })
+
+      rmSync(join(caseDir, 'manifest.jsonl'))
+
+      expect(readdirSync(caseDir)).toEqual(['.pending-delete'])
+      expect(getExportPreflight(id).deletedCaptures).toEqual(none)
+    })
+
+    it('reads the Manifest when there is one, whatever else the folder holds', async () => {
+      const { capture } = await ingest(id, 'page', 'https://a.example/page')
+      await captureLifecycle.delete(capture.id, 'operator')
+      hold(['documents/lease.pdf', '.DS_Store', 'images/', 'page.mhtml'])
+
+      expect(getExportPreflight(id).deletedCaptures).toEqual({
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'a.example', count: 1 }]
+      })
+    })
   })
 
   it('fails the preflight, rather than counting zero, when the Manifest cannot be read', () => {
@@ -3489,6 +3624,92 @@ describe('export', () => {
     )
   })
 
+  // The Export dialog shows this statement before the package is written (#2594). It learns from
+  // the preflight whether a run has anything to verify, so each form is checked beside that answer.
+  describe('the statement the Export dialog shows', () => {
+    const statementOf = async (
+      ofCase: string,
+      auditTrail: boolean,
+      captureIds?: string[]
+    ): Promise<{ statement: string; operator: string }> => {
+      const outputPath = join(tempDir, 'dialog-statement.zip')
+      await generateReport(
+        ofCase,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...(captureIds ? { captureIds } : {})
+        },
+        captureLifecycle
+      )
+      const [, section] = readStoredZipEntries(outputPath)
+        .get('report.html')!
+        .toString('utf-8')
+        .match(/<h2>Operator statement<\/h2>([\s\S]*?)<\/section>/)!
+      const [statement, operator, ...rest] = [...section.matchAll(/<p>([\s\S]*?)<\/p>/g)].map(
+        ([, paragraph]) => folded(paragraph.replace(/<\/?strong>/g, ''))
+      )
+      expect(rest).toEqual([])
+      return { statement, operator }
+    }
+
+    it('takes the form of the verification choice when the Case holds a Capture', async () => {
+      await ingest(caseId, '<html>statement</html>')
+
+      expect(getExportPreflight(caseId).holdsExhibits).toBe(true)
+      expect((await statementOf(caseId, true)).statement).toBe(STATEMENT_VERIFIED)
+      expect((await statementOf(caseId, false)).statement).toBe(STATEMENT_UNVERIFIED)
+    })
+
+    it('says no verification ran for a Case that holds nothing, even with it on', async () => {
+      const { id } = createCase({ name: 'Nothing held' })
+
+      expect(getExportPreflight(id).holdsExhibits).toBe(false)
+      expect((await statementOf(id, true)).statement).toBe(STATEMENT_UNVERIFIED)
+    })
+
+    it('refers to the run for a Case that holds only a committed file', async () => {
+      await commitStagedFiles(caseId, await pooledFile(caseId, tempDir))
+
+      expect(getExportPreflight(caseId)).toMatchObject({ captureCount: 0, holdsExhibits: true })
+      expect((await statementOf(caseId, true)).statement).toBe(STATEMENT_VERIFIED)
+    })
+
+    it('asks of a selection only what the selection covers', async () => {
+      const { capture } = await ingest(caseId, '<html>selected</html>')
+      await commitStagedFiles(caseId, await pooledFile(caseId, tempDir))
+      const file = listExhibits(caseId).find(({ kind }) => kind !== 'capture')!
+
+      for (const id of [capture.id, file.id]) {
+        expect(getExportPreflight(caseId, [id]).holdsExhibits).toBe(true)
+        expect((await statementOf(caseId, true, [id])).statement).toBe(STATEMENT_VERIFIED)
+      }
+      // The export refuses these two, and the preflight does not throw over them.
+      expect(getExportPreflight(caseId, []).holdsExhibits).toBe(false)
+      expect(getExportPreflight(caseId, ['not-in-the-case']).holdsExhibits).toBe(false)
+    })
+
+    it('names the Operator with the role and organisation', async () => {
+      updateSettings({
+        operatorName: 'Riley Quinn',
+        operatorRole: 'Analyst',
+        operatorOrganization: 'Harbour Watch'
+      })
+
+      expect((await statementOf(caseId, true)).operator).toBe(
+        'Operator: Riley Quinn — Analyst, Harbour Watch.'
+      )
+    })
+  })
+
   it('says why it names no head when the last line of the Manifest cannot be read', async () => {
     await ingest(caseId, '<html>unreadable tail</html>')
     const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
@@ -3625,6 +3846,250 @@ describe('export', () => {
     expect(html).toContain(`image SHA-256 ${actual}`)
     expect(html).toContain('no longer matches the digest recorded for it')
     expect(html).toContain('f'.repeat(64))
+  })
+
+  // #798: a Capture with no token was signed no earlier than the latest token ahead of it.
+  describe('the time limit of a Capture with no token', () => {
+    const stamp = (hash: string, genTime = '2026-04-05T12:01:00.000Z'): void => {
+      const token = buildSyntheticToken({
+        contentHash: hash,
+        genTime: new Date(genTime),
+        tsaDnsName: 'tsa.example.com'
+      })
+      appendManifestEntry(join(tempDir, 'captures', caseId), {
+        type: 'timestamp',
+        caseId,
+        captureContentHash: hash,
+        // Another time than the token's, which is the one that counts.
+        timestamp: '2026-04-05T12:30:00.000Z',
+        tsaToken: token.toString('base64'),
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+    }
+    const sentence = (index: number, time = '2026-04-05T12:01:00Z'): string =>
+      `This Capture's Manifest Entry was signed no earlier than ${time}, the time ` +
+      `tsa.example.com states in the token of Manifest Entry #${index}. This dates the entry, ` +
+      'not the moment the page loaded.'
+    const limitsIn = (html: string): string[] =>
+      html.match(/This Capture's Manifest Entry was signed[^<]*?the page loaded\./g) ?? []
+    // The Exhibit's own sheet in report.html.
+    const sheetOf = (html: string, title: string): string => {
+      const sheet = html
+        .split('<section class="sheet exhibit">')
+        .slice(1)
+        .find((s) => s.split('</section>')[0].includes(title))
+      if (!sheet) throw new Error(`no exhibit sheet names ${title}`)
+      return sheet.split('</section>')[0]
+    }
+
+    async function exported(
+      name: string,
+      options: Partial<ExportOptions> = {}
+    ): Promise<{ report: string; certification: string; evidence: Record<string, unknown> }> {
+      const outputPath = join(tempDir, name)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...options
+        },
+        captureLifecycle
+      )
+      const entries = readStoredZipEntries(outputPath)
+      const text = (file: string): string => entries.get(file)!.toString('utf-8')
+      return {
+        report: text('report.html'),
+        certification: text('certification.html'),
+        evidence: JSON.parse(text('evidence.json'))
+      }
+    }
+
+    it('is stated in the report and the certification, and only for that Capture', async () => {
+      const first = await ingest(caseId, '<html>one</html>', 'https://example.com/1', 'Before')
+      const second = await ingest(caseId, '<html>two</html>', 'https://example.com/2', 'Stamped')
+      stamp(second.capture.hash)
+      const third = await ingest(caseId, '<html>three</html>', 'https://example.com/3', 'After')
+
+      const { report, certification, evidence } = await exported('limit.zip')
+
+      expect(sheetOf(report, 'After')).toContain(
+        `${sentence(2)} This report has not checked the authority's signature on that token; ` +
+          'VERIFY.md step 6d gives that check.'
+      )
+      expect(sheetOf(report, 'After')).toContain(TRUSTED_TIME_LABELS.pending)
+      expect(limitsIn(report)).toEqual([sentence(2)])
+      expect(limitsIn(certification)).toEqual([sentence(2)])
+      // The machine-readable index states the axis alone, as before.
+      expect(evidence.captures).toEqual([
+        expect.objectContaining({ id: first.capture.id, trustedTime: 'pending' }),
+        expect.objectContaining({ id: second.capture.id, trustedTime: 'rfc3161' }),
+        expect.objectContaining({ id: third.capture.id, trustedTime: 'pending' })
+      ])
+      // Checked by key and by sentence: a certificate the index lists can name a "Limited" company.
+      const index = JSON.stringify(evidence)
+      expect(index.match(/"[^"]*limit[^"]*":/gi)).toBeNull()
+      expect(index).not.toContain('was signed no earlier than')
+    })
+
+    it('counts the token of a Capture deleted since, and of one left out of the export', async () => {
+      const doomed = await ingest(caseId, '<html>doomed</html>', 'https://example.com/d', 'Doomed')
+      stamp(doomed.capture.hash)
+      const near = await ingest(caseId, '<html>near</html>', 'https://example.com/n', 'Near')
+      await captureLifecycle.delete(doomed.capture.id, 'pipeline-test')
+      const leftOut = await ingest(caseId, '<html>out</html>', 'https://example.com/o', 'Left out')
+      stamp(leftOut.capture.hash, '2026-04-05T12:05:00.000Z')
+      const far = await ingest(caseId, '<html>far</html>', 'https://example.com/f', 'Far')
+
+      const { report, certification } = await exported('limit-gone.zip', {
+        captureIds: [near.capture.id, far.capture.id]
+      })
+
+      expect(sheetOf(report, 'Near')).toContain(sentence(1))
+      expect(sheetOf(report, 'Far')).toContain(sentence(5, '2026-04-05T12:05:00Z'))
+      expect(limitsIn(certification).sort()).toEqual([
+        sentence(1),
+        sentence(5, '2026-04-05T12:05:00Z')
+      ])
+    })
+
+    it('tells apart two Captures with one Content Hash', async () => {
+      await ingest(caseId, '<html>same</html>', 'https://example.com/a', 'Same early')
+      const other = await ingest(caseId, '<html>other</html>', 'https://example.com/x', 'Other')
+      stamp(other.capture.hash)
+      await ingest(caseId, '<html>same</html>', 'https://example.com/b', 'Same late')
+
+      const { report } = await exported('limit-same.zip')
+
+      expect(limitsIn(sheetOf(report, 'Same early'))).toEqual([])
+      expect(limitsIn(sheetOf(report, 'Same late'))).toEqual([sentence(2)])
+    })
+
+    it('is not stated for a Duplicate', async () => {
+      const source = await ingest(caseId, '<html>src</html>', 'https://example.com/s', 'Source')
+      const other = await ingest(caseId, '<html>other</html>', 'https://example.com/x', 'Other')
+      stamp(other.capture.hash)
+      const duplicate = await captureLifecycle.duplicate(source.capture.id)
+      expect(duplicate.status).toBe('duplicated')
+
+      const { report, certification } = await exported('limit-duplicate.zip')
+
+      expect(limitsIn(report)).toEqual([])
+      expect(certification).not.toContain('time limit')
+    })
+
+    it('sends the reader of a standalone report to a package for the check', async () => {
+      const first = await ingest(caseId, '<html>one</html>', 'https://example.com/1', 'Stamped')
+      stamp(first.capture.hash)
+      await ingest(caseId, '<html>two</html>', 'https://example.com/2', 'After')
+      const outputPath = join(tempDir, 'limit.html')
+      await generateReport(
+        caseId,
+        {
+          format: 'html',
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        captureLifecycle
+      )
+
+      expect(sheetOf(readFileSync(outputPath, 'utf-8'), 'After')).toContain(
+        `${sentence(1)} This report has not checked the authority's signature on that token; ` +
+          'VERIFY.md step 6d, in an Evidence Package exported from this Case, gives that check.'
+      )
+    })
+
+    // The read itself, over chains an export would refuse or cannot make here.
+    describe('resolveExportTimeLimits', () => {
+      const LIMIT = {
+        stampedAt: '2026-04-05T12:01:00.000Z',
+        tsaName: 'tsa.example.com',
+        stampIndex: 1
+      }
+
+      async function stampedThenPlain() {
+        const { capture: first } = await ingest(caseId, '<html>one</html>')
+        stamp(first.hash)
+        const { capture: plain } = await ingest(caseId, '<html>two</html>')
+        return { first, plain }
+      }
+      const snapshot = () => manifest.readManifestSnapshot(join(tempDir, 'captures', caseId))
+      const pending = (id: string) =>
+        new Map<string, TrustedTimeResult>([[id, { trustedTime: 'pending' }]])
+      const same = (id: string): string => id
+
+      it('gives none for a chain that does not verify', async () => {
+        const { plain } = await stampedThenPlain()
+        const good = snapshot()
+        const resolve = (from: ManifestSnapshot) =>
+          resolveExportTimeLimits([plain], pending(plain.id), from, { chains: [] }, same)
+
+        expect(resolve(good)).toEqual(new Map([[plain.id, LIMIT]]))
+        const jsonl = Buffer.from(
+          good.jsonl.toString('utf-8').replace('12:30:00.000Z', '12:31:00.000Z')
+        )
+        expect(jsonl.equals(good.jsonl)).toBe(false)
+        expect(resolve({ ...good, jsonl })).toEqual(new Map())
+      })
+
+      it('reads the entry by the id it was signed under', async () => {
+        const { plain } = await stampedThenPlain()
+        const renamed = { ...plain, id: 'renamed-by-an-import' }
+        const resolve = (chainIdOf: (id: string) => string) =>
+          resolveExportTimeLimits(
+            [renamed],
+            pending(renamed.id),
+            snapshot(),
+            { chains: [] },
+            chainIdOf
+          )
+
+        expect(resolve(() => plain.id)).toEqual(new Map([[renamed.id, LIMIT]]))
+        expect(resolve(same)).toEqual(new Map())
+      })
+
+      it('gives none for an id that entries of two chains carry', async () => {
+        const { plain } = await stampedThenPlain()
+        const own = snapshot()
+        const resolve = (peerEntries: Record<string, unknown>[]) =>
+          resolveExportTimeLimits(
+            [plain],
+            pending(plain.id),
+            own,
+            {
+              chains: [],
+              verification: {
+                localInstallationId: 'local',
+                entries: new Map([
+                  ['local', own.entries],
+                  ['peer', peerEntries]
+                ])
+              } as unknown as SharedCaseVerifyResult
+            },
+            same
+          )
+
+        expect(resolve([])).toEqual(new Map([[plain.id, LIMIT]]))
+        expect(resolve([{ type: 'capture', index: 0, captureId: plain.id }])).toEqual(new Map())
+      })
+    })
   })
 
   it('claims RFC 3161 trusted time only when the token is in the package', async () => {
@@ -3974,8 +4439,8 @@ describe('export', () => {
         .find(([label]) => label === String(number))
         ?.at(-1)
 
-    async function pinnedImage() {
-      const file = join(tempDir, 'pier.png')
+    async function pinnedImage(name = 'pier.png') {
+      const file = join(tempDir, name)
       writeFileSync(
         file,
         await sharp({
@@ -4194,13 +4659,50 @@ describe('export', () => {
       }
       expect(notesMd).not.toContain('Names the')
       expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
-      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT_FILE)
 
       const withImage = await exported({}, [selected.id, imageId])
       expect(withImage.report).toContain('withheld.png')
       expect(withImage.notesMd).toContain('withheld.png')
       expect(withImage.notesMd).not.toContain('Withheld page')
       expect((await exported({})).notesMd).toContain('Withheld page')
+    })
+
+    // #1192: a file Mention prints the file's name, as a Capture's prints its title.
+    it('keeps back a pin note that mentions a file outside the selection, and says so', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const fileId = await pinnedImage('withheld.png')
+      const toFile = mentionOf(fileId, 'exhibit', 'withheld.png')
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: toFile })
+      const both = JSON.parse(toFile) as { content: unknown[] }
+      both.content.push(...(JSON.parse(mentionOf(other.id)) as typeof both).content)
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: JSON.stringify(both) })
+      createNote({ caseId, captureId: selected.id, title: 'Names the file', bodyDoc: toFile })
+
+      const { notesMd, report } = await exported({}, [selected.id])
+      for (const text of [notesMd, report]) expect(text).not.toContain('withheld.png')
+      expect(notesMd).not.toContain('Names the file')
+      expect(notesMd).toContain('4 notes in the case are not included')
+      expect(noteOfPin(report, 3)).toBe(
+        '(note left out: it mentions a file outside this selection)'
+      )
+      // A Capture is a cause as well, so the text names the Capture.
+      expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+
+      const withFile = await exported({}, [selected.id, fileId])
+      expect(noteOfPin(withFile.report, 3)).toBe('Compare with @withheld.png')
+      expect(noteOfPin(withFile.report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(withFile.notesMd).toContain('Names the file')
+      expect(withFile.notesMd).toContain('Compare with @withheld.png')
+
+      // The export dialog counts by the same rule (#1555): the pin note and the note come in.
+      const counted = (ids: string[]) => getExportPreflight(caseId, ids).contents.noteCount
+      expect(counted([selected.id])).toEqual({ withPins: 2, withoutPins: 1 })
+      expect(counted([selected.id, fileId])).toEqual({ withPins: 4, withoutPins: 2 })
+
+      const whole = await exported({})
+      expect(whole.notesMd).toContain('Names the file')
+      expect(noteOfPin(whole.report, 4)).toContain('withheld.png')
     })
 
     // The read rule of the storage design: a pin whose Note is not there shows its own copy, so the
@@ -5822,9 +6324,9 @@ describe('export', () => {
       expect(notesMd).toContain('3 notes in the case are not included')
     })
 
-    it('reads Capture Mentions to withhold, ignoring other kinds and deleted captures', () => {
-      const selected = new Set(['cap-in', 'cap-also-in'])
-      const inCase = new Set(['cap-in', 'cap-also-in', 'cap-out'])
+    it('reads Capture and file Mentions to withhold, ignoring other kinds and deleted targets', () => {
+      const selected = new Set(['cap-in', 'cap-also-in', 'file-in'])
+      const inCase = new Set(['cap-in', 'cap-also-in', 'cap-out', 'file-in', 'file-out'])
       const note = (bodyDoc?: string): Note => ({
         id: 'n1',
         caseId: 'c1',
@@ -5842,6 +6344,9 @@ describe('export', () => {
       expect(travels(captureMentionDoc('cap-also-in'))).toBe(true)
       expect(travels(captureMentionDoc('cap-out'))).toBe(false)
       expect(travels(captureMentionDoc('cap-deleted'))).toBe(true)
+      expect(travels(captureMentionDoc('file-in', 'File', 'exhibit'))).toBe(true)
+      expect(travels(captureMentionDoc('file-out', 'File', 'exhibit'))).toBe(false)
+      expect(travels(captureMentionDoc('file-deleted', 'File', 'exhibit'))).toBe(true)
       expect(travels(captureMentionDoc('cap-out', 'Tag', 'tag'))).toBe(true)
       expect(
         travels(

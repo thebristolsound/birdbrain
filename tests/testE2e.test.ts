@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { join } from 'path'
 import {
   run
@@ -40,11 +40,13 @@ const drive = ({
 const missing = (command: string) =>
   Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: 'ENOENT' })
 
+const SCREEN = '--server-args=-screen 0 1280x1024x24'
+
 describe('test-e2e on Linux with no display', () => {
   it('runs Playwright under xvfb-run', () => {
     const { code, call, errors } = drive()
     expect(code).toBe(0)
-    expect(call.command).toEqual(['xvfb-run', '--auto-servernum', ...PLAYWRIGHT])
+    expect(call.command).toEqual(['xvfb-run', '--auto-servernum', SCREEN, ...PLAYWRIGHT])
     expect(call.stdio).toBe('inherit')
     expect(errors).toBe('')
   })
@@ -106,6 +108,54 @@ describe('test-e2e with a display, or off Linux', () => {
     })
     expect(code).toBe(1)
     expect(errors).toBe('test:e2e: cannot start /bin/node: spawnSync /bin/node ENOENT')
+  })
+})
+
+describe('test-e2e --virtual', () => {
+  const desktop = { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-1', XDG_SESSION_TYPE: 'wayland' }
+
+  it('runs under xvfb-run on a desktop, and keeps the flag from Playwright', () => {
+    const { code, call } = drive({ argv: ['--virtual', 'e2e/cases.spec.ts'], env: desktop })
+    expect(code).toBe(0)
+    expect(call.command).toEqual([
+      'xvfb-run',
+      '--auto-servernum',
+      SCREEN,
+      ...PLAYWRIGHT,
+      'e2e/cases.spec.ts'
+    ])
+  })
+
+  it('drops the desktop from the environment, so no window opens on it', () => {
+    const { call } = drive({ argv: ['--virtual'], env: desktop })
+    expect(call.env).toEqual({ XDG_SESSION_TYPE: 'x11' })
+    expect(desktop).toMatchObject({ DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-1' })
+  })
+
+  it('says how to go without it when xvfb-run is missing', () => {
+    const { code, errors } = drive({
+      argv: ['--virtual'],
+      env: desktop,
+      result: { status: null, error: missing('xvfb-run') }
+    })
+    expect(code).toBe(1)
+    expect(errors).toContain('xvfb-run is not installed')
+    expect(errors).toContain('leave out --virtual')
+  })
+
+  it.each(['darwin', 'win32'])('fails on %s and starts nothing', (platform) => {
+    const spawn = vi.fn()
+    const errors: string[] = []
+    const code = run(['--virtual'], {
+      env: {},
+      platform,
+      execPath: '/bin/node',
+      spawn,
+      stderr: (text: string) => errors.push(text)
+    })
+    expect(code).toBe(1)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(errors).toEqual(['test:e2e: --virtual works on Linux only, where xvfb-run exists.'])
   })
 })
 

@@ -18,6 +18,7 @@ const OUTCOMES = {
   killed: 'caught',
   timeout: 'caught, the tests timed out',
   'not-run': 'not run for time',
+  'no-report': 'no result, the test run ended without a report',
   skipped: 'skipped, the tests fail before any mutation',
   'no-tests': 'skipped, no unit test imports the file'
 }
@@ -98,16 +99,80 @@ const mutationSection = (mutation) => {
   if (count(results, 'not-run') > 0) {
     lines.push('', 'The time budget ran out before every selected mutant ran.')
   }
+  const lost = count(results, 'no-report')
+  if (lost > 0) {
+    lines.push('', `${lost} test run(s) ended without a report, so those mutants have no result.`)
+  }
   return lines
 }
 
-export const renderMarkdown = ({ commit, base, revert, mutation, e2e }) => {
+// Stands in for the tests when the branch touches none that import the file.
+const PLACEHOLDER = 'TEST_FILES'
+
+// One command per set of tests: each starts Stryker afresh, and it tests a file against only the
+// tests that import it.
+const mutationCommands = (gaps) => {
+  const targets = new Map()
+  for (const { path, ranges, tests } of gaps) {
+    const key = tests.length > 0 ? tests.join(',') : PLACEHOLDER
+    const files = ranges.map(([from, to]) => `${path}:${from}-${to}`)
+    targets.set(key, [...(targets.get(key) ?? []), ...files])
+  }
+  return [...targets].map(
+    ([tests, files]) => `pnpm test:mutation --mutate '${files.join(',')}' --tests ${tests}`
+  )
+}
+
+// First under the title: the counts line below reads like a result whether or not a mutant ran
+// on the file whose tests matter most.
+const gapsSection = (gaps) => {
+  if (!gaps || gaps.length === 0) return []
+  const missed = gaps.filter(({ sites }) => sites > 0)
+  const noSite = gaps.filter(({ sites }) => sites === 0)
+  const lines = ['### Evidence-affecting files not fully probed']
+  if (missed.length > 0) {
+    lines.push(
+      '',
+      'No mutant ran on some changed lines of these `blocking`-tier files, so this report does ' +
+        'not show that a test pins them.',
+      '',
+      '| File | Mutation sites | Probed |',
+      '| --- | --- | --- |',
+      ...missed.map(({ path, sites, probed }) => `| \`${path}\` | ${sites} | ${probed} |`),
+      '',
+      'To test those lines against the tests this branch adds or edits, run:',
+      '',
+      '```bash',
+      ...mutationCommands(missed),
+      '```',
+      '',
+      'Stryker cannot make every edit the probe makes: it does not empty a `return` or delete a ' +
+        'single call. A line with no mutant in its HTML report is still untested, and an expression ' +
+        'of more than ten lines is covered only in part.'
+    )
+    if (missed.some(({ tests }) => tests.length === 0)) {
+      lines.push(
+        '',
+        `Replace \`${PLACEHOLDER}\` with the tests that pin the file: this branch touches none ` +
+          'that import it.'
+      )
+    }
+  }
+  if (noSite.length > 0) {
+    const paths = noSite.map(({ path }) => `\`${path}\``).join(', ')
+    lines.push('', `The probe has no edit for any changed line of: ${paths}.`)
+  }
+  return [...lines, '']
+}
+
+export const renderMarkdown = ({ commit, base, revert, mutation, gaps, e2e }) => {
   const lines = [
     '## Test reliability probe',
     '',
     `Commit \`${commit}\`, merge base \`${base}\`. Advisory: this does not block a merge. ` +
       `[How to read it](${READING_GUIDE}).`,
     '',
+    ...gapsSection(gaps),
     ...revertSection(revert),
     '',
     ...mutationSection(mutation)

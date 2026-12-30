@@ -21,11 +21,12 @@ const render = (
   requiredSchemaVersion: number,
   readerSchemaVersion = MANIFEST_SCHEMA_VERSION,
   appVersion = '1.2.3-beta.4',
-  holdsPassiveCapture = false
+  holdsPassiveCapture = false,
+  holdsCompanionCapture?: boolean
 ): string =>
   buildVerifyRunbook(
     { requiredSchemaVersion, readerSchemaVersion, appVersion },
-    { holdsPassiveCapture }
+    { holdsPassiveCapture, holdsCompanionCapture }
   )
 
 // The runbook wraps prose at any space, so the assertions read it collapsed.
@@ -122,10 +123,10 @@ describe('buildVerifyRunbook', () => {
   // verifyRunbookExecution.test.ts run, is stated directly below it.
   it('states below the receipt block that it fails on a bad receipt or an unread chain', () => {
     expect(belowBlock(render(3), 'receipt=$(mktemp)')).toBe(
-      'The block exits non-zero on any `RECEIPT FAIL` or `RECEIPT NAMES NO MERGE`, in any ' +
-        'chain it reads. It also exits non-zero on `CHAIN UNREADABLE`, for a chain `jq` fails ' +
-        'on, and on `CHAIN MISSING OR EMPTY`, when `manifest.jsonl` is missing or holds no ' +
-        'JSON object.'
+      'The block exits non-zero on any `RECEIPT FAIL`, `CHAIN ANCHOR FAIL`, `STAMP NAMES NO ENTRY` ' +
+        'or `STAMP HAS NO TOKEN`, in any chain it reads. It also exits non-zero on ' +
+        '`CHAIN UNREADABLE`, for a chain `jq` fails on, and on `CHAIN MISSING OR EMPTY`, when ' +
+        '`manifest.jsonl` is missing or holds no JSON object.'
     )
   })
 
@@ -221,6 +222,41 @@ describe('buildVerifyRunbook on a package holding a launched-passive Capture', (
   })
 })
 
+// #2380, the Companion design's D13: as for a launched-passive Capture above.
+describe('buildVerifyRunbook on a package holding a companion Capture', () => {
+  const PARAGRAPH =
+    '**Captures taken through the Companion.** At least one capture entry this package encloses ' +
+    'has `method: "companion"`. The Operator took such a capture in their own browser, through ' +
+    'the Birdbrain Companion and after the page had loaded, so it is operator-witnessed. It holds ' +
+    'no Transaction Record and no Bound TLS Details, its entry records no HTTP status, and the ' +
+    'page was not sent through the Egress. When it has no screenshot, its ' +
+    '`inventory.screenshot.reason` says why: `"failed"` when Birdbrain tried to take one and ' +
+    'stored none, or `"turned-off"` when the setting for screenshots was off.'
+  const without = render(8, 8, '1.0.0', false)
+  const holding = render(8, 8, '1.0.0', false, true)
+
+  it('adds what the method means and nothing else, in Step 5 after the credentials paragraph', () => {
+    const start = holding.indexOf('**Captures taken through the Companion.**')
+    const end = holding.indexOf('\n\n', start)
+    expect(prose(holding.slice(start, end))).toBe(PARAGRAPH)
+    expect(start).toBeGreaterThan(holding.indexOf('**What the Transaction Record holds of'))
+    expect(end).toBeLessThan(holding.indexOf('**Exhibits of other kinds.**'))
+    expect(holding.slice(0, start) + holding.slice(end + 2)).toBe(without)
+  })
+
+  it('prints nothing about it in a package without one', () => {
+    expect(without).not.toMatch(/companion/i)
+    expect(render(8, 8, '1.0.0', false, false)).toBe(without)
+  })
+
+  it('stands after the paragraph on a launched-passive Capture in a package holding both', () => {
+    const both = render(8, 8, '1.0.0', true, true)
+    const passive = both.indexOf('**Captures taken without a click.**')
+    expect(passive).toBeGreaterThan(-1)
+    expect(both.indexOf('**Captures taken through the Companion.**')).toBeGreaterThan(passive)
+  })
+})
+
 // #2599: neither document may say a check proves more than it does.
 describe('what the verification documents say a check proves', () => {
   const runbook = prose(render(3))
@@ -310,6 +346,59 @@ describe('what the verification documents say a check proves', () => {
         "authority from the token as step 6c shows, obtain that authority's own root, check it as " +
         'in step 6a, and run the command again with that root as `-CAfile`. Until the token ' +
         'verifies to a root you checked, the failure stands: a forged token gives the same result.'
+    )
+  })
+
+  // The step 6b words on another authority's token, for the tokens that have no `.tst` file.
+  it('says below the stamp block that a token from another authority fails there too', () => {
+    expect(runbook).toContain(
+      'A token from another authority does not chain to the enclosed root here either: the block ' +
+        'prints `RECEIPT FAIL` or `CHAIN ANCHOR FAIL` for it, even when nobody altered the ' +
+        'package. It prints the same for each token it reads when `tsa-root.pem` is absent.'
+    )
+    expect(runbook).toContain(
+      "obtain that authority's own root, check it as in step 6a, and run the `openssl ts -verify` " +
+        'command of step 6b over `<entryHash>` with that root as `-CAfile`. Until the token ' +
+        'verifies to a root you checked, the failure stands: a forged token gives the same result.'
+    )
+    expect(runbook).toContain(
+      'a chain anchor whose token verifies to a root you checked shows that the entry it names, ' +
+        'and every entry before it in that chain, existed by the time in the token.'
+    )
+  })
+
+  // #798: a chain anchor's token limits the entries after the anchor, as the trust model says.
+  it('says what a chain anchor shows of the entries after it, as step 6d does', () => {
+    expect(runbook).toContain(
+      'it does not show by when the entries after the one it names existed. An entry that ' +
+        'follows the chain anchor itself was signed no earlier than that time (see step 6d).'
+    )
+    expect(runbook).toContain(
+      'A token of either kind also sets a limit the other way: an entry that follows it in the ' +
+        'same chain was signed no earlier than the time in the token (see step 6d).'
+    )
+    expect(runbook).not.toContain('says nothing about the entries after')
+  })
+
+  it('says below the time-limit block that a token from another authority fails there too', () => {
+    expect(runbook).toContain(
+      'A token from another authority does not chain to the enclosed root here either: the block ' +
+        'prints `TIME LIMIT FAIL` for it, even when nobody altered the package. It prints the ' +
+        'same for every token when `tsa-root.pem` is absent.'
+    )
+    expect(runbook).toContain(
+      "obtain that authority's own root, check it as in step 6a, and run the block above again " +
+        'with that root as `-CAfile`. Until the token verifies to a root you checked, the ' +
+        'failure stands: a forged token gives the same result.'
+    )
+  })
+
+  it('says in verify.sh what exit 0 means for a timestamp over a chain entry', () => {
+    expect(prose(VERIFY_SCRIPT.replace(/\n# /g, ' '))).toContain(
+      'exit 0 says nothing of its time. Exit 0 also means that every timestamp over a chain ' +
+        'entry names an earlier entry of its own chain, and that its token verifies to the ' +
+        "enclosed root over that entry's entryHash. Such a token bounds when the chain up to that " +
+        'entry existed, and is no trusted time for a capture.'
     )
   })
 
@@ -445,8 +534,8 @@ describe('what the verification documents say a check proves', () => {
       'The later blocks have no entry to read. Five of them print `CHAIN MISSING OR EMPTY` and ' +
         'exit non-zero on an empty `manifest.jsonl`, which is a failure for every other ' +
         'package: the two in step 5 on exhibits of other kinds and on derived files, the one in ' +
-        'step 6 that reads token imprints, the one on receipt stamps and the one on `merge` ' +
-        'heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
+        'step 6 that reads token imprints, the one on receipt stamps and chain anchors, and the ' +
+        'one on `merge` heads. The block in "Shared Case packages" that looks for chains with no signed entry ' +
         'prints nothing and exits 0.'
     )
     // verify.sh prints the same advice; verifyRunbookExecution.test.ts pins its line.

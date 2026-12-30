@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
+import type { ExifReader } from '@main/services/exifReader/processClient'
+import type { PdfReader } from '@main/services/pdfReader/processClient'
 
 const caseRepo = vi.hoisted(() => ({ getCase: vi.fn() }))
 const exhibits = vi.hoisted(() => ({
@@ -21,11 +23,19 @@ const exhibitCopy = vi.hoisted(() => ({
   suggestedCopyName: vi.fn()
 }))
 const readToolReport = vi.hoisted(() => vi.fn())
+const readStoredPdf = vi.hoisted(() => vi.fn())
+const recordPdfDerivations = vi.hoisted(() => vi.fn())
+const readStoredExif = vi.hoisted(() => vi.fn())
+const readCommittedReport = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/exhibits', () => exhibits)
 vi.mock('@main/services/exhibitCopy', () => exhibitCopy)
 vi.mock('@main/services/staging', () => staging)
+vi.mock('@main/services/pdfReader/storedPdf', () => ({ readStoredPdf }))
+vi.mock('@main/services/pdfReader/derivations', () => ({ recordPdfDerivations }))
+vi.mock('@main/services/exifReader/storedExif', () => ({ readStoredExif }))
+vi.mock('@main/services/toolReportReading', () => ({ readCommittedReport }))
 vi.mock('../../../src/packages/tool-report/index', () => ({ readToolReport }))
 
 const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
@@ -33,7 +43,7 @@ const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
 const caller: IpcCaller = { send: vi.fn() }
 
 describe('exhibitHandlers', () => {
-  function setup() {
+  function setup(pdfReader?: PdfReader, exifReader?: ExifReader) {
     const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
     const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: '' }))
     const enqueueExhibitTimestamp = vi.fn()
@@ -41,7 +51,9 @@ describe('exhibitHandlers', () => {
     const handlers = exhibitHandlers({
       dialog: { showOpenDialog, showSaveDialog },
       rememberRevealOnly,
-      enqueueExhibitTimestamp
+      enqueueExhibitTimestamp,
+      pdfReader,
+      exifReader
     })
     return {
       showOpenDialog,
@@ -87,19 +99,35 @@ describe('exhibitHandlers', () => {
     expect(staging.uploadToStaging).toHaveBeenCalledWith('case-1', ['/tmp/a.pdf'])
   })
 
-  it('validates id lists on staging:commit and staging:discard and forwards enqueueTimestamp', () => {
+  it('validates id lists on staging:commit and staging:discard and forwards enqueueTimestamp', async () => {
     const { enqueueExhibitTimestamp, handlers } = setup()
 
-    expect(() => handlers['staging:commit'](caller, 'case-1', 'not-an-array' as never)).toThrow(
-      IpcFailure
-    )
+    await expect(
+      handlers['staging:commit'](caller, 'case-1', 'not-an-array' as never)
+    ).rejects.toThrow(IpcFailure)
     expect(() => handlers['staging:discard'](caller, 'case-1', [123] as never)).toThrow(IpcFailure)
 
-    staging.commitStagedFiles.mockReturnValueOnce({ committed: [] })
-    handlers['staging:commit'](caller, 'case-1', ['s1'])
+    staging.commitStagedFiles.mockResolvedValueOnce({ outcomes: [] })
+    recordPdfDerivations.mockResolvedValueOnce([])
+    await handlers['staging:commit'](caller, 'case-1', ['s1'])
     expect(staging.commitStagedFiles).toHaveBeenCalledWith('case-1', ['s1'], {
       enqueueTimestamp: enqueueExhibitTimestamp
     })
+  })
+
+  it('records what is read from the PDFs once the commit is done, and answers with that (#1190)', async () => {
+    const pdfReader = { read: vi.fn() }
+    const outcomes = [{ stagingId: 's1', status: 'refused', reason: 'missing' }]
+    const recorded = [{ stagingId: 's1', status: 'committed', derivations: [] }]
+    staging.commitStagedFiles.mockImplementationOnce(async () => {
+      expect(recordPdfDerivations).not.toHaveBeenCalled()
+      return { outcomes }
+    })
+    recordPdfDerivations.mockResolvedValueOnce(recorded)
+
+    const commit = setup(pdfReader).handlers['staging:commit']
+    await expect(commit(caller, 'case-1', ['s1'])).resolves.toEqual({ outcomes: recorded })
+    expect(recordPdfDerivations).toHaveBeenCalledExactlyOnceWith('case-1', outcomes, pdfReader)
   })
 
   it('parses pooled tool report bytes on staging:readToolReport', async () => {
@@ -121,6 +149,31 @@ describe('exhibitHandlers', () => {
       status: 'report',
       report: { kind: 'parsed' }
     })
+  })
+
+  it('parses committed tool report bytes on exhibits:readToolReport (#2299)', async () => {
+    const read = setup().handlers['exhibits:readToolReport']
+
+    await expect(read(caller, 'case-1', 7 as never)).rejects.toMatchObject({
+      code: 'INVALID_EXHIBIT_ID'
+    })
+    expect(readCommittedReport).not.toHaveBeenCalled()
+
+    const refusal = { status: 'refused', reason: 'unverified' }
+    readCommittedReport.mockResolvedValueOnce(refusal)
+    await expect(read(caller, 'case-1', 'ex-1')).resolves.toBe(refusal)
+    expect(readCommittedReport).toHaveBeenCalledExactlyOnceWith('case-1', 'ex-1')
+    expect(readToolReport).not.toHaveBeenCalled()
+
+    const bytes = Buffer.from('{}')
+    readCommittedReport.mockResolvedValueOnce({ status: 'read', bytes })
+    readToolReport.mockReturnValueOnce({ kind: 'parsed' })
+    await expect(read(caller, 'case-1', 'ex-1')).resolves.toEqual({
+      status: 'report',
+      report: { kind: 'parsed' }
+    })
+    expect(readToolReport.mock.calls).toEqual([[bytes]])
+    expect(readToolReport.mock.calls[0][0]).toBe(bytes)
   })
 
   // #1194. The file work itself is tests/main/services/exhibitCopy.test.ts.
@@ -176,5 +229,29 @@ describe('exhibitHandlers', () => {
       expect(showSaveDialog).not.toHaveBeenCalled()
       expect(rememberRevealOnly).not.toHaveBeenCalled()
     })
+  })
+
+  it('reads a PDF through the reader it was given, and fails with none (#1190)', async () => {
+    const pdfReader = { read: vi.fn() }
+    readStoredPdf.mockResolvedValueOnce({ status: 'damaged' })
+    const read = setup(pdfReader).handlers['exhibits:readPdf']
+    await expect(read(caller, 'case-1', 'doc-1')).resolves.toEqual({ status: 'damaged' })
+    expect(readStoredPdf).toHaveBeenCalledExactlyOnceWith('case-1', 'doc-1', pdfReader)
+
+    const without = setup().handlers['exhibits:readPdf']
+    await expect(without(caller, 'case-1', 'doc-1')).rejects.toThrow('No PDF reader')
+  })
+
+  it('reads EXIF data through the reader it was given, and fails with none (#47)', async () => {
+    const exifReader = { read: vi.fn() }
+    for (const status of ['read', 'none', 'unreadable', 'missing']) {
+      readStoredExif.mockResolvedValueOnce({ status })
+      const read = setup(undefined, exifReader).handlers['exhibits:readExif']
+      await expect(read(caller, 'case-1', 'img-1')).resolves.toEqual({ status })
+      expect(readStoredExif).toHaveBeenLastCalledWith('case-1', 'img-1', exifReader)
+    }
+
+    const without = setup().handlers['exhibits:readExif']
+    await expect(without(caller, 'case-1', 'img-1')).rejects.toThrow('No EXIF reader')
   })
 })

@@ -256,12 +256,17 @@ export function DbUtilities() {
       const report = await findOrphans.mutateAsync()
       setOrphanReport(report)
       const total = report.dbOrphans.length + report.fileOrphans.length
+      const unsettled = report.unsettledCases.length
+      const found =
+        total === 0
+          ? 'No orphans found.'
+          : `Found ${report.dbOrphans.length} DB orphan(s) and ${report.fileOrphans.length} file orphan(s).`
       setResult('orphans', {
         message:
-          total === 0
-            ? 'No orphans found.'
-            : `Found ${report.dbOrphans.length} DB orphan(s) and ${report.fileOrphans.length} file orphan(s).`,
-        type: total === 0 ? 'success' : 'error'
+          unsettled === 0
+            ? found
+            : `${found} ${plural(unsettled, 'Case')} ${unsettled === 1 ? 'holds' : 'hold'} files that no record names, and the Manifest does not settle whether a signed entry named them. Those files are not listed.`,
+        type: total === 0 && unsettled === 0 ? 'success' : 'error'
       })
     } catch (err) {
       setResult('orphans', {

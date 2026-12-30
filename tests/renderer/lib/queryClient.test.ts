@@ -8,6 +8,14 @@ import { ContactStoppedError } from '@renderer/lib/vpnWarning'
 import { fakeBridge } from '../fakeBridge'
 
 describe('failureMessage', () => {
+  it('takes the words a caller gives in place of its action', () => {
+    expect(
+      failureMessage({
+        options: { meta: { action: 'queue recapture', failure: 'May be queued.' } }
+      })
+    ).toBe('May be queued.')
+  })
+
   it('uses the action from mutation meta', () => {
     expect(failureMessage({ options: { meta: { action: 'save note' } } })).toBe(
       "Couldn't save note."

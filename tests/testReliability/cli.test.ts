@@ -136,6 +136,7 @@ describe('main', () => {
         git: fakeGit(),
         runner: passingRunner(),
         onSignals: vi.fn(),
+        includeList: () => [{ path: 'src/a.ts', tier: 'blocking', why: 'a rule' }],
         append: (path: string, text: string) => appended.push([path, text]),
         stdout: (line: string) => out.push(line),
         stderr: (line: string) => err.push(line),
@@ -213,6 +214,28 @@ describe('main', () => {
     expect(await main(['--budget', '1'], d)).toBe(0)
     expect(runner.run).toHaveBeenCalledTimes(2)
     expect(out[0]).toContain('0 survived, 0 caught, 1 not run for time')
+  })
+
+  it('names an evidence-affecting file the budget left unprobed, with a command to test it', async () => {
+    let clock = 0
+    const { out, deps: d } = deps({ now: () => (clock += 600) })
+    expect(await main(['--budget', '1', '--no-revert'], d)).toBe(0)
+    expect(out[0]).toContain('| `src/a.ts` | 1 | 0 |')
+    expect(out[0]).toContain("pnpm test:mutation --mutate 'src/a.ts:1-1' --tests tests/a.test.ts")
+  })
+
+  it('has no such section once every site was probed', async () => {
+    const { out, deps: d } = deps()
+    expect(await main(['--no-revert'], d)).toBe(0)
+    expect(out[0]).toContain('1 survived')
+    expect(out[0]).not.toContain('not fully probed')
+  })
+
+  it('stops before any test runs when the include list cannot be read', async () => {
+    const { err, deps: d } = deps({ includeList: undefined })
+    expect(await main([], d)).toBe(2)
+    expect(err[0]).toMatch(/evidence-affecting-paths-assessment\.md/)
+    expect(d.runner.run).not.toHaveBeenCalled()
   })
 
   it('skips the revert probe when told to', async () => {

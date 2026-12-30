@@ -63,7 +63,11 @@ describe('StopSessionDialog (1i)', () => {
     mount()
     openConfirm()
     const dialog = await screen.findByRole('dialog', { name: 'Stop the Capture Session?' })
-    expect(within(dialog).getByText('Launched Google Chrome will close.')).toBeTruthy()
+    expect(
+      within(dialog).getByText(
+        'Launched Google Chrome will close, and the Captures taken are kept.'
+      )
+    ).toBeTruthy()
     await waitFor(() =>
       expect(within(dialog).getByRole('img').getAttribute('aria-label')).toBe(
         'The extension records into the same Capture Session in Ferry Line, so stopping ends ' +

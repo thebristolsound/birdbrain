@@ -11,7 +11,7 @@
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 
 export type VerifyStepNumber = 1 | 2 | 3 | 4 | 5 | 6
-export type VerifySubStep = '4a' | '6a' | '6b' | '6c'
+export type VerifySubStep = '4a' | '6a' | '6b' | '6c' | '6d'
 
 export interface VerifyStep {
   number: VerifyStepNumber
@@ -95,14 +95,16 @@ export function sentenceStart(citation: string): string {
 export const VERIFY_RECIPES = {
   indexCheckFilter: String.raw`.artifacts[] | "\(.sha256)  \(.path)"`,
   canonicalEntryBody: String.raw`jq -cS 'del(.entryHash, .signature)' | tr -d '\n'`,
-  // A content stamp only: an `entry` stamp binds a merge entry, not an Exhibit's
+  // A content stamp only: an `entry` stamp binds a chain entry, not an Exhibit's
   // bytes, and a tsaToken that is not a string is no token at all.
   signedTokenFilter:
     'select(.type == "timestamp" and (.subject // "content") == "content" and (.tsaToken | type) == "string")',
-  // A receipt stamp (#1515): an `entry` stamp binds a merge entry's Entry
-  // Hash. Its token has no enclosed file; the signed line is the only copy.
-  receiptTokenFilter:
-    'select(.type == "timestamp" and .subject == "entry" and (.tsaToken | type) == "string")',
+  // An `entry` stamp binds a chain entry's Entry Hash: a receipt stamp over a
+  // merge (#1515), or a chain anchor over any other entry (#586). Its token has
+  // no enclosed file; the signed line is the only copy. One that carries no
+  // tsaToken is read too, because it claims a time with nothing behind it.
+  entryStampFilter:
+    'select(.type == "timestamp" and .subject == "entry" and ((has("tsaToken") | not) or (.tsaToken | type) == "string"))',
   // A stamp of either subject whose tsaToken is present and not a string (#1725).
   // The entry schema rejects it, null included, so has() and not a null test.
   malformedTokenFilter:

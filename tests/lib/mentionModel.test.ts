@@ -26,7 +26,13 @@ import {
   type MentionSourcesLoaded
 } from '@renderer/components/notes/mention/mentionModel'
 
-const ALL_LOADED: MentionSourcesLoaded = { capture: true, note: true, selector: true, tag: true }
+const ALL_LOADED: MentionSourcesLoaded = {
+  capture: true,
+  exhibit: true,
+  note: true,
+  selector: true,
+  tag: true
+}
 
 /** Every name a bare `{}` inherits — the whole hole `in` left open. */
 const PROTOTYPE_KEYS = [
@@ -86,20 +92,26 @@ function sources(overrides: Partial<MentionSources> = {}): MentionSources {
 }
 
 describe('MENTION_SIGIL', () => {
-  it('splits the four kinds across the two trigger keys', () => {
+  it('splits the five kinds across the two trigger keys', () => {
     // The design source, not the ticket body: @ offers captures and notes,
-    // # offers selectors and tags.
-    expect(MENTION_SIGIL).toEqual({ capture: '@', note: '@', selector: '#', tag: '#' })
+    // # offers selectors and tags. Files joined @ in #1192.
+    expect(MENTION_SIGIL).toEqual({
+      capture: '@',
+      exhibit: '@',
+      note: '@',
+      selector: '#',
+      tag: '#'
+    })
   })
 
   it('labels each popup with the kinds it offers', () => {
-    expect(MENTION_SCOPE_LABEL['@']).toBe('captures · notes')
+    expect(MENTION_SCOPE_LABEL['@']).toBe('captures · notes · files')
     expect(MENTION_SCOPE_LABEL['#']).toBe('selectors · tags')
   })
 })
 
 describe('isMentionTargetType', () => {
-  it.each(['capture', 'note', 'selector', 'tag'])('accepts %s', (value) => {
+  it.each(['capture', 'exhibit', 'note', 'selector', 'tag'])('accepts %s', (value) => {
     expect(isMentionTargetType(value)).toBe(true)
   })
 
@@ -136,7 +148,13 @@ describe('a target type that is an Object.prototype name', () => {
   it.each(POLLUTED)('does not read %p as loaded through the prototype chain', (kind) => {
     // `loaded[kind]` was truthy for all eight, so the loading gate let them
     // through to the switch. The kind is settled before the gate now.
-    const none: MentionSourcesLoaded = { capture: false, note: false, selector: false, tag: false }
+    const none: MentionSourcesLoaded = {
+      capture: false,
+      exhibit: false,
+      note: false,
+      selector: false,
+      tag: false
+    }
     expect(resolveMention(kind, 'x', EMPTY_MENTION_SOURCES, none).status).toBe('missing')
   })
 
@@ -191,7 +209,8 @@ describe('maskMention and mentionPlainText', () => {
 })
 
 describe('mentionColor', () => {
-  it('maps capture, note and selector onto palette tokens', () => {
+  it('maps capture, file, note and selector onto palette tokens', () => {
+    expect(mentionColor('exhibit')).toBe('var(--color-hue-teal-fg)')
     expect(mentionColor('capture')).toBe('var(--color-amber-500)')
     expect(mentionColor('note')).toBe('var(--color-accent)')
     expect(mentionColor('selector')).toBe('var(--color-violet-500)')
@@ -216,6 +235,7 @@ describe('mentionTooltip', () => {
     expect(mentionTooltip('selector', 'nightjar')).toBe('selector · nightjar — click to open')
     expect(mentionTooltip('capture', 'Thread')).toBe('capture · Thread — click to open')
     expect(mentionTooltip('tag', 'suspect')).toBe('tag · suspect — click to open')
+    expect(mentionTooltip('exhibit', 'ledger.pdf')).toBe('file · ledger.pdf — click to open')
   })
 
   it('does not invite a click on a target that is gone', () => {
@@ -227,6 +247,7 @@ describe('mentionRoute', () => {
   it('sends each kind to the screen that shows it', () => {
     expect(mentionRoute('capture')).toBe('/cases/$caseId/captures')
     expect(mentionRoute('note')).toBe('/cases/$caseId/notes')
+    expect(mentionRoute('exhibit')).toBe('/cases/$caseId/data')
     // #400 folded Selectors and Tags into one Signals screen, so both land there.
     expect(mentionRoute('selector')).toBe('/cases/$caseId/signals')
     expect(mentionRoute('tag')).toBe('/cases/$caseId/signals')
@@ -243,6 +264,7 @@ describe('mentionSelection', () => {
   it('names the selection each kind has to hand over', () => {
     expect(mentionSelection('capture')).toBe('capture')
     expect(mentionSelection('note')).toBe('note')
+    expect(mentionSelection('exhibit')).toBe('exhibit')
     expect(mentionSelection('selector')).toBe('signal')
     expect(mentionSelection('tag')).toBe('signal')
   })
@@ -303,7 +325,7 @@ describe('resolveMention', () => {
     expect(resolveMention('selector', 's2', bare, ALL_LOADED).label).toBe('nightjar')
   })
 
-  it.each(['capture', 'note', 'selector', 'tag'] as const)(
+  it.each(['capture', 'exhibit', 'note', 'selector', 'tag'] as const)(
     'reports a deleted %s target as missing',
     (kind) => {
       expect(resolveMention(kind, 'gone', live, ALL_LOADED)).toEqual({
@@ -559,6 +581,14 @@ describe('mentionPeekMeta', () => {
     expect(mentionPeekMeta('selector', 's2', live)).toBe('selector · 0 hits')
     expect(mentionPeekMeta('tag', 't1', live)).toBe('tag · 1 capture')
     expect(mentionPeekMeta('tag', 't2', live)).toBe('tag · 3 captures')
+  })
+
+  it('says what kind of file a file is', () => {
+    const files = sources({
+      files: [{ id: 'file1', name: 'pier.jpg', kind: 'image', citation: '3' }]
+    })
+    expect(mentionPeekMeta('exhibit', 'file1', files)).toBe('file · image')
+    expect(mentionPeekMeta('exhibit', 'gone', files)).toBe('file')
   })
 
   it('names a note by its kind', () => {

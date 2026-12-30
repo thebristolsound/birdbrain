@@ -23,6 +23,12 @@ export interface TrustedTimeResult {
   stampedAt?: string
 }
 
+// The result a token gives when it attests the hash asked about.
+export interface Rfc3161Result extends TrustedTimeResult {
+  trustedTime: 'rfc3161'
+  stampedAt: string
+}
+
 // A manifest entry as a loosely-typed record — the shape both callers already
 // hold (the app's lenient JSON.parse, and verify-core's schema-validated
 // entries). Resolution only sniffs a handful of fields, so a record keeps the
@@ -54,7 +60,7 @@ function bindsContent(entry: EntryRecord): boolean {
  * @param contentHash - The content hash the timestamp should cover.
  * @returns An RFC3161 result if the entry is valid and the token matches the hash, `undefined` otherwise.
  */
-export function stampFor(entry: EntryRecord, contentHash: string): TrustedTimeResult | undefined {
+export function stampFor(entry: EntryRecord, contentHash: string): Rfc3161Result | undefined {
   if (
     entry.type !== 'timestamp' ||
     !bindsContent(entry) ||
@@ -68,7 +74,7 @@ export function stampFor(entry: EntryRecord, contentHash: string): TrustedTimeRe
 
 // The rfc3161 result a base64 token gives for `hash`, or undefined when the
 // token does not parse or its imprint attests another digest.
-function tokenAttesting(tsaToken: string, hash: string): TrustedTimeResult | undefined {
+function tokenAttesting(tsaToken: string, hash: string): Rfc3161Result | undefined {
   try {
     const parsed = parseTimestampToken(Buffer.from(tsaToken, 'base64'))
     if (parsed.messageImprintHex === hash) {
@@ -87,13 +93,11 @@ function tokenAttesting(tsaToken: string, hash: string): TrustedTimeResult | und
 // The receipt rule (#1515, design decision 15), the counterpart of `stampFor`
 // for a Manifest Entry's hash: a `timestamp` with `subject: 'entry'` whose
 // `captureContentHash` names `entryHash` and whose token's imprint equals it.
-// Such a stamp bounds the time by which the receiver held the `merge` entry,
-// and through it every entry the `merge` links, and vouches for no Exhibit's
-// bytes: `stampFor` never accepts one.
-export function receiptStampFor(
-  entry: EntryRecord,
-  entryHash: string
-): TrustedTimeResult | undefined {
+// Over a `merge` such a stamp bounds the time by which the receiver held it,
+// and through it every entry the `merge` links. Over any entry it is a chain
+// anchor (chainAnchors.ts, #586). It vouches for no Exhibit's bytes: `stampFor`
+// never accepts one.
+export function receiptStampFor(entry: EntryRecord, entryHash: string): Rfc3161Result | undefined {
   if (
     entry.type !== 'timestamp' ||
     entry.subject !== 'entry' ||
@@ -114,9 +118,10 @@ export interface MergeReceipt {
   stamp?: TrustedTimeResult & { index: number }
 }
 
-// A receipt stamp that binds nothing, and why: it names a hash no `merge` in
-// the chain has; or it names a `merge` (`mergeIndex`) and carries no token, or
-// a token that does not parse or attests another hash.
+// A receipt stamp that binds no `merge`, and why: it names a hash no `merge` in
+// the chain has, which an anchor over another entry does (chainAnchors.ts); or
+// it names a `merge` (`mergeIndex`) and carries no token, or a token that does
+// not parse or attests another hash.
 export type UnboundReceiptStamp =
   | { index: number; entryHash: string; reason: 'no-merge' }
   | { index: number; entryHash: string; mergeIndex: number; reason: 'no-token' | 'token-mismatch' }

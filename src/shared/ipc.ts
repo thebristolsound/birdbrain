@@ -7,6 +7,7 @@ import type {
   AnnotationShape,
   AnnotationsBundle,
   ArchiveInspectReport,
+  EncryptedArchive,
   CaseWaybackRef,
   WaybackRef,
   BirdbrainSettings,
@@ -21,6 +22,7 @@ import type {
   Case,
   CaseAutoCapturePolicy,
   CaseInventory,
+  ExhibitToolReportResult,
   ExhibitVerification,
   StagingCommitResult,
   StagingDiscardResult,
@@ -103,6 +105,8 @@ import type {
   SpanDetail,
   UnmarkOwnIdentifierParams
 } from '@shared/investigation'
+import type { ExifResult } from '../packages/image-exif/types'
+import type { PdfResult } from '../packages/pdf-document/types'
 
 export const IPC_CHANNELS = {
   // Cases
@@ -114,6 +118,7 @@ export const IPC_CHANNELS = {
   CASES_DELETE_DEMO: 'cases:deleteDemo',
   CASES_EXPORT_ARCHIVE: 'cases:exportArchive',
   CASES_INSPECT_ARCHIVE: 'cases:inspectArchive',
+  CASES_OPEN_ENCRYPTED_ARCHIVE: 'cases:openEncryptedArchive',
   CASES_IMPORT_ARCHIVE: 'cases:importArchive',
   CASES_RECENT_ACTIVITY: 'cases:recentActivity',
   CASES_GET_AUTO_CAPTURE_POLICY: 'cases:getAutoCapturePolicy',
@@ -154,6 +159,7 @@ export const IPC_CHANNELS = {
   RECAPTURE_QUEUE_STATUS: 'recapture:queueStatus',
   RECAPTURE_ENQUEUE_CAPTURES: 'recapture:enqueueCaptures',
   RECAPTURE_LIST_JOBS: 'recapture:listJobs',
+  RECAPTURE_LIST_BATCHES: 'recapture:listBatches',
   RECAPTURE_RESUME: 'recapture:resume',
   RECAPTURE_DISMISS: 'recapture:dismiss',
   RECAPTURE_CANCEL: 'recapture:cancel',
@@ -317,6 +323,12 @@ export const IPC_CHANNELS = {
   EXHIBITS_READ_IMAGE: 'exhibits:readImage',
   // Copies an Exhibit's stored file to a path picked in the save dialog (#1194).
   EXHIBITS_SAVE_COPY: 'exhibits:saveCopy',
+  // Read-only: the text and metadata of a document Exhibit or a pooled PDF (#1190).
+  EXHIBITS_READ_PDF: 'exhibits:readPdf',
+  // Read-only: the camera, date and location in an image Exhibit or a pooled image (#47).
+  EXHIBITS_READ_EXIF: 'exhibits:readExif',
+  // Read-only: a committed attachment read as a tool report (#2299).
+  EXHIBITS_READ_TOOL_REPORT: 'exhibits:readToolReport',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -657,6 +669,29 @@ export type StoredImageRefusal =
 // start as a format the app displays: not that they decode, and not that they match the digest.
 export type StoredImageResult =
   { status: 'read'; dataUrl: string } | { status: 'refused'; refusal: StoredImageRefusal }
+
+export type StoredPdfRefusal =
+  // No Exhibit or pooled file with this id in the Case.
+  | { status: 'not-found' }
+  // No file at the row's path. Null when the row records no path.
+  | { status: 'missing'; path: string | null }
+  // The file no longer has the hash its row records, so it was not parsed.
+  | { status: 'changed' }
+  | { status: 'too-large'; size: number; limit: number }
+  | { status: 'timeout'; seconds: number }
+  // The process reading it ended without an answer.
+  | { status: 'crashed' }
+
+// A stored PDF for the Data screen's PDF tab (#1190): what the reader made of the file, or why it
+// made nothing.
+export type StoredPdfResult = PdfResult | StoredPdfRefusal
+
+// The EXIF reader (#47) gives no answer for the same reasons.
+export type StoredExifRefusal = StoredPdfRefusal
+
+// A stored image's EXIF data for the Data screen's Properties tab (#47): what the reader made of
+// the file, or why it made nothing.
+export type StoredExifResult = ExifResult | StoredExifRefusal
 
 // 'error' covers a pass that threw and one that stopped because every selector it
 // was matching had its pattern or regex flag edited.
@@ -1118,6 +1153,9 @@ export interface OrphanReport {
     missingPaths: string[]
   }>
   fileOrphans: string[]
+  // The Cases, by directory, that hold files no record names and whose chains do not settle whether
+  // a signed entry names them. None of those files is in `fileOrphans`.
+  unsettledCases: string[]
 }
 
 // Notes whose stored plain text or references no longer match their document (#662).
@@ -1277,14 +1315,22 @@ export type BackgroundJobState =
 export type BackgroundJobPhase =
   'loading' | 'scrolling' | 'settling' | 'artifacts' | 'transaction-record' | 'pdf' | 'ingesting'
 
+// Where a `queued` job waits. While a job of its site runs, `ahead` counts that job and the queued
+// ones of the site before it. Otherwise `inLine` is its place, from 1, among all queued jobs in
+// the order the queue looks at them. A job behind a busy site is passed over, so a later one can
+// start first.
+export type BackgroundJobPlace = { site: string; ahead: number } | { inLine: number }
+
 export interface BackgroundJobView {
   jobId: string
   batchId: string
   caseId: string
   url: string
   state: BackgroundJobState
-  // Only while `running`.
+  // While `running`, and the phase reached on a job that `failed` with the kind `timeout`.
   phase?: BackgroundJobPhase
+  // Only on a `queued` job, and only in a `recapture:listJobs` answer for one Batch.
+  place?: BackgroundJobPlace
   attempts: number
   queuedAt: string
   startedAt?: string
@@ -1300,11 +1346,35 @@ export interface BackgroundJobView {
   personaId?: string
 }
 
+// What queued a Batch: pasted addresses, a Recapture of one or more Captures, or Capture link.
+export type BackgroundBatchKind = 'pasted' | 'recapture' | 'link'
+
+// One Batch that has rows, in any state. The counts cover the rows it still has: a dismissed job,
+// or a stored one past its retention, is in none of them.
+export interface BackgroundBatch {
+  batchId: string
+  caseId: string
+  caseName: string
+  kind: BackgroundBatchKind
+  counts: Record<BackgroundJobState, number>
+  // Only while a job of the Batch is `held`: `restore` when a restore in this run of the app brought
+  // one of them back, one that was not held just before it, and `close` when each has waited since
+  // the app last closed.
+  heldSince?: 'close' | 'restore'
+  // The latest end among the rows it still has, once none is queued, held or running. It moves back
+  // when the job that ended last is dismissed.
+  endedAt?: string
+}
+
 export type RecaptureListJobsQuery = { caseId: string } | { batchId: string }
 
 // One job or one Batch. `recapture:dismiss` deletes only the target's `failed`, `skipped` and
-// `cancelled` rows, and `recapture:retry` queues only its `failed` and `cancelled` ones.
+// `cancelled` rows.
 export type RecaptureJobTarget = { jobId: string } | { batchId: string }
+
+// `recapture:retry` queues only the target's `failed` and `cancelled` rows, and with `failedOnly`
+// only the Batch's `failed` ones.
+export type RecaptureRetryTarget = { jobId: string } | { batchId: string; failedOnly?: boolean }
 
 // `cancelled` counts the jobs cancel ended or is ending; `refused` counts the running jobs it named
 // but could not stop, because each one's render had already returned its page or been ended.
@@ -1389,14 +1459,26 @@ export interface IpcInvokeContract {
   // carries. Refuses any case that is not flagged `is_demo`, returning false.
   'cases:deleteDemo': { args: [id: string]; result: boolean }
   // With a passphrase, the file is the same archive encrypted in the age format (ADR-0071). An
-  // empty one is refused with code EMPTY_PASSPHRASE. No screen sends one yet (#418).
+  // empty one is refused with code EMPTY_PASSPHRASE.
   'cases:exportArchive': {
     args: [caseId: string, passphrase?: string]
     result: ArchiveExportResult
   }
-  'cases:inspectArchive': { args: []; result: ArchiveInspectReport | null }
+  // Null when the file picker was cancelled. An encrypted archive is answered as that and nothing
+  // more, and `cases:openEncryptedArchive` then gives its report.
+  'cases:inspectArchive': { args: []; result: ArchiveInspectReport | EncryptedArchive | null }
+  // Refused with a code when the passphrase gives no archive: `passphrase-or-header`, where another
+  // try can help, and `contents`, `unsupported-lock` or `encrypted-again`, where none can. A file
+  // that decrypts to something this build cannot report on rejects with no code, and so does one
+  // that there is too little free memory to decrypt.
+  'cases:openEncryptedArchive': {
+    args: [archivePath: string, passphrase: string]
+    result: ArchiveInspectReport
+  }
+  // The passphrase is for an encrypted archive only. It decrypts the file again, so it is refused
+  // as `cases:openEncryptedArchive` is when the file no longer opens.
   'cases:importArchive': {
-    args: [archivePath: string, overrideTamper: boolean]
+    args: [archivePath: string, overrideTamper: boolean, passphrase?: string]
     result: { newCaseId: string }
   }
   'cases:recentActivity': { args: [limit?: number]; result: RecentActivityEvent[] }
@@ -1464,6 +1546,7 @@ export interface IpcInvokeContract {
     result: EnqueueResult
   }
   'recapture:listJobs': { args: [query: RecaptureListJobsQuery]; result: BackgroundJobView[] }
+  'recapture:listBatches': { args: []; result: BackgroundBatch[] }
   'recapture:resume': {
     args: [payload: { batchId: string }]
     result: { resumed: number; reason?: string }
@@ -1471,7 +1554,7 @@ export interface IpcInvokeContract {
   'recapture:dismiss': { args: [target: RecaptureJobTarget]; result: { dismissed: number } }
   'recapture:cancel': { args: [target: RecaptureJobTarget]; result: RecaptureCancelResult }
   'recapture:retry': {
-    args: [target: RecaptureJobTarget]
+    args: [target: RecaptureRetryTarget]
     result: { retried: number; reason?: string }
   }
 
@@ -1724,6 +1807,12 @@ export interface IpcInvokeContract {
   'exhibits:readImage': { args: [caseId: string, id: string]; result: StoredImageResult }
   // The path written, or null when the dialog was canceled.
   'exhibits:saveCopy': { args: [caseId: string, exhibitId: string]; result: string | null }
+  'exhibits:readPdf': { args: [caseId: string, id: string]; result: StoredPdfResult }
+  'exhibits:readExif': { args: [caseId: string, id: string]; result: StoredExifResult }
+  'exhibits:readToolReport': {
+    args: [caseId: string, exhibitId: string]
+    result: ExhibitToolReportResult
+  }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }
 
@@ -1840,6 +1929,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 // with SHARING_ERROR_CODES (types.ts), which the sharing screens read with
 // their own sharingErrorCode.
 export const IPC_REFUSALS = {
+  'cases:openEncryptedArchive': ['passphrase-or-header'],
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED', 'PERSONA_BROWSER_OPEN'],
   'persona:delete': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'persona:clearKeptSignIn': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],

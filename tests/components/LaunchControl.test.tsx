@@ -428,11 +428,11 @@ describe('the capture control with a notice', () => {
     expect(launch.textContent).toBe('Launch browser. 1 notice: Browser closed: the Egress changed')
     const menu = openMenu()
     expect(within(menu).getByTestId('launch-control-notice').textContent).toBe(
-      'Browser closed: the Egress changedThe Capture Session ended.'
+      'Browser closed: the Egress changedThe Capture Session ended; earlier Captures are kept.'
     )
     // The label is hidden from assistive technology, so the menu's name carries its words.
     expect(menu.getAttribute('aria-label')).toBe(
-      'Capture. Browser closed: the Egress changed. The Capture Session ended.'
+      'Capture. Browser closed: the Egress changed. The Capture Session ended; earlier Captures are kept.'
     )
   })
 

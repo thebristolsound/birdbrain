@@ -7,12 +7,13 @@ import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
 import { invalidateNoteQueries, invalidateNotesOfDeletedCaptures } from '@renderer/lib/api/notes'
 import { followPairing } from '@renderer/lib/api/pairing'
-import { sessionQueryOptions } from '@renderer/lib/api/session'
+import { sessionQueryOptions, takeOpenedHere } from '@renderer/lib/api/session'
 import {
   followLaunchedBrowserPopOut,
   followLaunchedBrowserStatus
 } from '@renderer/lib/api/launchedBrowser'
-import { followWaitingJobs } from '@renderer/lib/api/recapture'
+import { followBatchEnds, followWaitingJobs } from '@renderer/lib/api/recapture'
+import { announceBatchEnd } from '@renderer/components/status/announceBatchEnd'
 import { router } from '@renderer/router'
 import { followDeepLink } from '@renderer/lib/deepLink'
 import type { Capture } from '@shared/types'
@@ -63,6 +64,9 @@ export function useServerStatus() {
       const { sessionActive: wasActive, setSessionActive, setActiveCaseId } = useAppStore.getState()
       setSessionActive(state.sessionActive)
       setActiveCaseId(state.activeCaseId ?? null)
+      // The Case screen's own activation comes back here too. An Operator who has left that Case
+      // by then, for the dashboard or another Case, stays where they went.
+      if (state.activeCaseId && takeOpenedHere(state.activeCaseId)) return
       // A stop still names its Case. Following it would pull an Operator who stopped the
       // Capture Session from the dashboard or Settings into that Case.
       if (wasActive && !state.sessionActive) return
@@ -84,6 +88,7 @@ export function useServerStatus() {
     const unsubPopOut = followLaunchedBrowserPopOut(queryClient)
     const unsubPairing = followPairing(queryClient)
     const unsubWaitingJobs = followWaitingJobs(queryClient)
+    const unsubBatchEnds = followBatchEnds(queryClient, announceBatchEnd)
 
     const unsubCapture = window.birdbrain.onCaptureActivity((event) => {
       useAppStore.getState().addCaptureEvent(event)
@@ -176,6 +181,7 @@ export function useServerStatus() {
       unsubPopOut()
       unsubPairing()
       unsubWaitingJobs()
+      unsubBatchEnds()
       unsubCapture()
       unsubNewCapture()
       unsubExtensionAttach()

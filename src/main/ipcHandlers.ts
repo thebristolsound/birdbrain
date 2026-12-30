@@ -4,6 +4,8 @@ import type { LaunchedBrowserLeftover } from '@shared/types'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import type { MhtmlPartsReader } from '@main/services/mhtmlPartsClient'
+import type { ExifReader } from '@main/services/exifReader/processClient'
+import type { PdfReader } from '@main/services/pdfReader/processClient'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import type { RecaptureService } from '@main/services/recapture'
 import type { UpdaterService } from '@main/services/updater'
@@ -62,6 +64,11 @@ export function registerIpcHandlers(deps: {
   // Hand-off for a freshly committed Exhibit to the trusted-timestamp worker
   // (X26). Optional so tests without a worker can register the handlers.
   enqueueExhibitTimestamp?: (exhibitId: string) => void
+  // Reads a stored PDF in a process of its own (#1190). Optional so tests can register the
+  // handlers without one; with none, that one channel fails.
+  pdfReader?: PdfReader
+  // Reads a stored image's EXIF data in a process of its own (#47). Optional for the same reason.
+  exifReader?: ExifReader
   // Run after a save takes the operator name from blank to set: the signing paths that held
   // work for want of a name (X47) do it now rather than at the next launch. Optional so tests
   // can register the handlers without one.
@@ -125,7 +132,9 @@ export function registerIpcHandlers(deps: {
     exhibitHandlers({
       dialog,
       rememberRevealOnly: revealFiles.rememberRevealOnly,
-      enqueueExhibitTimestamp: deps.enqueueExhibitTimestamp
+      enqueueExhibitTimestamp: deps.enqueueExhibitTimestamp,
+      pdfReader: deps.pdfReader,
+      exifReader: deps.exifReader
     })
   )
   registerHandlers(sharingHandlers({ sharingService }))

@@ -53,6 +53,7 @@ import {
 } from '@main/services/db/tagRepo'
 import {
   getSelectorCoverage,
+  getSelectorMatchCounts,
   createSelector,
   matchSelectorAgainstCaptures,
   matchSelectorsForCapture,
@@ -993,6 +994,28 @@ describe('database', () => {
       const cov = getSelectorCoverage(c.id)
       expect(cov.total).toBe(2)
       expect(cov.matched).toBe(1)
+    })
+
+    it('leaves the given Captures out of the match counts and of matched, not of total', () => {
+      const c = createCase({ name: 'Except Case' })
+      const [kept, left] = ['a', 'b'].map((name) =>
+        insertCapture({
+          caseId: c.id,
+          url: `https://${name}.com`,
+          title: name,
+          hash: `except-${name}`,
+          timestamp: new Date().toISOString()
+        })
+      )
+      const both = createSelector({ caseId: c.id, pattern: 'page' })
+      const one = createSelector({ caseId: c.id, pattern: 'only' })
+      matchSelectorsForCapture(kept.id, c.id, 'a page')
+      matchSelectorsForCapture(left.id, c.id, 'the only page')
+
+      expect(getSelectorMatchCounts(c.id)).toEqual({ [both.id]: 2, [one.id]: 1 })
+      expect(getSelectorMatchCounts(c.id, [left.id])).toEqual({ [both.id]: 1 })
+      expect(getSelectorCoverage(c.id)).toEqual({ matched: 2, total: 2 })
+      expect(getSelectorCoverage(c.id, [left.id])).toEqual({ matched: 1, total: 2 })
     })
 
     it('returns zero coverage for empty case', () => {
@@ -2391,6 +2414,46 @@ describe('database', () => {
       const [result] = searchExtractedData(caseId, 'dup@gmail')
       expect(result.pageCount).toBe(2)
       expect(result.sourceUrls).toEqual(['https://a.com', 'https://b.com'])
+    })
+  })
+
+  describe('extracted data reads that leave Captures out', () => {
+    it('drops their values, counts and source URLs from every read', () => {
+      const { id: caseId } = createCase({ name: 'Except Extraction' })
+      const [kept, left] = ['kept', 'left'].map((name) =>
+        insertCapture({
+          caseId,
+          url: `https://${name}.example`,
+          title: name,
+          hash: `hash-${name}`,
+          timestamp: new Date().toISOString()
+        })
+      )
+      const shared = { category: 'Contact', subcategory: 'Email', value: 'both@x.example' }
+      insertExtractedData(kept.id, caseId, 'https://kept.example', [shared])
+      insertExtractedData(left.id, caseId, 'https://left.example', [
+        shared,
+        { ...shared, value: 'left@x.example' },
+        { ...shared, subcategory: 'Phone', value: '555 0100' },
+        { category: 'Crypto', subcategory: 'Bitcoin', value: 'bc1left' }
+      ])
+      const except = [left.id]
+
+      expect(getExtractedDataCountForCase(caseId)).toBe(5)
+      expect(getExtractedDataCountForCase(caseId, except)).toBe(1)
+      expect(getExtractedCategories(caseId, except)).toEqual([{ category: 'Contact', count: 1 }])
+      expect(getExtractedSubcategories(caseId, 'Contact', except)).toEqual([
+        { subcategory: 'Email', count: 1 }
+      ])
+      const only = { value: shared.value, pageCount: 1, sourceUrls: ['https://kept.example'] }
+      expect(getExtractedItems(caseId, 'Contact', 'Email', except)).toEqual([only])
+      // Three characters and more read the index; fewer fall back to LIKE.
+      for (const query of ['x.example', 'x.']) {
+        expect(searchExtractedData(caseId, query)).toHaveLength(2)
+        expect(searchExtractedData(caseId, query, except)).toEqual([
+          { ...only, category: 'Contact', subcategory: 'Email' }
+        ])
+      }
     })
   })
 

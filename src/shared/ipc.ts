@@ -103,6 +103,7 @@ import type {
   SpanDetail,
   UnmarkOwnIdentifierParams
 } from '@shared/investigation'
+import type { PdfResult } from '../packages/pdf-document/types'
 
 export const IPC_CHANNELS = {
   // Cases
@@ -317,6 +318,8 @@ export const IPC_CHANNELS = {
   EXHIBITS_READ_IMAGE: 'exhibits:readImage',
   // Copies an Exhibit's stored file to a path picked in the save dialog (#1194).
   EXHIBITS_SAVE_COPY: 'exhibits:saveCopy',
+  // Read-only: the text and metadata of a document Exhibit or a pooled PDF (#1190).
+  EXHIBITS_READ_PDF: 'exhibits:readPdf',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -657,6 +660,22 @@ export type StoredImageRefusal =
 // start as a format the app displays: not that they decode, and not that they match the digest.
 export type StoredImageResult =
   { status: 'read'; dataUrl: string } | { status: 'refused'; refusal: StoredImageRefusal }
+
+export type StoredPdfRefusal =
+  // No Exhibit or pooled file with this id in the Case.
+  | { status: 'not-found' }
+  // No file at the row's path. Null when the row records no path.
+  | { status: 'missing'; path: string | null }
+  // The file no longer has the hash its row records, so it was not parsed.
+  | { status: 'changed' }
+  | { status: 'too-large'; size: number; limit: number }
+  | { status: 'timeout'; seconds: number }
+  // The process reading it ended without an answer.
+  | { status: 'crashed' }
+
+// A stored PDF for the Data screen's PDF tab (#1190): what the reader made of the file, or why it
+// made nothing.
+export type StoredPdfResult = PdfResult | StoredPdfRefusal
 
 // 'error' covers a pass that threw and one that stopped because every selector it
 // was matching had its pattern or regex flag edited.
@@ -1724,6 +1743,7 @@ export interface IpcInvokeContract {
   'exhibits:readImage': { args: [caseId: string, id: string]; result: StoredImageResult }
   // The path written, or null when the dialog was canceled.
   'exhibits:saveCopy': { args: [caseId: string, exhibitId: string]; result: string | null }
+  'exhibits:readPdf': { args: [caseId: string, id: string]; result: StoredPdfResult }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }
 

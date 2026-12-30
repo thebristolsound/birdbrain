@@ -216,16 +216,20 @@ export function matchSelectorAgainstCaptures(
   run()
 }
 
-export function getSelectorMatchCounts(caseId: string): Record<string, number> {
+/** `exceptCaptureIds`: Captures whose matches are left out of the counts. */
+export function getSelectorMatchCounts(
+  caseId: string,
+  exceptCaptureIds: readonly string[] = []
+): Record<string, number> {
   const rows = getDb()
     .prepare(
       `SELECT sm.selector_id, COUNT(*) as count
        FROM selector_matches sm
        JOIN selectors s ON sm.selector_id = s.id
-       WHERE s.case_id = ?
+       WHERE s.case_id = ? AND sm.capture_id NOT IN (SELECT value FROM json_each(?))
        GROUP BY sm.selector_id`
     )
-    .all(caseId) as Array<{ selector_id: string; count: number }>
+    .all(caseId, JSON.stringify(exceptCaptureIds)) as Array<{ selector_id: string; count: number }>
 
   const result: Record<string, number> = {}
   for (const row of rows) {
@@ -281,7 +285,11 @@ export function getSelectorCaptureMatrix(caseId: string, limit: number): Record<
   return matrix
 }
 
-export function getSelectorCoverage(caseId: string): { matched: number; total: number } {
+/** `exceptCaptureIds`: Captures left out of `matched`; `total` still counts them. */
+export function getSelectorCoverage(
+  caseId: string,
+  exceptCaptureIds: readonly string[] = []
+): { matched: number; total: number } {
   // Inlined capture count: repos never import each other (was captureRepo.getCaptureCount)
   const totalRow = getDb()
     .prepare('SELECT COUNT(*) as count FROM captures WHERE case_id = ?')
@@ -293,9 +301,9 @@ export function getSelectorCoverage(caseId: string): { matched: number; total: n
       `SELECT COUNT(DISTINCT sm.capture_id) as matched
        FROM selector_matches sm
        JOIN captures c ON sm.capture_id = c.id
-       WHERE c.case_id = ?`
+       WHERE c.case_id = ? AND sm.capture_id NOT IN (SELECT value FROM json_each(?))`
     )
-    .get(caseId) as { matched: number } | undefined
+    .get(caseId, JSON.stringify(exceptCaptureIds)) as { matched: number } | undefined
   return { matched: row?.matched ?? 0, total }
 }
 

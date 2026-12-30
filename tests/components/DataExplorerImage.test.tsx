@@ -117,10 +117,10 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
 
   it('offers a Capture and a document Exhibit no picture', async () => {
     renderExplorer()
-    for (const id of ['cap-a', 'doc-a']) {
-      await selectRow(id)
-      expect(tabNames()).toEqual(['Properties'])
-    }
+    await selectRow('cap-a')
+    expect(tabNames()).toEqual(['Properties'])
+    await selectRow('doc-a')
+    expect(tabNames()).toEqual(['PDF', 'Properties'])
   })
 
   it('leads the strip of an image Exhibit, and of a pooled image, with its picture', async () => {
@@ -144,7 +144,7 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
     expect(readImage).toHaveBeenLastCalledWith('case1', 'staged-img')
 
     await selectRow('staged-1')
-    expect(tabNames()).toEqual(['Properties'])
+    expect(tabNames()).toEqual(['PDF', 'Properties'])
   })
 
   // Only an image the Case holds as an Exhibit takes annotations (#2552): a pooled image is not

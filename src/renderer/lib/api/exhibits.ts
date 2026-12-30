@@ -34,6 +34,16 @@ export const storedImageQueryOptions = (caseId: string, id: string) =>
     gcTime: 0
   })
 
+// A stored PDF's text and metadata (#1190), kept no longer than the image above and for the same
+// reasons.
+export const storedPdfQueryOptions = (caseId: string, id: string) =>
+  queryOptions({
+    queryKey: queryKeys.storedPdf(caseId, id),
+    queryFn: () => birdbrain.exhibits.readPdf(caseId, id),
+    staleTime: 0,
+    gcTime: 0
+  })
+
 // A refusal is a whole sentence, which can name Verify; any other failure is the disk's reason.
 function copyFailure(err: unknown): string {
   if (!(err instanceof Error)) return "Couldn't save a copy."

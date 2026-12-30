@@ -9,6 +9,8 @@ import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
 import { readCaseRevision } from '@main/services/caseRevision'
 import { READ_ONLY, failure, json } from '../results'
+import { withheldIn, withoutTitle } from '../withheld'
+import { noteReader } from '../withheldNotes'
 
 export function registerCaseTools(server: McpServer): void {
   server.registerTool(
@@ -28,20 +30,22 @@ export function registerCaseTools(server: McpServer): void {
     {
       description:
         'One Case with the counts its overview shows: Captures, Notes, Tags in use, ' +
-        'extracted data items and selector coverage.',
+        'extracted data items and selector coverage. The last two leave out Captures withheld ' +
+        'from analysis.',
       inputSchema: z.object({ caseId: z.string() }),
       annotations: READ_ONLY
     },
     ({ caseId }) => {
       const found = caseRepo.getCase(caseId)
       if (!found) return failure(`No Case with id ${caseId}`)
+      const withheld = [...withheldIn(caseId)]
       return json({
         ...found,
         captureCount: captureRepo.getCaptureCountsByCase()[caseId] ?? 0,
         noteCount: noteRepo.getNoteCount(caseId),
         tagsInUse: Object.keys(tagRepo.getTagUsageCountsForCase(caseId)).length,
-        extractedDataCount: extractedDataRepo.getExtractedDataCountForCase(caseId),
-        selectorCoverage: selectorRepo.getSelectorCoverage(caseId)
+        extractedDataCount: extractedDataRepo.getExtractedDataCountForCase(caseId, withheld),
+        selectorCoverage: selectorRepo.getSelectorCoverage(caseId, withheld)
       })
     }
   )
@@ -52,11 +56,28 @@ export function registerCaseTools(server: McpServer): void {
       description:
         'The most recent Captures and Note edits across the Cases that are not archived, ' +
         'newest first. A Capture carries selectorMatchCount, the number of Selectors that ' +
-        'matched it.',
+        'matched it, unless it is withheld from analysis.',
       inputSchema: z.object({ limit: z.number().int().min(1).max(200).default(50) }),
       annotations: READ_ONLY
     },
-    ({ limit }) => json(activityRepo.listRecentActivity(limit))
+    ({ limit }) => {
+      const events = activityRepo.listRecentActivity(limit)
+      const readers = new Map(
+        [...new Set(events.map((event) => event.caseId))].map((id) => [id, noteReader(id)])
+      )
+      return json(
+        events.map((event) => {
+          const read = readers.get(event.caseId)!
+          if (event.kind === 'note') {
+            return { ...event, title: read.name(event.noteId) || event.title }
+          }
+          // The count is drawn from the page's text. JSON leaves out a key with no value.
+          return read.withheld.has(event.captureId)
+            ? withoutTitle({ ...event, selectorMatchCount: undefined }, true)
+            : event
+        })
+      )
+    }
   )
 
   server.registerTool(

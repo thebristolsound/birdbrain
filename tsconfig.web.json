@@ -16,7 +16,9 @@
     // src/shared/types.ts imports the tool report package's types (#2419). Its production
     // files only: the package's tests stay out, as they do in tsconfig.node.json.
     "src/packages/tool-report/index.ts",
-    "src/packages/tool-report/lib/**/*"
+    "src/packages/tool-report/lib/**/*",
+    // src/shared/ipc.ts imports the PDF package's types (#1190), and nothing else of it.
+    "src/packages/pdf-document/types.ts"
   ],
   "exclude": ["src/shared/verify"]
 }

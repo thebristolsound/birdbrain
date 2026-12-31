@@ -34,6 +34,8 @@ const sendMessageMock = vi.fn()
 // Always expanded: most of this file is about the bar. The icon before it has its own tests below.
 const EXPANDED = { connected: true, activeCaseId: 'case-1', selectionBar: 'expanded' }
 let stateResponse: unknown = EXPANDED
+// Tells the page that something in the extension's storage changed.
+let storageChanged: (changes: Record<string, unknown>, area: string) => void
 let stateRejects = false
 let actionResponse: unknown = { ok: true, detail: 'Selector created', captured: false }
 const actionRequests: Array<{ action: string; text: string; rawText: string }> = []
@@ -149,6 +151,9 @@ beforeAll(async () => {
     runtime: {
       onMessage: { addListener: (fn: Listener) => listeners.push(fn) },
       sendMessage: sendMessageMock
+    },
+    storage: {
+      onChanged: { addListener: (fn: typeof storageChanged) => (storageChanged = fn) }
     }
   })
   if (typeof globalThis.requestAnimationFrame === 'undefined') {
@@ -340,6 +345,48 @@ describe('the icon before the bar (#2954)', () => {
     expect((barRoot()!.activeElement as HTMLElement).dataset.action).toBe('cancel')
   })
 
+  it('takes a held Enter as one press', async () => {
+    await raiseIcon()
+    const keydown = (repeat: boolean): boolean =>
+      barButtons()[0].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', repeat, cancelable: true })
+      )
+    // False means canceled, and Chromium then sends no click.
+    expect(keydown(false)).toBe(true)
+    expect(keydown(true)).toBe(false)
+  })
+
+  it('stays open when a click elsewhere leaves the selection alone', async () => {
+    await raiseIcon()
+    await pressButton('open', 1)
+    await mouseUp()
+    expect(actions()).toEqual(BUTTONS)
+
+    document.querySelector('p')!.textContent = 'Another passage.'
+    await raiseIcon()
+  })
+
+  it.each([
+    ['the icon', false],
+    ['the opened bar', true]
+  ])('takes %s away when the choice changes in the options page', async (_what, open) => {
+    await raiseIcon()
+    if (open) await pressButton('open', 1)
+    storageChanged({ somethingElse: {} }, 'local')
+    storageChanged({ birdbrainSelectionBar: {} }, 'sync')
+    expect(bar()).not.toBeNull()
+    storageChanged({ birdbrainSelectionBar: { newValue: 'off' } }, 'local')
+    expect(bar()).toBeNull()
+  })
+
+  it('does not come back after a capture when the choice changed during it', async () => {
+    await raiseIcon()
+    dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+    storageChanged({ birdbrainSelectionBar: { newValue: 'off' } }, 'local')
+    dispatch({ type: 'RELEASE_CAPTURE_UI' })
+    expect(bar()).toBeNull()
+  })
+
   it('closes on Escape, and when a mouseup leaves no usable selection', async () => {
     await raiseIcon()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -378,7 +425,7 @@ describe('text in an editor (#2954)', () => {
   function setEditor(): void {
     setPageHtml('<main><p>Page text here.</p><div id="editor">Draft <b>reply</b> text</div></main>')
     for (const element of document.querySelectorAll('#editor, #editor *')) {
-      Object.defineProperty(element, 'isContentEditable', { value: true })
+      Object.defineProperty(element, 'isContentEditable', { value: true, configurable: true })
     }
   }
   const textOf = (selector: string): Node => document.querySelector(selector)!.firstChild!
@@ -390,6 +437,15 @@ describe('text in an editor (#2954)', () => {
     expect(bar()).not.toBeNull()
 
     window.getSelection()!.selectAllChildren(document.querySelector('b')!)
+    await mouseUp()
+    expect(bar()).toBeNull()
+  })
+
+  it('shows nothing for a part of the editor that cannot be edited, such as a mention', async () => {
+    setEditor()
+    const mention = document.querySelector('b')!
+    Object.defineProperty(mention, 'isContentEditable', { value: false, configurable: true })
+    window.getSelection()!.selectAllChildren(mention)
     await mouseUp()
     expect(bar()).toBeNull()
   })

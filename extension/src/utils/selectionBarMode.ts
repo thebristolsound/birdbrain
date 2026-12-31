@@ -21,6 +21,13 @@ export async function readSelectionBarMode(): Promise<SelectionBarMode> {
   }
 }
 
+/** Calls back in this page or worker when the choice changes in any other. */
+export function onSelectionBarModeChanged(changed: () => void): void {
+  chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area === 'local' && STORAGE_KEY in changes) changed()
+  })
+}
+
 export async function storeSelectionBarMode(mode: SelectionBarMode): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEY]: mode })
 }

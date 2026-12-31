@@ -153,7 +153,8 @@ beforeAll(async () => {
       },
       removeAll: (done: () => void) => {
         items.clear()
-        done()
+        // Answers later, as Chrome does, so that two builds at once would each create the items.
+        setTimeout(done)
       },
       onClicked: { addListener: (fn: typeof clickMenu) => (clickMenu = fn) }
     },
@@ -184,18 +185,19 @@ describe('what the worker tells a page to show', () => {
     })
   })
 
-  it('asks again once a copy that named no Case may be out of date', async () => {
+  it('follows a Case activated or closed, and an app closed, since its last check', async () => {
     await appSays(NO_CASE)
     vi.mocked(getStatus).mockResolvedValue(CASE_A)
     expect(await send({ type: 'GET_STATE' })).toMatchObject({ activeCaseId: 'case-a' })
+    vi.mocked(getStatus).mockResolvedValue(NO_CASE)
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ activeCaseId: null })
+
+    await appSays(CASE_A)
+    vi.mocked(getStatus).mockRejectedValue(new TypeError('Failed to fetch'))
+    expect(await send({ type: 'GET_STATE' })).toMatchObject({ connected: false })
   })
 
-  it('does not ask while its copy names a Case, or while the bar is off', async () => {
-    await appSays(CASE_A)
-    vi.mocked(getStatus).mockClear()
-    await send({ type: 'GET_STATE' })
-    expect(getStatus).not.toHaveBeenCalled()
-
+  it('does not ask the app while the bar is off', async () => {
     await appSays(NO_CASE)
     await choose('off')
     vi.mocked(getStatus).mockClear()
@@ -269,6 +271,11 @@ describe('Tag and Quote from the right-click menu', () => {
       expect.objectContaining({ caseId: 'case-a', url: TAB.url })
     )
     expect(createNoteOnUrl).not.toHaveBeenCalled()
+    expect(tabMessages[0]).toEqual({
+      type: 'SHOW_CAPTURE_TOAST',
+      status: 'capturing',
+      message: 'Tagging page...'
+    })
     expect(toasts()[0]).toEqual(['capturing', 'Tagging page...'])
     expect(toasts().at(-1)![0]).toBe('success')
   })
@@ -308,13 +315,14 @@ describe('Tag and Quote from the right-click menu', () => {
   it.each([
     ['too short', 'ab'],
     ['too long', 'a'.repeat(161)],
+    ['only punctuation', '...'],
     ['missing', undefined]
   ])('attaches nothing when the text is %s, and says what it takes', async (_why, text) => {
     await clickMenu({ menuItemId: TAG, selectionText: text }, TAB)
     await clickMenu({ menuItemId: QUOTE, selectionText: text }, TAB)
     expect(applyTagToUrl).not.toHaveBeenCalled()
     expect(createNoteOnUrl).not.toHaveBeenCalled()
-    const refusal = ['error', 'Nothing attached: select 3 to 160 characters of text.']
+    const refusal = ['error', 'Nothing attached: select 3 to 160 characters, not only punctuation.']
     expect(toasts()).toEqual([refusal, refusal])
   })
 

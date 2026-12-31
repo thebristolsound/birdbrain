@@ -27,7 +27,7 @@ import {
   selectionQuoteText,
   type SelectionKind
 } from '@shared/selectionKind'
-import { DEFAULT_SELECTION_BAR_MODE } from './utils/selectionBarMode'
+import { DEFAULT_SELECTION_BAR_MODE, onSelectionBarModeChanged } from './utils/selectionBarMode'
 import type {
   SelectionActionKind,
   SelectionActionRequest,
@@ -461,6 +461,10 @@ function render(): void {
         press(button.dataset.action as BarButton)
         if (hadFocus) shadow.querySelector('button')?.focus({ preventScroll: true })
       })
+      // A held Enter would go on to press each button that takes the focus after this one.
+      button.addEventListener('keydown', (event) => {
+        if (event.repeat) event.preventDefault()
+      })
     })
   }
 }
@@ -500,9 +504,17 @@ function isBusy(): boolean {
   return state.phase === 'busy'
 }
 
-/** Text in an editor is being written, not investigated (#2954). A text field reports no range. */
+/**
+ * Text in an editor is being written, not investigated (#2954), and so is a part of it that cannot
+ * be edited, such as a mention. A text field reports no range.
+ */
 function isInEditor({ startContainer, endContainer }: Range): boolean {
-  return editingHost(startContainer) !== null || editingHost(endContainer) !== null
+  return [startContainer, endContainer].some((node) => {
+    for (let at: Node | null = node; at; at = parentOf(at)) {
+      if (isHtml(at) && at.isContentEditable) return true
+    }
+    return false
+  })
 }
 
 async function showFromSelection(): Promise<void> {
@@ -553,8 +565,10 @@ async function showFromSelection(): Promise<void> {
 
   const { x, y, belowY } = barPosition(settled.getRangeAt(0).getBoundingClientRect())
   clearHideTimeout()
+  // A click elsewhere that leaves the selection alone does not close a bar that was opened for it.
+  const opened = isOffer(state) && state.phase !== 'icon' && state.text === text
   state = {
-    phase: barState.selectionBar === 'expanded' ? 'ready' : 'icon',
+    phase: opened || barState.selectionBar === 'expanded' ? 'ready' : 'icon',
     text,
     rawText,
     x,
@@ -1023,6 +1037,10 @@ export function initSelectionBar(): void {
   // page's own handlers changes nothing the page can observe.
   document.addEventListener('mouseup', onMouseUp, true)
   document.addEventListener('keydown', onKeyDown, true)
+  // What shows now was shown under the old choice. The next selection follows the new one.
+  onSelectionBarModeChanged(() => {
+    if (isOffer(state)) hide()
+  })
   registerCaptureUiTeardown(teardownForCapture)
   // The restore half of the round trip (#386): once the background says no
   // capture on the tab is collecting frames, put back what was stripped —

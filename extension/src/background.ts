@@ -967,7 +967,8 @@ async function selectionAsLaidOut(
 }
 
 // Tag and Quote from the right-click menu, while the page shows no bar (#2954). They do what the
-// bar's buttons do, for the same passages, and answer in a toast.
+// bar's buttons do, with the bar's limits on the text, and answer in a toast. Text in a frame counts
+// as the page's, as it does for the Selector item.
 async function attachFromMenu(
   action: Exclude<SelectionActionKind, 'selector'>,
   info: chrome.contextMenus.OnClickData,
@@ -979,7 +980,7 @@ async function attachFromMenu(
     sendCaptureOutcomeToast(tabId, {
       type: 'UPDATE_CAPTURE_TOAST',
       status: 'error',
-      message: `Nothing attached: select ${SELECTION_MIN_LENGTH} to ${SELECTION_MAX_LENGTH} characters of text.`
+      message: `Nothing attached: select ${SELECTION_MIN_LENGTH} to ${SELECTION_MAX_LENGTH} characters, not only punctuation.`
     })
     return
   }
@@ -1906,10 +1907,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'GET_STATE') {
     void readSelectionBarMode().then(async (selectionBar) => {
-      // The copy kept here is empty in a worker that has just started, and up to 30 s behind the
-      // app. The page shows nothing without an active Case, so a copy that names none is not
-      // taken at its word.
-      if (selectionBar !== 'off' && !(connected && activeCaseId)) await statusAtClick()
+      // The page shows something only while a Case is active, and the copy kept here is empty in a
+      // worker that has just started and up to 30 s behind the app.
+      if (selectionBar !== 'off') await statusAtClick()
       sendResponse({
         connected,
         sessionActive,

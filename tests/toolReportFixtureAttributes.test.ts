@@ -7,7 +7,11 @@ import { dirname, join } from 'node:path'
 const REPO = join(__dirname, '..')
 const DIR = 'src/packages/tool-report/tests/fixtures'
 const CSV = ['maigret-0.6.7.csv', 'sherlock-0.16.2.csv', 'sherlock-0.16.2-print-all.csv']
-const JSON_FILES = ['maigret-0.6.7-ndjson.json', 'maigret-0.6.7-simple.json']
+const JSON_FILES = [
+  'maigret-0.6.7-ndjson.json',
+  'maigret-0.6.7-similar-ndjson.json',
+  'maigret-0.6.7-simple.json'
+]
 const FIXTURES = [...CSV, ...JSON_FILES].map((name) => `${DIR}/${name}`)
 
 // The two rules in .gitattributes that keep a checkout from changing the fixture bytes.
@@ -70,8 +74,8 @@ describe('the tool report fixture attributes', () => {
     expect(rules).toContain(JSON_RULE)
   })
 
-  it('reports text as unset for all five fixtures in this checkout', () => {
-    expect(FIXTURES.length).toBe(5)
+  it('reports text as unset for all six fixtures in this checkout', () => {
+    expect(FIXTURES.length).toBe(6)
     expect(notUnset(REPO)).toEqual([])
   })
 

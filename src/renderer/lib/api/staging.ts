@@ -7,7 +7,7 @@ import type {
   StagingToolReportResult
 } from '@shared/types'
 import { NO_OPERATOR_NAME } from '@shared/constants'
-import { derivationNotice } from '@renderer/lib/derivationNotice'
+import { commitNotice } from '@renderer/lib/commitNotice'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { birdbrain } from '@renderer/lib/birdbrain'
@@ -61,7 +61,7 @@ export function useStagingMutations(caseId: string) {
     mutationFn: (stagingIds) => birdbrain.staging.commit(caseId, stagingIds),
     onSuccess: ({ outcomes }) => {
       const inventory = queryClient.getQueryData<CaseInventory>(queryKeys.exhibitInventory(caseId))
-      const unrecorded = derivationNotice(
+      const notice = commitNotice(
         outcomes,
         // A refetch while the files were read already lists them under their Exhibit ids.
         ({ stagingId, exhibitId }) =>
@@ -75,16 +75,23 @@ export function useStagingMutations(caseId: string) {
             queryKey: queryKeys.stagingToolReport(caseId, outcome.stagingId)
           })
         }
+        // An Exhibit opened while its file was still being recorded shows the preview.
+        if (outcome.status === 'committed' && outcome.toolReport) {
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.exhibitToolReport(caseId, outcome.exhibitId)
+          })
+        }
       }
       // The refusal names something the operator can act on, so it is said (X47).
       if (outcomes.some((o) => o.status === 'refused' && o.reason === 'operator_name_required')) {
         notify.warn(NO_OPERATOR_NAME)
       }
-      if (unrecorded?.failed) {
-        const { title, description } = unrecorded
+      if (!notice) return
+      const { level, title, description } = notice
+      if (level === 'warn') {
         notify.warn(title, { description, code: 'exhibits.derivation_failed' })
-      } else if (unrecorded) {
-        notify.info(unrecorded.title, { description: unrecorded.description, wrap: true })
+      } else {
+        notify[level](title, { description, wrap: true })
       }
     },
     meta: { action: 'commit pooled files' }

@@ -39,6 +39,9 @@ const SEEN_LIMIT = 200
 // launch already shows as a card in the start dialog, with Report this on it. A cookie import that
 // fails to fill a browser profile logs the same code: the Personas section says so while it is
 // open, and a failure after the operator leaves the section is only in the log.
+// The notice of a commit already says that a file was not checked for a tool report. When the
+// operator asked for the check, Properties or the Tool report tab says so, and an answer that comes
+// after they left the file is only in the log.
 const LOG_ONLY: ReadonlySet<LogCode> = new Set<LogCode>([
   'app.window_unresponsive',
   'app.window_call_stack',
@@ -50,6 +53,7 @@ const LOG_ONLY: ReadonlySet<LogCode> = new Set<LogCode>([
   'staging.upload_failed',
   'exhibits.renumber_unconfirmed_id',
   'exhibits.thumbnail_unconfirmed_id',
+  'exhibits.report_unchecked',
   'backgroundRenderer.job_failed',
   'backgroundRenderer.job_phase_failed',
   'backgroundRenderer.job_view_failed',

@@ -57,7 +57,7 @@ export const sherlockCsv: Adapter = {
       for (const [column, value] of Object.entries(mapped)) {
         if (isBlank(value)) return invalidRecord(line, `the "${column}" cell is blank`)
       }
-      records.push({ site: name, address: urlUser, identifier: username, line })
+      records.push({ site: name, address: urlUser, identifier: username, similar: null, line })
       if (records.length > MAX_RECORDS) return recordLimit()
     }
     return records

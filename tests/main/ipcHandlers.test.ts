@@ -304,7 +304,12 @@ import { buildSyntheticToken } from '../helpers/timestampFixtures'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import type { Persona, PersonaImportResult } from '@shared/types'
-import type { ExhibitToolReportResult, StagingFile, StagingToolReportResult } from '@shared/types'
+import type {
+  ExhibitToolReportResult,
+  StagingCommitResult,
+  StagingFile,
+  StagingToolReportResult
+} from '@shared/types'
 import {
   commitStagedFiles,
   uploadToStaging,
@@ -1311,9 +1316,9 @@ describe('ipcHandlers — tool report of a pooled file', () => {
         ok: true,
         adapter: { id: 'maigret-ndjson', version: 1, tool: 'Maigret', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: false, line: 1 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: false, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: false, line: 3 }
         ]
       }
     })
@@ -1334,9 +1339,9 @@ describe('ipcHandlers — tool report of a pooled file', () => {
         ok: true,
         adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: null, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: null, line: 3 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: null, line: 4 }
         ]
       }
     })
@@ -1518,11 +1523,12 @@ describe('ipcHandlers — tool report of a committed file', () => {
         ok: true,
         adapter: { id: 'maigret-ndjson', version: 1, tool: 'Maigret', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: false, line: 1 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: false, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: false, line: 3 }
         ]
-      }
+      },
+      recording: 'possible'
     })
     expect(await readReport(sherlock)).toEqual({
       status: 'report',
@@ -1530,11 +1536,12 @@ describe('ipcHandlers — tool report of a committed file', () => {
         ok: true,
         adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
         records: [
-          { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
-          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
-          { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+          { site: 'ExampleForum', address: FORUM, identifier, similar: null, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: null, line: 3 },
+          { site: 'ExampleCode', address: CODE, identifier, similar: null, line: 4 }
         ]
-      }
+      },
+      recording: 'possible'
     })
   })
 
@@ -1552,6 +1559,23 @@ describe('ipcHandlers — tool report of a committed file', () => {
 
     expect(state()).toEqual(before)
     expect(toolReport.encode).not.toHaveBeenCalled()
+  })
+
+  it('records the list of a pooled report in its commit, and of a committed one when asked', async () => {
+    const source = join(userDataPath, 'report.json')
+    copyFileSync(join(FIXTURES, 'maigret-0.6.7-ndjson.json'), source)
+    const [row] = await uploadToStaging(caseId, [source])
+    const { outcomes } = expectOk<StagingCommitResult>(
+      await invoke(IPC_CHANNELS.STAGING_COMMIT, caseId, [row.id])
+    )
+    const recorded = { status: 'recorded', adapter: { id: 'maigret-ndjson' }, recordCount: 3 }
+    expect(outcomes).toMatchObject([{ status: 'committed', toolReport: recorded }])
+
+    const earlier = await commit('earlier.json', 'maigret-0.6.7-ndjson.json')
+    expect(
+      expectOk(await invoke(IPC_CHANNELS.EXHIBITS_RECORD_TOOL_REPORT, caseId, earlier))
+    ).toEqual(expect.objectContaining({ status: 'recorded', recordCount: 3 }))
+    expect(await readReport(earlier)).toMatchObject({ status: 'recorded' })
   })
 
   it('refuses changed bytes before anything is parsed', async () => {

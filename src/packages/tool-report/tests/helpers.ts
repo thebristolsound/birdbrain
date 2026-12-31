@@ -34,15 +34,27 @@ const PHOTOS = 'https://photos.example/u/fixture_handle_01'
 const identifier = 'fixture_handle_01'
 
 export const MAIGRET_RECORDS: ToolReportRecord[] = [
-  { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
-  { site: 'ExampleCode', address: CODE, identifier, line: 2 },
-  { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+  { site: 'ExampleForum', address: FORUM, identifier, similar: false, line: 1 },
+  { site: 'ExampleCode', address: CODE, identifier, similar: false, line: 2 },
+  { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: false, line: 3 }
+]
+
+// The two lines of the report of a site and of a search for similar names.
+export const SIMILAR_RECORDS: ToolReportRecord[] = [
+  { site: 'ExampleForum', address: FORUM, identifier, similar: false, line: 1 },
+  {
+    site: 'ExampleSearch',
+    address: 'https://search.example/people?q=fixture_handle_01',
+    identifier,
+    similar: true,
+    line: 2
+  }
 ]
 
 export const SHERLOCK_RECORDS: ToolReportRecord[] = [
-  { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
-  { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
-  { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+  { site: 'ExampleForum', address: FORUM, identifier, similar: null, line: 2 },
+  { site: 'ExamplePhotos', address: PHOTOS, identifier, similar: null, line: 3 },
+  { site: 'ExampleCode', address: CODE, identifier, similar: null, line: 4 }
 ]
 
 // The whole result of a refused reading. `toEqual` against it fails when the result also
@@ -99,5 +111,6 @@ export const sherlockRecord = (name: string, line: number): ToolReportRecord => 
   site: name,
   address: `https://${name.toLowerCase()}.example/u/fixture_handle_01`,
   identifier: 'fixture_handle_01',
+  similar: null,
   line
 })

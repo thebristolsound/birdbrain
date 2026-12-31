@@ -28,6 +28,7 @@ import type {
   StagingDiscardResult,
   StagingFile,
   StagingToolReportResult,
+  ToolReportRecording,
   DiagnosticsSnapshot,
   UndrawnCapture,
   UnreconciledDeletionReport,
@@ -341,6 +342,8 @@ export const IPC_CHANNELS = {
   EXHIBITS_READ_EXIF: 'exhibits:readExif',
   // Read-only: a committed attachment read as a tool report (#2299).
   EXHIBITS_READ_TOOL_REPORT: 'exhibits:readToolReport',
+  // Reads it again in main, and stores and signs the list. The file's own bytes decide.
+  EXHIBITS_RECORD_TOOL_REPORT: 'exhibits:recordToolReport',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -1856,6 +1859,10 @@ export interface IpcInvokeContract {
   'exhibits:readToolReport': {
     args: [caseId: string, exhibitId: string]
     result: ExhibitToolReportResult
+  }
+  'exhibits:recordToolReport': {
+    args: [caseId: string, exhibitId: string]
+    result: ToolReportRecording
   }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }

@@ -17,8 +17,9 @@ import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 const notifyWarn = vi.hoisted(() => vi.fn())
 const notifyError = vi.hoisted(() => vi.fn())
 const notifyInfo = vi.hoisted(() => vi.fn())
+const notifySuccess = vi.hoisted(() => vi.fn())
 vi.mock('@renderer/lib/notify', () => ({
-  notify: { error: notifyError, warn: notifyWarn, success: vi.fn(), info: notifyInfo }
+  notify: { error: notifyError, warn: notifyWarn, success: notifySuccess, info: notifyInfo }
 }))
 
 afterEach(() => {
@@ -26,6 +27,7 @@ afterEach(() => {
   notifyWarn.mockReset()
   notifyError.mockReset()
   notifyInfo.mockReset()
+  notifySuccess.mockReset()
 })
 
 function setup(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
@@ -323,6 +325,184 @@ describe('what a commit says of an image whose EXIF data was not recorded', () =
           'a.jpg: The reader did not finish in time and was stopped. The files are committed.'
       }
     ])
+  })
+})
+
+// Frame 11 of the drawing accepted on #2299, with the two titles of the rulings there.
+describe('what a commit says of tool reports', () => {
+  const MAIGRET = {
+    id: 'maigret-ndjson',
+    version: 1,
+    tool: 'Maigret',
+    identifierKind: 'handle'
+  } as const
+  const READ = {
+    recorded: (recordCount: number) => ({ status: 'recorded', adapter: MAIGRET, recordCount }),
+    unread: (kind: string) => ({ status: 'unread', refusal: { kind, message: 'main', line: 3 } }),
+    unchecked: { status: 'unchecked', reason: 'changed' },
+    unnamed: { status: 'unrecorded', reason: 'operator_name_required' }
+  }
+  const committed = (id: string, extra: object = {}) => ({
+    stagingId: id,
+    status: 'committed',
+    exhibitId: `exhibit-${id}`,
+    exhibitNumber: 1,
+    ...extra
+  })
+  const file = (id: string, toolReport: object) => committed(id, { toolReport })
+
+  // Every notice of the commit, with its kind.
+  async function commit(outcomes: { stagingId: string }[]) {
+    fakeBridge({ staging: { commit: vi.fn(async () => ({ outcomes })) } })
+    const client = new QueryClient()
+    const rows = outcomes.map(({ stagingId }) => ({ id: stagingId, name: `${stagingId}.json` }))
+    client.setQueryData(queryKeys.exhibitInventory('case1'), { caseId: 'case1', rows })
+    const { result, invalidate } = setup(client)
+    result.current.commit.mutate(outcomes.map(({ stagingId }) => stagingId))
+    await waitFor(() => expect(result.current.commit.isSuccess).toBe(true))
+    const said = Object.entries({ warn: notifyWarn, info: notifyInfo, success: notifySuccess })
+    return {
+      invalidate,
+      notices: said.flatMap(([kind, notify]) =>
+        notify.mock.calls.map(([title, { description }]) => [kind, title, description])
+      )
+    }
+  }
+
+  it.each<[string, object, string, string, string]>([
+    [
+      'recorded',
+      READ.recorded(1412),
+      'success',
+      'Committed a.json',
+      'The Maigret adapter maigret-ndjson.v1 read 1,412 records from it.'
+    ],
+    [
+      'recorded with one record',
+      READ.recorded(1),
+      'success',
+      'Committed a.json',
+      'The Maigret adapter maigret-ndjson.v1 read 1 record from it.'
+    ],
+    [
+      'not recorded for want of an Operator name',
+      READ.unnamed,
+      'warn',
+      'Committed a.json',
+      'Recognized as a tool report, not recorded: set an Operator name in Settings.'
+    ],
+    [
+      'damaged',
+      READ.unread('invalid-record'),
+      'warn',
+      'Committed a.json',
+      'Recognized as a tool report, not recorded: ' +
+        'the adapter that claims this file could not read line 3.'
+    ],
+    [
+      'not checked',
+      READ.unchecked,
+      'info',
+      'File committed; automatic report reading could not be checked',
+      'a.json'
+    ],
+    [
+      'too large',
+      READ.unread('size-limit'),
+      'info',
+      'File committed; too large for automatic report reading',
+      'a.json'
+    ]
+  ])('says one file is %s', async (_name, reading, kind, title, description) => {
+    expect((await commit([file('a', reading)])).notices).toEqual([[kind, title, description]])
+  })
+
+  it.each(['unknown-format', 'empty-file'])('says nothing of a file read as %s', async (kind) => {
+    expect((await commit([file('a', READ.unread(kind)), committed('b')])).notices).toEqual([])
+  })
+
+  it('counts a batch in one notice', async () => {
+    const files = [
+      file('a', READ.recorded(412)),
+      file('b', READ.recorded(57)),
+      file('c', READ.unread('size-limit')),
+      file('d', READ.unread('unknown-format')),
+      committed('e'),
+      { stagingId: 'f', status: 'refused', reason: 'not_found' }
+    ]
+    expect((await commit(files)).notices).toEqual([
+      [
+        'info',
+        'Committed 5 files',
+        '2 read as tool reports, with 412 and 57 records. ' +
+          '1 too large for automatic report reading. 2 not read as tool reports.'
+      ]
+    ])
+  })
+
+  it('is a success when every report of a batch was recorded', async () => {
+    const reports = [1, 2, 3, 4].map((count) => file(`r${count}`, READ.recorded(count)))
+    expect((await commit(reports)).notices).toEqual([
+      ['success', 'Committed 4 files', '4 read as tool reports, with 10 records in all.']
+    ])
+  })
+
+  it('names the files of a batch that were not recorded, under each reason', async () => {
+    const files = [
+      file('a', READ.unnamed),
+      file('b', READ.unnamed),
+      file('c', READ.unchecked),
+      file('d', READ.recorded(1))
+    ]
+    expect((await commit(files)).notices).toEqual([
+      [
+        'warn',
+        'Committed 4 files',
+        '1 read as a tool report, with 1 record. ' +
+          '1 could not be checked for automatic report reading. ' +
+          'a.json, b.json: recognized as a tool report, not recorded: ' +
+          'set an Operator name in Settings.'
+      ]
+    ])
+  })
+
+  it('follows what the notice says of a PDF or an image, which it leaves as it is', async () => {
+    const pdf = committed('a', {
+      derivations: [{ derivation: 'text', status: 'not-recorded', reason: 'no-text' }]
+    })
+    const image = committed('b', {
+      derivations: [{ derivation: 'exif', status: 'not-recorded', reason: 'crashed' }]
+    })
+    const said = 'The text of a.json was not recorded'
+    const why = 'No text was read, as from a scan. The PDF is committed.'
+    const counted = '1 read as a tool report, with 7 records. 1 not read as a tool report.'
+    expect((await commit([pdf, file('c', READ.recorded(7))])).notices).toEqual([
+      ['info', said, `${why} ${counted}`]
+    ])
+    notifyInfo.mockReset()
+    expect((await commit([image, file('c', READ.recorded(7))])).notices).toEqual([
+      [
+        'warn',
+        'The EXIF data of b.json was not recorded',
+        `The reader stopped before it was done. The image is committed. ${counted}`
+      ]
+    ])
+  })
+
+  it('warns of a report not recorded beside a PDF that has no text', async () => {
+    const pdf = committed('a', {
+      derivations: [{ derivation: 'text', status: 'not-recorded', reason: 'no-text' }]
+    })
+    const [[kind, title]] = (await commit([pdf, file('c', READ.unnamed)])).notices
+    expect([kind, title]).toEqual(['warn', 'The text of a.json was not recorded'])
+  })
+
+  it('reads the tab of each file it looked at again', async () => {
+    const { invalidate } = await commit([file('a', READ.recorded(1)), committed('b')])
+    const readings = invalidate.mock.calls
+      .map(([filters]) => filters?.queryKey)
+      .filter((key) => key?.[1] === 'toolReport')
+    expect(readings).toEqual([queryKeys.exhibitToolReport('case1', 'exhibit-a')])
   })
 })
 

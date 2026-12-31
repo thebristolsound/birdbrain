@@ -1,12 +1,14 @@
 import { createHash } from 'crypto'
 import { readFileSync } from 'fs'
-import { open, rm } from 'fs/promises'
+import { lstat, open, readFile, rm } from 'fs/promises'
 import { basename, dirname, join } from 'path'
 import { ManifestEntrySchema, type DerivationParameters } from '@shared/schemas'
 import type { DerivationOutcome, DerivationRefusal } from '@shared/types'
+import { caseIdResolver, rowDescriber } from '@main/services/captureLifecycle'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
-import { hasDerivation, insertDerivedFile } from '@main/services/db/derivedFileRepo'
+import { hasDerivation, insertDerivedFile, isRecordedPath } from '@main/services/db/derivedFileRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
+import { logUnrecovered, restoreDerivedFiles } from '@main/services/derivedFileRecovery'
 import { getInstallationId } from '@main/services/installationId'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
@@ -14,15 +16,19 @@ import {
   readCaseChains,
   readManifestSnapshot,
   withManifestEntry,
-  withManifestSlot
+  withManifestSlot,
+  type CaseChains
 } from '@main/services/manifest'
 import { trimmedOperatorName } from '@main/services/operatorName'
+import { signedFileLookup } from '@main/services/signedFiles'
 import { resolveToolVersion } from '@main/services/toolVersion'
+import { inCasePath } from '../../packages/evidence-package-layout/index'
 
-// The one recorder of a derivation at commit (#1190): it stores what was computed from an Exhibit
-// this installation committed as a Derived File, and signs a `derivation` entry for it. The caller
-// computes the bytes. "Committing the file anchors its records" in
-// docs/specs/2026-11-28-osint-tool-adapter-design.md lists what a recorder has to hold.
+// The one recorder of a derivation, at a commit or when the Operator asks (#1190, #2299): it stores
+// what was computed from an Exhibit as a Derived File, and signs a `derivation` entry for it. The
+// Exhibit is one this installation committed or, when the caller allows it, one that a Case Archive
+// brought into this Case. The caller computes the bytes. "Committing the file anchors its records"
+// in docs/specs/2026-11-28-osint-tool-adapter-design.md lists what a recorder has to hold.
 
 export interface DerivedOutput {
   /** The Derivation's name, as the signed entry gives it. */
@@ -37,41 +43,79 @@ export interface DerivedOutput {
   parameters: DerivationParameters
 }
 
-/** What the signed `exhibit` entry of an Exhibit says of its file. */
+/** What the signed `exhibit` entry of an Exhibit says of it. */
 export interface SignedExhibit {
+  /** The id a `derivation` entry names the Exhibit by, which an import can have renamed here. */
+  signedId: string
+  /** The installation that signed the entry. */
+  signerId: string
   contentHash: string
+  sizeBytes: number
   /** Relative to the storage root. */
   path: string
 }
 
+/** Which Exhibits may be the parent of a new entry. */
+export interface ParentScope {
+  /**
+   * Accept one that a Case Archive brought into this Case, too: its entry is on this Case's own
+   * chain, before the `import` entry that names who signed it.
+   */
+  imported?: boolean
+}
+
+// Who signed a line of this Case's own chain: the installation the next `import` entry took the
+// chain from, or this one when none follows.
+function signerAt(chains: CaseChains, index: number): string {
+  const imported = chains.own.imports.find((entry) => entry.index > index)
+  return imported?.sourceInstallationId ?? getInstallationId()
+}
+
 /**
- * The verified `exhibit` entry this installation signed for each of these Exhibits, by id. One that
- * has none is left out: the Case's Manifest does not verify, or the Exhibit is another member's or
- * came with an archive. Nothing here is taken from the database row but the place to look. The
- * chain is verified once, which takes longer the more entries it holds.
+ * The verified `exhibit` entry on this Case's own chain for each of these Exhibits, by id: one this
+ * installation signed or, when `scope` accepts those, one that came with a Case Archive, whoever
+ * signed it. An Exhibit without such an entry is left out, as is another member's, and so are all
+ * of them when the chain does not verify. Nothing here is taken from the database row but the place
+ * to look. The chain is verified once, which takes longer the more entries it holds.
  */
 export function signedExhibits(
   caseId: string,
   exhibitIds: string[],
-  store: CaptureStore = defaultCaptureStore
+  store: CaptureStore = defaultCaptureStore,
+  scope: ParentScope = {},
+  chains: CaseChains = readCaseChains(store.caseDir(caseId))
 ): Map<string, SignedExhibit> {
   const signed = new Map<string, SignedExhibit>()
-  const { entries, chain } = readCaseChains(store.caseDir(caseId)).own
+  const { entries, chain } = chains.own
   if (!chain.valid) return signed
+  const describes = rowDescriber(store.caseDir(caseId), chains.own)
+  const confirmed = caseIdResolver(store.caseDir(caseId), chains)
   for (const exhibitId of exhibitIds) {
     const row = getExhibit(exhibitId)
     if (!row || row.authorInstallationId !== null || row.manifestSeq === null) continue
     const parsed = ManifestEntrySchema.safeParse(entries[row.manifestSeq])
     if (!parsed.success || parsed.data.type !== 'exhibit') continue
     const entry = parsed.data
-    if (
-      entry.exhibitId !== exhibitId ||
-      entry.caseId !== caseId ||
-      entry.operatorId !== getInstallationId()
-    ) {
-      continue
-    }
-    signed.set(exhibitId, { contentHash: entry.contentHash, path: entry.path })
+    const own =
+      entry.exhibitId === exhibitId &&
+      entry.caseId === caseId &&
+      entry.operatorId === getInstallationId()
+    const signerId = signerAt(chains, row.manifestSeq)
+    const imported = (): boolean =>
+      scope.imported === true &&
+      row.caseId === caseId &&
+      entry.operatorId === signerId &&
+      describes({ caseId: entry.caseId, rowId: entry.exhibitId }, row) &&
+      confirmed(row) === entry.exhibitId
+    if (!own && !imported()) continue
+    signed.set(exhibitId, {
+      signedId: entry.exhibitId,
+      signerId: own ? getInstallationId() : signerId,
+      contentHash: entry.contentHash,
+      sizeBytes: entry.sizeBytes,
+      // The entry of an imported file keeps the source Case's id at the front.
+      path: own ? entry.path : join(caseId, ...inCasePath(entry.path).split('/'))
+    })
   }
   return signed
 }
@@ -95,6 +139,14 @@ async function syncDirectory(path: string): Promise<void> {
   }
 }
 
+// Whether what a stopped recording left at the output's path is the whole output. Throws for
+// anything there that is not a plain file, which no recording leaves.
+async function isWholeLeftover(path: string, bytes: Buffer): Promise<boolean> {
+  const found = await lstat(path)
+  if (!found.isFile()) throw new Error('The name of the Derived File is not that of a file')
+  return found.size === bytes.length && (await readFile(path)).equals(bytes)
+}
+
 interface Recording {
   caseId: string
   exhibitId: string
@@ -114,22 +166,49 @@ async function recordOne(recording: Recording, output: DerivedOutput): Promise<D
   })
   const caseDir = store.caseDir(caseId)
   const outputPath = join(dirname(exhibit.path), fileName)
-  // An entry can stand without its row, as a crash between the two leaves it.
+  const inCase = inCasePath(outputPath)
+  if (hasDerivation(exhibitId, derivation)) return refuse('already-recorded')
   const isSigned = (names: (entry: Record<string, unknown>) => boolean): boolean =>
     readManifestSnapshot(caseDir).entries.some((e) => e.type === 'derivation' && names(e))
-  if (
-    hasDerivation(exhibitId, derivation) ||
-    isSigned((e) => e.parentExhibitId === exhibitId && e.derivation === derivation)
-  ) {
-    return refuse('already-recorded')
+  // An entry can stand without its row, as a crash between the two leaves it. It is a reading that
+  // was recorded, so nothing is signed again: its row is put back when its file is still the one
+  // it names.
+  if (isSigned((e) => e.parentExhibitId === exhibit.signedId && e.derivation === derivation)) {
+    const row = getExhibit(exhibitId)
+    const { restored, lost } = row
+      ? restoreDerivedFiles(caseId, [row], store)
+      : { restored: [], lost: [] }
+    for (const { exhibitId } of lost) logUnrecovered('warn', exhibitId)
+    return restored.includes(inCase)
+      ? { derivation, status: 'recorded' }
+      : refuse('already-recorded')
   }
 
   const target = store.resolveAbsolute(outputPath)
-  // Fails when the name is taken, so what is removed below is only ever this call's own file.
-  const handle = await open(target, 'wx')
+  const taken = await lstat(target).then(
+    () => true,
+    (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return false
+      throw err
+    }
+  )
+  // A recording that stopped before its entry leaves a file that nothing names, and it is used
+  // again. Any other file of this name stays, and so does one when no verified chain settles it.
+  if (
+    isSigned((e) => inCasePath(String(e.outputPath)) === inCase) ||
+    isRecordedPath(outputPath) ||
+    (taken && signedFileLookup(caseDir, caseId)(inCase) !== 'unsigned')
+  ) {
+    throw new Error('Another file of the Case has the name of the Derived File')
+  }
+  const whole = taken && (await isWholeLeftover(target, bytes))
+  if (taken && !whole) await rm(target)
+  // `wx` fails when the name is taken, so what is removed below is only ever this output. Windows
+  // flushes a file only through a handle that may write to it.
+  const handle = await open(target, whole ? 'r+' : 'wx')
   try {
     try {
-      await handle.writeFile(bytes)
+      if (!whole) await handle.writeFile(bytes)
       await handle.sync()
     } finally {
       await handle.close()
@@ -151,7 +230,7 @@ async function recordOne(recording: Recording, output: DerivedOutput): Promise<D
       {
         type: 'derivation',
         caseId,
-        parentExhibitId: exhibitId,
+        parentExhibitId: exhibit.signedId,
         parentContentHash: exhibit.contentHash,
         derivation,
         derivationToolVersion: toolVersion,
@@ -197,11 +276,15 @@ export interface DerivedFrom {
  * verified entry, nothing is stored or signed for that Exhibit. The chain is verified once for all
  * of them. Never rejects. An output that fails says so, leaves no file and no entry, and does not
  * stop the ones after it.
+ *
+ * An output that an earlier call signed is not signed again. When only its database row was lost,
+ * the row is put back and the output answers `recorded`.
  */
 export async function recordDerivations(
   caseId: string,
   parents: DerivedFrom[],
-  store: CaptureStore = defaultCaptureStore
+  store: CaptureStore = defaultCaptureStore,
+  scope: ParentScope = {}
 ): Promise<DerivationOutcome[][]> {
   const refuse = ({ outputs }: DerivedFrom, reason: DerivationRefusal): DerivationOutcome[] =>
     outputs.map(({ derivation }) => ({ derivation, status: 'not-recorded', reason }))
@@ -215,7 +298,8 @@ export async function recordDerivations(
       const signed = signedExhibits(
         caseId,
         parents.map(({ exhibitId }) => exhibitId),
-        store
+        store,
+        scope
       )
       const answers: DerivationOutcome[][] = []
       for (const from of parents) {

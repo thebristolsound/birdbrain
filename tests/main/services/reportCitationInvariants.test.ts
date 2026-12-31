@@ -833,6 +833,51 @@ describe('report citation invariants', () => {
     expect(report).not.toMatch(/Exhibit 0\b/)
   })
 
+  it('follows an Exhibit Number with no count of the exhibits in the package', async () => {
+    // Exhibit Numbers are permanent, so beside a count they read as impossible positions.
+    await ingest('<html>one</html>', 'https://example.com/one', 'One')
+    const { capture } = await ingest('<html>two</html>', 'https://example.com/two', 'Two')
+    const uploads = join(tempDir, 'uploads')
+    mkdirSync(uploads, { recursive: true })
+    const paths = ['three.pdf', 'four.pdf'].map((name) => join(uploads, name))
+    for (const path of paths) writeFileSync(path, Buffer.from(`%PDF-1.7\n% ${path}\n%%EOF\n`))
+    const staged = await uploadToStaging(caseId, paths)
+    await commitStagedFiles(
+      caseId,
+      staged.map((row) => row.id)
+    )
+    const { id: fourth } = getDb()
+      .prepare('SELECT id FROM exhibits WHERE case_id = ? AND exhibit_number = 4')
+      .get(caseId) as { id: string }
+
+    const outputPath = join(tempDir, 'later-exhibits.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: FULL,
+        exportClass: 'evidence',
+        outputPath,
+        captureIds: [capture.id, fourth]
+      },
+      captureLifecycle
+    )
+    const report = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
+    const headings = [...report.matchAll(/<div class="exhibit-head">([\s\S]*?)<\/div>/g)].map(
+      ([, heading]) =>
+        heading
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .replace(/\d{4}-\d\d-\d\dT[\d:]+Z$/, '<time>')
+    )
+
+    expect(headings).toEqual([
+      'Exhibit 2 Matches the recorded hash · Local clock — no RFC 3161 token · recorded <time>',
+      'Exhibit 4 Matches the recorded hash · Local clock only · recorded <time>'
+    ])
+  })
+
   it('detects a dangling citation when one is introduced', async () => {
     // Guards the guard: if the matcher stopped recognising artefact citations,
     // every scenario above would pass vacuously and this suite would be theatre.

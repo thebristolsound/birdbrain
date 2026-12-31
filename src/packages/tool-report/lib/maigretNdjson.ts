@@ -1,8 +1,18 @@
 import { MAX_RECORDS, invalidRecord, recordLimit } from './limits'
+import { repeatedMember } from './repeatedMember'
 import { CR, LF, decodeUtf8, isBlank } from './text'
 import type { Adapter, ToolReportRecord } from './types'
 
 const MAPPED_FIELDS = ['sitename', 'username', 'url_user'] as const
+// Every member of a line this adapter reads.
+const READ = new Set([
+  ...MAPPED_FIELDS,
+  'is_similar',
+  'status',
+  'status.status',
+  'site',
+  'site.type'
+])
 
 type JsonObject = Record<string, unknown>
 
@@ -45,11 +55,21 @@ function lineDefect(text: string | null, parsed: unknown): string | null {
       return `"${field}" is not a string with at least one visible character`
     }
   }
-  const { status } = parsed
+  // True for a site Maigret searches for similar names. Every version that writes this report states
+  // it on every line, so its absence is no word on the page.
+  if (!Object.hasOwn(parsed, 'is_similar')) return 'the line has no "is_similar" field'
+  if (typeof parsed.is_similar !== 'boolean') return '"is_similar" is not true or false'
+  const { status, site } = parsed
   if (!isObject(status)) return '"status" is not an object'
   if (!Object.hasOwn(status, 'status')) return 'the line has no "status.status" field'
   if (status.status !== 'Claimed') return '"status.status" is not "Claimed"'
-  return null
+  // Written only for an identifier of another type, such as a Google account number, which the
+  // stored list would call a handle.
+  if (isObject(site) && Object.hasOwn(site, 'type') && site.type !== 'username') {
+    return '"site.type" is not "username"'
+  }
+  const repeated = repeatedMember(text, READ)
+  return repeated === null ? null : `the line states "${repeated}" more than once`
 }
 
 export const maigretNdjson: Adapter = {
@@ -66,7 +86,8 @@ export const maigretNdjson: Adapter = {
       const defect = lineDefect(text, parsed)
       if (defect !== null) return invalidRecord(line, defect)
       const { sitename, username, url_user: urlUser } = parsed as Record<string, string>
-      records.push({ site: sitename, address: urlUser, identifier: username, line })
+      const similar = (parsed as JsonObject).is_similar === true
+      records.push({ site: sitename, address: urlUser, identifier: username, similar, line })
       if (records.length > MAX_RECORDS) return recordLimit()
     }
     return line === 0 ? null : records

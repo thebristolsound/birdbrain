@@ -1123,7 +1123,7 @@ describe('staging pool', () => {
           derivedFiles: unknown[]
         }>
       }
-      expect(evidence.schemaVersion).toBe(2)
+      expect(evidence.schemaVersion).toBe(3)
       expect(evidence.exhibits).toHaveLength(1)
       expect(evidence.exhibits[0]).toMatchObject({
         id: exhibitId,

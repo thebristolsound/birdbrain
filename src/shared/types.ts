@@ -1497,7 +1497,8 @@ export const LOG_CODES = [
   'staging.upload_failed',
   // A Staging Pool commit (#1148) whose manifest append or row insert threw:
   // the entry was rolled back and the file returned to the pool, so this line
-  // is the only record that the operator's commit did not land.
+  // is the only record that the operator's commit did not land. As a renderer
+  // warning, a commit refused because the pooled file changed, is missing or left the pool.
   'staging.commit_failed',
   // A pooled file that could not be unlinked on discard; the row is kept so
   // the bytes stay declared.

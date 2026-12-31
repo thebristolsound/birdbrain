@@ -7,7 +7,7 @@ import type {
   StagingToolReportResult
 } from '@shared/types'
 import { NO_OPERATOR_NAME } from '@shared/constants'
-import { commitNotice } from '@renderer/lib/commitNotice'
+import { commitNotice, refusalNotice } from '@renderer/lib/commitNotice'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { birdbrain } from '@renderer/lib/birdbrain'
@@ -61,12 +61,11 @@ export function useStagingMutations(caseId: string) {
     mutationFn: (stagingIds) => birdbrain.staging.commit(caseId, stagingIds),
     onSuccess: ({ outcomes }) => {
       const inventory = queryClient.getQueryData<CaseInventory>(queryKeys.exhibitInventory(caseId))
-      const notice = commitNotice(
-        outcomes,
-        // A refetch while the files were read already lists them under their Exhibit ids.
-        ({ stagingId, exhibitId }) =>
-          inventory?.rows.find(({ id }) => id === stagingId || id === exhibitId)?.name
-      )
+      // A refetch while the files were read already lists them under their Exhibit ids.
+      const nameOf = ({ stagingId, exhibitId }: { stagingId: string; exhibitId?: string }) =>
+        inventory?.rows.find(({ id }) => id === stagingId || id === exhibitId)?.name
+      const notice = commitNotice(outcomes, nameOf)
+      const refusal = refusalNotice(outcomes, nameOf)
       invalidateInventory()
       queryClient.invalidateQueries({ queryKey: queryKeys.manifestSnapshot(caseId) })
       for (const outcome of outcomes) {
@@ -85,6 +84,12 @@ export function useStagingMutations(caseId: string) {
       // The refusal names something the operator can act on, so it is said (X47).
       if (outcomes.some((o) => o.status === 'refused' && o.reason === 'operator_name_required')) {
         notify.warn(NO_OPERATOR_NAME)
+      }
+      if (refusal) {
+        notify.warn(refusal.title, {
+          description: refusal.description,
+          code: 'staging.commit_failed'
+        })
       }
       if (!notice) return
       const { level, title, description } = notice

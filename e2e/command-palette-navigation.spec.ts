@@ -157,6 +157,47 @@ test.describe('Command palette', () => {
       .toBe(true)
     await expect(rows.nth(9)).not.toHaveClass(/bg-accent-subtle/)
   })
+
+  // Typing a name shortens the list, which slides the rows under it up to a pointer at rest.
+  test('Enter opens the typed Case, whatever row slid under a resting pointer', async ({
+    page
+  }) => {
+    const caseIds = await page.evaluate(async () => {
+      const bb = (window as unknown as { birdbrain: BirdbrainAPI }).birdbrain
+      const ids: Record<string, string> = {}
+      for (const name of ['Rest 09', 'Rest 10', 'Rest 11', 'Rest 12', 'Rest 13']) {
+        ids[name] = (await bb.cases.create({ name })).id
+      }
+      return ids
+    })
+    await page.reload()
+    await page.waitForSelector('[data-testid="app-ready"]', { timeout: 15000 })
+    const input = palette(page).getByPlaceholder('Switch case...')
+    const match = palette(page).getByRole('button', { name: /^Rest 12/ })
+
+    // Where Create new case comes to rest once the list holds the one match.
+    await page.keyboard.press('Control+k')
+    await input.fill('Rest 12')
+    await expect(match).toHaveClass(/bg-accent-subtle/)
+    await page.waitForTimeout(500)
+    const box = (await palette(page)
+      .getByRole('button', { name: 'Create new case' })
+      .boundingBox())!
+    await page.keyboard.press('Escape')
+    await expect(palette(page)).toBeHidden()
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.keyboard.press('Control+k')
+    await expect(input).toBeFocused()
+    await input.pressSequentially('Rest 12', { delay: 60 })
+    // The palette once took keys while the last search was still in the input.
+    await expect(input).toHaveValue('Rest 12')
+    // Chromium sends the row its mouseenter after the layout settles.
+    await page.waitForTimeout(500)
+    await expect(match).toHaveClass(/bg-accent-subtle/)
+    await input.press('Enter')
+    await page.waitForURL(new RegExp(`#/cases/${caseIds['Rest 12']}/captures`))
+  })
 })
 
 test.describe('Case workspace navigation', () => {

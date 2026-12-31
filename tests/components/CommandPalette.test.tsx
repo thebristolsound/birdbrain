@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { flushSync } from 'react-dom'
 import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
@@ -109,6 +110,21 @@ describe('the command palette focus', () => {
     renderWithOpener()
 
     expect(document.activeElement).toBe(screen.getByPlaceholderText('Switch case...'))
+  })
+
+  // `act` runs every render that is waiting. A key can come before those, so this opens
+  // the palette with flushSync, which stops where the browser takes the next key.
+  it('holds no text of the last search once it has focus again', () => {
+    renderWithOpener()
+    fireEvent.change(screen.getByPlaceholderText('Switch case...'), {
+      target: { value: 'harbor' }
+    })
+    act(() => useAppStore.setState({ commandPaletteOpen: false }))
+
+    flushSync(() => useAppStore.setState({ commandPaletteOpen: true }))
+    const input = screen.getByPlaceholderText<HTMLInputElement>('Switch case...')
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('')
   })
 
   it('hands focus back to whatever opened it when it closes', () => {
@@ -419,6 +435,45 @@ describe('the Case list scroll', () => {
       fireEvent.mouseEnter(caseRow('Case 08'))
 
       expect(caseRow('Case 08').className).toContain('bg-accent-subtle')
+    })
+
+    // Typing changes the list, which slides other rows under the pointer.
+    it('leaves the highlight on the first match while the Operator types', async () => {
+      const input = await openWithTenCases()
+      fireEvent.change(input, { target: { value: 'Case 0' } })
+
+      fireEvent.mouseEnter(caseRow('Case 08'))
+      expect(caseRow('Case 01').className).toContain('bg-accent-subtle')
+      fireEvent.mouseEnter(screen.getByTestId('palette-replay-tour'))
+      expect(caseRow('Case 01').className).toContain('bg-accent-subtle')
+
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(navigate).toHaveBeenCalledWith({
+        to: '/cases/$caseId/captures',
+        params: { caseId: 'c1' }
+      })
+    })
+
+    it('leaves the highlight on the row the arrow keys moved to when it is an action row', async () => {
+      const input = await openWithTenCases()
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+      fireEvent.mouseEnter(screen.getByTestId('palette-replay-tour'))
+
+      expect(caseRow('Case 02').className).toContain('bg-accent-subtle')
+    })
+
+    it.each<[string, () => HTMLElement]>([
+      ['a Case row', () => caseRow('Case 08')],
+      ['an action row', () => screen.getByTestId('palette-replay-tour')]
+    ])('hands the highlight to %s the pointer moves over after typing', async (_kind, row) => {
+      const input = await openWithTenCases()
+      fireEvent.change(input, { target: { value: 'Case 0' } })
+
+      fireEvent.mouseMove(row())
+
+      expect(row().className).toContain('bg-accent-subtle')
+      expect(caseRow('Case 01').className).not.toContain('bg-accent-subtle')
     })
 
     it('takes the highlight after the palette closes and opens again', async () => {

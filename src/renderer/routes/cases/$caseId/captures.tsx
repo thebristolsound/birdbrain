@@ -211,8 +211,14 @@ function BatchDeleteSummary({
   )
 }
 
+// Keyed on the Case, as Notes is. A link can open a Capture of another Case while the delete
+// question is up, and a question left open would then name, and delete, that Capture.
 export function CapturesRoute() {
   const { caseId } = useParams({ from: '/cases/$caseId/captures' })
+  return <CapturesScreen key={caseId} caseId={caseId} />
+}
+
+function CapturesScreen({ caseId }: { caseId: string }) {
   const selectedCaptureId = useAppStore((s) => s.selectedCaptureId)
   const setSelectedCaptureId = useAppStore((s) => s.setSelectedCaptureId)
   const selectCapture = useAppStore((s) => s.selectCapture)

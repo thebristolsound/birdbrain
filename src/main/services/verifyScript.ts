@@ -983,10 +983,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # lists are the ones whose Package Hash that entry signed, as the binary verifier
 # checks it. That binds the documents with no signed entry of their own
 # (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}). Beside a
-# ${ROOT.manifest} that holds entries, a path that holds a control character,
-# U+007F or U+FFFD leaves that check INCOMPLETE. A file name that holds a line
-# feed or a carriage return can also fail ${stepRef(1, 5)} in a package nobody
-# changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
+# ${ROOT.manifest} that holds entries, a path that holds U+007F or U+FFFD
+# leaves that check INCOMPLETE. A file name that holds a line feed or a carriage
+# return can fail ${stepRef(1, 5)} in a package nobody changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
 # package with no export entry no check here binds those documents beyond the
 # unsigned index, and evidence.json, which that index does not list, is not
 # hashed by any step. Nor does it mean that an
@@ -1401,11 +1400,11 @@ ${openStep(5)}
 # Hash the export entry signed. With ${stepRef(1)}, a match binds every file of that
 # list to the entry, documents with no signed entry of their own included. The
 # caller has verified $EXPORT_ENTRY_FILE. This is the one place the script
-# recomputes that hash. jq writes three kinds of character in a path in other
-# bytes than Birdbrain does. A genuine package can hold one in the extension of a
-# committed file, so beside entries that is a check not run, never a mismatch.
-# It is this check alone that such a path leaves INCOMPLETE: a line feed or a
-# carriage return can still fail ${stepRef(1)} or the content bind below.
+# recomputes that hash. jq writes U+007F in a path in other bytes than Birdbrain
+# does, and U+FFFD in place of half a character. A genuine package can hold one in
+# the extension of a committed file, so beside entries that is a check not run,
+# never a mismatch. A line feed or a carriage return is hashed here, but can fail
+# ${stepRef(1)} or the content bind below.
 package_hash_matches() {
   if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
     '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then

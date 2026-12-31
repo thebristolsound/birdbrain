@@ -3278,7 +3278,12 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         'x.e',
         'x',
         'x.\u0085',
-        'x.\u2028'
+        'x.\u2028',
+        // The control characters a file name can hold, but for the two that sha256sum prints
+        // in another form.
+        ...Array.from({ length: 32 }, (_, code) => String.fromCharCode(code))
+          .filter((control) => !'\0\n\r'.includes(control))
+          .map((control) => `c.${control}`)
       ]
       encloseSigned(dir, names)
       const byUnit = [...names].sort()
@@ -3289,9 +3294,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 
     // jq does not write these as Birdbrain does, so the script makes no claim either way.
     it.skipIf(!RUNS)('is incomplete on a path jq would not write as Birdbrain does', () => {
-      const reason =
-        'evidence.json lists a file whose path holds a control character, U+007F or U+FFFD'
-      for (const name of ['x.\u0001', 'x.\u001f', 'x.\u007f', 'x.\ufffd']) {
+      const reason = 'evidence.json lists a file whose path holds U+007F or U+FFFD'
+      for (const name of ['x.\u007f', 'x.\ufffd']) {
         const dir = corruptedCopy(`unhashed-${name.codePointAt(2)}`)
         encloseSigned(dir, [name])
         const { binary, script, scriptSteps, scriptOutput } = checkConformance(dir)
@@ -3336,8 +3340,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         failed: () => number[]
         hash?: 'compared'
       }> = [
-        { name: 'U+0001 in the extension', file: 'x.a\u0001b', failed: () => [] },
-        { name: 'a tab in the extension', file: 'x.a\tb', failed: () => [] },
+        { name: 'U+0001 in the extension', file: 'x.a\u0001b', failed: () => [], hash: 'compared' },
+        { name: 'a tab in the extension', file: 'x.a\tb', failed: () => [], hash: 'compared' },
         { name: 'U+FFFD in the extension', file: 'x.a\ufffdb', failed: () => [] },
         { name: 'U+007F in the extension', file: 'x.a\u007fb', failed: () => [] },
         {
@@ -3346,11 +3350,17 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           failed: () => [],
           hash: 'compared'
         },
-        { name: 'a line feed in the extension', file: 'x.a\nb', failed: () => [1, 5] },
+        {
+          name: 'a line feed in the extension',
+          file: 'x.a\nb',
+          failed: () => [1, 5],
+          hash: 'compared'
+        },
         {
           name: 'a carriage return in the extension',
           file: 'x.a\rb',
-          failed: () => (marksReturn() ? [5] : [])
+          failed: () => (marksReturn() ? [5] : []),
+          hash: 'compared'
         }
       ]
       for (const { name, file, failed, hash } of ROWS) {
@@ -3544,14 +3554,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     // The documents of an empty Case have no such path. Each list is signed, so only the refusal
     // can fail it. Package Verification hashes it.
     it.skipIf(!RUNS)('fails a list whose bytes jq would not write as Birdbrain does', async () => {
-      for (const name of ['del\u007f.txt', 'control\u0001.txt', 'lost\ufffd.txt']) {
+      for (const name of ['del\u007f.txt', 'lost\ufffd.txt']) {
         const dir = await newCasePackage(`hash-path-${name.slice(0, 4)}`)
         encloseSigned(dir, [name])
         expect(checkConformance(dir).binary).toBe('pass')
-        bothFail(
-          dir,
-          'evidence.json lists a file whose path holds a control character, U+007F or U+FFFD'
-        )
+        bothFail(dir, 'evidence.json lists a file whose path holds U+007F or U+FFFD')
       }
     })
 
@@ -5390,10 +5397,12 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     })
 
     // The caller's own locale stays as it was for everything but the check of the list.
-    it('sets the locale for that command alone, with either tool', () => {
+    it('sets the locale for one command at a time, with either tool', () => {
       expect(VERIFY_SCRIPT).toContain('sha256_check() { LC_ALL=C sha256sum -c -; }')
       expect(VERIFY_SCRIPT).toContain('sha256_check() { LC_ALL=C shasum -a 256 -c -; }')
-      expect(VERIFY_SCRIPT.match(/LC_ALL/g)).toHaveLength(2)
+      expect(VERIFY_SCRIPT.match(/LC_ALL=C sha/g)).toHaveLength(2)
+      // Each other use is in front of one tr.
+      expect(VERIFY_SCRIPT.replace(/LC_ALL=C (sha256sum|shasum|tr) /g, '')).not.toContain('LC_ALL')
     })
   })
 

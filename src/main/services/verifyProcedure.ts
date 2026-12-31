@@ -93,7 +93,7 @@ export function sentenceStart(citation: string): string {
 }
 
 // What packagedFilesFilter prints of a path jq writes in other bytes than Birdbrain does.
-const UNHASHED_PATH = `${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose path holds a control character, U+007F or U+FFFD`
+const UNHASHED_PATH = `${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose path holds U+007F or U+FFFD`
 
 /** One line of sh per known service: "$@", then its name, word, root file and pinned SHA-256. */
 const SERVICE_CALLS = KNOWN_TSA_SERVICES.map(
@@ -187,13 +187,13 @@ export const VERIFY_RECIPES = {
   // canonicalJson.ts says when `jq -cS` writes the same bytes. A committed
   // file keeps its own extension, so a path can hold any character. packageHash()
   // sorts paths by UTF-16 unit and jq by code point, so the sort key splits a
-  // character above U+FFFF in its two units. Three kinds of character are not
-  // hashed: controls, U+007F, which jq escapes, and U+FFFD, which jq puts in place
-  // of a lone surrogate. A path that holds one prints packagedFilesUnhashed. Nor is
+  // character above U+FFFF in its two units. Two characters are not
+  // hashed: U+007F, which jq escapes, and U+FFFD, which jq puts in place of a lone
+  // surrogate. A path that holds one prints packagedFilesUnhashed. Nor is
   // a size that is no whole number, which Birdbrain never writes.
   // `+ 0` prints 1.0e3 as 1000, which jq 1.7 keeps as it is spelled.
   packagedFilesFilter: String.raw`def plain: all(explode[]; . > 31 and . < 127);
-    def hashed: all(explode[]; . > 31 and . != 127 and . != 65533);
+    def hashed: all(explode[]; . != 127 and . != 65533);
     def units: [explode[] | if . < 65536 then .
       else . - 65536 | (55296 + (. / 1024 | floor)), (56320 + . % 1024) end];
     if ($index | length) != 1 or ($entry | length) != 1 then error("not one JSON value")

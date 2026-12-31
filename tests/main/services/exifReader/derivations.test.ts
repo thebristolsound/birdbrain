@@ -205,7 +205,7 @@ describe('recordExifDerivations (#47)', () => {
       operatorName: 'Test Operator'
     })
     expect(exif.derivationParameters).toEqual(PARAMETERS)
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
     expect(verifyManifestChain(caseDir()).valid).toBe(true)
     expect(readFileSync(stored(exif.outputPath as string))).toEqual(Buffer.from(EXIF))
     expect(listDerivedFilesForCase(caseId)).toMatchObject([

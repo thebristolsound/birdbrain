@@ -246,7 +246,7 @@ describe('recording a committed tool report (#2299)', () => {
     })
     expect(reading.derivationParameters).toEqual({})
     expect(exhibit.contentHash).toBe(reading.parentContentHash)
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
     expect(verifyManifestChain(caseDir()).valid).toBe(true)
     expect(readFileSync(stored(outputPath), 'utf-8')).toBe(RECORDS)
     expect(listDerivedFilesForCase(caseId)).toMatchObject([

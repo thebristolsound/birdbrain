@@ -657,7 +657,9 @@ export const CaptureInventorySchema = z
           contentWidth: nonNegativeIntField,
           contentHeight: nonNegativeIntField,
           width: nonNegativeIntField,
-          height: nonNegativeIntField
+          height: nonNegativeIntField,
+          // Schema 9 (#2952): the picture shows the Selector highlights. Omitted when it does not.
+          highlights: z.literal(true).optional()
         })
         .strict()
     ]),
@@ -991,6 +993,9 @@ const ManifestCaptureEntrySchema = z
   // The same version rule for the companion values: a schema-7 reader's strict
   // capture shape has neither the method nor the two absent forms.
   .refine(...readerGate(CAPTURE_RULES.companion))
+  // The same version rule for a screenshot with highlights: a schema-8 reader's
+  // strict screenshot part has no `highlights`.
+  .refine(...readerGate(CAPTURE_RULES.highlights))
   // A `companion` Capture never lifts the scroll lock (the Companion design,
   // D9), so a record saying it did is refused, whether or not the phase was
   // requested (maintainer ruling on #2378, 2026-12-09).

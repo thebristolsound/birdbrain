@@ -49,6 +49,7 @@ const REFUSALS: Record<string, string> = {
   'capture.browserConnection': 'the browser connection on a capture entry requires schemaVersion 8',
   'capture.claimedTime': 'the claimed capture time on a capture entry requires schemaVersion 8',
   'capture.companion': 'the companion values on a capture entry require schemaVersion 8',
+  'capture.highlights': 'a screenshot with highlights on a capture entry requires schemaVersion 9',
   'capture.persona': 'the Persona fields require schemaVersion 7',
   'timestamp.subject': '`subject` requires schemaVersion 4',
   'exhibit.memberCode': '`memberCode` requires schemaVersion 4',
@@ -106,6 +107,9 @@ const CARRYING: Record<string, Record<string, unknown>> = {
     inventory: inventory({ screenshot: { present: false, reason: 'turned-off' } }),
     screenshotHash: undefined,
     scrollToLoad: { requested: false, ran: false, scrollLockLifted: false }
+  },
+  'capture.highlights': {
+    inventory: inventory({ screenshot: { ...ENGINE_INVENTORY.screenshot, highlights: true } })
   },
   'capture.persona': PERSONA_FIELDS,
   'timestamp.subject': { subject: 'entry' },
@@ -388,6 +392,33 @@ describe('Manifest Entry rules: the companion values', () => {
   ]
 
   it.each(earlier)('leaves %s below 8', (_name, fields, stamp) => {
+    const entry = { type: 'capture' as const, ...fields }
+    expect(minReaderSchemaVersion(entry)).toBe(stamp)
+    expect(check({ ...entry, schemaVersion: stamp })).toBe(true)
+  })
+})
+
+describe('Manifest Entry rules: a screenshot with highlights', () => {
+  const [check] = readerGate(FIELD_RULES.capture.highlights)
+  const shown = inventory({ screenshot: { ...ENGINE_INVENTORY.screenshot, highlights: true } })
+
+  // A Duplicate copies its source's inventory.
+  it.each<Record<string, unknown>>([{ method: 'launched' }, { method: 'duplicate' }, {}])(
+    'stamps and gates it at 9 with %o',
+    (fields) => {
+      const carrying: Record<string, unknown> = { ...fields, inventory: shown }
+      const entry = { type: 'capture' as const, ...carrying }
+      expect(minReaderSchemaVersion(entry)).toBe(9)
+      expect(check({ ...entry, schemaVersion: 8 })).toBe(false)
+      expect(check({ ...entry, schemaVersion: 9 })).toBe(true)
+    }
+  )
+
+  it.each([
+    ['present without them', inventory(), 6],
+    ['absent', inventory({ screenshot: { present: false, reason: 'failed' } }), 8]
+  ])('leaves an inventory with the screenshot %s below 9', (_name, value, stamp) => {
+    const fields: Record<string, unknown> = { inventory: value }
     const entry = { type: 'capture' as const, ...fields }
     expect(minReaderSchemaVersion(entry)).toBe(stamp)
     expect(check({ ...entry, schemaVersion: stamp })).toBe(true)

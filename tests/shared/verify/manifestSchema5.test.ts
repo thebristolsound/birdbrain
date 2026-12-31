@@ -90,7 +90,7 @@ describe('manifest schema 5 — frozen entry hashes', () => {
     // Bumped to 6 by the capture engine's fields (#1904), to 7 by the
     // launched browser and Persona fields (#1830) and to 8 by the browser
     // connection; the schema-5 answers below are unchanged by each bump.
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
   })
 
   it('leaves the canonical hash of a capture entry without the fields unchanged', () => {

@@ -129,10 +129,10 @@ const NEW_CAPTURE_KEYS = [
 ]
 
 describe('manifest schema 7 — frozen entry hashes', () => {
-  it('reads up to schema version 8', () => {
+  it('reads up to schema version 9', () => {
     // Bumped to 8 by the browser connection; the schema-7 answers below are
     // unchanged by that bump.
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
   })
 
   it('leaves the canonical hashes of entries without the new values unchanged', () => {

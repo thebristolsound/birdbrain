@@ -65,6 +65,7 @@ vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
 })
 
 let sessionService: SessionService
+let captureLifecycle: ReturnType<typeof createCaptureLifecycle>
 let pairing: PairingService
 const TEST_TOKEN = 'test-server-token'
 const COMPANION_ORIGIN = `chrome-extension://${COMPANION_EXTENSION_ID}`
@@ -94,7 +95,7 @@ describe('captureServer', () => {
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
     // The lifecycle admits every route, so it shares the server's session:
     // 'auto' takes the Active Case from it and counts into it.
-    const captureLifecycle = createCaptureLifecycle({ selectorLifecycle, sessionService })
+    captureLifecycle = createCaptureLifecycle({ selectorLifecycle, sessionService })
     // Port 0 takes an OS-assigned port, read back through
     // getCaptureServerPort(), so a foreign listener can never collide with
     // the suite (#948).
@@ -860,6 +861,41 @@ describe('captureServer', () => {
       timestamp: new Date().toISOString()
     })
     expect(absent.status).toBe(200)
+  })
+
+  // An extension from before the `textRead` field sends an empty text for a page it could not read
+  // too, so an empty text alone does not show that the page had none (#2164).
+  it.each<{ fields: Record<string, string>; text: string | undefined; sent: string }>([
+    { fields: {}, text: undefined, sent: 'no text field' },
+    { fields: { textContent: '' }, text: undefined, sent: 'an empty text alone' },
+    { fields: { textRead: 'true' }, text: undefined, sent: 'textRead with no text' },
+    { fields: { textContent: '', textRead: 'no' }, text: undefined, sent: 'an unknown textRead' },
+    { fields: { textContent: '', textRead: 'true' }, text: '', sent: 'an empty text it read' },
+    { fields: { textContent: 'words' }, text: 'words', sent: 'text alone' },
+    { fields: { textContent: 'words', textRead: 'true' }, text: 'words', sent: 'text it read' }
+  ])('admits $sent as text $text on both upload routes', async ({ fields, text }) => {
+    const c = createCase({ name: 'Text Case' })
+    await serverPost(`/api/cases/${c.id}/activate`)
+    const ingest = vi.spyOn(captureLifecycle, 'ingest')
+
+    const upload = await postCapture({
+      source: 'manual',
+      caseId: c.id,
+      url: 'https://example.com/upload',
+      ...fields
+    })
+    expect(upload.status).toBe(200)
+    expect(ingest).toHaveBeenCalledTimes(1)
+    expect(ingest.mock.lastCall?.[0].textContent).toBe(text)
+
+    const form = new FormData()
+    const attach = { caseId: c.id, url: 'https://example.com/attach', tagName: 'Tag', ...fields }
+    for (const [k, v] of Object.entries(attach)) form.append(k, v)
+    form.append('mhtml', new Blob(['<html>page</html>']), 'page.mhtml')
+    const attached = await serverPost('/api/tags/apply', { body: form })
+    expect(attached.status).toBe(200)
+    expect(ingest).toHaveBeenCalledTimes(2)
+    expect(ingest.mock.lastCall?.[0].textContent).toBe(text)
   })
 
   it('stores screenshot alongside MHTML capture', async () => {

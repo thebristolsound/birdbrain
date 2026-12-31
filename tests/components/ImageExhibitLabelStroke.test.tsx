@@ -3,14 +3,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Konva from 'konva'
-import type { AnnotationShape, AnnotationsBundle } from '@shared/types'
+import type { AnnotationPin, AnnotationShape, AnnotationsBundle } from '@shared/types'
 import type { SaveAnnotationsParams } from '@shared/ipc'
 import { ImageExhibitEditor, ImageTab } from '@renderer/components/data/ImageTab'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { stubResizeObserver } from './resizeObserverStub'
 
-// Text labels and freehand strokes on an image Exhibit, as on a Capture (#2552, #2536, #2537).
+// Text labels, freehand strokes and Redactions on an image Exhibit, as on a Capture (#2552, #2536,
+// #2537, #1195).
 // Konva runs here, its drawing context stubbed, as in AnnotationCanvasSelect.test.tsx: a press
 // finds the annotation the test names.
 function stubContext(canvas: HTMLCanvasElement) {
@@ -44,6 +45,15 @@ const STROKE: AnnotationShape = {
   stroke: '#a855f7',
   strokeWidth: 3
 }
+const REDACTION: AnnotationShape = {
+  kind: 'redact',
+  id: 'box',
+  x: 100,
+  y: 200,
+  w: 60,
+  h: 40,
+  mode: 'solid'
+}
 // What the schema refuses: drawn, either would throw.
 const MALFORMED = [
   { kind: 'label', id: 'no-text', x: 1, y: 2, color: '#ef4444', size: 'M' },
@@ -51,12 +61,14 @@ const MALFORMED = [
 ] as AnnotationShape[]
 
 let layer: AnnotationShape[]
+let pins: AnnotationPin[]
 let under: string | null
 const save = vi.fn()
 
 beforeEach(() => {
   localStorage.clear()
   layer = []
+  pins = []
   under = null
   stubMatchMedia(true)
   stubResizeObserver()
@@ -104,7 +116,7 @@ beforeEach(() => {
       updatedAt: JSON.stringify(layer),
       updatedBy: null
     },
-    pins: [],
+    pins,
     deletedPins: []
   })
   save.mockReset().mockImplementation(async ({ shapes }: SaveAnnotationsParams) => {
@@ -260,13 +272,90 @@ describe('the Free-draw tool on an image Exhibit', () => {
   })
 })
 
+describe('the Redaction tool on an image Exhibit (#1195)', () => {
+  it('draws a box with X and stores it under the image, in image pixels', async () => {
+    await openEditor([])
+    press('x')
+    expect(button('Redaction').getAttribute('aria-pressed')).toBe('true')
+    drag([
+      [160, 240],
+      [130, 220],
+      [100, 200]
+    ])
+    await stored({ ...REDACTION, id: expect.any(String) })
+    expect(save.mock.calls[0][0]).toMatchObject({
+      captureId: 'img-a',
+      imageWidth: 400,
+      imageHeight: 600
+    })
+  })
+
+  it('moves, resizes, deletes and brings back a stored box', async () => {
+    await openEditor([REDACTION])
+    press('v')
+    drag([[120, 210]], 'box')
+    expect(stage().find('.resize-handle')).toHaveLength(8)
+    drag(
+      [
+        [120, 210],
+        [130, 230]
+      ],
+      'box'
+    )
+    const moved = { ...REDACTION, x: 110, y: 220 }
+    await stored(moved)
+    drag(
+      [
+        [170, 260],
+        [190, 300]
+      ],
+      'handle-se'
+    )
+    const resized = { ...moved, w: 80, h: 80 }
+    await stored(resized)
+    press('Delete')
+    await waitFor(() => expect(layer).toEqual([]), { timeout: 3000 })
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    await stored(resized)
+  })
+
+  // The report prints no uploaded image, so the note must not name it.
+  it('says in the note of a pin under a box what a Working Copy does with the pin', async () => {
+    pins = [
+      {
+        id: 'pin-row',
+        captureId: 'img-a',
+        number: 1,
+        body: 'The gate',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z'
+      }
+    ]
+    const pin: AnnotationShape = {
+      kind: 'pin',
+      id: 'pin',
+      x: 120,
+      y: 220,
+      number: 1,
+      pinId: 'pin-row'
+    }
+    // Three: the badge on a covered pin has a slot of its own.
+    await openEditor([REDACTION, pin], 3)
+    press('v')
+    drag([[120, 220]], 'pin')
+    expect((await screen.findByTestId('pin-warning')).textContent).toBe(
+      'Under a Redaction. A Working Copy leaves out the pin and keeps its note.'
+    )
+  })
+})
+
 describe('what an image Exhibit draws of a stored layer', () => {
-  async function read(shapes: AnnotationShape[]) {
+  async function read(shapes: AnnotationShape[], dataUrl = 'data:image/jpeg;base64,AAAA') {
     layer = shapes
     show(
       <ImageTab
         name="pier.jpg"
-        result={{ status: 'read', dataUrl: 'data:image/jpeg;base64,AAAA' }}
+        result={{ status: 'read', dataUrl }}
         annotations={{
           exhibitId: 'img-a',
           overlayVisible: true,
@@ -289,6 +378,18 @@ describe('what an image Exhibit draws of a stored layer', () => {
     expect(stage().find('.freehand')).toHaveLength(1)
     expect(stage().find('.resize-handle')).toHaveLength(0)
     expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('says what a Working Copy does with a Redaction, and with one on a BMP', async () => {
+    const words = () =>
+      stage()
+        .find<Konva.Text>('Text')
+        .map((text) => text.text())
+    await read([REDACTION])
+    expect(words()).toEqual(['Hidden in a Working Copy'])
+    cleanup()
+    await read([REDACTION], 'data:image/bmp;base64,AAAA')
+    expect(words()).toEqual(['Image left out of a Working Copy'])
   })
 
   it('leaves out a malformed label and stroke while reading, and draws the rest', async () => {

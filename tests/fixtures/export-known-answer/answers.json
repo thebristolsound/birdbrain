@@ -477,8 +477,8 @@
     ]
   },
   "renamed-rows": {
-    "zipSha256": "504d2eee4c6682238f190ddcb8958a58034579a2a5ea4dd02a98c1dd24d47caf",
-    "packageHash": "94c73c4935e3f7a872c00fee1c4677caee02ae8b433225576a3cb0e18fc53990",
+    "zipSha256": "ff08f284c52d500cfe3f80210f40c2af7694506d96eab2ad7c4ff4059316f655",
+    "packageHash": "a9ff919136411309a2e25ded10f6349297ef674d35f808d4625bae9b8ac4eb4d",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -516,13 +516,13 @@
       ]
     },
     "members": [
-      "2d387090d8ce90d28d1c4dffab6354d74089ef85df6e24bf60251a1627c0631f 665 export-entry.json",
-      "cbf2b7e489ce7c14205d93225ca80e0a6abadd456e93fb6ba355284a493dece9 12058 evidence.json",
+      "3195d5eb0ab4ca3d55d87133c2b8148af3fbcd7aa5e580a33a69064ed496421a 665 export-entry.json",
+      "4a276cdc34b0b04a52f9e5cd85b24c2c046075d4af6cb841c7a71c411417cec0 12058 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
-      "0783fd30ed712d24b613f377da529ab1144fb2d8c7aada34008cd4947411a393 10026 manifest.jsonl",
-      "90f647112eaa7a0013ea6ed9f6cd01a53c0707c2937a215fcc83e7b37d443090 63820 report.html",
-      "3c5b895d680e4777a879889675b4ee39e7ada0e0801e34dcd377224f8f3bb444 19394 certification.html",
+      "2c0e07edb0e5101027ff36e0217787ef34ca21c0957c279be8d37bf10aa1b9b9 10026 manifest.jsonl",
+      "08bbce2119592b94a17a05da69e421305bf366a1db7990aad3aa64287009bb1d 63820 report.html",
+      "2b0ca8d275dd45c3ad038aadcc4efbe22cde710c967d45f3ab7985643452b7f6 19394 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
       "ae911bcf1922b4e95476835fceb36cc02baf1860795f8fbe0f0913511f9b2246 74657 VERIFY.md",
       "187be3338ded0f2a6bca9f3bc9d85cbff81f852156b4a8acbcd7707e9ec81452 102557 verify.sh",
@@ -543,8 +543,8 @@
     ]
   },
   "renamed-rows-selection": {
-    "zipSha256": "b55eb509c65b4e24a07849b155e265641edee3284bb2a4fed7b6e29d44a4ed67",
-    "packageHash": "2dffbc6f29360441a65a1ac76793c0e6fec8ba3b55948e7c0c4d82cc48d64595",
+    "zipSha256": "d7ce9128ad6e269c59a424c68a916a8d61b509512a862487365a1bb7e51beae3",
+    "packageHash": "d879b3ff87e4a315dfd843cfb28250bf6ccbcd6d74c65359733aa8ee5779f7b8",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -573,13 +573,13 @@
       ]
     },
     "members": [
-      "956e31280b02f2d4c84e288b710b73aa31c4961e337880736c4a7985c80c27e2 778 export-entry.json",
-      "3e3628d0412d4f65ae57e2960e1e6e26b96046fb0fe4c5116b72460a209d7995 6919 evidence.json",
+      "234c132e8774573a16c9d2abb1142dfaa2d6bdb6f3f1bc6f3ceec58d404bebef 778 export-entry.json",
+      "427351ae92fc9d6ab1f1a85ace64427470b76be36c6416d5788c62f8aa800767 6919 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
-      "0783fd30ed712d24b613f377da529ab1144fb2d8c7aada34008cd4947411a393 10026 manifest.jsonl",
-      "76f5fbce7d3cab83fe4c97972a9e37663f05643bb400b166686606d00955567f 44909 report.html",
-      "70334197b887881ca95e81e79e45f95c063b3fd4412053bd691912052f5f36e7 18187 certification.html",
+      "2c0e07edb0e5101027ff36e0217787ef34ca21c0957c279be8d37bf10aa1b9b9 10026 manifest.jsonl",
+      "8f9f1b462824755c8efc34b191a5209edf30707c569517344b5810936abbaf01 44909 report.html",
+      "3103022c2e1a001f392317bfd1544cfed7d861da6c3d2d04f98696582afbe8e5 18187 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
       "ae911bcf1922b4e95476835fceb36cc02baf1860795f8fbe0f0913511f9b2246 74657 VERIFY.md",
       "187be3338ded0f2a6bca9f3bc9d85cbff81f852156b4a8acbcd7707e9ec81452 102557 verify.sh",

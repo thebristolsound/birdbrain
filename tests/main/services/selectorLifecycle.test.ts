@@ -435,6 +435,101 @@ describe('selectorLifecycle', () => {
     })
   })
 
+  // Ruling on #1084 and #2164: only text known to have been read, and to be empty, is checked as
+  // empty text. A known answer: `^$` over one Capture of each kind.
+  describe('empty text and no text (#2164)', () => {
+    const TEXT_HASH = 'c'.repeat(64)
+    const kinds = {
+      noText: { textRead: false },
+      emptyText: { textRead: true, textContent: '' },
+      legacy: {},
+      // Its signed entry has a hash, so the page had text, and both copies of it are gone.
+      lostText: { textRead: true, textHash: TEXT_HASH },
+      legacyLostText: { textHash: TEXT_HASH },
+      withText: { textRead: true, textHash: TEXT_HASH, textContent: 'alpha here' },
+      legacyWithText: { textContent: 'alpha here' }
+    }
+
+    function seedKinds(caseId: string): Record<keyof typeof kinds, string> {
+      const entries = Object.entries(kinds).map(([kind, text], i) => {
+        const { id } = insertCapture({
+          caseId,
+          url: `https://${kind}`,
+          title: kind,
+          hash: `h${i}`,
+          timestamp: `2026-01-0${i + 1}T00:00:00.000Z`,
+          ...text
+        })
+        return [kind, id] as const
+      })
+      return Object.fromEntries(entries) as Record<keyof typeof kinds, string>
+    }
+
+    // Every match row, with the pass that wrote it.
+    const matchRows = (): unknown[] =>
+      getDb().prepare('SELECT selector_id, capture_id, match_origin FROM selector_matches').all()
+
+    it('checks only the Capture whose text was read and is empty, on create', async () => {
+      const c = createCase({ name: 'C' })
+      const ids = seedKinds(c.id)
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: '^$', isRegex: true })
+      await waitFor(events, 1)
+      expect(matchRows()).toEqual([
+        { selector_id: sel.id, capture_id: ids.emptyText, match_origin: 'create' }
+      ])
+    })
+
+    it('checks only that Capture on rescan, where no pass had matched it before', async () => {
+      const c = createCase({ name: 'C' })
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: '^$', isRegex: true })
+      await waitFor(events, 1)
+      const ids = seedKinds(c.id)
+      expect(matchRows()).toEqual([])
+
+      lifecycle.rescanSelector(sel.id)
+      await waitFor(events, 2)
+      expect(matchRows()).toEqual([
+        { selector_id: sel.id, capture_id: ids.emptyText, match_origin: 'rescan' }
+      ])
+    })
+
+    it('checks only that Capture on update', async () => {
+      const c = createCase({ name: 'C' })
+      const ids = seedKinds(c.id)
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: '^nowhere$', isRegex: true })
+      await waitFor(events, 1)
+      expect(matchRows()).toEqual([])
+
+      lifecycle.updateSelector({ id: sel.id, pattern: '^$' })
+      await waitFor(events, 2)
+      expect(matchRows()).toEqual([
+        { selector_id: sel.id, capture_id: ids.emptyText, match_origin: 'update' }
+      ])
+    })
+
+    // A Capture whose text is not empty is checked whatever its row says about the read.
+    it('matches a pattern that needs no characters on every Capture with text', async () => {
+      const c = createCase({ name: 'C' })
+      const ids = seedKinds(c.id)
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: '(alpha)?', isRegex: true })
+      await waitFor(events, 1)
+      expect(getCapturesMatchingSelectors(c.id, [sel.id]).sort()).toEqual(
+        [ids.emptyText, ids.withText, ids.legacyWithText].sort()
+      )
+    })
+
+    it('applies the same rule to the text an ingest hands over', async () => {
+      const c = createCase({ name: 'C' })
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: '^$', isRegex: true })
+      await waitFor(events, 1)
+      const ids = seedKinds(c.id)
+      for (const id of Object.values(ids)) lifecycle.runActiveSelectorsForCapture(id, c.id, '')
+      expect(matchRows()).toEqual([
+        { selector_id: sel.id, capture_id: ids.emptyText, match_origin: 'capture-time' }
+      ])
+    })
+  })
+
   describe('rescanSelector (#829)', () => {
     it('returns null for an unknown selector id and schedules nothing', async () => {
       expect(lifecycle.rescanSelector('does-not-exist')).toBeNull()

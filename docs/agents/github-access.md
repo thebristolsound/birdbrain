@@ -237,8 +237,9 @@ above about MCP writes remain accurate for non-dispatch work.
 
 `.github/workflows/health.yml` runs at 06:20 and 18:20 UTC and on demand. It checks both
 credentials (rejected, wrong login, expired, or within 14 days of the expiry variable) and the
-scheduled run history of `dispatch.yml`, `stale-agent-issues.yml` and `repo-health.yml` (two
-or more consecutive scheduled runs without a success). `stall.sh` adds three checks for a
+scheduled run history of `dispatch.yml`, `stale-agent-issues.yml`, `repo-health.yml`,
+`roadmap-status.yml` and `handover-branches.yml` (two or more consecutive scheduled runs without a
+success). `stall.sh` adds three checks for a
 pipeline that stays green but stops moving: an agent PR untouched for 24 hours, a PR parked
 `awaiting-maintainer` or labelled `merge` and still open after 24 hours, and a free slot with
 a queued issue that has waited 12 hours while no dispatch cycle reached Claude. Any finding
